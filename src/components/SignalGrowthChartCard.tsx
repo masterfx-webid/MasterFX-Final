@@ -138,7 +138,7 @@ function buildMonotonePath(coords: Array<{ x: number; y: number }>): string {
 const VIEW_W = 520;
 const VIEW_H = 148;
 const PAD_L = 2;
-const PAD_R = 40;
+const PAD_R = 46;
 const PAD_T = 12;
 const PAD_B = 20;
 const PLOT_W = VIEW_W - PAD_L - PAD_R;

@@ -33,6 +33,8 @@ import {
   autoSignalService,
   AutoSignalServiceSnapshot,
   DEFAULT_SCAN_SYMBOL_CODES,
+  HistoryPeriodMode,
+  PeriodCoverageSnapshot,
 } from '../services/autoSignalService';
 import { journalService, JournalLoadingState } from '../services/journalService';
 import { mtAutoTradeService, MtAutoTradeSnapshot } from '../services/mtAutoTradeService';
@@ -74,6 +76,10 @@ import {
   HistoryOutcomeFilter,
   SignalGrowthChartCard,
 } from './SignalGrowthChartCard';
+import {
+  DataSamplingInfoCard,
+  SignalHistoryPeriodBar,
+} from './SignalHistoryPeriodPanel';
 import { SignalIndicatorDetailHub } from './SignalIndicatorDetailHub';
 import {
   IndicatorCardEquityGraph,
@@ -123,6 +129,7 @@ export interface SignalsViewProps {
 type SignalPageScreen =
   | 'main'
   | 'history'
+  | 'history_settings'
   | 'settings'
   | 'indicator_edit'
   | 'bot_settings'
@@ -513,6 +520,27 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   const [historyOutcomeFilter, setHistoryOutcomeFilter] =
     useState<HistoryOutcomeFilter>('all');
+  const [historyPeriodMode, setHistoryPeriodMode] =
+    useState<HistoryPeriodMode>('daily');
+  const [historyCustomStartDate, setHistoryCustomStartDate] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 6);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  });
+  const [historyCustomEndDate, setHistoryCustomEndDate] = useState<string>(() => {
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  });
+  const [periodCoverageSnap, setPeriodCoverageSnap] =
+    useState<PeriodCoverageSnapshot | null>(null);
+  const [periodCoverageRefreshTick, setPeriodCoverageRefreshTick] = useState(0);
+  const periodCoverageForceRef = useRef(false);
   const [expandedSignalId, setExpandedSignalId] = useState<string | null>(null);
   const [actionChoiceSignalId, setActionChoiceSignalId] = useState<string | null>(null);
   const [heroActionMode, setHeroActionMode] = useState<'idle' | 'choices' | 'detail'>('idle');
@@ -2248,19 +2276,66 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     return autoSignalService.computeStats(mainTodayFiltered);
   }, [isActive, screen, mainTodayFiltered]);
 
-  // History Screen: Daily history recap
+  // History Screen: Harian / Mingguan / Custom recap
+  const historyPeriodBoundsSec = useMemo(
+    () =>
+      autoSignalService.getPeriodBoundsSec(
+        historyPeriodMode,
+        historyCustomStartDate,
+        historyCustomEndDate
+      ),
+    [historyPeriodMode, historyCustomStartDate, historyCustomEndDate]
+  );
+
+  const isHistoryContext =
+    screen === 'history' ||
+    screen === 'history_settings' ||
+    (screen === 'settings' && returnScreen === 'history');
+
+  const historyPeriodCounts = useMemo(() => {
+    if (!isActive || !isHistoryContext) {
+      return { daily: 0, weekly: 0, custom: 0 };
+    }
+    const base = applySecondaryFilters(symbolScopedSignals);
+    return {
+      daily: autoSignalService.filterSignalsByPeriod(base, 'daily').length,
+      weekly: autoSignalService.filterSignalsByPeriod(base, 'weekly').length,
+      custom: autoSignalService.filterSignalsByPeriod(
+        base,
+        'custom',
+        historyCustomStartDate,
+        historyCustomEndDate
+      ).length,
+    };
+  }, [
+    isActive,
+    isHistoryContext,
+    applySecondaryFilters,
+    symbolScopedSignals,
+    historyCustomStartDate,
+    historyCustomEndDate,
+  ]);
+
   const historyFilteredSignals = useMemo(() => {
     if (!isActive || (screen !== 'history' && !(screen === 'settings' && returnScreen === 'history'))) {
       return [];
     }
-    const dailyRaw = autoSignalService.filterTodaySignals(symbolScopedSignals);
-    return applySecondaryFilters(dailyRaw);
+    const periodRaw = autoSignalService.filterSignalsByPeriod(
+      symbolScopedSignals,
+      historyPeriodMode,
+      historyCustomStartDate,
+      historyCustomEndDate
+    );
+    return applySecondaryFilters(periodRaw);
   }, [
     isActive,
     screen,
     returnScreen,
     applySecondaryFilters,
     symbolScopedSignals,
+    historyPeriodMode,
+    historyCustomStartDate,
+    historyCustomEndDate,
   ]);
 
   const historyStats = useMemo(() => {
@@ -2270,12 +2345,120 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     return autoSignalService.computeStats(historyFilteredSignals);
   }, [isActive, screen, historyFilteredSignals]);
 
+  const historyPeriodLabel = useMemo(() => {
+    if (historyPeriodMode === 'weekly') return 'REKAP MINGGUAN';
+    if (historyPeriodMode === 'custom') return 'REKAP CUSTOM';
+    return 'REKAP HARIAN';
+  }, [historyPeriodMode]);
+
   const historyDateRangeText = useMemo(() => {
     if (!isActive || screen !== 'history') return '';
-    return formatFullIndoDate(
-      historyFilteredSignals[0]?.createdAtSec ?? Math.floor(Date.now() / 1000)
+    if (historyPeriodMode === 'daily') {
+      return formatFullIndoDate(
+        historyFilteredSignals[0]?.createdAtSec ?? Math.floor(Date.now() / 1000)
+      );
+    }
+    const startD = new Date(historyPeriodBoundsSec.startSec * 1000);
+    const endD = new Date(historyPeriodBoundsSec.endSec * 1000);
+    const sameDay =
+      startD.getFullYear() === endD.getFullYear() &&
+      startD.getMonth() === endD.getMonth() &&
+      startD.getDate() === endD.getDate();
+    if (sameDay) {
+      return formatFullIndoDate(historyPeriodBoundsSec.startSec);
+    }
+    const startTxt = `${startD.getDate()} ${SHORT_MONTHS_ID[startD.getMonth()] || ''}`;
+    const endTxt = `${endD.getDate()} ${SHORT_MONTHS_ID[endD.getMonth()] || ''} ${endD.getFullYear()}`;
+    return `${startTxt} – ${endTxt}`;
+  }, [isActive, screen, historyPeriodMode, historyPeriodBoundsSec, historyFilteredSignals]);
+
+  const historySymbolLabelsById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const sym of selectedTargetSymbols) {
+      map[sym.id] = sym.code;
+    }
+    return map;
+  }, [selectedTargetSymbols]);
+
+  const historyTargetSymbolIds = useMemo(
+    () => selectedTargetSymbols.map((s) => s.id),
+    [selectedTargetSymbols]
+  );
+
+  const historyTargetSymbolIdsKey = useMemo(
+    () => historyTargetSymbolIds.join(','),
+    [historyTargetSymbolIds]
+  );
+
+  useEffect(() => {
+    if (
+      !isActive ||
+      (screen !== 'history' && screen !== 'history_settings') ||
+      selectedTargetSymbols.length === 0
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const force = periodCoverageForceRef.current;
+    periodCoverageForceRef.current = false;
+
+    const totalCount = selectedTargetSymbols.length * 9;
+    setPeriodCoverageSnap({
+      isLoading: true,
+      completedCount: 0,
+      totalCount,
+      activeLabel: 'Memeriksa sampel 1m – 1w...',
+      entries: autoSignalService.getCandleCoverageForSymbols(historyTargetSymbolIds),
+      exhaustedKeys: [],
+      errorKeys: [],
+      targetStartSec: historyPeriodBoundsSec.startSec,
+      targetEndSec: historyPeriodBoundsSec.endSec,
+    });
+
+    void autoSignalService.ensurePeriodCoverageForSymbols(
+      selectedTargetSymbols,
+      historyPeriodBoundsSec.startSec,
+      historyPeriodBoundsSec.endSec,
+      {
+        forceRefresh: force,
+        signal: controller.signal,
+        onProgress: (nextSnap) => {
+          if (!controller.signal.aborted) {
+            setPeriodCoverageSnap(nextSnap);
+          }
+        },
+      }
     );
-  }, [isActive, screen, historyFilteredSignals]);
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    isActive,
+    screen,
+    historyTargetSymbolIdsKey,
+    historyPeriodBoundsSec.startSec,
+    historyPeriodBoundsSec.endSec,
+    periodCoverageRefreshTick,
+  ]);
+
+  const historyCandleCoverage = useMemo(() => {
+    if (!isActive || (screen !== 'history' && screen !== 'history_settings')) return [];
+    if (periodCoverageSnap && periodCoverageSnap.entries.length > 0) {
+      return periodCoverageSnap.entries;
+    }
+    return autoSignalService.getCandleCoverageForSymbols(historyTargetSymbolIds);
+  }, [
+    isActive,
+    screen,
+    historyTargetSymbolIds,
+    periodCoverageSnap,
+    snapshot.scanProgress,
+    snapshot.lastScanCompletedAtMs,
+  ]);
+
+  const isLoadingHistoryCoverage = Boolean(periodCoverageSnap?.isLoading);
 
   // Active ordered list for the currently displayed view (Main = SINYAL HARI INI, History = RIWAYAT SIGNAL)
   const orderedSignals = useMemo(() => {
@@ -2320,6 +2503,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   }, [
     screen,
     historyOutcomeFilter,
+    historyPeriodMode,
+    historyCustomStartDate,
+    historyCustomEndDate,
     snapshot.indicatorConfig,
   ]);
 
@@ -2354,9 +2540,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         (prevScreen === 'bot_settings' && screen === 'settings') ||
         (prevScreen === 'vps_settings' && screen === 'bot_settings') ||
         (prevScreen === 'mt_settings' && screen !== 'mt_settings') ||
-        ((prevScreen === 'settings' || prevScreen === 'bot_settings' || prevScreen === 'history') &&
+        ((prevScreen === 'settings' || prevScreen === 'bot_settings' || prevScreen === 'history' || prevScreen === 'history_settings') &&
           screen === 'main') ||
-        ((prevScreen === 'settings' || prevScreen === 'bot_settings') && screen === 'history'));
+        ((prevScreen === 'settings' || prevScreen === 'bot_settings' || prevScreen === 'history_settings') &&
+          screen === 'history'));
 
     if (isReturning) {
       const savedTop = savedScrollTopByScreenRef.current[screen] ?? 0;
@@ -6086,17 +6273,85 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </div>
             </div>
 
-            {/* Right Floating Capsule (Action Button) */}
+            {/* Right Floating Capsule (Settings + Refresh) */}
+            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] px-1.5 flex items-center gap-0.5 shrink-0`}>
+              <button
+                type="button"
+                id="btn_open_history_settings"
+                onClick={() => setScreen('history_settings')}
+                aria-label="Pengaturan Riwayat & Rekap"
+                title="Pengaturan Riwayat & Pengambilan Data"
+                className="relative w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] active:scale-95 transition-colors"
+              >
+                <Settings className="w-4 h-4" />
+                {isLoadingHistoryCoverage && (
+                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#ea580c] animate-pulse" />
+                )}
+              </button>
+              <span className="w-px h-5 bg-[#e5ded1] dark:bg-[#302b26]" />
+              <button
+                type="button"
+                onClick={() => {
+                  periodCoverageForceRef.current = true;
+                  setPeriodCoverageRefreshTick((t) => t + 1);
+                  void handleManualScan();
+                }}
+                disabled={isTargetSignalsLoading || isLoadingHistoryCoverage}
+                aria-label="Pindai Ulang"
+                className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading || isLoadingHistoryCoverage ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${
+                    isTargetSignalsLoading || isLoadingHistoryCoverage
+                      ? 'animate-spin text-[#ea580c] dark:text-[#fb923c]'
+                      : ''
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        </header>
+      ) : screen === 'history_settings' ? (
+        <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 fintech-floating-header select-none">
+          <div className="pointer-events-none max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
+            {/* Left Floating Capsule */}
+            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] flex items-center gap-2 min-w-0`}>
+              <button
+                type="button"
+                id="btn_back_from_history_settings"
+                aria-label="Kembali ke Riwayat & Rekap"
+                onClick={() => setScreen('history')}
+                className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+              </button>
+              <div className="min-w-0 text-left">
+                <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
+                  RIWAYAT &amp; REKAP
+                </span>
+                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                  PENGATURAN REKAP
+                </h1>
+              </div>
+            </div>
+
+            {/* Right Floating Capsule (Refresh Action) */}
             <button
               type="button"
-              onClick={handleManualScan}
-              disabled={isTargetSignalsLoading}
-              aria-label="Pindai Ulang"
-              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+              onClick={() => {
+                periodCoverageForceRef.current = true;
+                setPeriodCoverageRefreshTick((t) => t + 1);
+                void handleManualScan();
+              }}
+              disabled={isTargetSignalsLoading || isLoadingHistoryCoverage}
+              aria-label="Sinkron Ulang Data"
+              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isTargetSignalsLoading || isLoadingHistoryCoverage ? 'mfx-btn-skeleton !opacity-95' : ''}`}
             >
               <RefreshCw
                 className={`w-4 h-4 ${
-                  isTargetSignalsLoading ? 'text-[#ea580c] dark:text-[#fb923c]' : ''
+                  isTargetSignalsLoading || isLoadingHistoryCoverage
+                    ? 'animate-spin text-[#ea580c] dark:text-[#fb923c]'
+                    : ''
                 }`}
               />
             </button>
@@ -6400,6 +6655,50 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             renderBotSettingsPage()
           ) : screen === 'settings' ? (
             renderSettingsPage()
+          ) : screen === 'history_settings' ? (
+            <>
+              <SignalHistoryPeriodBar
+                periodMode={historyPeriodMode}
+                onChangePeriodMode={setHistoryPeriodMode}
+                customStartDate={historyCustomStartDate}
+                customEndDate={historyCustomEndDate}
+                onChangeCustomStartDate={setHistoryCustomStartDate}
+                onChangeCustomEndDate={setHistoryCustomEndDate}
+                onApplyPresetDays={(days) => {
+                  const end = new Date();
+                  const start = new Date();
+                  start.setDate(end.getDate() - Math.max(0, days - 1));
+                  const toIso = (dt: Date) =>
+                    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+                  setHistoryPeriodMode('custom');
+                  setHistoryCustomStartDate(toIso(start));
+                  setHistoryCustomEndDate(toIso(end));
+                }}
+                periodCounts={historyPeriodCounts}
+              />
+
+              <DataSamplingInfoCard
+                coverage={historyCandleCoverage}
+                symbolIds={historyTargetSymbolIds}
+                symbolLabelsById={historySymbolLabelsById}
+                periodBoundsSec={historyPeriodBoundsSec}
+                periodMode={historyPeriodMode}
+                isScanning={isTargetSignalsLoading}
+                isLoadingCoverage={isLoadingHistoryCoverage}
+                completedTfCount={periodCoverageSnap?.completedCount ?? 0}
+                totalTfCount={periodCoverageSnap?.totalCount ?? historyTargetSymbolIds.length * 9}
+                activeLoadLabel={periodCoverageSnap?.activeLabel ?? ''}
+                exhaustedKeys={periodCoverageSnap?.exhaustedKeys ?? []}
+                errorKeys={periodCoverageSnap?.errorKeys ?? []}
+                defaultExpanded
+                lastScanCompletedAtMs={snapshot.lastScanCompletedAtMs}
+                onRefreshScan={() => {
+                  periodCoverageForceRef.current = true;
+                  setPeriodCoverageRefreshTick((t) => t + 1);
+                  void handleManualScan();
+                }}
+              />
+            </>
           ) : screen === 'main' ? (
             <>
               {/* Hero Live Signal Card */}
@@ -7174,13 +7473,34 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             </>
           ) : (
             <>
+              {/* Harian / Mingguan / Custom Period Switcher */}
+              <SignalHistoryPeriodBar
+                periodMode={historyPeriodMode}
+                onChangePeriodMode={setHistoryPeriodMode}
+                customStartDate={historyCustomStartDate}
+                customEndDate={historyCustomEndDate}
+                onChangeCustomStartDate={setHistoryCustomStartDate}
+                onChangeCustomEndDate={setHistoryCustomEndDate}
+                onApplyPresetDays={(days) => {
+                  const end = new Date();
+                  const start = new Date();
+                  start.setDate(end.getDate() - Math.max(0, days - 1));
+                  const toIso = (dt: Date) =>
+                    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+                  setHistoryPeriodMode('custom');
+                  setHistoryCustomStartDate(toIso(start));
+                  setHistoryCustomEndDate(toIso(end));
+                }}
+                periodCounts={historyPeriodCounts}
+              />
+
               {/* Interactive Growth Chart + Symmetrical Compact Pips / TP / SL / Win Rate */}
               <SignalGrowthChartCard
                 signals={historyFilteredSignals}
                 stats={historyStats}
-                periodLabel="REKAP HARIAN"
+                periodLabel={historyPeriodLabel}
                 dateRangeText={historyDateRangeText}
-                isScanning={isTargetSignalsLoading}
+                isScanning={isTargetSignalsLoading || isLoadingHistoryCoverage}
                 outcomeFilter={historyOutcomeFilter}
                 onChangeOutcomeFilter={setHistoryOutcomeFilter}
                 onOpenSignalOnChart={onOpenSignalOnChart}
@@ -7216,7 +7536,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 {orderedSignals.length === 0 && isTargetSignalsLoading ? (
                   <SignalsCardListSkeleton count={3} />
                 ) : orderedSignals.length === 0 ? (
-                  <div className="fintech-card rounded-2xl p-6 text-center">
+                  <div className="fintech-card rounded-2xl py-6 px-10 sm:px-6 text-center">
                     <p className="text-[12.5px] font-bold">
                       Belum ada riwayat robot untuk periode ini.
                     </p>

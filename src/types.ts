@@ -2905,6 +2905,8 @@ export interface AutoSignalTimeframeProgress {
   timeframeLabel: string;
   status: 'idle' | 'loading' | 'scanning' | 'ready' | 'error';
   candleCount: number;
+  firstCandleSec?: number;
+  lastCandleSec?: number;
   signalsFound: number;
   lastScannedAtMs?: number;
   error?: string;

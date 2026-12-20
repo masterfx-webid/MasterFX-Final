@@ -29,7 +29,8 @@ export interface TradingViewCandleBar {
 // Master memory cache that accumulates bars over time per symbol & resolution
 const tvGlobalBarsCache = new Map<string, Map<number, TradingViewCandleBar>>();
 const tvLastFetchTime = new Map<string, number>();
-const tvExhaustedEndMap = new Map<string, boolean>();
+const tvExhaustedEndMap = new Map<string, { permanent: boolean; atMs: number }>();
+const SOFT_EXHAUST_TTL_MS = 60_000;
 const tvKeyQueues = new Map<string, Promise<any>>();
 const CACHE_FRESH_MS = 10000; // 10s fresh cache for latest candle updates
 
@@ -526,7 +527,13 @@ export async function fetchCandlesForSingleTvSymbol(
 
     const lastFetch = tvLastFetchTime.get(cacheKey) || 0;
     const isFresh = Date.now() - lastFetch < CACHE_FRESH_MS;
-    const isExhausted = tvExhaustedEndMap.get(cacheKey) === true;
+    const exhaustMeta = tvExhaustedEndMap.get(cacheKey);
+    const isExhausted = Boolean(
+      exhaustMeta && (exhaustMeta.permanent || Date.now() - exhaustMeta.atMs < SOFT_EXHAUST_TTL_MS)
+    );
+    if (exhaustMeta && !exhaustMeta.permanent && !isExhausted) {
+      tvExhaustedEndMap.delete(cacheKey);
+    }
 
     const getCachedSlice = (): { slice: TradingViewCandleBar[]; olderCount: number; earliest: number } => {
       const sorted = Array.from(masterMap!.values()).sort((a, b) => a.epoch - b.epoch);
@@ -541,11 +548,11 @@ export async function fetchCandlesForSingleTvSymbol(
     // 1. Cache-first return for historical scroll requests when enough older bars are already cached (or history reached end)
     if (endEpoch && endEpoch > 0 && masterMap.size > 0) {
       const cachedRes = getCachedSlice();
-      const sufficientCachedOlder = cachedRes.olderCount >= Math.min(targetLimit, 1500);
+      const sufficientCachedOlder = cachedRes.olderCount >= Math.min(targetLimit, 3000);
       if (sufficientCachedOlder || isExhausted) {
         return cachedRes.slice;
       }
-    } else if (!endEpoch && masterMap.size > 0 && isFresh) {
+    } else if (!endEpoch && masterMap.size > 0 && isFresh && masterMap.size >= Math.min(targetLimit, 1000)) {
       const cachedRes = getCachedSlice();
       if (cachedRes.slice.length > 0) {
         return cachedRes.slice;
@@ -568,8 +575,8 @@ export async function fetchCandlesForSingleTvSymbol(
     // If opening a brand new socket when cache already holds older data, ask past existing cache depth so we reach earlier bars cleanly
     const initialRequestCount =
       endEpoch && endEpoch > 0
-        ? Math.max(10000, masterMap.size + Math.min(targetLimit, 5000))
-        : Math.max(targetLimit, 10000);
+        ? Math.max(15000, masterMap.size + Math.min(targetLimit, 10000))
+        : Math.max(targetLimit, 15000);
 
     const sess = await ensureTvCursorSession(
       cacheKey,
@@ -580,7 +587,7 @@ export async function fetchCandlesForSingleTvSymbol(
     );
 
     const desiredOlderPerStep =
-      endEpoch && endEpoch > 0 ? Math.min(targetLimit, 5000) : targetLimit;
+      endEpoch && endEpoch > 0 ? Math.min(targetLimit, 10000) : targetLimit;
 
     await new Promise<void>((resolve, reject) => {
       let done = false;
@@ -621,7 +628,7 @@ export async function fetchCandlesForSingleTvSymbol(
       hardTimeout = setTimeout(() => {
         if (masterMap!.size > 0) finish();
         else finish(new Error(`Timeout loading TradingView history for ${tvSymbol}`));
-      }, 15000);
+      }, 22000);
 
       const triggerRequestMore = () => {
         if (done || sess.closed || !isTvWsOpen(sess.ws, sess.isReady)) {
@@ -631,8 +638,8 @@ export async function fetchCandlesForSingleTvSymbol(
         const curOlder = countOlderStrictlyBelowEnd();
         const remainingNeeded =
           endEpoch && endEpoch > 0
-            ? Math.max(1000, Math.min(5000, desiredOlderPerStep - (curOlder - cachedBeforeCount)))
-            : Math.min(5000, targetLimit - curOlder);
+            ? Math.max(1000, Math.min(10000, desiredOlderPerStep - (curOlder - cachedBeforeCount)))
+            : Math.min(10000, Math.max(2000, targetLimit - curOlder));
 
         try {
           sess.ws.send(formatTvMessage('request_more_data', [sess.csId, 'sds_1', remainingNeeded]));
@@ -644,7 +651,7 @@ export async function fetchCandlesForSingleTvSymbol(
         if (idleDebounce) clearTimeout(idleDebounce);
         idleDebounce = setTimeout(() => {
           finish();
-        }, 1200);
+        }, 1500);
       };
 
       sess.activeCloseHandler = (err?: any) => {
@@ -676,7 +683,7 @@ export async function fetchCandlesForSingleTvSymbol(
           const info = parsed.p?.[4] || {};
           const dataCompleted = info.data_completed;
           if (dataCompleted === 'end') {
-            tvExhaustedEndMap.set(cacheKey, true);
+            tvExhaustedEndMap.set(cacheKey, { permanent: true, atMs: Date.now() });
             finish();
             return;
           }
@@ -700,6 +707,9 @@ export async function fetchCandlesForSingleTvSymbol(
               batchesWithoutOlderProgress++;
             }
             if (satisfied || batchesWithoutOlderProgress >= 2) {
+              if (!satisfied && dataCompleted === 'limit') {
+                tvExhaustedEndMap.set(cacheKey, { permanent: false, atMs: Date.now() });
+              }
               finish();
               return;
             }
@@ -708,7 +718,7 @@ export async function fetchCandlesForSingleTvSymbol(
           if (!madeOlderProgress) {
             batchesWithoutOlderProgress++;
             if (batchesWithoutOlderProgress >= 3) {
-              tvExhaustedEndMap.set(cacheKey, true);
+              tvExhaustedEndMap.set(cacheKey, { permanent: false, atMs: Date.now() });
               finish();
               return;
             }
