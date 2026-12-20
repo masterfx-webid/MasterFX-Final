@@ -33,6 +33,7 @@ import { newsPreloader } from '../services/newsPreloader';
 import { speechService } from '../services/speechService';
 import { isAlreadyIndonesian } from '../services/newsTranslator';
 import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
+import { NewsSourceLogo } from './NewsSourceLogo';
 import { PairIcon } from './PairIcon';
 import { ArticleDetailSkeleton } from './SkeletonLoader';
 import { updateDocumentSEO, TAB_SEO_CONFIGS, getBaseOrigin } from '../utils/seo';
@@ -697,7 +698,13 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
             <div className="flex items-center justify-between gap-2.5 pb-3 border-b border-[#e5ded1] dark:border-[#302b26]">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden text-[11px] font-mono-num">
                 <span className="inline-flex items-center gap-1.5 font-bold uppercase text-[#121110] dark:text-[#f5f2eb] min-w-0">
-                  <Flame className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
+                  <NewsSourceLogo
+                    source={sourceName}
+                    sourceLogoId={detail?.sourceLogoId || article.sourceLogoId}
+                    sourceDomain={detail?.sourceDomain || article.sourceDomain}
+                    sourceUrl={detail?.sourceUrl}
+                    size="sm"
+                  />
                   <span className="truncate">{sourceName}</span>
                 </span>
 
@@ -891,7 +898,15 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                   >
                     <div className="w-full">
                       <div className="flex items-center justify-between text-[10.5px] text-[#716d66] dark:text-[#a69e91] mb-2 gap-1.5 font-mono-num">
-                        <span className="font-bold uppercase text-[#121110] dark:text-[#f5f2eb] truncate">{rel.source}</span>
+                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                          <NewsSourceLogo
+                            source={rel.source}
+                            sourceLogoId={rel.sourceLogoId}
+                            sourceDomain={rel.sourceDomain}
+                            size="xs"
+                          />
+                          <span className="font-bold uppercase text-[#121110] dark:text-[#f5f2eb] truncate">{rel.source}</span>
+                        </span>
                         <span className="whitespace-nowrap shrink-0 tabular-nums">{formatNewsTimeAgo(rel.published, lang)}</span>
                       </div>
                       <h4 className="font-bold text-xs text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#c2410c] dark:group-hover:text-[#fdba74] line-clamp-3 leading-snug font-sans transition-colors">

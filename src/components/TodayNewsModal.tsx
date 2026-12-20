@@ -15,6 +15,7 @@ import { newsPreloader } from '../services/newsPreloader';
 import { speechService } from '../services/speechService';
 import { getInitialEconomicEvents, fetchEconomicEvents } from '../services/economicCalendarService';
 import { ArticleDetailPage } from './ArticleDetailPage';
+import { NewsSourceLogo } from './NewsSourceLogo';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { UpcomingEconomicEventsSection } from './UpcomingEconomicEventsSection';
 import { NewsFeedSkeleton, SkeletonLine } from './SkeletonLoader';
@@ -311,17 +312,33 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
 
   // Dynamically extract unique sources from existing articles in this session
   const availableSources = useMemo(() => {
-    const countsMap = new Map<string, number>();
+    const countsMap = new Map<string, { count: number; logoId?: string; domain?: string }>();
     for (const art of baseTodayArticles) {
       const src = (art.source || '').trim();
       if (src) {
-        countsMap.set(src, (countsMap.get(src) || 0) + 1);
+        const existing = countsMap.get(src);
+        if (existing) {
+          existing.count += 1;
+          if (!existing.logoId && art.sourceLogoId) existing.logoId = art.sourceLogoId;
+          if (!existing.domain && art.sourceDomain) existing.domain = art.sourceDomain;
+        } else {
+          countsMap.set(src, {
+            count: 1,
+            logoId: art.sourceLogoId,
+            domain: art.sourceDomain,
+          });
+        }
       }
     }
 
     return Array.from(countsMap.entries())
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([name, count]) => ({ name, count }));
+      .sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
+      .map(([name, meta]) => ({
+        name,
+        count: meta.count,
+        logoId: meta.logoId,
+        domain: meta.domain,
+      }));
   }, [baseTodayArticles]);
 
   // Reset selected source filter if it no longer exists
@@ -522,6 +539,12 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                           : 'fintech-pill-inactive'
                       }`}
                     >
+                      <NewsSourceLogo
+                        source={sourceItem.name}
+                        sourceLogoId={sourceItem.logoId}
+                        sourceDomain={sourceItem.domain}
+                        size="xs"
+                      />
                       <span className="truncate">{sourceItem.name}</span>
                       <span
                         className={`px-1.5 py-0.5 rounded text-[9px] font-bold leading-none tabular-nums shrink-0 ${
@@ -562,8 +585,14 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
-                      <span className="px-2 py-0.5 rounded-md bg-[#f2ede2] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] text-[#121110] dark:text-[#f5f2eb] font-bold text-[9.5px] uppercase font-mono-num whitespace-nowrap shrink-0">
-                        {art.source || 'MARKET INTEL'}
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#f2ede2] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] text-[#121110] dark:text-[#f5f2eb] font-bold text-[9.5px] uppercase font-mono-num whitespace-nowrap shrink-0">
+                        <NewsSourceLogo
+                          source={art.source || 'MARKET INTEL'}
+                          sourceLogoId={art.sourceLogoId}
+                          sourceDomain={art.sourceDomain}
+                          size="xs"
+                        />
+                        <span>{art.source || 'MARKET INTEL'}</span>
                       </span>
                       <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-medium font-mono-num truncate">
                         {formatNewsTimeAgo(art.published, language)}

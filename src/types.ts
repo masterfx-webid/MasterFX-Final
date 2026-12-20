@@ -287,6 +287,7 @@ export interface NewsArticleSummary {
   source: string;
   provider: string;
   sourceLogoId?: string;
+  sourceDomain?: string;
   published: number; // Unix timestamp in seconds
   publishedIso?: string;
   urgency?: number;

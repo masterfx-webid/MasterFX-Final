@@ -427,6 +427,18 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
           .trim() || 'Market News';
         const provider = extractTradingViewString(item.provider?.id || item.provider || item.source || 'Market News').replace(/tradingview/gi, 'news');
         const sourceLogoId = extractTradingViewString(item.sourceLogoId || item.provider?.logo_id || item.provider || 'news').replace(/tradingview/gi, 'news');
+        let sourceDomain: string | undefined;
+        const rawItemLink = extractTradingViewString(item.link || '');
+        if (rawItemLink) {
+          try {
+            const parsedHost = new URL(rawItemLink).hostname.replace(/^www\./i, '').toLowerCase();
+            if (parsedHost.includes('.') && !parsedHost.includes('tradingview.com')) {
+              sourceDomain = parsedHost;
+            }
+          } catch {
+            // ignore invalid link
+          }
+        }
         const storyPath = extractTradingViewString(item.storyPath || `/news/${item.id || ''}`);
 
         let readTimeMinutes = 2;
@@ -463,6 +475,7 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
           source,
           provider,
           sourceLogoId,
+          sourceDomain,
           published: typeof item.published === 'number' ? item.published : Math.floor(Date.now() / 1000),
           publishedIso: new Date((typeof item.published === 'number' ? item.published : Math.floor(Date.now() / 1000)) * 1000).toISOString(),
           urgency: typeof item.urgency === 'number' ? item.urgency : 2,

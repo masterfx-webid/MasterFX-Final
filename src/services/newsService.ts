@@ -281,6 +281,8 @@ export function sanitizeArticleSummary(art: any): NewsArticleSummary {
     provider: safeString(art.provider)
       ? safeString(art.provider).replace(/TradingView/gi, 'Market').replace(/\s+/g, ' ').trim() || 'Market News'
       : 'Market News',
+    sourceLogoId: safeString(art.sourceLogoId) || undefined,
+    sourceDomain: safeString(art.sourceDomain) || undefined,
     published: (() => {
       let pub = typeof art.published === 'number' ? art.published : Math.floor(Date.now() / 1000);
       if (pub > 1e11) pub = Math.floor(pub / 1000);

@@ -17,6 +17,8 @@ import { isAlreadyIndonesian } from '../services/newsTranslator';
 import { detectNewsSentiment, isDuplicatePreview } from '../utils/newsSentiment';
 import { ArticleDetailPage } from './ArticleDetailPage';
 import { CountryFlagIcon } from './CountryFlagIcon';
+import { FloatingScrollButtons } from './FloatingScrollButtons';
+import { NewsSourceLogo } from './NewsSourceLogo';
 import { PairIcon } from './PairIcon';
 import { NewsFeedSkeleton, SkeletonLine } from './SkeletonLoader';
 import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
@@ -28,9 +30,11 @@ import {
   ChevronRight,
   ChevronDown,
   ChevronUp,
-  ArrowUp,
-  ArrowDown,
   Globe,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+  Layers,
 } from 'lucide-react';
 
 interface NewsViewProps {
@@ -113,27 +117,6 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
   }, [currentSymbol.code, newsRegion]);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const [showScrollUp, setShowScrollUp] = useState(false);
-  const [showScrollDown, setShowScrollDown] = useState(false);
-
-  const updateScrollButtons = useCallback(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const nextUp = el.scrollTop > 100;
-    const nextDown = el.scrollHeight - el.scrollTop - el.clientHeight > 100;
-    setShowScrollUp((prev) => (prev === nextUp ? prev : nextUp));
-    setShowScrollDown((prev) => (prev === nextDown ? prev : nextDown));
-  }, []);
-
-  const scrollToTop = useCallback(() => {
-    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const scrollToBottom = useCallback(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, []);
 
   // Terminate any active speech synthesis when leaving NewsView
   useEffect(() => {
@@ -500,17 +483,33 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
 
   // Dynamically extract unique sources from existing articles
   const availableSources = useMemo(() => {
-    const countsMap = new Map<string, number>();
+    const countsMap = new Map<string, { count: number; logoId?: string; domain?: string }>();
     for (const art of resolvedArticlesForSymbol) {
       const src = (art.source || '').trim();
       if (src) {
-        countsMap.set(src, (countsMap.get(src) || 0) + 1);
+        const existing = countsMap.get(src);
+        if (existing) {
+          existing.count += 1;
+          if (!existing.logoId && art.sourceLogoId) existing.logoId = art.sourceLogoId;
+          if (!existing.domain && art.sourceDomain) existing.domain = art.sourceDomain;
+        } else {
+          countsMap.set(src, {
+            count: 1,
+            logoId: art.sourceLogoId,
+            domain: art.sourceDomain,
+          });
+        }
       }
     }
 
     return Array.from(countsMap.entries())
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([name, count]) => ({ name, count }));
+      .sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
+      .map(([name, meta]) => ({
+        name,
+        count: meta.count,
+        logoId: meta.logoId,
+        domain: meta.domain,
+      }));
   }, [resolvedArticlesForSymbol]);
 
   // Automatically reset selectedSourceFilter to 'all' if selected source no longer exists
@@ -580,11 +579,6 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     });
   }, [preSentimentArticles, selectedSentimentFilter]);
 
-  useEffect(() => {
-    const raf = requestAnimationFrame(updateScrollButtons);
-    return () => cancelAnimationFrame(raf);
-  }, [filteredArticles.length, isLoadingNews, updateScrollButtons]);
-
   const formatCategoryLabel = (cat?: string) => {
     const raw = (cat || '').trim().toLowerCase();
     if (!raw) return '';
@@ -644,7 +638,6 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
       {/* Scrollable Feed Wrapper */}
       <div
         ref={scrollContainerRef}
-        onScroll={updateScrollButtons}
         className="w-full h-full overflow-y-auto overscroll-y-contain relative z-10"
         style={{
           WebkitOverflowScrolling: 'touch',
@@ -711,16 +704,20 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                   aria-selected={isSelected}
                   type="button"
                   onClick={() => handleRegionChange(opt.id)}
-                  className={`h-8 px-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 min-w-0 ${
+                  className={`h-8 px-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 min-w-0 border ${
                     isSelected
-                      ? 'bg-[#121110] dark:bg-[#f5f2eb] text-[#faf7ef] dark:text-[#121110] shadow-xs'
-                      : 'text-[#5c5448] dark:text-[#b4ab9d] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      ? 'bg-[#faf7ef] dark:bg-[#2a2520] text-[#121110] dark:text-[#f5f2eb] border-[#ddd3c2] dark:border-[#3e372f] shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
+                      : 'border-transparent text-[#5c5448] dark:text-[#b4ab9d] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
                   }`}
                 >
                   {opt.id === 'all' ? (
-                    <Globe className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                    <Globe
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        isSelected ? 'text-[#ea580c] dark:text-[#fb923c]' : 'opacity-80'
+                      }`}
+                    />
                   ) : (
-                    <CountryFlagIcon country={opt.id.toUpperCase()} size={11} className="shrink-0" />
+                    <CountryFlagIcon country={opt.id.toUpperCase()} size={12} className="shrink-0" />
                   )}
                   <span className="sm:hidden whitespace-nowrap">{opt.shortLabel}</span>
                   <span className="hidden sm:inline whitespace-nowrap">{opt.fullLabel}</span>
@@ -729,7 +726,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
             })}
           </div>
 
-          {/* Clean 4-Column Sentiment Segmented Filter with Live Counts */}
+          {/* Clean 4-Column Sentiment Segmented Filter with Symbols & Live Counts */}
           <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#efe9dc] dark:bg-[#1b1815] border border-[#e3dac9] dark:border-[#2e2923]">
             {(['all', 'bullish', 'bearish', 'neutral'] as const).map((sent) => {
               const isSelected = selectedSentimentFilter === sent;
@@ -743,24 +740,42 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                   : sent === 'bearish'
                   ? 'bg-[#b04b36] text-[#faf7ef] shadow-xs'
                   : sent === 'neutral'
-                  ? 'bg-[#4f4940] text-[#faf7ef] shadow-xs'
+                  ? 'bg-[#6d6458] text-[#faf7ef] shadow-xs'
                   : 'bg-[#ea580c] text-[#faf7ef] shadow-xs';
+              const SentimentIcon =
+                sent === 'bullish'
+                  ? TrendingUp
+                  : sent === 'bearish'
+                  ? TrendingDown
+                  : sent === 'neutral'
+                  ? Minus
+                  : Layers;
+              const iconTone = isSelected
+                ? 'text-current opacity-95'
+                : sent === 'bullish'
+                ? 'text-[#2f6b43] dark:text-[#6ec089]'
+                : sent === 'bearish'
+                ? 'text-[#b04b36] dark:text-[#eb8c76]'
+                : sent === 'neutral'
+                ? 'text-[#7c7468] dark:text-[#9c9488]'
+                : 'text-[#ea580c] dark:text-[#fb923c]';
               return (
                 <button
                   key={sent}
                   type="button"
                   id={`btn_news_sentiment_${sent}`}
                   onClick={() => setSelectedSentimentFilter(sent)}
-                  className={`h-8 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1 min-w-0 ${
+                  className={`h-8 px-0.5 sm:px-2 rounded-lg text-[10px] sm:text-xs font-semibold tracking-[-0.01em] sm:tracking-normal whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-0.5 sm:gap-1 min-w-0 ${
                     isSelected
                       ? activeClass
                       : 'text-[#5c5448] dark:text-[#b4ab9d] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
                   }`}
                 >
+                  <SentimentIcon className={`w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 ${iconTone}`} />
                   <span className="whitespace-nowrap">{label}</span>
                   <span
-                    className={`font-mono-num text-[10px] tabular-nums shrink-0 ${
-                      isSelected ? 'opacity-90' : 'opacity-60'
+                    className={`font-mono-num text-[9px] sm:text-[10px] tabular-nums shrink-0 ${
+                      isSelected ? 'opacity-90' : 'opacity-65'
                     }`}
                   >
                     {count}
@@ -821,7 +836,15 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                             : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
                         }`}
                       >
-                        <span className="truncate text-left">{sourceItem.name}</span>
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <NewsSourceLogo
+                            source={sourceItem.name}
+                            sourceLogoId={sourceItem.logoId}
+                            sourceDomain={sourceItem.domain}
+                            size="sm"
+                          />
+                          <span className="truncate text-left">{sourceItem.name}</span>
+                        </span>
                         <span className={`font-mono-num text-[10px] tabular-nums shrink-0 ${isSelected ? 'opacity-90' : 'opacity-65'}`}>
                           {sourceItem.count}
                         </span>
@@ -914,27 +937,37 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                       aria-label="Menerjemahkan artikel ke Bahasa Indonesia"
                       className="p-4 sm:p-5 fintech-card rounded-2xl flex flex-col justify-between gap-3"
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <div className="flex items-center gap-1.5 min-w-0 text-[#716d66] dark:text-[#a69e91] truncate">
-                          <span className="font-semibold text-[#121110] dark:text-[#e7e2d8] whitespace-nowrap shrink-0">
-                            {art.source || 'Warta Pasar'}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <div className="flex items-center gap-1.5 min-w-0 text-[#716d66] dark:text-[#a69e91]">
+                            <NewsSourceLogo
+                              source={art.source || 'Warta Pasar'}
+                              sourceLogoId={art.sourceLogoId}
+                              sourceDomain={art.sourceDomain}
+                              size="sm"
+                            />
+                            <span className="font-semibold text-[#121110] dark:text-[#e7e2d8] truncate">
+                              {art.source || 'Warta Pasar'}
+                            </span>
+                            {newsRegion === 'all' && art.region && (
+                              <>
+                                <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e] shrink-0">·</span>
+                                <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-semibold uppercase tracking-wide shrink-0 text-[#5c5448] dark:text-[#b4ab9d]">
+                                  <CountryFlagIcon country={art.region.toUpperCase()} size={9} />
+                                  {art.region.toUpperCase()}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <span className="text-[10.5px] font-semibold text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap shrink-0">
+                            Menerjemahkan...
                           </span>
-                          {newsRegion === 'all' && art.region && (
-                            <>
-                              <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
-                              <span className="font-mono-num text-[10px] font-semibold uppercase tracking-wide shrink-0 text-[#5c5448] dark:text-[#b4ab9d]">
-                                {art.region.toUpperCase()}
-                              </span>
-                            </>
-                          )}
-                          <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
-                          <span className="font-mono-num truncate">
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10.5px] text-[#7c7468] dark:text-[#9c9488] leading-tight">
+                          <span className="font-mono-num">
                             {formatNewsTimeAgo(art.published, language)}
                           </span>
                         </div>
-                        <span className="text-[10.5px] font-semibold text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap shrink-0">
-                          Menerjemahkan...
-                        </span>
                       </div>
 
                       <div className="space-y-2 py-0.5">
@@ -972,50 +1005,70 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                     translate="no"
                     className="group relative p-4 sm:p-5 fintech-card hover:border-[#ea580c]/50 dark:hover:border-[#ea580c]/60 rounded-2xl transition-colors cursor-pointer flex flex-col justify-between gap-3 notranslate"
                   >
-                    {/* Clean Editorial Metadata Line (no stacked pill boxes) */}
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <div className="flex items-center gap-1.5 min-w-0 text-[#716d66] dark:text-[#a69e91] truncate">
-                        <span className="font-semibold text-[#121110] dark:text-[#e7e2d8] whitespace-nowrap shrink-0">
-                          {art.source || 'Warta Pasar'}
-                        </span>
-                        {newsRegion === 'all' && art.region && (
-                          <>
-                            <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
-                            <span className="font-mono-num text-[10px] font-semibold uppercase tracking-wide shrink-0 text-[#5c5448] dark:text-[#b4ab9d]">
-                              {art.region.toUpperCase()}
-                            </span>
-                          </>
-                        )}
-                        {categoryLabel && (
-                          <>
-                            <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
-                            <span className="whitespace-nowrap truncate">{categoryLabel}</span>
-                          </>
-                        )}
-                        <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
-                        <span className="font-mono-num truncate">
-                          {formatNewsTimeAgo(art.published, language)}
+                    {/* Clean Two-Row Editorial Metadata Header (zero truncation on mobile) */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5 min-w-0 text-[#716d66] dark:text-[#a69e91]">
+                          <NewsSourceLogo
+                            source={art.source || 'Warta Pasar'}
+                            sourceLogoId={art.sourceLogoId}
+                            sourceDomain={art.sourceDomain}
+                            size="sm"
+                          />
+                          <span className="font-semibold text-[#121110] dark:text-[#e7e2d8] truncate">
+                            {art.source || 'Warta Pasar'}
+                          </span>
+                          {newsRegion === 'all' && art.region && (
+                            <>
+                              <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e] shrink-0">·</span>
+                              <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-semibold uppercase tracking-wide shrink-0 text-[#5c5448] dark:text-[#b4ab9d]">
+                                <CountryFlagIcon country={art.region.toUpperCase()} size={9} />
+                                {art.region.toUpperCase()}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        {/* Quiet Inline Sentiment Label with Icon */}
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+                            sentiment === 'bullish'
+                              ? 'text-[#2f6b43] dark:text-[#6ec089]'
+                              : sentiment === 'bearish'
+                              ? 'text-[#b04b36] dark:text-[#eb8c76]'
+                              : 'text-[#7c7468] dark:text-[#9c9488]'
+                          }`}
+                        >
+                          {sentiment === 'bullish' ? (
+                            <TrendingUp className="w-3 h-3 shrink-0" />
+                          ) : sentiment === 'bearish' ? (
+                            <TrendingDown className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <Minus className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>
+                            {sentiment === 'bullish'
+                              ? 'Bullish'
+                              : sentiment === 'bearish'
+                              ? 'Bearish'
+                              : language === 'us'
+                              ? 'Neutral'
+                              : 'Netral'}
+                          </span>
                         </span>
                       </div>
 
-                      {/* Quiet Inline Sentiment Label */}
-                      <span
-                        className={`text-[11px] font-bold whitespace-nowrap shrink-0 ${
-                          sentiment === 'bullish'
-                            ? 'text-[#2f6b43] dark:text-[#6ec089]'
-                            : sentiment === 'bearish'
-                            ? 'text-[#b04b36] dark:text-[#eb8c76]'
-                            : 'text-[#7c7468] dark:text-[#9c9488]'
-                        }`}
-                      >
-                        {sentiment === 'bullish'
-                          ? 'Bullish'
-                          : sentiment === 'bearish'
-                          ? 'Bearish'
-                          : language === 'us'
-                          ? 'Neutral'
-                          : 'Netral'}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-[#7c7468] dark:text-[#9c9488] leading-tight">
+                        {categoryLabel && (
+                          <>
+                            <span className="font-medium text-[#5c5448] dark:text-[#b4ab9d]">{categoryLabel}</span>
+                            <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
+                          </>
+                        )}
+                        <span className="font-mono-num">
+                          {formatNewsTimeAgo(art.published, language)}
+                        </span>
+                      </div>
                     </div>
 
                     {/* Headline & Optional Non-Duplicate Summary */}
@@ -1065,48 +1118,8 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
       </div>
       </div>
 
-      {/* Floating Arrow Up / Down Scroll Controls (matching Community style) */}
-      <div
-        className="pointer-events-none absolute right-3 sm:right-5 z-20 flex flex-col gap-2"
-        style={{
-          bottom: 'calc(76px + max(10px, env(safe-area-inset-bottom, 0px)))',
-        }}
-      >
-        <AnimatePresence>
-          {showScrollUp && (
-            <motion.button
-              key="news-scroll-up"
-              id="btn_news_scroll_up"
-              initial={{ opacity: 0, scale: 0.85, y: 4 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.85, y: 4 }}
-              type="button"
-              onClick={scrollToTop}
-              aria-label="Gulir ke atas"
-              title="Gulir ke atas"
-              className="pointer-events-auto w-9 h-9 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
-            >
-              <ArrowUp className="w-4 h-4" />
-            </motion.button>
-          )}
-          {showScrollDown && (
-            <motion.button
-              key="news-scroll-down"
-              id="btn_news_scroll_down"
-              initial={{ opacity: 0, scale: 0.85, y: 4 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.85, y: 4 }}
-              type="button"
-              onClick={scrollToBottom}
-              aria-label="Gulir ke bawah"
-              title="Gulir ke bawah"
-              className="pointer-events-auto w-9 h-9 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
-            >
-              <ArrowDown className="w-4 h-4" />
-            </motion.button>
-          )}
-        </AnimatePresence>
-      </div>
+      {/* Floating Arrow Up / Down Scroll Controls */}
+      <FloatingScrollButtons containerRef={scrollContainerRef} idPrefix="news" />
 
       {/* Full-Page Article Reader View */}
       <AnimatePresence>

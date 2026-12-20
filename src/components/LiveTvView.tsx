@@ -20,6 +20,7 @@ import {
 } from '../data/tvChannelsData';
 import { tvHealthService } from '../services/tvHealthService';
 import { TvChannelDrawerModal } from './TvChannelDrawerModal';
+import { FloatingScrollButtons } from './FloatingScrollButtons';
 import { LiveTvPlayerSkeleton, TvScheduleSkeleton } from './SkeletonLoader';
 import { BTN_ACTIVE_FINTECH, BTN_BADGE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import {
@@ -158,6 +159,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
 
   // Active channel reference to avoid race conditions when switching channels rapidly
   const currentChannelRef = useRef<TvChannelItem>(currentChannel);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   currentChannelRef.current = currentChannel;
 
   // Real-time dynamic TV Schedule state (strictly fetched via MasterFX Schedule Engine)
@@ -902,9 +904,11 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
   }, []);
 
   return (
+    <div className="w-full h-full relative overflow-hidden bg-[#f6f2e9] dark:bg-[#0f0e0d] font-['Plus_Jakarta_Sans',sans-serif]">
     <div
       id="live_tv_page_view"
-      className="w-full h-full flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] overflow-y-auto overscroll-y-contain font-['Plus_Jakarta_Sans',sans-serif] relative"
+      ref={scrollContainerRef}
+      className="w-full h-full flex flex-col overflow-y-auto overscroll-y-contain relative"
       style={{
         WebkitOverflowScrolling: 'touch',
         touchAction: 'pan-y',
@@ -947,7 +951,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
       )}
 
       {/* Main Body */}
-      <div className={`flex-1 px-3 sm:px-6 ${hideHeader && topTabsSlot ? 'pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(68px+max(10px,env(safe-area-inset-top,10px)))] pb-24 sm:pb-24 max-w-4xl lg:max-w-6xl' : hideHeader ? 'pt-[calc(108px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(112px+max(10px,env(safe-area-inset-top,10px)))] pb-24 sm:pb-24 max-w-4xl lg:max-w-6xl' : 'pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))] pb-64 sm:pb-72 max-w-4xl lg:max-w-6xl'} w-full mx-auto flex flex-col gap-3.5 sm:gap-4`}>
+      <div className={`flex-1 px-3 sm:px-6 ${hideHeader && topTabsSlot ? 'pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(68px+max(10px,env(safe-area-inset-top,10px)))] pb-28 sm:pb-28 max-w-4xl lg:max-w-6xl' : hideHeader ? 'pt-[calc(108px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(112px+max(10px,env(safe-area-inset-top,10px)))] pb-28 sm:pb-28 max-w-4xl lg:max-w-6xl' : 'pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))] pb-64 sm:pb-72 max-w-4xl lg:max-w-6xl'} w-full mx-auto flex flex-col gap-3.5 sm:gap-4`}>
         {topTabsSlot && (
           <div className="w-full shrink-0">{topTabsSlot}</div>
         )}
@@ -1677,6 +1681,14 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
 
         <div className="h-6 pointer-events-none shrink-0" />
       </div>
+    </div>
+
+      {/* Floating Arrow Up / Down Scroll Controls */}
+      <FloatingScrollButtons
+        containerRef={scrollContainerRef}
+        idPrefix="tv"
+        isActive={isActiveTab}
+      />
 
       {/* Full Catalog Channel Drawer Modal */}
       <TvChannelDrawerModal
