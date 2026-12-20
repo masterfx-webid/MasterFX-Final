@@ -109,6 +109,291 @@ export function cleanAiResponseText(raw: string): string {
   return text;
 }
 
+export function cleanPrexzyPlainText(raw: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  let text = raw;
+
+  if (/^(?:The user is requesting|We need to|Let's analyze|Thinking:)/i.test(text.trim()) && text.includes('\n---\n')) {
+    text = text.split('\n---\n').slice(1).join('\n').trim();
+  }
+
+  text = text
+    .replace(/\\+u003c/gi, '<')
+    .replace(/\\+u003e/gi, '>')
+    .replace(/\\+u0026/gi, '&')
+    .replace(/\\+u0022/gi, '"')
+    .replace(/\\+u0027/gi, "'")
+    .replace(/\\+u00a0/gi, ' ')
+    .replace(/(?:\\)?u003c/gi, '<')
+    .replace(/(?:\\)?u003e/gi, '>')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ');
+
+  return text.trim();
+}
+
+export interface PrexzyOnlineResult {
+  text: string;
+  model: string;
+  modelName: string;
+  elapsedMs: number;
+}
+
+export async function generateWithPrexzyOnline(
+  rawPrompt: string,
+  options: {
+    preferredModel?: string;
+    signal?: AbortSignal;
+    maxTotalMs?: number;
+    waveTimeoutMs?: number;
+    preferFastBatch?: boolean;
+  } = {}
+): Promise<PrexzyOnlineResult | null> {
+  const trimmedPrompt = (rawPrompt || '').trim();
+  if (!trimmedPrompt) return null;
+  if (options.signal?.aborted) return null;
+
+  const selectedMasterfxModel = normalizeMasterfxModelId(
+    options.preferredModel || MASTERFX_DEFAULT_MODEL
+  );
+
+  const masterfxSnapshot = await fetchMasterfxPrexzyCatalog(false);
+  const masterfxCatalog = masterfxSnapshot.models;
+  if (!masterfxCatalog || masterfxCatalog.length === 0) return null;
+
+  const preferredEp =
+    masterfxCatalog.find((c) => c.id === selectedMasterfxModel) ||
+    masterfxCatalog.find((c) => c.id === MASTERFX_DEFAULT_MODEL) ||
+    masterfxCatalog[0];
+
+  const baselineFastOrder = ['chatpro', 'ark', 'concise', 'powerbrain', 'gemini', 'openindex', 'ai-seek', 'aiw3'];
+  const baselineRank = (id: string) => {
+    const idx = baselineFastOrder.indexOf(id);
+    return idx === -1 ? 99 : idx;
+  };
+
+  const nowMs = Date.now();
+  const isPreferredCoolingDown = isMasterfxEndpointCoolingDown(preferredEp.id, nowMs);
+
+  const sortByHealthAndLatency = (a: MasterfxEndpointMeta, b: MasterfxEndpointMeta) => {
+    const latA = getMasterfxEndpointLatency(a.id);
+    const latB = getMasterfxEndpointLatency(b.id);
+    const finiteA = Number.isFinite(latA);
+    const finiteB = Number.isFinite(latB);
+    if (finiteA && finiteB && Math.abs(latA - latB) > 250) {
+      return latA - latB;
+    }
+    if (finiteA !== finiteB) {
+      return finiteA ? -1 : 1;
+    }
+    const rankDiff = baselineRank(a.id) - baselineRank(b.id);
+    if (rankDiff !== 0) return rankDiff;
+    if (a.category !== b.category) {
+      return a.category === 'llm' ? -1 : 1;
+    }
+    return a.name.localeCompare(b.name);
+  };
+
+  // Primary backup pool: featured/fast models not currently cooling down
+  const featuredBackups = masterfxCatalog
+    .filter(
+      (c) =>
+        c.id !== preferredEp.id &&
+        (c.featured || baselineFastOrder.includes(c.id)) &&
+        !isMasterfxEndpointCoolingDown(c.id, nowMs)
+    )
+    .sort(sortByHealthAndLatency);
+
+  // Extended backup pool: any other healthy/online catalog model if featured models are offline
+  const featuredBackupIds = new Set(featuredBackups.map((c) => c.id));
+  const extendedBackups = masterfxCatalog
+    .filter(
+      (c) =>
+        c.id !== preferredEp.id &&
+        !featuredBackupIds.has(c.id) &&
+        !isMasterfxEndpointCoolingDown(c.id, nowMs)
+    )
+    .sort(sortByHealthAndLatency)
+    .slice(0, 14);
+
+  const healthyBackups = [...featuredBackups, ...extendedBackups];
+
+  const callSingleEndpoint = async (
+    ep: MasterfxEndpointMeta,
+    method: 'POST' | 'GET',
+    timeoutMs: number,
+    raceSignal: AbortSignal
+  ): Promise<{ ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null> => {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const onRaceAbort = () => controller.abort();
+    raceSignal.addEventListener('abort', onRaceAbort, { once: true });
+
+    const paramName = ep.paramName || 'prompt';
+
+    try {
+      const fittedPrompt = fitPromptForEndpoint(trimmedPrompt, ep.id, method);
+      const targetUrl =
+        method === 'GET'
+          ? `${ep.baseUrl}?${encodeURIComponent(paramName)}=${encodeURIComponent(fittedPrompt)}`
+          : ep.baseUrl;
+
+      const resp = await fetch(targetUrl, {
+        method,
+        headers:
+          method === 'POST'
+            ? { 'Content-Type': 'application/json', Accept: 'application/json' }
+            : { Accept: 'application/json' },
+        body: method === 'POST' ? JSON.stringify({ [paramName]: fittedPrompt }) : undefined,
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+      raceSignal.removeEventListener('abort', onRaceAbort);
+
+      if (!resp.ok && ep.supportsGet && (resp.status === 400 || resp.status === 404 || resp.status === 405)) {
+        if (method === 'POST') {
+          return callSingleEndpoint(ep, 'GET', Math.max(2500, timeoutMs - (Date.now() - startedAt)), raceSignal);
+        }
+      }
+
+      if (!resp.ok) {
+        if (resp.status >= 500) {
+          recordMasterfxEndpointFailure(ep.id);
+        }
+        return null;
+      }
+
+      const rawBody = await resp.text();
+      const text = extractPrexzyResponseText(rawBody, ep.id);
+      if (!text) {
+        if (/"status"\s*:\s*false/.test(rawBody)) {
+          recordMasterfxEndpointFailure(ep.id);
+        }
+        return null;
+      }
+
+      const elapsedMs = Math.max(1, Date.now() - startedAt);
+      recordMasterfxEndpointSuccess(ep.id, elapsedMs);
+      return { ep, text, elapsedMs };
+    } catch {
+      clearTimeout(timeoutId);
+      raceSignal.removeEventListener('abort', onRaceAbort);
+      if (!raceSignal.aborted) {
+        recordMasterfxEndpointFailure(ep.id, 30 * 1000);
+      }
+      return null;
+    }
+  };
+
+  // For batch translation, skip GET-only endpoints if prompt is long so JSON never truncates
+  const rawOrder: MasterfxEndpointMeta[] = isPreferredCoolingDown
+    ? [...healthyBackups, preferredEp]
+    : [preferredEp, ...healthyBackups];
+  const raceOrder = options.preferFastBatch && trimmedPrompt.length > 1200
+    ? [
+        ...rawOrder.filter((ep) => (ep.paramName || 'prompt') === 'prompt'),
+        ...rawOrder.filter((ep) => (ep.paramName || 'prompt') !== 'prompt'),
+      ]
+    : rawOrder;
+
+  const waveTimeoutMs = options.waveTimeoutMs ?? 8000;
+  const maxTotalMs = options.maxTotalMs ?? 11500;
+
+  const winner = await new Promise<{ ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null>((resolve) => {
+    const raceController = new AbortController();
+    let settled = false;
+    let startedCount = 0;
+    let completedCount = 0;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+
+    const cleanup = () => {
+      for (const t of timers) clearTimeout(t);
+      timers.length = 0;
+      options.signal?.removeEventListener('abort', onClientAbort);
+    };
+
+    const finish = (result: { ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      raceController.abort();
+      resolve(result);
+    };
+
+    const onClientAbort = () => finish(null);
+    options.signal?.addEventListener('abort', onClientAbort, { once: true });
+
+    const launchBatch = (entries: MasterfxEndpointMeta[], timeoutMs: number) => {
+      if (settled || entries.length === 0) return;
+      for (const ep of entries) {
+        startedCount += 1;
+        const preferredMethod: 'POST' | 'GET' = (ep.paramName || 'prompt') === 'prompt' ? 'POST' : 'GET';
+        void callSingleEndpoint(ep, preferredMethod, timeoutMs, raceController.signal).then((res) => {
+          completedCount += 1;
+          if (settled) return;
+          if (res && res.text.trim().length > 0) {
+            finish(res);
+            return;
+          }
+          if (completedCount === startedCount) {
+            if (startedCount < raceOrder.length) {
+              launchBatch(raceOrder.slice(startedCount, startedCount + 3), Math.min(waveTimeoutMs, 6500));
+            } else {
+              finish(null);
+            }
+          }
+        });
+      }
+    };
+
+    const firstWaveCount = isPreferredCoolingDown || options.preferFastBatch
+      ? Math.min(3, raceOrder.length)
+      : 1;
+    launchBatch(raceOrder.slice(0, firstWaveCount), waveTimeoutMs);
+
+    if (!isPreferredCoolingDown && !options.preferFastBatch && raceOrder.length > 1) {
+      timers.push(
+        setTimeout(() => {
+          if (!settled && startedCount < Math.min(4, raceOrder.length)) {
+            launchBatch(raceOrder.slice(startedCount, Math.min(4, raceOrder.length)), Math.min(waveTimeoutMs, 7500));
+          }
+        }, 750)
+      );
+    }
+
+    if (raceOrder.length > 4) {
+      timers.push(
+        setTimeout(() => {
+          if (!settled && startedCount < raceOrder.length) {
+            launchBatch(raceOrder.slice(startedCount, startedCount + 6), Math.min(waveTimeoutMs, 6500));
+          }
+        }, options.preferFastBatch ? 2200 : 2800)
+      );
+    }
+
+    timers.push(
+      setTimeout(() => {
+        finish(null);
+      }, maxTotalMs)
+    );
+  });
+
+  if (!winner || !winner.text.trim()) return null;
+  return {
+    text: winner.text,
+    model: winner.ep.id,
+    modelName: winner.ep.name,
+    elapsedMs: winner.elapsedMs,
+  };
+}
+
 export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promise<Response> {
   try {
     let prompt = '';
@@ -181,229 +466,11 @@ export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promis
       return errorResponse('Permintaan dibatalkan oleh klien', 499);
     }
 
-    // =========================================================================
-    // MasterFX AI (Live dynamic catalog + hedged failover)
-    // =========================================================================
-    const masterfxSnapshot = await fetchMasterfxPrexzyCatalog(false);
-    const masterfxCatalog = masterfxSnapshot.models;
-    const preferredEp =
-      masterfxCatalog.find((c) => c.id === selectedMasterfxModel) ||
-      masterfxCatalog.find((c) => c.id === MASTERFX_DEFAULT_MODEL) ||
-      masterfxCatalog[0];
-
-    const baselineFastOrder = ['chatpro', 'ark', 'concise', 'powerbrain', 'gemini', 'openindex', 'ai-seek', 'aiw3'];
-    const baselineRank = (id: string) => {
-      const idx = baselineFastOrder.indexOf(id);
-      return idx === -1 ? 99 : idx;
-    };
-
-    const nowMs = Date.now();
-    const isPreferredCoolingDown = isMasterfxEndpointCoolingDown(preferredEp.id, nowMs);
-
-    // Primary backup pool: featured/fast models not currently cooling down
-    const featuredBackups = masterfxCatalog
-      .filter(
-        (c) =>
-          c.id !== preferredEp.id &&
-          (c.featured || baselineFastOrder.includes(c.id)) &&
-          !isMasterfxEndpointCoolingDown(c.id, nowMs)
-      )
-      .sort((a, b) => {
-        const latA = getMasterfxEndpointLatency(a.id);
-        const latB = getMasterfxEndpointLatency(b.id);
-        const finiteA = Number.isFinite(latA);
-        const finiteB = Number.isFinite(latB);
-        if (finiteA && finiteB && Math.abs(latA - latB) > 250) {
-          return latA - latB;
-        }
-        if (finiteA !== finiteB) {
-          return finiteA ? -1 : 1;
-        }
-        return baselineRank(a.id) - baselineRank(b.id);
-      });
-
-    // Extended backup pool: any other healthy/online catalog model if featured models are offline
-    const featuredBackupIds = new Set(featuredBackups.map((c) => c.id));
-    const extendedBackups = masterfxCatalog
-      .filter(
-        (c) =>
-          c.id !== preferredEp.id &&
-          !featuredBackupIds.has(c.id) &&
-          !isMasterfxEndpointCoolingDown(c.id, nowMs)
-      )
-      .sort((a, b) => {
-        const latA = getMasterfxEndpointLatency(a.id);
-        const latB = getMasterfxEndpointLatency(b.id);
-        const finiteA = Number.isFinite(latA);
-        const finiteB = Number.isFinite(latB);
-        if (finiteA !== finiteB) {
-          return finiteA ? -1 : 1;
-        }
-        if (finiteA && finiteB && Math.abs(latA - latB) > 250) {
-          return latA - latB;
-        }
-        if (a.category !== b.category) {
-          return a.category === 'llm' ? -1 : 1;
-        }
-        return a.name.localeCompare(b.name);
-      })
-      .slice(0, 10);
-
-    const healthyBackups = [...featuredBackups, ...extendedBackups];
-
-    const callSingleEndpoint = async (
-      ep: MasterfxEndpointMeta,
-      method: 'POST' | 'GET',
-      timeoutMs: number,
-      raceSignal: AbortSignal
-    ): Promise<{ ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null> => {
-      const startedAt = Date.now();
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-      const onRaceAbort = () => controller.abort();
-      raceSignal.addEventListener('abort', onRaceAbort, { once: true });
-
-      const paramName = ep.paramName || 'prompt';
-
-      try {
-        const fittedPrompt = fitPromptForEndpoint(trimmedPrompt, ep.id, method);
-        const targetUrl =
-          method === 'GET'
-            ? `${ep.baseUrl}?${encodeURIComponent(paramName)}=${encodeURIComponent(fittedPrompt)}`
-            : ep.baseUrl;
-
-        const resp = await fetch(targetUrl, {
-          method,
-          headers:
-            method === 'POST'
-              ? { 'Content-Type': 'application/json', Accept: 'application/json' }
-              : { Accept: 'application/json' },
-          body: method === 'POST' ? JSON.stringify({ [paramName]: fittedPrompt }) : undefined,
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeoutId);
-        raceSignal.removeEventListener('abort', onRaceAbort);
-
-        // Try alternate HTTP method if unsupported (400/404/405)
-        if (!resp.ok && ep.supportsGet && (resp.status === 400 || resp.status === 404 || resp.status === 405)) {
-          if (method === 'POST') {
-            return callSingleEndpoint(ep, 'GET', Math.max(2500, timeoutMs - (Date.now() - startedAt)), raceSignal);
-          }
-        }
-
-        if (!resp.ok) {
-          if (resp.status >= 500) {
-            recordMasterfxEndpointFailure(ep.id);
-          }
-          return null;
-        }
-
-        const rawBody = await resp.text();
-        const text = extractPrexzyResponseText(rawBody, ep.id);
-        if (!text) {
-          if (/"status"\s*:\s*false/.test(rawBody)) {
-            recordMasterfxEndpointFailure(ep.id);
-          }
-          return null;
-        }
-
-        const elapsedMs = Math.max(1, Date.now() - startedAt);
-        recordMasterfxEndpointSuccess(ep.id, elapsedMs);
-        return { ep, text, elapsedMs };
-      } catch {
-        clearTimeout(timeoutId);
-        raceSignal.removeEventListener('abort', onRaceAbort);
-        if (!raceSignal.aborted) {
-          recordMasterfxEndpointFailure(ep.id, 30 * 1000);
-        }
-        return null;
-      }
-    };
-
-    const raceOrder: MasterfxEndpointMeta[] = isPreferredCoolingDown
-      ? [...healthyBackups, preferredEp]
-      : [preferredEp, ...healthyBackups];
-
-    const winner = await new Promise<{ ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null>((resolve) => {
-      const raceController = new AbortController();
-      let settled = false;
-      let startedCount = 0;
-      let completedCount = 0;
-      const timers: ReturnType<typeof setTimeout>[] = [];
-
-      const cleanup = () => {
-        for (const t of timers) clearTimeout(t);
-        timers.length = 0;
-        req.signal?.removeEventListener('abort', onClientAbort);
-      };
-
-      const finish = (result: { ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        raceController.abort();
-        resolve(result);
-      };
-
-      const onClientAbort = () => finish(null);
-      req.signal?.addEventListener('abort', onClientAbort, { once: true });
-
-      const launchBatch = (entries: MasterfxEndpointMeta[], timeoutMs: number) => {
-        if (settled || entries.length === 0) return;
-        for (const ep of entries) {
-          startedCount += 1;
-          const preferredMethod: 'POST' | 'GET' = (ep.paramName || 'prompt') === 'prompt' ? 'POST' : 'GET';
-          void callSingleEndpoint(ep, preferredMethod, timeoutMs, raceController.signal).then((res) => {
-            completedCount += 1;
-            if (settled) return;
-            if (res && res.text.trim().length > 0) {
-              finish(res);
-              return;
-            }
-            // If all launched endpoints failed early, immediately trigger the next wave without waiting
-            if (completedCount === startedCount) {
-              if (startedCount < raceOrder.length) {
-                launchBatch(raceOrder.slice(startedCount, startedCount + 3), 6500);
-              } else {
-                finish(null);
-              }
-            }
-          });
-        }
-      };
-
-      const firstWaveCount = isPreferredCoolingDown ? Math.min(4, raceOrder.length) : 1;
-      launchBatch(raceOrder.slice(0, firstWaveCount), 8000);
-
-      // Hedge wave 2 after 750ms so slow/stalled preferred endpoint never delays the user
-      if (!isPreferredCoolingDown && raceOrder.length > 1) {
-        timers.push(
-          setTimeout(() => {
-            if (!settled && startedCount < Math.min(4, raceOrder.length)) {
-              launchBatch(raceOrder.slice(startedCount, Math.min(4, raceOrder.length)), 7500);
-            }
-          }, 750)
-        );
-      }
-
-      // Hedge wave 3 after 2800ms if nothing replied yet (bounded batch of up to 6)
-      if (raceOrder.length > 4) {
-        timers.push(
-          setTimeout(() => {
-            if (!settled && startedCount < raceOrder.length) {
-              launchBatch(raceOrder.slice(startedCount, startedCount + 6), 6500);
-            }
-          }, 2800)
-        );
-      }
-
-      // Hard overall budget so request never hangs
-      timers.push(
-        setTimeout(() => {
-          finish(null);
-        }, 11500)
-      );
+    const winner = await generateWithPrexzyOnline(trimmedPrompt, {
+      preferredModel: selectedMasterfxModel,
+      signal: req.signal,
+      maxTotalMs: 11500,
+      waveTimeoutMs: 8000,
     });
 
     if (req.signal?.aborted) {
@@ -413,8 +480,8 @@ export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promis
     if (winner && winner.text.trim().length > 0) {
       aiResponseCache.set(cacheKey, {
         response: winner.text,
-        model: winner.ep.id,
-        modelName: winner.ep.name,
+        model: winner.model,
+        modelName: winner.modelName,
         timestamp: Date.now(),
       });
 
@@ -423,9 +490,9 @@ export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promis
           status: true,
           engine: 'masterfx',
           provider: 'masterfx',
-          service: `Mentor Trading MasterFX (${winner.ep.name})`,
-          model: winner.ep.id,
-          modelName: winner.ep.name,
+          service: `Mentor Trading MasterFX (${winner.modelName})`,
+          model: winner.model,
+          modelName: winner.modelName,
           latencyMs: winner.elapsedMs,
           response: cleanAiResponseText(winner.text),
           symbol,

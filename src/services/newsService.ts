@@ -4,6 +4,7 @@ import {
   cleanFinancialText,
   isAlreadyIndonesian,
 } from './newsTranslator';
+import { aiConfigService } from './aiConfigService';
 
 export interface NewsResponse {
   status: string;
@@ -214,17 +215,32 @@ export async function translateTextClientAsync(text: string): Promise<string> {
   return trans || text;
 }
 
-export function isCorruptTitleId(text?: string): boolean {
+export function isCorruptTitleId(text?: string, originalText?: string): boolean {
   if (!text || !text.trim()) return true;
   const trimmed = text.trim();
-  // Detect leftover entity placeholders or awkward literal translations
   const corruptPatterns = [
     /\b(__ENT_\d+__|___ENT_\d+___)\b/i,
     /\b(Hubungan yang dimainkan|Level untuk ditonton)\b/i,
     /\b(one-week high on softer|a one-week high pada hari)\b/i,
+    /^(maaf|sorry|saya tidak dapat|i cannot|as an ai|sebagai ai)\b/i,
   ];
   if (corruptPatterns.some((p) => p.test(trimmed))) return true;
-  return !isAlreadyIndonesian(trimmed);
+  if (isAlreadyIndonesian(trimmed)) return false;
+
+  // If distinct from original text, accept Indonesian financial translations heavy with tickers/brand names
+  // unless English stop-words still clearly dominate.
+  if (originalText && trimmed.toLowerCase() !== originalText.trim().toLowerCase()) {
+    const words = trimmed.toLowerCase().split(/[\s,.;:!?()"'“”/]+/).filter(Boolean);
+    if (words.length === 0) return true;
+    const stopWords = new Set(['the', 'and', 'with', 'from', 'after', 'before', 'while', 'amid', 'are', 'were', 'was', 'its', 'that', 'this', 'have', 'has', 'for', 'into', 'over']);
+    let enHits = 0;
+    for (const w of words) {
+      if (stopWords.has(w)) enHits++;
+    }
+    return enHits / words.length > 0.25;
+  }
+
+  return true;
 }
 
 export function cleanIndonesianMarketText(text?: string): string {
@@ -235,8 +251,8 @@ export function sanitizeArticleSummary(art: any): NewsArticleSummary {
   if (!art) return {} as NewsArticleSummary;
   const rawTitle = safeString(art.title) || 'Market News';
   let rawTitleId = safeString(art.titleId) || undefined;
-  if (!rawTitleId || rawTitleId === rawTitle || isCorruptTitleId(rawTitleId)) {
-    rawTitleId = undefined;
+  if (!rawTitleId || (rawTitleId === rawTitle && !isAlreadyIndonesian(rawTitle)) || isCorruptTitleId(rawTitleId, rawTitle)) {
+    rawTitleId = isAlreadyIndonesian(rawTitle) ? cleanFinancialText(rawTitle) : undefined;
   } else {
     rawTitleId = cleanFinancialText(rawTitleId);
   }
@@ -249,8 +265,8 @@ export function sanitizeArticleSummary(art: any): NewsArticleSummary {
     preview = rawTitle;
   }
   let previewId = safeString(art.previewId) || undefined;
-  if (!previewId || previewId === preview || isCorruptTitleId(previewId)) {
-    previewId = undefined;
+  if (!previewId || (previewId === preview && !isAlreadyIndonesian(preview)) || isCorruptTitleId(previewId, preview)) {
+    previewId = isAlreadyIndonesian(preview) ? cleanFinancialText(preview) : undefined;
   } else {
     previewId = cleanFinancialText(previewId);
   }
@@ -276,6 +292,7 @@ export function sanitizeArticleSummary(art: any): NewsArticleSummary {
     storyPath: safeString(art.storyPath) || '',
     preview,
     previewId,
+    originalLanguage: safeString(art.originalLanguage) || undefined,
     sentiment: (art.sentiment === 'bullish' || art.sentiment === 'bearish' || art.sentiment === 'neutral') ? art.sentiment : 'neutral',
     relatedSymbols: Array.isArray(art.relatedSymbols)
       ? art.relatedSymbols.map((s: any) => ({
@@ -372,7 +389,7 @@ export async function translateTextsViaApi(texts: string[], targetLang: 'id' | '
   try {
     const res = await fetch('/api/translate', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: aiConfigService.getRequestHeaders(),
       body: JSON.stringify({ texts, targetLang }),
     });
     if (res.ok) {
@@ -382,7 +399,7 @@ export async function translateTextsViaApi(texts: string[], targetLang: 'id' | '
       }
     }
   } catch (err) {
-    console.warn('[translateTextsViaApi error, falling back to direct Google Translate engine]', err);
+    console.warn('[translateTextsViaApi error, falling back to direct translate]', err);
   }
 
   // Client-side direct Google Translate web endpoint fallback (Non-AI, Google GTX API)

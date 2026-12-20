@@ -31,6 +31,7 @@ import {
 } from '../services/newsService';
 import { newsPreloader } from '../services/newsPreloader';
 import { speechService } from '../services/speechService';
+import { isAlreadyIndonesian } from '../services/newsTranslator';
 import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
 import { PairIcon } from './PairIcon';
 import { ArticleDetailSkeleton } from './SkeletonLoader';
@@ -100,8 +101,10 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
   // Indonesian title (translated)
   const [indonesianTitle, setIndonesianTitle] = useState<string>(() => {
     const cached = newsPreloader.getCachedArticle(article.storyPath);
+    const origTitle = cached?.title || article.title;
+    if (isAlreadyIndonesian(origTitle)) return cleanIndonesianMarketText(origTitle);
     const candidate = cached?.titleId || article.titleId || '';
-    if (candidate && !isCorruptTitleId(candidate) && candidate !== article.title) {
+    if (candidate && !isCorruptTitleId(candidate, origTitle) && candidate !== origTitle) {
       return cleanIndonesianMarketText(candidate);
     }
     return '';
@@ -110,16 +113,24 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
   // Indonesian paragraphs (translated)
   const [indonesianParas, setIndonesianParas] = useState<string[]>(() => {
     const cached = newsPreloader.getCachedArticle(article.storyPath);
-    if (cached?.paragraphsId && cached.paragraphsId.length > 0 && !cached.paragraphsId.some((p) => isCorruptTitleId(p))) {
-      return cached.paragraphsId.map((p) => cleanIndonesianMarketText(p));
+    if (cached?.paragraphs && cached.paragraphs.length > 0 && cached.paragraphs.every((p) => isAlreadyIndonesian(p))) {
+      return cached.paragraphs.map((p) => cleanIndonesianMarketText(p));
     }
-    if (article.previewId && !isCorruptTitleId(article.previewId) && article.previewId !== article.preview) {
-      return [cleanIndonesianMarketText(article.previewId)];
+    if (cached?.paragraphsId && cached.paragraphsId.length > 0 && !cached.paragraphsId.some((p, i) => isCorruptTitleId(p, cached.paragraphs?.[i]))) {
+      return cached.paragraphsId.map((p) => cleanIndonesianMarketText(p));
     }
     return [];
   });
 
-  const [isTranslatingId, setIsTranslatingId] = useState<boolean>(false);
+  const [isTranslatingId, setIsTranslatingId] = useState<boolean>(() => {
+    const cached = newsPreloader.getCachedArticle(article.storyPath);
+    if (!cached || !cached.paragraphs || cached.paragraphs.length === 0) return false;
+    const titleReady = isAlreadyIndonesian(cached.title) || (Boolean(cached.titleId) && cached.titleId !== cached.title && !isCorruptTitleId(cached.titleId, cached.title));
+    const parasReady =
+      cached.paragraphs.every((p) => isAlreadyIndonesian(p)) ||
+      Boolean(cached.paragraphsId && cached.paragraphsId.length > 0 && !cached.paragraphsId.some((p, i) => isCorruptTitleId(p, cached.paragraphs?.[i])));
+    return !titleReady || !parasReady;
+  });
   const [isLoading, setIsLoading] = useState<boolean>(() => {
     const cached = newsPreloader.getCachedArticle(article.storyPath);
     return !cached || !cached.paragraphs || cached.paragraphs.length <= 1;
@@ -251,7 +262,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
         let offset = 0;
         if (needsTitle) {
           const transTitle = cleanIndonesianMarketText(translated[offset++]);
-          if (transTitle && !isCorruptTitleId(transTitle)) {
+          if (transTitle && !isCorruptTitleId(transTitle, titleToUse)) {
             setIndonesianTitle(transTitle);
             if (targetObj) targetObj.titleId = transTitle;
           }
@@ -323,19 +334,21 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
       setDetail(cached);
       setEnglishParas(cached.paragraphs);
 
-      const validTitleId = cached.titleId && !isCorruptTitleId(cached.titleId) && cached.titleId !== cached.title
+      const validTitleId = isAlreadyIndonesian(cached.title)
+        ? cleanIndonesianMarketText(cached.title)
+        : cached.titleId && !isCorruptTitleId(cached.titleId, cached.title) && cached.titleId !== cached.title
         ? cleanIndonesianMarketText(cached.titleId)
         : '';
-      const validParasId = cached.paragraphsId && cached.paragraphsId.length > 0 && !cached.paragraphsId.some((p) => isCorruptTitleId(p))
+      const validParasId = cached.paragraphs.every((p) => isAlreadyIndonesian(p))
+        ? cached.paragraphs.map((p) => cleanIndonesianMarketText(p))
+        : cached.paragraphsId && cached.paragraphsId.length > 0 && !cached.paragraphsId.some((p, i) => isCorruptTitleId(p, cached.paragraphs?.[i]))
         ? cached.paragraphsId.map((p) => cleanIndonesianMarketText(p))
         : [];
 
       setIndonesianTitle(validTitleId);
       setIndonesianParas(validParasId);
-      setIsTranslatingId(false);
       setIsLoading(false);
 
-      // If cached version lacks translation, trigger translation
       if (!validTitleId || validParasId.length === 0) {
         triggerTranslation(
           cached.title,
@@ -344,6 +357,8 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
           validParasId.length > 0,
           cached
         );
+      } else {
+        setIsTranslatingId(false);
       }
       return;
     }
@@ -352,7 +367,9 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
     setDetail(null);
     setEnglishParas(article.preview ? [article.preview] : []);
     setIndonesianTitle(
-      article.titleId && !isCorruptTitleId(article.titleId) && article.titleId !== article.title
+      isAlreadyIndonesian(article.title)
+        ? cleanIndonesianMarketText(article.title)
+        : article.titleId && !isCorruptTitleId(article.titleId, article.title) && article.titleId !== article.title
         ? cleanIndonesianMarketText(article.titleId)
         : ''
     );
@@ -369,10 +386,14 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
             setEnglishParas(res.paragraphs);
           }
 
-          const validTitleId = res.titleId && !isCorruptTitleId(res.titleId) && res.titleId !== res.title
+          const validTitleId = isAlreadyIndonesian(res.title)
+            ? cleanIndonesianMarketText(res.title)
+            : res.titleId && !isCorruptTitleId(res.titleId, res.title) && res.titleId !== res.title
             ? cleanIndonesianMarketText(res.titleId)
             : '';
-          const validParasId = res.paragraphsId && res.paragraphsId.length > 0 && !res.paragraphsId.some((p) => isCorruptTitleId(p))
+          const validParasId = res.paragraphs && res.paragraphs.length > 0 && res.paragraphs.every((p) => isAlreadyIndonesian(p))
+            ? res.paragraphs.map((p) => cleanIndonesianMarketText(p))
+            : res.paragraphsId && res.paragraphsId.length > 0 && !res.paragraphsId.some((p, i) => isCorruptTitleId(p, res.paragraphs?.[i]))
             ? res.paragraphsId.map((p) => cleanIndonesianMarketText(p))
             : [];
 
@@ -381,7 +402,6 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
             setIndonesianParas(validParasId);
           }
 
-          // Check if translation needed for title or paragraphs
           const needsTitleTrans = !validTitleId && Boolean(res.title);
           const needsParasTrans = validParasId.length === 0 && Boolean(res.paragraphs && res.paragraphs.length > 0);
 
@@ -398,7 +418,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                   let offset = 0;
                   if (needsTitleTrans) {
                     const transTitle = cleanIndonesianMarketText(translated[offset++]);
-                    if (transTitle && !isCorruptTitleId(transTitle)) {
+                    if (transTitle && !isCorruptTitleId(transTitle, res.title)) {
                       setIndonesianTitle(transTitle);
                       res.titleId = transTitle;
                     }
@@ -458,11 +478,13 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
     if (lang === 'us') {
       return detail?.title || article.title;
     }
+    const orig = detail?.title || article.title;
+    if (isAlreadyIndonesian(orig)) return cleanIndonesianMarketText(orig);
     const candidate = indonesianTitle || detail?.titleId || article.titleId;
-    if (candidate && !isCorruptTitleId(candidate) && candidate !== article.title) {
+    if (candidate && !isCorruptTitleId(candidate, orig) && candidate !== orig) {
       return cleanIndonesianMarketText(candidate);
     }
-    return detail?.title || article.title || '';
+    return orig || '';
   }, [lang, detail, article, indonesianTitle]);
 
   const activeParagraphs = useMemo(() => {
@@ -471,12 +493,12 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
     if (lang === 'us') {
       paras = englishParas.length > 0 ? [...englishParas] : (article.preview ? [article.preview] : []);
     } else {
-      if (indonesianParas.length > 0 && !indonesianParas.some((p) => isCorruptTitleId(p))) {
+      if (indonesianParas.length > 0 && !indonesianParas.some((p, i) => isCorruptTitleId(p, englishParas[i]))) {
         paras = indonesianParas.map((p) => cleanIndonesianMarketText(p));
       } else if (englishParas.length > 0) {
         paras = [...englishParas];
       } else {
-        const fallback = article.previewId && !isCorruptTitleId(article.previewId) ? article.previewId : article.preview;
+        const fallback = article.previewId && !isCorruptTitleId(article.previewId, article.preview) ? article.previewId : article.preview;
         paras = [fallback || article.title];
       }
     }
@@ -666,8 +688,8 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
         }}
       >
         <div className="max-w-4xl lg:max-w-5xl mx-auto px-4 sm:px-6 pt-[calc(62px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(68px+max(10px,env(safe-area-inset-top,10px)))] pb-4 sm:pb-6 space-y-6 sm:space-y-8">
-          {/* Seamless Editorial Article Flow */}
-          {isLoading || (lang === 'id' && isTranslatingId && indonesianParas.length === 0) ? (
+          {/* Show skeleton while fetching or while an English article is still being translated to Indonesian */}
+          {isLoading || (lang === 'id' && isTranslatingId && (!indonesianTitle || indonesianParas.length === 0)) ? (
             <ArticleDetailSkeleton />
           ) : (
           <article translate="no" className="space-y-4 sm:space-y-5 notranslate">
