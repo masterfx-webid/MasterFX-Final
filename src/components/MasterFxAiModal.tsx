@@ -31,6 +31,7 @@ import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 import { AiBrandIcon } from './AiBrandIcon';
 import { AnimeSingleAssistantVisualizer } from './AnimeSingleAssistantVisualizer';
 import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
+import { aiPersonaService } from '../services/aiPersonaService';
 import { journalService } from '../services/journalService';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { parseAiExecutionPlan, ParsedAiExecutionPlan } from '../utils/aiExecutionPlanParser';
@@ -139,6 +140,15 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isSpeakingActive, setIsSpeakingActive] = useState<boolean>(() => speechService.isSpeaking());
+  const [selectedCharacterId, setSelectedCharacterId] = useState<string>(() =>
+    aiPersonaService.getCharacterId()
+  );
+
+  useEffect(() => {
+    return aiPersonaService.subscribe((nextId) => {
+      setSelectedCharacterId(nextId);
+    });
+  }, []);
 
   // Voice Assistant states - initialized to listening when open or speaking from speechService
   const [voiceState, setVoiceState] = useState<VoiceState>(() => {
@@ -1106,6 +1116,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       voiceState={voiceState}
                       audioLevel={audioLevel}
                       currentAiSentence={currentAiSentence}
+                      characterId={selectedCharacterId}
                       onClick={handleOrbClick}
                       className="w-full flex items-center justify-center cursor-pointer"
                     />

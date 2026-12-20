@@ -5,6 +5,8 @@ import {
   VoiceLanguage,
 } from '../utils/voiceTextNormalizer';
 
+import { DEFAULT_TTS_VOICE_ID, resolveTtsVoice } from '../constants/ttsVoices';
+
 export interface SpeechSentenceItem {
   displayText: string;
   speechText: string;
@@ -13,8 +15,10 @@ export interface SpeechSentenceItem {
 type SpeakingListener = (isSpeaking: boolean) => void;
 type SentenceListener = (sentence: string) => void;
 type PlaybackRateListener = (rate: number) => void;
+type VoiceIdListener = (voiceId: string) => void;
 
 const STORAGE_KEY_PLAYBACK_RATE = 'masterfx_voice_playback_rate';
+const STORAGE_KEY_VOICE_ID = 'masterfx_ai_voice_id';
 const MIN_RATE = 0.5;
 const MAX_RATE = 2.5;
 const DEFAULT_RATE = 1.0;
@@ -82,6 +86,7 @@ class SpeechService {
   private currentSentence = '';
   private lastSpeechEndTime = 0;
   private playbackRate = DEFAULT_RATE;
+  private voiceId = DEFAULT_TTS_VOICE_ID;
   private runId = 0;
 
   private audioEl: HTMLAudioElement | null = null;
@@ -92,9 +97,24 @@ class SpeechService {
   private speakingListeners = new Set<SpeakingListener>();
   private sentenceListeners = new Set<SentenceListener>();
   private rateListeners = new Set<PlaybackRateListener>();
+  private voiceListeners = new Set<VoiceIdListener>();
 
   constructor() {
     this.playbackRate = this.loadSavedPlaybackRate();
+    this.voiceId = this.loadSavedVoiceId();
+  }
+
+  private loadSavedVoiceId(): string {
+    if (typeof window === 'undefined') return DEFAULT_TTS_VOICE_ID;
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY_VOICE_ID);
+      if (raw) {
+        return resolveTtsVoice(raw).id;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_TTS_VOICE_ID;
   }
 
   private loadSavedPlaybackRate(): number {
@@ -203,6 +223,69 @@ class SpeechService {
     return () => {
       this.rateListeners.delete(listener);
     };
+  }
+
+  public getVoiceId(): string {
+    return this.voiceId;
+  }
+
+  public setVoiceId(nextVoiceId: string): void {
+    const resolved = resolveTtsVoice(nextVoiceId).id;
+    this.voiceId = resolved;
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(STORAGE_KEY_VOICE_ID, resolved);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    this.voiceListeners.forEach((cb) => {
+      try {
+        cb(resolved);
+      } catch {
+        // ignore listener error
+      }
+    });
+  }
+
+  public onVoiceChange(listener: VoiceIdListener): () => void {
+    this.voiceListeners.add(listener);
+    return () => {
+      this.voiceListeners.delete(listener);
+    };
+  }
+
+  public previewVoice(voiceId: string, sampleText?: string, onFinish?: () => void): boolean {
+    if (typeof window === 'undefined') return false;
+    const resolved = resolveTtsVoice(voiceId);
+    const text =
+      sampleText ||
+      (resolved.id === 'tts-id'
+        ? 'Halo, saya mentor trading MasterFX Anda. Siap menganalisa pasar hari ini.'
+        : 'Halo, ini contoh karakter suara mentor trading MasterFX Anda.');
+    this.stop();
+    const currentRun = this.runId;
+    this.activeOnFinish = onFinish ?? null;
+    this.emitSpeaking(true);
+    this.emitSentence(text);
+    void (async () => {
+      try {
+        const ok = await this.playViaTtsApi(text, 'id', currentRun, resolved.id);
+        if (this.runId !== currentRun) return;
+        if (!ok) {
+          await this.playViaBrowserSynthesis(text, 'id', currentRun);
+        }
+      } finally {
+        if (this.runId === currentRun) {
+          const cb = this.activeOnFinish;
+          this.activeOnFinish = null;
+          this.emitSentence('');
+          this.emitSpeaking(false);
+          cb?.();
+        }
+      }
+    })();
+    return true;
   }
 
   public subscribe(listener: SpeakingListener): () => void {
@@ -341,16 +424,18 @@ class SpeechService {
   private async playViaTtsApi(
     chunkText: string,
     lang: VoiceLanguage,
-    currentRun: number
+    currentRun: number,
+    overrideVoiceId?: string
   ): Promise<boolean> {
     const controller = new AbortController();
     this.activeAbortController = controller;
+    const targetVoiceId = overrideVoiceId || this.voiceId || DEFAULT_TTS_VOICE_ID;
 
     try {
       const resp = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: chunkText, lang }),
+        body: JSON.stringify({ text: chunkText, lang, voice: targetVoiceId }),
         signal: controller.signal,
       });
 
