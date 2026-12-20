@@ -38,6 +38,7 @@ import {
   handleAiTokscale,
   handleAiPreferences,
   handleAiTestConnection,
+  handleAiCheckModel,
   handleAiDisconnect,
 } from './routes/aiConfig';
 import { handleTts } from './routes/tts';
@@ -377,6 +378,9 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   }
   if (pathname === '/api/ai/test' && (method === 'POST' || method === 'OPTIONS')) {
     return handleAiTestConnection(req, url, env);
+  }
+  if (pathname === '/api/ai/check-model' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleAiCheckModel(req, url, env);
   }
   if (pathname === '/api/ai/disconnect' && (method === 'POST' || method === 'DELETE' || method === 'OPTIONS')) {
     return handleAiDisconnect(req, url, env);

@@ -10,7 +10,14 @@ import {
   buildAuthenticatedHeaders,
   AiEngineType,
   MASTERFX_DEFAULT_MODEL,
+  MASTERFX_ENDPOINT_CATALOG,
+  MASTERFX_INVALID_RESPONSE_REGEX,
+  MasterfxEndpointMeta,
   normalizeMasterfxModelId,
+  recordMasterfxEndpointSuccess,
+  recordMasterfxEndpointFailure,
+  isMasterfxEndpointCoolingDown,
+  getMasterfxEndpointLatency,
 } from './aiConfig';
 
 /**
@@ -26,8 +33,6 @@ interface AiCacheEntry {
 }
 const aiResponseCache = new Map<string, AiCacheEntry>();
 const CACHE_TTL_MS = 20 * 1000; // 20 seconds short debounce
-const endpointCooldownUntil = new Map<string, number>();
-const ENDPOINT_COOLDOWN_MS = 45 * 1000;
 
 function fitPromptForEndpoint(rawPrompt: string, epId: string, method: 'POST' | 'GET'): string {
   const maxLen =
@@ -220,7 +225,7 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
       const dcResult = await executeDeatcodeCompletion({
         session: sessionForCall,
         prompt: trimmedPrompt,
-        timeoutMs: 25000,
+        timeoutMs: 20000,
         signal: req.signal,
       });
 
@@ -270,11 +275,11 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
         });
       }
 
-      // Calculate exact DeatCode USD cost from live /api/models pricing + refresh live /v1/kredit
+      // Calculate DeatCode USD cost from cached catalog & refresh kredit with tight 1.5s cap so reply is never stalled
       const [catalog, kreditRes] = await Promise.all([
         fetchDeatcodeModelsCatalog(false),
         aiSession.apiKey
-          ? fetchDeatcodeKredit(aiSession.apiKey, aiSession.gatewayUrl).catch(() => null)
+          ? fetchDeatcodeKredit(aiSession.apiKey, aiSession.gatewayUrl, 1000, 1500).catch(() => null)
           : Promise.resolve(null),
       ]);
       const modelMeta =
@@ -331,245 +336,252 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
     }
 
     // =========================================================================
-    // ENGINE B: MasterFX Default AI (Verified multi-model pool, Workers-ready)
+    // ENGINE B: MasterFX Default AI (Hedged parallel racing, zero-delay failover)
     // =========================================================================
-    interface MasterfxCatalogEntry {
-      id: string;
-      name: string;
-      baseUrl: string;
-      supportsGet: boolean;
-    }
-
-    const masterfxCatalog: MasterfxCatalogEntry[] = [
-      {
-        id: 'gemini',
-        name: 'Google Gemini',
-        baseUrl: 'https://prexzyapis.com/ai/gemini',
-        supportsGet: false,
-      },
-      {
-        id: 'chatpro',
-        name: 'Swift AI Chat',
-        baseUrl: 'https://prexzyapis.com/ai/chatpro',
-        supportsGet: true,
-      },
-      {
-        id: 'powerbrain',
-        name: 'PowerBrain AI',
-        baseUrl: 'https://prexzyapis.com/ai/powerbrain',
-        supportsGet: true,
-      },
-      {
-        id: 'aiw3',
-        name: 'AIW3 Chat',
-        baseUrl: 'https://prexzyapis.com/ai/aiw3',
-        supportsGet: true,
-      },
-      {
-        id: 'concise',
-        name: 'Concise AI',
-        baseUrl: 'https://prexzyapis.com/ai/concise',
-        supportsGet: false,
-      },
-      {
-        id: 'openindex',
-        name: 'OpenIndex AI',
-        baseUrl: 'https://prexzyapis.com/ai/openindex',
-        supportsGet: true,
-      },
-      {
-        id: 'ark',
-        name: 'Ark AI',
-        baseUrl: 'https://prexzyapis.com/ai/ark',
-        supportsGet: true,
-      },
-      {
-        id: 'ai-seek',
-        name: 'AI Seek',
-        baseUrl: 'https://prexzyapis.com/ai/ai-seek',
-        supportsGet: true,
-      },
-    ];
-
+    const masterfxCatalog = MASTERFX_ENDPOINT_CATALOG;
     const preferredEp =
       masterfxCatalog.find((c) => c.id === selectedMasterfxModel) || masterfxCatalog[0];
-    const backupOrder = ['chatpro', 'powerbrain', 'ark', 'openindex', 'concise', 'ai-seek', 'gemini', 'aiw3'];
-    const orderedBackups = backupOrder
-      .filter((id) => id !== preferredEp.id)
-      .map((id) => masterfxCatalog.find((c) => c.id === id))
-      .filter((c): c is MasterfxCatalogEntry => Boolean(c));
 
-    interface MasterfxAttempt {
-      ep: MasterfxCatalogEntry;
-      method: 'POST' | 'GET';
-      timeoutMs: number;
-    }
+    const baselineFastOrder = ['chatpro', 'ark', 'concise', 'powerbrain', 'gemini', 'openindex', 'ai-seek', 'aiw3'];
+    const baselineRank = (id: string) => {
+      const idx = baselineFastOrder.indexOf(id);
+      return idx === -1 ? 99 : idx;
+    };
 
     const nowMs = Date.now();
-    const isPreferredCoolingDown = (endpointCooldownUntil.get(preferredEp.id) || 0) > nowMs;
+    const isPreferredCoolingDown = isMasterfxEndpointCoolingDown(preferredEp.id, nowMs);
 
-    const attempts: MasterfxAttempt[] = [];
-    if (!isPreferredCoolingDown) {
-      attempts.push({
-        ep: preferredEp,
-        method: 'POST',
-        timeoutMs: preferredEp.id === 'gemini' ? 9000 : 10000,
+    const healthyBackups = masterfxCatalog
+      .filter((c) => c.id !== preferredEp.id && !isMasterfxEndpointCoolingDown(c.id, nowMs))
+      .sort((a, b) => {
+        const latA = getMasterfxEndpointLatency(a.id);
+        const latB = getMasterfxEndpointLatency(b.id);
+        const finiteA = Number.isFinite(latA);
+        const finiteB = Number.isFinite(latB);
+        if (finiteA && finiteB && Math.abs(latA - latB) > 250) {
+          return latA - latB;
+        }
+        return baselineRank(a.id) - baselineRank(b.id);
       });
-      if (preferredEp.supportsGet) {
-        attempts.push({
-          ep: preferredEp,
-          method: 'GET',
-          timeoutMs: 8000,
-        });
+
+    const extractValidText = (ep: MasterfxEndpointMeta, rawBody: string): string | null => {
+      if (!rawBody || MASTERFX_INVALID_RESPONSE_REGEX.test(rawBody)) return null;
+      try {
+        const data = JSON.parse(rawBody);
+        if (data?.status === false) {
+          if (Number(data?.statusCode) >= 500) {
+            recordMasterfxEndpointFailure(ep.id);
+          }
+          return null;
+        }
+        let text =
+          data?.response ||
+          data?.result ||
+          data?.reply ||
+          data?.answer ||
+          (Array.isArray(data?.chunks) ? data.chunks.join('') : '') ||
+          (typeof data?.data === 'string' ? data.data : '');
+        if (ep.id === 'aiw3' && typeof text === 'string' && text.includes('\n---\n')) {
+          text = text.split('\n---\n').slice(1).join('\n').trim();
+        }
+        if (
+          text &&
+          typeof text === 'string' &&
+          text.trim().length > 0 &&
+          !MASTERFX_INVALID_RESPONSE_REGEX.test(text) &&
+          !text.includes('<html') &&
+          !text.includes('<!DOCTYPE')
+        ) {
+          return text;
+        }
+      } catch {
+        if (
+          rawBody.trim().length > 10 &&
+          !rawBody.includes('<html') &&
+          !rawBody.includes('<!DOCTYPE')
+        ) {
+          return rawBody;
+        }
       }
-    }
-    for (const backup of orderedBackups) {
-      if ((endpointCooldownUntil.get(backup.id) || 0) > nowMs) continue;
-      attempts.push({
-        ep: backup,
-        method: 'POST',
-        timeoutMs: 8500,
-      });
-    }
-    // Always keep preferredEp as final last-resort retry even if cooling down
-    if (isPreferredCoolingDown) {
-      attempts.push({
-        ep: preferredEp,
-        method: 'POST',
-        timeoutMs: 8000,
-      });
-    }
+      return null;
+    };
 
-    const invalidResponseRegex =
-      /rate\s*limit|too\s*many\s*requests|quota\s*exceeded|ip\s*limit|ip\s*blocked|bad\s*gateway|502\s*bad\s*gateway|daily\s*usage\s*limit|tidak\s*dapat\s*memberikan\s*analisis\s*pasar\s*keuangan|belum\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memberikan\s*sinyal\s*entry\s*otomatis|\bAIW3claw\b/i;
-    const requestStartedAt = Date.now();
-    const TOTAL_BUDGET_MS = 24000;
-
-    for (const attempt of attempts) {
-      if (req.signal?.aborted) {
-        return errorResponse('Permintaan dibatalkan oleh klien', 499);
-      }
-
-      const remainingBudget = TOTAL_BUDGET_MS - (Date.now() - requestStartedAt);
-      if (remainingBudget < 2000) {
-        break;
-      }
-
-      const effectiveTimeout = Math.min(attempt.timeoutMs, remainingBudget);
-      let successText: string | null = null;
+    const callSingleEndpoint = async (
+      ep: MasterfxEndpointMeta,
+      method: 'POST' | 'GET',
+      timeoutMs: number,
+      raceSignal: AbortSignal
+    ): Promise<{ ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null> => {
+      const startedAt = Date.now();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      const onRaceAbort = () => controller.abort();
+      raceSignal.addEventListener('abort', onRaceAbort, { once: true });
 
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), effectiveTimeout);
-
-        const abortHandler = () => controller.abort();
-        req.signal?.addEventListener('abort', abortHandler, { once: true });
-
-        const fittedPrompt = fitPromptForEndpoint(trimmedPrompt, attempt.ep.id, attempt.method);
+        const fittedPrompt = fitPromptForEndpoint(trimmedPrompt, ep.id, method);
         const targetUrl =
-          attempt.method === 'GET'
-            ? `${attempt.ep.baseUrl}?prompt=${encodeURIComponent(fittedPrompt)}`
-            : attempt.ep.baseUrl;
+          method === 'GET'
+            ? `${ep.baseUrl}?prompt=${encodeURIComponent(fittedPrompt)}`
+            : ep.baseUrl;
 
         const resp = await fetch(targetUrl, {
-          method: attempt.method,
+          method,
           headers:
-            attempt.method === 'POST'
-              ? {
-                  'Content-Type': 'application/json',
-                  Accept: 'application/json',
-                }
-              : {
-                  Accept: 'application/json',
-                },
-          body: attempt.method === 'POST' ? JSON.stringify({ prompt: fittedPrompt }) : undefined,
+            method === 'POST'
+              ? { 'Content-Type': 'application/json', Accept: 'application/json' }
+              : { Accept: 'application/json' },
+          body: method === 'POST' ? JSON.stringify({ prompt: fittedPrompt }) : undefined,
           signal: controller.signal,
         });
 
         clearTimeout(timeoutId);
-        req.signal?.removeEventListener('abort', abortHandler);
+        raceSignal.removeEventListener('abort', onRaceAbort);
 
-        if (resp.status >= 500) {
-          endpointCooldownUntil.set(attempt.ep.id, Date.now() + ENDPOINT_COOLDOWN_MS);
+        // Only try GET fast if POST method is explicitly unsupported (404/405)
+        if (!resp.ok && method === 'POST' && ep.supportsGet && (resp.status === 404 || resp.status === 405)) {
+          return callSingleEndpoint(ep, 'GET', Math.max(2500, timeoutMs - (Date.now() - startedAt)), raceSignal);
         }
 
-        if (resp.ok) {
-          const rawBody = await resp.text();
-          if (!invalidResponseRegex.test(rawBody)) {
-            try {
-              const data = JSON.parse(rawBody);
-              if (data?.status === false) {
-                if (Number(data?.statusCode) >= 500) {
-                  endpointCooldownUntil.set(attempt.ep.id, Date.now() + ENDPOINT_COOLDOWN_MS);
-                }
-                continue;
-              }
-              let text =
-                data?.response ||
-                data?.result ||
-                data?.reply ||
-                data?.answer ||
-                (Array.isArray(data?.chunks) ? data.chunks.join('') : '') ||
-                (typeof data?.data === 'string' ? data.data : '');
-              if (attempt.ep.id === 'aiw3' && typeof text === 'string' && text.includes('\n---\n')) {
-                text = text.split('\n---\n').slice(1).join('\n').trim();
-              }
-              if (
-                text &&
-                typeof text === 'string' &&
-                text.trim().length > 0 &&
-                !invalidResponseRegex.test(text) &&
-                !text.includes('<html') &&
-                !text.includes('<!DOCTYPE')
-              ) {
-                endpointCooldownUntil.delete(attempt.ep.id);
-                successText = text;
-              }
-            } catch {
-              if (
-                rawBody &&
-                rawBody.trim().length > 10 &&
-                !rawBody.includes('<html') &&
-                !rawBody.includes('<!DOCTYPE')
-              ) {
-                successText = rawBody;
+        if (!resp.ok) {
+          if (resp.status >= 500) {
+            recordMasterfxEndpointFailure(ep.id);
+          }
+          return null;
+        }
+
+        const rawBody = await resp.text();
+        const text = extractValidText(ep, rawBody);
+        if (!text) return null;
+
+        const elapsedMs = Math.max(1, Date.now() - startedAt);
+        recordMasterfxEndpointSuccess(ep.id, elapsedMs);
+        return { ep, text, elapsedMs };
+      } catch {
+        clearTimeout(timeoutId);
+        raceSignal.removeEventListener('abort', onRaceAbort);
+        if (!raceSignal.aborted) {
+          recordMasterfxEndpointFailure(ep.id, 30 * 1000);
+        }
+        return null;
+      }
+    };
+
+    const raceOrder: MasterfxEndpointMeta[] = isPreferredCoolingDown
+      ? [...healthyBackups, preferredEp]
+      : [preferredEp, ...healthyBackups];
+
+    const winner = await new Promise<{ ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null>((resolve) => {
+      const raceController = new AbortController();
+      let settled = false;
+      let startedCount = 0;
+      let completedCount = 0;
+      const timers: ReturnType<typeof setTimeout>[] = [];
+
+      const cleanup = () => {
+        for (const t of timers) clearTimeout(t);
+        timers.length = 0;
+        req.signal?.removeEventListener('abort', onClientAbort);
+      };
+
+      const finish = (result: { ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        raceController.abort();
+        resolve(result);
+      };
+
+      const onClientAbort = () => finish(null);
+      req.signal?.addEventListener('abort', onClientAbort, { once: true });
+
+      const launchBatch = (entries: MasterfxEndpointMeta[], timeoutMs: number) => {
+        if (settled || entries.length === 0) return;
+        for (const ep of entries) {
+          startedCount += 1;
+          void callSingleEndpoint(ep, 'POST', timeoutMs, raceController.signal).then((res) => {
+            completedCount += 1;
+            if (settled) return;
+            if (res && res.text.trim().length > 0) {
+              finish(res);
+              return;
+            }
+            // If all launched endpoints failed early, immediately trigger the next wave without waiting
+            if (completedCount === startedCount) {
+              if (startedCount < raceOrder.length) {
+                launchBatch(raceOrder.slice(startedCount, startedCount + 3), 6500);
+              } else {
+                finish(null);
               }
             }
-          }
+          });
         }
-      } catch {
-        if (req.signal?.aborted) {
-          return errorResponse('Permintaan dibatalkan oleh klien', 499);
-        }
-      }
+      };
 
-      if (successText && typeof successText === 'string' && successText.trim().length > 0) {
-        aiResponseCache.set(cacheKey, {
-          response: successText,
-          model: attempt.ep.id,
-          modelName: attempt.ep.name,
-          engine: 'masterfx',
-          provider: 'masterfx',
-          timestamp: Date.now(),
-        });
+      const firstWaveCount = isPreferredCoolingDown ? Math.min(4, raceOrder.length) : 1;
+      launchBatch(raceOrder.slice(0, firstWaveCount), 8000);
 
-        return jsonResponse(
-          {
-            status: true,
-            engine: 'masterfx',
-            provider: 'masterfx',
-            service: `Mentor Trading MasterFX (${attempt.ep.name})`,
-            model: attempt.ep.id,
-            modelName: attempt.ep.name,
-            response: cleanAiResponseText(successText),
-            symbol,
-            analysisType,
-            timestamp: new Date().toISOString(),
-          },
-          200,
-          'no-cache, no-store, must-revalidate'
+      // Hedge wave 2 after 750ms so slow/stalled preferred endpoint never delays the user
+      if (!isPreferredCoolingDown && raceOrder.length > 1) {
+        timers.push(
+          setTimeout(() => {
+            if (!settled && startedCount < Math.min(4, raceOrder.length)) {
+              launchBatch(raceOrder.slice(startedCount, Math.min(4, raceOrder.length)), 7500);
+            }
+          }, 750)
         );
       }
+
+      // Hedge wave 3 after 2800ms if nothing replied yet
+      if (raceOrder.length > 4) {
+        timers.push(
+          setTimeout(() => {
+            if (!settled && startedCount < raceOrder.length) {
+              launchBatch(raceOrder.slice(startedCount), 6500);
+            }
+          }, 2800)
+        );
+      }
+
+      // Hard overall budget so request never hangs
+      timers.push(
+        setTimeout(() => {
+          finish(null);
+        }, 11500)
+      );
+    });
+
+    if (req.signal?.aborted) {
+      return errorResponse('Permintaan dibatalkan oleh klien', 499);
+    }
+
+    if (winner && winner.text.trim().length > 0) {
+      aiResponseCache.set(cacheKey, {
+        response: winner.text,
+        model: winner.ep.id,
+        modelName: winner.ep.name,
+        engine: 'masterfx',
+        provider: 'masterfx',
+        timestamp: Date.now(),
+      });
+
+      return jsonResponse(
+        {
+          status: true,
+          engine: 'masterfx',
+          provider: 'masterfx',
+          service: `Mentor Trading MasterFX (${winner.ep.name})`,
+          model: winner.ep.id,
+          modelName: winner.ep.name,
+          latencyMs: winner.elapsedMs,
+          response: cleanAiResponseText(winner.text),
+          symbol,
+          analysisType,
+          timestamp: new Date().toISOString(),
+        },
+        200,
+        'no-cache, no-store, must-revalidate'
+      );
     }
 
     // Server response fallback

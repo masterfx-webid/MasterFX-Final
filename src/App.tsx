@@ -83,6 +83,7 @@ import {
 import { TodayNewsModal } from './components/TodayNewsModal';
 import { DrawingModeToolbar } from './components/DrawingModeToolbar';
 import { MagnetMode } from './utils/drawingToolsEngine';
+import { areSmcSettingsEqual, describeSmcSettingsChange } from './utils/chartHistory';
 import { ChartCaptureOptions } from './utils/chartCapture';
 import { smcWorkerClient } from './services/smcWorkerClient';
 import { calculateSmcMtf } from './services/smcMtfEngine';
@@ -576,16 +577,32 @@ export default function App() {
     duplicateById?: (id: string) => void;
     replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[]) => void;
     clearAiPlanStrokes?: (targetSymbolId: string) => void;
+    recordSmcHistory?: (
+      before: SmcMtfSettings,
+      after: SmcMtfSettings,
+      label: string,
+      originalLabel: string,
+      mergeKey?: string
+    ) => void;
+    clearHistory?: () => void;
   } | null>(null);
   const [penHistoryState, setPenHistoryState] = useState<{
     canUndo: boolean;
     canRedo: boolean;
+    undoText?: string;
+    originalUndoText?: string;
+    redoText?: string;
+    originalRedoText?: string;
     strokesCount: number;
     strokes: PenStroke[];
     selectedStrokeId?: string | null;
   }>({
     canUndo: false,
     canRedo: false,
+    undoText: '',
+    originalUndoText: '',
+    redoText: '',
+    originalRedoText: '',
     strokesCount: 0,
     strokes: [],
     selectedStrokeId: null,
@@ -610,6 +627,14 @@ export default function App() {
       duplicateById?: (id: string) => void;
       replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[]) => void;
       clearAiPlanStrokes?: (targetSymbolId: string) => void;
+      recordSmcHistory?: (
+        before: SmcMtfSettings,
+        after: SmcMtfSettings,
+        label: string,
+        originalLabel: string,
+        mergeKey?: string
+      ) => void;
+      clearHistory?: () => void;
     }) => {
       penHistoryActionsRef.current = actions;
     },
@@ -3072,6 +3097,67 @@ export default function App() {
   const [isIndicatorMenuOpen, setIsIndicatorMenuOpen] = useState<boolean>(false);
   const [smcInitialTab, setSmcInitialTab] = useState<TabType>('ob');
 
+  // TradingView-style Undo / Redo keyboard shortcuts (Ctrl/Cmd+Z, Ctrl/Cmd+Y, Ctrl/Cmd+Shift+Z)
+  useEffect(() => {
+    const handleUndoRedoShortcut = (e: KeyboardEvent) => {
+      if (activeTab !== 'chart') return;
+      if (e.altKey) return;
+      const isMod = e.ctrlKey || e.metaKey;
+      if (!isMod) return;
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (
+        isPairPageOpen ||
+        isCalendarModalOpen ||
+        isTimeframeModalOpen ||
+        isChartSettingsOpen ||
+        isSmcModalOpen ||
+        isSnapshotModalOpen ||
+        isTodayNewsModalOpen ||
+        isMetaTraderConnectOpen ||
+        isAiSettingsOpen ||
+        isAiAnalysisOpen ||
+        isPenToolbarOpen
+      ) {
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        penHistoryActionsRef.current?.undo();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        penHistoryActionsRef.current?.redo();
+      }
+    };
+    window.addEventListener('keydown', handleUndoRedoShortcut);
+    return () => window.removeEventListener('keydown', handleUndoRedoShortcut);
+  }, [
+    activeTab,
+    isPairPageOpen,
+    isCalendarModalOpen,
+    isTimeframeModalOpen,
+    isChartSettingsOpen,
+    isSmcModalOpen,
+    isSnapshotModalOpen,
+    isTodayNewsModalOpen,
+    isMetaTraderConnectOpen,
+    isAiSettingsOpen,
+    isAiAnalysisOpen,
+    isPenToolbarOpen,
+  ]);
+
   const handleOpenSmcModal = useCallback((tab: TabType = 'ob') => {
     setSmcInitialTab(tab);
     setIsSmcModalOpen(true);
@@ -3102,51 +3188,81 @@ export default function App() {
   }, [smcSettings]);
   smcSettingsRef.current = smcSettings;
 
+  const handleApplySmcSettingsFromHistory = useCallback((nextSettings: SmcMtfSettings) => {
+    smcSettingsRef.current = nextSettings;
+    setSmcSettings(nextSettings);
+    try {
+      localStorage.setItem('smc_mtf_settings', JSON.stringify(nextSettings));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const handleUpdateSmcSettings = useCallback((newSettings: Partial<SmcMtfSettings>) => {
-    setSmcSettings((prev) => {
-      const base =
-        prev.enabled === false && newSettings.enabled === true
-          ? {
-              ...prev,
-              showOBs: false,
-              showBBs: false,
-              showLiquidity: false,
-              show_fvg: false,
-              show_fvg2: false,
-              showFibInput: false,
-              showFib2Input: false,
-              showTrendlines: false,
-              showSR: false,
-              showOcl: false,
-              showDailyBias: false,
-              showKramat: false,
-              showVolumeProfile: false,
-              showObOs: false,
-              showButterfly: false,
-              showCandlePatterns: false,
-              showBbma: false,
-              showMovingAverages: false,
-              showSessions: false,
-              showRallySmc: false,
-              showMarketStructure: false,
-            }
-          : prev;
-      const updated = { ...base, ...newSettings };
-      try {
-        localStorage.setItem('smc_mtf_settings', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
-    });
+    const prev = smcSettingsRef.current;
+    const base =
+      prev.enabled === false && newSettings.enabled === true
+        ? {
+            ...prev,
+            showOBs: false,
+            showBBs: false,
+            showLiquidity: false,
+            show_fvg: false,
+            show_fvg2: false,
+            showFibInput: false,
+            showFib2Input: false,
+            showTrendlines: false,
+            showSR: false,
+            showOcl: false,
+            showDailyBias: false,
+            showKramat: false,
+            showVolumeProfile: false,
+            showObOs: false,
+            showButterfly: false,
+            showCandlePatterns: false,
+            showBbma: false,
+            showMovingAverages: false,
+            showSessions: false,
+            showRallySmc: false,
+            showMarketStructure: false,
+          }
+        : prev;
+    const updated = { ...base, ...newSettings };
+    smcSettingsRef.current = updated;
+    setSmcSettings(updated);
+    try {
+      localStorage.setItem('smc_mtf_settings', JSON.stringify(updated));
+    } catch {
+      // ignore
+    }
+    if (!areSmcSettingsEqual(prev, updated)) {
+      const desc = describeSmcSettingsChange(prev, updated);
+      penHistoryActionsRef.current?.recordSmcHistory?.(
+        prev,
+        updated,
+        desc.label,
+        desc.originalLabel,
+        desc.mergeKey
+      );
+    }
   }, []);
 
   const handleResetSmcSettings = useCallback(() => {
+    const prev = smcSettingsRef.current;
+    smcSettingsRef.current = DEFAULT_SMC_MTF_SETTINGS;
     setSmcSettings(DEFAULT_SMC_MTF_SETTINGS);
     try {
       localStorage.setItem('smc_mtf_settings', JSON.stringify(DEFAULT_SMC_MTF_SETTINGS));
     } catch {
       // ignore
+    }
+    if (!areSmcSettingsEqual(prev, DEFAULT_SMC_MTF_SETTINGS)) {
+      penHistoryActionsRef.current?.recordSmcHistory?.(
+        prev,
+        DEFAULT_SMC_MTF_SETTINGS,
+        'Reset Indikator',
+        'Reset Indicators'
+      );
     }
   }, []);
 
@@ -7184,6 +7300,7 @@ export default function App() {
             isLoadingMoreHistory={isLoadingMoreHistory}
             smcSettings={smcSettings}
             onUpdateSmcSettings={handleUpdateSmcSettings}
+            onApplySmcSettingsFromHistory={handleApplySmcSettingsFromHistory}
             smcData={smcData}
             onRegisterCapture={handleRegisterCapture}
             onOpenTodayNews={() => setIsTodayNewsModalOpen(true)}
@@ -7471,6 +7588,8 @@ export default function App() {
                     onTogglePenMode={handleTogglePenMode}
                     canUndo={penHistoryState.canUndo}
                     canRedo={penHistoryState.canRedo}
+                    undoText={penHistoryState.undoText}
+                    redoText={penHistoryState.redoText}
                     onUndo={handleUndoChart}
                     onRedo={handleRedoChart}
                     isFullscreen={isChartFullscreen}

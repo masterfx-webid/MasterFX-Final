@@ -58,6 +58,17 @@ import {
   splitRenderStacks,
   toStrokeToken,
 } from '../utils/objectLayerOrder';
+import {
+  areSmcSettingsEqual,
+  areStrokesEqual,
+  buildUndoRedoState,
+  ChartHistoryEntry,
+  ChartHistoryStack,
+  cloneSmcSettings,
+  cloneStrokes,
+  createEmptyHistoryStack,
+  pushChartHistoryEntry,
+} from '../utils/chartHistory';
 import { formatCountdown, formatPrice, formatPipDifference, formatTickMark, formatCrosshairDateTime, getSymbolPipInfo, isColorLight } from '../utils/formatters';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { ChevronRight, Scissors, Mic, X, Trash2, Check } from 'lucide-react';
@@ -282,6 +293,7 @@ interface MasterFxChartProps {
   isLoadingMoreHistory?: boolean;
   smcSettings?: SmcMtfSettings;
   onUpdateSmcSettings?: (settings: Partial<SmcMtfSettings>) => void;
+  onApplySmcSettingsFromHistory?: (settings: SmcMtfSettings) => void;
   smcData?: SmcCalculatedOutput;
   onRegisterCapture?: (captureFn: (options?: ChartCaptureOptions) => HTMLCanvasElement | null) => void;
   onOpenTodayNews?: () => void;
@@ -321,11 +333,23 @@ interface MasterFxChartProps {
     duplicateById?: (id: string) => void;
     replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[]) => void;
     clearAiPlanStrokes?: (targetSymbolId: string) => void;
+    recordSmcHistory?: (
+      before: SmcMtfSettings,
+      after: SmcMtfSettings,
+      label: string,
+      originalLabel: string,
+      mergeKey?: string
+    ) => void;
+    clearHistory?: () => void;
   }) => void;
   onOpenObjectTree?: () => void;
   onPenHistoryStateChange?: (state: {
     canUndo: boolean;
     canRedo: boolean;
+    undoText?: string;
+    originalUndoText?: string;
+    redoText?: string;
+    originalRedoText?: string;
     strokesCount: number;
     strokes: PenStroke[];
     selectedStrokeId?: string | null;
@@ -460,6 +484,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     isLoadingMoreHistory = false,
     smcSettings,
     onUpdateSmcSettings,
+    onApplySmcSettingsFromHistory,
     smcData,
     onRegisterCapture,
     onOpenTodayNews,
@@ -542,6 +567,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     smcSettingsRef.current = smcSettings;
     const onUpdateSmcSettingsRef = useRef(onUpdateSmcSettings);
     onUpdateSmcSettingsRef.current = onUpdateSmcSettings;
+    const onApplySmcSettingsFromHistoryRef = useRef(onApplySmcSettingsFromHistory);
+    onApplySmcSettingsFromHistoryRef.current = onApplySmcSettingsFromHistory;
     const smcDataRef = useRef(smcData);
     smcDataRef.current = smcData;
     const focusedAutoSignalRef = useRef<AutoSignalItem | null>(focusedAutoSignal);
@@ -1919,6 +1946,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       text: string;
       placeholder: string;
     } | null>(null);
+    const pendingTextAnnotationRef = useRef(pendingTextAnnotation);
+    pendingTextAnnotationRef.current = pendingTextAnnotation;
     const [penFibConfig] = useState<PenFibConfig>(() => {
       try {
         const saved = localStorage.getItem('masterfx_pen_fib_config_v2');
@@ -2105,9 +2134,29 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         penStrokesRef.current = penStrokes;
       }
     }, [penStrokes]);
-    const [penRedoStack, setPenRedoStack] = useState<PenStroke[]>([]);
-    const penRedoStackRef = useRef<PenStroke[]>(penRedoStack);
-    penRedoStackRef.current = penRedoStack;
+    const historyBySymbolRef = useRef<Map<string, ChartHistoryStack>>(new Map());
+    const [historyVersion, setHistoryVersion] = useState<number>(0);
+    const getActiveHistoryStack = useCallback((): ChartHistoryStack => {
+      const key = symbolInfoRef.current.id;
+      let stack = historyBySymbolRef.current.get(key);
+      if (!stack) {
+        stack = createEmptyHistoryStack();
+        historyBySymbolRef.current.set(key, stack);
+      }
+      return stack;
+    }, []);
+    const setActiveHistoryStack = useCallback((nextStack: ChartHistoryStack) => {
+      historyBySymbolRef.current.set(symbolInfoRef.current.id, nextStack);
+      setHistoryVersion((v) => v + 1);
+    }, []);
+    const recordChartHistory = useCallback(
+      (entry: Omit<ChartHistoryEntry, 'id' | 'timestamp'> & { timestamp?: number }) => {
+        const current = getActiveHistoryStack();
+        const next = pushChartHistoryEntry(current, entry);
+        setActiveHistoryStack(next);
+      },
+      [getActiveHistoryStack, setActiveHistoryStack]
+    );
     const currentPenStrokeRef = useRef<PenStroke | null>(null);
     const penPlacedPointsRef = useRef<PenPoint[]>([]);
     const lastPolyTapRef = useRef<{ x: number; y: number; time: number } | null>(null);
@@ -2124,6 +2173,33 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     const [editingStrokeId, setEditingStrokeId] = useState<string | null>(null);
     const editingStrokeIdRef = useRef<string | null>(null);
     editingStrokeIdRef.current = editingStrokeId;
+    const editingStartStrokesRef = useRef<PenStroke[] | null>(null);
+    const editingTargetLabelRef = useRef<string>('Gambar');
+    const prevEditingStrokeIdRef = useRef<string | null>(null);
+    useEffect(() => {
+      const prevId = prevEditingStrokeIdRef.current;
+      prevEditingStrokeIdRef.current = editingStrokeId;
+      if (!prevId && editingStrokeId) {
+        editingStartStrokesRef.current = cloneStrokes(penStrokesRef.current);
+        const target = penStrokesRef.current.find((s) => s.id === editingStrokeId);
+        editingTargetLabelRef.current = target
+          ? getDrawingToolLabel(target.toolId, target.type)
+          : 'Gambar';
+      } else if (prevId && !editingStrokeId) {
+        const before = editingStartStrokesRef.current;
+        const label = editingTargetLabelRef.current || 'Gambar';
+        editingStartStrokesRef.current = null;
+        if (before && !areStrokesEqual(before, penStrokesRef.current)) {
+          recordChartHistory({
+            kind: 'strokes',
+            label: `Ubah Properti ${label}`,
+            originalLabel: `Edit ${label} Properties`,
+            beforeStrokes: before,
+            afterStrokes: cloneStrokes(penStrokesRef.current),
+          });
+        }
+      }
+    }, [editingStrokeId, recordChartHistory]);
     const [editingInitialTab, setEditingInitialTab] = useState<DrawingSettingsTab>('style');
     const activeLastToolStyleRef = useRef<DrawingTemplateStyle | null>(
       loadLastToolStyle(activeDrawingToolId, penDrawType)
@@ -2174,9 +2250,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
     // Sync pen strokes when symbol changes - sanitize logical indices
     useEffect(() => {
-      setPenRedoStack([]);
+      editingStartStrokesRef.current = null;
+      prevEditingStrokeIdRef.current = null;
       setSelectedStrokeId(null);
       setEditingStrokeId(null);
+      setHistoryVersion((v) => v + 1);
       try {
         const saved = localStorage.getItem(`masterfx_pen_doodles_${symbolInfo.id}`);
         if (saved) {
@@ -9006,13 +9084,19 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         const finishedSpec = getToolPointSpec(withSnap.toolId, withSnap.type);
-        setPenStrokes((prev) => {
-          const next = [...prev, withSnap];
-          penStrokesRef.current = next;
-          persistPenStrokes(next);
-          return next;
+        const beforeStrokes = cloneStrokes(penStrokesRef.current);
+        const nextStrokes = [...penStrokesRef.current, withSnap];
+        penStrokesRef.current = nextStrokes;
+        setPenStrokes(nextStrokes);
+        persistPenStrokes(nextStrokes);
+        const toolLabel = getDrawingToolLabel(withSnap.toolId, withSnap.type);
+        recordChartHistory({
+          kind: 'strokes',
+          label: `Tambah ${toolLabel}`,
+          originalLabel: `Create ${toolLabel}`,
+          beforeStrokes,
+          afterStrokes: cloneStrokes(nextStrokes),
         });
-        setPenRedoStack([]);
         if (stayInDrawingModeRef.current) {
           setSelectedStrokeId(null);
         } else {
@@ -9026,7 +9110,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
         renderPenCanvas();
       },
-      [persistPenStrokes, renderPenCanvas, setDrawingToolbarVisible, setIsPenMode]
+      [persistPenStrokes, recordChartHistory, renderPenCanvas, setDrawingToolbarVisible, setIsPenMode]
     );
 
     const finalizeVariablePenStroke = useCallback(() => {
@@ -9900,12 +9984,55 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           }
         }
 
-        setPenStrokes((prev) => {
-          const next = prev.map((s) => (s.id === finalUpdated.id ? finalUpdated : s));
-          penStrokesRef.current = next;
-          persistPenStrokes(next);
-          return next;
-        });
+        const prevSnapshot = penStrokesRef.current;
+        const prevTarget = prevSnapshot.find((s) => s.id === finalUpdated.id);
+        const nextStrokes = prevSnapshot.map((s) => (s.id === finalUpdated.id ? finalUpdated : s));
+        const shouldRecord =
+          !editingStrokeIdRef.current &&
+          prevTarget &&
+          !areStrokesEqual(prevSnapshot, nextStrokes);
+
+        penStrokesRef.current = nextStrokes;
+        setPenStrokes(nextStrokes);
+        persistPenStrokes(nextStrokes);
+
+        if (shouldRecord && prevTarget) {
+          const toolLabel = getDrawingToolLabel(finalUpdated.toolId, finalUpdated.type);
+          const onlyLabelChanged =
+            prevTarget.labelText !== finalUpdated.labelText &&
+            prevTarget.color === finalUpdated.color &&
+            prevTarget.width === finalUpdated.width &&
+            prevTarget.locked === finalUpdated.locked &&
+            prevTarget.hidden === finalUpdated.hidden;
+          const label =
+            prevTarget.locked !== finalUpdated.locked
+              ? finalUpdated.locked
+                ? `Kunci ${toolLabel}`
+                : `Buka Kunci ${toolLabel}`
+              : prevTarget.hidden !== finalUpdated.hidden
+                ? finalUpdated.hidden
+                  ? `Sembunyikan ${toolLabel}`
+                  : `Tampilkan ${toolLabel}`
+                : `Ubah ${toolLabel}`;
+          const originalLabel =
+            prevTarget.locked !== finalUpdated.locked
+              ? finalUpdated.locked
+                ? `Lock ${toolLabel}`
+                : `Unlock ${toolLabel}`
+              : prevTarget.hidden !== finalUpdated.hidden
+                ? finalUpdated.hidden
+                  ? `Hide ${toolLabel}`
+                  : `Show ${toolLabel}`
+                : `Change ${toolLabel} Properties`;
+          recordChartHistory({
+            kind: 'strokes',
+            label,
+            originalLabel,
+            beforeStrokes: cloneStrokes(prevSnapshot),
+            afterStrokes: cloneStrokes(nextStrokes),
+            mergeKey: onlyLabelChanged ? `stroke_text:${finalUpdated.id}` : undefined,
+          });
+        }
         if (!editingStrokeIdRef.current) {
           if (isStrokeStyleAtDefault(finalUpdated)) {
             clearLastToolStyle(finalUpdated.toolId, finalUpdated.type);
@@ -9923,7 +10050,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         smcOverlayRenderRef.current?.();
         renderPenCanvasRef.current?.();
       },
-      [buildImageBoxPoints, persistPenStrokes, resolveStrokePointScreen]
+      [buildImageBoxPoints, persistPenStrokes, recordChartHistory, resolveStrokePointScreen]
     );
 
     const handleDuplicatePenStroke = useCallback(
@@ -9948,16 +10075,23 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           tpPrice: typeof source.tpPrice === 'number' ? source.tpPrice - deltaPrice : source.tpPrice,
           slPrice: typeof source.slPrice === 'number' ? source.slPrice - deltaPrice : source.slPrice,
         };
-        setPenStrokes((prev) => {
-          const next = [...prev, cloned];
-          penStrokesRef.current = next;
-          persistPenStrokes(next);
-          return next;
+        const beforeStrokes = cloneStrokes(penStrokesRef.current);
+        const nextStrokes = [...penStrokesRef.current, cloned];
+        penStrokesRef.current = nextStrokes;
+        setPenStrokes(nextStrokes);
+        persistPenStrokes(nextStrokes);
+        const toolLabel = getDrawingToolLabel(cloned.toolId, cloned.type);
+        recordChartHistory({
+          kind: 'strokes',
+          label: `Duplikat ${toolLabel}`,
+          originalLabel: `Clone ${toolLabel}`,
+          beforeStrokes,
+          afterStrokes: cloneStrokes(nextStrokes),
         });
         setDrawingToolbarVisible(true);
         setSelectedStrokeId(cloned.id);
       },
-      [persistPenStrokes, setDrawingToolbarVisible]
+      [persistPenStrokes, recordChartHistory, setDrawingToolbarVisible]
     );
 
     const handleReorderPenStroke = useCallback(
@@ -9983,19 +10117,61 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           .map((sid) => byId.get(sid))
           .filter((s): s is PenStroke => Boolean(s));
 
+        const beforeStrokes = cloneStrokes(currentStrokes);
+        const beforeSmc = curSmc ? cloneSmcSettings(curSmc) : undefined;
+        const nextLayerOrder = mergeStoredLayerOrder(curSmc?.layerOrder, nextUnified);
+        const nextSmc = curSmc
+          ? { ...curSmc, layerOrder: nextLayerOrder }
+          : undefined;
+
         penStrokesRef.current = nextStrokes;
         setPenStrokes(nextStrokes);
         persistPenStrokes(nextStrokes);
 
-        if (onUpdateSmcSettingsRef.current) {
-          onUpdateSmcSettingsRef.current({
-            layerOrder: mergeStoredLayerOrder(curSmc?.layerOrder, nextUnified),
+        if (nextSmc) {
+          if (onApplySmcSettingsFromHistoryRef.current) {
+            onApplySmcSettingsFromHistoryRef.current(nextSmc);
+          } else if (onUpdateSmcSettingsRef.current) {
+            onUpdateSmcSettingsRef.current({ layerOrder: nextLayerOrder });
+          }
+        }
+
+        const strokesChanged = !areStrokesEqual(beforeStrokes, nextStrokes);
+        const smcChanged =
+          Boolean(beforeSmc && nextSmc && !areSmcSettingsEqual(beforeSmc, nextSmc));
+        if (strokesChanged || smcChanged) {
+          const dirLabelId =
+            dir === 'front'
+              ? 'Bawa ke Depan'
+              : dir === 'back'
+                ? 'Kirim ke Belakang'
+                : dir === 'forward'
+                  ? 'Majukan Layer'
+                  : 'Mundurkan Layer';
+          const dirLabelEn =
+            dir === 'front'
+              ? 'Bring to Front'
+              : dir === 'back'
+                ? 'Send to Back'
+                : dir === 'forward'
+                  ? 'Bring Forward'
+                  : 'Send Backward';
+          recordChartHistory({
+            kind: strokesChanged && smcChanged ? 'both' : strokesChanged ? 'strokes' : 'indicators',
+            label: dirLabelId,
+            originalLabel: dirLabelEn,
+            ...(strokesChanged
+              ? { beforeStrokes, afterStrokes: cloneStrokes(nextStrokes) }
+              : {}),
+            ...(smcChanged && beforeSmc && nextSmc
+              ? { beforeSmc, afterSmc: cloneSmcSettings(nextSmc) }
+              : {}),
           });
         }
         smcOverlayRenderRef.current?.();
         schedulePenCanvasRender();
       },
-      [persistPenStrokes, schedulePenCanvasRender]
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]
     );
 
     const handleToggleStrokeAngleSnap = useCallback(
@@ -10360,12 +10536,25 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             } catch {}
           }
           if (hasDragged) {
-            setPenStrokes((prev) => {
-              const next = prev.map((s) => (s.id === latestStroke.id ? latestStroke : s));
-              penStrokesRef.current = next;
-              persistPenStrokes(next);
-              return next;
-            });
+            const beforeStrokes = cloneStrokes(
+              penStrokesRef.current.map((s) => (s.id === startStroke.id ? startStroke : s))
+            );
+            const nextStrokes = penStrokesRef.current.map((s) =>
+              s.id === latestStroke.id ? latestStroke : s
+            );
+            penStrokesRef.current = nextStrokes;
+            setPenStrokes(nextStrokes);
+            persistPenStrokes(nextStrokes);
+            if (!areStrokesEqual(beforeStrokes, nextStrokes)) {
+              const toolLabel = getDrawingToolLabel(latestStroke.toolId, latestStroke.type);
+              recordChartHistory({
+                kind: 'strokes',
+                label: `Ubah Titik ${toolLabel}`,
+                originalLabel: `Modify ${toolLabel}`,
+                beforeStrokes,
+                afterStrokes: cloneStrokes(nextStrokes),
+              });
+            }
           }
           renderPenCanvasRef.current?.();
         };
@@ -10408,7 +10597,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         window.addEventListener('pointerup', onUp);
         window.addEventListener('pointercancel', onUp);
       },
-      [coordToChartPoint, persistPenStrokes, resolveStrokePointScreen, setDrawingToolbarVisible, setNativeCrosshairHidden, snapPointToCandleOHLC]
+      [coordToChartPoint, persistPenStrokes, recordChartHistory, resolveStrokePointScreen, setDrawingToolbarVisible, setNativeCrosshairHidden, snapPointToCandleOHLC]
     );
 
     // Body drag on selected unlocked drawing (capture-phase on container so unselected areas still pan chart normally)
@@ -10558,12 +10747,25 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             } catch {}
           }
           if (hasDragged) {
-            setPenStrokes((prev) => {
-              const next = prev.map((s) => (s.id === latestStroke.id ? latestStroke : s));
-              penStrokesRef.current = next;
-              persistPenStrokes(next);
-              return next;
-            });
+            const beforeStrokes = cloneStrokes(
+              penStrokesRef.current.map((s) => (s.id === origStroke.id ? origStroke : s))
+            );
+            const nextStrokes = penStrokesRef.current.map((s) =>
+              s.id === latestStroke.id ? latestStroke : s
+            );
+            penStrokesRef.current = nextStrokes;
+            setPenStrokes(nextStrokes);
+            persistPenStrokes(nextStrokes);
+            if (!areStrokesEqual(beforeStrokes, nextStrokes)) {
+              const toolLabel = getDrawingToolLabel(latestStroke.toolId, latestStroke.type);
+              recordChartHistory({
+                kind: 'strokes',
+                label: `Geser ${toolLabel}`,
+                originalLabel: `Move ${toolLabel}`,
+                beforeStrokes,
+                afterStrokes: cloneStrokes(nextStrokes),
+              });
+            }
           }
           renderPenCanvasRef.current?.();
         };
@@ -10650,54 +10852,110 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         container.removeEventListener('touchstart', handleBodyTouchStartCapture, { capture: true });
         container.removeEventListener('pointerdown', handleBodyPointerDown, { capture: true });
       };
-    }, [selectedStrokeId, isPenMode, isCutMode, coordToChartPoint, persistPenStrokes, resolveStrokePointScreen, setDrawingToolbarVisible]);
+    }, [selectedStrokeId, isPenMode, isCutMode, coordToChartPoint, persistPenStrokes, recordChartHistory, resolveStrokePointScreen, setDrawingToolbarVisible]);
+
+    const applyHistoryEntry = useCallback(
+      (entry: ChartHistoryEntry, direction: 'undo' | 'redo') => {
+        const targetStrokes = direction === 'undo' ? entry.beforeStrokes : entry.afterStrokes;
+        const targetSmc = direction === 'undo' ? entry.beforeSmc : entry.afterSmc;
+
+        if (targetStrokes) {
+          const restored = cloneStrokes(targetStrokes);
+          penStrokesRef.current = restored;
+          setPenStrokes(restored);
+          persistPenStrokes(restored);
+          if (
+            selectedStrokeIdRef.current &&
+            !restored.some((s) => s.id === selectedStrokeIdRef.current && !s.hidden)
+          ) {
+            setSelectedStrokeId(null);
+          }
+          if (
+            editingStrokeIdRef.current &&
+            !restored.some((s) => s.id === editingStrokeIdRef.current)
+          ) {
+            editingStartStrokesRef.current = null;
+            prevEditingStrokeIdRef.current = null;
+            setEditingStrokeId(null);
+          }
+        }
+
+        if (targetSmc) {
+          const clonedSmc = cloneSmcSettings(targetSmc);
+          if (onApplySmcSettingsFromHistoryRef.current) {
+            onApplySmcSettingsFromHistoryRef.current(clonedSmc);
+          } else if (onUpdateSmcSettingsRef.current) {
+            onUpdateSmcSettingsRef.current(clonedSmc);
+          }
+        }
+
+        smcOverlayRenderRef.current?.();
+        schedulePenCanvasRender();
+        requestAnimationFrame(() => {
+          selectionOverlaySyncRef.current?.();
+        });
+      },
+      [persistPenStrokes, schedulePenCanvasRender]
+    );
 
     const handleUndoPenStroke = useCallback(() => {
-      const current = penStrokesRef.current;
-      if (current.length === 0) return;
-      const popped = current[current.length - 1];
-      const next = current.slice(0, -1);
-      penStrokesRef.current = next;
-      setPenStrokes(next);
-      setPenRedoStack((prevRedo) => [...prevRedo, popped]);
-      if (selectedStrokeIdRef.current === popped.id) {
-        setSelectedStrokeId(null);
+      if (isDraggingStrokeRef.current || editingStrokeIdRef.current || pendingTextAnnotationRef.current) {
+        return;
       }
-      persistPenStrokes(next);
-      smcOverlayRenderRef.current?.();
-      schedulePenCanvasRender();
-    }, [persistPenStrokes, schedulePenCanvasRender]);
+      const stack = getActiveHistoryStack();
+      if (stack.past.length === 0) return;
+      const entry = stack.past[stack.past.length - 1];
+      const nextStack: ChartHistoryStack = {
+        past: stack.past.slice(0, -1),
+        future: [...stack.future, entry],
+      };
+      setActiveHistoryStack(nextStack);
+      applyHistoryEntry(entry, 'undo');
+    }, [applyHistoryEntry, getActiveHistoryStack, setActiveHistoryStack]);
 
     const handleRedoPenStroke = useCallback(() => {
-      const currentRedo = penRedoStackRef.current;
-      if (currentRedo.length === 0) return;
-      const restored = currentRedo[currentRedo.length - 1];
-      const nextRedo = currentRedo.slice(0, -1);
-      const nextStrokes = [...penStrokesRef.current, restored];
-      penStrokesRef.current = nextStrokes;
-      setPenRedoStack(nextRedo);
-      setPenStrokes(nextStrokes);
-      persistPenStrokes(nextStrokes);
-      smcOverlayRenderRef.current?.();
-      schedulePenCanvasRender();
-    }, [persistPenStrokes, schedulePenCanvasRender]);
+      if (isDraggingStrokeRef.current || editingStrokeIdRef.current || pendingTextAnnotationRef.current) {
+        return;
+      }
+      const stack = getActiveHistoryStack();
+      if (stack.future.length === 0) return;
+      const entry = stack.future[stack.future.length - 1];
+      const nextStack: ChartHistoryStack = {
+        past: [...stack.past, entry],
+        future: stack.future.slice(0, -1),
+      };
+      setActiveHistoryStack(nextStack);
+      applyHistoryEntry(entry, 'redo');
+    }, [applyHistoryEntry, getActiveHistoryStack, setActiveHistoryStack]);
 
     const handleRemovePenStrokeById = useCallback(
       (id: string) => {
         const current = penStrokesRef.current;
         const target = current.find((s) => s.id === id);
         if (!target) return;
+        const beforeStrokes = cloneStrokes(current);
         const next = current.filter((s) => s.id !== id);
         penStrokesRef.current = next;
         setPenStrokes(next);
-        setPenRedoStack((prevRedo) => [...prevRedo, target]);
         if (selectedStrokeIdRef.current === id) setSelectedStrokeId(null);
-        if (editingStrokeId === id) setEditingStrokeId(null);
+        if (editingStrokeIdRef.current === id) {
+          editingStartStrokesRef.current = null;
+          prevEditingStrokeIdRef.current = null;
+          setEditingStrokeId(null);
+        }
         persistPenStrokes(next);
+        const toolLabel = getDrawingToolLabel(target.toolId, target.type);
+        recordChartHistory({
+          kind: 'strokes',
+          label: `Hapus ${toolLabel}`,
+          originalLabel: `Remove ${toolLabel}`,
+          beforeStrokes,
+          afterStrokes: cloneStrokes(next),
+        });
         smcOverlayRenderRef.current?.();
         schedulePenCanvasRender();
       },
-      [editingStrokeId, persistPenStrokes, schedulePenCanvasRender]
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]
     );
 
     const handleRemoveManyPenStrokesByIds = useCallback(
@@ -10707,35 +10965,57 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const current = penStrokesRef.current;
         const targets = current.filter((s) => idSet.has(s.id));
         if (targets.length === 0) return;
+        const beforeStrokes = cloneStrokes(current);
         const next = current.filter((s) => !idSet.has(s.id));
         penStrokesRef.current = next;
         setPenStrokes(next);
-        setPenRedoStack((prevRedo) => [...prevRedo, ...targets]);
         if (selectedStrokeIdRef.current && idSet.has(selectedStrokeIdRef.current)) {
           setSelectedStrokeId(null);
         }
-        if (editingStrokeId && idSet.has(editingStrokeId)) {
+        if (editingStrokeIdRef.current && idSet.has(editingStrokeIdRef.current)) {
+          editingStartStrokesRef.current = null;
+          prevEditingStrokeIdRef.current = null;
           setEditingStrokeId(null);
         }
         persistPenStrokes(next);
+        recordChartHistory({
+          kind: 'strokes',
+          label: targets.length === 1
+            ? `Hapus ${getDrawingToolLabel(targets[0].toolId, targets[0].type)}`
+            : `Hapus ${targets.length} Gambar`,
+          originalLabel: targets.length === 1
+            ? `Remove ${getDrawingToolLabel(targets[0].toolId, targets[0].type)}`
+            : `Remove ${targets.length} Drawings`,
+          beforeStrokes,
+          afterStrokes: cloneStrokes(next),
+        });
         smcOverlayRenderRef.current?.();
         schedulePenCanvasRender();
       },
-      [editingStrokeId, persistPenStrokes, schedulePenCanvasRender]
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]
     );
 
     const handleClearPenStrokes = useCallback(() => {
+      const current = penStrokesRef.current;
+      if (current.length === 0) return;
+      const beforeStrokes = cloneStrokes(current);
       penStrokesRef.current = [];
       setPenStrokes([]);
-      setPenRedoStack([]);
       setSelectedStrokeId(null);
+      editingStartStrokesRef.current = null;
+      prevEditingStrokeIdRef.current = null;
       setEditingStrokeId(null);
-      try {
-        localStorage.removeItem(`masterfx_pen_doodles_${symbolInfo.id}`);
-      } catch {}
+      persistPenStrokes([]);
+      recordChartHistory({
+        kind: 'strokes',
+        label: 'Hapus Semua Gambar',
+        originalLabel: 'Remove All Drawings',
+        beforeStrokes,
+        afterStrokes: [],
+      });
       smcOverlayRenderRef.current?.();
       schedulePenCanvasRender();
-    }, [symbolInfo.id, schedulePenCanvasRender]);
+    }, [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]);
 
     const handleToggleHiddenById = useCallback(
       (id: string) => {
@@ -10743,83 +11023,150 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const target = current.find((s) => s.id === id);
         if (!target) return;
         const nextHidden = !target.hidden;
+        const beforeStrokes = cloneStrokes(current);
         const next = current.map((s) => (s.id === id ? { ...s, hidden: nextHidden } : s));
         penStrokesRef.current = next;
         setPenStrokes(next);
+        if (nextHidden && selectedStrokeIdRef.current === id) {
+          setSelectedStrokeId(null);
+        }
         persistPenStrokes(next);
+        const toolLabel = getDrawingToolLabel(target.toolId, target.type);
+        recordChartHistory({
+          kind: 'strokes',
+          label: nextHidden ? `Sembunyikan ${toolLabel}` : `Tampilkan ${toolLabel}`,
+          originalLabel: nextHidden ? `Hide ${toolLabel}` : `Show ${toolLabel}`,
+          beforeStrokes,
+          afterStrokes: cloneStrokes(next),
+        });
         smcOverlayRenderRef.current?.();
         schedulePenCanvasRender();
       },
-      [persistPenStrokes, schedulePenCanvasRender]
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]
     );
 
     const handleSetPenHiddenByIds = useCallback(
       (ids: string[], hidden: boolean) => {
         if (!ids.length) return;
         const idSet = new Set(ids);
-        const next = penStrokesRef.current.map((s) => (idSet.has(s.id) ? { ...s, hidden } : s));
+        const current = penStrokesRef.current;
+        const next = current.map((s) => (idSet.has(s.id) ? { ...s, hidden } : s));
+        if (areStrokesEqual(current, next)) return;
+        const beforeStrokes = cloneStrokes(current);
         penStrokesRef.current = next;
         setPenStrokes(next);
+        if (hidden && selectedStrokeIdRef.current && idSet.has(selectedStrokeIdRef.current)) {
+          setSelectedStrokeId(null);
+        }
         persistPenStrokes(next);
+        recordChartHistory({
+          kind: 'strokes',
+          label: hidden ? `Sembunyikan ${ids.length} Gambar` : `Tampilkan ${ids.length} Gambar`,
+          originalLabel: hidden ? `Hide ${ids.length} Drawings` : `Show ${ids.length} Drawings`,
+          beforeStrokes,
+          afterStrokes: cloneStrokes(next),
+        });
         smcOverlayRenderRef.current?.();
         schedulePenCanvasRender();
       },
-      [persistPenStrokes, schedulePenCanvasRender]
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]
     );
 
     const handleToggleLockById = useCallback(
       (id: string) => {
-        const next = penStrokesRef.current.map((s) =>
-          s.id === id ? { ...s, locked: !s.locked } : s
-        );
+        const current = penStrokesRef.current;
+        const target = current.find((s) => s.id === id);
+        if (!target) return;
+        const nextLocked = !target.locked;
+        const beforeStrokes = cloneStrokes(current);
+        const next = current.map((s) => (s.id === id ? { ...s, locked: nextLocked } : s));
         penStrokesRef.current = next;
         setPenStrokes(next);
         persistPenStrokes(next);
+        const toolLabel = getDrawingToolLabel(target.toolId, target.type);
+        recordChartHistory({
+          kind: 'strokes',
+          label: nextLocked ? `Kunci ${toolLabel}` : `Buka Kunci ${toolLabel}`,
+          originalLabel: nextLocked ? `Lock ${toolLabel}` : `Unlock ${toolLabel}`,
+          beforeStrokes,
+          afterStrokes: cloneStrokes(next),
+        });
         schedulePenCanvasRender();
       },
-      [persistPenStrokes, schedulePenCanvasRender]
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]
     );
 
     const handleSetPenLockByIds = useCallback(
       (ids: string[], locked: boolean) => {
         if (!ids.length) return;
         const idSet = new Set(ids);
-        const next = penStrokesRef.current.map((s) => (idSet.has(s.id) ? { ...s, locked } : s));
+        const current = penStrokesRef.current;
+        const next = current.map((s) => (idSet.has(s.id) ? { ...s, locked } : s));
+        if (areStrokesEqual(current, next)) return;
+        const beforeStrokes = cloneStrokes(current);
         penStrokesRef.current = next;
         setPenStrokes(next);
         persistPenStrokes(next);
+        recordChartHistory({
+          kind: 'strokes',
+          label: locked ? `Kunci ${ids.length} Gambar` : `Buka Kunci ${ids.length} Gambar`,
+          originalLabel: locked ? `Lock ${ids.length} Drawings` : `Unlock ${ids.length} Drawings`,
+          beforeStrokes,
+          afterStrokes: cloneStrokes(next),
+        });
         schedulePenCanvasRender();
       },
-      [persistPenStrokes, schedulePenCanvasRender]
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]
     );
 
     const handleAssignPenGroupByIds = useCallback(
       (ids: string[], groupId: string | null) => {
         if (!ids.length) return;
         const idSet = new Set(ids);
-        const next = penStrokesRef.current.map((s) =>
+        const current = penStrokesRef.current;
+        const next = current.map((s) =>
           idSet.has(s.id) ? { ...s, groupId: groupId || undefined } : s
         );
+        if (areStrokesEqual(current, next)) return;
+        const beforeStrokes = cloneStrokes(current);
         penStrokesRef.current = next;
         setPenStrokes(next);
         persistPenStrokes(next);
+        recordChartHistory({
+          kind: 'strokes',
+          label: groupId ? 'Ubah Grup Gambar' : 'Keluarkan dari Grup',
+          originalLabel: groupId ? 'Group Drawings' : 'Ungroup Drawings',
+          beforeStrokes,
+          afterStrokes: cloneStrokes(next),
+        });
       },
-      [persistPenStrokes]
+      [persistPenStrokes, recordChartHistory]
     );
 
     const handleSetAllPenHidden = useCallback(
       (hidden: boolean) => {
-        const next = penStrokesRef.current.map((s) => ({ ...s, hidden }));
+        const current = penStrokesRef.current;
+        if (current.length === 0) return;
+        const next = current.map((s) => ({ ...s, hidden }));
+        if (areStrokesEqual(current, next)) return;
+        const beforeStrokes = cloneStrokes(current);
         penStrokesRef.current = next;
         setPenStrokes(next);
         persistPenStrokes(next);
         if (hidden) {
           setSelectedStrokeId(null);
         }
+        recordChartHistory({
+          kind: 'strokes',
+          label: hidden ? 'Sembunyikan Semua Gambar' : 'Tampilkan Semua Gambar',
+          originalLabel: hidden ? 'Hide All Drawings' : 'Show All Drawings',
+          beforeStrokes,
+          afterStrokes: cloneStrokes(next),
+        });
         smcOverlayRenderRef.current?.();
         schedulePenCanvasRender();
       },
-      [persistPenStrokes, schedulePenCanvasRender]
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]
     );
 
     const handleReorderPenStrokes = useCallback(
@@ -10840,13 +11187,22 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             reordered.push(s);
           }
         }
+        if (areStrokesEqual(prev, reordered)) return;
+        const beforeStrokes = cloneStrokes(prev);
         penStrokesRef.current = reordered;
         setPenStrokes(reordered);
         persistPenStrokes(reordered);
+        recordChartHistory({
+          kind: 'strokes',
+          label: 'Ubah Urutan Layer',
+          originalLabel: 'Reorder Layers',
+          beforeStrokes,
+          afterStrokes: cloneStrokes(reordered),
+        });
         smcOverlayRenderRef.current?.();
         schedulePenCanvasRender();
       },
-      [persistPenStrokes, schedulePenCanvasRender]
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]
     );
 
     const handleOpenSettingsById = useCallback((id: string) => {
@@ -10904,19 +11260,30 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const current = penStrokesRef.current;
         const preserved = current.filter((s) => !isAiPlanStroke(s));
         const next = [...preserved, ...aiStrokes];
+        if (areStrokesEqual(current, next)) return;
+        const beforeStrokes = cloneStrokes(current);
         penStrokesRef.current = next;
         setPenStrokes(next);
         if (selectedStrokeIdRef.current && selectedStrokeIdRef.current.startsWith('ai_plan_')) {
           setSelectedStrokeId(null);
         }
-        if (editingStrokeId && editingStrokeId.startsWith('ai_plan_')) {
+        if (editingStrokeIdRef.current && editingStrokeIdRef.current.startsWith('ai_plan_')) {
+          editingStartStrokesRef.current = null;
+          prevEditingStrokeIdRef.current = null;
           setEditingStrokeId(null);
         }
         persistPenStrokes(next);
+        recordChartHistory({
+          kind: 'strokes',
+          label: aiStrokes.length > 0 ? 'Tampilkan AI Execution Plan' : 'Hapus AI Execution Plan',
+          originalLabel: aiStrokes.length > 0 ? 'Apply AI Execution Plan' : 'Remove AI Execution Plan',
+          beforeStrokes,
+          afterStrokes: cloneStrokes(next),
+        });
         smcOverlayRenderRef.current?.();
         schedulePenCanvasRender();
       },
-      [editingStrokeId, persistPenStrokes, schedulePenCanvasRender]
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender]
     );
 
     const handleClearAiPlanStrokes = useCallback(
@@ -10925,6 +11292,31 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       },
       [handleReplaceAiPlanStrokes]
     );
+
+    const handleRecordSmcHistory = useCallback(
+      (
+        before: SmcMtfSettings,
+        after: SmcMtfSettings,
+        label: string,
+        originalLabel: string,
+        mergeKey?: string
+      ) => {
+        if (areSmcSettingsEqual(before, after)) return;
+        recordChartHistory({
+          kind: 'indicators',
+          label,
+          originalLabel,
+          beforeSmc: cloneSmcSettings(before),
+          afterSmc: cloneSmcSettings(after),
+          mergeKey,
+        });
+      },
+      [recordChartHistory]
+    );
+
+    const handleClearChartHistory = useCallback(() => {
+      setActiveHistoryStack(createEmptyHistoryStack());
+    }, [setActiveHistoryStack]);
 
     useEffect(() => {
       if (onRegisterPenHistoryActions) {
@@ -10946,6 +11338,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           duplicateById: handleDuplicatePenStrokeById,
           replaceAiPlanStrokes: handleReplaceAiPlanStrokes,
           clearAiPlanStrokes: handleClearAiPlanStrokes,
+          recordSmcHistory: handleRecordSmcHistory,
+          clearHistory: handleClearChartHistory,
         });
       }
     }, [
@@ -10967,17 +11361,24 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       handleDuplicatePenStrokeById,
       handleReplaceAiPlanStrokes,
       handleClearAiPlanStrokes,
+      handleRecordSmcHistory,
+      handleClearChartHistory,
     ]);
 
     useEffect(() => {
+      const undoRedoState = buildUndoRedoState(getActiveHistoryStack());
       onPenHistoryStateChange?.({
-        canUndo: penStrokes.length > 0,
-        canRedo: penRedoStack.length > 0,
+        canUndo: undoRedoState.enableUndo,
+        canRedo: undoRedoState.enableRedo,
+        undoText: undoRedoState.undoText,
+        originalUndoText: undoRedoState.originalUndoText,
+        redoText: undoRedoState.redoText,
+        originalRedoText: undoRedoState.originalRedoText,
         strokesCount: penStrokes.length,
         strokes: penStrokes,
         selectedStrokeId,
       });
-    }, [onPenHistoryStateChange, penStrokes, penRedoStack.length, selectedStrokeId]);
+    }, [onPenHistoryStateChange, penStrokes, historyVersion, selectedStrokeId, symbolInfo.id, getActiveHistoryStack]);
 
     // Reset or initialize cut guideline when cut mode is toggled
     useEffect(() => {
@@ -15010,13 +15411,19 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                   ...pendingTextAnnotation.stroke,
                   labelText: pendingTextAnnotation.text.trim() || 'Catatan',
                 };
-                setPenStrokes((prev) => {
-                  const next = [...prev, finalStroke];
-                  penStrokesRef.current = next;
-                  persistPenStrokes(next);
-                  return next;
+                const beforeStrokes = cloneStrokes(penStrokesRef.current);
+                const nextStrokes = [...penStrokesRef.current, finalStroke];
+                penStrokesRef.current = nextStrokes;
+                setPenStrokes(nextStrokes);
+                persistPenStrokes(nextStrokes);
+                const toolLabel = getDrawingToolLabel(finalStroke.toolId, finalStroke.type);
+                recordChartHistory({
+                  kind: 'strokes',
+                  label: `Tambah ${toolLabel}`,
+                  originalLabel: `Create ${toolLabel}`,
+                  beforeStrokes,
+                  afterStrokes: cloneStrokes(nextStrokes),
                 });
-                setPenRedoStack([]);
                 setPendingTextAnnotation(null);
                 if (!stayInDrawingModeRef.current) {
                   setDrawingToolbarVisible(true);

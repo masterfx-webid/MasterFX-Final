@@ -31,6 +31,55 @@ export function normalizeMasterfxModelId(raw?: string | null): string {
   return VALID_MASTERFX_MODELS.has(key) ? key : MASTERFX_DEFAULT_MODEL;
 }
 
+export interface MasterfxEndpointMeta {
+  id: string;
+  name: string;
+  baseUrl: string;
+  supportsGet: boolean;
+}
+
+export const MASTERFX_ENDPOINT_CATALOG: MasterfxEndpointMeta[] = [
+  { id: 'gemini', name: 'Google Gemini', baseUrl: 'https://prexzyapis.com/ai/gemini', supportsGet: false },
+  { id: 'chatpro', name: 'Swift AI Chat', baseUrl: 'https://prexzyapis.com/ai/chatpro', supportsGet: true },
+  { id: 'powerbrain', name: 'PowerBrain AI', baseUrl: 'https://prexzyapis.com/ai/powerbrain', supportsGet: true },
+  { id: 'aiw3', name: 'AIW3 Chat', baseUrl: 'https://prexzyapis.com/ai/aiw3', supportsGet: true },
+  { id: 'concise', name: 'Concise AI', baseUrl: 'https://prexzyapis.com/ai/concise', supportsGet: false },
+  { id: 'openindex', name: 'OpenIndex AI', baseUrl: 'https://prexzyapis.com/ai/openindex', supportsGet: true },
+  { id: 'ark', name: 'Ark AI', baseUrl: 'https://prexzyapis.com/ai/ark', supportsGet: true },
+  { id: 'ai-seek', name: 'AI Seek', baseUrl: 'https://prexzyapis.com/ai/ai-seek', supportsGet: true },
+];
+
+export const AI_MODEL_READY_MESSAGE = 'Siap Menemani';
+export const AI_MODEL_UNREACHABLE_MESSAGE = 'AI Tidak Bisa Di Hubungi';
+
+export const MASTERFX_INVALID_RESPONSE_REGEX =
+  /rate\s*limit|too\s*many\s*requests|quota\s*exceeded|ip\s*limit|ip\s*blocked|bad\s*gateway|502\s*bad\s*gateway|daily\s*usage\s*limit|tidak\s*dapat\s*memberikan\s*analisis\s*pasar\s*keuangan|belum\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memberikan\s*sinyal\s*entry\s*otomatis|\bAIW3claw\b/i;
+
+const masterfxCooldownUntil = new Map<string, number>();
+const masterfxLastLatencyMs = new Map<string, number>();
+const MASTERFX_COOLDOWN_MS = 45 * 1000;
+
+export function recordMasterfxEndpointSuccess(id: string, latencyMs: number) {
+  masterfxCooldownUntil.delete(id);
+  if (Number.isFinite(latencyMs) && latencyMs > 0) {
+    const prev = masterfxLastLatencyMs.get(id);
+    // Exponential moving average keeps fastest healthy models first
+    masterfxLastLatencyMs.set(id, prev ? Math.round(prev * 0.4 + latencyMs * 0.6) : Math.round(latencyMs));
+  }
+}
+
+export function recordMasterfxEndpointFailure(id: string, cooldownMs = MASTERFX_COOLDOWN_MS) {
+  masterfxCooldownUntil.set(id, Date.now() + cooldownMs);
+}
+
+export function isMasterfxEndpointCoolingDown(id: string, nowMs = Date.now()): boolean {
+  return (masterfxCooldownUntil.get(id) || 0) > nowMs;
+}
+
+export function getMasterfxEndpointLatency(id: string): number {
+  return masterfxLastLatencyMs.get(id) ?? Number.POSITIVE_INFINITY;
+}
+
 export const DEATCODE_TOKENS_PER_UNIT = (1000 / 3300) * 1_000_000;
 const AI_SESSION_COOKIE_NAME = 'mfx_ai_session';
 
@@ -529,7 +578,8 @@ export async function fetchDeatcodeModelsCatalog(forceRefresh = false): Promise<
 export async function fetchDeatcodeKredit(
   apiKey: string,
   gatewayUrl = DEATCODE_DEFAULT_GATEWAY,
-  rateRpFallback = 1000
+  rateRpFallback = 1000,
+  timeoutMs = 8000
 ): Promise<{
   ok: boolean;
   status: number;
@@ -539,7 +589,7 @@ export async function fetchDeatcodeKredit(
   const endpoint = `${gatewayUrl.replace(/\/+$/, '')}/kredit`;
   try {
     const controller = new AbortController();
-    const t = setTimeout(() => controller.abort(), 8000);
+    const t = setTimeout(() => controller.abort(), timeoutMs);
     const res = await fetch(endpoint, {
       method: 'GET',
       headers: {
@@ -1432,6 +1482,254 @@ export async function handleAiDisconnect(req: Request, url: URL, _env?: Env): Pr
     200,
     buildClearAiSessionCookieHeader(req, url)
   );
+}
+
+export async function handleAiCheckModel(req: Request, url: URL, env?: Env): Promise<Response> {
+  if (req.method === 'OPTIONS') return handleAiOptionsPreflight(req, url);
+  if (!isSameOriginMutationAllowed(req, url)) {
+    return authErrorResponse(req, url, 'Permintaan lintas origin ditolak.', 403);
+  }
+
+  let body: any = {};
+  try {
+    body = await req.json();
+  } catch {
+    body = {};
+  }
+
+  const engine: AiEngineType = body?.engine === 'deatcode' ? 'deatcode' : 'masterfx';
+  const requestedModel = typeof body?.model === 'string' ? body.model.trim() : '';
+
+  if (engine === 'deatcode') {
+    const existing = await resolveAiSessionFromRequest(req, env);
+    if (!existing?.apiKey) {
+      return authJsonResponse(
+        req,
+        url,
+        {
+          status: false,
+          ok: false,
+          engine: 'deatcode',
+          model: requestedModel || DEATCODE_DEFAULT_MODEL,
+          latencyMs: 0,
+          message: AI_MODEL_UNREACHABLE_MESSAGE,
+          error: 'API Key DeatCode belum terhubung.',
+        },
+        200
+      );
+    }
+
+    const targetModel = requestedModel || existing.selectedModel || DEATCODE_DEFAULT_MODEL;
+    const gateway = (existing.gatewayUrl || DEATCODE_DEFAULT_GATEWAY).replace(/\/+$/, '');
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 7500);
+    const abortHandler = () => controller.abort();
+    req.signal?.addEventListener('abort', abortHandler, { once: true });
+
+    try {
+      const resp = await fetch(`${gateway}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${existing.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: targetModel,
+          messages: [{ role: 'user', content: 'ok' }],
+          max_tokens: 8,
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      req.signal?.removeEventListener('abort', abortHandler);
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+
+      if (!resp.ok) {
+        return authJsonResponse(
+          req,
+          url,
+          {
+            status: false,
+            ok: false,
+            engine: 'deatcode',
+            model: targetModel,
+            latencyMs,
+            message: AI_MODEL_UNREACHABLE_MESSAGE,
+          },
+          200
+        );
+      }
+
+      const rawText = await resp.text().catch(() => '');
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = null;
+      }
+      const content = parsed?.choices?.[0]?.message?.content || parsed?.choices?.[0]?.text || '';
+      const isOk = Boolean(parsed?.choices?.length) && (typeof content === 'string' && content.trim().length > 0);
+      return authJsonResponse(
+        req,
+        url,
+        {
+          status: isOk,
+          ok: isOk,
+          engine: 'deatcode',
+          model: targetModel,
+          latencyMs,
+          message: isOk ? AI_MODEL_READY_MESSAGE : AI_MODEL_UNREACHABLE_MESSAGE,
+        },
+        200
+      );
+    } catch {
+      clearTimeout(timeoutId);
+      req.signal?.removeEventListener('abort', abortHandler);
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      return authJsonResponse(
+        req,
+        url,
+        {
+          status: false,
+          ok: false,
+          engine: 'deatcode',
+          model: targetModel,
+          latencyMs,
+          message: AI_MODEL_UNREACHABLE_MESSAGE,
+        },
+        200
+      );
+    }
+  }
+
+  // MasterFX direct single-model probe (no fallback, verifies exact tapped model)
+  const targetId = normalizeMasterfxModelId(requestedModel || MASTERFX_DEFAULT_MODEL);
+  const ep = MASTERFX_ENDPOINT_CATALOG.find((c) => c.id === targetId) || MASTERFX_ENDPOINT_CATALOG[0];
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6500);
+  const abortHandler = () => controller.abort();
+  req.signal?.addEventListener('abort', abortHandler, { once: true });
+
+  try {
+    const resp = await fetch(ep.baseUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ prompt: 'Balas singkat: ok' }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    req.signal?.removeEventListener('abort', abortHandler);
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+
+    if (!resp.ok) {
+      recordMasterfxEndpointFailure(ep.id, resp.status >= 500 ? 60 * 1000 : 30 * 1000);
+      return authJsonResponse(
+        req,
+        url,
+        {
+          status: false,
+          ok: false,
+          engine: 'masterfx',
+          model: ep.id,
+          modelName: ep.name,
+          latencyMs,
+          message: AI_MODEL_UNREACHABLE_MESSAGE,
+        },
+        200
+      );
+    }
+
+    const rawBody = await resp.text().catch(() => '');
+    let validText = '';
+    if (rawBody && !MASTERFX_INVALID_RESPONSE_REGEX.test(rawBody)) {
+      try {
+        const data = JSON.parse(rawBody);
+        if (data?.status === false) {
+          recordMasterfxEndpointFailure(ep.id, 45 * 1000);
+          return authJsonResponse(
+            req,
+            url,
+            {
+              status: false,
+              ok: false,
+              engine: 'masterfx',
+              model: ep.id,
+              modelName: ep.name,
+              latencyMs,
+              message: AI_MODEL_UNREACHABLE_MESSAGE,
+            },
+            200
+          );
+        }
+        const extracted =
+          data?.response ||
+          data?.result ||
+          data?.reply ||
+          data?.answer ||
+          (Array.isArray(data?.chunks) ? data.chunks.join('') : '') ||
+          (typeof data?.data === 'string' ? data.data : '');
+        if (typeof extracted === 'string') {
+          validText = extracted.trim();
+        }
+      } catch {
+        if (rawBody.trim().length > 0 && !rawBody.includes('<html') && !rawBody.includes('<!DOCTYPE')) {
+          validText = rawBody.trim();
+        }
+      }
+    }
+
+    const isOk =
+      validText.length > 0 &&
+      !MASTERFX_INVALID_RESPONSE_REGEX.test(validText) &&
+      !validText.includes('<html') &&
+      !validText.includes('<!DOCTYPE');
+
+    if (isOk) {
+      recordMasterfxEndpointSuccess(ep.id, latencyMs);
+    } else {
+      recordMasterfxEndpointFailure(ep.id, 45 * 1000);
+    }
+
+    return authJsonResponse(
+      req,
+      url,
+      {
+        status: isOk,
+        ok: isOk,
+        engine: 'masterfx',
+        model: ep.id,
+        modelName: ep.name,
+        latencyMs,
+        message: isOk ? AI_MODEL_READY_MESSAGE : AI_MODEL_UNREACHABLE_MESSAGE,
+      },
+      200
+    );
+  } catch {
+    clearTimeout(timeoutId);
+    req.signal?.removeEventListener('abort', abortHandler);
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    recordMasterfxEndpointFailure(ep.id, 60 * 1000);
+    return authJsonResponse(
+      req,
+      url,
+      {
+        status: false,
+        ok: false,
+        engine: 'masterfx',
+        model: ep.id,
+        modelName: ep.name,
+        latencyMs,
+        message: AI_MODEL_UNREACHABLE_MESSAGE,
+      },
+      200
+    );
+  }
 }
 
 export async function executeDeatcodeCompletion(params: {

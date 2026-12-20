@@ -49,9 +49,11 @@ export interface BottomBarProps {
   isPenMode?: boolean;
   onTogglePenMode?: () => void;
   symbols?: SymbolInfo[];
-  // Undo / Redo on chart
+  // Undo / Redo on chart (TradingView UndoRedoState)
   canUndo?: boolean;
   canRedo?: boolean;
+  undoText?: string;
+  redoText?: string;
   onUndo?: () => void;
   onRedo?: () => void;
   // Fullscreen chart toggle
@@ -92,6 +94,8 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
   symbols,
   canUndo = false,
   canRedo = false,
+  undoText = '',
+  redoText = '',
   onUndo,
   onRedo,
   isFullscreen = false,
@@ -609,7 +613,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                 {/* Hairline Divider */}
                 <div className="h-5 w-px bg-[#121110]/12 dark:bg-[#f5f2eb]/14 mx-0.5 shrink-0" />
 
-                {/* 5. Undo — Membatalkan tindakan terakhir pada chart */}
+                {/* 5. Undo — Membatalkan tindakan terakhir pada chart (TradingView UndoRedoState) */}
                 <button
                   id="btn_bottom_undo"
                   type="button"
@@ -620,8 +624,8 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                     triggerHaptic();
                     onUndo?.();
                   }}
-                  title="Undo — Membatalkan tindakan terakhir pada chart"
-                  aria-label="Undo — Membatalkan tindakan terakhir pada chart"
+                  title={canUndo ? (undoText ? `Undo ${undoText} (Ctrl+Z)` : 'Undo (Ctrl+Z)') : 'Tidak ada tindakan untuk di-undo'}
+                  aria-label={canUndo ? (undoText ? `Undo ${undoText}` : 'Undo') : 'Tidak ada tindakan untuk di-undo'}
                   className={`h-[38px] w-[38px] sm:w-[40px] flex items-center justify-center rounded-full bg-transparent transition-colors shrink-0 ${
                     canUndo
                       ? 'text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95'
@@ -631,7 +635,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                   <Undo2 className="w-[19px] h-[19px] stroke-[1]" />
                 </button>
 
-                {/* 6. Redo — Mengulangi tindakan yang sebelumnya dibatalkan */}
+                {/* 6. Redo — Mengulangi tindakan yang sebelumnya dibatalkan (TradingView UndoRedoState) */}
                 <button
                   id="btn_bottom_redo"
                   type="button"
@@ -642,8 +646,8 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                     triggerHaptic();
                     onRedo?.();
                   }}
-                  title="Redo — Mengulangi tindakan yang sebelumnya dibatalkan"
-                  aria-label="Redo — Mengulangi tindakan yang sebelumnya dibatalkan"
+                  title={canRedo ? (redoText ? `Redo ${redoText} (Ctrl+Y)` : 'Redo (Ctrl+Y)') : 'Tidak ada tindakan untuk di-redo'}
+                  aria-label={canRedo ? (redoText ? `Redo ${redoText}` : 'Redo') : 'Tidak ada tindakan untuk di-redo'}
                   className={`h-[38px] w-[38px] sm:w-[40px] flex items-center justify-center rounded-full bg-transparent transition-colors shrink-0 ${
                     canRedo
                       ? 'text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95'

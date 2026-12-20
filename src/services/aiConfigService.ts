@@ -7,6 +7,15 @@ export const DEATCODE_DEFAULT_GATEWAY = 'https://copilot.api-github.com/v1';
 export const DEATCODE_TOKENS_PER_UNIT = (1000 / 3300) * 1_000_000;
 
 export const MASTERFX_DEFAULT_MODEL = 'gemini';
+export const AI_MODEL_READY_MESSAGE = 'Siap Menemani';
+export const AI_MODEL_UNREACHABLE_MESSAGE = 'AI Tidak Bisa Di Hubungi';
+
+export interface ModelHealthEntry {
+  status: 'checking' | 'ok' | 'error';
+  message: string;
+  latencyMs?: number;
+  checkedAt: number;
+}
 
 export interface MasterfxPrexzyModel {
   id: string;
@@ -287,6 +296,7 @@ export interface AiConfigState {
   models: DeatcodeModelInfo[];
   dashboard: DeatcodeDashboardData | null;
   savedProfiles: SavedAiProfile[];
+  modelHealth: Record<string, ModelHealthEntry>;
 }
 
 export function formatDeatcodeTokens(tokens: number): string {
@@ -627,6 +637,7 @@ class AiConfigService {
       models: [],
       dashboard: null,
       savedProfiles: loadSavedProfiles(),
+      modelHealth: {},
     };
 
     if (typeof window !== 'undefined') {
@@ -819,6 +830,19 @@ class AiConfigService {
           },
         };
         persistMasterfxUsage(nextMasterfxUsage);
+        // A real successful reply confirms this model is currently reachable
+        this.state = {
+          ...this.state,
+          modelHealth: {
+            ...this.state.modelHealth,
+            [`masterfx:${mName}`]: {
+              status: 'ok',
+              message: AI_MODEL_READY_MESSAGE,
+              latencyMs: this.state.modelHealth[`masterfx:${mName}`]?.latencyMs,
+              checkedAt: Date.now(),
+            },
+          },
+        };
       } else if (payload.engine === 'deatcode' || payload.usage || payload.localUsage) {
         const pTok = Number(payload.usage?.prompt_tokens) || 0;
         const cTok = Number(payload.usage?.completion_tokens) || 0;
@@ -1225,6 +1249,134 @@ class AiConfigService {
         error: err?.message || 'Gagal menguji koneksi DeatCode.',
       };
     }
+  }
+
+  private modelCheckSeqMap = new Map<string, number>();
+
+  private setModelHealthEntry(key: string, entry: ModelHealthEntry) {
+    this.state = {
+      ...this.state,
+      modelHealth: {
+        ...this.state.modelHealth,
+        [key]: entry,
+      },
+    };
+    this.emit();
+  }
+
+  public async checkModelHealth(
+    engine: AiEngineType,
+    modelId: string,
+    signal?: AbortSignal
+  ): Promise<{
+    ok: boolean;
+    engine: AiEngineType;
+    model: string;
+    latencyMs?: number;
+    message: string;
+  }> {
+    const key = `${engine}:${modelId}`;
+    const seq = (this.modelCheckSeqMap.get(key) || 0) + 1;
+    this.modelCheckSeqMap.set(key, seq);
+
+    this.setModelHealthEntry(key, {
+      status: 'checking',
+      message: 'Mengecek...',
+      latencyMs: this.state.modelHealth[key]?.latencyMs,
+      checkedAt: Date.now(),
+    });
+
+    try {
+      const res = await fetch('/api/ai/check-model', {
+        method: 'POST',
+        credentials: 'include',
+        headers: this.getRequestHeaders(),
+        body: JSON.stringify({ engine, model: modelId }),
+        signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      const ok = res.ok && Boolean(data?.ok);
+      const latencyMs = Number(data?.latencyMs) || undefined;
+      const message = ok ? AI_MODEL_READY_MESSAGE : AI_MODEL_UNREACHABLE_MESSAGE;
+
+      if (this.modelCheckSeqMap.get(key) === seq) {
+        this.setModelHealthEntry(key, {
+          status: ok ? 'ok' : 'error',
+          message,
+          latencyMs,
+          checkedAt: Date.now(),
+        });
+      }
+
+      return {
+        ok,
+        engine,
+        model: String(data?.model || modelId),
+        latencyMs,
+        message,
+      };
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        throw err;
+      }
+      if (this.modelCheckSeqMap.get(key) === seq) {
+        this.setModelHealthEntry(key, {
+          status: 'error',
+          message: AI_MODEL_UNREACHABLE_MESSAGE,
+          checkedAt: Date.now(),
+        });
+      }
+      return {
+        ok: false,
+        engine,
+        model: modelId,
+        message: AI_MODEL_UNREACHABLE_MESSAGE,
+      };
+    }
+  }
+
+  private bulkCheckInFlight: Promise<void> | null = null;
+
+  public async checkAllMasterfxModels(force = false): Promise<void> {
+    if (this.bulkCheckInFlight) {
+      await this.bulkCheckInFlight;
+      return;
+    }
+
+    const now = Date.now();
+    const STALE_MS = 45 * 1000;
+    const targets = MASTERFX_PREXZY_MODELS.filter((m) => {
+      if (force) return true;
+      const entry = this.state.modelHealth[`masterfx:${m.id}`];
+      if (!entry) return true;
+      if (entry.status === 'checking') return false;
+      return now - entry.checkedAt > STALE_MS;
+    });
+
+    if (targets.length === 0) return;
+
+    // Mark all target models as checking immediately in one atomic render so UI feels unified & symmetrical
+    const nextHealth = { ...this.state.modelHealth };
+    for (const m of targets) {
+      const k = `masterfx:${m.id}`;
+      nextHealth[k] = {
+        status: 'checking',
+        message: 'Mengecek...',
+        latencyMs: nextHealth[k]?.latencyMs,
+        checkedAt: now,
+      };
+    }
+    this.state = { ...this.state, modelHealth: nextHealth };
+    this.emit();
+
+    const run = Promise.allSettled(
+      targets.map((m) => this.checkModelHealth('masterfx', m.id))
+    ).then(() => {
+      this.bulkCheckInFlight = null;
+    });
+
+    this.bulkCheckInFlight = run;
+    await run;
   }
 
   public async reconnectSaved(

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
@@ -18,6 +18,7 @@ import {
   EyeOff,
   KeyRound,
   LayoutGrid,
+  Loader2,
   Power,
   RefreshCw,
   Search,
@@ -31,6 +32,8 @@ import {
 } from 'lucide-react';
 import {
   aiConfigService,
+  AI_MODEL_READY_MESSAGE,
+  AI_MODEL_UNREACHABLE_MESSAGE,
   AiConfigState,
   AiEngineType,
   DEATCODE_DASHBOARD_URL,
@@ -94,12 +97,50 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const [isAutoSyncingModels, setIsAutoSyncingModels] = useState<boolean>(false);
+  const activeClickSeqRef = useRef<number>(0);
+
+  const modelHealth = aiState.modelHealth || {};
+
   useEffect(() => {
     const unsub = aiConfigService.subscribe(() => {
       setAiState({ ...aiConfigService.getState() });
     });
     return unsub;
   }, []);
+
+  // Automatically check all MasterFX models (and active DeatCode model if connected) whenever opened & every 60s
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+
+    const runAutoSync = async (force: boolean) => {
+      if (cancelled) return;
+      const st = aiConfigService.getState();
+      setIsAutoSyncingModels(true);
+      try {
+        if (st.activeEngine === 'deatcode' && st.hasApiKey) {
+          await aiConfigService.checkModelHealth('deatcode', st.selectedModel);
+        } else {
+          await aiConfigService.checkAllMasterfxModels(force);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsAutoSyncingModels(false);
+        }
+      }
+    };
+
+    void runAutoSync(false);
+    const intervalId = window.setInterval(() => {
+      void runAutoSync(true);
+    }, 60_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -222,32 +263,87 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     }
   };
 
-  const handleSelectMasterfxModel = async (modelId: string) => {
+  const runModelCheckAndSelect = async (engine: AiEngineType, modelId: string) => {
+    const seq = ++activeClickSeqRef.current;
     setErrorMsg(null);
     setSuccessMsg(null);
-    setIsSwitchingEngine(true);
-    const res = await aiConfigService.setEngineAndModel('masterfx', undefined, modelId);
-    setIsSwitchingEngine(false);
-    if (!res.ok) {
-      setErrorMsg(res.error || 'Gagal memilih model AI MasterFX.');
-      return;
+
+    try {
+      const checkRes = await aiConfigService.checkModelHealth(engine, modelId);
+      if (seq !== activeClickSeqRef.current) return;
+
+      if (checkRes.ok) {
+        setSuccessMsg(AI_MODEL_READY_MESSAGE);
+        const saveRes =
+          engine === 'masterfx'
+            ? await aiConfigService.setEngineAndModel('masterfx', undefined, modelId)
+            : await aiConfigService.setEngineAndModel('deatcode', modelId);
+        if (!saveRes.ok && saveRes.error) {
+          setErrorMsg(saveRes.error);
+        }
+      } else {
+        setErrorMsg(AI_MODEL_UNREACHABLE_MESSAGE);
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || seq !== activeClickSeqRef.current) return;
+      setErrorMsg(AI_MODEL_UNREACHABLE_MESSAGE);
     }
-    const chosen = MASTERFX_PREXZY_MODELS.find((m) => m.id === modelId);
-    setSuccessMsg(`Model AI MasterFX beralih ke ${chosen?.name || modelId}.`);
+  };
+
+  const handleManualSyncMasterfxModels = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsAutoSyncingModels(true);
+    try {
+      await aiConfigService.checkAllMasterfxModels(true);
+    } finally {
+      setIsAutoSyncingModels(false);
+    }
+  };
+
+  const handleSelectMasterfxModel = async (modelId: string) => {
+    await runModelCheckAndSelect('masterfx', modelId);
   };
 
   const handleSelectDeatcodeModel = async (modelId: string) => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setIsSwitchingEngine(true);
-    const res = await aiConfigService.setEngineAndModel('deatcode', modelId);
-    setIsSwitchingEngine(false);
-    if (!res.ok) {
-      setErrorMsg(res.error || 'Gagal memilih model DeatCode AI.');
-      return;
+    await runModelCheckAndSelect('deatcode', modelId);
+  };
+
+  const renderWarmStatusPill = (entry?: { status: 'checking' | 'ok' | 'error'; latencyMs?: number }) => {
+    if (entry?.status === 'checking') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f4ede0] dark:bg-[#231e17] border border-[#e2d4bc] dark:border-[#3d3324] text-[10px] font-semibold text-[#9a6318] dark:text-[#e6b365] whitespace-nowrap shrink-0">
+          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+          <span>Mengecek...</span>
+        </span>
+      );
     }
-    setShowDeatcodeModelPicker(false);
-    setSuccessMsg(`Model DeatCode AI aktif diubah ke ${formatDeatcodeModelName(modelId)}.`);
+    if (entry?.status === 'ok') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#edf1e7] dark:bg-[#1a221c] border border-[#cfd9c4] dark:border-[#2d3b30] text-[10px] font-semibold text-[#3a6b49] dark:text-[#7bc491] whitespace-nowrap shrink-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#4f8a60] dark:bg-[#7bc491] shrink-0" />
+          <span>{AI_MODEL_READY_MESSAGE}</span>
+          {entry.latencyMs ? (
+            <span className="font-mono-num text-[9.5px] opacity-75">
+              {(entry.latencyMs / 1000).toFixed(1)}d
+            </span>
+          ) : null}
+        </span>
+      );
+    }
+    if (entry?.status === 'error') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f5e9e3] dark:bg-[#271b18] border border-[#e3c7bc] dark:border-[#422c26] text-[10px] font-semibold text-[#b04b36] dark:text-[#eb8c76] whitespace-nowrap shrink-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#c25b44] dark:bg-[#eb8c76] shrink-0" />
+          <span>{AI_MODEL_UNREACHABLE_MESSAGE}</span>
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f2ece1] dark:bg-[#201d19] border border-[#e1d8c8] dark:border-[#342f28] text-[10px] font-medium text-[#7c7468] dark:text-[#a69e91] whitespace-nowrap shrink-0">
+        <span>Sinkronisasi...</span>
+      </span>
+    );
   };
 
   const handleConnectApiKeySubmit = async (e: React.FormEvent) => {
@@ -643,10 +739,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     </div>
                   </div>
 
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#e9efe2] dark:bg-[#1a241e] border border-[#c6d5be] dark:border-[#2a3b30] text-[9.5px] font-mono-num font-black uppercase text-[#059669] dark:text-[#34d399] shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#059669] dark:bg-[#34d399]" />
-                    GRATIS · TANPA API KEY
-                  </span>
+                  {renderWarmStatusPill(modelHealth[`masterfx:${activeMasterfxModelObj.id}`])}
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -689,64 +782,80 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               </section>
 
               <section id="section_masterfx_models" className="fintech-card rounded-2xl p-4 sm:p-5">
-                <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#e5ded1] dark:border-[#302b26]">
-                  <div>
-                    <span className="text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5">
-                      MASTERFX AI · MODEL TERVERIFIKASI
+                <div className="flex items-center justify-between gap-3 pb-3 mb-3.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="min-w-0">
+                    <span className="text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c] block leading-none mb-1 truncate">
+                      MASTERFX AI · SINKRON OTOMATIS
                     </span>
-                    <h2 className="text-[13.5px] sm:text-sm font-black uppercase tracking-tight text-[#121110] dark:text-[#f5f2eb]">
-                      PILIH MODEL AI MASTERFX ({MASTERFX_PREXZY_MODELS.length} model)
+                    <h2 className="text-[13px] sm:text-sm font-black uppercase tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                      PILIH MODEL ({MASTERFX_PREXZY_MODELS.length} MODEL)
                     </h2>
                   </div>
-                  <span className="px-2 py-0.5 rounded-md bg-[#efe9dc] dark:bg-[#221f1b] text-[10px] font-mono-num font-bold text-[#544d42] dark:text-[#a69e91]">
-                    MULTI-MODEL · GRATIS
-                  </span>
+                  <button
+                    type="button"
+                    id="btn_sync_masterfx_models"
+                    disabled={isAutoSyncingModels}
+                    onClick={() => void handleManualSyncMasterfxModels()}
+                    className="h-8 px-3 rounded-full fintech-pill-inactive hover:border-[#ea580c]/50 text-[10.5px] font-mono-num font-bold text-[#544d42] dark:text-[#d6cfc4] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-70"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
+                    <span>{isAutoSyncingModels ? 'Mengecek' : 'Sinkron'}</span>
+                  </button>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   {MASTERFX_PREXZY_MODELS.map((m) => {
                     const isSelected = activeMasterfxModelObj.id === m.id;
                     const count = aiState.masterfxUsage.byModel[m.id] || 0;
+                    const checkState = modelHealth[`masterfx:${m.id}`];
                     return (
                       <button
                         key={m.id}
                         type="button"
-                        disabled={isSwitchingEngine}
                         onClick={() => void handleSelectMasterfxModel(m.id)}
-                        className={`w-full p-3 rounded-xl border text-left flex items-start justify-between gap-3 transition-colors cursor-pointer ${
+                        className={`w-full rounded-2xl border p-3.5 text-left transition-all cursor-pointer flex flex-col gap-2.5 ${
                           isSelected
-                            ? 'bg-[#f4e7e0]/75 dark:bg-[#2a1d17]/75 border-[#ea580c]/65'
-                            : 'fintech-subcard hover:border-[#ea580c]/40'
+                            ? 'bg-[#f4ece4] dark:bg-[#241b16] border-[#d96930]/60 shadow-[0_1px_2px_rgba(234,88,12,0.06)]'
+                            : 'bg-[#faf7f0] dark:bg-[#191714] border-[#e5ded1] dark:border-[#2e2923] hover:border-[#d9b89c] dark:hover:border-[#4b382c]'
                         }`}
                       >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs sm:text-[13px] font-extrabold text-[#121110] dark:text-[#f5f2eb]">
+                        {/* Row 1: Symmetrical Header */}
+                        <div className="flex items-center justify-between gap-2.5 w-full">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-[13px] font-extrabold text-[#121110] dark:text-[#f5f2eb] truncate">
                               {m.name}
                             </span>
-                            <span className="text-[9.5px] font-mono-num uppercase px-1.5 py-0.5 rounded bg-[#efe9dc] dark:bg-[#221f1b] text-[#544d42] dark:text-[#a69e91]">
+                            <span className="px-1.5 py-0.5 rounded-md bg-[#efe9dc] dark:bg-[#24201b] border border-[#e3dac9] dark:border-[#342f28] text-[9px] font-mono-num font-bold uppercase tracking-wide text-[#5c5448] dark:text-[#b4ab9d] shrink-0">
                               {m.tier}
                             </span>
-                            <span className="text-[10px] font-mono-num font-semibold text-[#ea580c] dark:text-[#fb923c]">
-                              {m.provider}
-                            </span>
                           </div>
-                          <p className="text-[11px] text-[#544d42] dark:text-[#a69e91] leading-relaxed">
-                            {m.description}
-                          </p>
+                          {isSelected ? (
+                            <span className="w-5 h-5 rounded-full bg-[#ea580c] text-[#faf7ef] flex items-center justify-center shrink-0">
+                              <Check className="w-3 h-3" />
+                            </span>
+                          ) : (
+                            <span className="w-5 h-5 rounded-full border border-[#cfc6b6] dark:border-[#463f36] bg-[#faf7f0] dark:bg-transparent shrink-0" />
+                          )}
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0 pt-0.5">
-                          {count > 0 && (
-                            <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
-                              {count}×
+                        {/* Row 2: Clean Description */}
+                        <p className="text-[11px] text-[#5c5448] dark:text-[#a69e91] leading-relaxed line-clamp-2">
+                          {m.description}
+                        </p>
+
+                        {/* Row 3: Symmetrical Footer with Warm Light Status Pill */}
+                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#e8e0d2] dark:border-[#2a2520] w-full">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[10px] font-mono-num font-semibold text-[#c2541a] dark:text-[#fb923c] truncate">
+                              {m.provider}
                             </span>
-                          )}
-                          {isSelected ? (
-                            <CheckCircle2 className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
-                          ) : (
-                            <span className="w-4 h-4 rounded-full border border-[#c8bfae] dark:border-[#413b33]" />
-                          )}
+                            {count > 0 && (
+                              <span className="text-[10px] font-mono-num text-[#7c7468] dark:text-[#a69e91] shrink-0">
+                                · {count}×
+                              </span>
+                            )}
+                          </div>
+                          {renderWarmStatusPill(checkState)}
                         </div>
                       </button>
                     );
@@ -1064,6 +1173,14 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   {activeDeatcodeModelObj?.id || aiState.selectedModel}
                 </p>
 
+                {modelHealth[`deatcode:${activeDeatcodeModelObj?.id || aiState.selectedModel}`] ? (
+                  <div className="pt-0.5">
+                    {renderWarmStatusPill(
+                      modelHealth[`deatcode:${activeDeatcodeModelObj?.id || aiState.selectedModel}`]
+                    )}
+                  </div>
+                ) : null}
+
                 <p className="text-xs font-mono-num flex flex-wrap items-center gap-1.5">
                   <span className="font-bold text-[#ea580c] dark:text-[#fb923c]">
                     {activeDeatcodeModelObj?.free
@@ -1167,37 +1284,43 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       {filteredDeatcodeModels.map((m) => {
                         const isSelected = m.id === aiState.selectedModel;
                         const estUsd = estimateModelUsdPerRequest(m);
+                        const checkState = modelHealth[`deatcode:${m.id}`];
                         return (
                           <button
                             key={m.id}
                             type="button"
-                            disabled={isSwitchingEngine}
                             onClick={() => void handleSelectDeatcodeModel(m.id)}
-                            className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            className={`w-full p-3 rounded-xl border text-left flex flex-col gap-2 transition-all cursor-pointer ${
                               isSelected
-                                ? 'bg-[#f4e7e0]/70 dark:bg-[#2a1d17]/70 border-[#ea580c]/60'
-                                : 'fintech-subcard hover:border-[#ea580c]/40'
+                                ? 'bg-[#f4ece4] dark:bg-[#241b16] border-[#d96930]/60'
+                                : 'bg-[#faf7f0] dark:bg-[#191714] border-[#e5ded1] dark:border-[#2e2923] hover:border-[#d9b89c] dark:hover:border-[#4b382c]'
                             }`}
                           >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
+                            <div className="flex items-center justify-between gap-2 w-full">
+                              <div className="flex items-center gap-1.5 min-w-0">
                                 <span className="text-xs font-mono-num font-black text-[#121110] dark:text-[#f5f2eb] truncate">
                                   {m.id}
                                 </span>
-                                <span className="text-[9.5px] font-mono-num uppercase px-1.5 py-0.5 rounded bg-[#efe9dc] dark:bg-[#221f1b] text-[#544d42] dark:text-[#a69e91]">
+                                <span className="text-[9px] font-mono-num uppercase px-1.5 py-0.5 rounded bg-[#efe9dc] dark:bg-[#24201b] text-[#5c5448] dark:text-[#b4ab9d] shrink-0">
                                   {m.vendor}
                                 </span>
                               </div>
-                              <p className="text-[10px] text-[#716d66] dark:text-[#a69e91] truncate">
-                                {m.name} · Tier {m.tier}
-                              </p>
+                              {isSelected ? (
+                                <span className="w-4 h-4 rounded-full bg-[#ea580c] text-[#faf7ef] flex items-center justify-center shrink-0">
+                                  <Check className="w-2.5 h-2.5" />
+                                </span>
+                              ) : (
+                                <span className="w-4 h-4 rounded-full border border-[#cfc6b6] dark:border-[#463f36] shrink-0" />
+                              )}
                             </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="text-[10px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c]">
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e8e0d2] dark:border-[#2a2520] w-full">
+                              <span className="text-[10px] font-mono-num font-bold text-[#c2541a] dark:text-[#fb923c] truncate">
                                 {m.free ? 'FREE' : `~${formatDeatcodeUsdAsTokens(estUsd)} / req`}
                               </span>
-                              {isSelected && (
-                                <Check className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
+                              {checkState ? renderWarmStatusPill(checkState) : (
+                                <span className="text-[10px] text-[#7c7468] dark:text-[#a69e91] truncate">
+                                  Tier {m.tier}
+                                </span>
                               )}
                             </div>
                           </button>

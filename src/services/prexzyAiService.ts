@@ -625,6 +625,31 @@ export class PrexzyAiService {
       activeTab,
     } = context;
 
+    // Fast-path compact prompt for pure short greetings so response returns rapidly without heavy context overhead
+    const cleanedGreeting = (userMessage || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[!?.,;:]+$/g, '')
+      .replace(/\s+/g, ' ');
+    const isSimpleGreeting =
+      cleanedGreeting.length > 0 &&
+      cleanedGreeting.length <= 28 &&
+      /^(halo|hallo|hai|hi|hey|yo|p|ping|tes|test|oke|ok|siap|pagi|siang|sore|malam|selamat\s+(?:pagi|siang|sore|malam)|assalamu['’]?alaikum|apa\s+kabar|lagi\s+apa|gimana\s+kabar)$/i.test(
+        cleanedGreeting
+      );
+    if (isSimpleGreeting) {
+      const greetingCallName = formatTraderCallName(context.userName || context.userFullName || 'Master');
+      const greetCode = currentSymbol.code === 'XAUUSD' ? 'GOLD / XAUUSD' : currentSymbol.code;
+      const greetDec = currentSymbol.decimals !== undefined ? currentSymbol.decimals : 4;
+      const greetPrice =
+        livePrice && livePrice > 0
+          ? livePrice
+          : candles && candles.length > 0
+            ? candles[candles.length - 1].close
+            : currentSymbol.defaultPrice || 100;
+      return `Anda adalah Mentor Trading MasterFX Indonesia (bukan AI/bot). Balas singkat, hangat, dan ramah untuk "${greetingCallName}" dalam 1-2 kalimat Bahasa Indonesia (tanpa markdown). Jangan buat laporan panjang. Konteks singkat: pair ${greetCode} di harga ${greetPrice.toFixed(greetDec)}.\nPesan trader: "${userMessage}"`;
+    }
+
     const activeTabKey = activeTab || 'chart';
     let activeMenuDescription = 'Menu Utama Grafik & Chart Trading (Trader sedang memantau chart teknikal)';
     if (activeTabKey === 'calendar') {
@@ -1700,10 +1725,10 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
 
     let lastError: Error | null = null;
 
-    // Method 1: Internal backend proxy route (/api/prexzy/ask) — handles both MasterFX AI and DeatCode AI
+    // Method 1: Internal backend proxy route (/api/prexzy/ask) — handles both MasterFX AI and DeatCode AI with fast parallel hedge race
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 28000);
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
       if (signal) {
         signal.addEventListener('abort', () => controller.abort(), { once: true });
       }
@@ -1800,79 +1825,106 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
       return `${rawPrompt.slice(0, maxLen - 4).trimEnd()}...`;
     };
 
-    // Method 2: Direct calls honoring selectedMasterfxModel (prioritize reliable models before aiw3)
-    const reliableOrder = ['chatpro', 'powerbrain', 'ark', 'openindex', 'concise', 'ai-seek', 'gemini', 'aiw3'];
+    // Method 2: Fast parallel direct calls (only triggered if backend proxy fails)
+    const reliableOrder = ['chatpro', 'ark', 'concise', 'powerbrain', 'gemini'];
     const otherCandidates = reliableOrder
       .filter((id) => id !== activeMasterfxMeta.id)
       .map((id) => MASTERFX_PREXZY_MODELS.find((m) => m.id === id))
       .filter((m): m is NonNullable<typeof m> => Boolean(m));
-    const directCandidates = [activeMasterfxMeta, ...otherCandidates.slice(0, 5)];
+    const directCandidates = [activeMasterfxMeta, ...otherCandidates].slice(0, 4);
 
-    for (const epMeta of directCandidates) {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 14000);
-        if (signal) {
-          signal.addEventListener('abort', () => controller.abort(), { once: true });
-        }
+    const directWinner = await new Promise<PrexzyAiResponse | null>((resolve) => {
+      const raceCtrl = new AbortController();
+      let settled = false;
+      let completed = 0;
 
-        const directResp = await fetch(`https://prexzyapis.com${epMeta.endpoint}`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({ prompt: fitPromptForEndpoint(prompt, epMeta.id, false) }),
-          signal: controller.signal,
-        });
+      const finish = (res: PrexzyAiResponse | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(hardTimer);
+        signal?.removeEventListener('abort', onExternalAbort);
+        raceCtrl.abort();
+        resolve(res);
+      };
 
-        clearTimeout(timeoutId);
+      const onExternalAbort = () => finish(null);
+      signal?.addEventListener('abort', onExternalAbort, { once: true });
+      const hardTimer = setTimeout(() => finish(null), 9000);
 
-        if (directResp.ok) {
-          const data = await directResp.json();
-          if (data?.status === false) continue;
-          let text =
-            data?.response ||
-            data?.result ||
-            data?.reply ||
-            data?.answer ||
-            (Array.isArray(data?.chunks) ? data.chunks.join('') : '') ||
-            (typeof data?.data === 'string' ? data.data : '');
-          if (epMeta.id === 'aiw3' && typeof text === 'string' && text.includes('\n---\n')) {
-            text = text.split('\n---\n').slice(1).join('\n').trim();
-          }
-          if (
-            text &&
-            typeof text === 'string' &&
-            text.trim().length > 0 &&
-            !invalidResponseRegex.test(text) &&
-            !text.includes('<html') &&
-            !text.includes('<!DOCTYPE')
-          ) {
-            aiConfigService.recordCompletionMetadata({
-              engine: 'masterfx',
-              model: epMeta.id,
+      for (const epMeta of directCandidates) {
+        void (async () => {
+          try {
+            const directResp = await fetch(`https://prexzyapis.com${epMeta.endpoint}`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+              },
+              body: JSON.stringify({ prompt: fitPromptForEndpoint(prompt, epMeta.id, false) }),
+              signal: raceCtrl.signal,
             });
-            const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(text), targetTraderName);
-            const successData: PrexzyAiResponse = {
-              status: true,
-              engine: 'masterfx',
-              provider: 'masterfx',
-              service: `Mentor Trading MasterFX (${epMeta.name})`,
-              model: epMeta.id,
-              response: finalResponse,
-              timestamp: new Date().toISOString(),
-            };
-            aiResponseCache.set(cacheKey, { data: successData, time: Date.now() });
-            return successData;
+
+            if (directResp.ok) {
+              const data = await directResp.json();
+              if (data?.status !== false) {
+                let text =
+                  data?.response ||
+                  data?.result ||
+                  data?.reply ||
+                  data?.answer ||
+                  (Array.isArray(data?.chunks) ? data.chunks.join('') : '') ||
+                  (typeof data?.data === 'string' ? data.data : '');
+                if (epMeta.id === 'aiw3' && typeof text === 'string' && text.includes('\n---\n')) {
+                  text = text.split('\n---\n').slice(1).join('\n').trim();
+                }
+                if (
+                  text &&
+                  typeof text === 'string' &&
+                  text.trim().length > 0 &&
+                  !invalidResponseRegex.test(text) &&
+                  !text.includes('<html') &&
+                  !text.includes('<!DOCTYPE')
+                ) {
+                  aiConfigService.recordCompletionMetadata({
+                    engine: 'masterfx',
+                    model: epMeta.id,
+                  });
+                  const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(text), targetTraderName);
+                  const successData: PrexzyAiResponse = {
+                    status: true,
+                    engine: 'masterfx',
+                    provider: 'masterfx',
+                    service: `Mentor Trading MasterFX (${epMeta.name})`,
+                    model: epMeta.id,
+                    response: finalResponse,
+                    timestamp: new Date().toISOString(),
+                  };
+                  finish(successData);
+                  return;
+                }
+              }
+            }
+          } catch (err: any) {
+            lastError = err;
+          } finally {
+            completed += 1;
+            if (!settled && completed >= directCandidates.length) {
+              finish(null);
+            }
           }
-        }
-      } catch (err: any) {
-        if (err?.name === 'AbortError') {
-          throw err;
-        }
-        lastError = err;
+        })();
       }
+    });
+
+    if (signal?.aborted) {
+      const abortErr = new Error('Permintaan dibatalkan.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
+    if (directWinner) {
+      aiResponseCache.set(cacheKey, { data: directWinner, time: Date.now() });
+      return directWinner;
     }
 
     // Method 3: Direct GET fallback via fast endpoint (top of prompt contains live price/TF/candles)
