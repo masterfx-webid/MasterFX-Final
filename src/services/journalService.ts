@@ -2655,13 +2655,13 @@ class JournalService {
     return [];
   }
 
-  public async fetchBrokerBars(
+  public async fetchBrokerBarsWithStatus(
     symbol: string,
     timeframeSec: number,
     count: number = 350,
     beforeEpoch?: number
-  ): Promise<Candle[]> {
-    if (!this.activeSession || !symbol) return [];
+  ): Promise<{ candles: Candle[]; ok: boolean }> {
+    if (!this.activeSession || !symbol) return { candles: [], ok: false };
     const buildUrl = (sessId: string) => {
       const endQuery =
         beforeEpoch && beforeEpoch > 0 ? `&end=${Math.floor(beforeEpoch)}` : '';
@@ -2683,17 +2683,27 @@ class JournalService {
           });
         }
       }
-      if (!res.ok) return [];
+      if (!res.ok) return { candles: [], ok: false };
       this.syncMtapiIdFromResponse(res);
       const data = await res.json().catch(() => null);
       if (data && data.success) {
         const list = Array.isArray(data.candles) ? data.candles : Array.isArray(data.bars) ? data.bars : null;
-        if (list) return list as Candle[];
+        if (list) return { candles: list as Candle[], ok: true };
       }
+      return { candles: [], ok: false };
     } catch {
-      // ignore
+      return { candles: [], ok: false };
     }
-    return [];
+  }
+
+  public async fetchBrokerBars(
+    symbol: string,
+    timeframeSec: number,
+    count: number = 350,
+    beforeEpoch?: number
+  ): Promise<Candle[]> {
+    const res = await this.fetchBrokerBarsWithStatus(symbol, timeframeSec, count, beforeEpoch);
+    return res.candles;
   }
 
   public async sendOrder(params: {

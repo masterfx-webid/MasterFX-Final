@@ -88,8 +88,8 @@ export const VoiceSpeedDropdown: React.FC<VoiceSpeedDropdownProps> = ({
       >
         <span className="font-mono-num tracking-tight">{displayLabel}</span>
         <ChevronDown
-          className={`w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 transition-transform duration-150 ${
-            isOpen ? 'rotate-180 text-[#c2410c] dark:text-[#fdba74]' : 'text-[#716d66] dark:text-[#a69e91]'
+          className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
+            isOpen ? 'rotate-180 text-[#faf7ef]' : 'text-[#5c5448] dark:text-[#b4ab9d]'
           }`}
         />
       </button>

@@ -693,18 +693,21 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
           {isLoading || (lang === 'id' && isTranslatingId && (!indonesianTitle || indonesianParas.length === 0)) ? (
             <ArticleDetailSkeleton />
           ) : (
-          <article translate="no" className="space-y-4 sm:space-y-5 notranslate">
+          <article translate="no" className="group relative overflow-hidden space-y-4 sm:space-y-5 notranslate">
+            <NewsSourceLogo
+              source={sourceName}
+              sourceLogoId={detail?.sourceLogoId || article.sourceLogoId}
+              sourceDomain={detail?.sourceDomain || article.sourceDomain}
+              sourceUrl={detail?.sourceUrl}
+              size="xl"
+              variant="watermark"
+              corner="tr"
+              className="absolute -right-3 -top-2 z-0"
+            />
             {/* Top Editorial Metadata Strip: Clean, Balanced & Symmetrical */}
-            <div className="flex items-center justify-between gap-2.5 pb-3 border-b border-[#e5ded1] dark:border-[#302b26]">
+            <div className="relative z-10 flex items-center justify-between gap-2.5 pb-3 border-b border-[#e5ded1] dark:border-[#302b26]">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden text-[11px] font-mono-num">
                 <span className="inline-flex items-center gap-1.5 font-bold uppercase text-[#121110] dark:text-[#f5f2eb] min-w-0">
-                  <NewsSourceLogo
-                    source={sourceName}
-                    sourceLogoId={detail?.sourceLogoId || article.sourceLogoId}
-                    sourceDomain={detail?.sourceDomain || article.sourceDomain}
-                    sourceUrl={detail?.sourceUrl}
-                    size="sm"
-                  />
                   <span className="truncate">{sourceName}</span>
                 </span>
 
@@ -748,12 +751,12 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
             </div>
 
             {/* Headline — High-Contrast Balanced Typography */}
-            <h1 translate="no" className="font-bold text-[#121110] dark:text-[#f5f2eb] text-xl sm:text-2xl md:text-[30px] leading-[1.28] tracking-tight font-sans text-balance notranslate">
+            <h1 translate="no" className="relative z-10 font-bold text-[#121110] dark:text-[#f5f2eb] text-xl sm:text-2xl md:text-[30px] leading-[1.28] tracking-tight font-sans text-balance notranslate">
               {activeTitle}
             </h1>
 
             {/* Symmetrical Reading Tools & Publication Info Bar */}
-            <div className="p-3 sm:p-3.5 fintech-subcard rounded-xl flex flex-col gap-2.5">
+            <div className="relative z-10 p-3 sm:p-3.5 fintech-subcard rounded-xl flex flex-col gap-2.5">
               {/* Row 1: Font Size Controls (Left) & Audio Reader + Speed (Right) */}
               <div className="flex items-center justify-between gap-2">
                 {/* Font Sizing Controls [A-][A][A+] */}
@@ -894,19 +897,20 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                     key={rel.id}
                     type="button"
                     onClick={() => handleSelectRelated(rel)}
-                    className="h-full text-left p-3.5 sm:p-4 fintech-card hover:border-[#ea580c]/55 rounded-xl transition-all cursor-pointer group flex flex-col justify-between active:scale-[0.99]"
+                    className="relative overflow-hidden h-full text-left p-3.5 sm:p-4 fintech-card hover:border-[#ea580c]/55 rounded-xl transition-all cursor-pointer group flex flex-col justify-between active:scale-[0.99]"
                   >
-                    <div className="w-full">
+                    <NewsSourceLogo
+                      source={rel.source}
+                      sourceLogoId={rel.sourceLogoId}
+                      sourceDomain={rel.sourceDomain}
+                      size="lg"
+                      variant="watermark"
+                      corner="br"
+                      className="absolute -right-2.5 -bottom-3 z-0"
+                    />
+                    <div className="relative z-10 w-full">
                       <div className="flex items-center justify-between text-[10.5px] text-[#716d66] dark:text-[#a69e91] mb-2 gap-1.5 font-mono-num">
-                        <span className="inline-flex items-center gap-1.5 min-w-0">
-                          <NewsSourceLogo
-                            source={rel.source}
-                            sourceLogoId={rel.sourceLogoId}
-                            sourceDomain={rel.sourceDomain}
-                            size="xs"
-                          />
-                          <span className="font-bold uppercase text-[#121110] dark:text-[#f5f2eb] truncate">{rel.source}</span>
-                        </span>
+                        <span className="font-bold uppercase text-[#121110] dark:text-[#f5f2eb] truncate">{rel.source}</span>
                         <span className="whitespace-nowrap shrink-0 tabular-nums">{formatNewsTimeAgo(rel.published, lang)}</span>
                       </div>
                       <h4 className="font-bold text-xs text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#c2410c] dark:group-hover:text-[#fdba74] line-clamp-3 leading-snug font-sans transition-colors">
@@ -914,7 +918,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                       </h4>
                     </div>
 
-                    <div className="w-full flex items-center justify-between pt-2.5 mt-3 border-t border-[#e5ded1] dark:border-[#302b26] text-[10.5px] font-bold text-[#c2410c] dark:text-[#fdba74] font-mono-num">
+                    <div className="relative z-10 w-full flex items-center justify-between pt-2.5 mt-3 border-t border-[#e5ded1] dark:border-[#302b26] text-[10.5px] font-bold text-[#c2410c] dark:text-[#fdba74] font-mono-num">
                       <span className="uppercase">{lang === 'us' ? 'READ FULL' : 'BACA LENGKAP'}</span>
                       <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform shrink-0" />
                     </div>

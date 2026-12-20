@@ -1106,6 +1106,7 @@ export default function App() {
     if (activeIframeServer || backgroundScannerStartedRef.current) return;
     backgroundScannerStartedRef.current = true;
     autoSignalService.startBackgroundScanner(currentSymbolRef.current);
+    autoSignalService.scheduleBackgroundCoveragePreload(currentSymbolRef.current);
   }, [activeIframeServer]);
 
   // Keep focused chart signal synchronized if its live status or RR levels update

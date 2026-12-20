@@ -919,23 +919,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             </div>
 
             {/* Right Capsule: Uniform Symmetrical Controls + Hairline Divider + Concentric Close */}
-            <div className="pointer-events-auto h-[38px] sm:h-[44px] p-[4px] sm:p-[5px] rounded-full fintech-capsule flex items-center gap-[3px] sm:gap-1 shrink-0">
-              {/* Toggle Mic Mute / Pause */}
-              <button
-                type="button"
-                id="btn_toggle_mic_mute"
-                onClick={toggleMicMute}
-                title={isMicMuted ? 'Aktifkan Mikrofon Otomatis' : 'Jeda / Bisukan Mikrofon'}
-                aria-label={isMicMuted ? 'Aktifkan Mikrofon' : 'Bisukan Mikrofon'}
-                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer shrink-0 active:scale-95 ${
-                  isMicMuted
-                    ? 'border-[#dfc3b8] dark:border-[#3e2924] bg-[#f4e7e0]/85 dark:bg-[#261b18]/85 text-[#dc2626] dark:text-rose-400'
-                    : 'border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc]/85 dark:bg-[#221f1b]/85 hover:bg-[#e6decb] dark:hover:bg-[#2c2722] text-[#ea580c] dark:text-[#fb923c]'
-                }`}
-              >
-                {isMicMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-              </button>
-
+            <div className="pointer-events-auto h-[38px] sm:h-[44px] p-[4px] sm:p-[5px] rounded-full fintech-capsule flex items-center gap-1 shrink-0">
               {/* Voice Playback Speed Dropdown */}
               <VoiceSpeedDropdown
                 id="btn_modal_voice_speed"
@@ -1167,7 +1151,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       {voiceState === 'idle' && (
                         <p className="text-[11px] sm:text-xs text-[#716d66] dark:text-[#a69e91] font-mono leading-relaxed max-w-md">
                           {isMicMuted
-                            ? 'Mikrofon dijeda. Ketuk ikon mic di kanan atas untuk menyalakan.'
+                            ? 'Mikrofon dijeda. Ketuk ikon mic di samping tombol kirim untuk menyalakan.'
                             : `Silakan bicara langsung tentang ${symDisplay} atau ketuk opsi cepat di bawah.`}
                         </p>
                       )}
@@ -1499,6 +1483,24 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   <VolumeX className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
                 </button>
               )}
+
+              {/* Toggle Mic Mute / Pause beside Send */}
+              <button
+                type="button"
+                id="btn_toggle_mic_mute"
+                onClick={toggleMicMute}
+                title={isMicMuted ? 'Aktifkan Mikrofon Otomatis' : 'Jeda / Bisukan Mikrofon'}
+                aria-label={isMicMuted ? 'Aktifkan Mikrofon' : 'Bisukan Mikrofon'}
+                className={`w-[36px] h-[36px] rounded-full flex items-center justify-center border transition-colors cursor-pointer shrink-0 active:scale-95 ${
+                  isMicMuted
+                    ? 'border-[#dfc3b8] dark:border-[#3e2924] bg-[#f4e7e0]/90 dark:bg-[#261b18]/90 text-[#dc2626] dark:text-rose-400'
+                    : voiceState === 'listening'
+                    ? 'border-[#ea580c] bg-[#ea580c]/12 text-[#ea580c] dark:text-[#fb923c]'
+                    : 'border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc]/85 dark:bg-[#221f1b]/85 hover:bg-[#e6decb] dark:hover:bg-[#2c2722] text-[#ea580c] dark:text-[#fb923c]'
+                }`}
+              >
+                {isMicMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              </button>
 
               {/* Send Button */}
               <button

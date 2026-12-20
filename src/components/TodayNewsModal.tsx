@@ -531,8 +531,8 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                       key={sourceItem.name}
                       type="button"
                       onClick={() => setSelectedSourceFilter(sourceItem.name)}
-                      className={`h-[30px] px-2 rounded-lg border font-bold uppercase whitespace-nowrap cursor-pointer transition-all font-mono-num flex items-center justify-center gap-1.5 min-w-0 ${
-                        availableSources.length > 2 ? 'shrink-0 px-2.5' : ''
+                      className={`group relative overflow-hidden h-[32px] px-2.5 rounded-lg border font-bold uppercase whitespace-nowrap cursor-pointer transition-all font-mono-num flex items-center justify-center gap-1.5 min-w-0 ${
+                        availableSources.length > 2 ? 'shrink-0 px-3' : ''
                       } ${
                         isSelected
                           ? BTN_ACTIVE_FINTECH
@@ -543,11 +543,15 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                         source={sourceItem.name}
                         sourceLogoId={sourceItem.logoId}
                         sourceDomain={sourceItem.domain}
-                        size="xs"
+                        size="md"
+                        variant="watermark"
+                        corner="br"
+                        onAccent={isSelected}
+                        className="absolute -right-1.5 -bottom-2 z-0"
                       />
-                      <span className="truncate">{sourceItem.name}</span>
+                      <span className="relative z-10 truncate">{sourceItem.name}</span>
                       <span
-                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold leading-none tabular-nums shrink-0 ${
+                        className={`relative z-10 px-1.5 py-0.5 rounded text-[9px] font-bold leading-none tabular-nums shrink-0 ${
                           isSelected
                             ? 'bg-[#c2410c] text-[#faf7ef]'
                             : 'bg-[#e5ded1] dark:bg-[#2a2621] text-[#121110] dark:text-[#f5f2eb]'
@@ -581,19 +585,23 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                   key={art.id}
                   onClick={() => handleSelectArticle(art)}
                   translate="no"
-                  className="group relative p-3 sm:p-4 fintech-card hover:border-[#ea580c]/50 rounded-2xl transition-all cursor-pointer text-left space-y-3 notranslate"
+                  className="group relative overflow-hidden p-3 sm:p-4 fintech-card hover:border-[#ea580c]/50 rounded-2xl transition-all cursor-pointer text-left space-y-3 notranslate"
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs">
+                  <NewsSourceLogo
+                    source={art.source || 'MARKET INTEL'}
+                    sourceLogoId={art.sourceLogoId}
+                    sourceDomain={art.sourceDomain}
+                    size="lg"
+                    variant="watermark"
+                    corner="br"
+                    className="absolute -right-2.5 -bottom-3 z-0"
+                  />
+                  <div className="relative z-10 flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#f2ede2] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] text-[#121110] dark:text-[#f5f2eb] font-bold text-[9.5px] uppercase font-mono-num whitespace-nowrap shrink-0">
-                        <NewsSourceLogo
-                          source={art.source || 'MARKET INTEL'}
-                          sourceLogoId={art.sourceLogoId}
-                          sourceDomain={art.sourceDomain}
-                          size="xs"
-                        />
-                        <span>{art.source || 'MARKET INTEL'}</span>
+                      <span className="inline-flex items-center font-bold text-[10px] uppercase font-mono-num text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap shrink-0">
+                        {art.source || 'MARKET INTEL'}
                       </span>
+                      <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e] shrink-0">·</span>
                       <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-medium font-mono-num truncate">
                         {formatNewsTimeAgo(art.published, language)}
                       </span>
@@ -620,16 +628,16 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                   </div>
 
                   {/* Judul artikel */}
-                  <h3 translate="no" className="font-bold text-sm sm:text-base text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors leading-snug tracking-tight notranslate">
+                  <h3 translate="no" className="relative z-10 font-bold text-sm sm:text-base text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors leading-snug tracking-tight notranslate">
                     {title}
                   </h3>
 
                   {/* Ringkasan artikel */}
-                  <p translate="no" className="text-xs text-[#544d42] dark:text-[#a69e91] mt-1.5 leading-relaxed line-clamp-2 notranslate">
+                  <p translate="no" className="relative z-10 text-xs text-[#544d42] dark:text-[#a69e91] mt-1.5 leading-relaxed line-clamp-2 notranslate">
                     {preview}
                   </p>
 
-                  <div className="flex items-center justify-between pt-3 mt-3 border-t border-[#e5ded1] dark:border-[#302b26] text-[11px] text-[#716d66] dark:text-[#a69e91]">
+                  <div className="relative z-10 flex items-center justify-between pt-3 mt-3 border-t border-[#e5ded1] dark:border-[#302b26] text-[11px] text-[#716d66] dark:text-[#a69e91]">
                     <span className="font-semibold font-mono-num">
                       ⏱ {(() => {
                         const cached = newsPreloader.getCachedArticle(art.storyPath);

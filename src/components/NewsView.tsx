@@ -830,22 +830,24 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                         key={sourceItem.name}
                         type="button"
                         onClick={() => setSelectedSourceFilter(sourceItem.name)}
-                        className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors flex items-center justify-between gap-2 min-w-0 last:odd:col-span-2 sm:last:odd:col-span-1 ${
+                        className={`group relative overflow-hidden h-9 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors flex items-center justify-between gap-2 min-w-0 last:odd:col-span-2 sm:last:odd:col-span-1 ${
                           isSelected
                             ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
                             : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
                         }`}
                       >
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <NewsSourceLogo
-                            source={sourceItem.name}
-                            sourceLogoId={sourceItem.logoId}
-                            sourceDomain={sourceItem.domain}
-                            size="sm"
-                          />
-                          <span className="truncate text-left">{sourceItem.name}</span>
-                        </span>
-                        <span className={`font-mono-num text-[10px] tabular-nums shrink-0 ${isSelected ? 'opacity-90' : 'opacity-65'}`}>
+                        <NewsSourceLogo
+                          source={sourceItem.name}
+                          sourceLogoId={sourceItem.logoId}
+                          sourceDomain={sourceItem.domain}
+                          size="md"
+                          variant="watermark"
+                          corner="br"
+                          onAccent={isSelected}
+                          className="absolute -right-1.5 -bottom-2 z-0"
+                        />
+                        <span className="relative z-10 truncate text-left">{sourceItem.name}</span>
+                        <span className={`relative z-10 font-mono-num text-[10px] tabular-nums shrink-0 ${isSelected ? 'opacity-95' : 'opacity-70'}`}>
                           {sourceItem.count}
                         </span>
                       </button>
@@ -935,18 +937,21 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                       key={art.id}
                       aria-busy="true"
                       aria-label="Menerjemahkan artikel ke Bahasa Indonesia"
-                      className="p-4 sm:p-5 fintech-card rounded-2xl flex flex-col justify-between gap-3"
+                      className="group relative overflow-hidden p-4 sm:p-5 fintech-card rounded-2xl flex flex-col justify-between gap-3"
                     >
-                      <div className="space-y-1">
+                      <NewsSourceLogo
+                        source={art.source || 'Warta Pasar'}
+                        sourceLogoId={art.sourceLogoId}
+                        sourceDomain={art.sourceDomain}
+                        size="lg"
+                        variant="watermark"
+                        corner="br"
+                        className="absolute -right-2.5 -bottom-3 z-0"
+                      />
+                      <div className="relative z-10 space-y-1">
                         <div className="flex items-center justify-between gap-2 text-[11px]">
                           <div className="flex items-center gap-1.5 min-w-0 text-[#716d66] dark:text-[#a69e91]">
-                            <NewsSourceLogo
-                              source={art.source || 'Warta Pasar'}
-                              sourceLogoId={art.sourceLogoId}
-                              sourceDomain={art.sourceDomain}
-                              size="sm"
-                            />
-                            <span className="font-semibold text-[#121110] dark:text-[#e7e2d8] truncate">
+                            <span className="font-bold text-[#121110] dark:text-[#e7e2d8] truncate">
                               {art.source || 'Warta Pasar'}
                             </span>
                             {newsRegion === 'all' && art.region && (
@@ -1003,19 +1008,22 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                     key={art.id}
                     onClick={() => handleSelectArticle(art)}
                     translate="no"
-                    className="group relative p-4 sm:p-5 fintech-card hover:border-[#ea580c]/50 dark:hover:border-[#ea580c]/60 rounded-2xl transition-colors cursor-pointer flex flex-col justify-between gap-3 notranslate"
+                    className="group relative overflow-hidden p-4 sm:p-5 fintech-card hover:border-[#ea580c]/50 dark:hover:border-[#ea580c]/60 rounded-2xl transition-colors cursor-pointer flex flex-col justify-between gap-3 notranslate"
                   >
+                    <NewsSourceLogo
+                      source={art.source || 'Warta Pasar'}
+                      sourceLogoId={art.sourceLogoId}
+                      sourceDomain={art.sourceDomain}
+                      size="lg"
+                      variant="watermark"
+                      corner="br"
+                      className="absolute -right-2.5 -bottom-3 z-0"
+                    />
                     {/* Clean Two-Row Editorial Metadata Header (zero truncation on mobile) */}
-                    <div className="space-y-1">
+                    <div className="relative z-10 space-y-1">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
                         <div className="flex items-center gap-1.5 min-w-0 text-[#716d66] dark:text-[#a69e91]">
-                          <NewsSourceLogo
-                            source={art.source || 'Warta Pasar'}
-                            sourceLogoId={art.sourceLogoId}
-                            sourceDomain={art.sourceDomain}
-                            size="sm"
-                          />
-                          <span className="font-semibold text-[#121110] dark:text-[#e7e2d8] truncate">
+                          <span className="font-bold text-[#121110] dark:text-[#e7e2d8] truncate">
                             {art.source || 'Warta Pasar'}
                           </span>
                           {newsRegion === 'all' && art.region && (
@@ -1072,7 +1080,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                     </div>
 
                     {/* Headline & Optional Non-Duplicate Summary */}
-                    <div className="space-y-1.5">
+                    <div className="relative z-10 space-y-1.5">
                       <h3
                         translate="no"
                         className="font-bold text-[15px] sm:text-[16.5px] text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors leading-snug tracking-tight font-sans notranslate"
@@ -1090,7 +1098,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                     </div>
 
                     {/* Footer: Reading Time & Read More */}
-                    <div className="flex items-center justify-between pt-2.5 border-t border-[#e5ded1] dark:border-[#302b26] text-[11.5px] text-[#7c7468] dark:text-[#9c9488]">
+                    <div className="relative z-10 flex items-center justify-between pt-2.5 border-t border-[#e5ded1] dark:border-[#302b26] text-[11.5px] text-[#7c7468] dark:text-[#9c9488]">
                       <span className="font-medium font-mono-num">
                         {(() => {
                           const cached = newsPreloader.getCachedArticle(art.storyPath);
