@@ -82,19 +82,19 @@ const EyeIrisLayer: React.FC<{
         width: `${width}%`,
         height: `${height}%`,
         borderRadius: '50% / 48%',
-        // Soft inner edge so it blends seamlessly with the anime eye lashes & sclera
+        // Tight crisp inner aperture so upper eyelashes and glasses rims stay 100% untouched
         WebkitMaskImage:
-          'radial-gradient(ellipse 96% 90% at 50% 52%, #000 68%, rgba(0,0,0,0.45) 88%, transparent 100%)',
+          'radial-gradient(ellipse 98% 94% at 50% 50%, #000 78%, rgba(0,0,0,0.65) 92%, transparent 100%)',
         maskImage:
-          'radial-gradient(ellipse 96% 90% at 50% 52%, #000 68%, rgba(0,0,0,0.45) 88%, transparent 100%)',
+          'radial-gradient(ellipse 98% 94% at 50% 50%, #000 78%, rgba(0,0,0,0.65) 92%, transparent 100%)',
       }}
     >
       {/* Clean sclera backing behind the sliding iris so gaze shifts never show a double-iris ghost */}
       <div
         className="absolute inset-0"
         style={{
-          background: `linear-gradient(180deg, rgba(60,38,28,0.14) 0%, ${scleraHex} 24%, ${scleraHex} 100%)`,
-          opacity: Math.min(1, Math.max(0.0, (Math.abs(gazeX) + Math.abs(gazeY)) * 12)),
+          background: scleraHex,
+          opacity: Math.abs(gazeX) + Math.abs(gazeY) > 0.03 ? 1 : 0,
         }}
       />
       {/* Actual cropped anime iris/pupil artwork shifting smoothly */}
@@ -125,9 +125,9 @@ const EyelidBlinkLayer: React.FC<{
   blinkProgress: number;
   side: 'left' | 'right';
 }> = React.memo(({ eye, lidSkinHex, lashHex, blinkProgress, side }) => {
-  if (blinkProgress < 0.04) return null;
+  if (blinkProgress < 0.05) return null;
   const clamped = Math.max(0, Math.min(1, blinkProgress));
-  const curveLift = side === 'left' ? 1 : -1;
+  const curveLift = side === 'left' ? 1.2 : -1.2;
 
   return (
     <div
@@ -137,31 +137,30 @@ const EyelidBlinkLayer: React.FC<{
         top: `${eye.blinkTop}%`,
         width: `${eye.blinkWidth}%`,
         height: `${eye.blinkHeight}%`,
-        transformOrigin: 'top center',
-        transform: `scaleY(${0.18 + clamped * 0.86})`,
-        opacity: Math.min(1, clamped * 1.45),
+        opacity: Math.min(1, clamped * 2.2),
       }}
     >
       <svg viewBox="0 0 60 32" className="w-full h-full" preserveAspectRatio="none">
         <defs>
-          <radialGradient id={`lid_${side}_${eye.cx}`} cx="50%" cy="48%" r="54%">
-            <stop offset="60%" stopColor={lidSkinHex} stopOpacity="1" />
-            <stop offset="100%" stopColor={lidSkinHex} stopOpacity="0.92" />
+          <radialGradient id={`lid_${side}_${eye.cx}`} cx="50%" cy="50%" r="52%">
+            <stop offset="76%" stopColor={lidSkinHex} stopOpacity="1" />
+            <stop offset="100%" stopColor={lidSkinHex} stopOpacity="0" />
           </radialGradient>
         </defs>
         <ellipse
           cx="30"
-          cy="14"
-          rx="29"
-          ry="15"
+          cy="16"
+          rx="30"
+          ry="16"
           fill={`url(#lid_${side}_${eye.cx})`}
         />
         <path
-          d={`M 4 ${18 + curveLift} Q 30 ${22 + clamped * 4} 56 ${18 - curveLift}`}
+          d={`M 5 ${16 + curveLift + (1 - clamped) * 2} Q 30 ${16 + clamped * 6.5} 55 ${16 - curveLift + (1 - clamped) * 2}`}
           stroke={lashHex}
-          strokeWidth="3.8"
+          strokeWidth="3.6"
           strokeLinecap="round"
           fill="none"
+          opacity={0.7 + clamped * 0.3}
         />
       </svg>
     </div>
@@ -181,10 +180,10 @@ const ProceduralAnimeMouth: React.FC<{
   const { mouth, skinHex, lipHex, innerMouthHex, tongueHex, hasTeethHint, isMaleMouth } = rig;
   const openH = Math.max(0.08, Math.min(1, openness));
   const rx = isMaleMouth
-    ? 17 + (viseme === 3 ? 5 : viseme === 2 ? 2 : -1)
-    : 14 + (viseme === 3 ? 6 : viseme === 2 ? 2.5 : -2);
-  const ry = (isMaleMouth ? 13 : 17) * openH + 1.5;
-  const fadeOpacity = Math.min(1, openH * 2.4);
+    ? 18 + (viseme === 3 ? 4 : viseme === 2 ? 2 : -1)
+    : 17 + (viseme === 3 ? 5 : viseme === 2 ? 2.5 : -2);
+  const ry = (isMaleMouth ? 13 : 16) * openH + 1.4;
+  const fadeOpacity = Math.min(1, openH * 2.8);
 
   return (
     <div
@@ -200,67 +199,66 @@ const ProceduralAnimeMouth: React.FC<{
       <svg viewBox="0 0 80 40" className="w-full h-full overflow-visible" preserveAspectRatio="none">
         <defs>
           <radialGradient id={`skin_mask_${charId}`} cx="50%" cy="50%" r="50%">
-            <stop offset="56%" stopColor={skinHex} stopOpacity="1" />
-            <stop offset="84%" stopColor={skinHex} stopOpacity="0.92" />
+            <stop offset="76%" stopColor={skinHex} stopOpacity="1" />
             <stop offset="100%" stopColor={skinHex} stopOpacity="0" />
           </radialGradient>
           <clipPath id={`mouth_clip_${charId}`}>
             <path
-              d={`M ${40 - rx} ${20 - ry * 0.25} Q 40 ${20 - ry * 0.72} ${40 + rx} ${20 - ry * 0.25} Q 40 ${20 + ry * 1.45} ${40 - rx} ${20 - ry * 0.25} Z`}
+              d={`M ${40 - rx} ${20 - ry * 0.22} Q 40 ${20 - ry * 0.62} ${40 + rx} ${20 - ry * 0.22} Q 40 ${20 + ry * 1.42} ${40 - rx} ${20 - ry * 0.22} Z`}
             />
           </clipPath>
         </defs>
 
-        {/* Soft skin mask that dissolves the static resting mouth line naturally */}
-        <ellipse cx="40" cy="20" rx="39" ry="19" fill={`url(#skin_mask_${charId})`} />
+        {/* Full corner-to-corner soft skin mask preventing any resting smile dot bleed */}
+        <ellipse cx="40" cy="20" rx="43" ry="20.5" fill={`url(#skin_mask_${charId})`} />
 
         {/* Inner mouth cavity */}
         <path
-          d={`M ${40 - rx} ${20 - ry * 0.25} Q 40 ${20 - ry * 0.72} ${40 + rx} ${20 - ry * 0.25} Q 40 ${20 + ry * 1.45} ${40 - rx} ${20 - ry * 0.25} Z`}
+          d={`M ${40 - rx} ${20 - ry * 0.22} Q 40 ${20 - ry * 0.62} ${40 + rx} ${20 - ry * 0.22} Q 40 ${20 + ry * 1.42} ${40 - rx} ${20 - ry * 0.22} Z`}
           fill={innerMouthHex}
         />
 
         {/* Tongue & subtle upper teeth inside clip */}
         <g clipPath={`url(#mouth_clip_${charId})`}>
-          {hasTeethHint && openH > 0.26 && (
+          {hasTeethHint && openH > 0.24 && (
             <rect
               x={40 - rx * 0.85}
-              y={20 - ry * 0.72}
+              y={20 - ry * 0.62}
               width={rx * 1.7}
-              height={ry * 0.48}
+              height={ry * 0.44}
               rx={2}
               fill="#fffaf6"
-              opacity={0.94}
+              opacity={0.96}
             />
           )}
           <ellipse
             cx="40"
-            cy={20 + ry * 0.78}
+            cy={20 + ry * 0.72}
             rx={rx * 0.74}
-            ry={ry * 0.62}
+            ry={ry * 0.6}
             fill={tongueHex}
           />
         </g>
 
-        {/* Crisp anime upper lip line */}
+        {/* Crisp symmetric anime upper lip line */}
         <path
-          d={`M ${40 - rx - 1.2} ${20 - ry * 0.22} Q 40 ${20 - ry * 0.76} ${40 + rx + 1.2} ${20 - ry * 0.22}`}
+          d={`M ${40 - rx - 1} ${20 - ry * 0.2} Q 40 ${20 - ry * 0.64} ${40 + rx + 1} ${20 - ry * 0.2}`}
           stroke={rig.lashHex}
-          strokeWidth={isMaleMouth ? '2.1' : '1.9'}
+          strokeWidth={isMaleMouth ? '2.2' : '1.9'}
           strokeLinecap="round"
           fill="none"
-          opacity={0.85}
+          opacity={0.88}
         />
 
         {/* Soft lower lip tint */}
         {!isMaleMouth && (
           <path
-            d={`M ${40 - rx * 0.6} ${20 + ry * 0.88} Q 40 ${20 + ry * 1.28} ${40 + rx * 0.6} ${20 + ry * 0.88}`}
+            d={`M ${40 - rx * 0.58} ${20 + ry * 0.88} Q 40 ${20 + ry * 1.24} ${40 + rx * 0.58} ${20 + ry * 0.88}`}
             stroke={lipHex}
-            strokeWidth="2"
+            strokeWidth="1.9"
             strokeLinecap="round"
             fill="none"
-            opacity={0.55}
+            opacity={0.5}
           />
         )}
       </svg>
