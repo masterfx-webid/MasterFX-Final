@@ -497,28 +497,4 @@ export function mapSymbolToTradingViewNews(symbolIdOrCode: string): NewsSymbolMa
   };
 }
 
-export function detectSentiment(title: string, text = ''): 'bullish' | 'bearish' | 'neutral' {
-  const combined = `${title} ${text}`.toLowerCase();
-  let bullScore = 0;
-  let bearScore = 0;
-
-  const bullWords = [
-    'soar', 'surge', 'jump', 'gain', 'rise', 'rally', 'high', 'advance',
-    'climb', 'up', 'beat', 'growth', 'rebound', 'boost', 'upgrade', 'bullish', 'strong', 'higher', 'all-time high', 'ath', 'breakout'
-  ];
-  const bearWords = [
-    'plunge', 'drop', 'fall', 'sink', 'slide', 'slip', 'down', 'miss',
-    'slump', 'weak', 'decline', 'loss', 'bearish', 'cut', 'downgrade', 'lower', 'tumble', 'crash', 'selloff'
-  ];
-
-  for (const w of bullWords) {
-    if (combined.includes(w)) bullScore++;
-  }
-  for (const w of bearWords) {
-    if (combined.includes(w)) bearScore++;
-  }
-
-  if (bullScore > bearScore + 1) return 'bullish';
-  if (bearScore > bullScore + 1) return 'bearish';
-  return 'neutral';
-}
+export { detectNewsSentiment as detectSentiment } from '../../utils/newsSentiment';

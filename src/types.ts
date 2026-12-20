@@ -299,6 +299,7 @@ export interface NewsArticleSummary {
   category?: string;
   author?: string;
   readTimeMinutes?: number;
+  region?: 'id' | 'us';
   originalLanguage?: string;
 }
 

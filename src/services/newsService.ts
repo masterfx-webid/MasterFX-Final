@@ -240,7 +240,9 @@ export function sanitizeArticleSummary(art: any): NewsArticleSummary {
   } else {
     rawTitleId = cleanFinancialText(rawTitleId);
   }
-  const source = safeString(art.source) ? safeString(art.source).replace(/TradingView\s*/gi, 'Market ') : 'Market News';
+  const source = safeString(art.source)
+    ? safeString(art.source).replace(/TradingView(?:\s+News)?/gi, 'Market News').replace(/\s+/g, ' ').trim() || 'Market News'
+    : 'Market News';
 
   let preview = safeString(art.preview || art.shortDescription || '');
   if (!preview) {
@@ -260,7 +262,9 @@ export function sanitizeArticleSummary(art: any): NewsArticleSummary {
     title: rawTitle,
     titleId: rawTitleId,
     source,
-    provider: safeString(art.provider) ? safeString(art.provider).replace(/TradingView/gi, 'Market') : 'Market News',
+    provider: safeString(art.provider)
+      ? safeString(art.provider).replace(/TradingView/gi, 'Market').replace(/\s+/g, ' ').trim() || 'Market News'
+      : 'Market News',
     published: (() => {
       let pub = typeof art.published === 'number' ? art.published : Math.floor(Date.now() / 1000);
       if (pub > 1e11) pub = Math.floor(pub / 1000);
@@ -282,6 +286,7 @@ export function sanitizeArticleSummary(art: any): NewsArticleSummary {
         }))
       : [],
     category: safeString(art.category) || 'forex',
+    region: art.region === 'id' || art.region === 'us' ? art.region : undefined,
     readTimeMinutes: calculateReadingTimeMinutes(
       art.paragraphs || (art.preview ? `${art.preview}` : art.title),
       typeof art.readTimeMinutes === 'number' && art.readTimeMinutes > 0 ? art.readTimeMinutes : undefined
@@ -749,14 +754,17 @@ export function getInitialNews(symbol: string = 'XAUUSD'): NewsArticleSummary[] 
  * Fetch news headlines for a specific symbol or category via mediator proxy
  * Strictly filtered to today's articles only.
  */
+export type NewsRegion = 'all' | 'id' | 'us';
+
 export async function fetchNewsHeadlines(
   symbol: string = 'XAUUSD',
   category: string = '',
-  limit: number = 50
+  limit: number = 50,
+  region: NewsRegion = 'all'
 ): Promise<NewsArticleSummary[]> {
   purgeOldNewsFromClient();
   const todayKey = getTodayDateKey('Asia/Jakarta');
-  const cacheKey = `client_news_${symbol}_${category}_${limit}_${todayKey}`;
+  const cacheKey = `client_news_${region}_${symbol}_${category}_${limit}_${todayKey}`;
   const cached = headlinesCache.get(cacheKey);
 
   if (cached && Date.now() - cached.timestamp < CLIENT_CACHE_TTL) {
@@ -770,6 +778,7 @@ export async function fetchNewsHeadlines(
     const params = new URLSearchParams();
     if (symbol) params.append('symbol', symbol);
     if (category && category !== 'all' && category !== 'pair') params.append('category', category);
+    params.append('region', region);
     params.append('limit', String(limit));
     params.append('todayOnly', 'true');
 
@@ -797,7 +806,7 @@ export async function fetchNewsHeadlines(
 
       try {
         if (typeof window !== 'undefined') {
-          localStorage.setItem(`market_news_cache_v22_today_${symbol}_${todayKey}`, JSON.stringify(articles));
+          localStorage.setItem(`market_news_cache_v23_${region}_today_${symbol}_${todayKey}`, JSON.stringify(articles));
         }
       } catch {
         // ignore

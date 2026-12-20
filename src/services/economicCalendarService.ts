@@ -1177,10 +1177,7 @@ async function fetchPrexzyEventAnalysisAsync(
   onComplete?: () => void
 ): Promise<void> {
   const aiCfg = aiConfigService.getState();
-  const engineScope =
-    aiCfg.activeEngine === 'deatcode' && aiCfg.hasApiKey
-      ? `dc_${aiCfg.selectedModel}`
-      : `mfx_${aiCfg.masterfxModel || 'gemini'}`;
+  const engineScope = `mfx_${aiCfg.masterfxModel || 'gemini'}`;
   const cacheKey = `${engineScope}_${event.title}_${event.actual || 'pending'}_${event.forecast || 'na'}_${event.currency}_${symbol.code}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
 
   if (prexzyEventAiCache[cacheKey] || pendingPrexzyEventFetches.has(cacheKey)) {
@@ -1208,8 +1205,6 @@ Fokus: Jelaskan apakah data ini di atas atau di bawah ekspektasi, sentimennya te
         symbol: symbol.code,
         analysisType: 'macro_catalyst',
         userMessage: `${event.title} ${event.actual || ''}`,
-        engine: aiCfg.activeEngine === 'deatcode' && aiCfg.hasApiKey ? 'deatcode' : 'masterfx',
-        model: aiCfg.activeEngine === 'deatcode' && aiCfg.hasApiKey ? aiCfg.selectedModel : undefined,
         masterfxModel: aiCfg.masterfxModel,
       }),
       signal: controller.signal,
@@ -1221,14 +1216,7 @@ Fokus: Jelaskan apakah data ini di atas atau di bawah ekspektasi, sentimennya te
       const data = await res.json().catch(() => null);
       if (data && data.status && data.response && typeof data.response === 'string') {
         aiConfigService.recordCompletionMetadata({
-          engine: data.engine === 'deatcode' ? 'deatcode' : 'masterfx',
           model: data.model,
-          resolvedModel: data.resolvedModel,
-          costUsd: typeof data.costUsd === 'number' ? data.costUsd : undefined,
-          usage: data.usage,
-          kredit: data.kredit,
-          localUsage: data.localUsage,
-          sessionToken: data.sessionToken,
           cached: Boolean(data.cached),
         });
         const cleanText = cleanMacroDescription(data.response);
@@ -1256,7 +1244,7 @@ export function getPrexzyEventAnalysis(
   onUpdate?: () => void
 ): { text: string; isAi: boolean } {
   const aiCfg = aiConfigService.getState();
-  const engineScope = aiCfg.activeEngine === 'deatcode' && aiCfg.hasApiKey ? `dc_${aiCfg.selectedModel}` : 'mfx';
+  const engineScope = `mfx_${aiCfg.masterfxModel || 'gemini'}`;
   const cacheKey = `${engineScope}_${event.title}_${event.actual || 'pending'}_${event.forecast || 'na'}_${event.currency}_${symbol.code}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
 
   if (prexzyEventAiCache[cacheKey]) {

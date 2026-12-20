@@ -3,9 +3,8 @@ import {
   fetchNewsHeadlines,
   fetchArticleDetail,
   getInitialNews,
-  sanitizeArticleSummary,
-  sanitizeArticleDetail,
   isTodayArticle,
+  NewsRegion,
 } from './newsService';
 import { idleScheduler } from '../utils/idleScheduler';
 
@@ -33,6 +32,11 @@ class NewsPreloaderService {
   private inFlightHeadlineCounts: Map<string, number> = new Map();
   private loadedHeadlineSymbols: Set<string> = new Set();
   private isPaused: boolean = false;
+  private currentRegion: NewsRegion = 'all';
+
+  private makeKey(symbol: string, region: NewsRegion = 'all'): string {
+    return `${symbol}::${region}`;
+  }
 
   constructor() {
     // Seed instant initial pre-cached headlines for active saved symbol if available
@@ -44,10 +48,16 @@ class NewsPreloaderService {
           initSym = resolveCanonicalSymbolCode(savedSymId) || savedSymId.replace(/^bq_(?:broker_)?/i, '');
         }
       }
+      if (typeof localStorage !== 'undefined') {
+        const savedRegion = localStorage.getItem('market_news_region_pref');
+        if (savedRegion === 'id' || savedRegion === 'us' || savedRegion === 'all') {
+          this.currentRegion = savedRegion;
+        }
+      }
       this.currentActiveSymbol = initSym;
       const initial = getInitialNews(initSym);
-      if (initial && initial.length > 0) {
-        this.preloadedHeadlines.set(initSym, initial);
+      if (initial && initial.length > 0 && this.currentRegion !== 'us') {
+        this.preloadedHeadlines.set(this.makeKey(initSym, this.currentRegion), initial);
       }
     } catch {
       // ignore
@@ -116,13 +126,15 @@ class NewsPreloaderService {
     }, 45000);
   }
 
-  private async preloadCategory(sym: string, priority: number) {
-    this.inFlightHeadlineCounts.set(sym, (this.inFlightHeadlineCounts.get(sym) || 0) + 1);
+  private async preloadCategory(sym: string, priority: number, region?: NewsRegion) {
+    const targetRegion: NewsRegion = region || this.currentRegion || 'all';
+    const key = this.makeKey(sym, targetRegion);
+    this.inFlightHeadlineCounts.set(key, (this.inFlightHeadlineCounts.get(key) || 0) + 1);
     this.notifyListeners(sym);
     try {
-      const headlines = await fetchNewsHeadlines(sym, '', 50);
+      const headlines = await fetchNewsHeadlines(sym, '', 50, targetRegion);
       if (headlines && headlines.length > 0) {
-        this.preloadedHeadlines.set(sym, headlines);
+        this.preloadedHeadlines.set(key, headlines);
 
         // Queue all article stories for non-blocking detail fetching
         for (let i = 0; i < headlines.length; i++) {
@@ -143,15 +155,15 @@ class NewsPreloaderService {
         // Start background consumption if not already running
         this.startQueueConsumer();
       }
-      this.loadedHeadlineSymbols.add(sym);
+      this.loadedHeadlineSymbols.add(key);
     } catch (err) {
       console.warn('[NewsPreloader] Failed category fetch:', sym, err);
     } finally {
-      const nextCount = Math.max(0, (this.inFlightHeadlineCounts.get(sym) || 1) - 1);
+      const nextCount = Math.max(0, (this.inFlightHeadlineCounts.get(key) || 1) - 1);
       if (nextCount === 0) {
-        this.inFlightHeadlineCounts.delete(sym);
+        this.inFlightHeadlineCounts.delete(key);
       } else {
-        this.inFlightHeadlineCounts.set(sym, nextCount);
+        this.inFlightHeadlineCounts.set(key, nextCount);
       }
       this.notifyListeners(sym);
     }
@@ -227,32 +239,38 @@ class NewsPreloaderService {
     return this.getCachedArticle(storyPath);
   }
 
-  public getHeadlines(symbol: string = 'XAUUSD'): NewsArticleSummary[] {
-    const list = this.preloadedHeadlines.get(symbol) || getInitialNews(symbol);
+  public getHeadlines(symbol: string = 'XAUUSD', region?: NewsRegion): NewsArticleSummary[] {
+    const targetRegion: NewsRegion = region || this.currentRegion || 'all';
+    const key = this.makeKey(symbol, targetRegion);
+    const list = this.preloadedHeadlines.get(key) || (targetRegion === 'id' ? getInitialNews(symbol) : []);
     return list ? list.filter((item) => isTodayArticle(item.published)) : [];
   }
 
-  public getPreloadedHeadlines(symbol: string = 'XAUUSD'): NewsArticleSummary[] | null {
-    const list = this.preloadedHeadlines.get(symbol) || getInitialNews(symbol);
-    const todayList = list ? list.filter((item) => isTodayArticle(item.published)) : [];
-    return todayList.length > 0 ? todayList : null;
+  public getPreloadedHeadlines(symbol: string = 'XAUUSD', region?: NewsRegion): NewsArticleSummary[] | null {
+    const list = this.getHeadlines(symbol, region);
+    return list.length > 0 ? list : null;
   }
 
-  public isLoadingHeadlines(symbol: string = 'XAUUSD'): boolean {
-    return (this.inFlightHeadlineCounts.get(symbol) || 0) > 0;
+  public isLoadingHeadlines(symbol: string = 'XAUUSD', region?: NewsRegion): boolean {
+    const targetRegion: NewsRegion = region || this.currentRegion || 'all';
+    return (this.inFlightHeadlineCounts.get(this.makeKey(symbol, targetRegion)) || 0) > 0;
   }
 
-  public hasLoadedHeadlines(symbol: string = 'XAUUSD'): boolean {
-    return this.loadedHeadlineSymbols.has(symbol);
+  public hasLoadedHeadlines(symbol: string = 'XAUUSD', region?: NewsRegion): boolean {
+    const targetRegion: NewsRegion = region || this.currentRegion || 'all';
+    return this.loadedHeadlineSymbols.has(this.makeKey(symbol, targetRegion));
   }
 
-  public async preloadHeadlines(symbol: string = 'XAUUSD'): Promise<NewsArticleSummary[]> {
-    this.inFlightHeadlineCounts.set(symbol, (this.inFlightHeadlineCounts.get(symbol) || 0) + 1);
+  public async preloadHeadlines(symbol: string = 'XAUUSD', region?: NewsRegion): Promise<NewsArticleSummary[]> {
+    const targetRegion: NewsRegion = region || this.currentRegion || 'all';
+    this.currentRegion = targetRegion;
+    const key = this.makeKey(symbol, targetRegion);
+    this.inFlightHeadlineCounts.set(key, (this.inFlightHeadlineCounts.get(key) || 0) + 1);
     this.notifyListeners(symbol);
     try {
-      const headlines = await fetchNewsHeadlines(symbol, '', 50);
+      const headlines = await fetchNewsHeadlines(symbol, '', 50, targetRegion);
       if (headlines && headlines.length > 0) {
-        this.preloadedHeadlines.set(symbol, headlines);
+        this.preloadedHeadlines.set(key, headlines);
 
         for (let i = 0; i < headlines.length; i++) {
           const item = headlines[i];
@@ -267,28 +285,28 @@ class NewsPreloaderService {
         }
         this.queue.sort((a, b) => b.priority - a.priority);
         this.startQueueConsumer();
-        this.loadedHeadlineSymbols.add(symbol);
+        this.loadedHeadlineSymbols.add(key);
         return headlines;
       }
-      this.loadedHeadlineSymbols.add(symbol);
+      this.loadedHeadlineSymbols.add(key);
     } catch {
       // return existing
     } finally {
-      const nextCount = Math.max(0, (this.inFlightHeadlineCounts.get(symbol) || 1) - 1);
+      const nextCount = Math.max(0, (this.inFlightHeadlineCounts.get(key) || 1) - 1);
       if (nextCount === 0) {
-        this.inFlightHeadlineCounts.delete(symbol);
+        this.inFlightHeadlineCounts.delete(key);
       } else {
-        this.inFlightHeadlineCounts.set(symbol, nextCount);
+        this.inFlightHeadlineCounts.set(key, nextCount);
       }
       this.notifyListeners(symbol);
     }
-    return this.getHeadlines(symbol);
+    return this.getHeadlines(symbol, targetRegion);
   }
 
   public onNewsUpdate(callback: (symbol: string, articles: NewsArticleSummary[]) => void): () => void {
     const fn = (symUpdated?: string) => {
       if (symUpdated) {
-        callback(symUpdated, this.getHeadlines(symUpdated));
+        callback(symUpdated, this.getHeadlines(symUpdated, this.currentRegion));
       }
     };
     this.updateListeners.add(fn);

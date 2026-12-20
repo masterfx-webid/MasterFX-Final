@@ -168,6 +168,13 @@ export const CountryFlagIcon: React.FC<CountryFlagIconProps> = React.memo(({
             <circle cx="9" cy="8.2" r="0.6" fill="#ffde00" />
           </svg>
         );
+      case 'ID':
+        return (
+          <svg viewBox="0 0 24 16" className="w-full h-full block" aria-hidden="true">
+            <rect y="0" width="24" height="8" fill="#dc2626" />
+            <rect y="8" width="24" height="8" fill="#faf7ef" />
+          </svg>
+        );
       case 'SG':
         return (
           <svg viewBox="0 0 24 16" className="w-full h-full block" aria-hidden="true">

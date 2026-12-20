@@ -1,29 +1,33 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { AnimatePresence } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { SymbolInfo, NewsArticleSummary } from '../types';
 import {
   formatNewsTimeAgo,
   calculateReadingTimeMinutes,
   formatReadTime,
   translateTextsViaApi,
-  translateHeadlineClient,
   isCorruptTitleId,
   cleanIndonesianMarketText,
   isTodayArticle,
+  NewsRegion,
 } from '../services/newsService';
 import { newsPreloader } from '../services/newsPreloader';
 import { speechService } from '../services/speechService';
+import { detectNewsSentiment, isDuplicatePreview } from '../utils/newsSentiment';
 import { ArticleDetailPage } from './ArticleDetailPage';
+import { CountryFlagIcon } from './CountryFlagIcon';
 import { PairIcon } from './PairIcon';
 import { NewsFeedSkeleton } from './SkeletonLoader';
-import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
+import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import {
   Newspaper,
   Search,
   X,
   Flame,
   ChevronRight,
-  RefreshCw,
+  ArrowUp,
+  ArrowDown,
+  Globe,
 } from 'lucide-react';
 
 interface NewsViewProps {
@@ -46,9 +50,21 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
   topTabsSlot,
   deepLinkArticleRequest = null,
 }) => {
-  // Language State: defaults to 'id'
+  // Region State: defaults to 'all' (Indonesia + Global/US)
+  const [newsRegion, setNewsRegion] = useState<NewsRegion>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('market_news_region_pref');
+      if (saved === 'id' || saved === 'us' || saved === 'all') return saved;
+    }
+    return 'all';
+  });
+
+  // Language State: synced with region ('us' -> English, 'id'/'all' -> Indonesian)
   const [language, setLanguage] = useState<'id' | 'us'>(() => {
     if (typeof window !== 'undefined') {
+      const savedRegion = localStorage.getItem('market_news_region_pref');
+      if (savedRegion === 'us') return 'us';
+      if (savedRegion === 'id') return 'id';
       const saved = localStorage.getItem('market_news_lang_pref');
       if (saved === 'us' || saved === 'id') return saved;
     }
@@ -64,13 +80,13 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
 
   // News states
   const [newsList, setNewsList] = useState<NewsArticleSummary[]>(() => {
-    return newsPreloader.getHeadlines(currentSymbol.code);
+    return newsPreloader.getHeadlines(currentSymbol.code, newsRegion);
   });
   const [isLoadingNews, setIsLoadingNews] = useState<boolean>(() => {
-    const initial = newsPreloader.getHeadlines(currentSymbol.code);
+    const initial = newsPreloader.getHeadlines(currentSymbol.code, newsRegion);
     return initial.length === 0 && (
-      newsPreloader.isLoadingHeadlines(currentSymbol.code) ||
-      !newsPreloader.hasLoadedHeadlines(currentSymbol.code)
+      newsPreloader.isLoadingHeadlines(currentSymbol.code, newsRegion) ||
+      !newsPreloader.hasLoadedHeadlines(currentSymbol.code, newsRegion)
     );
   });
   const newsFetchSeqRef = useRef<number>(0);
@@ -79,6 +95,49 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('all');
   const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>('all');
   const [selectedArticle, setSelectedArticle] = useState<NewsArticleSummary | null>(null);
+
+  const handleRegionChange = useCallback((nextRegion: NewsRegion) => {
+    if (nextRegion === newsRegion) return;
+    setNewsRegion(nextRegion);
+    setSelectedSourceFilter('all');
+    const nextLang: 'id' | 'us' = nextRegion === 'us' ? 'us' : 'id';
+    setLanguage(nextLang);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('market_news_region_pref', nextRegion);
+      localStorage.setItem('market_news_lang_pref', nextLang);
+    }
+    const cached = newsPreloader.getHeadlines(currentSymbol.code, nextRegion);
+    if (cached && cached.length > 0) {
+      setNewsList(cached);
+      setIsLoadingNews(false);
+    } else {
+      setNewsList([]);
+      setIsLoadingNews(true);
+    }
+  }, [currentSymbol.code, newsRegion]);
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [showScrollUp, setShowScrollUp] = useState(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+
+  const updateScrollButtons = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const nextUp = el.scrollTop > 100;
+    const nextDown = el.scrollHeight - el.scrollTop - el.clientHeight > 100;
+    setShowScrollUp((prev) => (prev === nextUp ? prev : nextUp));
+    setShowScrollDown((prev) => (prev === nextDown ? prev : nextDown));
+  }, []);
+
+  const scrollToTop = useCallback(() => {
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, []);
 
   // Terminate any active speech synthesis when leaving NewsView
   useEffect(() => {
@@ -140,12 +199,12 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
   // Sync news with preloader and listen for background real-time updates
   useEffect(() => {
     const seq = ++newsFetchSeqRef.current;
-    const cached = newsPreloader.getHeadlines(currentSymbol.code);
+    const cached = newsPreloader.getHeadlines(currentSymbol.code, newsRegion);
     if (cached && cached.length > 0) {
       setNewsList(cached);
       setIsLoadingNews(false);
     } else {
-      setNewsList([]); // Reset immediately so previous pair news does not linger!
+      setNewsList([]); // Reset immediately so previous pair/region news does not linger!
       setIsLoadingNews(true);
     }
     
@@ -153,7 +212,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     const unsubscribe = newsPreloader.onNewsUpdate((symbol, updatedList) => {
       if (newsFetchSeqRef.current !== seq) return;
       if (symbol === currentSymbol.code && updatedList) {
-        const stillInFlight = newsPreloader.isLoadingHeadlines(currentSymbol.code);
+        const stillInFlight = newsPreloader.isLoadingHeadlines(currentSymbol.code, newsRegion);
         if (updatedList.length > 0 || !stillInFlight) {
           setNewsList(updatedList);
         }
@@ -162,19 +221,19 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     });
 
     // Background refresh
-    newsPreloader.preloadHeadlines(currentSymbol.code).then((data) => {
+    newsPreloader.preloadHeadlines(currentSymbol.code, newsRegion).then((data) => {
       if (newsFetchSeqRef.current !== seq) return;
       if (data && data.length > 0) {
         setNewsList(data);
       }
     }).finally(() => {
       if (newsFetchSeqRef.current !== seq) return;
-      setIsLoadingNews(newsPreloader.isLoadingHeadlines(currentSymbol.code));
+      setIsLoadingNews(newsPreloader.isLoadingHeadlines(currentSymbol.code, newsRegion));
     });
 
     // Background auto-sync every 45 seconds
     const autoSyncInterval = setInterval(() => {
-      newsPreloader.preloadHeadlines(currentSymbol.code).then((data) => {
+      newsPreloader.preloadHeadlines(currentSymbol.code, newsRegion).then((data) => {
         if (newsFetchSeqRef.current !== seq) return;
         if (data && data.length > 0) {
           setNewsList(data);
@@ -187,14 +246,14 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
       const daySeq = ++newsFetchSeqRef.current;
       setNewsList([]);
       setIsLoadingNews(true);
-      newsPreloader.preloadHeadlines(currentSymbol.code).then((data) => {
+      newsPreloader.preloadHeadlines(currentSymbol.code, newsRegion).then((data) => {
         if (newsFetchSeqRef.current !== daySeq) return;
         if (data) {
           setNewsList(data);
         }
       }).finally(() => {
         if (newsFetchSeqRef.current !== daySeq) return;
-        setIsLoadingNews(newsPreloader.isLoadingHeadlines(currentSymbol.code));
+        setIsLoadingNews(newsPreloader.isLoadingHeadlines(currentSymbol.code, newsRegion));
       });
     };
 
@@ -209,14 +268,14 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
         window.removeEventListener('masterfx-day-changed', handleDayChanged);
       }
     };
-  }, [currentSymbol.code]);
+  }, [currentSymbol.code, newsRegion]);
 
   // Refresh handler
   const handleRefreshNews = useCallback(async () => {
     const seq = ++newsFetchSeqRef.current;
     setIsLoadingNews(true);
     try {
-      const data = await newsPreloader.preloadHeadlines(currentSymbol.code);
+      const data = await newsPreloader.preloadHeadlines(currentSymbol.code, newsRegion);
       if (newsFetchSeqRef.current !== seq) return;
       if (data && data.length > 0) {
         setNewsList(data);
@@ -225,19 +284,20 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
       console.error('[NewsView] error refreshing news:', err);
     } finally {
       if (newsFetchSeqRef.current === seq) {
-        setIsLoadingNews(newsPreloader.isLoadingHeadlines(currentSymbol.code));
+        setIsLoadingNews(newsPreloader.isLoadingHeadlines(currentSymbol.code, newsRegion));
       }
     }
-  }, [currentSymbol.code]);
+  }, [currentSymbol.code, newsRegion]);
 
   const translatingTitlesRef = useRef<Set<string>>(new Set());
 
-  // Auto-translate headlines and previews when language is 'id' and articles lack Indonesian translation
+  // Auto-translate English headlines and previews when language is 'id' (skip in US-only mode or already-ID articles)
   useEffect(() => {
-    if (language !== 'id' || newsList.length === 0) return;
+    if (language !== 'id' || newsRegion === 'us' || newsList.length === 0) return;
 
     const needsTranslation = newsList.filter(
       (item) =>
+        item.region !== 'id' &&
         (!item.titleId || item.titleId === item.title || isCorruptTitleId(item.titleId)) &&
         !translatingTitlesRef.current.has(item.title)
     );
@@ -281,7 +341,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     return () => {
       isCancelled = true;
     };
-  }, [language, newsList]);
+  }, [language, newsRegion, newsList]);
 
   // Base articles filtered strictly for current asset integrity and today's session
   const baseArticlesForSymbol = useMemo(() => {
@@ -296,7 +356,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     const isCopper = cleanCode.includes('COPPER') || cleanCode.includes('XCU');
     const isOil = cleanCode.includes('OIL') || cleanCode.includes('WTI') || cleanCode.includes('BRENT') || cleanCode.includes('CL');
 
-    const CRYPTO_REGEX = /\b(bitcoin|btc|ethereum|eth|solana|sol|altcoin|crypto|kripto|kalshi|memecoin|meme coin|uniswap|airdrop|binance|dogecoin|doge|shiba|shib|tether|usdt|usdc|token|tokens|tokenized|defi|nft|web3|blockchain|cardano|ada|ripple|xrp|pump\.fun|sui|avalanche|avax|polkadot|dot|chainlink|link|pepe|wif|tron|trx|toncoin|ton|bybit|coinbase|kraken|okx|metamask|ledger|cold wallet|crypto deriv|saham kripto|aset kripto)\b/i;
+    const CRYPTO_REGEX = /\b(bitcoin|btc|ethereum|eth|solana|altcoin|crypto|kripto|kalshi|memecoin|meme coin|uniswap|airdrop|binance|dogecoin|doge|shiba|shib|tether|usdt|usdc|tokenized|defi|nft|web3|blockchain|cardano|ripple|xrp|pump\.fun|avalanche|avax|polkadot|chainlink|pepe|wif|tron|trx|toncoin|bybit|coinbase|kraken|okx|metamask|ledger|cold wallet|crypto deriv|saham kripto|aset kripto)\b/i;
     const PURE_GOLD_REGEX = /\b(harga emas|emas spot|emas antam|logam mulia antam|emas berjangka|kontrak emas|xau\/usd|xauusd|gold futures|spot gold|gold prices?|gold climbs|gold rises|gold rallies|gold hits|gold slips|emas naik|emas melonjak|emas melemah|emas terkoreksi|emas berkonsolidasi|reli emas)\b/i;
     const PURE_SILVER_REGEX = /\b(harga perak|perak spot|xag\/usd|xagusd|silver futures|spot silver|silver prices?)\b/i;
 
@@ -371,22 +431,43 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     });
   }, [newsList, currentSymbol]);
 
-  // Dynamically extract unique sources from existing articles:
-  // "tabs itu menyesuaikan sumber dari artikelnya jika ada sumber terbaru maka otomatis menampilkan tabsnya jika tidak maka tidak ada, jadi tabs bukan bawaan tapi dari sumber artikel yang ada"
+  // Always compute accurate bilingual sentiment from headline + summary so filters & badges match 100%
+  const resolvedArticlesForSymbol = useMemo(() => {
+    return baseArticlesForSymbol.map((item) => {
+      const displayTitle = language === 'us'
+        ? item.title
+        : (item.titleId && item.titleId !== item.title && !isCorruptTitleId(item.titleId)
+          ? item.titleId
+          : item.title);
+      const displayPreview = language === 'us'
+        ? item.preview
+        : (item.previewId && item.previewId !== item.preview && !isCorruptTitleId(item.previewId)
+          ? item.previewId
+          : item.preview);
+      const accurateSentiment = detectNewsSentiment(
+        `${displayTitle || ''}`,
+        `${displayPreview || ''}`
+      );
+      return item.sentiment === accurateSentiment
+        ? item
+        : { ...item, sentiment: accurateSentiment };
+    });
+  }, [baseArticlesForSymbol, language]);
+
+  // Dynamically extract unique sources from existing articles
   const availableSources = useMemo(() => {
     const countsMap = new Map<string, number>();
-    for (const art of baseArticlesForSymbol) {
+    for (const art of resolvedArticlesForSymbol) {
       const src = (art.source || '').trim();
       if (src) {
         countsMap.set(src, (countsMap.get(src) || 0) + 1);
       }
     }
 
-    // Sort sources by number of articles descending, then alphabetically
     return Array.from(countsMap.entries())
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([name, count]) => ({ name, count }));
-  }, [baseArticlesForSymbol]);
+  }, [resolvedArticlesForSymbol]);
 
   // Automatically reset selectedSourceFilter to 'all' if selected source no longer exists
   useEffect(() => {
@@ -400,18 +481,13 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     }
   }, [availableSources, selectedSourceFilter]);
 
-  // Filtered and strictly sorted articles (TERBARU DI PALING ATAS / NEWEST FIRST)
-  const filteredArticles = useMemo(() => {
-    const list = baseArticlesForSymbol.filter((item) => {
-      // Sentiment filter
-      if (selectedSentimentFilter !== 'all' && item.sentiment !== selectedSentimentFilter) {
-        return false;
-      }
-      // Category filter
+  // Articles narrowed by category, source, and search (used to compute live sentiment counts)
+  const preSentimentArticles = useMemo(() => {
+    const q = newsSearchQuery.trim().toLowerCase();
+    return resolvedArticlesForSymbol.filter((item) => {
       if (selectedCategoryFilter !== 'all' && item.category !== selectedCategoryFilter) {
         return false;
       }
-      // Dynamic Source Tab filter
       if (selectedSourceFilter !== 'all') {
         const itemSource = (item.source || '').trim().toLowerCase();
         const targetSource = selectedSourceFilter.trim().toLowerCase();
@@ -419,9 +495,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
           return false;
         }
       }
-      // Search query filter
-      if (newsSearchQuery.trim()) {
-        const q = newsSearchQuery.toLowerCase();
+      if (q) {
         const title = (language === 'us' ? item.title : (item.titleId || item.title)).toLowerCase();
         const preview = (language === 'us' ? item.preview : (item.previewId || item.preview)).toLowerCase();
         const tags = (item.tags || []).join(' ').toLowerCase();
@@ -430,31 +504,62 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
       }
       return true;
     });
-
-    // STRICT CHRONOLOGICAL ORDER: Terbaru di paling atas (Newest published timestamp first)
-    return list.sort((a, b) => {
-      const timeA = typeof a.published === 'number' ? (a.published > 1e11 ? a.published / 1000 : a.published) : 0;
-      const timeB = typeof b.published === 'number' ? (b.published > 1e11 ? b.published / 1000 : b.published) : 0;
-      return timeB - timeA;
-    });
   }, [
-    baseArticlesForSymbol,
-    selectedSentimentFilter,
+    resolvedArticlesForSymbol,
     selectedCategoryFilter,
     selectedSourceFilter,
     newsSearchQuery,
     language,
   ]);
 
+  const sentimentCounts = useMemo(() => {
+    const counts = { all: preSentimentArticles.length, bullish: 0, bearish: 0, neutral: 0 };
+    for (const item of preSentimentArticles) {
+      if (item.sentiment === 'bullish') counts.bullish += 1;
+      else if (item.sentiment === 'bearish') counts.bearish += 1;
+      else counts.neutral += 1;
+    }
+    return counts;
+  }, [preSentimentArticles]);
+
+  // Filtered and strictly sorted articles (Newest first)
+  const filteredArticles = useMemo(() => {
+    const list =
+      selectedSentimentFilter === 'all'
+        ? preSentimentArticles
+        : preSentimentArticles.filter((item) => item.sentiment === selectedSentimentFilter);
+
+    return [...list].sort((a, b) => {
+      const timeA = typeof a.published === 'number' ? (a.published > 1e11 ? a.published / 1000 : a.published) : 0;
+      const timeB = typeof b.published === 'number' ? (b.published > 1e11 ? b.published / 1000 : b.published) : 0;
+      return timeB - timeA;
+    });
+  }, [preSentimentArticles, selectedSentimentFilter]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(updateScrollButtons);
+    return () => cancelAnimationFrame(raf);
+  }, [filteredArticles.length, isLoadingNews, updateScrollButtons]);
+
+  const formatCategoryLabel = (cat?: string) => {
+    const raw = (cat || '').trim().toLowerCase();
+    if (!raw) return '';
+    if (language === 'us') {
+      return raw.charAt(0).toUpperCase() + raw.slice(1);
+    }
+    if (raw === 'commodities' || raw === 'futures') return 'Komoditas';
+    if (raw === 'forex') return 'Valas';
+    if (raw === 'indices' || raw === 'stock') return 'Indeks';
+    if (raw === 'crypto') return 'Kripto';
+    if (raw === 'macro') return 'Makro';
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  };
+
   return (
     <div
       id="market_news_intelligence_view"
       translate="no"
-      className="w-full h-full flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] overflow-y-auto overscroll-y-contain font-['Plus_Jakarta_Sans',sans-serif] notranslate relative"
-      style={{
-        WebkitOverflowScrolling: 'touch',
-        touchAction: 'pan-y',
-      }}
+      className="w-full h-full flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] font-['Plus_Jakarta_Sans',sans-serif] notranslate relative overflow-hidden"
     >
       <div className="absolute inset-0 pointer-events-none opacity-25 editorial-ledger-lines z-0" />
 
@@ -492,86 +597,138 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
         </header>
       )}
 
+      {/* Scrollable Feed Wrapper */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={updateScrollButtons}
+        className="w-full h-full overflow-y-auto overscroll-y-contain relative z-10"
+        style={{
+          WebkitOverflowScrolling: 'touch',
+          touchAction: 'pan-y',
+        }}
+      >
       {/* Main Content Area */}
-      <div className={`max-w-4xl lg:max-w-6xl mx-auto w-full px-3 sm:px-6 ${hideHeader && topTabsSlot ? 'pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(68px+max(10px,env(safe-area-inset-top,10px)))]' : hideHeader ? 'pt-[calc(108px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(112px+max(10px,env(safe-area-inset-top,10px)))]' : 'pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))]'} pb-24 sm:pb-24 space-y-3.5 sm:space-y-4 flex-1 relative z-10`}>
+      <div className={`max-w-4xl lg:max-w-6xl mx-auto w-full px-3 sm:px-6 ${hideHeader && topTabsSlot ? 'pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(68px+max(10px,env(safe-area-inset-top,10px)))]' : hideHeader ? 'pt-[calc(108px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(112px+max(10px,env(safe-area-inset-top,10px)))]' : 'pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))]'} pb-28 sm:pb-28 space-y-3.5 sm:space-y-4 flex-1`}>
         {topTabsSlot && <div className="w-full">{topTabsSlot}</div>}
         {/* Search & Filter Bar */}
-        <div className="p-3 sm:p-3.5 fintech-card rounded-2xl space-y-2.5">
+        <div className="p-3.5 sm:p-4 fintech-card rounded-2xl space-y-3">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#716d66] dark:text-[#a69e91] pointer-events-none" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#716d66] dark:text-[#a69e91] pointer-events-none" />
             <input
               type="text"
               value={newsSearchQuery}
               onChange={(e) => setNewsSearchQuery(e.target.value)}
-              placeholder={language === 'us' ? 'Search market analysis, central bank releases, commodities...' : 'Cari analisis pasar, rilis bank sentral, komoditas...'}
-              className="w-full h-[38px] pl-8 sm:pl-9 pr-8 text-xs sm:text-sm fintech-input rounded-lg text-[#121110] dark:text-[#f5f2eb] placeholder-[#716d66] dark:placeholder-[#a69e91] focus:outline-none focus:border-[#ea580c] font-sans font-medium transition-colors"
+              placeholder={language === 'us' ? 'Search market analysis, central banks, commodities...' : 'Cari analisis pasar, bank sentral, komoditas...'}
+              className="w-full h-10 pl-9 pr-9 text-[13px] fintech-input rounded-xl text-[#121110] dark:text-[#f5f2eb] placeholder-[#7c7468] dark:placeholder-[#a69e91] focus:outline-none focus:border-[#ea580c] font-sans font-medium transition-colors"
             />
             {newsSearchQuery && (
               <button
+                type="button"
+                aria-label="Hapus pencarian"
                 onClick={() => setNewsSearchQuery('')}
-                className="w-7 h-7 absolute right-1 top-1/2 -translate-y-1/2 text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] flex items-center justify-center cursor-pointer rounded-md"
+                className="w-7 h-7 absolute right-1.5 top-1/2 -translate-y-1/2 text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] flex items-center justify-center cursor-pointer rounded-md"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          {/* Symmetrical 4-Column Sentiment Chips */}
-          <div className="grid grid-cols-4 gap-1.5 text-[10px]">
-            {(['all', 'bullish', 'bearish', 'neutral'] as const).map((sent) => {
-              const isSelected = selectedSentimentFilter === sent;
-              const label = language === 'us'
-                ? (sent === 'all' ? 'All' : sent === 'bullish' ? 'Bullish' : sent === 'bearish' ? 'Bearish' : 'Neutral')
-                : (sent === 'all' ? 'Semua' : sent === 'bullish' ? 'Bullish' : sent === 'bearish' ? 'Bearish' : 'Netral');
+          {/* Region Segmented Filter: Semua / Indonesia / US */}
+          <div
+            role="tablist"
+            aria-label={language === 'us' ? 'News Region' : 'Wilayah Berita'}
+            className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#efe9dc] dark:bg-[#1b1815] border border-[#e3dac9] dark:border-[#2e2923]"
+          >
+            {(
+              [
+                { id: 'all' as const, label: language === 'us' ? 'All Regions' : 'Semua' },
+                { id: 'id' as const, label: 'Indonesia' },
+                { id: 'us' as const, label: 'US / Global' },
+              ]
+            ).map((opt) => {
+              const isSelected = newsRegion === opt.id;
               return (
                 <button
-                  key={sent}
+                  key={opt.id}
+                  id={`btn_news_region_${opt.id}`}
+                  role="tab"
+                  aria-selected={isSelected}
                   type="button"
-                  onClick={() => setSelectedSentimentFilter(sent)}
-                  className={`h-[30px] px-1.5 rounded-lg border font-bold uppercase whitespace-nowrap cursor-pointer transition-all font-mono-num flex items-center justify-center ${
+                  onClick={() => handleRegionChange(opt.id)}
+                  className={`h-8 px-2 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 min-w-0 ${
                     isSelected
-                      ? BTN_ACTIVE_FINTECH
-                      : 'fintech-pill-inactive'
+                      ? 'bg-[#121110] dark:bg-[#f5f2eb] text-[#faf7ef] dark:text-[#121110] shadow-xs'
+                      : 'text-[#5c5448] dark:text-[#b4ab9d] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
                   }`}
                 >
-                  <span className="truncate">{label}</span>
+                  {opt.id === 'all' ? (
+                    <Globe className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                  ) : (
+                    <CountryFlagIcon country={opt.id.toUpperCase()} size={11} className="shrink-0" />
+                  )}
+                  <span className="truncate">{opt.label}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* Dynamic Symmetrical Source Tabs */}
-          {availableSources.length > 0 && (
-            <div className="pt-2 border-t border-[#121110]/10 dark:border-[#f5f2eb]/10">
-              <div
-                className={`text-[10px] select-none ${
-                  availableSources.length === 1
-                    ? 'grid grid-cols-2 gap-1.5'
-                    : availableSources.length === 2
-                    ? 'grid grid-cols-3 gap-1.5'
-                    : 'flex items-center gap-1.5 overflow-x-auto no-scrollbar'
-                }`}
-              >
+          {/* Clean 4-Column Sentiment Segmented Filter with Live Counts */}
+          <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#efe9dc] dark:bg-[#1b1815] border border-[#e3dac9] dark:border-[#2e2923]">
+            {(['all', 'bullish', 'bearish', 'neutral'] as const).map((sent) => {
+              const isSelected = selectedSentimentFilter === sent;
+              const label = language === 'us'
+                ? (sent === 'all' ? 'All' : sent === 'bullish' ? 'Bullish' : sent === 'bearish' ? 'Bearish' : 'Neutral')
+                : (sent === 'all' ? 'Semua' : sent === 'bullish' ? 'Bullish' : sent === 'bearish' ? 'Bearish' : 'Netral');
+              const count = sentimentCounts[sent];
+              const activeClass =
+                sent === 'bullish'
+                  ? 'bg-[#2f6b43] text-[#faf7ef] shadow-xs'
+                  : sent === 'bearish'
+                  ? 'bg-[#b04b36] text-[#faf7ef] shadow-xs'
+                  : sent === 'neutral'
+                  ? 'bg-[#4f4940] text-[#faf7ef] shadow-xs'
+                  : 'bg-[#ea580c] text-[#faf7ef] shadow-xs';
+              return (
+                <button
+                  key={sent}
+                  type="button"
+                  id={`btn_news_sentiment_${sent}`}
+                  onClick={() => setSelectedSentimentFilter(sent)}
+                  className={`h-8 px-1.5 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1 min-w-0 ${
+                    isSelected
+                      ? activeClass
+                      : 'text-[#5c5448] dark:text-[#b4ab9d] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                  }`}
+                >
+                  <span className="truncate">{label}</span>
+                  <span
+                    className={`font-mono-num text-[10px] tabular-nums shrink-0 ${
+                      isSelected ? 'opacity-90' : 'opacity-60'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Dynamic Source Tabs — only shown when 2+ sources exist (avoids redundant Semua/SingleSource bar) */}
+          {availableSources.length > 1 && (
+            <div className="pt-2.5 border-t border-[#e5ded1] dark:border-[#2e2923]">
+              <div className="flex flex-wrap items-center gap-1.5 select-none">
                 <button
                   type="button"
                   onClick={() => setSelectedSourceFilter('all')}
-                  className={`h-[30px] px-2 rounded-lg border font-bold uppercase whitespace-nowrap cursor-pointer transition-all font-mono-num flex items-center justify-center gap-1.5 min-w-0 ${
-                    availableSources.length > 2 ? 'shrink-0 px-2.5' : ''
-                  } ${
+                  className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center gap-1.5 ${
                     selectedSourceFilter === 'all'
-                      ? BTN_ACTIVE_FINTECH
-                      : 'fintech-pill-inactive'
+                      ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
+                      : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
                   }`}
                 >
-                  <span className="truncate">{language === 'us' ? 'All' : 'Semua'}</span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold leading-none tabular-nums shrink-0 ${
-                      selectedSourceFilter === 'all'
-                        ? 'bg-[#c2410c] text-[#faf7ef]'
-                        : 'bg-[#e5ded1] dark:bg-[#2a2621] text-[#121110] dark:text-[#f5f2eb]'
-                    }`}
-                  >
-                    {baseArticlesForSymbol.length}
+                  <span>{language === 'us' ? 'All Sources' : 'Semua Sumber'}</span>
+                  <span className="font-mono-num text-[10px] tabular-nums opacity-80">
+                    {resolvedArticlesForSymbol.length}
                   </span>
                 </button>
 
@@ -582,22 +739,14 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                       key={sourceItem.name}
                       type="button"
                       onClick={() => setSelectedSourceFilter(sourceItem.name)}
-                      className={`h-[30px] px-2 rounded-lg border font-bold uppercase whitespace-nowrap cursor-pointer transition-all font-mono-num flex items-center justify-center gap-1.5 min-w-0 ${
-                        availableSources.length > 2 ? 'shrink-0 px-2.5' : ''
-                      } ${
+                      className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center gap-1.5 ${
                         isSelected
-                          ? BTN_ACTIVE_FINTECH
-                          : 'fintech-pill-inactive'
+                          ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
+                          : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
                       }`}
                     >
                       <span className="truncate">{sourceItem.name}</span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold leading-none tabular-nums shrink-0 ${
-                          isSelected
-                            ? 'bg-[#c2410c] text-[#faf7ef]'
-                            : 'bg-[#e5ded1] dark:bg-[#2a2621] text-[#121110] dark:text-[#f5f2eb]'
-                        }`}
-                      >
+                      <span className="font-mono-num text-[10px] tabular-nums opacity-80">
                         {sourceItem.count}
                       </span>
                     </button>
@@ -613,8 +762,8 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
           {(() => {
             const isNewsSyncing =
               isLoadingNews ||
-              newsPreloader.isLoadingHeadlines(currentSymbol.code) ||
-              (!newsPreloader.hasLoadedHeadlines(currentSymbol.code) && baseArticlesForSymbol.length === 0);
+              newsPreloader.isLoadingHeadlines(currentSymbol.code, newsRegion) ||
+              (!newsPreloader.hasLoadedHeadlines(currentSymbol.code, newsRegion) && baseArticlesForSymbol.length === 0);
             if (filteredArticles.length === 0 && isNewsSyncing) {
               return <NewsFeedSkeleton count={5} />;
             }
@@ -627,21 +776,33 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
               </p>
               <p className="text-[11px] text-[#716d66] dark:text-[#a69e91] max-w-sm mx-auto mb-3 font-sans">
                 {selectedSentimentFilter !== 'all' || selectedSourceFilter !== 'all' || newsSearchQuery
-                  ? (language === 'us' ? 'Try changing sentiment filter, source tab, or clearing search keywords.' : 'Coba ganti filter sentimen, tab sumber berita, atau bersihkan kata kunci pencarian.')
+                  ? (language === 'us' ? 'Try changing news region, sentiment filter, source tab, or clearing search keywords.' : 'Coba ganti wilayah berita, filter sentimen, tab sumber berita, atau bersihkan kata kunci pencarian.')
+                  : newsRegion !== 'all'
+                  ? (language === 'us' ? `No ${newsRegion.toUpperCase()} news articles available for ${currentSymbol.code} today.` : `Belum ada berita wilayah ${newsRegion === 'id' ? 'Indonesia' : 'US / Global'} untuk ${currentSymbol.code} hari ini.`)
                   : (language === 'us' ? 'No news articles available at the moment.' : 'Belum ada data berita yang tersedia untuk saat ini.')}
               </p>
-              {(selectedSentimentFilter !== 'all' || selectedSourceFilter !== 'all' || newsSearchQuery) && (
-                <button
-                  onClick={() => {
-                    setSelectedSentimentFilter('all');
-                    setSelectedSourceFilter('all');
-                    setNewsSearchQuery('');
-                  }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase cursor-pointer transition-all ${BTN_PRIMARY_FINTECH}`}
-                >
-                  {language === 'us' ? 'Show All News' : 'Tampilkan Semua Berita'}
-                </button>
-              )}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {(selectedSentimentFilter !== 'all' || selectedSourceFilter !== 'all' || newsSearchQuery) && (
+                  <button
+                    onClick={() => {
+                      setSelectedSentimentFilter('all');
+                      setSelectedSourceFilter('all');
+                      setNewsSearchQuery('');
+                    }}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase cursor-pointer transition-all ${BTN_PRIMARY_FINTECH}`}
+                  >
+                    {language === 'us' ? 'Reset Filters' : 'Reset Filter'}
+                  </button>
+                )}
+                {newsRegion !== 'all' && (
+                  <button
+                    onClick={() => handleRegionChange('all')}
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase cursor-pointer transition-all border border-[#e3dac9] dark:border-[#302b26] bg-[#efe9dc] dark:bg-[#1e1b17] text-[#121110] dark:text-[#f5f2eb] hover:border-[#ea580c]/50"
+                  >
+                    {language === 'us' ? 'Show All Regions' : 'Tampilkan Semua Wilayah'}
+                  </button>
+                )}
+              </div>
             </div>
               );
             }
@@ -659,64 +820,84 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                     ? art.previewId
                     : (art.preview || art.title));
                 const sentiment = art.sentiment || 'neutral';
+                const showPreview = !isDuplicatePreview(title, preview);
+                const categoryLabel = formatCategoryLabel(art.category);
 
                 return (
-                  <div
+                  <article
                     key={art.id}
                     onClick={() => handleSelectArticle(art)}
                     translate="no"
-                    className="group relative p-3.5 sm:p-5 fintech-card hover:border-[#ea580c]/50 dark:hover:border-[#ea580c]/60 rounded-2xl transition-all cursor-pointer flex flex-col justify-between gap-3 notranslate"
+                    className="group relative p-4 sm:p-5 fintech-card hover:border-[#ea580c]/50 dark:hover:border-[#ea580c]/60 rounded-2xl transition-colors cursor-pointer flex flex-col justify-between gap-3 notranslate"
                   >
-                    {/* 1. Sumber berita, waktu publikasi, Kategori, Sentimen */}
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
-                        <span className="px-2 py-0.5 rounded-md bg-[#f2ede2] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] text-[#121110] dark:text-[#f5f2eb] font-bold text-[9.5px] uppercase font-mono-num whitespace-nowrap shrink-0">
-                          {art.source || 'WARTA PASAR'}
+                    {/* Clean Editorial Metadata Line (no stacked pill boxes) */}
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-1.5 min-w-0 text-[#716d66] dark:text-[#a69e91] truncate">
+                        <span className="font-semibold text-[#121110] dark:text-[#e7e2d8] whitespace-nowrap shrink-0">
+                          {art.source || 'Warta Pasar'}
                         </span>
-                        {art.category && (
-                          <span className="px-2 py-0.5 rounded-md bg-[#f2ede2] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] text-[#544d42] dark:text-[#d6cfc4] font-bold text-[9px] uppercase font-mono-num whitespace-nowrap shrink-0">
-                            {art.category}
-                          </span>
+                        {newsRegion === 'all' && art.region && (
+                          <>
+                            <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
+                            <span className="font-mono-num text-[10px] font-semibold uppercase tracking-wide shrink-0 text-[#5c5448] dark:text-[#b4ab9d]">
+                              {art.region.toUpperCase()}
+                            </span>
+                          </>
                         )}
-                        <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-medium font-mono-num truncate">
+                        {categoryLabel && (
+                          <>
+                            <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
+                            <span className="whitespace-nowrap truncate">{categoryLabel}</span>
+                          </>
+                        )}
+                        <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
+                        <span className="font-mono-num truncate">
                           {formatNewsTimeAgo(art.published, language)}
                         </span>
                       </div>
 
-                      {/* Sentiment Badge */}
-                      <div className="text-[9.5px] font-bold uppercase font-mono-num shrink-0">
-                        {sentiment === 'bullish' && (
-                          <span className="inline-flex px-2 py-0.5 rounded-md fintech-badge-green whitespace-nowrap">
-                            Bullish
-                          </span>
-                        )}
-                        {sentiment === 'bearish' && (
-                          <span className="inline-flex px-2 py-0.5 rounded-md fintech-badge-red whitespace-nowrap">
-                            Bearish
-                          </span>
-                        )}
-                        {sentiment === 'neutral' && (
-                          <span className="inline-flex px-2 py-0.5 rounded-md bg-[#f2ede2] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] text-[#544d42] dark:text-[#a69e91] whitespace-nowrap">
-                            {language === 'us' ? 'Neutral' : 'Netral'}
-                          </span>
-                        )}
-                      </div>
+                      {/* Quiet Inline Sentiment Label */}
+                      <span
+                        className={`text-[11px] font-bold whitespace-nowrap shrink-0 ${
+                          sentiment === 'bullish'
+                            ? 'text-[#2f6b43] dark:text-[#6ec089]'
+                            : sentiment === 'bearish'
+                            ? 'text-[#b04b36] dark:text-[#eb8c76]'
+                            : 'text-[#7c7468] dark:text-[#9c9488]'
+                        }`}
+                      >
+                        {sentiment === 'bullish'
+                          ? 'Bullish'
+                          : sentiment === 'bearish'
+                          ? 'Bearish'
+                          : language === 'us'
+                          ? 'Neutral'
+                          : 'Netral'}
+                      </span>
                     </div>
 
-                    {/* 5. Judul artikel */}
-                    <h3 translate="no" className="font-bold text-base sm:text-lg text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors leading-snug tracking-tight font-sans notranslate">
-                      {title}
-                    </h3>
+                    {/* Headline & Optional Non-Duplicate Summary */}
+                    <div className="space-y-1.5">
+                      <h3
+                        translate="no"
+                        className="font-bold text-[15px] sm:text-[16.5px] text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors leading-snug tracking-tight font-sans notranslate"
+                      >
+                        {title}
+                      </h3>
+                      {showPreview && (
+                        <p
+                          translate="no"
+                          className="text-xs sm:text-[13px] text-[#5c5448] dark:text-[#a69e91] leading-relaxed line-clamp-2 font-sans notranslate"
+                        >
+                          {preview}
+                        </p>
+                      )}
+                    </div>
 
-                    {/* 6. Ringkasan artikel */}
-                    <p translate="no" className="text-xs sm:text-[13px] text-[#544d42] dark:text-[#a69e91] leading-relaxed line-clamp-2 font-sans notranslate">
-                      {preview}
-                    </p>
-
-                    {/* 7. Waktu baca & 8. Tombol BACA LENGKAP */}
-                    <div className="flex items-center justify-between pt-2.5 border-t border-[#e5ded1] dark:border-[#302b26] text-[11px] text-[#716d66] dark:text-[#a69e91]">
-                      <span className="font-semibold font-mono-num">
-                        ⏱ {(() => {
+                    {/* Footer: Reading Time & Read More */}
+                    <div className="flex items-center justify-between pt-2.5 border-t border-[#e5ded1] dark:border-[#302b26] text-[11.5px] text-[#7c7468] dark:text-[#9c9488]">
+                      <span className="font-medium font-mono-num">
+                        {(() => {
                           const cached = newsPreloader.getCachedArticle(art.storyPath);
                           const minutes = cached?.readTimeMinutes
                             || (cached?.paragraphs?.length ? calculateReadingTimeMinutes(cached.paragraphs) : null)
@@ -725,12 +906,12 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                           return formatReadTime(minutes, language);
                         })()}
                       </span>
-                      <span className="font-bold text-[#ea580c] dark:text-[#fb923c] group-hover:underline flex items-center gap-1 uppercase font-mono-num">
-                        {language === 'us' ? 'Read Full' : 'Baca Lengkap'}
-                        <ChevronRight className="w-3 h-3" />
+                      <span className="font-semibold text-[#ea580c] dark:text-[#fb923c] group-hover:underline flex items-center gap-0.5">
+                        {language === 'us' ? 'Read more' : 'Baca selengkapnya'}
+                        <ChevronRight className="w-3.5 h-3.5" />
                       </span>
                     </div>
-                  </div>
+                  </article>
                 );
               })}
             </div>
@@ -739,6 +920,50 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
         </div>
 
         <div className="h-4 pointer-events-none shrink-0" />
+      </div>
+      </div>
+
+      {/* Floating Arrow Up / Down Scroll Controls (matching Community style) */}
+      <div
+        className="pointer-events-none absolute right-3 sm:right-5 z-20 flex flex-col gap-2"
+        style={{
+          bottom: 'calc(76px + max(10px, env(safe-area-inset-bottom, 0px)))',
+        }}
+      >
+        <AnimatePresence>
+          {showScrollUp && (
+            <motion.button
+              key="news-scroll-up"
+              id="btn_news_scroll_up"
+              initial={{ opacity: 0, scale: 0.85, y: 4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.85, y: 4 }}
+              type="button"
+              onClick={scrollToTop}
+              aria-label="Gulir ke atas"
+              title="Gulir ke atas"
+              className="pointer-events-auto w-9 h-9 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+            >
+              <ArrowUp className="w-4 h-4" />
+            </motion.button>
+          )}
+          {showScrollDown && (
+            <motion.button
+              key="news-scroll-down"
+              id="btn_news_scroll_down"
+              initial={{ opacity: 0, scale: 0.85, y: 4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.85, y: 4 }}
+              type="button"
+              onClick={scrollToBottom}
+              aria-label="Gulir ke bawah"
+              title="Gulir ke bawah"
+              className="pointer-events-auto w-9 h-9 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+            >
+              <ArrowDown className="w-4 h-4" />
+            </motion.button>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Full-Page Article Reader View */}

@@ -30,16 +30,8 @@ import {
 } from './routes/tvHealth';
 import { handlePrexzyAi } from './routes/prexzy';
 import {
-  handleAiModels,
-  handleAiSession,
-  handleAiConnect,
-  handleAiProvisionKey,
-  handleAiDashboard,
-  handleAiTokscale,
-  handleAiPreferences,
-  handleAiTestConnection,
+  handleMasterfxModels,
   handleAiCheckModel,
-  handleAiDisconnect,
 } from './routes/aiConfig';
 import { handleTts } from './routes/tts';
 import {
@@ -354,39 +346,15 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     return handleEvents(req, url);
   }
 
-  // DeatCode & MasterFX AI Engine Configuration, Login, Dashboard & Switcher
-  if (pathname === '/api/ai/models') {
-    return handleAiModels(req, url);
-  }
-  if (pathname === '/api/ai/session') {
-    return handleAiSession(req, url, env);
-  }
-  if (pathname === '/api/ai/connect' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleAiConnect(req, url, env);
-  }
-  if (pathname === '/api/ai/provision-key' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleAiProvisionKey(req, url, env);
-  }
-  if (pathname === '/api/ai/dashboard') {
-    return handleAiDashboard(req, url, env);
-  }
-  if (pathname === '/api/ai/tokscale') {
-    return handleAiTokscale(req, url, env);
-  }
-  if (pathname === '/api/ai/preferences' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleAiPreferences(req, url, env);
-  }
-  if (pathname === '/api/ai/test' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleAiTestConnection(req, url, env);
+  // MasterFX AI Engine Models & Health Probe
+  if (pathname === '/api/ai/masterfx-models') {
+    return handleMasterfxModels(req, url);
   }
   if (pathname === '/api/ai/check-model' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleAiCheckModel(req, url, env);
-  }
-  if (pathname === '/api/ai/disconnect' && (method === 'POST' || method === 'DELETE' || method === 'OPTIONS')) {
-    return handleAiDisconnect(req, url, env);
+    return handleAiCheckModel(req, url);
   }
 
-  // Prexzy APIs & Unified AI Engine (MasterFX AI / DeatCode AI)
+  // MasterFX AI Chat Endpoint
   if (pathname === '/api/prexzy/ask' || pathname === '/api/prexzy' || pathname === '/api/prexzy/chat' || pathname === '/api/ai/chat') {
     return handlePrexzyAi(req, url, env);
   }

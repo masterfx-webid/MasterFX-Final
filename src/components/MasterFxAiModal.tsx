@@ -13,6 +13,8 @@ import {
   MicOff,
   MessageSquare,
   ArrowLeft,
+  ArrowUp,
+  ArrowDown,
   Settings,
   Loader2,
 } from 'lucide-react';
@@ -26,6 +28,7 @@ import {
 import { speechService } from '../services/speechService';
 import { voiceRecognitionService, VoiceState } from '../services/voiceRecognitionService';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
+import { AiBrandIcon } from './AiBrandIcon';
 import { AnimeSingleAssistantVisualizer } from './AnimeSingleAssistantVisualizer';
 import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
 import { journalService } from '../services/journalService';
@@ -79,11 +82,20 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       setAiEngineCfg({ ...aiConfigService.getState() });
     });
   }, []);
-  const isDeatcodeActive = aiEngineCfg.activeEngine === 'deatcode' && aiEngineCfg.hasApiKey;
-  const activeMasterfxModelName =
-    MASTERFX_PREXZY_MODELS.find(
+  const masterfxCatalog =
+    aiEngineCfg.masterfxModels && aiEngineCfg.masterfxModels.length > 0
+      ? aiEngineCfg.masterfxModels
+      : MASTERFX_PREXZY_MODELS;
+  const activeMasterfxModelObj =
+    masterfxCatalog.find(
       (m) => m.id === normalizeMasterfxModelId(aiEngineCfg.masterfxModel)
-    )?.name || 'Google Gemini';
+    ) || masterfxCatalog[0];
+  const activeMasterfxModelName = activeMasterfxModelObj?.name || 'Google Gemini';
+  const activeModelHealth = activeMasterfxModelObj
+    ? aiEngineCfg.modelHealth[`masterfx:${activeMasterfxModelObj.id}`]
+    : undefined;
+  const isActiveModelOnline = activeModelHealth?.status === 'ok';
+  const isActiveModelOffline = activeModelHealth?.status === 'error';
 
   // Track active symbol ID to detect pair switches immediately
   const lastSymbolIdRef = useRef<string>(currentSymbol.id);
@@ -139,6 +151,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const [audioLevel, setAudioLevel] = useState<number>(0);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const historyContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevHistoryMsgCountRef = useRef<number>(0);
+  const [historyScrollState, setHistoryScrollState] = useState<{ canUp: boolean; canDown: boolean }>({
+    canUp: false,
+    canDown: false,
+  });
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const activeAbortCtrl = useRef<AbortController | null>(null);
   const animFrameRef = useRef<number | null>(null);
@@ -279,16 +297,96 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     }
   }, [messages, currentSymbol.id]);
 
-  // Throttled smooth auto-scroll when center history is shown
-  useEffect(() => {
-    if (isOpen && centerMode === 'history' && messages.length > 0) {
-      const now = performance.now();
-      if (now - lastScrollTime.current > 75) {
-        lastScrollTime.current = now;
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  const updateHistoryScrollState = useCallback(() => {
+    const el = historyContainerRef.current;
+    if (!el) return;
+    const canUp = el.scrollTop > 8;
+    const canDown = el.scrollHeight - el.scrollTop - el.clientHeight > 8;
+    setHistoryScrollState((prev) =>
+      prev.canUp === canUp && prev.canDown === canDown ? prev : { canUp, canDown }
+    );
+  }, []);
+
+  const scrollToLatestResponse = useCallback(
+    (behavior: ScrollBehavior = 'auto') => {
+      const el = historyContainerRef.current;
+      if (!el) return;
+      const items = el.querySelectorAll<HTMLElement>('[data-history-msg="true"]');
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (items.length === 0) {
+        el.scrollTo({ top: maxScroll, behavior });
+        requestAnimationFrame(updateHistoryScrollState);
+        return;
       }
+      const lastItem = items[items.length - 1];
+      const containerRect = el.getBoundingClientRect();
+      const itemRect = lastItem.getBoundingClientRect();
+      const itemTop = Math.max(0, itemRect.top - containerRect.top + el.scrollTop - 8);
+      // Show the whole latest response from its top if tall, or bottom-aligned if it fits
+      const targetTop = Math.min(maxScroll, itemTop);
+      el.scrollTo({ top: targetTop, behavior });
+      requestAnimationFrame(updateHistoryScrollState);
+    },
+    [updateHistoryScrollState]
+  );
+
+  const handleHistoryContainerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      historyContainerRef.current = node;
+      if (node) {
+        prevHistoryMsgCountRef.current = messages.length;
+        // Jump immediately upon mount (after AnimatePresence mounts the history view)
+        scrollToLatestResponse('auto');
+        requestAnimationFrame(() => {
+          scrollToLatestResponse('auto');
+        });
+      }
+    },
+    [messages.length, scrollToLatestResponse]
+  );
+
+  const scrollHistoryStep = useCallback(
+    (direction: 'up' | 'down') => {
+      const el = historyContainerRef.current;
+      if (!el) return;
+      const containerRect = el.getBoundingClientRect();
+      const items = Array.from(el.querySelectorAll('[data-history-msg="true"]')) as HTMLElement[];
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const stops = items.map((item) =>
+        Math.max(0, item.getBoundingClientRect().top - containerRect.top + el.scrollTop - 8)
+      );
+
+      if (direction === 'up') {
+        const prevStop = [...stops].reverse().find((top) => top < el.scrollTop - 16);
+        el.scrollTo({ top: prevStop !== undefined ? prevStop : 0, behavior: 'smooth' });
+      } else {
+        const nextStop = stops.find((top) => top > el.scrollTop + 16 && top <= maxScroll - 8);
+        el.scrollTo({ top: nextStop !== undefined ? nextStop : maxScroll, behavior: 'smooth' });
+      }
+    },
+    []
+  );
+
+  // Follow new messages when history is already open near the bottom
+  useEffect(() => {
+    if (!isOpen || centerMode !== 'history') return;
+    const el = historyContainerRef.current;
+    if (!el) return;
+
+    const isNewMessage = messages.length > prevHistoryMsgCountRef.current;
+    prevHistoryMsgCountRef.current = messages.length;
+    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+
+    if (messages.length > 0 && (isNewMessage || (isLoading && isNearBottom))) {
+      const now = performance.now();
+      if (now - lastScrollTime.current > 75 || isNewMessage) {
+        lastScrollTime.current = now;
+        scrollToLatestResponse('smooth');
+      }
+    } else {
+      requestAnimationFrame(updateHistoryScrollState);
     }
-  }, [messages, isOpen, isLoading, centerMode]);
+  }, [messages, isOpen, isLoading, centerMode, scrollToLatestResponse, updateHistoryScrollState]);
 
   // Close on Escape key
   useEffect(() => {
@@ -414,9 +512,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         displayedContent: '',
         isTyping: true,
         timestamp: new Date(),
-        service: isDeatcodeActive
-          ? `DeatCode AI (${aiEngineCfg.selectedModel})`
-          : `Mentor Trading MasterFX (${activeMasterfxModelName})`,
+        service: `Mentor Trading MasterFX (${activeMasterfxModelName})`,
       };
 
       // "ketika baru merespon lalu ada printah lagi maka akan langsung berganti yang baru":
@@ -681,6 +777,48 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     }
   }, [isOpen, startVoiceListening]);
 
+  // Verify active AI model when modal opens; auto-discover and switch to an Online model if Offline
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+
+    const ensureOnlineModel = async () => {
+      const state = aiConfigService.getState();
+      const activeId = normalizeMasterfxModelId(state.masterfxModel);
+      const entry = state.modelHealth[`masterfx:${activeId}`];
+      const isStale = !entry || Date.now() - entry.checkedAt > 60 * 1000;
+
+      if (entry?.status === 'error') {
+        const switched = aiConfigService.autoSwitchToOnlineModel(activeId);
+        if (!switched) {
+          void aiConfigService.checkAllMasterfxModels(false);
+        }
+        return;
+      }
+
+      if (!isStale) return;
+
+      try {
+        const res = await aiConfigService.checkModelHealth(activeId);
+        if (cancelled || res.ok) return;
+        const latest = aiConfigService.getState();
+        const hasOnline = Object.values(latest.modelHealth).some((h) => h.status === 'ok');
+        if (hasOnline) {
+          aiConfigService.autoSwitchToOnlineModel(activeId);
+        } else {
+          void aiConfigService.checkAllMasterfxModels(false);
+        }
+      } catch {
+        // ignore transient errors; backend failover handles live requests
+      }
+    };
+
+    void ensureOnlineModel();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
   // Toggle microphone mute manually
   const toggleMicMute = useCallback(() => {
     if (isMicMuted) {
@@ -875,7 +1013,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 </AnimatePresence>
               </div>
 
-              {/* AI Settings & DeatCode Console Button */}
+              {/* AI Settings Button */}
               {onOpenAiSettings && (
                 <button
                   type="button"
@@ -884,13 +1022,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     voiceRecognitionService.abortListening();
                     onOpenAiSettings();
                   }}
-                  title="Pengaturan AI & DeatCode Console"
+                  title="Pengaturan AI"
                   aria-label="Pengaturan AI"
-                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer shrink-0 active:scale-95 ${
-                    isDeatcodeActive
-                      ? 'border-[#ea580c]/60 bg-[#f4e7e0]/85 dark:bg-[#2a1d17]/85 text-[#ea580c] dark:text-[#fb923c]'
-                      : 'border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc]/85 dark:bg-[#221f1b]/85 hover:bg-[#e6decb] dark:hover:bg-[#2c2722] text-[#2c2823] dark:text-[#e7e2d8] hover:text-[#ea580c]'
-                  }`}
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer shrink-0 active:scale-95 border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc]/85 dark:bg-[#221f1b]/85 hover:bg-[#e6decb] dark:hover:bg-[#2c2722] text-[#2c2823] dark:text-[#e7e2d8] hover:text-[#ea580c]"
                 >
                   <Settings className="w-3.5 h-3.5 shrink-0" />
                 </button>
@@ -933,7 +1067,18 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               >
                 {/* Symmetrical Top Sub-bar aligned flush with header capsule */}
                 <div className="relative z-10 w-full flex items-center justify-between gap-2 shrink-0">
-                  <div className="h-7 px-3 rounded-full fintech-chip text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider min-w-0">
+                  <button
+                    type="button"
+                    id="btn_active_ai_model_pill"
+                    onClick={() => onOpenAiSettings?.()}
+                    disabled={!onOpenAiSettings}
+                    title={`${activeMasterfxModelName} • ${
+                      isActiveModelOnline ? 'Online' : isActiveModelOffline ? 'Offline' : 'Mengecek'
+                    }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`}
+                    className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[65%] transition-colors ${
+                      onOpenAiSettings ? 'cursor-pointer hover:border-[#ea580c]/50 active:scale-[0.98]' : 'cursor-default'
+                    }`}
+                  >
                     <span
                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                         voiceState === 'speaking'
@@ -942,13 +1087,19 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                           ? 'bg-[#ea580c]'
                           : voiceState === 'thinking'
                           ? 'bg-[#d97706]'
+                          : isActiveModelOnline
+                          ? 'bg-[#059669]'
                           : 'bg-[#716d66]'
                       }`}
                     />
+                    <AiBrandIcon
+                      brand={`${activeMasterfxModelObj?.id || ''} ${activeMasterfxModelObj?.name || ''} ${activeMasterfxModelObj?.provider || ''}`}
+                      className="w-3.5 h-3.5 shrink-0"
+                    />
                     <span className="truncate">
-                      {isDeatcodeActive ? `DEATCODE • ${symDisplay}` : `MENTOR • ${symDisplay}`}
+                      {activeMasterfxModelName}
                     </span>
-                  </div>
+                  </button>
 
                   {/* Riwayat Button on the right */}
                   <button
@@ -1064,20 +1215,52 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     <MessageSquare className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                     <span className="truncate">RIWAYAT • {symDisplay} ({messages.length})</span>
                   </div>
-                  <button
-                    type="button"
-                    id="btn_back_to_anime"
-                    onClick={() => setCenterMode('anime')}
-                    className="h-7 px-3 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase tracking-wider cursor-pointer shrink-0"
-                    title="Kembali ke Visualizer Mentor Trading"
-                  >
-                    <ArrowLeft className="w-3 h-3 shrink-0" />
-                    <span>Kembali</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {messages.length > 0 && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          id="btn_history_scroll_up"
+                          onClick={() => scrollHistoryStep('up')}
+                          disabled={!historyScrollState.canUp}
+                          title="Pesan sebelumnya"
+                          aria-label="Scroll ke atas"
+                          className="w-7 h-7 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 enabled:active:scale-95"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+                        </button>
+                        <button
+                          type="button"
+                          id="btn_history_scroll_down"
+                          onClick={() => scrollHistoryStep('down')}
+                          disabled={!historyScrollState.canDown}
+                          title="Pesan berikutnya / paling bawah"
+                          aria-label="Scroll ke bawah"
+                          className="w-7 h-7 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 enabled:active:scale-95"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5 shrink-0" />
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      id="btn_back_to_anime"
+                      onClick={() => setCenterMode('anime')}
+                      className="h-7 px-2.5 sm:px-3 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase tracking-wider cursor-pointer shrink-0"
+                      title="Kembali ke Visualizer Mentor Trading"
+                    >
+                      <ArrowLeft className="w-3 h-3 shrink-0" />
+                      <span>Kembali</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Bounded Scrollable Conversation Stream Between Sub-bar & Input Bar */}
-                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar px-3 sm:px-4 pt-1 pb-3 space-y-3 font-sans text-xs sm:text-[13px] leading-relaxed">
+                <div
+                  ref={handleHistoryContainerRef}
+                  onScroll={updateHistoryScrollState}
+                  className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar px-3 sm:px-4 pt-1 pb-3 space-y-3 font-sans text-xs sm:text-[13px] leading-relaxed"
+                >
                   {messages.length === 0 ? (
                     <div className="h-full min-h-[180px] flex flex-col items-center justify-center py-8 px-4 text-center">
                       <div className="w-10 h-10 mb-2.5 rounded-xl fintech-subcard flex items-center justify-center text-[#ea580c] dark:text-[#fb923c]">
@@ -1101,6 +1284,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         return (
                           <div
                             key={msg.id}
+                            data-history-msg="true"
                             className="flex flex-col items-end w-full group transition-all duration-150 my-1"
                           >
                             {/* Sender metadata: "Anda • 17:57" */}
@@ -1136,6 +1320,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       return (
                         <div
                           key={msg.id}
+                          data-history-msg="true"
                           className="flex flex-col items-start w-full group transition-all duration-150 my-1"
                         >
                           <div

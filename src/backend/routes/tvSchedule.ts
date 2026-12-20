@@ -1,6 +1,6 @@
 import { jsonResponse, errorResponse, getNodeBuiltin, isNodeRuntime } from '../utils';
 import { Env } from '../types';
-import { resolveAiSessionFromRequest, executeDeatcodeCompletion } from './aiConfig';
+import { normalizeMasterfxModelId } from './aiConfig';
 
 export interface TvScheduleItem {
   id: string;
@@ -95,7 +95,7 @@ function formatEtTime(startDate: Date, endDate: Date): string {
   return `${etFormatter.format(startDate)} - ${etFormatter.format(endDate)} ET`;
 }
 
-// Query MasterFX AI (or DeatCode AI when selected) with low-latency timeout to search internet sources for official TV schedule
+// Query MasterFX AI with low-latency timeout to search internet sources for official TV schedule
 async function callMasterFxAiForSchedule(
   channelName: string,
   country: string,
@@ -103,7 +103,7 @@ async function callMasterFxAiForSchedule(
   dateStr: string,
   weekday: string,
   req?: Request,
-  env?: Env
+  _env?: Env
 ): Promise<string | null> {
   const isEnglish =
     country.toUpperCase() === 'US' ||
@@ -123,37 +123,9 @@ Susun jadwal siaran 24 jam dengan nama program asli, presenter, kategori, dan de
 Keluarkan HANYA format baris berikut (satu program per baris, tanpa intro/outro):
 HH:MM - HH:MM | Nama Program Asli | Host/Presenter | Kategori | Deskripsi Singkat`;
 
-  let selectedMasterfxModel = 'gemini';
-  if (req) {
-    try {
-      const session = await resolveAiSessionFromRequest(req, env);
-      const enginePref = (req.headers.get('x-ai-engine-preference') || '').trim().toLowerCase();
-      selectedMasterfxModel = (
-        req.headers.get('x-masterfx-model') ||
-        session?.masterfxModel ||
-        'gemini'
-      )
-        .trim()
-        .toLowerCase();
-      const useDeatcode = Boolean(
-        session?.apiKey &&
-        (enginePref === 'deatcode' || (enginePref !== 'masterfx' && session.activeEngine === 'deatcode'))
-      );
-      if (useDeatcode && session) {
-        const dcRes = await executeDeatcodeCompletion({
-          session,
-          prompt,
-          timeoutMs: 4500,
-          signal: req.signal,
-        });
-        if (dcRes.ok && dcRes.text && dcRes.text.includes('|')) {
-          return dcRes.text;
-        }
-      }
-    } catch {
-      // Fallback safely to resilient pipeline
-    }
-  }
+  const selectedMasterfxModel = normalizeMasterfxModelId(
+    req?.headers.get('x-masterfx-model') || 'gemini'
+  );
 
   // Verified fast MasterFX endpoints
   const baseEndpoints = [
@@ -559,9 +531,7 @@ export async function getAccurateChannelSchedule(
 ): Promise<TvChannelScheduleData> {
   const nowMs = Date.now();
   const { curYear, curMonth, curDay, weekday, dateKey } = getWibDateContext(nowMs);
-  const aiSession = req ? await resolveAiSessionFromRequest(req, env).catch(() => null) : null;
-  const engineKey = aiSession?.activeEngine === 'deatcode' && aiSession?.apiKey ? 'deatcode' : 'masterfx';
-  const cacheKey = `${channelId || channelName.toLowerCase()}_${dateKey}_${engineKey}`;
+  const cacheKey = `${channelId || channelName.toLowerCase()}_${dateKey}_masterfx`;
 
   // 1. Check in-memory cache
   if (!forceRefresh) {
@@ -597,9 +567,9 @@ export async function getAccurateChannelSchedule(
 
   const isUsEt = channelId === 'bloomberg' || country.toUpperCase() === 'US';
 
-  // 2. Query MasterFX / DeatCode live engine with quick timeout
+  // 2. Query MasterFX live engine with quick timeout
   let scheduleItems: TvScheduleItem[] = [];
-  let source = engineKey === 'deatcode' ? 'deatcode_live_sync' : 'masterfx_live_sync';
+  let source = 'masterfx_live_sync';
 
   try {
     const aiText = await callMasterFxAiForSchedule(channelName, country, category, dateKey, weekday, req, env);

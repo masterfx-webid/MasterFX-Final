@@ -1,0 +1,353 @@
+import React from 'react';
+import {
+  Brain,
+  CheckCircle2,
+  Compass,
+  Flame,
+  Layers,
+  LayoutGrid,
+  MessageSquare,
+  Search,
+  Shield,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+
+export type AiBrandKey =
+  | 'google'
+  | 'openai'
+  | 'anthropic'
+  | 'deepseek'
+  | 'nvidia'
+  | 'qwen'
+  | 'mistral'
+  | 'glm'
+  | 'minimax'
+  | 'openbmb'
+  | 'xiaomi'
+  | 'stepfun'
+  | 'laguna'
+  | 'meta'
+  | 'xai'
+  | 'swift'
+  | 'powerbrain'
+  | 'aiw3'
+  | 'concise'
+  | 'openindex'
+  | 'ark'
+  | 'seek'
+  | 'all'
+  | 'featured'
+  | 'ready'
+  | 'new'
+  | 'chat';
+
+export function resolveAiBrandKey(input?: string | null): AiBrandKey {
+  const raw = String(input || '').trim().toLowerCase();
+  if (!raw) return 'chat';
+
+  if (raw === 'all' || raw === 'semua') return 'all';
+  if (raw === '__featured__' || raw === 'utama' || raw === 'featured') return 'featured';
+  if (raw === '__ready__' || raw === 'siap' || raw === 'ready') return 'ready';
+  if (raw === '__new__' || raw === 'baru' || raw === 'new') return 'new';
+
+  if (/(claude|anthropic|sonnet|opus|haiku)/i.test(raw)) return 'anthropic';
+  if (/(gemini|jemini|gemma|google)/i.test(raw)) return 'google';
+  if (/(openai|gpt|chatgpt|aiserv|aiwriter|\bo[134][-_ ])/i.test(raw)) return 'openai';
+  if (/deepseek/i.test(raw)) return 'deepseek';
+  if (/(nvidia|nemotron)/i.test(raw)) return 'nvidia';
+  if (/(qwen|qwq|alibaba)/i.test(raw)) return 'qwen';
+  if (/(mistral|mixtral|codestral)/i.test(raw)) return 'mistral';
+  if (/(zhipu|chatglm|\bglm\b|glm-)/i.test(raw)) return 'glm';
+  if (/minimax/i.test(raw)) return 'minimax';
+  if (/(openbmb|minicpm)/i.test(raw)) return 'openbmb';
+  if (/(xiaomi|mimo)/i.test(raw)) return 'xiaomi';
+  if (/(stepfun|step-\d|step\s+\d)/i.test(raw)) return 'stepfun';
+  if (/laguna/i.test(raw)) return 'laguna';
+  if (/(meta|llama)/i.test(raw)) return 'meta';
+  if (/(xai|x\.ai|grok)/i.test(raw)) return 'xai';
+
+  if (/(chatpro|swift)/i.test(raw)) return 'swift';
+  if (/powerbrain/i.test(raw)) return 'powerbrain';
+  if (/aiw3/i.test(raw)) return 'aiw3';
+  if (/concise/i.test(raw)) return 'concise';
+  if (/openindex/i.test(raw)) return 'openindex';
+  if (/\bark\b/i.test(raw)) return 'ark';
+  if (/(ai-seek|seek)/i.test(raw)) return 'seek';
+
+  return 'chat';
+}
+
+interface AiBrandIconProps {
+  brand?: string | null;
+  className?: string;
+  inverted?: boolean;
+}
+
+export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
+  brand,
+  className = 'w-4 h-4',
+  inverted = false,
+}) => {
+  const key = resolveAiBrandKey(brand);
+  const cls = `${className} shrink-0`;
+
+  switch (key) {
+    case 'all':
+      return <LayoutGrid className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
+    case 'featured':
+      return <Sparkles className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#d97706] dark:text-[#fbbf24]'}`} />;
+    case 'ready':
+      return <CheckCircle2 className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#3a6b49] dark:text-[#7bc491]'}`} />;
+    case 'new':
+      return <Flame className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
+
+    // Official-inspired crisp geometric AI vendor marks
+    case 'google':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M12 2C12.35 7.45 16.55 11.65 22 12C16.55 12.35 12.35 16.55 12 22C11.65 16.55 7.45 12.35 2 12C7.45 11.65 11.65 7.45 12 2Z"
+            fill={inverted ? 'currentColor' : '#2563EB'}
+          />
+        </svg>
+      );
+
+    case 'openai':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M21.2 10.1a5.4 5.4 0 0 0-.47-4.44 5.47 5.47 0 0 0-5.88-2.62A5.46 5.46 0 0 0 10.7 1.2a5.47 5.47 0 0 0-5.22 3.79 5.45 5.45 0 0 0-3.65 2.64 5.47 5.47 0 0 0 .67 6.41 5.4 5.4 0 0 0 .47 4.44 5.47 5.47 0 0 0 5.88 2.62 5.46 5.46 0 0 0 4.15 1.84 5.47 5.47 0 0 0 5.22-3.79 5.45 5.45 0 0 0 3.65-2.64 5.47 5.47 0 0 0-.67-6.41Z"
+            stroke={inverted ? 'currentColor' : '#0F766E'}
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+          />
+          <circle
+            cx="12"
+            cy="12"
+            r="3.2"
+            stroke={inverted ? 'currentColor' : '#0F766E'}
+            strokeWidth="1.75"
+          />
+        </svg>
+      );
+
+    case 'anthropic':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"
+            stroke={inverted ? 'currentColor' : '#D97757'}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+          <circle cx="12" cy="12" r="2.2" fill={inverted ? 'currentColor' : '#D97757'} />
+        </svg>
+      );
+
+    case 'deepseek':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M3.5 13.5c2.2-5 6.8-7.5 11.4-6.5 2.4.5 4.2 1.8 5.6 3.5-1.9.3-3.1 1.2-4.2 2.5 1.2.4 2.1.4 3.2.1-1.5 3.1-4.8 5.4-8.8 5.4-3.7 0-6.2-2-7.2-5Z"
+            fill={inverted ? 'currentColor' : '#4D6BFE'}
+          />
+          <circle cx="13.8" cy="10.8" r="1.15" fill={inverted ? '#ea580c' : '#FFFFFF'} />
+        </svg>
+      );
+
+    case 'nvidia':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M2.5 12c2.2-3.6 5.6-5.5 9.5-5.5 3.9 0 7.3 1.9 9.5 5.5-2.2 3.6-5.6 5.5-9.5 5.5-3.9 0-7.3-1.9-9.5-5.5Z"
+            stroke={inverted ? 'currentColor' : '#65A30D'}
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M12 8.7c1.9 0 3.3 1.4 3.3 3.3 0 1.9-1.4 3.3-3.3 3.3-1.9 0-3.3-1.4-3.3-3.3"
+            stroke={inverted ? 'currentColor' : '#65A30D'}
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+          <circle cx="12" cy="12" r="1.4" fill={inverted ? 'currentColor' : '#65A30D'} />
+        </svg>
+      );
+
+    case 'qwen':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M12 2.8 19.8 7.3v9.4L12 21.2l-7.8-4.5V7.3L12 2.8Z"
+            stroke={inverted ? 'currentColor' : '#615CED'}
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M12 7.2 15.8 12 12 16.8 8.2 12 12 7.2Z"
+            fill={inverted ? 'currentColor' : '#615CED'}
+          />
+        </svg>
+      );
+
+    case 'mistral':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <rect x="3" y="4" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#F59E0B'} />
+          <rect x="17" y="4" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#F59E0B'} />
+          <rect x="3" y="8" width="8" height="4" rx="0.6" fill={inverted ? 'currentColor' : '#F97316'} />
+          <rect x="13" y="8" width="8" height="4" rx="0.6" fill={inverted ? 'currentColor' : '#F97316'} />
+          <rect x="3" y="12" width="18" height="4" rx="0.6" fill={inverted ? 'currentColor' : '#EA580C'} />
+          <rect x="3" y="16" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#C2410C'} />
+          <rect x="10" y="16" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#C2410C'} />
+          <rect x="17" y="16" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#C2410C'} />
+        </svg>
+      );
+
+    case 'glm':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <rect
+            x="3.5"
+            y="3.5"
+            width="17"
+            height="17"
+            rx="4.5"
+            fill={inverted ? 'currentColor' : '#2563EB'}
+            fillOpacity={inverted ? '0.2' : '0.14'}
+            stroke={inverted ? 'currentColor' : '#2563EB'}
+            strokeWidth="1.8"
+          />
+          <path
+            d="M8.5 8.5h7l-7 7h7"
+            stroke={inverted ? 'currentColor' : '#2563EB'}
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'minimax':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M4 16V10M8 18V6M12 15V9M16 18V6M20 16V10"
+            stroke={inverted ? 'currentColor' : '#E11D48'}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'openbmb':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <circle cx="8.5" cy="12" r="4.5" stroke={inverted ? 'currentColor' : '#0284C7'} strokeWidth="2" />
+          <circle cx="15.5" cy="12" r="4.5" stroke={inverted ? 'currentColor' : '#0284C7'} strokeWidth="2" />
+          <circle cx="12" cy="12" r="1.4" fill={inverted ? 'currentColor' : '#0284C7'} />
+        </svg>
+      );
+
+    case 'xiaomi':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <rect
+            x="3"
+            y="3"
+            width="18"
+            height="18"
+            rx="5.5"
+            fill={inverted ? 'currentColor' : '#EA580C'}
+            fillOpacity={inverted ? '0.2' : '0.15'}
+            stroke={inverted ? 'currentColor' : '#EA580C'}
+            strokeWidth="1.75"
+          />
+          <path
+            d="M7.2 15.5v-5.2c0-.7.6-1.3 1.3-1.3h3.2c1.1 0 1.9.8 1.9 1.9v4.6M10.4 15.5v-4.2M16.8 15.5V9"
+            stroke={inverted ? 'currentColor' : '#EA580C'}
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'stepfun':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M4 18h5v-4.5h5V9h6"
+            stroke={inverted ? 'currentColor' : '#4F46E5'}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="20" cy="9" r="1.6" fill={inverted ? 'currentColor' : '#4F46E5'} />
+        </svg>
+      );
+
+    case 'laguna':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M3.5 14.5c2.2-2.2 4.5-2.2 6.7 0s4.5 2.2 6.7 0c1.4-1.4 2.7-1.9 3.6-1.5"
+            stroke={inverted ? 'currentColor' : '#0891B2'}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M5.5 9.8c2-2 4.1-2 6.1 0s4.1 2 6.1 0"
+            stroke={inverted ? 'currentColor' : '#0891B2'}
+            strokeWidth="2"
+            strokeLinecap="round"
+            opacity="0.7"
+          />
+        </svg>
+      );
+
+    case 'meta':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M7.5 16.5c-2.5 0-4-2-4-4.5s1.5-4.5 3.8-4.5c2.1 0 3.4 2 4.7 4.5 1.3 2.5 2.6 4.5 4.7 4.5 2.3 0 3.8-2 3.8-4.5s-1.5-4.5-4-4.5c-2.1 0-3.4 2-4.5 4.2"
+            stroke={inverted ? 'currentColor' : '#0668E1'}
+            strokeWidth="2.1"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'xai':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M5 19L19 5M6.5 5l11 14"
+            stroke={inverted ? 'currentColor' : 'currentColor'}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    // Curated MasterFX model icons
+    case 'swift':
+      return <Zap className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
+    case 'powerbrain':
+      return <Brain className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#b45309] dark:text-[#fbbf24]'}`} />;
+    case 'aiw3':
+      return <Layers className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#4f46e5] dark:text-[#818cf8]'}`} />;
+    case 'concise':
+      return <Sparkles className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#059669] dark:text-[#34d399]'}`} />;
+    case 'openindex':
+      return <Compass className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#0284c7] dark:text-[#38bdf8]'}`} />;
+    case 'ark':
+      return <Shield className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#7c3aed] dark:text-[#a78bfa]'}`} />;
+    case 'seek':
+      return <Search className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#c2410c] dark:text-[#fb923c]'}`} />;
+
+    case 'chat':
+    default:
+      return <MessageSquare className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#9a6318] dark:text-[#d6b27c]'}`} />;
+  }
+};

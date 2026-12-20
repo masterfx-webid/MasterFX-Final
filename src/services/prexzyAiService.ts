@@ -149,7 +149,7 @@ export function humanTf(tfStr?: string, defaultGranularity?: number): string {
 
 export interface PrexzyAiResponse {
   status: boolean;
-  engine?: 'masterfx' | 'deatcode';
+  engine?: 'masterfx';
   provider: string;
   service?: string;
   model?: string;
@@ -1710,14 +1710,23 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
     const inv = getActiveIndicatorsInventory(context.smcSettings || DEFAULT_SMC_MTF_SETTINGS, context.granularity);
 
     const aiCfg = aiConfigService.getState();
-    const activeEngine = aiCfg.activeEngine === 'deatcode' && aiCfg.hasApiKey ? 'deatcode' : 'masterfx';
-    const selectedMasterfxModel = normalizeMasterfxModelId(aiCfg.masterfxModel || MASTERFX_DEFAULT_MODEL);
-    const activeModel = activeEngine === 'deatcode' ? aiCfg.selectedModel : selectedMasterfxModel;
+    const masterfxList =
+      aiCfg.masterfxModels && aiCfg.masterfxModels.length > 0
+        ? aiCfg.masterfxModels
+        : MASTERFX_PREXZY_MODELS;
+    const initialMasterfxModel = normalizeMasterfxModelId(aiCfg.masterfxModel || MASTERFX_DEFAULT_MODEL);
+    if (aiCfg.modelHealth[`masterfx:${initialMasterfxModel}`]?.status === 'error') {
+      aiConfigService.autoSwitchToOnlineModel(initialMasterfxModel);
+    }
+    const latestAiCfg = aiConfigService.getState();
+    const selectedMasterfxModel = normalizeMasterfxModelId(latestAiCfg.masterfxModel || MASTERFX_DEFAULT_MODEL);
     const activeMasterfxMeta =
-      MASTERFX_PREXZY_MODELS.find((m) => m.id === selectedMasterfxModel) || MASTERFX_PREXZY_MODELS[0];
+      masterfxList.find((m) => m.id === selectedMasterfxModel) ||
+      masterfxList.find((m) => m.id === MASTERFX_DEFAULT_MODEL) ||
+      masterfxList[0];
 
-    // Check memory cache (scoped strictly to engine, model, symbol, chart TF, active indicators signature, and query)
-    const cacheKey = `${activeEngine}:${activeModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
+    // Check memory cache (scoped strictly to model, symbol, chart TF, active indicators signature, and query)
+    const cacheKey = `masterfx:${selectedMasterfxModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
     const cached = aiResponseCache.get(cacheKey);
     if (cached && Date.now() - cached.time < CACHE_TTL_MS) {
       return cached.data;
@@ -1725,7 +1734,7 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
 
     let lastError: Error | null = null;
 
-    // Method 1: Internal backend proxy route (/api/prexzy/ask) — handles both MasterFX AI and DeatCode AI with fast parallel hedge race
+    // Method 1: Internal backend proxy route (/api/prexzy/ask) — handles MasterFX AI with fast parallel hedge race
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 15000);
@@ -1735,15 +1744,12 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
 
       const resp = await fetch('/api/prexzy/ask', {
         method: 'POST',
-        credentials: 'include',
         headers: aiConfigService.getRequestHeaders(),
         body: JSON.stringify({
           prompt,
           symbol: symCode,
           userMessage: userMessage.trim(),
           analysisType: 'masterfx',
-          engine: activeEngine,
-          model: activeEngine === 'deatcode' ? activeModel : undefined,
           masterfxModel: selectedMasterfxModel,
         }),
         signal: controller.signal,
@@ -1756,35 +1762,28 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
       if (resp.ok) {
         const result = await resp.json();
         if (result && result.status === true && result.response) {
-          const resolvedEngine = result.engine === 'deatcode' ? 'deatcode' : 'masterfx';
-          const resolvedMasterfxModel =
-            resolvedEngine === 'masterfx'
-              ? normalizeMasterfxModelId(result.model || selectedMasterfxModel)
-              : result.model || activeModel;
+          const resolvedMasterfxModel = normalizeMasterfxModelId(
+            result.model || selectedMasterfxModel
+          );
           const resolvedMasterfxMeta =
-            MASTERFX_PREXZY_MODELS.find((m) => m.id === resolvedMasterfxModel) || activeMasterfxMeta;
+            masterfxList.find((m) => m.id === resolvedMasterfxModel) ||
+            (result.modelName
+              ? { ...activeMasterfxMeta, id: resolvedMasterfxModel, name: String(result.modelName) }
+              : activeMasterfxMeta);
 
           aiConfigService.recordCompletionMetadata({
-            engine: resolvedEngine,
             model: resolvedMasterfxModel,
-            resolvedModel: result.resolvedModel,
-            costUsd: typeof result.costUsd === 'number' ? result.costUsd : undefined,
-            usage: result.usage,
-            kredit: result.kredit,
-            localUsage: result.localUsage,
-            sessionToken: result.sessionToken,
             cached: Boolean(result.cached),
+            switchToModel: resolvedMasterfxModel !== selectedMasterfxModel,
           });
           const finalResponse = ensureMentorPersonaAndTraderName(result.response, targetTraderName);
           const successData: PrexzyAiResponse = {
             status: true,
-            engine: resolvedEngine,
-            provider: resolvedEngine === 'deatcode' ? 'deatcode' : 'masterfx',
+            engine: 'masterfx',
+            provider: 'masterfx',
             service:
               result.service ||
-              (resolvedEngine === 'deatcode'
-                ? `DeatCode AI (${result.model || activeModel})`
-                : `Mentor Trading MasterFX (${resolvedMasterfxMeta.name})`),
+              `Mentor Trading MasterFX (${resolvedMasterfxMeta.name})`,
             model: resolvedMasterfxModel,
             response: finalResponse,
             timestamp: result.timestamp || new Date().toISOString(),
@@ -1801,11 +1800,6 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
         throw err;
       }
       lastError = err;
-      if (activeEngine === 'deatcode') {
-        throw new Error(
-          err?.message || 'Gagal terhubung ke DeatCode AI. Periksa API Key atau saldo token Anda di Pengaturan AI.'
-        );
-      }
       console.warn('Backend proxy MasterFX AI fallback triggered:', err?.message || err);
     }
 
@@ -1825,13 +1819,55 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
       return `${rawPrompt.slice(0, maxLen - 4).trimEnd()}...`;
     };
 
+    const extractFallbackText = (data: any, epId: string): string => {
+      const readAny = (v: unknown): string => {
+        if (typeof v === 'string') return v.trim();
+        if (Array.isArray(v)) return v.filter((x) => typeof x === 'string').join('').trim();
+        if (v && typeof v === 'object') {
+          const obj = v as Record<string, unknown>;
+          if (obj.status === false) return '';
+          for (const k of ['response', 'text', 'result', 'reply', 'answer', 'message', 'content', 'output']) {
+            if (k in obj) {
+              const s = readAny(obj[k]);
+              if (s) return s;
+            }
+          }
+        }
+        return '';
+      };
+      let text =
+        readAny(data?.response) ||
+        readAny(data?.result) ||
+        readAny(data?.reply) ||
+        readAny(data?.answer) ||
+        readAny(data?.output) ||
+        readAny(data?.content) ||
+        (Array.isArray(data?.chunks) ? data.chunks.join('') : '') ||
+        readAny(data?.data);
+      if (epId === 'aiw3' && text.includes('\n---\n')) {
+        text = text.split('\n---\n').slice(1).join('\n').trim();
+      }
+      return text;
+    };
+
     // Method 2: Fast parallel direct calls (only triggered if backend proxy fails)
+    const knownOnlineCandidates = masterfxList.filter(
+      (m) =>
+        m.id !== activeMasterfxMeta.id &&
+        latestAiCfg.modelHealth[`masterfx:${m.id}`]?.status === 'ok'
+    );
     const reliableOrder = ['chatpro', 'ark', 'concise', 'powerbrain', 'gemini'];
-    const otherCandidates = reliableOrder
-      .filter((id) => id !== activeMasterfxMeta.id)
-      .map((id) => MASTERFX_PREXZY_MODELS.find((m) => m.id === id))
+    const orderedBackups = reliableOrder
+      .filter((id) => id !== activeMasterfxMeta.id && !knownOnlineCandidates.some((m) => m.id === id))
+      .map((id) => masterfxList.find((m) => m.id === id))
       .filter((m): m is NonNullable<typeof m> => Boolean(m));
-    const directCandidates = [activeMasterfxMeta, ...otherCandidates].slice(0, 4);
+    const isActiveKnownOffline =
+      latestAiCfg.modelHealth[`masterfx:${activeMasterfxMeta.id}`]?.status === 'error';
+    const directCandidates = (
+      isActiveKnownOffline
+        ? [...knownOnlineCandidates, ...orderedBackups, activeMasterfxMeta]
+        : [activeMasterfxMeta, ...knownOnlineCandidates, ...orderedBackups]
+    ).slice(0, 4);
 
     const directWinner = await new Promise<PrexzyAiResponse | null>((resolve) => {
       const raceCtrl = new AbortController();
@@ -1853,41 +1889,42 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
 
       for (const epMeta of directCandidates) {
         void (async () => {
+          const epParam = epMeta.paramName || 'prompt';
           try {
-            const directResp = await fetch(`https://prexzyapis.com${epMeta.endpoint}`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Accept: 'application/json',
-              },
-              body: JSON.stringify({ prompt: fitPromptForEndpoint(prompt, epMeta.id, false) }),
-              signal: raceCtrl.signal,
-            });
+            const directResp =
+              epParam === 'prompt'
+                ? await fetch(`https://prexzyapis.com${epMeta.endpoint}`, {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Accept: 'application/json',
+                    },
+                    body: JSON.stringify({ prompt: fitPromptForEndpoint(prompt, epMeta.id, false) }),
+                    signal: raceCtrl.signal,
+                  })
+                : await fetch(
+                    `https://prexzyapis.com${epMeta.endpoint}?${encodeURIComponent(epParam)}=${encodeURIComponent(fitPromptForEndpoint(prompt, epMeta.id, true))}`,
+                    {
+                      method: 'GET',
+                      headers: { Accept: 'application/json' },
+                      signal: raceCtrl.signal,
+                    }
+                  );
 
             if (directResp.ok) {
               const data = await directResp.json();
               if (data?.status !== false) {
-                let text =
-                  data?.response ||
-                  data?.result ||
-                  data?.reply ||
-                  data?.answer ||
-                  (Array.isArray(data?.chunks) ? data.chunks.join('') : '') ||
-                  (typeof data?.data === 'string' ? data.data : '');
-                if (epMeta.id === 'aiw3' && typeof text === 'string' && text.includes('\n---\n')) {
-                  text = text.split('\n---\n').slice(1).join('\n').trim();
-                }
+                const text = extractFallbackText(data, epMeta.id);
                 if (
                   text &&
-                  typeof text === 'string' &&
-                  text.trim().length > 0 &&
+                  text.length > 0 &&
                   !invalidResponseRegex.test(text) &&
                   !text.includes('<html') &&
                   !text.includes('<!DOCTYPE')
                 ) {
                   aiConfigService.recordCompletionMetadata({
-                    engine: 'masterfx',
                     model: epMeta.id,
+                    switchToModel: epMeta.id !== selectedMasterfxModel,
                   });
                   const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(text), targetTraderName);
                   const successData: PrexzyAiResponse = {
@@ -1930,9 +1967,10 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
     // Method 3: Direct GET fallback via fast endpoint (top of prompt contains live price/TF/candles)
     try {
       const getEndpoint = activeMasterfxMeta.id === 'gemini' || activeMasterfxMeta.id === 'concise'
-        ? MASTERFX_PREXZY_MODELS[1] // chatpro
+        ? masterfxList.find((m) => m.id === 'chatpro') || activeMasterfxMeta
         : activeMasterfxMeta;
-      const getUrl = `https://prexzyapis.com${getEndpoint.endpoint}?prompt=${encodeURIComponent(fitPromptForEndpoint(prompt, getEndpoint.id, true))}`;
+      const getParam = getEndpoint.paramName || 'prompt';
+      const getUrl = `https://prexzyapis.com${getEndpoint.endpoint}?${encodeURIComponent(getParam)}=${encodeURIComponent(fitPromptForEndpoint(prompt, getEndpoint.id, true))}`;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 12000);
 
@@ -1947,16 +1985,7 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
       if (directResp.ok) {
         const data = await directResp.json();
         if (data?.status !== false) {
-          let text =
-            data?.response ||
-            data?.result ||
-            data?.reply ||
-            data?.answer ||
-            (Array.isArray(data?.chunks) ? data.chunks.join('') : '') ||
-            (typeof data?.data === 'string' ? data.data : '');
-          if (getEndpoint.id === 'aiw3' && typeof text === 'string' && text.includes('\n---\n')) {
-            text = text.split('\n---\n').slice(1).join('\n').trim();
-          }
+          const text = extractFallbackText(data, getEndpoint.id);
           if (
             text &&
             typeof text === 'string' &&
@@ -1966,8 +1995,8 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
             !text.includes('<!DOCTYPE')
           ) {
             aiConfigService.recordCompletionMetadata({
-              engine: 'masterfx',
               model: getEndpoint.id,
+              switchToModel: getEndpoint.id !== selectedMasterfxModel,
             });
             const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(text), targetTraderName);
             const successData: PrexzyAiResponse = {

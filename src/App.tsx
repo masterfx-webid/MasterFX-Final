@@ -7970,7 +7970,7 @@ export default function App() {
         onOpenAiSettings={() => setIsAiSettingsOpen(true)}
       />
 
-      {/* Full-Screen Pengaturan AI & DeatCode Console Dashboard */}
+      {/* Full-Screen Pengaturan AI MasterFX */}
       <AnimatePresence>
         {isAiSettingsOpen && (
           <AiSettingsPage

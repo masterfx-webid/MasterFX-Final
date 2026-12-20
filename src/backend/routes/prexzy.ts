@@ -1,17 +1,9 @@
 import { jsonResponse, errorResponse } from '../utils';
 import { Env } from '../types';
 import {
-  resolveAiSessionFromRequest,
-  executeDeatcodeCompletion,
-  fetchDeatcodeModelsCatalog,
-  fetchDeatcodeKredit,
-  sealAiSession,
-  buildAiSessionCookieHeader,
-  buildAuthenticatedHeaders,
-  AiEngineType,
+  fetchMasterfxPrexzyCatalog,
+  extractPrexzyResponseText,
   MASTERFX_DEFAULT_MODEL,
-  MASTERFX_ENDPOINT_CATALOG,
-  MASTERFX_INVALID_RESPONSE_REGEX,
   MasterfxEndpointMeta,
   normalizeMasterfxModelId,
   recordMasterfxEndpointSuccess,
@@ -27,8 +19,6 @@ interface AiCacheEntry {
   response: string;
   model: string;
   modelName: string;
-  engine: AiEngineType;
-  provider: string;
   timestamp: number;
 }
 const aiResponseCache = new Map<string, AiCacheEntry>();
@@ -119,14 +109,12 @@ export function cleanAiResponseText(raw: string): string {
   return text;
 }
 
-export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise<Response> {
+export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promise<Response> {
   try {
     let prompt = '';
     let symbol = '';
     let analysisType = '';
     let userMessage = '';
-    let requestedEngineParam = '';
-    let requestedModelParam = '';
     let requestedMasterfxModelParam = '';
 
     if (req.method === 'POST') {
@@ -136,8 +124,6 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
         symbol = body.symbol || '';
         analysisType = body.analysisType || '';
         userMessage = (body.userMessage || body.message || body.query || '').trim();
-        requestedEngineParam = typeof body.engine === 'string' ? body.engine.trim() : '';
-        requestedModelParam = typeof body.model === 'string' ? body.model.trim() : '';
         requestedMasterfxModelParam =
           typeof body.masterfxModel === 'string' ? body.masterfxModel.trim() : '';
       } catch {
@@ -156,32 +142,17 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
       return errorResponse('Parameter prompt diperlukan', 400);
     }
 
-    const aiSession = await resolveAiSessionFromRequest(req, env);
-    const engineHeader = (req.headers.get('x-ai-engine-preference') || requestedEngineParam || '').trim().toLowerCase();
     const selectedMasterfxModel = normalizeMasterfxModelId(
       requestedMasterfxModelParam ||
         req.headers.get('x-masterfx-model') ||
-        aiSession?.masterfxModel ||
         MASTERFX_DEFAULT_MODEL
     );
-
-    const useDeatcode = Boolean(
-      aiSession?.apiKey &&
-      (engineHeader === 'deatcode' || (engineHeader !== 'masterfx' && aiSession.activeEngine === 'deatcode'))
-    );
-    const activeEngine: AiEngineType = useDeatcode ? 'deatcode' : 'masterfx';
-    const activeModel =
-      useDeatcode && requestedModelParam
-        ? requestedModelParam
-        : useDeatcode
-        ? aiSession?.selectedModel || 'gemini-4-hydrogen'
-        : selectedMasterfxModel;
 
     const trimmedPrompt = prompt.trim();
     const queryKey = userMessage
       ? `msg_${userMessage.toLowerCase().replace(/\s+/g, '_').slice(0, 60)}`
       : 'prompt';
-    const cacheKey = `${activeEngine}:${activeModel}:${symbol || 'GLOBAL'}:${queryKey}:${hashString(trimmedPrompt)}`;
+    const cacheKey = `masterfx:${selectedMasterfxModel}:${symbol || 'GLOBAL'}:${queryKey}:${hashString(trimmedPrompt)}`;
 
     // Check cache
     const cached = aiResponseCache.get(cacheKey);
@@ -189,15 +160,11 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
       return jsonResponse(
         {
           status: true,
-          engine: cached.engine,
-          provider: cached.provider,
-          service:
-            cached.engine === 'deatcode'
-              ? `DeatCode AI (${cached.model})`
-              : `Mentor Trading MasterFX (${cached.modelName})`,
+          engine: 'masterfx',
+          provider: 'masterfx',
+          service: `Mentor Trading MasterFX (${cached.modelName})`,
           model: cached.model,
           modelName: cached.modelName,
-          localUsage: aiSession?.localUsage,
           response: cleanAiResponseText(cached.response),
           symbol,
           analysisType,
@@ -215,132 +182,14 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
     }
 
     // =========================================================================
-    // ENGINE A: DeatCode AI Gateway (https://console.deatcode.com)
+    // MasterFX AI (Live dynamic catalog + hedged failover)
     // =========================================================================
-    if (useDeatcode && aiSession) {
-      const sessionForCall = requestedModelParam
-        ? { ...aiSession, selectedModel: requestedModelParam }
-        : aiSession;
-
-      const dcResult = await executeDeatcodeCompletion({
-        session: sessionForCall,
-        prompt: trimmedPrompt,
-        timeoutMs: 20000,
-        signal: req.signal,
-      });
-
-      if (!dcResult.ok || !dcResult.text) {
-        const errHeaders = buildAuthenticatedHeaders(req, url);
-        return new Response(
-          JSON.stringify({
-            status: 'error',
-            engine: 'deatcode',
-            message: dcResult.error || 'Gagal mendapatkan respon dari DeatCode AI Gateway.',
-          }),
-          { status: dcResult.status || 502, headers: errHeaders }
-        );
-      }
-
-      aiResponseCache.set(cacheKey, {
-        response: dcResult.text,
-        model: dcResult.model,
-        modelName: dcResult.model,
-        engine: 'deatcode',
-        provider: 'deatcode',
-        timestamp: Date.now(),
-      });
-
-      const existingByModel = Array.isArray(aiSession.localUsage?.byModel)
-        ? [...aiSession.localUsage.byModel]
-        : [];
-      const mIdx = existingByModel.findIndex((m) => m.model === dcResult.model);
-      const addPrompt = dcResult.usage?.prompt_tokens || 0;
-      const addComp = dcResult.usage?.completion_tokens || 0;
-      const addTotal = dcResult.usage?.total_tokens || addPrompt + addComp;
-      if (mIdx >= 0) {
-        existingByModel[mIdx] = {
-          model: dcResult.model,
-          requests: existingByModel[mIdx].requests + 1,
-          promptTokens: existingByModel[mIdx].promptTokens + addPrompt,
-          completionTokens: existingByModel[mIdx].completionTokens + addComp,
-          totalTokens: existingByModel[mIdx].totalTokens + addTotal,
-        };
-      } else {
-        existingByModel.unshift({
-          model: dcResult.model,
-          requests: 1,
-          promptTokens: addPrompt,
-          completionTokens: addComp,
-          totalTokens: addTotal,
-        });
-      }
-
-      // Calculate DeatCode USD cost from cached catalog & refresh kredit with tight 1.5s cap so reply is never stalled
-      const [catalog, kreditRes] = await Promise.all([
-        fetchDeatcodeModelsCatalog(false),
-        aiSession.apiKey
-          ? fetchDeatcodeKredit(aiSession.apiKey, aiSession.gatewayUrl, 1000, 1500).catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      const modelMeta =
-        catalog.models.find((m) => m.id === sessionForCall.selectedModel) ||
-        catalog.models.find((m) => m.id === dcResult.model);
-      const costUsd = modelMeta?.free
-        ? 0
-        : ((Number(modelMeta?.price_input) || 0.34) * addPrompt +
-            (Number(modelMeta?.price_output) || 46.08) * addComp) /
-          1_000_000;
-
-      const updatedKredit = kreditRes && kreditRes.ok && kreditRes.kredit ? kreditRes.kredit : aiSession.kredit;
-
-      const updatedUsage = {
-        requests: (aiSession.localUsage?.requests || 0) + 1,
-        promptTokens: (aiSession.localUsage?.promptTokens || 0) + addPrompt,
-        completionTokens: (aiSession.localUsage?.completionTokens || 0) + addComp,
-        totalTokens: (aiSession.localUsage?.totalTokens || 0) + addTotal,
-        lastUsedAt: Date.now(),
-        byModel: existingByModel.slice(0, 20),
-      };
-      const updatedSession = {
-        ...aiSession,
-        selectedModel: sessionForCall.selectedModel,
-        ...(updatedKredit
-          ? { kredit: updatedKredit, lowBalanceWarning: updatedKredit.balanceUsd <= 0 }
-          : {}),
-        localUsage: updatedUsage,
-      };
-      const nextSealed = await sealAiSession(updatedSession, env);
-      const authHeaders = buildAuthenticatedHeaders(req, url);
-      authHeaders.append('Set-Cookie', buildAiSessionCookieHeader(nextSealed, req, url));
-
-      return new Response(
-        JSON.stringify({
-          status: true,
-          engine: 'deatcode',
-          provider: 'deatcode',
-          service: `DeatCode AI (${dcResult.model})`,
-          model: sessionForCall.selectedModel,
-          resolvedModel: dcResult.model,
-          costUsd,
-          usage: dcResult.usage,
-          kredit: updatedKredit || null,
-          localUsage: updatedUsage,
-          sessionToken: nextSealed,
-          response: cleanAiResponseText(dcResult.text),
-          symbol,
-          analysisType,
-          timestamp: new Date().toISOString(),
-        }),
-        { status: 200, headers: authHeaders }
-      );
-    }
-
-    // =========================================================================
-    // ENGINE B: MasterFX Default AI (Hedged parallel racing, zero-delay failover)
-    // =========================================================================
-    const masterfxCatalog = MASTERFX_ENDPOINT_CATALOG;
+    const masterfxSnapshot = await fetchMasterfxPrexzyCatalog(false);
+    const masterfxCatalog = masterfxSnapshot.models;
     const preferredEp =
-      masterfxCatalog.find((c) => c.id === selectedMasterfxModel) || masterfxCatalog[0];
+      masterfxCatalog.find((c) => c.id === selectedMasterfxModel) ||
+      masterfxCatalog.find((c) => c.id === MASTERFX_DEFAULT_MODEL) ||
+      masterfxCatalog[0];
 
     const baselineFastOrder = ['chatpro', 'ark', 'concise', 'powerbrain', 'gemini', 'openindex', 'ai-seek', 'aiw3'];
     const baselineRank = (id: string) => {
@@ -351,8 +200,14 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
     const nowMs = Date.now();
     const isPreferredCoolingDown = isMasterfxEndpointCoolingDown(preferredEp.id, nowMs);
 
-    const healthyBackups = masterfxCatalog
-      .filter((c) => c.id !== preferredEp.id && !isMasterfxEndpointCoolingDown(c.id, nowMs))
+    // Primary backup pool: featured/fast models not currently cooling down
+    const featuredBackups = masterfxCatalog
+      .filter(
+        (c) =>
+          c.id !== preferredEp.id &&
+          (c.featured || baselineFastOrder.includes(c.id)) &&
+          !isMasterfxEndpointCoolingDown(c.id, nowMs)
+      )
       .sort((a, b) => {
         const latA = getMasterfxEndpointLatency(a.id);
         const latB = getMasterfxEndpointLatency(b.id);
@@ -361,50 +216,40 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
         if (finiteA && finiteB && Math.abs(latA - latB) > 250) {
           return latA - latB;
         }
+        if (finiteA !== finiteB) {
+          return finiteA ? -1 : 1;
+        }
         return baselineRank(a.id) - baselineRank(b.id);
       });
 
-    const extractValidText = (ep: MasterfxEndpointMeta, rawBody: string): string | null => {
-      if (!rawBody || MASTERFX_INVALID_RESPONSE_REGEX.test(rawBody)) return null;
-      try {
-        const data = JSON.parse(rawBody);
-        if (data?.status === false) {
-          if (Number(data?.statusCode) >= 500) {
-            recordMasterfxEndpointFailure(ep.id);
-          }
-          return null;
+    // Extended backup pool: any other healthy/online catalog model if featured models are offline
+    const featuredBackupIds = new Set(featuredBackups.map((c) => c.id));
+    const extendedBackups = masterfxCatalog
+      .filter(
+        (c) =>
+          c.id !== preferredEp.id &&
+          !featuredBackupIds.has(c.id) &&
+          !isMasterfxEndpointCoolingDown(c.id, nowMs)
+      )
+      .sort((a, b) => {
+        const latA = getMasterfxEndpointLatency(a.id);
+        const latB = getMasterfxEndpointLatency(b.id);
+        const finiteA = Number.isFinite(latA);
+        const finiteB = Number.isFinite(latB);
+        if (finiteA !== finiteB) {
+          return finiteA ? -1 : 1;
         }
-        let text =
-          data?.response ||
-          data?.result ||
-          data?.reply ||
-          data?.answer ||
-          (Array.isArray(data?.chunks) ? data.chunks.join('') : '') ||
-          (typeof data?.data === 'string' ? data.data : '');
-        if (ep.id === 'aiw3' && typeof text === 'string' && text.includes('\n---\n')) {
-          text = text.split('\n---\n').slice(1).join('\n').trim();
+        if (finiteA && finiteB && Math.abs(latA - latB) > 250) {
+          return latA - latB;
         }
-        if (
-          text &&
-          typeof text === 'string' &&
-          text.trim().length > 0 &&
-          !MASTERFX_INVALID_RESPONSE_REGEX.test(text) &&
-          !text.includes('<html') &&
-          !text.includes('<!DOCTYPE')
-        ) {
-          return text;
+        if (a.category !== b.category) {
+          return a.category === 'llm' ? -1 : 1;
         }
-      } catch {
-        if (
-          rawBody.trim().length > 10 &&
-          !rawBody.includes('<html') &&
-          !rawBody.includes('<!DOCTYPE')
-        ) {
-          return rawBody;
-        }
-      }
-      return null;
-    };
+        return a.name.localeCompare(b.name);
+      })
+      .slice(0, 10);
+
+    const healthyBackups = [...featuredBackups, ...extendedBackups];
 
     const callSingleEndpoint = async (
       ep: MasterfxEndpointMeta,
@@ -418,11 +263,13 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
       const onRaceAbort = () => controller.abort();
       raceSignal.addEventListener('abort', onRaceAbort, { once: true });
 
+      const paramName = ep.paramName || 'prompt';
+
       try {
         const fittedPrompt = fitPromptForEndpoint(trimmedPrompt, ep.id, method);
         const targetUrl =
           method === 'GET'
-            ? `${ep.baseUrl}?prompt=${encodeURIComponent(fittedPrompt)}`
+            ? `${ep.baseUrl}?${encodeURIComponent(paramName)}=${encodeURIComponent(fittedPrompt)}`
             : ep.baseUrl;
 
         const resp = await fetch(targetUrl, {
@@ -431,16 +278,18 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
             method === 'POST'
               ? { 'Content-Type': 'application/json', Accept: 'application/json' }
               : { Accept: 'application/json' },
-          body: method === 'POST' ? JSON.stringify({ prompt: fittedPrompt }) : undefined,
+          body: method === 'POST' ? JSON.stringify({ [paramName]: fittedPrompt }) : undefined,
           signal: controller.signal,
         });
 
         clearTimeout(timeoutId);
         raceSignal.removeEventListener('abort', onRaceAbort);
 
-        // Only try GET fast if POST method is explicitly unsupported (404/405)
-        if (!resp.ok && method === 'POST' && ep.supportsGet && (resp.status === 404 || resp.status === 405)) {
-          return callSingleEndpoint(ep, 'GET', Math.max(2500, timeoutMs - (Date.now() - startedAt)), raceSignal);
+        // Try alternate HTTP method if unsupported (400/404/405)
+        if (!resp.ok && ep.supportsGet && (resp.status === 400 || resp.status === 404 || resp.status === 405)) {
+          if (method === 'POST') {
+            return callSingleEndpoint(ep, 'GET', Math.max(2500, timeoutMs - (Date.now() - startedAt)), raceSignal);
+          }
         }
 
         if (!resp.ok) {
@@ -451,8 +300,13 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
         }
 
         const rawBody = await resp.text();
-        const text = extractValidText(ep, rawBody);
-        if (!text) return null;
+        const text = extractPrexzyResponseText(rawBody, ep.id);
+        if (!text) {
+          if (/"status"\s*:\s*false/.test(rawBody)) {
+            recordMasterfxEndpointFailure(ep.id);
+          }
+          return null;
+        }
 
         const elapsedMs = Math.max(1, Date.now() - startedAt);
         recordMasterfxEndpointSuccess(ep.id, elapsedMs);
@@ -499,7 +353,8 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
         if (settled || entries.length === 0) return;
         for (const ep of entries) {
           startedCount += 1;
-          void callSingleEndpoint(ep, 'POST', timeoutMs, raceController.signal).then((res) => {
+          const preferredMethod: 'POST' | 'GET' = (ep.paramName || 'prompt') === 'prompt' ? 'POST' : 'GET';
+          void callSingleEndpoint(ep, preferredMethod, timeoutMs, raceController.signal).then((res) => {
             completedCount += 1;
             if (settled) return;
             if (res && res.text.trim().length > 0) {
@@ -532,12 +387,12 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
         );
       }
 
-      // Hedge wave 3 after 2800ms if nothing replied yet
+      // Hedge wave 3 after 2800ms if nothing replied yet (bounded batch of up to 6)
       if (raceOrder.length > 4) {
         timers.push(
           setTimeout(() => {
             if (!settled && startedCount < raceOrder.length) {
-              launchBatch(raceOrder.slice(startedCount), 6500);
+              launchBatch(raceOrder.slice(startedCount, startedCount + 6), 6500);
             }
           }, 2800)
         );
@@ -560,8 +415,6 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
         response: winner.text,
         model: winner.ep.id,
         modelName: winner.ep.name,
-        engine: 'masterfx',
-        provider: 'masterfx',
         timestamp: Date.now(),
       });
 

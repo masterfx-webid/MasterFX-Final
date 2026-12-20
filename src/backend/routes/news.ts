@@ -66,6 +66,13 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
     const symbolParam = url.searchParams.get('symbol') || 'XAUUSD';
     const categoryParam = url.searchParams.get('category') || '';
     const limitParam = parseInt(url.searchParams.get('limit') || '40', 10);
+    const rawRegion = (url.searchParams.get('region') || 'all').trim().toLowerCase();
+    const region: 'all' | 'id' | 'us' =
+      rawRegion === 'id' || rawRegion === 'indonesia'
+        ? 'id'
+        : rawRegion === 'us' || rawRegion === 'en' || rawRegion === 'global'
+          ? 'us'
+          : 'all';
     const todayOnlyParam = true; // ALWAYS strictly today only!
 
     // 1. Cloudflare Cache API Check
@@ -81,10 +88,10 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
       }
     }
 
-    // 2. Best-effort in-memory cache check (strictly Indonesian region, keyed by today in Asia/Jakarta)
+    // 2. Best-effort in-memory cache check (keyed by region + symbol + today in Asia/Jakarta)
     const nowTz = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }));
     const todayMidnightJakarta = new Date(nowTz.getFullYear(), nowTz.getMonth(), nowTz.getDate()).getTime();
-    const cacheKey = `news_today_v10_today_indonesia_${symbolParam}_${categoryParam}_${limitParam}_${todayMidnightJakarta}`;
+    const cacheKey = `news_today_v14_${region}_${symbolParam}_${categoryParam}_${limitParam}_${todayMidnightJakarta}`;
     const cached = newsCacheMap.get(cacheKey);
 
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
@@ -113,45 +120,53 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
     }
 
     const mapping = mapSymbolToTradingViewNews(symbolParam);
-    const targetQueryConfigs: { url: string; isSymbolDirect: boolean }[] = [];
-    const limit = Math.max(10, Math.min(50, limitParam || 20));
+    const targetQueryConfigs: { url: string; isSymbolDirect: boolean; regionTag: 'id' | 'us' }[] = [];
+    const limit = Math.max(10, Math.min(60, limitParam || 20));
+    const activeRegions: Array<'id' | 'us'> =
+      region === 'all' ? ['id', 'us'] : [region];
 
-    // STRICTLY REGIONAL INDONESIA (lang=id): Official Indonesian Financial News & Media (Kontan, ICDX, Seputarforex, FXStreet ID, BeInCrypto)
-    // 1. Primary Indonesian Headlines Feed (all major macro, currency, commodity, market news in Indonesia)
-    targetQueryConfigs.push({
-      url: 'https://news-headlines.tradingview.com/v2/headlines?client=web&lang=id',
-      isSymbolDirect: false,
-    });
-
-    if (categoryParam && ['forex', 'crypto', 'commodities', 'indices', 'base', 'stock'].includes(categoryParam.toLowerCase())) {
-      const cat = categoryParam.toLowerCase();
-      const tvCat = cat === 'commodities' ? 'futures' : (cat === 'indices' ? 'stock' : cat);
+    for (const rTag of activeRegions) {
+      const tvLang = rTag === 'id' ? 'id' : 'en';
       targetQueryConfigs.push({
-        url: `https://news-headlines.tradingview.com/v2/headlines?category=${encodeURIComponent(tvCat)}&client=web&lang=id`,
+        url: `https://news-headlines.tradingview.com/v2/headlines?client=web&lang=${tvLang}`,
         isSymbolDirect: false,
-      });
-    } else {
-      const catSlug = mapping.category === 'crypto'
-        ? 'crypto'
-        : mapping.category === 'forex'
-        ? 'forex'
-        : mapping.category === 'commodities'
-        ? 'futures'
-        : 'stock';
-
-      targetQueryConfigs.push({
-        url: `https://news-headlines.tradingview.com/v2/headlines?category=${encodeURIComponent(catSlug)}&client=web&lang=id`,
-        isSymbolDirect: false,
+        regionTag: rTag,
       });
 
-      // Symbol-specific feeds in Indonesian
-      if (mapping.tvSymbol) {
-        const uniqueSymbols = Array.from(new Set([mapping.tvSymbol, ...mapping.fallbackSymbols].filter(Boolean)));
-        for (const sym of uniqueSymbols.slice(0, 4)) {
-          targetQueryConfigs.push({
-            url: `https://news-headlines.tradingview.com/v2/view/headlines/symbol?symbol=${encodeURIComponent(sym)}&client=web&streaming=false&lang=id&limit=25`,
-            isSymbolDirect: true,
-          });
+      if (categoryParam && ['forex', 'crypto', 'commodities', 'indices', 'base', 'stock'].includes(categoryParam.toLowerCase())) {
+        const cat = categoryParam.toLowerCase();
+        const tvCat = cat === 'commodities' ? 'futures' : (cat === 'indices' ? 'stock' : cat);
+        targetQueryConfigs.push({
+          url: `https://news-headlines.tradingview.com/v2/headlines?category=${encodeURIComponent(tvCat)}&client=web&lang=${tvLang}`,
+          isSymbolDirect: false,
+          regionTag: rTag,
+        });
+      } else {
+        const catSlug = mapping.category === 'crypto'
+          ? 'crypto'
+          : mapping.category === 'forex'
+          ? 'forex'
+          : mapping.category === 'commodities'
+          ? 'futures'
+          : 'stock';
+
+        targetQueryConfigs.push({
+          url: `https://news-headlines.tradingview.com/v2/headlines?category=${encodeURIComponent(catSlug)}&client=web&lang=${tvLang}`,
+          isSymbolDirect: false,
+          regionTag: rTag,
+        });
+
+        // Symbol-specific feeds
+        if (mapping.tvSymbol) {
+          const uniqueSymbols = Array.from(new Set([mapping.tvSymbol, ...mapping.fallbackSymbols].filter(Boolean)));
+          const symSlice = region === 'all' ? uniqueSymbols.slice(0, 2) : uniqueSymbols.slice(0, 4);
+          for (const sym of symSlice) {
+            targetQueryConfigs.push({
+              url: `https://news-headlines.tradingview.com/v2/view/headlines/symbol?symbol=${encodeURIComponent(sym)}&client=web&streaming=false&lang=${tvLang}&limit=25`,
+              isSymbolDirect: true,
+              regionTag: rTag,
+            });
+          }
         }
       }
     }
@@ -197,6 +212,7 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
                 return rawList.map((item) => ({
                   ...item,
                   _fromSymbolDirect: config.isSymbolDirect,
+                  _regionTag: config.regionTag,
                 }));
               }
             } catch {
@@ -242,7 +258,7 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
     const isCopper = cleanSymUpper.includes('COPPER') || cleanSymUpper.includes('XCU');
     const isEnergyCommodity = cleanSymUpper.includes('OIL') || cleanSymUpper.includes('GAS') || cleanSymUpper.includes('WTI') || cleanSymUpper.includes('BRENT') || cleanSymUpper.includes('NATGAS');
 
-    const CRYPTO_REGEX = /\b(bitcoin|btc|ethereum|eth|solana|sol|altcoin|crypto|kripto|kalshi|memecoin|meme coin|uniswap|airdrop|binance|dogecoin|doge|shiba|shib|tether|usdt|usdc|token|tokens|tokenized|defi|nft|web3|blockchain|cardano|ada|ripple|xrp|pump\.fun|sui|avalanche|avax|polkadot|dot|chainlink|link|pepe|wif|tron|trx|toncoin|ton|bybit|coinbase|kraken|okx|metamask|ledger|cold wallet|crypto deriv|saham kripto|aset kripto)\b/i;
+    const CRYPTO_REGEX = /\b(bitcoin|btc|ethereum|eth|solana|altcoin|crypto|kripto|kalshi|memecoin|meme coin|uniswap|airdrop|binance|dogecoin|doge|shiba|shib|tether|usdt|usdc|tokenized|defi|nft|web3|blockchain|cardano|ripple|xrp|pump\.fun|avalanche|avax|polkadot|chainlink|pepe|wif|tron|trx|toncoin|bybit|coinbase|kraken|okx|metamask|ledger|cold wallet|crypto deriv|saham kripto|aset kripto|kripto)\b/i;
     const PURE_GOLD_REGEX = /\b(harga emas|emas spot|emas antam|logam mulia antam|emas berjangka|kontrak emas|xau\/usd|xauusd|gold futures|spot gold|gold prices?|gold climbs|gold rises|gold rallies|gold hits|gold slips|emas naik|emas melonjak|emas melemah|emas terkoreksi|emas berkonsolidasi|reli emas)\b/i;
     const PURE_SILVER_REGEX = /\b(harga perak|perak spot|xag\/usd|xagusd|silver futures|spot silver|silver prices?)\b/i;
 
@@ -257,7 +273,7 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
       if (seenTitles.has(normTitle)) return false;
       seenTitles.add(normTitle);
 
-      if (/\b(comex|cftc)\b/i.test(rawTitle)) {
+      if (/\b(comex|cftc|ramalan zodiak|ramalan shio|jadwal operasional kantor cabang)\b/i.test(rawTitle)) {
         return false;
       }
 
@@ -267,9 +283,8 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
           return false;
         }
       } else {
-        // In crypto feeds, filter out non-crypto forex-only chatter unless crypto is mentioned
-        const isPureForex = /\b(eur\/usd|gbp\/usd|usd\/jpy|eur\/gbp|aud\/usd|forex market|pound sterling|ecb interest rates)\b/i.test(rawTitle);
-        if (isPureForex && !CRYPTO_REGEX.test(fullText)) {
+        // In crypto feeds, strictly require crypto-related terms (avoid unrelated lifestyle/bond items tagged loosely by upstream)
+        if (!CRYPTO_REGEX.test(fullText)) {
           return false;
         }
       }
@@ -405,7 +420,10 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
         const preview = rawPreview && rawPreview.trim().length > 10 ? rawPreview : rawTitle;
 
         const sentiment = detectSentiment(title, preview);
-        const source = extractTradingViewString(item.source || item.provider?.name || item.provider || 'Market News').replace(/TradingView\s*/gi, 'Market ');
+        const source = extractTradingViewString(item.source || item.provider?.name || item.provider || 'Market News')
+          .replace(/TradingView(?:\s+News)?/gi, 'Market News')
+          .replace(/\s+/g, ' ')
+          .trim() || 'Market News';
         const provider = extractTradingViewString(item.provider?.id || item.provider || item.source || 'Market News').replace(/tradingview/gi, 'news');
         const sourceLogoId = extractTradingViewString(item.sourceLogoId || item.provider?.logo_id || item.provider || 'news').replace(/tradingview/gi, 'news');
         const storyPath = extractTradingViewString(item.storyPath || `/news/${item.id || ''}`);
@@ -432,7 +450,8 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
           ? `news_${storyPath.replace(/[^a-zA-Z0-9_-]/g, '_')}`
           : `news_${item.published || Date.now()}`;
 
-        const isNativeIndonesian = isAlreadyIndonesian(title);
+        const isNativeIndonesian = item._regionTag === 'id' || isAlreadyIndonesian(title);
+        const itemRegion: 'id' | 'us' = item._regionTag === 'id' ? 'id' : isNativeIndonesian ? 'id' : 'us';
         const titleId = isNativeIndonesian ? title : (getCachedTranslation(title, 'id') || title);
         const previewId = isNativeIndonesian ? preview : (getCachedTranslation(preview, 'id') || preview);
 
@@ -451,6 +470,7 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
           preview,
           previewId,
           sentiment,
+          region: itemRegion,
           originalLanguage: isNativeIndonesian ? 'id' : 'en',
           relatedSymbols: Array.isArray(item.relatedSymbols) && item.relatedSymbols.length > 0
             ? item.relatedSymbols.map((s: any) => ({
@@ -577,6 +597,7 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
         status: 'ok',
         cached: false,
         symbol: symbolParam,
+        region,
         count: formattedNews.length,
         result: formattedNews,
       },
@@ -971,7 +992,10 @@ export async function handleNewsArticle(req: Request, url: URL, _env?: any): Pro
         id: deterministicId,
         title,
         titleId,
-        source: extractTradingViewString(parsedStory.provider?.name || parsedStory.source || 'Market News').replace(/TradingView\s*/gi, 'Market '),
+        source: extractTradingViewString(parsedStory.provider?.name || parsedStory.source || 'Market News')
+          .replace(/TradingView(?:\s+News)?/gi, 'Market News')
+          .replace(/\s+/g, ' ')
+          .trim() || 'Market News',
         provider: extractTradingViewString(parsedStory.provider?.id || parsedStory.provider || 'news').replace(/tradingview/gi, 'news'),
         sourceLogoId: extractTradingViewString(parsedStory.provider?.logo_id || parsedStory.sourceLogoId || 'news').replace(/tradingview/gi, 'news'),
         published: typeof parsedStory.published === 'number' ? parsedStory.published : Math.floor(Date.now() / 1000),
