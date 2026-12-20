@@ -143,11 +143,21 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const [selectedCharacterId, setSelectedCharacterId] = useState<string>(() =>
     aiPersonaService.getCharacterId()
   );
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(() =>
+    speechService.getVoiceId()
+  );
 
   useEffect(() => {
-    return aiPersonaService.subscribe((nextId) => {
+    const unsubChar = aiPersonaService.subscribe((nextId) => {
       setSelectedCharacterId(nextId);
     });
+    const unsubVoice = speechService.onVoiceChange((nextVoiceId) => {
+      setSelectedVoiceId(nextVoiceId);
+    });
+    return () => {
+      unsubChar();
+      unsubVoice();
+    };
   }, []);
 
   // Voice Assistant states - initialized to listening when open or speaking from speechService
@@ -1117,6 +1127,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       audioLevel={audioLevel}
                       currentAiSentence={currentAiSentence}
                       characterId={selectedCharacterId}
+                      voiceId={selectedVoiceId}
                       onClick={handleOrbClick}
                       className="w-full flex items-center justify-center cursor-pointer"
                     />

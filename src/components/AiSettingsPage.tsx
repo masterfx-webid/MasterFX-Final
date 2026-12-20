@@ -24,7 +24,11 @@ import {
   MASTERFX_PREXZY_MODELS,
 } from '../services/aiConfigService';
 import { AiBrandIcon } from './AiBrandIcon';
-import { AI_ANIME_CHARACTERS, resolveAiCharacter } from '../constants/aiCharacters';
+import {
+  AI_ANIME_CHARACTERS,
+  getVoiceCountByCharacter,
+  resolveVoiceCharacterBundle,
+} from '../constants/aiCharacters';
 import {
   ALL_TTS_VOICES,
   TTS_VOICE_CATEGORIES,
@@ -33,6 +37,7 @@ import {
 } from '../constants/ttsVoices';
 import { aiPersonaService } from '../services/aiPersonaService';
 import { speechService } from '../services/speechService';
+import { AnimeSingleAssistantVisualizer } from './AnimeSingleAssistantVisualizer';
 
 interface AiSettingsPageProps {
   isOpen: boolean;
@@ -47,15 +52,14 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const [masterfxSearch, setMasterfxSearch] = useState<string>('');
   const [masterfxCategoryFilter, setMasterfxCategoryFilter] = useState<string>('ALL');
   const [activeTab, setActiveTab] = useState<'models' | 'persona'>('models');
-  const [selectedCharacterId, setSelectedCharacterId] = useState<string>(() =>
-    aiPersonaService.getCharacterId()
-  );
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>(() =>
     speechService.getVoiceId()
   );
   const [voiceSearch, setVoiceSearch] = useState<string>('');
   const [voiceCategoryFilter, setVoiceCategoryFilter] = useState<'ALL' | TtsVoiceCategory>('ALL');
+  const [voiceCharacterFilter, setVoiceCharacterFilter] = useState<string>('ALL');
   const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
+  const [isSpeakingLive, setIsSpeakingLive] = useState<boolean>(() => speechService.isSpeaking());
   const activeClickSeqRef = useRef<number>(0);
 
   const modelHealth = aiState.modelHealth || {};
@@ -72,20 +76,17 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     const unsub = aiConfigService.subscribe(() => {
       setAiState({ ...aiConfigService.getState() });
     });
-    const unsubChar = aiPersonaService.subscribe((nextId) => {
-      setSelectedCharacterId(nextId);
-    });
     const unsubVoice = speechService.onVoiceChange((nextId) => {
       setSelectedVoiceId(nextId);
     });
     const unsubSpeak = speechService.subscribe((speaking) => {
+      setIsSpeakingLive(speaking);
       if (!speaking) {
         setPreviewingVoiceId(null);
       }
     });
     return () => {
       unsub();
-      unsubChar();
       unsubVoice();
       unsubSpeak();
     };
@@ -357,14 +358,13 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     activeMasterfxModelObj?.tier && !/^llm$/i.test(activeMasterfxModelObj.tier.trim())
   );
 
-  const activeCharacterObj = useMemo(
-    () => resolveAiCharacter(selectedCharacterId),
-    [selectedCharacterId]
-  );
-  const activeVoiceObj = useMemo(
-    () => resolveTtsVoice(selectedVoiceId),
+  const activeBundle = useMemo(
+    () => resolveVoiceCharacterBundle(selectedVoiceId),
     [selectedVoiceId]
   );
+  const activeCharacterObj = activeBundle.character;
+  const activeVoiceObj = activeBundle.voice;
+  const activeMotionObj = activeBundle.motion;
 
   const voiceCategoryCounts = useMemo(() => {
     const counts: Record<string, number> = { ALL: ALL_TTS_VOICES.length };
@@ -374,10 +374,21 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     return counts;
   }, []);
 
-  const filteredVoices = useMemo(() => {
+  const voiceCharacterCounts = useMemo(() => getVoiceCountByCharacter(), []);
+
+  const voiceBundles = useMemo(
+    () => ALL_TTS_VOICES.map((v) => resolveVoiceCharacterBundle(v.id)),
+    []
+  );
+
+  const filteredVoiceBundles = useMemo(() => {
     const q = voiceSearch.trim().toLowerCase();
-    return ALL_TTS_VOICES.filter((v) => {
+    return voiceBundles.filter((b) => {
+      const { voice: v, character: c, motion: m } = b;
       if (voiceCategoryFilter !== 'ALL' && v.category !== voiceCategoryFilter) {
+        return false;
+      }
+      if (voiceCharacterFilter !== 'ALL' && c.id !== voiceCharacterFilter) {
         return false;
       }
       if (!q) return true;
@@ -385,24 +396,23 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
         v.name.toLowerCase().includes(q) ||
         v.tag.toLowerCase().includes(q) ||
         v.description.toLowerCase().includes(q) ||
-        v.id.toLowerCase().includes(q)
+        v.id.toLowerCase().includes(q) ||
+        c.name.toLowerCase().includes(q) ||
+        c.role.toLowerCase().includes(q) ||
+        m.label.toLowerCase().includes(q)
       );
     });
-  }, [voiceSearch, voiceCategoryFilter]);
-
-  const handleSelectCharacter = (charId: string) => {
-    aiPersonaService.setCharacterId(charId);
-    setSelectedCharacterId(charId);
-    const chosen = resolveAiCharacter(charId);
-    setSuccessMsg(`Karakter AI diubah ke ${chosen.name} (${chosen.role}).`);
-    setErrorMsg(null);
-  };
+  }, [voiceBundles, voiceSearch, voiceCategoryFilter, voiceCharacterFilter]);
 
   const handleSelectVoice = (voiceId: string) => {
-    speechService.setVoiceId(voiceId);
-    setSelectedVoiceId(voiceId);
-    const chosen = resolveTtsVoice(voiceId);
-    setSuccessMsg(`Karakter suara diubah ke ${chosen.name}.`);
+    const bundle = resolveVoiceCharacterBundle(voiceId);
+    speechService.setVoiceId(bundle.voice.id);
+    setSelectedVoiceId(bundle.voice.id);
+    // Sync persona service explicitly (also triggered via voice listener)
+    aiPersonaService.getCharacterId();
+    setSuccessMsg(
+      `Suara & karakter diubah ke ${bundle.character.name} · ${bundle.voice.name} (${bundle.motion.label}).`
+    );
     setErrorMsg(null);
   };
 
@@ -412,12 +422,13 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       setPreviewingVoiceId(null);
       return;
     }
+    const bundle = resolveVoiceCharacterBundle(voiceId);
     speechService.prime();
     setPreviewingVoiceId(voiceId);
     const sample =
       voiceId === 'tts-id'
-        ? `Halo, saya ${activeCharacterObj.name}, mentor trading MasterFX Anda.`
-        : `Halo, ini contoh suara dari ${resolveTtsVoice(voiceId).name} untuk ${activeCharacterObj.name}.`;
+        ? `Halo, saya ${bundle.character.name}, ${bundle.character.role} MasterFX Anda.`
+        : `Halo, saya ${bundle.character.name} dengan suara ${resolveTtsVoice(voiceId).name}, siap menemani analisis trading Anda.`;
     speechService.previewVoice(voiceId, sample, () => {
       setPreviewingVoiceId((prev) => (prev === voiceId ? null : prev));
     });
@@ -893,22 +904,23 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             </>
           ) : (
             <>
-              {/* Active Persona & Voice Summary */}
+              {/* Unified Active Character & Voice Hero (transparent portrait — ZERO box behind character) */}
               <section id="section_active_persona" className="fintech-card rounded-2xl p-4 sm:p-5">
                 <div className="flex items-center gap-3.5">
-                  <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-2xl bg-[#f4ece4] dark:bg-[#f6f2e9]/95 border border-[#e3d3c3] dark:border-[#3d2d22] flex items-end justify-center overflow-hidden shrink-0">
-                    <img
-                      src={activeCharacterObj.avatarSrc}
-                      alt={activeCharacterObj.name}
-                      referrerPolicy="no-referrer"
-                      className={`w-full h-full object-contain object-bottom ${
-                        activeCharacterObj.hasVisemes ? '' : 'mix-blend-multiply'
-                      }`}
+                  <div className="shrink-0 flex items-end justify-center">
+                    <AnimeSingleAssistantVisualizer
+                      voiceState={
+                        previewingVoiceId === activeVoiceObj.id || isSpeakingLive
+                          ? 'speaking'
+                          : 'idle'
+                      }
+                      voiceId={activeVoiceObj.id}
+                      size="compact"
                     />
                   </div>
                   <div className="min-w-0 flex-1">
                     <span className="text-[11px] font-semibold text-[#ea580c] dark:text-[#fb923c] block leading-none mb-1">
-                      Asisten Aktif
+                      Karakter &amp; Suara Aktif
                     </span>
                     <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-snug truncate">
                       {activeCharacterObj.name}
@@ -918,6 +930,11 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     </h2>
                     <p className="text-xs text-[#5c5448] dark:text-[#a69e91] mt-1 truncate">
                       Suara: <strong className="text-[#121110] dark:text-[#f5f2eb]">{activeVoiceObj.name}</strong>
+                      <span className="mx-1.5 opacity-50">·</span>
+                      <span>{activeMotionObj.label}</span>
+                    </p>
+                    <p className="text-[11px] text-[#7c7468] dark:text-[#9c9488] mt-0.5 line-clamp-1">
+                      {activeMotionObj.summary}
                     </p>
                   </div>
                   <button
@@ -945,83 +962,18 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 </div>
               </section>
 
-              {/* Selectable Anime Characters Grid */}
-              <section id="section_ai_characters" className="fintech-card rounded-2xl p-4 sm:p-5">
-                <div className="pb-3 mb-4 border-b border-[#e5ded1] dark:border-[#302b26]">
-                  <h2 className="text-[15px] font-extrabold tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-tight">
-                    Pilih Karakter Anime
-                  </h2>
-                  <p className="text-xs text-[#7c7468] dark:text-[#a69e91] mt-0.5">
-                    {AI_ANIME_CHARACTERS.length} karakter mentor siap tampil langsung di layar AI
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-                  {AI_ANIME_CHARACTERS.map((char) => {
-                    const isSelected = activeCharacterObj.id === char.id;
-                    return (
-                      <button
-                        key={char.id}
-                        type="button"
-                        id={`btn_select_char_${char.id}`}
-                        onClick={() => handleSelectCharacter(char.id)}
-                        className={`relative rounded-2xl border p-2.5 text-left transition-colors cursor-pointer flex flex-col gap-2 ${
-                          isSelected
-                            ? 'bg-[#f4ece4] dark:bg-[#241b16] border-[#d96930]/75'
-                            : 'bg-[#faf7f0] dark:bg-[#191714] border-[#e5ded1] dark:border-[#2e2923] hover:border-[#d9b89c] dark:hover:border-[#4b382c]'
-                        }`}
-                      >
-                        {isSelected ? (
-                          <span className="absolute top-2.5 right-2.5 z-10 w-5 h-5 rounded-full bg-[#ea580c] text-[#faf7ef] flex items-center justify-center">
-                            <Check className="w-3 h-3" />
-                          </span>
-                        ) : null}
-
-                        <div className="w-full aspect-square rounded-xl bg-[#f6f2e9] dark:bg-[#f6f2e9]/95 border border-[#e7dfd1] dark:border-[#3a332b] flex items-end justify-center overflow-hidden pt-1">
-                          <img
-                            src={char.avatarSrc}
-                            alt={`Karakter ${char.name}`}
-                            referrerPolicy="no-referrer"
-                            className={`w-full h-full object-contain object-bottom ${
-                              char.hasVisemes ? '' : 'mix-blend-multiply'
-                            }`}
-                          />
-                        </div>
-
-                        <div className="min-w-0 px-0.5">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-[13.5px] font-extrabold text-[#121110] dark:text-[#f5f2eb] truncate">
-                              {char.name}
-                            </span>
-                            <span className="text-[10px] font-semibold text-[#ea580c] dark:text-[#fb923c] shrink-0">
-                              {char.gender === 'female' ? 'Wanita' : 'Pria'}
-                            </span>
-                          </div>
-                          <p className="text-[11px] font-semibold text-[#5c5448] dark:text-[#b5ada0] truncate mt-0.5">
-                            {char.role}
-                          </p>
-                          <p className="text-[10.5px] text-[#7c7468] dark:text-[#9c9488] leading-snug line-clamp-2 mt-1">
-                            {char.description}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Complete 135 Voice Character Catalog */}
+              {/* Unified Character & Voice Catalog (135 voices paired directly to matching transparent characters) */}
               <section id="section_ai_voices" className="fintech-card rounded-2xl p-4 sm:p-5">
                 <div className="pb-3.5 mb-4 border-b border-[#e5ded1] dark:border-[#302b26]">
                   <h2 className="text-[15px] font-extrabold tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-tight">
-                    Pilih Karakter Suara
+                    Pilih Karakter &amp; Suara
                   </h2>
                   <p className="text-xs text-[#7c7468] dark:text-[#a69e91] mt-0.5">
-                    {ALL_TTS_VOICES.length} karakter suara tersedia · bisa dipadukan bebas dengan semua karakter anime
+                    {ALL_TTS_VOICES.length} karakter suara terpadu · wujud anime, bola mata, bibir &amp; gerak tubuh otomatis menyesuaikan jenis suara
                   </p>
                 </div>
 
-                {/* Search & Category Filter */}
+                {/* Search, Category & Character Filter */}
                 <div className="space-y-3 mb-4">
                   <div className="relative">
                     <Search className="w-4 h-4 text-[#7c7468] dark:text-[#a69e91] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1030,7 +982,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       id="input_search_ai_voices"
                       value={voiceSearch}
                       onChange={(e) => setVoiceSearch(e.target.value)}
-                      placeholder="Cari nama suara, bahasa, atau efek..."
+                      placeholder="Cari nama suara, karakter anime, bahasa, atau efek..."
                       className="w-full h-10 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-9 pr-9 rounded-xl text-[13px] text-[#121110] dark:text-[#f5f2eb] placeholder-[#9b9284] outline-none select-text"
                     />
                     {voiceSearch && (
@@ -1045,6 +997,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     )}
                   </div>
 
+                  {/* Category Tabs */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {TTS_VOICE_CATEGORIES.map((cat) => {
                       const active = voiceCategoryFilter === cat.id;
@@ -1067,18 +1020,59 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       );
                     })}
                   </div>
+
+                  {/* Unified Character Filter Strip (transparent floating avatars) */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setVoiceCharacterFilter('ALL')}
+                      className={`h-9 px-3 rounded-xl text-[11.5px] font-semibold whitespace-nowrap border shrink-0 transition-colors cursor-pointer ${
+                        voiceCharacterFilter === 'ALL'
+                          ? 'bg-[#121110] dark:bg-[#f5f2eb] border-[#121110] dark:border-[#f5f2eb] text-[#faf7ef] dark:text-[#121110]'
+                          : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                      }`}
+                    >
+                      Semua Karakter
+                    </button>
+                    {AI_ANIME_CHARACTERS.map((char) => {
+                      const active = voiceCharacterFilter === char.id;
+                      const count = voiceCharacterCounts[char.id] || 0;
+                      return (
+                        <button
+                          key={char.id}
+                          type="button"
+                          onClick={() => setVoiceCharacterFilter(active ? 'ALL' : char.id)}
+                          className={`h-9 pl-1 pr-2.5 rounded-xl text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#f4ece4] dark:bg-[#2a1d15] border-[#ea580c] text-[#c2410c] dark:text-[#fb923c]'
+                              : 'bg-[#faf7f0] dark:bg-[#191714] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                          }`}
+                        >
+                          <img
+                            src={char.avatarSrc}
+                            alt={char.name}
+                            draggable={false}
+                            className="w-7 h-7 object-contain object-bottom pointer-events-none select-none"
+                          />
+                          <span>{char.name}</span>
+                          <span className="font-mono-num text-[10px] opacity-70">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                {filteredVoices.length === 0 ? (
+                {filteredVoiceBundles.length === 0 ? (
                   <div className="py-8 px-4 text-center space-y-3 border-t border-[#ebe3d5] dark:border-[#2a2520]">
                     <p className="text-xs font-medium text-[#5c5448] dark:text-[#a69e91]">
-                      Tidak ada karakter suara yang cocok dengan pencarian ini.
+                      Tidak ada kombinasi karakter &amp; suara yang cocok dengan pencarian ini.
                     </p>
                     <button
                       type="button"
                       onClick={() => {
                         setVoiceSearch('');
                         setVoiceCategoryFilter('ALL');
+                        setVoiceCharacterFilter('ALL');
                       }}
                       className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] cursor-pointer"
                     >
@@ -1087,34 +1081,46 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {filteredVoices.map((voice) => {
+                    {filteredVoiceBundles.map(({ voice, character, motion }) => {
                       const isSelected = activeVoiceObj.id === voice.id;
                       const isPreviewing = previewingVoiceId === voice.id;
                       return (
                         <div
                           key={voice.id}
-                          className={`rounded-xl border p-3 flex items-center gap-3 transition-colors ${
+                          className={`rounded-xl border p-2.5 sm:p-3 flex items-center gap-3 transition-colors ${
                             isSelected
                               ? 'bg-[#f4ece4] dark:bg-[#241b16] border-[#d96930]/65'
                               : 'bg-[#faf7f0] dark:bg-[#191714] border-[#e5ded1] dark:border-[#2e2923] hover:border-[#d9b89c] dark:hover:border-[#4b382c]'
                           }`}
                         >
+                          {/* Transparent Matched Anime Character Avatar (tap to play/stop preview) */}
                           <button
                             type="button"
                             onClick={() => handleTogglePreviewVoice(voice.id)}
                             aria-label={isPreviewing ? `Hentikan ${voice.name}` : `Putar tes ${voice.name}`}
-                            title={isPreviewing ? 'Hentikan' : 'Putar contoh suara'}
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition-colors active:scale-95 ${
-                              isPreviewing
-                                ? 'bg-[#ea580c] text-[#faf7ef]'
-                                : 'bg-[#efe9dc] dark:bg-[#24201b] border border-[#e3dac9] dark:border-[#342f28] text-[#ea580c] dark:text-[#fb923c]'
-                            }`}
+                            title={isPreviewing ? 'Hentikan' : `Dengar suara ${voice.name} (${character.name})`}
+                            className="relative w-12 h-12 shrink-0 flex items-end justify-center cursor-pointer active:scale-95 transition-transform"
                           >
-                            {isPreviewing ? (
-                              <Square className="w-3.5 h-3.5 fill-current" />
-                            ) : (
-                              <Volume2 className="w-4 h-4" />
-                            )}
+                            <img
+                              src={character.avatarSrc}
+                              alt={character.name}
+                              draggable={false}
+                              loading="lazy"
+                              className="w-full h-full object-contain object-bottom pointer-events-none select-none"
+                            />
+                            <span
+                              className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full flex items-center justify-center border border-[#faf7f0] dark:border-[#191714] ${
+                                isPreviewing
+                                  ? 'bg-[#ea580c] text-[#faf7ef]'
+                                  : 'bg-[#efe9dc] dark:bg-[#2a241e] text-[#ea580c] dark:text-[#fb923c]'
+                              }`}
+                            >
+                              {isPreviewing ? (
+                                <Square className="w-2.5 h-2.5 fill-current" />
+                              ) : (
+                                <Volume2 className="w-3 h-3" />
+                              )}
+                            </span>
                           </button>
 
                           <button
@@ -1122,23 +1128,26 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                             onClick={() => handleSelectVoice(voice.id)}
                             className="flex-1 min-w-0 text-left cursor-pointer"
                           >
-                            <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                               <span className="text-[13px] font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
                                 {voice.name}
                               </span>
                               <span className="text-[10.5px] font-semibold text-[#c2541a] dark:text-[#fb923c] shrink-0">
                                 {voice.tag}
                               </span>
+                              <span className="text-[10.5px] font-semibold text-[#6b6257] dark:text-[#a69e91] shrink-0">
+                                · {character.name}
+                              </span>
                             </div>
                             <p className="text-[11px] text-[#7c7468] dark:text-[#9c9488] leading-snug line-clamp-1 mt-0.5">
-                              {voice.description}
+                              {motion.label} · {voice.description}
                             </p>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => handleSelectVoice(voice.id)}
-                            aria-label={`Pilih suara ${voice.name}`}
+                            aria-label={`Pilih ${voice.name} (${character.name})`}
                             className="shrink-0 cursor-pointer p-1"
                           >
                             {isSelected ? (
