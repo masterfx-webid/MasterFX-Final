@@ -1,6 +1,7 @@
 /**
  * Unified catalog of anime AI mentor characters, transparent portrait rigs,
- * voice-matched personality/motion profiles, and deterministic 135-voice mapping.
+ * skin-safe hair/outfit/iris visual palettes, voice-matched personality/motion profiles,
+ * and unique 1-to-1 character assignments for all 135 TTS voices.
  *
  * Client-only — do NOT import this file from server.ts or backend routes.
  */
@@ -211,17 +212,88 @@ export interface CharacterFaceRig {
   bodyPivotY: string;
 }
 
+export type BaseCharacterId =
+  | 'hana'
+  | 'rina'
+  | 'sora'
+  | 'yuki'
+  | 'kenji'
+  | 'mika'
+  | 'amina'
+  | 'ananya'
+  | 'minjun'
+  | 'marco'
+  | 'robo_sleek'
+  | 'robo_titan';
+
+export type CharacterThemeKind =
+  | 'country'
+  | 'robot'
+  | 'broadcast'
+  | 'whisper'
+  | 'asia'
+  | 'global';
+
+export type CharacterPinStyle =
+  | 'flag_h'
+  | 'flag_v'
+  | 'flag_circle'
+  | 'robot'
+  | 'comms'
+  | 'space'
+  | 'stadium'
+  | 'hall'
+  | 'whisper'
+  | 'retro'
+  | 'asia'
+  | 'none';
+
+export interface CharacterVisualPalette {
+  id: string;
+  label: string;
+  hairHex?: string;
+  hairBlend?: 'color' | 'multiply' | 'soft-light' | 'hard-light';
+  hairOpacity?: number;
+  outfitHex?: string;
+  outfitBlend?: 'color' | 'multiply' | 'soft-light' | 'hard-light';
+  outfitOpacity?: number;
+  irisFilter?: string;
+  /** Subtle overall tone filter (e.g., sleek hue-shifted LED tint for robots, vintage tone for retro) */
+  baseFilter?: string;
+  /** Soft blush/makeup accent hex for cheeks */
+  makeupBlushHex?: string;
+  /** Primary & secondary cultural/robot accent colors for lapel pin, LED aura */
+  accentHex?: string;
+  secondaryHex?: string;
+  tertiaryHex?: string;
+  pinStyle?: CharacterPinStyle;
+  swatchHex: string;
+}
+
 export interface AiAnimeCharacter {
   id: string;
+  baseId: BaseCharacterId;
   name: string;
   role: string;
-  gender: 'female' | 'male';
+  gender: 'female' | 'male' | 'robot';
+  /** True when the portrait artwork is a genuine futuristic android/mecha robot (uses LED blink & equalizer mouth) */
+  isRobot?: boolean;
+  /** Native base LED color matching the un-filtered robot portrait artwork */
+  robotLedHex?: string;
+  /** Digital LED mouth animation style for robot characters */
+  robotMouthStyle?: 'waveform' | 'equalizer';
+  /** Short origin / culture / theme label */
+  originLabel: string;
+  themeKind: CharacterThemeKind;
   description: string;
   avatarSrc: string;
+  hairMaskSrc: string;
+  outfitMaskSrc: string;
   hasVisemes: boolean;
   recommendedVoiceId: string;
   accentLabel: string;
   defaultMotion: VoiceMotionProfileId;
+  palette?: CharacterVisualPalette;
   faceRig: CharacterFaceRig;
 }
 
@@ -230,18 +302,23 @@ export const DEFAULT_AI_CHARACTER_ID = 'hana';
 export const AI_ANIME_CHARACTERS: AiAnimeCharacter[] = [
   {
     id: 'hana',
+    baseId: 'hana',
     name: 'Hana',
     role: 'Analis Utama',
     gender: 'female',
+    originLabel: 'Indonesia',
+    themeKind: 'country',
     description: 'Mentor trading serba bisa dengan artikulasi hangat dan ekspresi natural.',
     avatarSrc: '/assets/anime/anime_hana_transparent.png',
+    hairMaskSrc: '/assets/anime/masks/hana_hair_mask.png',
+    outfitMaskSrc: '/assets/anime/masks/hana_outfit_mask.png',
     hasVisemes: true,
     recommendedVoiceId: 'tts-id',
     accentLabel: 'Natural',
     defaultMotion: 'balanced',
     faceRig: {
-      skinHex: '#f9ddc5',
-      lidSkinHex: '#fae5da',
+      skinHex: '#fbdfc7',
+      lidSkinHex: '#f8ddc6',
       scleraHex: '#fcf9f4',
       lashHex: '#341c14',
       lipHex: '#d98878',
@@ -251,27 +328,27 @@ export const AI_ANIME_CHARACTERS: AiAnimeCharacter[] = [
       isMaleMouth: false,
       leftEye: {
         cx: 43.09,
-        cy: 33.82,
-        rx: 2.85,
-        ry: 1.52,
+        cy: 33.62,
+        rx: 3.05,
+        ry: 1.85,
         irisSrc: '/assets/anime/eyes/hana_left_iris.png',
-        irisSize: 3.55,
+        irisSize: 3.7,
         blinkLeft: 38.6,
-        blinkTop: 30.9,
-        blinkWidth: 8.6,
-        blinkHeight: 4.9,
+        blinkTop: 30.8,
+        blinkWidth: 8.8,
+        blinkHeight: 5.2,
       },
       rightEye: {
         cx: 57.08,
-        cy: 33.82,
-        rx: 2.85,
-        ry: 1.52,
+        cy: 33.62,
+        rx: 3.05,
+        ry: 1.85,
         irisSrc: '/assets/anime/eyes/hana_right_iris.png',
-        irisSize: 3.55,
+        irisSize: 3.7,
         blinkLeft: 52.8,
-        blinkTop: 30.9,
-        blinkWidth: 8.6,
-        blinkHeight: 4.9,
+        blinkTop: 30.8,
+        blinkWidth: 8.8,
+        blinkHeight: 5.2,
       },
       mouth: {
         left: 43.9453,
@@ -284,160 +361,352 @@ export const AI_ANIME_CHARACTERS: AiAnimeCharacter[] = [
   },
   {
     id: 'rina',
+    baseId: 'rina',
     name: 'Rina',
     role: 'Analis Emas & FX',
     gender: 'female',
+    originLabel: 'Jepang',
+    themeKind: 'country',
     description: 'Rambut perak rapi, gaya tenang dan fokus pada setup presisi tinggi.',
     avatarSrc: '/assets/anime/anime_rina_transparent.png',
+    hairMaskSrc: '/assets/anime/masks/rina_hair_mask.png',
+    outfitMaskSrc: '/assets/anime/masks/rina_outfit_mask.png',
     hasVisemes: false,
-    recommendedVoiceId: 'amy',
+    recommendedVoiceId: 'tts-ja',
     accentLabel: 'Tenang',
     defaultMotion: 'calm',
     faceRig: {
-      skinHex: '#fce0ca',
-      lidSkinHex: '#fde1cb',
+      skinHex: '#fbdcc5',
+      lidSkinHex: '#fde0cb',
       scleraHex: '#fcf8f0',
-      lashHex: '#33150c',
+      lashHex: '#3c2017',
       lipHex: '#df917f',
-      innerMouthHex: '#8d3f3a',
-      tongueHex: '#e88d88',
+      innerMouthHex: '#92423d',
+      tongueHex: '#ea918b',
       hasTeethHint: true,
       isMaleMouth: false,
       leftEye: {
-        cx: 43.64,
-        cy: 30.58,
-        rx: 2.58,
-        ry: 1.38,
+        cx: 43.42,
+        cy: 30.38,
+        rx: 2.95,
+        ry: 1.62,
         irisSrc: '/assets/anime/eyes/rina_left_iris.png',
-        irisSize: 3.3,
-        blinkLeft: 39.4,
+        irisSize: 3.52,
+        blinkLeft: 39.2,
         blinkTop: 27.9,
-        blinkWidth: 8.0,
-        blinkHeight: 4.4,
+        blinkWidth: 8.4,
+        blinkHeight: 4.8,
       },
       rightEye: {
-        cx: 56.33,
-        cy: 30.58,
-        rx: 2.58,
-        ry: 1.38,
+        cx: 56.55,
+        cy: 30.38,
+        rx: 2.95,
+        ry: 1.62,
         irisSrc: '/assets/anime/eyes/rina_right_iris.png',
-        irisSize: 3.3,
-        blinkLeft: 52.6,
+        irisSize: 3.52,
+        blinkLeft: 52.4,
         blinkTop: 27.9,
-        blinkWidth: 8.0,
-        blinkHeight: 4.4,
+        blinkWidth: 8.4,
+        blinkHeight: 4.8,
       },
       mouth: {
-        left: 43.8,
-        top: 38.4,
-        width: 12.4,
-        height: 4.1,
+        left: 44.1,
+        top: 38.45,
+        width: 11.2,
+        height: 3.1,
       },
       bodyPivotY: '84%',
     },
   },
   {
     id: 'sora',
+    baseId: 'sora',
     name: 'Sora',
     role: 'Strategis SMC',
     gender: 'male',
+    originLabel: 'Global',
+    themeKind: 'global',
     description: 'Mentor pria analitis untuk struktur pasar, order block, dan likuiditas.',
     avatarSrc: '/assets/anime/anime_sora_transparent.png',
+    hairMaskSrc: '/assets/anime/masks/sora_hair_mask.png',
+    outfitMaskSrc: '/assets/anime/masks/sora_outfit_mask.png',
     hasVisemes: false,
     recommendedVoiceId: 'noah',
     accentLabel: 'Tegas',
     defaultMotion: 'analytical',
     faceRig: {
-      skinHex: '#fbd6b9',
-      lidSkinHex: '#f6d0b2',
+      skinHex: '#fad5b7',
+      lidSkinHex: '#f6d1b3',
       scleraHex: '#fcfaf4',
-      lashHex: '#1f1316',
+      lashHex: '#251718',
       lipHex: '#c7836c',
-      innerMouthHex: '#6f322f',
-      tongueHex: '#b8625c',
+      innerMouthHex: '#733532',
+      tongueHex: '#bd6760',
       hasTeethHint: false,
       isMaleMouth: true,
       leftEye: {
-        cx: 44.78,
-        cy: 28.54,
-        rx: 2.22,
-        ry: 0.85,
+        cx: 45.02,
+        cy: 28.45,
+        rx: 2.65,
+        ry: 1.05,
         irisSrc: '/assets/anime/eyes/sora_left_iris.png',
-        irisSize: 2.08,
-        blinkLeft: 41.4,
+        irisSize: 2.15,
+        blinkLeft: 41.3,
         blinkTop: 26.8,
-        blinkWidth: 6.4,
-        blinkHeight: 2.9,
+        blinkWidth: 6.9,
+        blinkHeight: 3.2,
       },
       rightEye: {
-        cx: 55.66,
-        cy: 28.54,
-        rx: 2.22,
-        ry: 0.85,
+        cx: 55.4,
+        cy: 28.45,
+        rx: 2.65,
+        ry: 1.05,
         irisSrc: '/assets/anime/eyes/sora_right_iris.png',
-        irisSize: 2.08,
-        blinkLeft: 52.3,
+        irisSize: 2.15,
+        blinkLeft: 52.1,
         blinkTop: 26.8,
-        blinkWidth: 6.4,
-        blinkHeight: 2.9,
+        blinkWidth: 6.9,
+        blinkHeight: 3.2,
       },
       mouth: {
-        left: 43.8,
-        top: 37.65,
-        width: 12.6,
-        height: 3.4,
+        left: 44.8,
+        top: 37.85,
+        width: 11.0,
+        height: 2.95,
       },
       bodyPivotY: '84%',
     },
   },
   {
     id: 'yuki',
+    baseId: 'yuki',
     name: 'Yuki',
     role: 'Analis Kuantitatif',
     gender: 'female',
+    originLabel: 'Mandarin',
+    themeKind: 'country',
     description: 'Pendekatan berbasis data, probabilitas, dan manajemen risiko disiplin.',
     avatarSrc: '/assets/anime/anime_yuki_transparent.png',
+    hairMaskSrc: '/assets/anime/masks/yuki_hair_mask.png',
+    outfitMaskSrc: '/assets/anime/masks/yuki_outfit_mask.png',
     hasVisemes: false,
-    recommendedVoiceId: 'emma',
+    recommendedVoiceId: 'tts-zhcn',
     accentLabel: 'Cerdas',
     defaultMotion: 'analytical',
     faceRig: {
       skinHex: '#fce5d3',
-      lidSkinHex: '#f8e6d8',
+      lidSkinHex: '#f8e2d0',
       scleraHex: '#fcf9f3',
       lashHex: '#3e2b1d',
       lipHex: '#d98c80',
-      innerMouthHex: '#8d3b38',
-      tongueHex: '#e38885',
+      innerMouthHex: '#92403c',
+      tongueHex: '#e68c88',
       hasTeethHint: true,
       isMaleMouth: false,
       leftEye: {
         cx: 43.2,
-        cy: 36.12,
-        rx: 2.55,
-        ry: 1.48,
+        cy: 35.65,
+        rx: 3.1,
+        ry: 2.1,
         irisSrc: '/assets/anime/eyes/yuki_left_iris.png',
-        irisSize: 3.52,
-        blinkLeft: 39.4,
-        blinkTop: 33.8,
-        blinkWidth: 7.4,
-        blinkHeight: 4.3,
+        irisSize: 3.9,
+        blinkLeft: 39.2,
+        blinkTop: 33.4,
+        blinkWidth: 7.9,
+        blinkHeight: 4.8,
       },
       rightEye: {
         cx: 56.85,
-        cy: 36.12,
-        rx: 2.55,
-        ry: 1.48,
+        cy: 35.65,
+        rx: 3.1,
+        ry: 2.1,
         irisSrc: '/assets/anime/eyes/yuki_right_iris.png',
-        irisSize: 3.52,
-        blinkLeft: 53.2,
-        blinkTop: 33.8,
-        blinkWidth: 7.4,
-        blinkHeight: 4.3,
+        irisSize: 3.9,
+        blinkLeft: 53.0,
+        blinkTop: 33.4,
+        blinkWidth: 7.9,
+        blinkHeight: 4.8,
       },
       mouth: {
-        left: 44.0,
-        top: 44.9,
+        left: 44.7,
+        top: 44.85,
+        width: 11.2,
+        height: 3.1,
+      },
+      bodyPivotY: '84%',
+    },
+  },
+  {
+    id: 'kenji',
+    baseId: 'kenji',
+    name: 'Kenji',
+    role: 'Mentor Makro Senior',
+    gender: 'male',
+    originLabel: 'Global',
+    themeKind: 'global',
+    description: 'Strategis senior berwibawa untuk tren besar dan berita ekonomi global.',
+    avatarSrc: '/assets/anime/anime_kenji_transparent.png',
+    hairMaskSrc: '/assets/anime/masks/kenji_hair_mask.png',
+    outfitMaskSrc: '/assets/anime/masks/kenji_outfit_mask.png',
+    hasVisemes: false,
+    recommendedVoiceId: 'david',
+    accentLabel: 'Senior',
+    defaultMotion: 'authoritative',
+    faceRig: {
+      skinHex: '#f4d3ba',
+      lidSkinHex: '#f5d7bf',
+      scleraHex: '#fbf9f6',
+      lashHex: '#2a1a14',
+      lipHex: '#bc8572',
+      innerMouthHex: '#6a3230',
+      tongueHex: '#b2645e',
+      hasTeethHint: false,
+      isMaleMouth: true,
+      leftEye: {
+        cx: 46.1,
+        cy: 23.15,
+        rx: 1.98,
+        ry: 0.78,
+        irisSrc: '/assets/anime/eyes/kenji_left_iris.png',
+        irisSize: 1.76,
+        blinkLeft: 43.3,
+        blinkTop: 21.8,
+        blinkWidth: 5.1,
+        blinkHeight: 2.35,
+      },
+      rightEye: {
+        cx: 54.15,
+        cy: 23.15,
+        rx: 1.98,
+        ry: 0.78,
+        irisSrc: '/assets/anime/eyes/kenji_right_iris.png',
+        irisSize: 1.76,
+        blinkLeft: 51.7,
+        blinkTop: 21.8,
+        blinkWidth: 5.1,
+        blinkHeight: 2.35,
+      },
+      mouth: {
+        left: 45.4,
+        top: 30.15,
+        width: 9.0,
+        height: 2.75,
+      },
+      bodyPivotY: '88%',
+    },
+  },
+  {
+    id: 'mika',
+    baseId: 'mika',
+    name: 'Mika',
+    role: 'Pelatih Scalping',
+    gender: 'female',
+    originLabel: 'Thailand',
+    themeKind: 'country',
+    description: 'Energik, ramah, dan cepat merangkum momentum timeframe kecil.',
+    avatarSrc: '/assets/anime/anime_mika_transparent.png',
+    hairMaskSrc: '/assets/anime/masks/mika_hair_mask.png',
+    outfitMaskSrc: '/assets/anime/masks/mika_outfit_mask.png',
+    hasVisemes: false,
+    recommendedVoiceId: 'tts-th',
+    accentLabel: 'Energik',
+    defaultMotion: 'energetic',
+    faceRig: {
+      skinHex: '#fee4ce',
+      lidSkinHex: '#fee4cd',
+      scleraHex: '#fefbf5',
+      lashHex: '#4e2210',
+      lipHex: '#df8572',
+      innerMouthHex: '#9c403a',
+      tongueHex: '#ee918a',
+      hasTeethHint: true,
+      isMaleMouth: false,
+      leftEye: {
+        cx: 44.15,
+        cy: 26.85,
+        rx: 2.95,
+        ry: 1.95,
+        irisSrc: '/assets/anime/eyes/mika_left_iris.png',
+        irisSize: 3.55,
+        blinkLeft: 40.5,
+        blinkTop: 24.4,
+        blinkWidth: 7.5,
+        blinkHeight: 4.9,
+      },
+      rightEye: {
+        cx: 56.1,
+        cy: 26.85,
+        rx: 2.95,
+        ry: 1.95,
+        irisSrc: '/assets/anime/eyes/mika_right_iris.png',
+        irisSize: 3.55,
+        blinkLeft: 52.3,
+        blinkTop: 24.4,
+        blinkWidth: 7.5,
+        blinkHeight: 4.9,
+      },
+      mouth: {
+        left: 45.3,
+        top: 34.4,
+        width: 10.3,
+        height: 3.0,
+      },
+      bodyPivotY: '88%',
+    },
+  },
+  {
+    id: 'amina',
+    baseId: 'amina',
+    name: 'Amina',
+    role: 'Strategis SMC AR',
+    gender: 'female',
+    originLabel: 'Arab',
+    themeKind: 'country',
+    description: 'Berhijab sutra zamrud elegan dengan blazer krem dan gaya analisis berwibawa.',
+    avatarSrc: '/assets/anime/anime_amina_transparent.png',
+    hairMaskSrc: '/assets/anime/masks/amina_hair_mask.png',
+    outfitMaskSrc: '/assets/anime/masks/amina_outfit_mask.png',
+    hasVisemes: false,
+    recommendedVoiceId: 'tts-ar',
+    accentLabel: 'Elegan',
+    defaultMotion: 'authoritative',
+    faceRig: {
+      skinHex: '#e3b084',
+      lidSkinHex: '#e1ab80',
+      scleraHex: '#fcf8f2',
+      lashHex: '#2f1a14',
+      lipHex: '#c16e5e',
+      innerMouthHex: '#7d3430',
+      tongueHex: '#cf746e',
+      hasTeethHint: true,
+      isMaleMouth: false,
+      leftEye: {
+        cx: 43.0,
+        cy: 37.2,
+        rx: 3.1,
+        ry: 1.7,
+        irisSrc: '',
+        irisSize: 3.4,
+        blinkLeft: 38.0,
+        blinkTop: 35.0,
+        blinkWidth: 9.8,
+        blinkHeight: 4.8,
+      },
+      rightEye: {
+        cx: 57.2,
+        cy: 37.2,
+        rx: 3.1,
+        ry: 1.7,
+        irisSrc: '',
+        irisSize: 3.4,
+        blinkLeft: 52.4,
+        blinkTop: 35.0,
+        blinkWidth: 9.8,
+        blinkHeight: 4.8,
+      },
+      mouth: {
+        left: 44.2,
+        top: 48.0,
         width: 12.2,
         height: 4.0,
       },
@@ -445,244 +714,1223 @@ export const AI_ANIME_CHARACTERS: AiAnimeCharacter[] = [
     },
   },
   {
-    id: 'kenji',
-    name: 'Kenji',
-    role: 'Mentor Makro Senior',
-    gender: 'male',
-    description: 'Strategis senior berwibawa untuk tren besar dan berita ekonomi global.',
-    avatarSrc: '/assets/anime/anime_kenji_transparent.png',
-    hasVisemes: false,
-    recommendedVoiceId: 'david',
-    accentLabel: 'Senior',
-    defaultMotion: 'authoritative',
-    faceRig: {
-      skinHex: '#f9dbc3',
-      lidSkinHex: '#e9ccba',
-      scleraHex: '#fbf9f6',
-      lashHex: '#2a1a14',
-      lipHex: '#bc8572',
-      innerMouthHex: '#632e2c',
-      tongueHex: '#ac5e59',
-      hasTeethHint: false,
-      isMaleMouth: true,
-      leftEye: {
-        cx: 45.78,
-        cy: 23.22,
-        rx: 1.62,
-        ry: 0.56,
-        irisSrc: '/assets/anime/eyes/kenji_left_iris.png',
-        irisSize: 1.52,
-        blinkLeft: 43.2,
-        blinkTop: 21.8,
-        blinkWidth: 4.8,
-        blinkHeight: 2.15,
-      },
-      rightEye: {
-        cx: 54.48,
-        cy: 23.22,
-        rx: 1.62,
-        ry: 0.56,
-        irisSrc: '/assets/anime/eyes/kenji_right_iris.png',
-        irisSize: 1.52,
-        blinkLeft: 52.0,
-        blinkTop: 21.8,
-        blinkWidth: 4.8,
-        blinkHeight: 2.15,
-      },
-      mouth: {
-        left: 45.4,
-        top: 30.0,
-        width: 9.4,
-        height: 3.3,
-      },
-      bodyPivotY: '88%',
-    },
-  },
-  {
-    id: 'mika',
-    name: 'Mika',
-    role: 'Pelatih Scalping',
+    id: 'ananya',
+    baseId: 'ananya',
+    name: 'Ananya',
+    role: 'Strategis Volatilitas HI',
     gender: 'female',
-    description: 'Energik, ramah, dan cepat merangkum momentum timeframe kecil.',
-    avatarSrc: '/assets/anime/anime_mika_transparent.png',
+    originLabel: 'India',
+    themeKind: 'country',
+    description: 'Penampilan khas Asia Selatan dengan bindi emas, anting jhumka, dan blazer safron.',
+    avatarSrc: '/assets/anime/anime_ananya_transparent.png',
+    hairMaskSrc: '/assets/anime/masks/ananya_hair_mask.png',
+    outfitMaskSrc: '/assets/anime/masks/ananya_outfit_mask.png',
     hasVisemes: false,
-    recommendedVoiceId: 'lily',
-    accentLabel: 'Energik',
+    recommendedVoiceId: 'tts-hi',
+    accentLabel: 'Ekspresif',
     defaultMotion: 'energetic',
     faceRig: {
-      skinHex: '#ffe5ce',
-      lidSkinHex: '#ffebd8',
-      scleraHex: '#fefbf5',
-      lashHex: '#4e2210',
-      lipHex: '#df8572',
-      innerMouthHex: '#973c37',
-      tongueHex: '#ee8d86',
+      skinHex: '#d3926d',
+      lidSkinHex: '#d1926e',
+      scleraHex: '#fcf8f2',
+      lashHex: '#2d1610',
+      lipHex: '#c66f5a',
+      innerMouthHex: '#762e29',
+      tongueHex: '#cf6f68',
       hasTeethHint: true,
       isMaleMouth: false,
       leftEye: {
-        cx: 44.38,
-        cy: 27.28,
-        rx: 2.48,
-        ry: 1.48,
-        irisSrc: '/assets/anime/eyes/mika_left_iris.png',
-        irisSize: 3.38,
-        blinkLeft: 40.7,
-        blinkTop: 24.7,
-        blinkWidth: 7.2,
-        blinkHeight: 4.6,
+        cx: 42.3,
+        cy: 33.8,
+        rx: 3.2,
+        ry: 1.8,
+        irisSrc: '',
+        irisSize: 3.5,
+        blinkLeft: 36.8,
+        blinkTop: 31.3,
+        blinkWidth: 10.6,
+        blinkHeight: 5.0,
       },
       rightEye: {
-        cx: 55.88,
-        cy: 27.28,
-        rx: 2.48,
-        ry: 1.48,
-        irisSrc: '/assets/anime/eyes/mika_right_iris.png',
-        irisSize: 3.38,
-        blinkLeft: 52.3,
-        blinkTop: 24.7,
-        blinkWidth: 7.2,
-        blinkHeight: 4.6,
+        cx: 57.5,
+        cy: 33.8,
+        rx: 3.2,
+        ry: 1.8,
+        irisSrc: '',
+        irisSize: 3.5,
+        blinkLeft: 52.2,
+        blinkTop: 31.3,
+        blinkWidth: 10.6,
+        blinkHeight: 5.0,
+      },
+      mouth: {
+        left: 44.2,
+        top: 45.2,
+        width: 12.2,
+        height: 4.1,
+      },
+      bodyPivotY: '84%',
+    },
+  },
+  {
+    id: 'minjun',
+    baseId: 'minjun',
+    name: 'Minjun',
+    role: 'Analis Sinyal KR',
+    gender: 'male',
+    originLabel: 'Korea Selatan',
+    themeKind: 'country',
+    description: 'Gaya modern Seoul dengan kacamata bulat tipis, rompi rajut, dan blazer navy.',
+    avatarSrc: '/assets/anime/anime_minjun_transparent.png',
+    hairMaskSrc: '/assets/anime/masks/minjun_hair_mask.png',
+    outfitMaskSrc: '/assets/anime/masks/minjun_outfit_mask.png',
+    hasVisemes: false,
+    recommendedVoiceId: 'tts-ko',
+    accentLabel: 'Presisi',
+    defaultMotion: 'balanced',
+    faceRig: {
+      skinHex: '#f8dcc6',
+      lidSkinHex: '#f7ddc6',
+      scleraHex: '#fcf9f5',
+      lashHex: '#2a1d19',
+      lipHex: '#c48d7e',
+      innerMouthHex: '#733834',
+      tongueHex: '#bf6c65',
+      hasTeethHint: false,
+      isMaleMouth: true,
+      leftEye: {
+        cx: 42.8,
+        cy: 36.6,
+        rx: 2.8,
+        ry: 1.35,
+        irisSrc: '',
+        irisSize: 2.6,
+        blinkLeft: 38.6,
+        blinkTop: 34.4,
+        blinkWidth: 8.6,
+        blinkHeight: 4.4,
+      },
+      rightEye: {
+        cx: 57.0,
+        cy: 36.6,
+        rx: 2.8,
+        ry: 1.35,
+        irisSrc: '',
+        irisSize: 2.6,
+        blinkLeft: 52.8,
+        blinkTop: 34.4,
+        blinkWidth: 8.6,
+        blinkHeight: 4.4,
+      },
+      mouth: {
+        left: 44.2,
+        top: 47.0,
+        width: 12.0,
+        height: 3.4,
+      },
+      bodyPivotY: '84%',
+    },
+  },
+  {
+    id: 'marco',
+    baseId: 'marco',
+    name: 'Marco',
+    role: 'Mentor Elegan IT',
+    gender: 'male',
+    originLabel: 'Italia',
+    themeKind: 'country',
+    description: 'Mentor matang Eropa berjanggut rapi dengan jas tweed zaitun dan saputangan merah.',
+    avatarSrc: '/assets/anime/anime_marco_transparent.png',
+    hairMaskSrc: '/assets/anime/masks/marco_hair_mask.png',
+    outfitMaskSrc: '/assets/anime/masks/marco_outfit_mask.png',
+    hasVisemes: false,
+    recommendedVoiceId: 'tts-it',
+    accentLabel: 'Klasik',
+    defaultMotion: 'authoritative',
+    faceRig: {
+      skinHex: '#d29262',
+      lidSkinHex: '#d19165',
+      scleraHex: '#fcf8f2',
+      lashHex: '#2a1c15',
+      lipHex: '#a96847',
+      innerMouthHex: '#632a24',
+      tongueHex: '#a85a50',
+      hasTeethHint: false,
+      isMaleMouth: true,
+      leftEye: {
+        cx: 43.1,
+        cy: 34.4,
+        rx: 2.7,
+        ry: 1.2,
+        irisSrc: '',
+        irisSize: 2.4,
+        blinkLeft: 39.2,
+        blinkTop: 32.5,
+        blinkWidth: 8.0,
+        blinkHeight: 3.8,
+      },
+      rightEye: {
+        cx: 56.8,
+        cy: 34.4,
+        rx: 2.7,
+        ry: 1.2,
+        irisSrc: '',
+        irisSize: 2.4,
+        blinkLeft: 52.8,
+        blinkTop: 32.5,
+        blinkWidth: 8.0,
+        blinkHeight: 3.8,
       },
       mouth: {
         left: 44.0,
-        top: 34.0,
-        width: 11.4,
-        height: 3.7,
+        top: 44.8,
+        width: 12.4,
+        height: 3.6,
       },
-      bodyPivotY: '88%',
+      bodyPivotY: '86%',
+    },
+  },
+  {
+    id: 'robo_sleek',
+    baseId: 'robo_sleek',
+    name: 'Aegis',
+    role: 'Unit Android Futuristik',
+    gender: 'robot',
+    isRobot: true,
+    robotLedHex: '#40fcf8',
+    robotMouthStyle: 'waveform',
+    originLabel: 'Android AI',
+    themeKind: 'robot',
+    description: 'Android keramik putih-titanium asli dengan mata optik LED & gelombang suara digital.',
+    avatarSrc: '/assets/anime/anime_robo_sleek_transparent.png',
+    hairMaskSrc: '',
+    outfitMaskSrc: '',
+    hasVisemes: false,
+    recommendedVoiceId: 'tts-robosoft-one',
+    accentLabel: 'Sintetik',
+    defaultMotion: 'synthetic',
+    faceRig: {
+      skinHex: '#2c4152',
+      lidSkinHex: '#2c4152',
+      scleraHex: '#273a4a',
+      lashHex: '#40fcf8',
+      lipHex: '#40fcf8',
+      innerMouthHex: '#263848',
+      tongueHex: '#40fcf8',
+      hasTeethHint: false,
+      isMaleMouth: false,
+      leftEye: {
+        cx: 42.3,
+        cy: 34.2,
+        rx: 3.1,
+        ry: 2.6,
+        irisSrc: '',
+        irisSize: 3.2,
+        blinkLeft: 39.2,
+        blinkTop: 31.2,
+        blinkWidth: 6.2,
+        blinkHeight: 6.0,
+      },
+      rightEye: {
+        cx: 57.5,
+        cy: 34.2,
+        rx: 3.1,
+        ry: 2.6,
+        irisSrc: '',
+        irisSize: 3.2,
+        blinkLeft: 54.4,
+        blinkTop: 31.2,
+        blinkWidth: 6.2,
+        blinkHeight: 6.0,
+      },
+      mouth: {
+        left: 44.5,
+        top: 41.2,
+        width: 11.2,
+        height: 4.0,
+      },
+      bodyPivotY: '84%',
+    },
+  },
+  {
+    id: 'robo_titan',
+    baseId: 'robo_titan',
+    name: 'Kairo',
+    role: 'Unit Mecha Eksekutif',
+    gender: 'robot',
+    isRobot: true,
+    robotLedHex: '#f5b041',
+    robotMouthStyle: 'equalizer',
+    originLabel: 'Mecha AI',
+    themeKind: 'robot',
+    description: 'Robot mecha baja gunmetal berat dengan optik LED visor & equalizer suara digital.',
+    avatarSrc: '/assets/anime/anime_robo_titan_transparent.png',
+    hairMaskSrc: '',
+    outfitMaskSrc: '',
+    hasVisemes: false,
+    recommendedVoiceId: 'tts-robosoft-four',
+    accentLabel: 'Mecha',
+    defaultMotion: 'synthetic',
+    faceRig: {
+      skinHex: '#1b242b',
+      lidSkinHex: '#1b242b',
+      scleraHex: '#1b242b',
+      lashHex: '#f5b041',
+      lipHex: '#f5b041',
+      innerMouthHex: '#282f34',
+      tongueHex: '#f5b041',
+      hasTeethHint: false,
+      isMaleMouth: true,
+      leftEye: {
+        cx: 43.9,
+        cy: 32.3,
+        rx: 3.6,
+        ry: 2.0,
+        irisSrc: '',
+        irisSize: 3.0,
+        blinkLeft: 40.2,
+        blinkTop: 30.2,
+        blinkWidth: 7.4,
+        blinkHeight: 4.2,
+      },
+      rightEye: {
+        cx: 56.5,
+        cy: 32.3,
+        rx: 3.6,
+        ry: 2.0,
+        irisSrc: '',
+        irisSize: 3.0,
+        blinkLeft: 52.8,
+        blinkTop: 30.2,
+        blinkWidth: 7.4,
+        blinkHeight: 4.2,
+      },
+      mouth: {
+        left: 43.8,
+        top: 39.6,
+        width: 12.8,
+        height: 4.6,
+      },
+      bodyPivotY: '86%',
     },
   },
 ];
 
-const CHARACTER_BY_ID = new Map(AI_ANIME_CHARACTERS.map((c) => [c.id, c]));
+const BASE_CHARACTER_MAP = new Map<BaseCharacterId, AiAnimeCharacter>(
+  AI_ANIME_CHARACTERS.map((c) => [c.baseId, c])
+);
 
-export function resolveAiCharacter(characterId?: string | null): AiAnimeCharacter {
-  const clean = typeof characterId === 'string' ? characterId.trim().toLowerCase() : '';
-  return CHARACTER_BY_ID.get(clean) || AI_ANIME_CHARACTERS[0];
+const SIGNATURE_VOICE_FOR_BASE = new Set<string>([
+  'tts-id',
+  'tts-ja',
+  'tts-zhcn',
+  'tts-th',
+  'tts-ar',
+  'tts-hi',
+  'tts-ko',
+  'tts-it',
+  'noah',
+  'david',
+]);
+
+// Curated anime-grade hair shades (blended cleanly via hair_mask without touching skin!)
+interface HairSwatch {
+  label: string;
+  hex: string;
+  blend?: 'color' | 'multiply' | 'soft-light' | 'hard-light';
+  opacity?: number;
 }
 
-// Explicit voice-to-character & motion assignments for curated personality alignment
-const EXPLICIT_VOICE_MAP: Record<string, { charId: string; motion: VoiceMotionProfileId }> = {
-  // Primary Language Voices
-  'tts-id': { charId: 'hana', motion: 'balanced' },
-  'tts-en': { charId: 'hana', motion: 'balanced' },
-  'tts-ja': { charId: 'rina', motion: 'calm' },
-  'tts-ko': { charId: 'rina', motion: 'calm' },
-  'tts-zhcn': { charId: 'yuki', motion: 'analytical' },
-  'tts-zhtw': { charId: 'rina', motion: 'calm' },
-  'tts-th': { charId: 'mika', motion: 'calm' },
-  'tts-vi': { charId: 'mika', motion: 'energetic' },
-  'tts-hi': { charId: 'mika', motion: 'energetic' },
-  'tts-ar': { charId: 'kenji', motion: 'authoritative' },
-  'tts-he': { charId: 'kenji', motion: 'authoritative' },
-  'tts-tr': { charId: 'mika', motion: 'balanced' },
-  'tts-ru': { charId: 'yuki', motion: 'authoritative' },
-  'tts-uk': { charId: 'hana', motion: 'balanced' },
-  'tts-de': { charId: 'yuki', motion: 'analytical' },
-  'tts-fr': { charId: 'rina', motion: 'calm' },
-  'tts-es': { charId: 'mika', motion: 'energetic' },
-  'tts-it': { charId: 'hana', motion: 'energetic' },
-  'tts-pt': { charId: 'mika', motion: 'energetic' },
-  'tts-nl': { charId: 'yuki', motion: 'balanced' },
-  'tts-pl': { charId: 'yuki', motion: 'analytical' },
-  'tts-cs': { charId: 'yuki', motion: 'analytical' },
-  'tts-da': { charId: 'rina', motion: 'calm' },
-  'tts-fi': { charId: 'yuki', motion: 'calm' },
-  'tts-el': { charId: 'hana', motion: 'balanced' },
-  'tts-hu': { charId: 'hana', motion: 'balanced' },
-  'tts-no': { charId: 'rina', motion: 'calm' },
-  'tts-ro': { charId: 'mika', motion: 'balanced' },
-  'tts-sv': { charId: 'yuki', motion: 'analytical' },
+const FEMALE_HAIR_SWATCHES: HairSwatch[] = [
+  { label: 'Safir Malam', hex: '#3458b8', blend: 'color', opacity: 0.92 },
+  { label: 'Sakura Rose', hex: '#e0609a', blend: 'color', opacity: 0.94 },
+  { label: 'Zamrud Jade', hex: '#1e9980', blend: 'color', opacity: 0.92 },
+  { label: 'Ungu Amethyst', hex: '#814cc9', blend: 'color', opacity: 0.92 },
+  { label: 'Emas Madu', hex: '#e09a28', blend: 'color', opacity: 0.9 },
+  { label: 'Merah Crimson', hex: '#c8324c', blend: 'color', opacity: 0.92 },
+  { label: 'Biru Es', hex: '#38a0dc', blend: 'color', opacity: 0.92 },
+  { label: 'Tembaga Senja', hex: '#d85c28', blend: 'color', opacity: 0.9 },
+  { label: 'Indigo Royal', hex: '#4650c4', blend: 'color', opacity: 0.94 },
+  { label: 'Lavender', hex: '#a46ce0', blend: 'color', opacity: 0.92 },
+  { label: 'Mint Turquoise', hex: '#2ab39d', blend: 'color', opacity: 0.9 },
+  { label: 'Koral Hangat', hex: '#e35e58', blend: 'color', opacity: 0.92 },
+  { label: 'Cokelat Espresso', hex: '#683f2c', blend: 'multiply', opacity: 0.62 },
+  { label: 'Teal Samudra', hex: '#1b7f9e', blend: 'color', opacity: 0.92 },
+  { label: 'Plum Anggun', hex: '#a23a7e', blend: 'color', opacity: 0.92 },
+  { label: 'Perunggu Emas', hex: '#c67d2e', blend: 'color', opacity: 0.9 },
+  { label: 'Slate Perak', hex: '#5f769c', blend: 'color', opacity: 0.9 },
+  { label: 'Magenta Velvet', hex: '#cc3d86', blend: 'color', opacity: 0.92 },
+  { label: 'Hijau Matcha', hex: '#649e46', blend: 'color', opacity: 0.88 },
+  { label: 'Peach Blossom', hex: '#e88266', blend: 'color', opacity: 0.92 },
+  { label: 'Biru Langit', hex: '#4f8fe0', blend: 'color', opacity: 0.92 },
+  { label: 'Berry Wine', hex: '#963058', blend: 'color', opacity: 0.92 },
+];
 
-  // Key Global Female
-  amy: { charId: 'rina', motion: 'calm' },
-  emma: { charId: 'yuki', motion: 'analytical' },
-  sophia: { charId: 'rina', motion: 'authoritative' },
-  sophie: { charId: 'rina', motion: 'calm' },
-  olivia: { charId: 'mika', motion: 'energetic' },
-  lily: { charId: 'mika', motion: 'energetic' },
-  mia: { charId: 'mika', motion: 'energetic' },
-  grace: { charId: 'rina', motion: 'calm' },
-  hannah: { charId: 'hana', motion: 'balanced' },
-  isabella: { charId: 'hana', motion: 'balanced' },
-  jennifer: { charId: 'hana', motion: 'balanced' },
-  beatrice: { charId: 'yuki', motion: 'analytical' },
-  camila: { charId: 'mika', motion: 'energetic' },
-  casey: { charId: 'mika', motion: 'energetic' },
-  ella: { charId: 'mika', motion: 'balanced' },
-  evie: { charId: 'rina', motion: 'calm' },
-  freya: { charId: 'mika', motion: 'energetic' },
-  isla: { charId: 'rina', motion: 'calm' },
-  ivy: { charId: 'mika', motion: 'energetic' },
-  julie: { charId: 'yuki', motion: 'balanced' },
-  katrina: { charId: 'yuki', motion: 'analytical' },
-  layla: { charId: 'mika', motion: 'energetic' },
-  phoebe: { charId: 'mika', motion: 'energetic' },
-  sally: { charId: 'yuki', motion: 'balanced' },
-  xena: { charId: 'mika', motion: 'authoritative' },
+const MALE_HAIR_SWATCHES: HairSwatch[] = [
+  { label: 'Biru Baja', hex: '#2c58a8', blend: 'soft-light', opacity: 0.9 },
+  { label: 'Espresso Hangat', hex: '#965230', blend: 'soft-light', opacity: 0.92 },
+  { label: 'Slate Perak', hex: '#8c9eb8', blend: 'soft-light', opacity: 0.88 },
+  { label: 'Zamrud Tua', hex: '#247e6a', blend: 'soft-light', opacity: 0.9 },
+  { label: 'Mahoni', hex: '#a6363e', blend: 'soft-light', opacity: 0.9 },
+  { label: 'Indigo Gelap', hex: '#4d48b0', blend: 'soft-light', opacity: 0.92 },
+  { label: 'Perunggu', hex: '#b07234', blend: 'soft-light', opacity: 0.88 },
+  { label: 'Teal Malam', hex: '#22728e', blend: 'soft-light', opacity: 0.9 },
+  { label: 'Plum Gelap', hex: '#823f82', blend: 'soft-light', opacity: 0.9 },
+  { label: 'Olive Kalem', hex: '#54783e', blend: 'soft-light', opacity: 0.88 },
+  { label: 'Kobalt Terang', hex: '#3474cc', blend: 'soft-light', opacity: 0.9 },
+  { label: 'Cendana Emas', hex: '#a47a44', blend: 'soft-light', opacity: 0.88 },
+  { label: 'Crimson Gelap', hex: '#992c46', blend: 'soft-light', opacity: 0.9 },
+  { label: 'Biru Es', hex: '#4296c2', blend: 'soft-light', opacity: 0.88 },
+  { label: 'Violet Tua', hex: '#6346a8', blend: 'soft-light', opacity: 0.9 },
+  { label: 'Arang Teal', hex: '#36686e', blend: 'soft-light', opacity: 0.88 },
+];
 
-  // Key Global Male
-  noah: { charId: 'sora', motion: 'analytical' },
-  ethan: { charId: 'sora', motion: 'energetic' },
-  leo: { charId: 'sora', motion: 'energetic' },
-  dylan: { charId: 'sora', motion: 'balanced' },
-  david: { charId: 'kenji', motion: 'authoritative' },
-  james: { charId: 'kenji', motion: 'authoritative' },
-  victor: { charId: 'kenji', motion: 'authoritative' },
-  william: { charId: 'kenji', motion: 'authoritative' },
-  henry: { charId: 'kenji', motion: 'calm' },
-  arthur: { charId: 'kenji', motion: 'authoritative' },
-  marcus: { charId: 'kenji', motion: 'authoritative' },
-  michael: { charId: 'kenji', motion: 'analytical' },
-  thomas: { charId: 'kenji', motion: 'authoritative' },
-  john: { charId: 'kenji', motion: 'authoritative' },
-  paul: { charId: 'kenji', motion: 'balanced' },
-  owen: { charId: 'sora', motion: 'calm' },
-  charlie: { charId: 'sora', motion: 'energetic' },
-  eric: { charId: 'sora', motion: 'analytical' },
-  freddie: { charId: 'sora', motion: 'energetic' },
-  jackson: { charId: 'sora', motion: 'energetic' },
-  jacob: { charId: 'sora', motion: 'balanced' },
-  joey: { charId: 'sora', motion: 'energetic' },
-  justin: { charId: 'sora', motion: 'energetic' },
-  kevin: { charId: 'sora', motion: 'analytical' },
-  matthew: { charId: 'sora', motion: 'balanced' },
-  max: { charId: 'sora', motion: 'energetic' },
-  quincy: { charId: 'sora', motion: 'analytical' },
-  sam: { charId: 'kenji', motion: 'calm' },
-  scott: { charId: 'sora', motion: 'authoritative' },
-  theo: { charId: 'sora', motion: 'calm' },
+interface OutfitSwatch {
+  hex: string;
+  blend?: 'color' | 'multiply' | 'soft-light' | 'hard-light';
+  opacity?: number;
+}
 
-  // Studio & Special Effects
-  'tts-adult-female--1-american-english-truvoice': { charId: 'yuki', motion: 'authoritative' },
-  'tts-adult-female--2-american-english-truvoice': { charId: 'rina', motion: 'calm' },
-  'tts-adult-male--1-american-english-truvoice': { charId: 'kenji', motion: 'authoritative' },
-  'tts-adult-male--2-american-english-truvoice': { charId: 'sora', motion: 'balanced' },
-  'tts-adult-male--3-american-english-truvoice': { charId: 'kenji', motion: 'authoritative' },
-  'tts-adult-male--4-american-english-truvoice': { charId: 'sora', motion: 'calm' },
-  'tts-adult-male--5-american-english-truvoice': { charId: 'sora', motion: 'energetic' },
-  'tts-adult-male--6-american-english-truvoice': { charId: 'kenji', motion: 'authoritative' },
-  'tts-adult-male--7-american-english-truvoice': { charId: 'kenji', motion: 'analytical' },
-  'tts-adult-male--8-american-english-truvoice': { charId: 'sora', motion: 'energetic' },
-  'tts-female-whisper': { charId: 'rina', motion: 'whisper' },
-  'tts-male-whisper': { charId: 'sora', motion: 'whisper' },
-  'tts-mary': { charId: 'hana', motion: 'balanced' },
-  'tts-mary-for-telephone': { charId: 'yuki', motion: 'analytical' },
-  'tts-mary-in-hall': { charId: 'rina', motion: 'calm' },
-  'tts-mary-in-space': { charId: 'rina', motion: 'whisper' },
-  'tts-mary-in-stadium': { charId: 'mika', motion: 'energetic' },
-  'tts-mike': { charId: 'sora', motion: 'balanced' },
-  'tts-mike-for-telephone': { charId: 'sora', motion: 'analytical' },
-  'tts-mike-in-hall': { charId: 'kenji', motion: 'calm' },
-  'tts-mike-in-space': { charId: 'kenji', motion: 'whisper' },
-  'tts-mike-in-stadium': { charId: 'sora', motion: 'energetic' },
-  'tts-robosoft-one': { charId: 'yuki', motion: 'synthetic' },
-  'tts-robosoft-two': { charId: 'sora', motion: 'synthetic' },
-  'tts-robosoft-three': { charId: 'yuki', motion: 'synthetic' },
-  'tts-robosoft-four': { charId: 'sora', motion: 'synthetic' },
-  'tts-robosoft-five': { charId: 'yuki', motion: 'synthetic' },
-  'tts-robosoft-six': { charId: 'kenji', motion: 'synthetic' },
-  'tts-sam': { charId: 'kenji', motion: 'authoritative' },
+const OUTFIT_SWATCHES: OutfitSwatch[] = [
+  { hex: '#1d4f9e', blend: 'hard-light', opacity: 0.7 }, // Royal Navy
+  { hex: '#146e5a', blend: 'hard-light', opacity: 0.72 }, // Institutional Emerald
+  { hex: '#a1223e', blend: 'hard-light', opacity: 0.72 }, // Imperial Crimson
+  { hex: '#5c2d96', blend: 'hard-light', opacity: 0.7 }, // Royal Amethyst
+  { hex: '#12708f', blend: 'hard-light', opacity: 0.72 }, // Deep Ocean Teal
+  { hex: '#b5561b', blend: 'hard-light', opacity: 0.68 }, // Terracotta Cognac
+  { hex: '#364d94', blend: 'hard-light', opacity: 0.72 }, // Diplomatic Indigo
+  { hex: '#406b2d', blend: 'hard-light', opacity: 0.68 }, // Olive Forest
+  { hex: '#9c2d68', blend: 'hard-light', opacity: 0.7 }, // Wine Berry
+  { hex: '#285e73', blend: 'hard-light', opacity: 0.72 }, // Slate Petrol
+  { hex: '#804828', blend: 'hard-light', opacity: 0.68 }, // Mocha Espresso
+  { hex: '#46388c', blend: 'hard-light', opacity: 0.72 }, // Midnight Violet
+  { hex: '#8c6218', blend: 'hard-light', opacity: 0.68 }, // Imperial Gold-Bronze
+  { hex: '#226685', blend: 'hard-light', opacity: 0.7 }, // Nordic Blue
+  { hex: '#7a2c50', blend: 'hard-light', opacity: 0.7 }, // Velvet Burgundy
+  { hex: '#2d7564', blend: 'hard-light', opacity: 0.7 }, // Hanbok Jade
+  { hex: '#9e3c2c', blend: 'hard-light', opacity: 0.7 }, // Vermilion Silk
+  { hex: '#4b5c6e', blend: 'hard-light', opacity: 0.66 }, // Steel Graphite
+];
+
+const FEMALE_BLUSH_SWATCHES: string[] = [
+  '#f4a6a6',
+  '#f5b09a',
+  '#eba0b8',
+  '#f2a38a',
+  '#e89bb0',
+  '#f6b8a8',
+];
+
+const IRIS_FILTERS: string[] = [
+  'none',
+  'hue-rotate(185deg) saturate(1.25)',
+  'hue-rotate(115deg) saturate(1.18)',
+  'hue-rotate(245deg) saturate(1.22)',
+  'hue-rotate(325deg) saturate(1.15)',
+  'hue-rotate(160deg) saturate(1.2)',
+  'hue-rotate(35deg) saturate(1.2)',
+  'hue-rotate(285deg) saturate(1.12)',
+  'hue-rotate(205deg) saturate(1.1)',
+  'saturate(0.45) brightness(1.06)',
+];
+
+// Unique persona assignment for every Language & Studio voice with cultural/country/robotic themes!
+interface VoicePersonaMeta {
+  name: string;
+  baseId: BaseCharacterId;
+  role: string;
+  originLabel: string;
+  themeKind: CharacterThemeKind;
+  motion: VoiceMotionProfileId;
+  hairHex?: string;
+  hairLabel?: string;
+  outfitHex?: string;
+  accentHex?: string;
+  secondaryHex?: string;
+  tertiaryHex?: string;
+  pinStyle?: CharacterPinStyle;
+  baseFilter?: string;
+  makeupBlushHex?: string;
+  genderOverride?: 'female' | 'male' | 'robot';
+}
+
+const LANGUAGE_PERSONAS: Record<string, VoicePersonaMeta> = {
+  'tts-id': {
+    name: 'Hana',
+    baseId: 'hana',
+    role: 'Analis Utama ID',
+    originLabel: 'Indonesia',
+    themeKind: 'country',
+    motion: 'balanced',
+    accentHex: '#dc2626',
+    secondaryHex: '#f8fafc',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f5b09a',
+  },
+  'tts-en': {
+    name: 'Chloe',
+    baseId: 'yuki',
+    role: 'Analis Global EN',
+    originLabel: 'Inggris / Global',
+    themeKind: 'country',
+    motion: 'analytical',
+    hairHex: '#d49a45',
+    hairLabel: 'Pirang Madu',
+    outfitHex: '#1d407a',
+    accentHex: '#1d4ed8',
+    secondaryHex: '#f8fafc',
+    tertiaryHex: '#dc2626',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f4a6a6',
+  },
+  'tts-ja': {
+    name: 'Rina',
+    baseId: 'rina',
+    role: 'Analis Emas JP',
+    originLabel: 'Jepang',
+    themeKind: 'country',
+    motion: 'calm',
+    accentHex: '#f8fafc',
+    secondaryHex: '#dc2626',
+    pinStyle: 'flag_circle',
+    makeupBlushHex: '#eba0b8',
+  },
+  'tts-ko': {
+    // Acoustically verified MALE (p50: 130 Hz) — native Korean portrait with glasses & knit vest
+    name: 'Minjun',
+    baseId: 'minjun',
+    role: 'Analis Sinyal KR',
+    originLabel: 'Korea Selatan',
+    themeKind: 'country',
+    motion: 'balanced',
+    accentHex: '#f8fafc',
+    secondaryHex: '#dc2626',
+    tertiaryHex: '#2563eb',
+    pinStyle: 'flag_circle',
+  },
+  'tts-zhcn': {
+    name: 'Yuki',
+    baseId: 'yuki',
+    role: 'Analis Kuantitatif ZH',
+    originLabel: 'Tiongkok',
+    themeKind: 'country',
+    motion: 'analytical',
+    accentHex: '#dc2626',
+    secondaryHex: '#facc15',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f5b09a',
+  },
+  'tts-zhtw': {
+    name: 'Mei',
+    baseId: 'hana',
+    role: 'Mentor Swing TW',
+    originLabel: 'Taiwan',
+    themeKind: 'country',
+    motion: 'calm',
+    hairHex: '#1e8c7e',
+    hairLabel: 'Jade Taiwan',
+    outfitHex: '#1e5e7a',
+    accentHex: '#1e40af',
+    secondaryHex: '#dc2626',
+    tertiaryHex: '#f8fafc',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f2a38a',
+  },
+  'tts-th': {
+    name: 'Mika',
+    baseId: 'mika',
+    role: 'Pelatih Scalping TH',
+    originLabel: 'Thailand',
+    themeKind: 'country',
+    motion: 'energetic',
+    accentHex: '#dc2626',
+    secondaryHex: '#f8fafc',
+    tertiaryHex: '#1d4ed8',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f5b09a',
+  },
+  'tts-vi': {
+    name: 'Linh',
+    baseId: 'rina',
+    role: 'Analis Intraday VI',
+    originLabel: 'Vietnam',
+    themeKind: 'country',
+    motion: 'balanced',
+    hairHex: '#d96e8c',
+    hairLabel: 'Teratai Pink',
+    outfitHex: '#a3233b',
+    accentHex: '#dc2626',
+    secondaryHex: '#facc15',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f4a6a6',
+  },
+  'tts-hi': {
+    // Native South Asian portrait with bindi, jhumka earrings & saffron blazer
+    name: 'Ananya',
+    baseId: 'ananya',
+    role: 'Strategis Volatilitas HI',
+    originLabel: 'India',
+    themeKind: 'country',
+    motion: 'energetic',
+    accentHex: '#f97316',
+    secondaryHex: '#f8fafc',
+    tertiaryHex: '#15803d',
+    pinStyle: 'flag_h',
+  },
+  'tts-ar': {
+    // Acoustically verified FEMALE (p50: 219 Hz) — native emerald hijab & cream blazer portrait
+    name: 'Amina',
+    baseId: 'amina',
+    role: 'Strategis SMC AR',
+    originLabel: 'Arab',
+    themeKind: 'country',
+    motion: 'authoritative',
+    accentHex: '#15803d',
+    secondaryHex: '#f8fafc',
+    tertiaryHex: '#eab308',
+    pinStyle: 'flag_h',
+  },
+  'tts-he': {
+    // Acoustically verified FEMALE (p50: 213 Hz)
+    name: 'Noa',
+    baseId: 'rina',
+    role: 'Mentor Makro HE',
+    originLabel: 'Mediterania Timur',
+    themeKind: 'country',
+    motion: 'calm',
+    hairHex: '#3c68a8',
+    hairLabel: 'Safir Biru',
+    outfitHex: '#1f4f94',
+    accentHex: '#2563eb',
+    secondaryHex: '#f8fafc',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#eba0b8',
+  },
+  'tts-tr': {
+    name: 'Selin',
+    baseId: 'amina',
+    role: 'Analis Momentum TR',
+    originLabel: 'Turki',
+    themeKind: 'country',
+    motion: 'balanced',
+    hairHex: '#9e2638',
+    hairLabel: 'Tulip Merah',
+    outfitHex: '#12738c',
+    accentHex: '#dc2626',
+    secondaryHex: '#f8fafc',
+    pinStyle: 'flag_circle',
+    makeupBlushHex: '#f2a38a',
+  },
+  'tts-ru': {
+    name: 'Anya',
+    baseId: 'yuki',
+    role: 'Analis Struktur RU',
+    originLabel: 'Rusia',
+    themeKind: 'country',
+    motion: 'authoritative',
+    hairHex: '#5fa2d6',
+    hairLabel: 'Es Moskow',
+    outfitHex: '#7d2440',
+    accentHex: '#f8fafc',
+    secondaryHex: '#2563eb',
+    tertiaryHex: '#dc2626',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f6b8a8',
+  },
+  'tts-uk': {
+    name: 'Olena',
+    baseId: 'rina',
+    role: 'Analis Risiko UK',
+    originLabel: 'Ukraina',
+    themeKind: 'country',
+    motion: 'balanced',
+    hairHex: '#e0a236',
+    hairLabel: 'Gandum Emas',
+    outfitHex: '#1d56a6',
+    accentHex: '#2563eb',
+    secondaryHex: '#facc15',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f5b09a',
+  },
+  'tts-de': {
+    name: 'Greta',
+    baseId: 'yuki',
+    role: 'Analis Presisi DE',
+    originLabel: 'Jerman',
+    themeKind: 'country',
+    motion: 'analytical',
+    hairHex: '#94623c',
+    hairLabel: 'Kastanye Jerman',
+    outfitHex: '#3f4654',
+    accentHex: '#18181b',
+    secondaryHex: '#dc2626',
+    tertiaryHex: '#eab308',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f4a6a6',
+  },
+  'tts-fr': {
+    name: 'Camille',
+    baseId: 'rina',
+    role: 'Mentor Elegan FR',
+    originLabel: 'Prancis',
+    themeKind: 'country',
+    motion: 'calm',
+    hairHex: '#8a468c',
+    hairLabel: 'Plum Paris',
+    outfitHex: '#1e3a78',
+    accentHex: '#1d4ed8',
+    secondaryHex: '#f8fafc',
+    tertiaryHex: '#dc2626',
+    pinStyle: 'flag_v',
+    makeupBlushHex: '#eba0b8',
+  },
+  'tts-es': {
+    name: 'Sofia',
+    baseId: 'ananya',
+    role: 'Pelatih Dinamis ES',
+    originLabel: 'Spanyol',
+    themeKind: 'country',
+    motion: 'energetic',
+    hairHex: '#8a2c24',
+    hairLabel: 'Carmine Spanyol',
+    outfitHex: '#9e2a2f',
+    accentHex: '#dc2626',
+    secondaryHex: '#eab308',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f2a38a',
+  },
+  'tts-it': {
+    // Acoustically verified MALE (p50: 122 Hz) — native bearded European portrait in olive tweed
+    name: 'Marco',
+    baseId: 'marco',
+    role: 'Mentor Elegan IT',
+    originLabel: 'Italia',
+    themeKind: 'country',
+    motion: 'authoritative',
+    accentHex: '#15803d',
+    secondaryHex: '#f8fafc',
+    tertiaryHex: '#dc2626',
+    pinStyle: 'flag_v',
+  },
+  'tts-pt': {
+    name: 'Bianca',
+    baseId: 'hana',
+    role: 'Analis Tren PT',
+    originLabel: 'Portugis',
+    themeKind: 'country',
+    motion: 'energetic',
+    hairHex: '#2c9678',
+    hairLabel: 'Zamrud Lisboa',
+    outfitHex: '#186e54',
+    accentHex: '#15803d',
+    secondaryHex: '#dc2626',
+    tertiaryHex: '#eab308',
+    pinStyle: 'flag_v',
+    makeupBlushHex: '#f5b09a',
+  },
+  'tts-nl': {
+    name: 'Lotte',
+    baseId: 'yuki',
+    role: 'Analis Netral NL',
+    originLabel: 'Belanda',
+    themeKind: 'country',
+    motion: 'balanced',
+    hairHex: '#d96e2c',
+    hairLabel: 'Oranye Belanda',
+    outfitHex: '#224f8c',
+    accentHex: '#dc2626',
+    secondaryHex: '#f8fafc',
+    tertiaryHex: '#1d4ed8',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f5b09a',
+  },
+  'tts-pl': {
+    // Acoustically verified MALE (p50: 124 Hz)
+    name: 'Marek',
+    baseId: 'minjun',
+    role: 'Analis Teknis PL',
+    originLabel: 'Polandia',
+    themeKind: 'country',
+    motion: 'analytical',
+    hairHex: '#7d8ba3',
+    hairLabel: 'Perak Warsawa',
+    outfitHex: '#8c283e',
+    accentHex: '#f8fafc',
+    secondaryHex: '#dc2626',
+    pinStyle: 'flag_h',
+  },
+  'tts-cs': {
+    name: 'Tereza',
+    baseId: 'rina',
+    role: 'Analis Data CS',
+    originLabel: 'Ceko',
+    themeKind: 'country',
+    motion: 'analytical',
+    hairHex: '#6b56b0',
+    hairLabel: 'Violet Praha',
+    outfitHex: '#2c538c',
+    accentHex: '#f8fafc',
+    secondaryHex: '#dc2626',
+    tertiaryHex: '#1d4ed8',
+    pinStyle: 'flag_v',
+    makeupBlushHex: '#f4a6a6',
+  },
+  'tts-da': {
+    name: 'Astrid',
+    baseId: 'yuki',
+    role: 'Mentor Tenang DA',
+    originLabel: 'Denmark',
+    themeKind: 'country',
+    motion: 'calm',
+    hairHex: '#c95c78',
+    hairLabel: 'Rose Nordic',
+    outfitHex: '#8f293a',
+    accentHex: '#dc2626',
+    secondaryHex: '#f8fafc',
+    pinStyle: 'flag_v',
+    makeupBlushHex: '#f6b8a8',
+  },
+  'tts-fi': {
+    name: 'Aino',
+    baseId: 'rina',
+    role: 'Analis Minimal FI',
+    originLabel: 'Finlandia',
+    themeKind: 'country',
+    motion: 'calm',
+    hairHex: '#4f8ec4',
+    hairLabel: 'Biru Danau',
+    outfitHex: '#22598a',
+    accentHex: '#f8fafc',
+    secondaryHex: '#1d4ed8',
+    pinStyle: 'flag_v',
+    makeupBlushHex: '#eba0b8',
+  },
+  'tts-el': {
+    name: 'Eleni',
+    baseId: 'hana',
+    role: 'Analis Siklus EL',
+    originLabel: 'Yunani',
+    themeKind: 'country',
+    motion: 'balanced',
+    hairHex: '#3d69c4',
+    hairLabel: 'Aegean Blue',
+    outfitHex: '#1c5ea3',
+    accentHex: '#2563eb',
+    secondaryHex: '#f8fafc',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f5b09a',
+  },
+  'tts-hu': {
+    name: 'Klara',
+    baseId: 'mika',
+    role: 'Mentor Adaptif HU',
+    originLabel: 'Hungaria',
+    themeKind: 'country',
+    motion: 'balanced',
+    hairHex: '#b34668',
+    hairLabel: 'Berry Budapest',
+    outfitHex: '#2d6b4e',
+    accentHex: '#dc2626',
+    secondaryHex: '#f8fafc',
+    tertiaryHex: '#15803d',
+    pinStyle: 'flag_h',
+    makeupBlushHex: '#f4a6a6',
+  },
+  'tts-no': {
+    name: 'Ingrid',
+    baseId: 'rina',
+    role: 'Analis Nordic NO',
+    originLabel: 'Norwegia',
+    themeKind: 'country',
+    motion: 'calm',
+    hairHex: '#5e76a6',
+    hairLabel: 'Fjord Slate',
+    outfitHex: '#24457d',
+    accentHex: '#dc2626',
+    secondaryHex: '#1e3a8a',
+    tertiaryHex: '#f8fafc',
+    pinStyle: 'flag_v',
+    makeupBlushHex: '#eba0b8',
+  },
+  'tts-ro': {
+    name: 'Ilinca',
+    baseId: 'hana',
+    role: 'Analis Aktif RO',
+    originLabel: 'Rumania',
+    themeKind: 'country',
+    motion: 'balanced',
+    hairHex: '#c98830',
+    hairLabel: 'Amber Karpatia',
+    outfitHex: '#274d9c',
+    accentHex: '#1d4ed8',
+    secondaryHex: '#facc15',
+    tertiaryHex: '#dc2626',
+    pinStyle: 'flag_v',
+    makeupBlushHex: '#f2a38a',
+  },
+  'tts-sv': {
+    name: 'Maja',
+    baseId: 'yuki',
+    role: 'Analis Kuantitatif SV',
+    originLabel: 'Swedia',
+    themeKind: 'country',
+    motion: 'analytical',
+    hairHex: '#d9b04c',
+    hairLabel: 'Emas Swedia',
+    outfitHex: '#1859a3',
+    accentHex: '#2563eb',
+    secondaryHex: '#facc15',
+    pinStyle: 'flag_v',
+    makeupBlushHex: '#f4a6a6',
+  },
+};
+
+const STUDIO_PERSONAS: Record<string, VoicePersonaMeta> = {
+  'tts-adult-female--1-american-english-truvoice': {
+    name: 'Claire',
+    baseId: 'yuki',
+    role: 'Penyiar Studio #1',
+    originLabel: 'Studio AS',
+    themeKind: 'broadcast',
+    motion: 'authoritative',
+    pinStyle: 'hall',
+    accentHex: '#ea580c',
+  },
+  'tts-adult-female--2-american-english-truvoice': {
+    // Acoustically verified LOW/MALE range (p50: 144 Hz)
+    name: 'Raymond',
+    baseId: 'sora',
+    role: 'Anchor Rendah #2',
+    originLabel: 'Studio AS',
+    themeKind: 'broadcast',
+    motion: 'calm',
+    pinStyle: 'hall',
+    accentHex: '#f59e0b',
+  },
+  'tts-adult-male--1-american-english-truvoice': {
+    name: 'Damien',
+    baseId: 'kenji',
+    role: 'Anchor Studio #1',
+    originLabel: 'Studio AS',
+    themeKind: 'broadcast',
+    motion: 'authoritative',
+    pinStyle: 'hall',
+    accentHex: '#ea580c',
+  },
+  'tts-adult-male--2-american-english-truvoice': {
+    name: 'Adrian',
+    baseId: 'sora',
+    role: 'Anchor Studio #2',
+    originLabel: 'Studio AS',
+    themeKind: 'broadcast',
+    motion: 'balanced',
+    pinStyle: 'hall',
+    accentHex: '#0284c7',
+  },
+  'tts-adult-male--3-american-english-truvoice': {
+    name: 'Roman',
+    baseId: 'kenji',
+    role: 'Anchor Studio #3',
+    originLabel: 'Studio AS',
+    themeKind: 'broadcast',
+    motion: 'authoritative',
+    pinStyle: 'hall',
+    accentHex: '#dc2626',
+  },
+  'tts-adult-male--4-american-english-truvoice': {
+    name: 'Julian',
+    baseId: 'sora',
+    role: 'Anchor Studio #4',
+    originLabel: 'Studio AS',
+    themeKind: 'broadcast',
+    motion: 'calm',
+    pinStyle: 'hall',
+    accentHex: '#10b981',
+  },
+  'tts-adult-male--5-american-english-truvoice': {
+    name: 'Caleb',
+    baseId: 'kenji',
+    role: 'Anchor Studio #5',
+    originLabel: 'Studio AS',
+    themeKind: 'broadcast',
+    motion: 'energetic',
+    pinStyle: 'hall',
+    accentHex: '#eab308',
+  },
+  'tts-adult-male--6-american-english-truvoice': {
+    name: 'Grant',
+    baseId: 'sora',
+    role: 'Anchor Studio #6',
+    originLabel: 'Studio AS',
+    themeKind: 'broadcast',
+    motion: 'authoritative',
+    pinStyle: 'hall',
+    accentHex: '#8b5cf6',
+  },
+  'tts-adult-male--7-american-english-truvoice': {
+    name: 'Nolan',
+    baseId: 'kenji',
+    role: 'Anchor Berita #7',
+    originLabel: 'Studio AS',
+    themeKind: 'broadcast',
+    motion: 'analytical',
+    pinStyle: 'hall',
+    accentHex: '#06b6d4',
+  },
+  'tts-adult-male--8-american-english-truvoice': {
+    name: 'Gavin',
+    baseId: 'sora',
+    role: 'Anchor Studio #8',
+    originLabel: 'Studio AS',
+    themeKind: 'broadcast',
+    motion: 'energetic',
+    pinStyle: 'hall',
+    accentHex: '#f97316',
+  },
+  'tts-female-whisper': {
+    name: 'Vesper',
+    baseId: 'rina',
+    role: 'Vokal Bisikan Halus',
+    originLabel: 'Bisikan',
+    themeKind: 'whisper',
+    motion: 'whisper',
+    hairHex: '#9d7be0',
+    hairLabel: 'Violet Senja',
+    outfitHex: '#43306e',
+    pinStyle: 'whisper',
+    accentHex: '#a855f7',
+    baseFilter: 'saturate(0.88) brightness(1.02)',
+    makeupBlushHex: '#eba0b8',
+  },
+  'tts-male-whisper': {
+    name: 'Shade',
+    baseId: 'sora',
+    role: 'Vokal Bisikan Dalam',
+    originLabel: 'Bisikan',
+    themeKind: 'whisper',
+    motion: 'whisper',
+    hairHex: '#5c548c',
+    hairLabel: 'Indigo Bayang',
+    outfitHex: '#2f2957',
+    pinStyle: 'whisper',
+    accentHex: '#6366f1',
+    baseFilter: 'saturate(0.82) brightness(0.98)',
+  },
+  'tts-mary': {
+    name: 'Mary',
+    baseId: 'hana',
+    role: 'Mentor Klasik',
+    originLabel: 'Klasik',
+    themeKind: 'broadcast',
+    motion: 'balanced',
+    pinStyle: 'hall',
+    accentHex: '#d97706',
+  },
+  'tts-mary-for-telephone': {
+    name: 'Celine',
+    baseId: 'yuki',
+    role: 'Operator Telepon',
+    originLabel: 'Telepon',
+    themeKind: 'broadcast',
+    motion: 'analytical',
+    pinStyle: 'comms',
+    accentHex: '#10b981',
+  },
+  'tts-mary-in-hall': {
+    name: 'Tessa',
+    baseId: 'rina',
+    role: 'Presenter Aula',
+    originLabel: 'Aula',
+    themeKind: 'broadcast',
+    motion: 'calm',
+    pinStyle: 'hall',
+    accentHex: '#f59e0b',
+  },
+  'tts-mary-in-space': {
+    name: 'Aurora',
+    baseId: 'hana',
+    role: 'Vokal Ruang Luas',
+    originLabel: 'Antariksa',
+    themeKind: 'whisper',
+    motion: 'whisper',
+    hairHex: '#3aa8e0',
+    hairLabel: 'Nebula Cyan',
+    outfitHex: '#1e2c6b',
+    pinStyle: 'space',
+    accentHex: '#38bdf8',
+    baseFilter: 'saturate(0.88) hue-rotate(-6deg) brightness(1.04)',
+    makeupBlushHex: '#eba0b8',
+  },
+  'tts-mary-in-stadium': {
+    name: 'Veronica',
+    baseId: 'mika',
+    role: 'Announcer Stadion',
+    originLabel: 'Stadion',
+    themeKind: 'broadcast',
+    motion: 'energetic',
+    pinStyle: 'stadium',
+    accentHex: '#ef4444',
+  },
+  'tts-mike': {
+    name: 'Mike',
+    baseId: 'sora',
+    role: 'Mentor Klasik',
+    originLabel: 'Klasik',
+    themeKind: 'broadcast',
+    motion: 'balanced',
+    pinStyle: 'hall',
+    accentHex: '#d97706',
+  },
+  'tts-mike-for-telephone': {
+    name: 'Darius',
+    baseId: 'kenji',
+    role: 'Operator Telepon',
+    originLabel: 'Telepon',
+    themeKind: 'broadcast',
+    motion: 'analytical',
+    pinStyle: 'comms',
+    accentHex: '#10b981',
+  },
+  'tts-mike-in-hall': {
+    name: 'Cyrus',
+    baseId: 'sora',
+    role: 'Presenter Aula',
+    originLabel: 'Aula',
+    themeKind: 'broadcast',
+    motion: 'calm',
+    pinStyle: 'hall',
+    accentHex: '#f59e0b',
+  },
+  'tts-mike-in-space': {
+    name: 'Orion',
+    baseId: 'kenji',
+    role: 'Vokal Ruang Luas',
+    originLabel: 'Antariksa',
+    themeKind: 'whisper',
+    motion: 'whisper',
+    hairHex: '#3e84d6',
+    hairLabel: 'Astral Biru',
+    outfitHex: '#1d2d66',
+    pinStyle: 'space',
+    accentHex: '#38bdf8',
+    baseFilter: 'saturate(0.82) brightness(1.03)',
+  },
+  'tts-mike-in-stadium': {
+    name: 'Axel',
+    baseId: 'sora',
+    role: 'Announcer Stadion',
+    originLabel: 'Stadion',
+    themeKind: 'broadcast',
+    motion: 'energetic',
+    pinStyle: 'stadium',
+    accentHex: '#ef4444',
+  },
+  'tts-robosoft-one': {
+    // Real sleek ceramic android robot — original Cyber Cyan LED scheme
+    name: 'Aegis',
+    baseId: 'robo_sleek',
+    role: 'Unit Android Mk-1',
+    originLabel: 'Robot Mk-1',
+    themeKind: 'robot',
+    genderOverride: 'robot',
+    motion: 'synthetic',
+    accentHex: '#22d3ee',
+    secondaryHex: '#a5f3fc',
+    pinStyle: 'robot',
+  },
+  'tts-robosoft-two': {
+    // Real heavy mecha robot — Electric Blue LED scheme
+    name: 'Vega',
+    baseId: 'robo_titan',
+    role: 'Unit Mecha Mk-2',
+    originLabel: 'Robot Mk-2',
+    themeKind: 'robot',
+    genderOverride: 'robot',
+    motion: 'synthetic',
+    accentHex: '#38bdf8',
+    secondaryHex: '#bae6fd',
+    pinStyle: 'robot',
+    baseFilter: 'hue-rotate(155deg) saturate(1.15)',
+  },
+  'tts-robosoft-three': {
+    // Real sleek ceramic android robot — Matrix Emerald LED scheme
+    name: 'Lyra',
+    baseId: 'robo_sleek',
+    role: 'Unit Android Mk-3',
+    originLabel: 'Robot Mk-3',
+    themeKind: 'robot',
+    genderOverride: 'robot',
+    motion: 'synthetic',
+    accentHex: '#34d399',
+    secondaryHex: '#a7f3d0',
+    pinStyle: 'robot',
+    baseFilter: 'hue-rotate(-40deg) saturate(1.15)',
+  },
+  'tts-robosoft-four': {
+    // Acoustically verified DEEP ROBOT (p50: 108 Hz) — original Amber-Gold Mecha Titan
+    name: 'Kairo',
+    baseId: 'robo_titan',
+    role: 'Unit Mecha Mk-4',
+    originLabel: 'Robot Mk-4',
+    themeKind: 'robot',
+    genderOverride: 'robot',
+    motion: 'synthetic',
+    accentHex: '#fbbf24',
+    secondaryHex: '#fde68a',
+    pinStyle: 'robot',
+  },
+  'tts-robosoft-five': {
+    // Real sleek ceramic android robot — Violet/Magenta LED scheme
+    name: 'Nova',
+    baseId: 'robo_sleek',
+    role: 'Unit Android Mk-5',
+    originLabel: 'Robot Mk-5',
+    themeKind: 'robot',
+    genderOverride: 'robot',
+    motion: 'synthetic',
+    accentHex: '#e879f9',
+    secondaryHex: '#f5d0fe',
+    pinStyle: 'robot',
+    baseFilter: 'hue-rotate(115deg) saturate(1.2)',
+  },
+  'tts-robosoft-six': {
+    // Acoustically verified DEEP ROBOT (p50: 101 Hz) — Crimson/Ruby Mecha Titan
+    name: 'Cipher',
+    baseId: 'robo_titan',
+    role: 'Unit Mecha Mk-6',
+    originLabel: 'Robot Mk-6',
+    themeKind: 'robot',
+    genderOverride: 'robot',
+    motion: 'synthetic',
+    accentHex: '#fb7185',
+    secondaryHex: '#fecdd3',
+    pinStyle: 'robot',
+    baseFilter: 'hue-rotate(-36deg) saturate(1.25)',
+  },
+  'tts-sam': {
+    name: 'Samson',
+    baseId: 'marco',
+    role: 'Narator Retro Klasik',
+    originLabel: 'Retro 80s',
+    themeKind: 'broadcast',
+    motion: 'authoritative',
+    hairHex: '#6e4429',
+    hairLabel: 'Cokelat Retro',
+    outfitHex: '#6e4b2b',
+    pinStyle: 'retro',
+    accentHex: '#d97706',
+    baseFilter: 'sepia(0.32) contrast(1.06)',
+  },
+};
+
+const ROLE_BY_MOTION: Record<VoiceMotionProfileId, string> = {
+  balanced: 'Mentor Trading Seimbang',
+  calm: 'Analis Swing Tenang',
+  authoritative: 'Strategis Makro Tegas',
+  analytical: 'Analis Kuantitatif & SMC',
+  energetic: 'Pelatih Scalping Energik',
+  whisper: 'Mentor Fokus Lembut',
+  synthetic: 'AI Sintetik Presisi',
 };
 
 function stableHash(str: string): number {
@@ -694,9 +1942,9 @@ function stableHash(str: string): number {
   return Math.abs(h);
 }
 
-const ASIA_FEMALE_ORDER = ['rina', 'yuki', 'mika', 'hana'] as const;
-const ASIA_MALE_ORDER = ['sora', 'kenji'] as const;
-const FEMALE_MOTIONS: VoiceMotionProfileId[] = ['calm', 'analytical', 'energetic', 'balanced'];
+const FEMALE_BASE_CYCLE: BaseCharacterId[] = ['hana', 'rina', 'yuki', 'mika', 'amina', 'ananya'];
+const MALE_BASE_CYCLE: BaseCharacterId[] = ['sora', 'kenji', 'minjun', 'marco'];
+const FEMALE_MOTIONS: VoiceMotionProfileId[] = ['balanced', 'calm', 'analytical', 'energetic'];
 const MALE_MOTIONS: VoiceMotionProfileId[] = ['analytical', 'authoritative', 'calm', 'energetic'];
 
 export interface VoiceCharacterBundle {
@@ -705,53 +1953,300 @@ export interface VoiceCharacterBundle {
   motion: VoiceMotionConfig;
 }
 
+function buildMotionForVoice(
+  voice: TtsVoiceOption,
+  motionId: VoiceMotionProfileId,
+  index: number
+): VoiceMotionConfig {
+  const base = VOICE_MOTION_PROFILES[motionId];
+  if (SIGNATURE_VOICE_FOR_BASE.has(voice.id)) return base;
+
+  const h = stableHash(`${voice.id}:motion:${index}`);
+  const jitter = (span: number) => (((h % 1000) / 1000) * 2 - 1) * span;
+  const h2 = stableHash(`${voice.id}:tilt`);
+  const jitter2 = (((h2 % 1000) / 1000) * 2 - 1);
+
+  return {
+    ...base,
+    blinkMinMs: Math.round(Math.max(1700, base.blinkMinMs + jitter(380))),
+    blinkMaxMs: Math.round(Math.max(2900, base.blinkMaxMs + jitter(520))),
+    gazeRangeX: Number(Math.max(0.18, Math.min(0.46, base.gazeRangeX + jitter(0.05))).toFixed(2)),
+    gazeRangeY: Number(Math.max(0.08, Math.min(0.2, base.gazeRangeY + jitter(0.02))).toFixed(2)),
+    breathSpeed: Number(Math.max(0.55, Math.min(1.45, base.breathSpeed + jitter(0.12))).toFixed(2)),
+    speakBouncePx: Number(Math.max(1.1, base.speakBouncePx + jitter2 * 0.45).toFixed(2)),
+    speakTiltDeg: Number(Math.max(0.9, base.speakTiltDeg + jitter2 * 0.35).toFixed(2)),
+  };
+}
+
+// Build a guaranteed-unique 1-to-1 character bundle for EVERY single voice in ALL_TTS_VOICES (135 voices)
+const BUNDLE_BY_VOICE_ID = new Map<string, VoiceCharacterBundle>();
+const CHARACTER_BY_ID = new Map<string, AiAnimeCharacter>(
+  AI_ANIME_CHARACTERS.map((c) => [c.id, c])
+);
+
+(function buildUniqueVoiceCharacterCatalog() {
+  const usedSignatures = new Set<string>();
+  const usedNames = new Set<string>();
+  let prevBaseId: BaseCharacterId | null = null;
+  let prevHairHex = '';
+  let prevOutfitHex = '';
+  let fBaseCursor = 0;
+  let mBaseCursor = 0;
+
+  ALL_TTS_VOICES.forEach((voice, idx) => {
+    const langMeta = LANGUAGE_PERSONAS[voice.id];
+    const studioMeta = STUDIO_PERSONAS[voice.id];
+    const explicit = langMeta || studioMeta;
+
+    let baseId: BaseCharacterId;
+    let motionId: VoiceMotionProfileId;
+    let charName: string;
+    let role: string;
+    let originLabel: string;
+    let themeKind: CharacterThemeKind;
+    let charGender: 'female' | 'male' | 'robot';
+
+    if (explicit) {
+      baseId = explicit.baseId;
+      motionId = explicit.motion;
+      charName = explicit.name;
+      role = explicit.role;
+      originLabel = explicit.originLabel;
+      themeKind = explicit.themeKind;
+      charGender =
+        explicit.genderOverride || (BASE_CHARACTER_MAP.get(baseId)?.gender === 'male' ? 'male' : 'female');
+    } else if (voice.id === 'david') {
+      baseId = 'kenji';
+      motionId = 'authoritative';
+      charName = voice.name;
+      role = 'Mentor Makro Senior';
+      originLabel = 'Global';
+      themeKind = 'global';
+      charGender = 'male';
+    } else if (voice.id === 'noah') {
+      baseId = 'sora';
+      motionId = 'analytical';
+      charName = voice.name;
+      role = 'Strategis SMC';
+      originLabel = 'Global';
+      themeKind = 'global';
+      charGender = 'male';
+    } else if (voice.gender === 'male') {
+      baseId = MALE_BASE_CYCLE[mBaseCursor % MALE_BASE_CYCLE.length];
+      if (baseId === prevBaseId) {
+        mBaseCursor++;
+        baseId = MALE_BASE_CYCLE[mBaseCursor % MALE_BASE_CYCLE.length];
+      }
+      mBaseCursor++;
+      motionId = MALE_MOTIONS[(idx + stableHash(voice.id)) % MALE_MOTIONS.length];
+      charName = voice.name;
+      originLabel = voice.category === 'asia' ? 'Asia Timur' : 'Global';
+      themeKind = voice.category === 'asia' ? 'asia' : 'global';
+      role = `${voice.category === 'asia' ? 'Mentor Asia' : 'Mentor Global'} · ${ROLE_BY_MOTION[motionId]}`;
+      charGender = 'male';
+    } else {
+      // Strictly female base silhouette matching female audio
+      baseId = FEMALE_BASE_CYCLE[fBaseCursor % FEMALE_BASE_CYCLE.length];
+      if (baseId === prevBaseId) {
+        fBaseCursor++;
+        baseId = FEMALE_BASE_CYCLE[fBaseCursor % FEMALE_BASE_CYCLE.length];
+      }
+      fBaseCursor++;
+      motionId = FEMALE_MOTIONS[(idx + stableHash(voice.id)) % FEMALE_MOTIONS.length];
+      charName = voice.name;
+      originLabel = voice.category === 'asia' ? 'Asia Timur' : 'Global';
+      themeKind = voice.category === 'asia' ? 'asia' : 'global';
+      role = `${voice.category === 'asia' ? 'Mentor Asia' : 'Mentor Global'} · ${ROLE_BY_MOTION[motionId]}`;
+      charGender = 'female';
+    }
+
+    // Guarantee strictly unique character name across all 135 voices
+    if (usedNames.has(charName.toLowerCase())) {
+      charName = `${charName} ${voice.tag || idx + 1}`;
+    }
+    usedNames.add(charName.toLowerCase());
+
+    const baseChar = BASE_CHARACTER_MAP.get(baseId) || AI_ANIME_CHARACTERS[0];
+    const isRobotBase = Boolean(baseChar.isRobot);
+    const isSignature = SIGNATURE_VOICE_FOR_BASE.has(voice.id);
+    const seed = stableHash(`${voice.id}:${idx}`);
+
+    let palette: CharacterVisualPalette | undefined;
+    if (isRobotBase) {
+      // Real robots NEVER receive human hair/outfit mask overlays — only clean LED hue-shifts!
+      const robotSig = `${baseId}|${explicit?.baseFilter || 'original'}|robot`;
+      usedSignatures.add(robotSig);
+      prevHairHex = `robot-${voice.id}`;
+      prevOutfitHex = `robot-${voice.id}`;
+      palette = {
+        id: `pal-${voice.id}`,
+        label: explicit?.originLabel || 'Android AI',
+        baseFilter: explicit?.baseFilter,
+        accentHex: explicit?.accentHex || baseChar.robotLedHex || '#22d3ee',
+        secondaryHex: explicit?.secondaryHex || '#a5f3fc',
+        pinStyle: 'robot',
+        swatchHex: explicit?.accentHex || baseChar.robotLedHex || '#22d3ee',
+      };
+    } else if (!isSignature) {
+      const hairPool = baseChar.gender === 'male' ? MALE_HAIR_SWATCHES : FEMALE_HAIR_SWATCHES;
+      const explicitHair = explicit?.hairHex;
+      const explicitOutfit = explicit?.outfitHex;
+
+      let chosenHairHex = explicitHair || '';
+      let chosenHairLabel = explicit?.hairLabel || '';
+      let chosenHairBlend: 'color' | 'multiply' | 'soft-light' | 'hard-light' =
+        baseChar.gender === 'male' ? 'soft-light' : 'color';
+      let chosenHairOpacity = baseChar.gender === 'male' ? 0.9 : 0.92;
+      let chosenOutfitHex = explicitOutfit || '';
+      let chosenOutfitBlend: 'color' | 'multiply' | 'soft-light' | 'hard-light' = 'hard-light';
+      let chosenOutfitOpacity = 0.7;
+
+      const iIdx = (Math.floor(seed / 13) + idx * 3) % IRIS_FILTERS.length;
+
+      if (chosenHairHex && chosenOutfitHex) {
+        const sig = `${baseId}|${chosenHairHex}|${chosenOutfitHex}`;
+        if (!usedSignatures.has(sig)) {
+          usedSignatures.add(sig);
+        } else {
+          chosenHairHex = '';
+          chosenOutfitHex = '';
+        }
+      }
+
+      if (!chosenHairHex || !chosenOutfitHex) {
+        let hIdx = seed % hairPool.length;
+        let oIdx = (Math.floor(seed / 7) + idx * 5) % OUTFIT_SWATCHES.length;
+        for (let attempt = 0; attempt < hairPool.length * OUTFIT_SWATCHES.length; attempt++) {
+          const candHair = hairPool[hIdx];
+          const candOutfit = OUTFIT_SWATCHES[oIdx];
+          const testHair = explicitHair || candHair.hex;
+          const testOutfit = explicitOutfit || candOutfit.hex;
+          const sig = `${baseId}|${testHair}|${testOutfit}`;
+          if (
+            !usedSignatures.has(sig) &&
+            testHair !== prevHairHex &&
+            testOutfit !== prevOutfitHex
+          ) {
+            usedSignatures.add(sig);
+            chosenHairHex = testHair;
+            chosenHairLabel = explicitHair ? explicit?.hairLabel || candHair.label : candHair.label;
+            chosenHairBlend = explicitHair ? chosenHairBlend : candHair.blend || 'color';
+            chosenHairOpacity = explicitHair ? chosenHairOpacity : candHair.opacity ?? 0.92;
+            chosenOutfitHex = testOutfit;
+            chosenOutfitBlend = explicitOutfit ? chosenOutfitBlend : candOutfit.blend || 'hard-light';
+            chosenOutfitOpacity = explicitOutfit ? chosenOutfitOpacity : candOutfit.opacity ?? 0.7;
+            break;
+          }
+          hIdx = (hIdx + 1) % hairPool.length;
+          if (attempt % hairPool.length === hairPool.length - 1) {
+            oIdx = (oIdx + 1) % OUTFIT_SWATCHES.length;
+          }
+        }
+      }
+
+      if (!chosenHairHex) {
+        const fallbackHair = hairPool[seed % hairPool.length];
+        chosenHairHex = fallbackHair.hex;
+        chosenHairLabel = fallbackHair.label;
+        chosenHairBlend = fallbackHair.blend || chosenHairBlend;
+        chosenHairOpacity = fallbackHair.opacity ?? chosenHairOpacity;
+      }
+      if (!chosenOutfitHex) {
+        const fallbackOutfit = OUTFIT_SWATCHES[(seed + idx) % OUTFIT_SWATCHES.length];
+        chosenOutfitHex = fallbackOutfit.hex;
+        chosenOutfitBlend = fallbackOutfit.blend || chosenOutfitBlend;
+        chosenOutfitOpacity = fallbackOutfit.opacity ?? chosenOutfitOpacity;
+      }
+
+      prevHairHex = chosenHairHex;
+      prevOutfitHex = chosenOutfitHex;
+
+      const defaultPinStyle: CharacterPinStyle =
+        voice.category === 'asia' ? 'asia' : 'none';
+      const defaultBlush =
+        charGender === 'female'
+          ? explicit?.makeupBlushHex || FEMALE_BLUSH_SWATCHES[seed % FEMALE_BLUSH_SWATCHES.length]
+          : undefined;
+
+      palette = {
+        id: `pal-${voice.id}`,
+        label: chosenHairLabel,
+        hairHex: chosenHairHex,
+        hairBlend: chosenHairBlend,
+        hairOpacity: chosenHairOpacity,
+        outfitHex: chosenOutfitHex,
+        outfitBlend: chosenOutfitBlend,
+        outfitOpacity: chosenOutfitOpacity,
+        irisFilter: IRIS_FILTERS[iIdx] === 'none' ? undefined : IRIS_FILTERS[iIdx],
+        baseFilter: explicit?.baseFilter,
+        makeupBlushHex: defaultBlush,
+        accentHex: explicit?.accentHex || chosenOutfitHex,
+        secondaryHex: explicit?.secondaryHex,
+        tertiaryHex: explicit?.tertiaryHex,
+        pinStyle: explicit?.pinStyle ?? defaultPinStyle,
+        swatchHex: chosenHairHex,
+      };
+    } else {
+      usedSignatures.add(`${baseId}|original|original`);
+      prevHairHex = `original-${baseId}`;
+      prevOutfitHex = `original-${baseId}`;
+      // Signature portraits stay 100% pure original artwork with only authentic country lapel pin
+      if (explicit?.pinStyle || explicit?.makeupBlushHex) {
+        palette = {
+          id: `pal-${voice.id}`,
+          label: 'Original',
+          makeupBlushHex: charGender === 'female' ? explicit.makeupBlushHex : undefined,
+          accentHex: explicit.accentHex,
+          secondaryHex: explicit.secondaryHex,
+          tertiaryHex: explicit.tertiaryHex,
+          pinStyle: explicit.pinStyle,
+          swatchHex: explicit.accentHex || '#ea580c',
+        };
+      }
+    }
+
+    prevBaseId = baseId;
+
+    const charId = isSignature ? baseChar.id : `voice-${voice.id}`;
+    const uniqueCharacter: AiAnimeCharacter = {
+      ...baseChar,
+      id: charId,
+      name: charName,
+      role,
+      gender: charGender,
+      originLabel,
+      themeKind,
+      recommendedVoiceId: voice.id,
+      defaultMotion: motionId,
+      palette,
+    };
+
+    const motion = buildMotionForVoice(voice, motionId, idx);
+    BUNDLE_BY_VOICE_ID.set(voice.id, { voice, character: uniqueCharacter, motion });
+    CHARACTER_BY_ID.set(charId, uniqueCharacter);
+  });
+})();
+
+export function resolveAiCharacter(characterId?: string | null): AiAnimeCharacter {
+  const clean = typeof characterId === 'string' ? characterId.trim().toLowerCase() : '';
+  return CHARACTER_BY_ID.get(clean) || AI_ANIME_CHARACTERS[0];
+}
+
 /**
- * Resolves the unified Character + Motion Profile paired with any of the 135 voices.
- * Every voice maps deterministically to a distinct matching mentor persona.
+ * Resolves the unique 1-to-1 Character + Motion Profile paired with any of the 135 voices.
+ * Every single voice owns a distinct name, role, hair/outfit/iris visual palette, and motion tuning.
  */
 export function resolveVoiceCharacterBundle(voiceId?: string | null): VoiceCharacterBundle {
   const voice = resolveTtsVoice(voiceId);
-  const explicit = EXPLICIT_VOICE_MAP[voice.id];
-  if (explicit) {
-    const character = resolveAiCharacter(explicit.charId);
-    return {
-      voice,
-      character,
-      motion: VOICE_MOTION_PROFILES[explicit.motion],
-    };
-  }
+  const prebuilt = BUNDLE_BY_VOICE_ID.get(voice.id);
+  if (prebuilt) return prebuilt;
 
-  const h = stableHash(voice.id);
-  if (voice.gender === 'male') {
-    const charId = ASIA_MALE_ORDER[h % ASIA_MALE_ORDER.length];
-    const character = resolveAiCharacter(charId);
-    const motionId =
-      charId === 'kenji'
-        ? (h % 2 === 0 ? 'authoritative' : 'calm')
-        : MALE_MOTIONS[h % MALE_MOTIONS.length];
-    return { voice, character, motion: VOICE_MOTION_PROFILES[motionId] };
-  }
-
-  if (voice.gender === 'neutral') {
-    const charId = h % 2 === 0 ? 'yuki' : 'sora';
-    return {
-      voice,
-      character: resolveAiCharacter(charId),
-      motion: VOICE_MOTION_PROFILES.synthetic,
-    };
-  }
-
-  const charId = ASIA_FEMALE_ORDER[h % ASIA_FEMALE_ORDER.length];
-  const character = resolveAiCharacter(charId);
-  const motionId =
-    charId === 'rina'
-      ? 'calm'
-      : charId === 'yuki'
-      ? 'analytical'
-      : charId === 'mika'
-      ? 'energetic'
-      : FEMALE_MOTIONS[h % FEMALE_MOTIONS.length];
-  return { voice, character, motion: VOICE_MOTION_PROFILES[motionId] };
+  const fallback = AI_ANIME_CHARACTERS[0];
+  return {
+    voice,
+    character: fallback,
+    motion: VOICE_MOTION_PROFILES[fallback.defaultMotion],
+  };
 }
 
 export function resolveCharacterForVoice(voiceId?: string | null): AiAnimeCharacter {
@@ -767,7 +2262,24 @@ export function getVoiceCountByCharacter(): Record<string, number> {
   for (const c of AI_ANIME_CHARACTERS) counts[c.id] = 0;
   for (const v of ALL_TTS_VOICES) {
     const char = resolveCharacterForVoice(v.id);
-    counts[char.id] = (counts[char.id] || 0) + 1;
+    counts[char.baseId] = (counts[char.baseId] || 0) + 1;
+  }
+  return counts;
+}
+
+export function getVoiceCountByMotionProfile(): Record<VoiceMotionProfileId, number> {
+  const counts: Record<VoiceMotionProfileId, number> = {
+    balanced: 0,
+    calm: 0,
+    authoritative: 0,
+    analytical: 0,
+    energetic: 0,
+    whisper: 0,
+    synthetic: 0,
+  };
+  for (const v of ALL_TTS_VOICES) {
+    const m = resolveMotionForVoice(v.id);
+    counts[m.id] = (counts[m.id] || 0) + 1;
   }
   return counts;
 }

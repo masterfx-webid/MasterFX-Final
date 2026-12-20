@@ -8,6 +8,7 @@ import {
   CharacterFaceRig,
   EyeSocketRig,
 } from '../constants/aiCharacters';
+import { AnimeCharacterPortrait } from './AnimeCharacterPortrait';
 
 export interface AnimeSingleAssistantVisualizerProps {
   voiceState: VoiceState;
@@ -16,8 +17,8 @@ export interface AnimeSingleAssistantVisualizerProps {
   characterId?: string;
   /** Optional voiceId — when provided, strictly drives the unified character + motion profile */
   voiceId?: string;
-  /** Compact size option for settings hero preview */
-  size?: 'default' | 'compact';
+  /** Sizing preset for modal stage, settings hero preview, or grid card */
+  size?: 'default' | 'compact' | 'card' | 'modal';
   onClick?: () => void;
   className?: string;
 }
@@ -34,8 +35,6 @@ interface LiveRigState {
   viseme: 0 | 1 | 2 | 3;
   mouthOpenness: number; // 0..1 continuous for smooth SVG lip-sync
   blinkProgress: number; // 0 = open, 1 = fully closed
-  gazeX: number; // % of container width
-  gazeY: number; // % of container height
   bodyX: number; // px
   bodyY: number; // px
   bodyRotate: number; // deg
@@ -47,76 +46,12 @@ const INITIAL_RIG: LiveRigState = {
   viseme: 0,
   mouthOpenness: 0,
   blinkProgress: 0,
-  gazeX: 0,
-  gazeY: 0,
   bodyX: 0,
   bodyY: 0,
   bodyRotate: 0,
   bodyScale: 1,
   auraIntensity: 0,
 };
-
-const EyeIrisLayer: React.FC<{
-  eye: EyeSocketRig;
-  scleraHex: string;
-  gazeX: number;
-  gazeY: number;
-  pupilScale: number;
-}> = React.memo(({ eye, scleraHex, gazeX, gazeY, pupilScale }) => {
-  // Aperture container sits directly over the real eye opening and softly clips the moving iris
-  const left = eye.cx - eye.rx;
-  const top = eye.cy - eye.ry;
-  const width = eye.rx * 2;
-  const height = eye.ry * 2;
-  const irisW = (eye.irisSize / width) * 100;
-  const irisH = (eye.irisSize / height) * 100;
-  const tx = (gazeX / width) * 100;
-  const ty = (gazeY / height) * 100;
-
-  return (
-    <div
-      className="absolute pointer-events-none select-none overflow-hidden"
-      style={{
-        left: `${left}%`,
-        top: `${top}%`,
-        width: `${width}%`,
-        height: `${height}%`,
-        borderRadius: '50% / 48%',
-        // Tight crisp inner aperture so upper eyelashes and glasses rims stay 100% untouched
-        WebkitMaskImage:
-          'radial-gradient(ellipse 98% 94% at 50% 50%, #000 78%, rgba(0,0,0,0.65) 92%, transparent 100%)',
-        maskImage:
-          'radial-gradient(ellipse 98% 94% at 50% 50%, #000 78%, rgba(0,0,0,0.65) 92%, transparent 100%)',
-      }}
-    >
-      {/* Clean sclera backing behind the sliding iris so gaze shifts never show a double-iris ghost */}
-      <div
-        className="absolute inset-0"
-        style={{
-          background: scleraHex,
-          opacity: Math.abs(gazeX) + Math.abs(gazeY) > 0.03 ? 1 : 0,
-        }}
-      />
-      {/* Actual cropped anime iris/pupil artwork shifting smoothly */}
-      <img
-        src={eye.irisSrc}
-        alt=""
-        draggable={false}
-        className="absolute pointer-events-none select-none"
-        style={{
-          width: `${irisW}%`,
-          height: `${irisH}%`,
-          left: `${50 - irisW / 2}%`,
-          top: `${50 - irisH / 2}%`,
-          transform: `translate3d(${tx}%, ${ty}%, 0) scale(${pupilScale})`,
-          willChange: 'transform',
-        }}
-      />
-    </div>
-  );
-});
-
-EyeIrisLayer.displayName = 'EyeIrisLayer';
 
 const EyelidBlinkLayer: React.FC<{
   eye: EyeSocketRig;
@@ -127,7 +62,7 @@ const EyelidBlinkLayer: React.FC<{
 }> = React.memo(({ eye, lidSkinHex, lashHex, blinkProgress, side }) => {
   if (blinkProgress < 0.05) return null;
   const clamped = Math.max(0, Math.min(1, blinkProgress));
-  const curveLift = side === 'left' ? 1.2 : -1.2;
+  const curveLift = side === 'left' ? 1.0 : -1.0;
 
   return (
     <div
@@ -147,20 +82,14 @@ const EyelidBlinkLayer: React.FC<{
             <stop offset="100%" stopColor={lidSkinHex} stopOpacity="0" />
           </radialGradient>
         </defs>
-        <ellipse
-          cx="30"
-          cy="16"
-          rx="30"
-          ry="16"
-          fill={`url(#lid_${side}_${eye.cx})`}
-        />
+        <ellipse cx="30" cy="16" rx="30" ry="16" fill={`url(#lid_${side}_${eye.cx})`} />
         <path
-          d={`M 5 ${16 + curveLift + (1 - clamped) * 2} Q 30 ${16 + clamped * 6.5} 55 ${16 - curveLift + (1 - clamped) * 2}`}
+          d={`M 6 ${16 + curveLift + (1 - clamped) * 1.5} Q 30 ${16 + clamped * 6.2} 54 ${16 - curveLift + (1 - clamped) * 1.5}`}
           stroke={lashHex}
-          strokeWidth="3.6"
+          strokeWidth="3.2"
           strokeLinecap="round"
           fill="none"
-          opacity={0.7 + clamped * 0.3}
+          opacity={0.68 + clamped * 0.3}
         />
       </svg>
     </div>
@@ -169,21 +98,178 @@ const EyelidBlinkLayer: React.FC<{
 
 EyelidBlinkLayer.displayName = 'EyelidBlinkLayer';
 
+const RobotEyeBlinkLayer: React.FC<{
+  eye: EyeSocketRig;
+  visorHex: string;
+  ledHex: string;
+  baseFilter?: string;
+  blinkProgress: number;
+  side: 'left' | 'right';
+}> = React.memo(({ eye, visorHex, ledHex, baseFilter, blinkProgress, side }) => {
+  if (blinkProgress < 0.05) return null;
+  const clamped = Math.max(0, Math.min(1, blinkProgress));
+
+  return (
+    <div
+      className="absolute pointer-events-none select-none overflow-hidden"
+      style={{
+        left: `${eye.blinkLeft}%`,
+        top: `${eye.blinkTop}%`,
+        width: `${eye.blinkWidth}%`,
+        height: `${eye.blinkHeight}%`,
+        opacity: Math.min(1, clamped * 2.1),
+        filter: baseFilter || undefined,
+      }}
+    >
+      <svg viewBox="0 0 60 44" className="w-full h-full" preserveAspectRatio="none">
+        <defs>
+          <radialGradient id={`r_visor_${side}_${eye.cx}`} cx="50%" cy="50%" r="52%">
+            <stop offset="72%" stopColor={visorHex} stopOpacity="1" />
+            <stop offset="100%" stopColor={visorHex} stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <ellipse cx="30" cy="22" rx="30" ry="22" fill={`url(#r_visor_${side}_${eye.cx})`} />
+        {/* Crisp glowing horizontal digital LED optic slit during blink */}
+        <line
+          x1="10"
+          y1="22"
+          x2="50"
+          y2="22"
+          stroke={ledHex}
+          strokeWidth={Math.max(2.2, 4.8 * (1 - clamped * 0.52))}
+          strokeLinecap="round"
+          opacity={0.78 + clamped * 0.22}
+        />
+        <line
+          x1="14"
+          y1="22"
+          x2="46"
+          y2="22"
+          stroke="#ffffff"
+          strokeWidth={Math.max(1.0, 2.0 * (1 - clamped * 0.5))}
+          strokeLinecap="round"
+          opacity={0.62}
+        />
+      </svg>
+    </div>
+  );
+});
+
+RobotEyeBlinkLayer.displayName = 'RobotEyeBlinkLayer';
+
+const RobotLedMouth: React.FC<{
+  rig: CharacterFaceRig;
+  ledHex: string;
+  mouthStyle: 'waveform' | 'equalizer';
+  baseFilter?: string;
+  openness: number;
+  viseme: 0 | 1 | 2 | 3;
+  charId: string;
+}> = React.memo(({ rig, ledHex, mouthStyle, baseFilter, openness, viseme, charId }) => {
+  const { mouth, innerMouthHex } = rig;
+  const active = Math.max(0.18, Math.min(1, openness));
+  const phase = (viseme + 1) * 1.15;
+
+  const bars =
+    mouthStyle === 'equalizer'
+      ? [0.34, 0.58, 0.8, 0.96, 1.0, 0.96, 0.8, 0.58, 0.34]
+      : [0.22, 0.45, 0.78, 1.0, 0.78, 0.45, 0.22];
+
+  const barCount = bars.length;
+  const totalW = 72;
+  const gap = mouthStyle === 'equalizer' ? 2.4 : 4.2;
+  const barW = (totalW - gap * (barCount - 1)) / barCount;
+  const startX = (100 - totalW) / 2;
+
+  return (
+    <div
+      className="absolute pointer-events-none select-none"
+      style={{
+        left: `${mouth.left}%`,
+        top: `${mouth.top}%`,
+        width: `${mouth.width}%`,
+        height: `${mouth.height}%`,
+        filter: baseFilter || undefined,
+      }}
+    >
+      <svg viewBox="0 0 100 36" className="w-full h-full overflow-visible" preserveAspectRatio="none">
+        <defs>
+          <radialGradient id={`r_mouth_bg_${charId}`} cx="50%" cy="50%" r="54%">
+            <stop offset="76%" stopColor={innerMouthHex} stopOpacity="0.98" />
+            <stop offset="100%" stopColor={innerMouthHex} stopOpacity="0" />
+          </radialGradient>
+        </defs>
+
+        {/* Seamless dark visor mask over static mouth */}
+        <rect x="0" y="0" width="100" height="36" rx="14" fill={`url(#r_mouth_bg_${charId})`} />
+
+        {/* Subtle baseline LED core */}
+        <line
+          x1="12"
+          y1="18"
+          x2="88"
+          y2="18"
+          stroke={ledHex}
+          strokeWidth={mouthStyle === 'waveform' ? 1.8 : 1.1}
+          strokeLinecap="round"
+          opacity={0.42}
+        />
+
+        {/* Animated glowing digital LED bars synced to real TTS voice energy */}
+        {bars.map((env, i) => {
+          const wave = 0.72 + Math.sin(openness * 14 + phase + i * 1.1) * 0.28;
+          const h = Math.max(4, Math.min(28, 26 * env * active * wave));
+          const x = startX + i * (barW + gap);
+          const y = (36 - h) / 2;
+          return (
+            <g key={i}>
+              <rect
+                x={x}
+                y={y}
+                width={barW}
+                height={h}
+                rx={mouthStyle === 'equalizer' ? 1.2 : barW / 2}
+                fill={ledHex}
+                opacity={0.85 + active * 0.15}
+              />
+              <rect
+                x={x + barW * 0.22}
+                y={y + h * 0.18}
+                width={barW * 0.56}
+                height={Math.max(1.5, h * 0.64)}
+                rx={mouthStyle === 'equalizer' ? 0.8 : barW / 4}
+                fill="#ffffff"
+                opacity={0.55}
+              />
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+});
+
+RobotLedMouth.displayName = 'RobotLedMouth';
+
 const ProceduralAnimeMouth: React.FC<{
   rig: CharacterFaceRig;
   openness: number;
   viseme: 0 | 1 | 2 | 3;
   charId: string;
 }> = React.memo(({ rig, openness, viseme, charId }) => {
-  if (openness < 0.06 && viseme === 0) return null;
+  // Keep resting hand-drawn smile completely untouched during micro-pauses
+  if (openness < 0.14 && viseme === 0) return null;
 
   const { mouth, skinHex, lipHex, innerMouthHex, tongueHex, hasTeethHint, isMaleMouth } = rig;
-  const openH = Math.max(0.08, Math.min(1, openness));
-  const rx = isMaleMouth
-    ? 18 + (viseme === 3 ? 4 : viseme === 2 ? 2 : -1)
-    : 17 + (viseme === 3 ? 5 : viseme === 2 ? 2.5 : -2);
-  const ry = (isMaleMouth ? 13 : 16) * openH + 1.4;
-  const fadeOpacity = Math.min(1, openH * 2.8);
+  const openH = Math.max(0.12, Math.min(1, (openness - 0.08) / 0.92));
+  const halfW = isMaleMouth
+    ? 28.0 + (viseme === 3 ? 3.5 : viseme === 2 ? 1.5 : -1.0)
+    : 27.0 + (viseme === 3 ? 4.0 : viseme === 2 ? 1.8 : -1.2);
+  const topY = 17.5 - openH * 2.2;
+  const cornerLift = isMaleMouth ? 2.0 : 3.0;
+  const dipY = topY + (isMaleMouth ? 11.5 : 14) * openH + 2.4;
+  const fadeOpacity = Math.max(0, Math.min(1, (openness - 0.1) * 3.8));
+  const mouthPath = `M ${40 - halfW} ${topY - cornerLift} Q 40 ${topY + 1.8} ${40 + halfW} ${topY - cornerLift} Q ${40 + halfW * 0.62} ${dipY} 40 ${dipY} Q ${40 - halfW * 0.62} ${dipY} ${40 - halfW} ${topY - cornerLift} Z`;
 
   return (
     <div
@@ -198,69 +284,58 @@ const ProceduralAnimeMouth: React.FC<{
     >
       <svg viewBox="0 0 80 40" className="w-full h-full overflow-visible" preserveAspectRatio="none">
         <defs>
-          <radialGradient id={`skin_mask_${charId}`} cx="50%" cy="50%" r="50%">
-            <stop offset="76%" stopColor={skinHex} stopOpacity="1" />
+          <radialGradient id={`skin_mask_${charId}`} cx="50%" cy="48%" r="50%">
+            <stop offset="78%" stopColor={skinHex} stopOpacity="1" />
             <stop offset="100%" stopColor={skinHex} stopOpacity="0" />
           </radialGradient>
           <clipPath id={`mouth_clip_${charId}`}>
-            <path
-              d={`M ${40 - rx} ${20 - ry * 0.22} Q 40 ${20 - ry * 0.62} ${40 + rx} ${20 - ry * 0.22} Q 40 ${20 + ry * 1.42} ${40 - rx} ${20 - ry * 0.22} Z`}
-            />
+            <path d={mouthPath} />
           </clipPath>
         </defs>
 
-        {/* Full corner-to-corner soft skin mask preventing any resting smile dot bleed */}
-        <ellipse cx="40" cy="20" rx="43" ry="20.5" fill={`url(#skin_mask_${charId})`} />
+        {/* Full-width feathered chin-matched mask preventing any resting smile corner bleed */}
+        <ellipse cx="40" cy="19.5" rx="44" ry="19.5" fill={`url(#skin_mask_${charId})`} />
 
-        {/* Inner mouth cavity */}
-        <path
-          d={`M ${40 - rx} ${20 - ry * 0.22} Q 40 ${20 - ry * 0.62} ${40 + rx} ${20 - ry * 0.22} Q 40 ${20 + ry * 1.42} ${40 - rx} ${20 - ry * 0.22} Z`}
-          fill={innerMouthHex}
-        />
+        {/* Soft smiling inner mouth cavity */}
+        <path d={mouthPath} fill={innerMouthHex} />
 
-        {/* Tongue & subtle upper teeth inside clip */}
+        {/* Curved upper teeth & warm tongue inside clip */}
         <g clipPath={`url(#mouth_clip_${charId})`}>
-          {hasTeethHint && openH > 0.24 && (
-            <rect
-              x={40 - rx * 0.85}
-              y={20 - ry * 0.62}
-              width={rx * 1.7}
-              height={ry * 0.44}
-              rx={2}
+          {hasTeethHint && openH > 0.2 && (
+            <path
+              d={`M ${40 - halfW * 0.85} ${topY - cornerLift} Q 40 ${topY + 2.4} ${40 + halfW * 0.85} ${topY - cornerLift} L ${40 + halfW * 0.72} ${topY + openH * 3.8} Q 40 ${topY + openH * 4.8} ${40 - halfW * 0.72} ${topY + openH * 3.8} Z`}
               fill="#fffaf6"
-              opacity={0.96}
+              opacity={0.94}
             />
           )}
           <ellipse
             cx="40"
-            cy={20 + ry * 0.72}
-            rx={rx * 0.74}
-            ry={ry * 0.6}
+            cy={dipY - 1.2}
+            rx={halfW * 0.68}
+            ry={Math.max(2.6, (dipY - topY) * 0.42)}
             fill={tongueHex}
           />
         </g>
 
-        {/* Crisp symmetric anime upper lip line */}
+        {/* Soft warm-brown curved anime upper lip (never a harsh flat black slit) */}
         <path
-          d={`M ${40 - rx - 1} ${20 - ry * 0.2} Q 40 ${20 - ry * 0.64} ${40 + rx + 1} ${20 - ry * 0.2}`}
-          stroke={rig.lashHex}
-          strokeWidth={isMaleMouth ? '2.2' : '1.9'}
+          d={`M ${40 - halfW - 1} ${topY - cornerLift - 0.3} Q 40 ${topY + 1.8} ${40 + halfW + 1} ${topY - cornerLift - 0.3}`}
+          stroke={isMaleMouth ? '#6e3f35' : '#8e4c41'}
+          strokeWidth={isMaleMouth ? '1.9' : '1.6'}
           strokeLinecap="round"
           fill="none"
-          opacity={0.88}
+          opacity={0.85}
         />
 
-        {/* Soft lower lip tint */}
-        {!isMaleMouth && (
-          <path
-            d={`M ${40 - rx * 0.58} ${20 + ry * 0.88} Q 40 ${20 + ry * 1.24} ${40 + rx * 0.58} ${20 + ry * 0.88}`}
-            stroke={lipHex}
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            fill="none"
-            opacity={0.5}
-          />
-        )}
+        {/* Delicate lower-lip gloss highlight */}
+        <path
+          d={`M ${40 - halfW * 0.46} ${dipY + 2.8} Q 40 ${dipY + 4.4} ${40 + halfW * 0.46} ${dipY + 2.8}`}
+          stroke={lipHex}
+          strokeWidth={isMaleMouth ? '1.4' : '2.0'}
+          strokeLinecap="round"
+          fill="none"
+          opacity={0.45}
+        />
       </svg>
     </div>
   );
@@ -306,10 +381,6 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
       const blinkStartAtRef = useRef<number | null>(null);
       const pendingDoubleBlinkRef = useRef<boolean>(false);
 
-      // Smooth eye gaze target refs (for natural saccades + tracking)
-      const nextSaccadeAtRef = useRef<number>(performance.now() + 1400);
-      const gazeTargetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-      const currentGazeRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
       const currentBodyRef = useRef<{ x: number; y: number; rot: number; scale: number }>({
         x: 0,
         y: 0,
@@ -339,13 +410,11 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
         });
       }, []);
 
-      // Preload character visemes + eye iris sprites cleanly
+      // Preload character portrait, masks & visemes cleanly
       useEffect(() => {
-        const urls: string[] = [
-          character.avatarSrc,
-          character.faceRig.leftEye.irisSrc,
-          character.faceRig.rightEye.irisSrc,
-        ];
+        const urls: string[] = [character.avatarSrc];
+        if (character.palette?.hairHex) urls.push(character.hairMaskSrc);
+        if (character.palette?.outfitHex) urls.push(character.outfitMaskSrc);
         if (character.hasVisemes) {
           urls.push(
             VISEME_ASSETS.parted,
@@ -359,7 +428,7 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
         });
       }, [character]);
 
-      // Unified 60fps animation loop: eye gaze, blinking, lip-sync, breathing & body expression
+      // Unified 60fps animation loop: blinking, lip-sync, breathing & body expression
       useEffect(() => {
         let running = true;
         // Seed initial blink timing per voice motion profile
@@ -435,69 +504,7 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
               voiceMotion.doubleBlinkChance > 0 && Math.random() < voiceMotion.doubleBlinkChance;
           }
 
-          // --- 3. Voice- & Personality-Aware Pupil/Eye Gaze Saccades ---
-          if (now >= nextSaccadeAtRef.current) {
-            const baseInterval = voiceMotion.saccadeIntervalSec * 1000;
-            const jitter = state === 'speaking' ? 0.65 : state === 'thinking' ? 0.8 : 1.1;
-            nextSaccadeAtRef.current = now + baseInterval * (0.6 + Math.random() * 0.85) * jitter;
-
-            if (state === 'thinking') {
-              // Analytical characters scan horizontally; others glance thoughtfully upward/side
-              if (voiceMotion.id === 'analytical') {
-                gazeTargetRef.current = {
-                  x:
-                    (Math.random() > 0.5 ? 1 : -1) *
-                    voiceMotion.gazeRangeX *
-                    (0.65 + Math.random() * 0.35),
-                  y: (Math.random() - 0.5) * voiceMotion.gazeRangeY * 0.55,
-                };
-              } else {
-                gazeTargetRef.current = {
-                  x: (Math.random() - 0.3) * voiceMotion.gazeRangeX * 0.85,
-                  y: -voiceMotion.gazeRangeY * (0.6 + Math.random() * 0.35),
-                };
-              }
-            } else if (state === 'listening') {
-              // Focused warm eye contact with subtle micro-tracking
-              gazeTargetRef.current = {
-                x: (Math.random() - 0.5) * voiceMotion.gazeRangeX * 0.35,
-                y: (Math.random() - 0.5) * voiceMotion.gazeRangeY * 0.28,
-              };
-            } else if (state === 'speaking') {
-              // Expressive alternating direct contact & subtle emphasis glance
-              const lookDirect = Math.random() < (voiceMotion.id === 'authoritative' ? 0.65 : 0.48);
-              if (lookDirect) {
-                gazeTargetRef.current = {
-                  x: (Math.random() - 0.5) * voiceMotion.gazeRangeX * 0.22,
-                  y: (Math.random() - 0.5) * voiceMotion.gazeRangeY * 0.2,
-                };
-              } else {
-                gazeTargetRef.current = {
-                  x: (Math.random() - 0.5) * 2 * voiceMotion.gazeRangeX * 0.82,
-                  y: (Math.random() - 0.45) * 2 * voiceMotion.gazeRangeY * 0.65,
-                };
-              }
-            } else {
-              // Idle calm drift
-              gazeTargetRef.current = {
-                x: (Math.random() - 0.5) * voiceMotion.gazeRangeX * 0.65,
-                y: (Math.random() - 0.5) * voiceMotion.gazeRangeY * 0.45,
-              };
-            }
-          }
-
-          // Quantized snappy eye motion for synthetic RoboSoft voices, smooth easing for organic voices
-          const gazeLerp = voiceMotion.quantized ? 0.45 : state === 'speaking' ? 0.16 : 0.085;
-          const microY =
-            state === 'speaking' && !voiceMotion.quantized
-              ? -pitchTilt * voiceMotion.gazeRangeY * 0.28
-              : 0;
-          currentGazeRef.current.x +=
-            (gazeTargetRef.current.x - currentGazeRef.current.x) * gazeLerp;
-          currentGazeRef.current.y +=
-            (gazeTargetRef.current.y + microY - currentGazeRef.current.y) * gazeLerp;
-
-          // --- 4. Lip-Sync Openness & Viseme Frame ---
+          // --- 3. Lip-Sync Openness & Viseme Frame ---
           const targetMouth = state === 'speaking' ? Math.max(0.08, effectiveLevel) : 0;
           currentMouthRef.current +=
             (targetMouth - currentMouthRef.current) * (state === 'speaking' ? 0.48 : 0.3);
@@ -511,7 +518,7 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
             else viseme = 3;
           }
 
-          // --- 5. Character- & Voice-Reactive Body & Head Motion ---
+          // --- 4. Character- & Voice-Reactive Body & Head Motion ---
           const breathWave = Math.sin(t * 1.9 * voiceMotion.breathSpeed);
           let targetX =
             Math.sin(t * 0.72 * voiceMotion.breathSpeed) *
@@ -569,8 +576,6 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
             viseme,
             mouthOpenness,
             blinkProgress,
-            gazeX: currentGazeRef.current.x,
-            gazeY: currentGazeRef.current.y,
             bodyX: currentBodyRef.current.x,
             bodyY: currentBodyRef.current.y,
             bodyRotate: currentBodyRef.current.rot,
@@ -590,11 +595,19 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
       }, [character.id, voiceMotion, currentAiSentence]);
 
       const sizeClass =
-        size === 'compact'
-          ? 'w-20 h-20 sm:w-24 sm:h-24'
+        size === 'card'
+          ? 'w-full h-full max-w-full max-h-full'
+          : size === 'compact'
+          ? 'w-24 h-24 sm:w-28 sm:h-28'
+          : size === 'modal'
+          ? 'w-40 h-40 sm:w-48 sm:h-48 max-w-full max-h-full'
           : 'w-48 h-48 sm:w-56 sm:h-56';
 
-      const pupilScale = voiceState === 'listening' ? 1.05 : voiceState === 'thinking' ? 0.96 : 1.0;
+      const auraHex = character.themeKind === 'robot'
+        ? character.palette?.accentHex || '#06b6d4'
+        : character.themeKind === 'whisper'
+        ? character.palette?.accentHex || '#8b5cf6'
+        : '#ea580c';
 
       return (
         <div
@@ -619,7 +632,7 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
         >
           {/* Floating Transparent Anime Character Stage — ZERO background box in any theme */}
           <div
-            className={`relative z-10 aspect-square ${sizeClass} flex items-end justify-center pointer-events-none select-none overflow-visible`}
+            className={`relative z-10 aspect-square ${sizeClass} flex items-end justify-center pointer-events-none select-none overflow-hidden`}
           >
             {/* Subtle soft radial vocal aura behind transparent bust (no border, no box) */}
             {rig.auraIntensity > 0.02 && (
@@ -627,10 +640,9 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
                 aria-hidden="true"
                 className="absolute inset-0 pointer-events-none rounded-full transition-opacity duration-150"
                 style={{
-                  background:
-                    'radial-gradient(circle at 50% 44%, rgba(234,88,12,0.22) 0%, rgba(234,88,12,0.08) 42%, rgba(234,88,12,0) 72%)',
+                  background: `radial-gradient(circle at 50% 44%, ${auraHex}38 0%, ${auraHex}14 42%, ${auraHex}00 72%)`,
                   opacity: rig.auraIntensity,
-                  transform: `scale(${0.92 + rig.auraIntensity * 0.2})`,
+                  transform: `scale(${0.9 + rig.auraIntensity * 0.14})`,
                 }}
               />
             )}
@@ -650,49 +662,65 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
                 willChange: 'transform',
               }}
             >
-              {/* Pure Transparent Cutout Portrait — works identically on light, dark & black themes */}
-              <img
-                src={character.avatarSrc}
+              {/* Pure Transparent Cutout Portrait with Skin-Safe Unique Palette */}
+              <AnimeCharacterPortrait
+                character={character}
                 alt={`Mentor Trading MasterFX ${character.name}`}
-                className="w-full h-full object-contain object-bottom pointer-events-none select-none"
-                draggable={false}
-                referrerPolicy="no-referrer"
-              />
+                className="w-full h-full"
+              >
+              {/* Smooth Blink-Only Eyes (Digital LED Slit for real robots, Skin Eyelid for humans) */}
+              {character.isRobot ? (
+                <>
+                  <RobotEyeBlinkLayer
+                    eye={character.faceRig.leftEye}
+                    visorHex={character.faceRig.lidSkinHex}
+                    ledHex={character.robotLedHex || '#40fcf8'}
+                    baseFilter={character.palette?.baseFilter}
+                    blinkProgress={rig.blinkProgress}
+                    side="left"
+                  />
+                  <RobotEyeBlinkLayer
+                    eye={character.faceRig.rightEye}
+                    visorHex={character.faceRig.lidSkinHex}
+                    ledHex={character.robotLedHex || '#40fcf8'}
+                    baseFilter={character.palette?.baseFilter}
+                    blinkProgress={rig.blinkProgress}
+                    side="right"
+                  />
+                </>
+              ) : (
+                <>
+                  <EyelidBlinkLayer
+                    eye={character.faceRig.leftEye}
+                    lidSkinHex={character.faceRig.lidSkinHex}
+                    lashHex={character.faceRig.lashHex}
+                    blinkProgress={rig.blinkProgress}
+                    side="left"
+                  />
+                  <EyelidBlinkLayer
+                    eye={character.faceRig.rightEye}
+                    lidSkinHex={character.faceRig.lidSkinHex}
+                    lashHex={character.faceRig.lashHex}
+                    blinkProgress={rig.blinkProgress}
+                    side="right"
+                  />
+                </>
+              )}
 
-              {/* Live Eye / Pupil Gaze Movement (ALL 6 Characters using real cropped iris sprites!) */}
-              <EyeIrisLayer
-                eye={character.faceRig.leftEye}
-                scleraHex={character.faceRig.scleraHex}
-                gazeX={rig.gazeX}
-                gazeY={rig.gazeY}
-                pupilScale={pupilScale}
-              />
-              <EyeIrisLayer
-                eye={character.faceRig.rightEye}
-                scleraHex={character.faceRig.scleraHex}
-                gazeX={rig.gazeX}
-                gazeY={rig.gazeY}
-                pupilScale={pupilScale}
-              />
-
-              {/* Smooth Skin-Matched Eyelid Blinking (ALL 6 Characters) */}
-              <EyelidBlinkLayer
-                eye={character.faceRig.leftEye}
-                lidSkinHex={character.faceRig.lidSkinHex}
-                lashHex={character.faceRig.lashHex}
-                blinkProgress={rig.blinkProgress}
-                side="left"
-              />
-              <EyelidBlinkLayer
-                eye={character.faceRig.rightEye}
-                lidSkinHex={character.faceRig.lidSkinHex}
-                lashHex={character.faceRig.lashHex}
-                blinkProgress={rig.blinkProgress}
-                side="right"
-              />
-
-              {/* Dynamic Lip-Sync Mouth Overlay (ALL 6 Characters!) */}
-              {character.hasVisemes ? (
+              {/* Dynamic Lip-Sync Mouth Overlay (LED Equalizer/Waveform for robots, Viseme/Anime Mouth for humans) */}
+              {character.isRobot ? (
+                voiceState === 'speaking' && (
+                  <RobotLedMouth
+                    rig={character.faceRig}
+                    ledHex={character.robotLedHex || '#40fcf8'}
+                    mouthStyle={character.robotMouthStyle || 'waveform'}
+                    baseFilter={character.palette?.baseFilter}
+                    openness={rig.mouthOpenness}
+                    viseme={rig.viseme}
+                    charId={character.id}
+                  />
+                )
+              ) : character.hasVisemes ? (
                 voiceState === 'speaking' && (
                   <div
                     className="absolute pointer-events-none select-none"
@@ -736,6 +764,7 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
                   />
                 )
               )}
+              </AnimeCharacterPortrait>
             </motion.div>
           </div>
         </div>
