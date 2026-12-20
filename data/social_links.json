@@ -1,0 +1,13 @@
+[
+  {
+    "id": "soc_instagram",
+    "platform": "instagram",
+    "title": "Instagram @masterfx.web.id",
+    "description": "Analisis",
+    "url": "https://instagram.com/masterfx.web.id",
+    "isEnabled": true,
+    "order": 3,
+    "badge": "UPDATE",
+    "updatedAt": "2026-10-30T12:38:04.588+00:00"
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "name": "MasterFX Final",
+  "description": "Imported from GitHub: masterfx-webid/MasterFX-FiX",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="id" class="light notranslate" translate="no">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="google" content="notranslate" />
+    
+    <!-- Early Environment Guard & Theme Initializer for AI Studio -->
+    <script>
+      (function() {
+        try {
+          var savedSettings = localStorage.getItem('masterfx_settings') || localStorage.getItem('master_scalping_settings');
+          var isDark = false;
+          if (savedSettings) {
+            var parsed = JSON.parse(savedSettings);
+            if (parsed && (!parsed._version || parsed._version < 2)) {
+              document.documentElement.classList.remove('dark');
+              document.documentElement.classList.add('light');
+              document.documentElement.setAttribute('data-theme', 'light');
+              document.documentElement.style.colorScheme = 'light';
+            } else if (parsed && (parsed.theme === 'dark' || parsed.theme === 'black')) {
+              isDark = true;
+              document.documentElement.classList.remove('light');
+              document.documentElement.classList.add('dark');
+              document.documentElement.setAttribute('data-theme', parsed.theme === 'black' ? 'black' : 'dark');
+              document.documentElement.style.colorScheme = 'dark';
+            } else if (parsed && parsed.theme) {
+              document.documentElement.classList.remove('dark');
+              document.documentElement.classList.add('light');
+              document.documentElement.setAttribute('data-theme', 'light');
+              document.documentElement.style.colorScheme = 'light';
+            }
+          } else {
+            document.documentElement.classList.remove('dark');
+            document.documentElement.classList.add('light');
+            document.documentElement.setAttribute('data-theme', 'light');
+            document.documentElement.style.colorScheme = 'light';
+          }
+        } catch (err) {}
+
+        if (typeof window === 'undefined') return;
+
+        // 1. Intercept Vite HMR WebSocket so @vite/client never fails or throws 'WebSocket closed without opened'
+        if (window.WebSocket) {
+          var RealWebSocket = window.WebSocket;
+          window.WebSocket = function(url, protocols) {
+            var isViteHmr = false;
+            if (typeof protocols === 'string' && protocols === 'vite-hmr') {
+              isViteHmr = true;
+            } else if (Array.isArray(protocols) && protocols.indexOf('vite-hmr') !== -1) {
+              isViteHmr = true;
+            } else if (typeof url === 'string' && (url.indexOf('/@vite/client') !== -1 || url.indexOf('vite-hmr') !== -1)) {
+              isViteHmr = true;
+            }
+
+            if (isViteHmr) {
+              var dummy = new EventTarget();
+              dummy.binaryType = 'blob';
+              dummy.readyState = 1; // WebSocket.OPEN
+              dummy.url = url;
+              dummy.protocol = 'vite-hmr';
+              dummy.extensions = '';
+              dummy.bufferedAmount = 0;
+              dummy.send = function() {};
+              dummy.close = function() {};
+              dummy.onopen = null;
+              dummy.onmessage = null;
+              dummy.onerror = null;
+              dummy.onclose = null;
+              return dummy;
+            }
+            if (typeof protocols !== 'undefined') {
+              return new RealWebSocket(url, protocols);
+            }
+            return new RealWebSocket(url);
+          };
+          window.WebSocket.prototype = RealWebSocket.prototype;
+          window.WebSocket.CONNECTING = 0;
+          window.WebSocket.OPEN = 1;
+          window.WebSocket.CLOSING = 2;
+          window.WebSocket.CLOSED = 3;
+        }
+
+        // 2. Suppress Vite HMR console error logs as instructed in environment guidelines
+        var originalConsoleError = console.error;
+        console.error = function() {
+          var first = arguments[0];
+          var msg = (first && (first.message || first.stack || String(first))) || '';
+          if (msg.indexOf('WebSocket closed without opened') !== -1 || msg.indexOf('[vite] server connection lost') !== -1) {
+            return;
+          }
+          return originalConsoleError.apply(console, arguments);
+        };
+
+        // 3. Global window error & rejection filter for any raw WebSocket and lightweight-charts null assertions
+        var filterAppError = function(e) {
+          var msg = (e && (e.message || (e.error && (e.error.message || e.error.stack)) || (e.reason && (e.reason.message || e.reason.stack || e.reason)) || String(e))) || '';
+          if (
+            msg.indexOf('Value is null') !== -1 ||
+            msg.indexOf('ensureNotNull') !== -1 ||
+            msg.indexOf('WebSocket closed without opened') !== -1 ||
+            msg.indexOf('vite-hmr') !== -1
+          ) {
+            if (e.preventDefault) e.preventDefault();
+            if (e.stopPropagation) e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            return true;
+          }
+        };
+        window.addEventListener('error', filterAppError, true);
+        window.addEventListener('unhandledrejection', filterAppError, true);
+        var prevOnError = window.onerror;
+        window.onerror = function(msg, source, lineno, colno, error) {
+          var s = String(msg || (error && (error.message || error.stack)) || '');
+          if (s.indexOf('Value is null') !== -1 || s.indexOf('ensureNotNull') !== -1 || s.indexOf('WebSocket') !== -1) {
+            return true;
+          }
+          if (typeof prevOnError === 'function') {
+            return prevOnError.apply(this, arguments);
+          }
+        };
+        // 4. Capture PWA beforeinstallprompt early so it is never missed before React mounts
+        window.__deferredPrompt = null;
+        window.addEventListener('beforeinstallprompt', function(e) {
+          e.preventDefault();
+          window.__deferredPrompt = e;
+          try {
+            window.dispatchEvent(new CustomEvent('pwa-prompt-available', { detail: e }));
+          } catch (err) {}
+        });
+      })();
+    </script>
+    
+    <!-- Primary SEO Metadata -->
+    <title>MasterFX – Charting SMC & Analisis Finansial</title>
+    <meta name="title" content="MasterFX – Charting SMC & Analisis Finansial" />
+    <meta name="description" content="Charting pasar finansial real-time dengan Smart Money Concepts (SMC), Order Block, dan likuiditas institusi." />
+    <meta name="keywords" content="masterfx, analisis forex, smart money concepts, smc trading, kalender ekonomi, chart komoditas emas, analisis finansial indonesia, biquote tradingview" />
+    <meta name="author" content="MasterFX Market Intelligence Team" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <link rel="canonical" href="https://masterfx.web.id/" />
+
+    <!-- Open Graph / Facebook / WhatsApp -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="MasterFX" />
+    <meta property="og:locale" content="id_ID" />
+    <meta property="og:title" content="MasterFX – Charting SMC & Analisis Finansial" />
+    <meta property="og:description" content="Charting pasar finansial real-time dengan Smart Money Concepts (SMC), Order Block, dan likuiditas institusi." />
+    <meta property="og:url" content="https://masterfx.web.id/" />
+    <meta property="og:image" content="https://masterfx.web.id/assets/images/bull_bear_editorial_1791635381605.webp" />
+    <meta property="og:image:type" content="image/webp" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="720" />
+    <meta property="og:image:alt" content="MasterFX Market Intelligence Broadside" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@MasterFX" />
+    <meta name="twitter:creator" content="@MasterFX" />
+    <meta name="twitter:title" content="MasterFX – Charting SMC & Analisis Finansial" />
+    <meta name="twitter:description" content="Charting pasar finansial real-time dengan Smart Money Concepts (SMC), Order Block, dan likuiditas institusi." />
+    <meta name="twitter:image" content="https://masterfx.web.id/assets/images/bull_bear_editorial_1791635381605.webp" />
+    <meta name="twitter:image:alt" content="MasterFX Market Intelligence Broadside" />
+
+    <!-- PWA & Mobile Web Capabilities -->
+    <meta name="theme-color" content="#f6f2e9" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="MasterFX" />
+    <meta name="application-name" content="MasterFX" />
+    <meta name="msapplication-TileColor" content="#f6f2e9" />
+    
+    <!-- Icons & Manifest -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="alternate icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <!-- Font Optimization & Preconnect -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="dns-prefetch" href="https://fonts.googleapis.com">
+    <link rel="dns-prefetch" href="https://fonts.gstatic.com">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400;1,500;1,600;1,700&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <!-- Structured Data: WebSite & SearchAction -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "name": "MasterFX",
+      "url": "https://masterfx.web.id/",
+      "description": "Platform intelijen dan analisis pasar finansial real-time dengan charting interaktif Smart Money Concepts (SMC).",
+      "inLanguage": "id-ID",
+      "potentialAction": {
+        "@type": "SearchAction",
+        "target": "https://masterfx.web.id/news?q={search_term_string}",
+        "query-input": "required name=search_term_string"
+      }
+    }
+    </script>
+
+    <!-- Structured Data: Organization -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      "name": "MasterFX",
+      "url": "https://masterfx.web.id/",
+      "logo": "https://masterfx.web.id/icon.svg",
+      "sameAs": [
+        "https://twitter.com/MasterFX"
+      ],
+      "contactPoint": {
+        "@type": "ContactPoint",
+        "contactType": "Customer Support",
+        "availableLanguage": ["Indonesian", "English"]
+      }
+    }
+    </script>
+
+    <!-- Structured Data: WebApplication -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "MasterFX",
+      "alternateName": "MasterFX Trading & Market Intelligence",
+      "url": "https://masterfx.web.id/",
+      "applicationCategory": "FinanceApplication",
+      "operatingSystem": "All",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "IDR"
+      },
+      "featureList": [
+        "Interactive Candlestick Charting with High-Speed Canvas Engine",
+        "Smart Money Concepts (SMC) & ICT Liquidity Mapping",
+        "Real-Time Macroeconomic Economic Calendar",
+        "Financial News Intelligence with Market Summaries"
+      ]
+    }
+    </script>
+
+    <!-- Structured Data: BreadcrumbList -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Beranda",
+          "item": "https://masterfx.web.id/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Chart Pasar Finansial",
+          "item": "https://masterfx.web.id/chart"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Berita Pasar & Analisis",
+          "item": "https://masterfx.web.id/news"
+        },
+        {
+          "@type": "ListItem",
+          "position": 4,
+          "name": "Kalender Makroekonomi",
+          "item": "https://masterfx.web.id/calendar"
+        }
+      ]
+    }
+    </script>
+  </head>
+  <body class="notranslate bg-[#f6f2e9] text-[#121110] antialiased overflow-hidden select-none font-['Plus_Jakarta_Sans',sans-serif] w-full h-full" translate="no">
+    <div id="root" class="w-full h-full overflow-hidden bg-[#f6f2e9]">
+      <!-- Semantic Crawler Prerender Fallback (Indexable by Googlebot & Bingbot) -->
+      <header class="sr-only">
+        <h1>MasterFX – Platform Analisis Finansial, SMC Chart & Riset Pasar Real-Time</h1>
+        <p>Solusi analisis komprehensif pasar keuangan valuta asing, komoditas emas, indeks saham, dan kripto dengan Smart Money Concepts (SMC) dan data makroekonomi global.</p>
+        <nav aria-label="Navigasi Utama MasterFX">
+          <ul>
+            <li><a href="/chart">Chart Interaktif &amp; Indikator SMC</a></li>
+            <li><a href="/news">Berita Pasar Finansial &amp; Analisis Pasar</a></li>
+            <li><a href="/calendar">Kalender Ekonomi &amp; Rilis Suku Bunga Global</a></li>
+            <li><a href="/live-tv">Siaran Langsung Berita Bisnis TV Indonesia</a></li>
+          </ul>
+        </nav>
+      </header>
+
+      <main class="sr-only">
+        <article>
+          <h2>Pemetaan Likuiditas Institusional Smart Money Concepts (SMC)</h2>
+          <p>MasterFX menghadirkan charting berkinerja tinggi berbasis HTML5 Canvas dengan deteksi otomatis Break of Structure (BOS), Change of Character (CHoCH), Order Block institusional, dan Imbalance / Fair Value Gap (FVG) multi-timeframe.</p>
+          
+          <h3>Kecepatan Feed Kuotasi Pasar Terdepan</h3>
+          <p>Terhubung langsung dengan data feed institusional real-time berlatensi ultra-rendah untuk pembacaan pergerakan harga komoditas XAU/USD, EUR/USD, GBP/USD, USD/JPY, BTC/USD, dan aset utama lainnya.</p>
+
+          <h3>Kalender Makroekonomi &amp; Berita Pasar Finansial Terkurasi</h3>
+          <p>Akses agenda ekonomi berdampak tinggi (FOMC, NFP, CPI, Keputusan Suku Bunga Bank Indonesia &amp; The Fed) serta rangkuman berita berbahasa Indonesia dengan ilustrasi grafis editorial berkualitas tinggi.</p>
+
+          <h3>Peringatan Risiko Finansial (Financial Risk Disclaimer)</h3>
+          <p>Peringatan: Perdagangan valuta asing (forex), komoditas, dan derivatif keuangan melibatkan tingkat risiko tinggi dan berpotensi tidak cocok bagi semua kalangan. Seluruh materi, grafik analitik, dan artikel di platform MasterFX disajikan semata-mata untuk tujuan riset, edukasi, dan simulasi pasar.</p>
+        </article>
+      </main>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function() {
+        var lastBootErr = '';
+        var reloadKey = 'mfx_boot_recovery_ts';
+
+        function clearShellCachesAndReload() {
+          var tasks = [];
+          try {
+            if (typeof caches !== 'undefined' && caches.keys) {
+              tasks.push(
+                caches.keys().then(function(keys) {
+                  return Promise.all(
+                    keys
+                      .filter(function(n) {
+                        return n.indexOf('precache') !== -1 || n.indexOf('pages-cache') !== -1;
+                      })
+                      .map(function(n) { return caches.delete(n); })
+                  );
+                }).catch(function() {})
+              );
+            }
+            if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+              tasks.push(
+                navigator.serviceWorker.getRegistration().then(function(reg) {
+                  return reg && reg.update ? reg.update().catch(function() {}) : null;
+                }).catch(function() {})
+              );
+            }
+          } catch (e) {}
+          Promise.all(tasks).finally(function() {
+            window.location.reload();
+          });
+        }
+
+        function attemptAutoRecover(reason) {
+          if (window.__mfxMounted) return;
+          if (reason) lastBootErr = String(reason);
+          try {
+            var now = Date.now();
+            var prev = Number(sessionStorage.getItem(reloadKey) || '0');
+            if (!prev || now - prev > 20000) {
+              sessionStorage.setItem(reloadKey, String(now));
+              clearShellCachesAndReload();
+              return;
+            }
+          } catch (e) {}
+
+          var root = document.getElementById('root');
+          if (!root || window.__mfxMounted || root.getAttribute('data-mfx-recovery') === '1') return;
+          root.setAttribute('data-mfx-recovery', '1');
+          var isDark = document.documentElement.classList.contains('dark');
+          var bg = isDark ? '#0f0e0d' : '#f6f2e9';
+          var cardBg = isDark ? '#191715' : '#fbf8f2';
+          var border = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(18,17,16,0.1)';
+          var fg = isDark ? '#f5f2eb' : '#121110';
+          var muted = isDark ? '#a69e91' : '#716d66';
+          var safeErr = lastBootErr.replace(/[<>&"]/g, function(c) {
+            return ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c] || c;
+          });
+          root.innerHTML =
+            '<div style="width:100%;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:' + bg + ';color:' + fg + ';font-family:Plus Jakarta Sans,system-ui,sans-serif;box-sizing:border-box;">' +
+              '<div style="width:100%;max-width:340px;background:' + cardBg + ';border:1px solid ' + border + ';border-radius:18px;padding:22px;text-align:center;">' +
+                '<div style="font-size:15px;font-weight:700;margin-bottom:6px;">Memuat Ulang Aplikasi</div>' +
+                '<div style="font-size:12px;color:' + muted + ';line-height:1.5;margin-bottom:14px;">Versi baru terdeteksi atau cache belum sinkron. Tekan tombol di bawah untuk menyegarkan.</div>' +
+                (safeErr ? '<div style="font-size:10px;font-family:monospace;color:' + muted + ';background:' + bg + ';border:1px solid ' + border + ';border-radius:10px;padding:8px;margin-bottom:14px;word-break:break-all;text-align:left;max-height:72px;overflow:auto;">' + safeErr + '</div>' : '') +
+                '<button id="mfx-boot-reload" type="button" style="width:100%;padding:10px 14px;border:none;border-radius:12px;background:#ea580c;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">Segarkan Sekarang</button>' +
+              '</div>' +
+            '</div>';
+          var btn = document.getElementById('mfx-boot-reload');
+          if (btn) {
+            btn.addEventListener('click', function() {
+              try { sessionStorage.removeItem(reloadKey); } catch (e) {}
+              clearShellCachesAndReload();
+            });
+          }
+        }
+
+        window.addEventListener('error', function(e) {
+          if (window.__mfxMounted) return;
+          var target = e && e.target;
+          if (target && target.tagName === 'SCRIPT' && target.src && target.src.indexOf('/assets/') !== -1) {
+            attemptAutoRecover('Gagal memuat modul aplikasi (' + target.src.split('/').pop() + ')');
+          } else if (e && e.message) {
+            lastBootErr = e.message;
+          }
+        }, true);
+
+        setTimeout(function() {
+          if (!window.__mfxMounted) {
+            attemptAutoRecover(lastBootErr || '');
+          }
+        }, 7000);
+      })();
+    </script>
+  </body>
+</html>

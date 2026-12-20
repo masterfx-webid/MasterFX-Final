@@ -1,0 +1,1546 @@
+import { jsonResponse, errorResponse, getNodeBuiltin, isNodeRuntime } from '../utils';
+import { fetchTradingViewCandles } from '../services/tradingViewService';
+import type { Env, ExecutionContext } from '../types';
+import { forwardCommunityEventToRemoteVps } from './vps';
+import staticCommunityRooms from '../../../data/community_rooms.json';
+import {
+  evaluateSignal1mCandles,
+  evaluateSignalLiveTick,
+  getSignalPipSize,
+  mergeHigherSignalState,
+  normalizeSignalLifecycleState,
+  normalizeSignalSymbolCode,
+  parseQuoteTimestampMs,
+  recordSignalDiagnostic,
+  signalStateRank,
+  type SignalCandleBar,
+  type SignalLiveQuoteSnapshot,
+  type TrackedSignalPayload,
+  type TrackedSignalState,
+} from '../../services/signalTracker';
+
+type StoredSignalPayload = TrackedSignalPayload;
+type StoredSignalLifecycleState = TrackedSignalState;
+
+interface StoredReplyRef {
+  id: string | number;
+  sender: string;
+  senderIsAdmin?: boolean;
+  text: string;
+}
+
+interface StoredChatMessage {
+  id: string;
+  room: string;
+  createdAt: string;
+  sender: string;
+  senderId: string;
+  isAdmin?: boolean;
+  text: string;
+  imageDataUrl?: string;
+  signal?: StoredSignalPayload;
+  signalState?: StoredSignalLifecycleState;
+  clientMsgId?: string;
+  replyTo?: StoredReplyRef;
+  threadRootId?: string;
+}
+
+interface CommunityRoomStore {
+  messages: StoredChatMessage[];
+  signalStates: Record<string, StoredSignalLifecycleState>;
+  deletedKeys: string[];
+}
+
+type CommunityDb = Record<string, CommunityRoomStore>;
+
+const MAX_ROOM_MESSAGES = 160;
+const MAX_ROOM_DELETED_KEYS = 400;
+const MAX_ROOM_SIGNAL_STATES = 150;
+export const ANNOUNCEMENTS_ROOM_ID = 'masterfx-announcements';
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const MAX_IMAGE_DATA_URL_LEN = 180000;
+const SAFE_SYMBOL_CODE_RE = /^[A-Z0-9_-]{1,24}$/;
+const CLOCK_SKEW_TOLERANCE_MS = 5_000;
+const ROOM_LIVE_VERIFY_COOLDOWN_MS = 2_000;
+const ROOM_CANDLE_VERIFY_COOLDOWN_MS = 12_000;
+
+let communityMemoryStore: CommunityDb | null = null;
+let communityKvLoadedAtMs = 0;
+const COMMUNITY_KV_CACHE_TTL_MS = 4_000;
+let writeQueue: Promise<void> = Promise.resolve();
+let daemonIntervalId: ReturnType<typeof setInterval> | null = null;
+let daemonRunning = false;
+
+export interface CommunityMessageNotificationEvent {
+  roomId: string;
+  message: StoredChatMessage;
+  repliedMessage?: StoredChatMessage;
+  recentSenders: Array<{ senderId: string; sender: string }>;
+}
+
+const communityMessageListeners = new Set<(evt: CommunityMessageNotificationEvent) => void>();
+
+export function registerCommunityMessageListener(
+  cb: (evt: CommunityMessageNotificationEvent) => void
+): () => void {
+  communityMessageListeners.add(cb);
+  return () => {
+    communityMessageListeners.delete(cb);
+  };
+}
+
+const roomVerifyInFlight = new Map<string, Promise<boolean>>();
+const lastRoomLiveCheckAt = new Map<string, number>();
+const lastRoomCandleCheckAt = new Map<string, number>();
+const backendTickCursors = new Map<
+  string,
+  {
+    lastEvaluatedTickTs?: number;
+    lastEvaluatedPrice?: number;
+    prevPrice?: number;
+    activatedTickTs?: number;
+  }
+>();
+
+function getExpectedSpecialCode(env?: Env): string {
+  const fromEnv = env && typeof env.COMMUNITY_SPECIAL_CODE === 'string' ? env.COMMUNITY_SPECIAL_CODE.trim() : '';
+  if (fromEnv) return fromEnv;
+  if (typeof process !== 'undefined' && process.env?.COMMUNITY_SPECIAL_CODE) {
+    const custom = process.env.COMMUNITY_SPECIAL_CODE.trim();
+    if (custom) return custom;
+  }
+  return 'ADMIN991';
+}
+
+function isValidSpecialCode(raw?: unknown, env?: Env): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return Boolean(trimmed && trimmed === getExpectedSpecialCode(env));
+}
+
+function sanitizeRoomId(raw: string): string {
+  const clean = (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64);
+  return clean || 'masterfx-trader-lobby';
+}
+
+function signalRank(status?: string): number {
+  if (status === 'tp' || status === 'sl') return 2;
+  if (status === 'running') return 1;
+  return 0;
+}
+
+function getMessageKeys(msg: { id?: string; clientMsgId?: string }): string[] {
+  const keys: string[] = [];
+  if (msg.clientMsgId) keys.push(`cid:${String(msg.clientMsgId).slice(0, 80)}`);
+  if (msg.id) keys.push(`id:${String(msg.id).slice(0, 80)}`);
+  return keys;
+}
+
+function getSignalKey(msg: { id?: string; clientMsgId?: string }): string {
+  return msg.clientMsgId ? `cid:${String(msg.clientMsgId).slice(0, 80)}` : `id:${String(msg.id || '').slice(0, 80)}`;
+}
+
+function normalizeSignalState(raw: any): StoredSignalLifecycleState | undefined {
+  return normalizeSignalLifecycleState(raw);
+}
+
+function mergeSignalStates(
+  a?: StoredSignalLifecycleState,
+  b?: StoredSignalLifecycleState
+): StoredSignalLifecycleState | undefined {
+  return mergeHigherSignalState(a, b);
+}
+
+function sanitizeMessage(
+  raw: any,
+  room: string,
+  isAuthorizedSpecial = false
+): StoredChatMessage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const text = typeof raw.text === 'string' ? raw.text.trim().slice(0, 2000) : '';
+  const imageRaw = typeof raw.imageDataUrl === 'string' ? raw.imageDataUrl.trim() : '';
+  const imageDataUrl =
+    imageRaw && imageRaw.length <= MAX_IMAGE_DATA_URL_LEN && SAFE_IMAGE_DATA_URL_RE.test(imageRaw)
+      ? imageRaw
+      : undefined;
+
+  let signal: StoredSignalPayload | undefined;
+  if (raw.signal && typeof raw.signal === 'object') {
+    const s = raw.signal;
+    const symbolCode =
+      typeof s.symbolCode === 'string' ? s.symbolCode.trim().toUpperCase().slice(0, 24) : '';
+    const symbolId =
+      typeof s.symbolId === 'string' && s.symbolId.trim()
+        ? s.symbolId.trim().slice(0, 40)
+        : `bq_${symbolCode}`;
+    const side = s.side === 'SELL' ? 'SELL' : s.side === 'BUY' ? 'BUY' : null;
+    const entry = Number(s.entry);
+    const sl = Number(s.sl);
+    const tp = Number(s.tp);
+    const slPips = Number(s.slPips);
+    const tpPips = Number(s.tpPips);
+    const decRaw = Number(s.decimals);
+    const decimals =
+      Number.isFinite(decRaw) && decRaw >= 0 && decRaw <= 8 ? Math.round(decRaw) : 2;
+    if (
+      symbolCode &&
+      side &&
+      Number.isFinite(entry) &&
+      entry > 0 &&
+      Number.isFinite(sl) &&
+      sl > 0 &&
+      Number.isFinite(tp) &&
+      tp > 0
+    ) {
+      signal = {
+        symbolId,
+        symbolCode,
+        side,
+        entry,
+        sl,
+        tp,
+        slPips: Number.isFinite(slPips) && slPips >= 0 ? slPips : 0,
+        tpPips: Number.isFinite(tpPips) && tpPips >= 0 ? tpPips : 0,
+        decimals,
+        initialStatus: 'pending',
+      };
+    }
+  }
+
+  if (!text && !imageDataUrl && !signal) return null;
+
+  const clientMsgId =
+    typeof raw.clientMsgId === 'string' && raw.clientMsgId.trim()
+      ? raw.clientMsgId.trim().slice(0, 80)
+      : undefined;
+  const id =
+    typeof raw.id === 'string' && raw.id.trim()
+      ? raw.id.trim().slice(0, 80)
+      : clientMsgId || `srv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const rawSender =
+    typeof raw.sender === 'string' && raw.sender.trim()
+      ? raw.sender.trim().slice(0, 40)
+      : 'Trader';
+  const sender = isAuthorizedSpecial
+    ? 'Admin'
+    : rawSender.toLowerCase() === 'admin'
+      ? 'Trader'
+      : rawSender;
+  const senderId =
+    typeof raw.senderId === 'string' && raw.senderId.trim()
+      ? raw.senderId.trim().slice(0, 80)
+      : 'peer';
+  const createdAt =
+    typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt))
+      ? raw.createdAt
+      : new Date().toISOString();
+
+  let replyTo: StoredReplyRef | undefined;
+  if (raw.replyTo && typeof raw.replyTo === 'object' && typeof raw.replyTo.text === 'string') {
+    const rText = raw.replyTo.text.trim().slice(0, 280);
+    if (rText) {
+      replyTo = {
+        id:
+          typeof raw.replyTo.id === 'string' || typeof raw.replyTo.id === 'number'
+            ? raw.replyTo.id
+            : '',
+        sender:
+          typeof raw.replyTo.sender === 'string' && raw.replyTo.sender.trim()
+            ? raw.replyTo.sender.trim().slice(0, 40)
+            : 'Trader',
+        ...(raw.replyTo.senderIsAdmin === true ? { senderIsAdmin: true } : {}),
+        text: rText,
+      };
+    }
+  }
+
+  const threadRootId =
+    typeof raw.threadRootId === 'string' && raw.threadRootId.trim()
+      ? raw.threadRootId.trim().slice(0, 80)
+      : undefined;
+
+  return {
+    id,
+    room,
+    createdAt,
+    sender,
+    senderId,
+    ...(isAuthorizedSpecial ? { isAdmin: true } : {}),
+    text,
+    imageDataUrl,
+    signal,
+    signalState: normalizeSignalState(raw.signalState),
+    clientMsgId,
+    replyTo,
+    ...(threadRootId ? { threadRootId } : {}),
+  };
+}
+
+const COMMUNITY_KV_KEY = 'community:rooms:v1';
+
+async function loadDb(env?: Env): Promise<CommunityDb> {
+  const kv = env?.COMMUNITY_KV || env?.TRAKTEER_KV;
+  const hasKv = Boolean(kv && typeof kv.get === 'function');
+  const nowMs = Date.now();
+
+  if (communityMemoryStore) {
+    if (!hasKv || isNodeRuntime() || nowMs - communityKvLoadedAtMs < COMMUNITY_KV_CACHE_TTL_MS) {
+      return communityMemoryStore;
+    }
+  }
+
+  if (hasKv && kv) {
+    try {
+      const kvData = await kv.get(COMMUNITY_KV_KEY, 'json');
+      if (kvData && typeof kvData === 'object' && !Array.isArray(kvData)) {
+        communityMemoryStore = kvData as CommunityDb;
+        communityKvLoadedAtMs = nowMs;
+        return communityMemoryStore;
+      }
+    } catch {
+      if (communityMemoryStore) return communityMemoryStore;
+    }
+  }
+
+  if (communityMemoryStore) {
+    return communityMemoryStore;
+  }
+
+  if (isNodeRuntime()) {
+    try {
+      const fs = await getNodeBuiltin('fs');
+      const path = await getNodeBuiltin('path');
+      if (fs && path) {
+        const dataDir = path.join(process.cwd(), 'data');
+        const dbFile = path.join(dataDir, 'community_rooms.json');
+        if (fs.existsSync(dbFile)) {
+          const raw = fs.readFileSync(dbFile, 'utf-8');
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            communityMemoryStore = parsed as CommunityDb;
+            return communityMemoryStore;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[Community] Failed to read community_rooms.json, starting fresh:', err);
+    }
+  }
+
+  if (staticCommunityRooms && typeof staticCommunityRooms === 'object' && !Array.isArray(staticCommunityRooms)) {
+    communityMemoryStore = JSON.parse(JSON.stringify(staticCommunityRooms)) as CommunityDb;
+    return communityMemoryStore;
+  }
+
+  communityMemoryStore = {};
+  return communityMemoryStore;
+}
+
+async function saveDb(db: CommunityDb, env?: Env): Promise<void> {
+  communityMemoryStore = db;
+  communityKvLoadedAtMs = Date.now();
+
+  const kv = env?.COMMUNITY_KV || env?.TRAKTEER_KV;
+  if (kv && typeof kv.put === 'function') {
+    try {
+      await kv.put(COMMUNITY_KV_KEY, JSON.stringify(db));
+    } catch {
+      // ignore KV write failure
+    }
+  }
+
+  if (!isNodeRuntime()) return;
+
+  writeQueue = writeQueue
+    .then(async () => {
+      try {
+        const fs = await getNodeBuiltin('fs');
+        const path = await getNodeBuiltin('path');
+        if (fs && path && typeof fs.writeFileSync === 'function') {
+          const dataDir = path.join(process.cwd(), 'data');
+          const dbFile = path.join(dataDir, 'community_rooms.json');
+          if (typeof fs.existsSync === 'function' && !fs.existsSync(dataDir)) {
+            fs.mkdirSync(dataDir, { recursive: true });
+          }
+          fs.writeFileSync(dbFile, JSON.stringify(db), 'utf-8');
+        }
+      } catch (err) {
+        console.error('[Community] Failed to write community_rooms.json:', err);
+      }
+    })
+    .catch(() => {});
+
+  await writeQueue;
+}
+
+function getOrCreateRoom(db: CommunityDb, roomId: string): CommunityRoomStore {
+  if (!db[roomId]) {
+    db[roomId] = {
+      messages: [],
+      signalStates: {},
+      deletedKeys: [],
+    };
+  }
+  const r = db[roomId];
+  if (!Array.isArray(r.messages)) r.messages = [];
+  if (!r.signalStates || typeof r.signalStates !== 'object') r.signalStates = {};
+  if (!Array.isArray(r.deletedKeys)) r.deletedKeys = [];
+  return r;
+}
+
+function extractValidQuoteSnapshot(quote: any, nowMs: number): SignalLiveQuoteSnapshot | null {
+  if (!quote || typeof quote !== 'object') return null;
+  if (quote.stale === true) return null;
+  if (quote.marketState === 'closed') return null;
+  if (typeof quote.quoteAgeSeconds === 'number' && quote.quoteAgeSeconds > 90) {
+    return null;
+  }
+
+  const bid = typeof quote.bid === 'number' && Number.isFinite(quote.bid) ? quote.bid : 0;
+  const ask = typeof quote.ask === 'number' && Number.isFinite(quote.ask) ? quote.ask : 0;
+  const mid = typeof quote.mid === 'number' && Number.isFinite(quote.mid) ? quote.mid : 0;
+  const last = typeof quote.last === 'number' && Number.isFinite(quote.last) ? quote.last : 0;
+
+  if (bid > 0 && ask > 0 && (ask < bid * 0.99 || (ask - bid) / bid > 0.1)) {
+    return null;
+  }
+
+  const price =
+    mid > 0
+      ? mid
+      : bid > 0 && ask > 0
+        ? (bid + ask) / 2
+        : bid > 0
+          ? bid
+          : last > 0
+            ? last
+            : 0;
+
+  if (!Number.isFinite(price) || price <= 0) return null;
+
+  const quoteTs =
+    parseQuoteTimestampMs(quote.lastQuoteAt) ??
+    parseQuoteTimestampMs(quote.timestamp) ??
+    parseQuoteTimestampMs(quote.time) ??
+    nowMs;
+
+  return {
+    price,
+    quoteTs,
+    updatedAt: nowMs,
+    marketState: typeof quote.marketState === 'string' ? quote.marketState : 'open',
+    source: 'backend_live',
+  };
+}
+
+async function fetchBackendLiveQuotes(
+  symbolCodes: string[]
+): Promise<Map<string, SignalLiveQuoteSnapshot>> {
+  const result = new Map<string, SignalLiveQuoteSnapshot>();
+  const cleanCodes = Array.from(
+    new Set(
+      symbolCodes
+        .map((c) => normalizeSignalSymbolCode(c))
+        .filter((c) => SAFE_SYMBOL_CODE_RE.test(c))
+    )
+  );
+  if (cleanCodes.length === 0) return result;
+
+  const nowMs = Date.now();
+  try {
+    const query = cleanCodes.map((c) => `symbols=${encodeURIComponent(c)}`).join('&');
+    const res = await fetch(`https://biquote.io/api/latest?${query}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(3500),
+      cache: 'no-store',
+    });
+    if (res.ok) {
+      const data: any = await res.json().catch(() => null);
+      if (data && typeof data === 'object') {
+        for (const code of cleanCodes) {
+          const snap = extractValidQuoteSnapshot(data[code], nowMs);
+          if (snap) result.set(code, snap);
+        }
+      }
+    }
+  } catch {
+    // Fallback below per missing symbol
+  }
+
+  const missingCodes = cleanCodes.filter((c) => !result.has(c));
+  if (missingCodes.length > 0) {
+    await Promise.all(
+      missingCodes.slice(0, 6).map(async (code) => {
+        try {
+          const res = await fetch(`https://biquote.io/api/${encodeURIComponent(code)}`, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(2500),
+            cache: 'no-store',
+          });
+          if (!res.ok) return;
+          const quote: any = await res.json().catch(() => null);
+          const snap = extractValidQuoteSnapshot(quote, Date.now());
+          if (snap) result.set(code, snap);
+        } catch {
+          // ignore
+        }
+      })
+    );
+  }
+
+  return result;
+}
+
+async function verifyRoomSignalsInternal(
+  roomId: string,
+  options?: { force?: boolean; env?: Env }
+): Promise<boolean> {
+  const db = await loadDb(options?.env);
+  const room = getOrCreateRoom(db, roomId);
+  const deletedSet = new Set(room.deletedKeys);
+
+  const unresolved = room.messages.filter((m) => {
+    if (!m.signal) return false;
+    if (getMessageKeys(m).some((k) => deletedSet.has(k))) return false;
+    const sKey = getSignalKey(m);
+    const merged = mergeSignalStates(room.signalStates[sKey], m.signalState) || {
+      status: 'pending' as const,
+    };
+    return merged.status !== 'tp' && merged.status !== 'sl';
+  });
+
+  if (unresolved.length === 0) {
+    return false;
+  }
+
+  const nowMs = Date.now();
+  const force = Boolean(options?.force);
+  const lastLive = lastRoomLiveCheckAt.get(roomId) || 0;
+  if (!force && nowMs - lastLive < ROOM_LIVE_VERIFY_COOLDOWN_MS) {
+    return false;
+  }
+  lastRoomLiveCheckAt.set(roomId, nowMs);
+
+  const codes = Array.from(
+    new Set(
+      unresolved
+        .map((m) => normalizeSignalSymbolCode(m.signal!.symbolCode))
+        .filter((c) => SAFE_SYMBOL_CODE_RE.test(c))
+    )
+  );
+
+  const liveQuotes = await fetchBackendLiveQuotes(codes);
+  let mutated = false;
+  const unresolvedAfterLive: StoredChatMessage[] = [];
+
+  for (const msg of unresolved) {
+    const sig = msg.signal!;
+    const sKey = getSignalKey(msg);
+    const curState: StoredSignalLifecycleState = mergeSignalStates(
+      room.signalStates[sKey],
+      msg.signalState
+    ) || { status: 'pending' };
+
+    if (curState.status === 'tp' || curState.status === 'sl') continue;
+
+    const cleanCode = normalizeSignalSymbolCode(sig.symbolCode);
+    const liveTick = liveQuotes.get(cleanCode) || null;
+    const cursorKey = `${roomId}:${sKey}`;
+    const cursor = backendTickCursors.get(cursorKey) || {};
+    const pipSize = getSignalPipSize(sig.symbolCode, sig.symbolId, sig.entry);
+
+    if (curState.status === 'running' && curState.activatedAt) {
+      const actMs = Date.parse(curState.activatedAt);
+      if (Number.isFinite(actMs) && actMs > 0) {
+        cursor.activatedTickTs = Math.max(cursor.activatedTickTs || 0, actMs);
+      }
+    }
+
+    const evalRes = evaluateSignalLiveTick({
+      signal: sig,
+      currentState: curState,
+      createdAtIso: msg.createdAt,
+      tick: liveTick,
+      pipSize,
+      nowMs: Date.now(),
+      lastEvaluatedTickTs: cursor.lastEvaluatedTickTs,
+      lastEvaluatedPrice: cursor.lastEvaluatedPrice,
+      prevPrice: cursor.prevPrice,
+      activatedTickTs: cursor.activatedTickTs,
+    });
+
+    if (evalRes.shouldRecordPrice && liveTick) {
+      cursor.lastEvaluatedTickTs = evalRes.effectiveQuoteTs || liveTick.quoteTs;
+      cursor.lastEvaluatedPrice = liveTick.price;
+      cursor.prevPrice = liveTick.price;
+      if (evalRes.nextState?.status === 'running' && evalRes.effectiveQuoteTs) {
+        cursor.activatedTickTs = evalRes.effectiveQuoteTs;
+      }
+      backendTickCursors.set(cursorKey, cursor);
+    }
+
+    recordSignalDiagnostic({
+      signalKey: sKey,
+      symbolCode: sig.symbolCode,
+      side: sig.side,
+      currentStatus: curState.status,
+      nextStatus: evalRes.nextState?.status,
+      reasonCode: evalRes.reasonCode,
+      reasonDetail: evalRes.reasonDetail,
+      livePrice: liveTick?.price,
+      quoteTsIso: liveTick?.quoteTs ? new Date(liveTick.quoteTs).toISOString() : undefined,
+      source: 'backend_live',
+    });
+
+    if (
+      evalRes.nextState &&
+      signalStateRank(evalRes.nextState.status) > signalStateRank(curState.status)
+    ) {
+      room.signalStates[sKey] = evalRes.nextState;
+      for (let i = 0; i < room.messages.length; i += 1) {
+        if (room.messages[i].signal && getMessageKeys(room.messages[i]).includes(sKey)) {
+          room.messages[i] = { ...room.messages[i], signalState: evalRes.nextState };
+        }
+      }
+      mutated = true;
+      if (evalRes.nextState.status !== 'tp' && evalRes.nextState.status !== 'sl') {
+        unresolvedAfterLive.push({ ...msg, signalState: evalRes.nextState });
+      }
+    } else {
+      unresolvedAfterLive.push(msg);
+    }
+  }
+
+  // Fallback to 1m historical candles if LIVE feed failed OR signals stayed unresolved >= 20s (e.g. app minimized/reopened)
+  const lastCandleCheck = lastRoomCandleCheckAt.get(roomId) || 0;
+  if (
+    unresolvedAfterLive.length > 0 &&
+    (force || Date.now() - lastCandleCheck >= ROOM_CANDLE_VERIFY_COOLDOWN_MS)
+  ) {
+    const bySymbol = new Map<string, StoredChatMessage[]>();
+    const evalWallMs = Date.now();
+    for (const msg of unresolvedAfterLive) {
+      const cleanCode = normalizeSignalSymbolCode(msg.signal!.symbolCode);
+      const missingLive = !liveQuotes.has(cleanCode);
+      const createdMs = Date.parse(msg.createdAt) || 0;
+      if (!missingLive && (createdMs <= 0 || evalWallMs - createdMs < 20_000)) {
+        continue;
+      }
+      const list = bySymbol.get(cleanCode) || [];
+      list.push(msg);
+      bySymbol.set(cleanCode, list);
+    }
+
+    if (bySymbol.size > 0) {
+      lastRoomCandleCheckAt.set(roomId, evalWallMs);
+      for (const [cleanCode, sigMsgs] of bySymbol.entries()) {
+        try {
+          const tvBars = await fetchTradingViewCandles(cleanCode, '1m', 500);
+          const evalNowSec = Math.floor(Date.now() / 1000);
+          const bars: SignalCandleBar[] = tvBars
+            .map((b) => ({
+              time:
+                typeof b.epoch === 'number' && b.epoch > 0
+                  ? b.epoch
+                  : Math.floor(Date.parse(b.openTime) / 1000),
+              open: Number(b.open),
+              high: Number(b.high),
+              low: Number(b.low),
+              close: Number(b.close),
+            }))
+            .filter((b) => Number.isFinite(b.time) && b.time > 0 && b.high > 0 && b.low > 0);
+
+          for (const msg of sigMsgs) {
+            const sig = msg.signal!;
+            const sKey = getSignalKey(msg);
+            const curState: StoredSignalLifecycleState = mergeSignalStates(
+              room.signalStates[sKey],
+              msg.signalState
+            ) || { status: 'pending' };
+            if (curState.status === 'tp' || curState.status === 'sl') continue;
+
+            const pipSize = getSignalPipSize(sig.symbolCode, sig.symbolId, sig.entry);
+            const candleRes = evaluateSignal1mCandles({
+              signal: sig,
+              currentState: curState,
+              createdAtIso: msg.createdAt,
+              bars,
+              evalNowSec,
+              pipSize,
+            });
+
+            recordSignalDiagnostic({
+              signalKey: sKey,
+              symbolCode: sig.symbolCode,
+              side: sig.side,
+              currentStatus: curState.status,
+              nextStatus: candleRes.nextState?.status,
+              reasonCode: candleRes.reasonCode,
+              reasonDetail: candleRes.reasonDetail,
+              source: 'backend_candle_1m',
+            });
+
+            if (
+              candleRes.nextState &&
+              signalStateRank(candleRes.nextState.status) > signalStateRank(curState.status)
+            ) {
+              room.signalStates[sKey] = candleRes.nextState;
+              for (let i = 0; i < room.messages.length; i += 1) {
+                if (room.messages[i].signal && getMessageKeys(room.messages[i]).includes(sKey)) {
+                  room.messages[i] = { ...room.messages[i], signalState: candleRes.nextState };
+                }
+              }
+              mutated = true;
+            }
+          }
+        } catch (err: any) {
+          for (const msg of sigMsgs) {
+            const sig = msg.signal!;
+            const sKey = getSignalKey(msg);
+            recordSignalDiagnostic({
+              signalKey: sKey,
+              symbolCode: sig.symbolCode,
+              side: sig.side,
+              currentStatus: msg.signalState?.status || 'pending',
+              reasonCode: 'candle_fallback_no_bars',
+              reasonDetail: `Fallback candle 1m gagal dimuat di backend: ${err?.message || 'network error'}`,
+              source: 'backend_candle_1m',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  if (mutated) {
+    const keys = Object.keys(room.signalStates);
+    if (keys.length > MAX_ROOM_SIGNAL_STATES) {
+      for (const oldKey of keys.slice(0, keys.length - MAX_ROOM_SIGNAL_STATES)) {
+        delete room.signalStates[oldKey];
+      }
+    }
+    await saveDb(db, options?.env);
+  }
+
+  return mutated;
+}
+
+export async function verifyRoomSignals(
+  roomId: string,
+  options?: { force?: boolean; env?: Env }
+): Promise<boolean> {
+  const existing = roomVerifyInFlight.get(roomId);
+  if (existing) return existing;
+
+  const task = verifyRoomSignalsInternal(roomId, options)
+    .catch((err) => {
+      console.warn(`[SignalTracker][Backend] verifyRoomSignals error for ${roomId}:`, err);
+      return false;
+    })
+    .finally(() => {
+      roomVerifyInFlight.delete(roomId);
+    });
+
+  roomVerifyInFlight.set(roomId, task);
+  return task;
+}
+
+export async function verifyAllActiveRoomsSignals(): Promise<void> {
+  const db = await loadDb();
+  const roomIds = Object.keys(db);
+  for (const roomId of roomIds) {
+    const room = db[roomId];
+    if (!room || !Array.isArray(room.messages)) continue;
+    const deletedSet = new Set(room.deletedKeys || []);
+    const hasUnresolved = room.messages.some((m) => {
+      if (!m.signal) return false;
+      if (getMessageKeys(m).some((k) => deletedSet.has(k))) return false;
+      const sKey = getSignalKey(m);
+      const st = mergeSignalStates(room.signalStates?.[sKey], m.signalState);
+      const status = st?.status || 'pending';
+      return status !== 'tp' && status !== 'sl';
+    });
+    if (hasUnresolved) {
+      await verifyRoomSignals(roomId);
+    }
+  }
+}
+
+export function startCommunitySignalTrackerDaemon(): void {
+  if (!isNodeRuntime()) return;
+  if (daemonIntervalId) return;
+
+  void verifyAllActiveRoomsSignals();
+  daemonIntervalId = setInterval(() => {
+    if (daemonRunning) return;
+    daemonRunning = true;
+    void verifyAllActiveRoomsSignals().finally(() => {
+      daemonRunning = false;
+    });
+  }, 4_000);
+}
+
+export function stopCommunitySignalTrackerDaemon(): void {
+  if (daemonIntervalId) {
+    clearInterval(daemonIntervalId);
+    daemonIntervalId = null;
+  }
+  daemonRunning = false;
+}
+
+// GET /api/community/messages?room=...
+export async function handleGetCommunityMessages(url: URL, env?: Env): Promise<Response> {
+  const roomId = sanitizeRoomId(url.searchParams.get('room') || '');
+
+  // Run authoritative backend verification before serving room state (non-blocking timeout 3.2s)
+  await Promise.race([
+    verifyRoomSignals(roomId, { env }),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3200)),
+  ]);
+
+  const db = await loadDb(env);
+  const room = getOrCreateRoom(db, roomId);
+  const deletedSet = new Set(room.deletedKeys);
+
+  const visibleMessages = room.messages
+    .filter((m) => !getMessageKeys(m).some((k) => deletedSet.has(k)))
+    .map((m) => {
+      if (!m.signal) return m;
+      const sKey = getSignalKey(m);
+      const merged = mergeSignalStates(room.signalStates[sKey], m.signalState);
+      return merged ? { ...m, signalState: merged } : m;
+    });
+
+  return jsonResponse(
+    {
+      status: 'success',
+      room: roomId,
+      serverTimeMs: Date.now(),
+      messages: visibleMessages,
+      signalStates: room.signalStates,
+      deletedKeys: room.deletedKeys,
+    },
+    200,
+    'no-cache, no-store, must-revalidate'
+  );
+}
+
+// POST /api/community/messages
+export async function handlePostCommunityMessage(
+  req: Request,
+  env?: Env,
+  ctx?: ExecutionContext
+): Promise<Response> {
+  try {
+    const body = await req.json();
+    const roomId = sanitizeRoomId(body?.room || '');
+    const isAuthorizedSpecial = isValidSpecialCode(body?.specialCode, env);
+    const cleanMsg = sanitizeMessage(body?.message, roomId, isAuthorizedSpecial);
+    if (!cleanMsg) {
+      return errorResponse('Format pesan community tidak valid', 400);
+    }
+
+    const db = await loadDb(env);
+    const room = getOrCreateRoom(db, roomId);
+
+    if (roomId === ANNOUNCEMENTS_ROOM_ID && !isAuthorizedSpecial) {
+      if (cleanMsg.signal) {
+        return errorResponse('Hanya Admin yang dapat memposting sinyal di Pengumuman.', 403);
+      }
+      const replyTargetId = cleanMsg.replyTo ? String(cleanMsg.replyTo.id || '').trim() : '';
+      const threadTargetId = cleanMsg.threadRootId ? cleanMsg.threadRootId.trim() : '';
+      const lookupIds = [threadTargetId, replyTargetId].filter(Boolean);
+      const matchedTarget =
+        lookupIds.length > 0
+          ? room.messages.find((m) =>
+              lookupIds.includes(String(m.id)) ||
+              (m.clientMsgId ? lookupIds.includes(String(m.clientMsgId)) : false)
+            )
+          : undefined;
+
+      if (!matchedTarget) {
+        return errorResponse(
+          'Hanya Admin yang dapat membuat pengumuman baru. Gunakan Balas untuk berkomentar.',
+          403
+        );
+      }
+
+      const resolvedRootKey = matchedTarget.threadRootId
+        ? matchedTarget.threadRootId
+        : matchedTarget.clientMsgId || matchedTarget.id;
+      cleanMsg.threadRootId = resolvedRootKey;
+      if (!cleanMsg.replyTo) {
+        const snippet =
+          matchedTarget.text.trim().slice(0, 180) ||
+          (matchedTarget.imageDataUrl ? '[Gambar]' : '[Pengumuman]');
+        cleanMsg.replyTo = {
+          id: matchedTarget.clientMsgId || matchedTarget.id,
+          sender: matchedTarget.isAdmin ? 'Admin' : matchedTarget.sender,
+          ...(matchedTarget.isAdmin ? { senderIsAdmin: true } : {}),
+          text: snippet,
+        };
+      }
+    }
+
+    if (cleanMsg.replyTo && cleanMsg.replyTo.senderIsAdmin) {
+      const targetKey = String(cleanMsg.replyTo.id || '');
+      const repliedMsg = room.messages.find(
+        (m) => m.id === targetKey || m.clientMsgId === targetKey
+      );
+      if (repliedMsg && !repliedMsg.isAdmin) {
+        delete cleanMsg.replyTo.senderIsAdmin;
+      }
+    }
+
+    const deletedSet = new Set(room.deletedKeys);
+    const msgKeys = getMessageKeys(cleanMsg);
+
+    if (msgKeys.some((k) => deletedSet.has(k))) {
+      return jsonResponse(
+        {
+          status: 'ignored',
+          reason: 'deleted',
+          deletedKeys: room.deletedKeys,
+        },
+        200,
+        'no-cache, no-store, must-revalidate'
+      );
+    }
+
+    const existingIdx = room.messages.findIndex((existing) =>
+      getMessageKeys(existing).some((k) => msgKeys.includes(k))
+    );
+
+    let persistedMsg: StoredChatMessage;
+
+    if (existingIdx >= 0) {
+      const prev = room.messages[existingIdx];
+      const sKey = prev.signal ? getSignalKey(prev) : getSignalKey(cleanMsg);
+      const authoritativeState = prev.signal
+        ? room.signalStates[sKey] || prev.signalState || { status: 'pending' }
+        : undefined;
+      persistedMsg = {
+        ...prev,
+        ...cleanMsg,
+        createdAt: prev.createdAt,
+        signal: prev.signal || cleanMsg.signal,
+        isAdmin: prev.isAdmin || cleanMsg.isAdmin ? true : undefined,
+        sender: prev.isAdmin || cleanMsg.isAdmin ? 'Admin' : cleanMsg.sender,
+        ...(authoritativeState ? { signalState: authoritativeState } : {}),
+      };
+      room.messages[existingIdx] = persistedMsg;
+    } else {
+      if (cleanMsg.signal) {
+        // Enforce mandatory PENDING status on initial signal creation
+        cleanMsg.signal = {
+          ...cleanMsg.signal,
+          initialStatus: 'pending',
+        };
+        cleanMsg.signalState = { status: 'pending' };
+        const sKey = getSignalKey(cleanMsg);
+        room.signalStates[sKey] = { status: 'pending' };
+      }
+      persistedMsg = cleanMsg;
+      room.messages.push(persistedMsg);
+      room.messages.sort((a, b) => {
+        const ta = Date.parse(a.createdAt) || 0;
+        const tb = Date.parse(b.createdAt) || 0;
+        return ta !== tb ? ta - tb : String(a.id).localeCompare(String(b.id));
+      });
+      if (room.messages.length > MAX_ROOM_MESSAGES) {
+        room.messages = room.messages.slice(-MAX_ROOM_MESSAGES);
+      }
+    }
+
+    await saveDb(db, env);
+
+    if (existingIdx < 0) {
+      const repliedMessage = persistedMsg.replyTo?.id
+        ? room.messages.find(
+            (m) =>
+              m.id === String(persistedMsg.replyTo!.id) ||
+              m.clientMsgId === String(persistedMsg.replyTo!.id)
+          )
+        : undefined;
+      const recentSendersMap = new Map<string, string>();
+      for (const m of room.messages.slice(-40)) {
+        if (m.senderId && m.sender && m.senderId !== persistedMsg.senderId) {
+          recentSendersMap.set(m.senderId, m.sender);
+        }
+      }
+      const evt: CommunityMessageNotificationEvent = {
+        roomId,
+        message: persistedMsg,
+        repliedMessage,
+        recentSenders: Array.from(recentSendersMap.entries()).map(([senderId, sender]) => ({
+          senderId,
+          sender,
+        })),
+      };
+      for (const cb of communityMessageListeners) {
+        try {
+          cb(evt);
+        } catch {
+          // ignore listener errors
+        }
+      }
+      // Forward to remote/default VPS when running stateless (Cloudflare Workers) or paired with external VPS
+      const forwardPromise = forwardCommunityEventToRemoteVps(evt, req, env).catch(() => false);
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(forwardPromise);
+      } else {
+        void forwardPromise;
+      }
+    }
+
+    return jsonResponse(
+      {
+        status: 'success',
+        serverTimeMs: Date.now(),
+        message: persistedMsg,
+      },
+      200,
+      'no-cache, no-store, must-revalidate'
+    );
+  } catch (err: any) {
+    return errorResponse(err?.message || 'Gagal menyimpan pesan community', 400);
+  }
+}
+
+// POST /api/community/signal-state
+export async function handlePostCommunitySignalState(req: Request, env?: Env): Promise<Response> {
+  try {
+    const body = await req.json();
+    const roomId = sanitizeRoomId(body?.room || '');
+    const signalKey =
+      typeof body?.signalKey === 'string' ? body.signalKey.trim().slice(0, 120) : '';
+    const state = normalizeSignalState(body?.state);
+    if (!signalKey || !state) {
+      return errorResponse('Payload signal state tidak valid', 400);
+    }
+
+    const db = await loadDb(env);
+    const room = getOrCreateRoom(db, roomId);
+    if (room.deletedKeys.includes(signalKey)) {
+      return jsonResponse(
+        { status: 'ignored', reason: 'deleted', serverTimeMs: Date.now() },
+        200,
+        'no-cache, no-store, must-revalidate'
+      );
+    }
+
+    const targetMsg = room.messages.find((m) => m.signal && getMessageKeys(m).includes(signalKey));
+    if (!targetMsg || !targetMsg.signal) {
+      return jsonResponse(
+        { status: 'ignored', reason: 'signal_not_found', serverTimeMs: Date.now() },
+        200,
+        'no-cache, no-store, must-revalidate'
+      );
+    }
+
+    const canonicalKey = getSignalKey(targetMsg);
+    const existingState: StoredSignalLifecycleState =
+      room.signalStates[canonicalKey] ||
+      room.signalStates[signalKey] ||
+      targetMsg.signalState || { status: 'pending' };
+
+    // Final state (TP or SL) is strictly immutable once reached
+    if (existingState.status === 'tp' || existingState.status === 'sl') {
+      return jsonResponse(
+        {
+          status: 'already_final',
+          signalKey: canonicalKey,
+          state: existingState,
+          serverTimeMs: Date.now(),
+        },
+        200,
+        'no-cache, no-store, must-revalidate'
+      );
+    }
+
+    const nowMs = Date.now();
+    const createdMs = Date.parse(targetMsg.createdAt);
+
+    // Prevent regressing RUNNING -> PENDING
+    if (existingState.status === 'running' && state.status === 'pending') {
+      recordSignalDiagnostic({
+        signalKey: canonicalKey,
+        symbolCode: targetMsg.signal.symbolCode,
+        side: targetMsg.signal.side,
+        currentStatus: existingState.status,
+        reasonCode: 'backend_sync_rejected',
+        reasonDetail: 'cannot_revert_running_to_pending',
+        source: 'backend_post_signal_state',
+      });
+      return jsonResponse(
+        {
+          status: 'ignored',
+          reason: 'cannot_revert_running_to_pending',
+          signalKey: canonicalKey,
+          state: existingState,
+          serverTimeMs: nowMs,
+        },
+        200,
+        'no-cache, no-store, must-revalidate'
+      );
+    }
+
+    // Prevent skipping RUNNING unless verified 1m candle catch-up provides a valid activation timestamp before close
+    if (existingState.status === 'pending' && (state.status === 'tp' || state.status === 'sl')) {
+      const actMs = state.activatedAt ? Date.parse(state.activatedAt) : NaN;
+      const closeMs = state.closedAt ? Date.parse(state.closedAt) : NaN;
+      const hasValidCandleCatchUp =
+        state.verifiedBy === 'candle_1m' &&
+        Number.isFinite(actMs) &&
+        Number.isFinite(closeMs) &&
+        actMs > 0 &&
+        closeMs > actMs &&
+        (!Number.isFinite(createdMs) || actMs >= createdMs - CLOCK_SKEW_TOLERANCE_MS) &&
+        actMs <= nowMs + 60_000;
+
+      if (!hasValidCandleCatchUp) {
+        recordSignalDiagnostic({
+          signalKey: canonicalKey,
+          symbolCode: targetMsg.signal.symbolCode,
+          side: targetMsg.signal.side,
+          currentStatus: existingState.status,
+          reasonCode: 'backend_sync_rejected',
+          reasonDetail: 'cannot_finalize_pending_signal',
+          source: 'backend_post_signal_state',
+        });
+        return jsonResponse(
+          {
+            status: 'ignored',
+            reason: 'cannot_finalize_pending_signal',
+            signalKey: canonicalKey,
+            state: existingState,
+            serverTimeMs: nowMs,
+          },
+          200,
+          'no-cache, no-store, must-revalidate'
+        );
+      }
+    }
+
+    // Idempotent handling when already RUNNING
+    if (existingState.status === 'running' && state.status === 'running') {
+      return jsonResponse(
+        {
+          status: 'already_running',
+          signalKey: canonicalKey,
+          state: existingState,
+          serverTimeMs: nowMs,
+        },
+        200,
+        'no-cache, no-store, must-revalidate'
+      );
+    }
+
+    let nextState: StoredSignalLifecycleState;
+
+    if (state.status === 'running') {
+      if (state.verifiedBy !== 'live_tick' && state.verifiedBy !== 'candle_1m') {
+        recordSignalDiagnostic({
+          signalKey: canonicalKey,
+          symbolCode: targetMsg.signal.symbolCode,
+          side: targetMsg.signal.side,
+          currentStatus: existingState.status,
+          reasonCode: 'backend_sync_rejected',
+          reasonDetail: 'unverified_activation',
+          source: 'backend_post_signal_state',
+        });
+        return jsonResponse(
+          {
+            status: 'ignored',
+            reason: 'unverified_activation',
+            signalKey: canonicalKey,
+            state: existingState,
+            serverTimeMs: nowMs,
+          },
+          200,
+          'no-cache, no-store, must-revalidate'
+        );
+      }
+      const rawActivatedMs = state.activatedAt ? Date.parse(state.activatedAt) : NaN;
+      if (
+        !Number.isFinite(rawActivatedMs) ||
+        (Number.isFinite(createdMs) && rawActivatedMs < createdMs - CLOCK_SKEW_TOLERANCE_MS) ||
+        rawActivatedMs > nowMs + 60_000
+      ) {
+        recordSignalDiagnostic({
+          signalKey: canonicalKey,
+          symbolCode: targetMsg.signal.symbolCode,
+          side: targetMsg.signal.side,
+          currentStatus: existingState.status,
+          reasonCode: 'backend_sync_rejected',
+          reasonDetail: `invalid_activation_timestamp (${state.activatedAt})`,
+          source: 'backend_post_signal_state',
+        });
+        return jsonResponse(
+          {
+            status: 'ignored',
+            reason: 'invalid_activation_timestamp',
+            signalKey: canonicalKey,
+            state: existingState,
+            serverTimeMs: nowMs,
+          },
+          200,
+          'no-cache, no-store, must-revalidate'
+        );
+      }
+
+      const normalizedActMs = Number.isFinite(createdMs)
+        ? Math.max(rawActivatedMs, createdMs + 1)
+        : rawActivatedMs;
+
+      nextState = {
+        status: 'running',
+        activatedAt: new Date(normalizedActMs).toISOString(),
+        verifiedBy: state.verifiedBy,
+        ...(typeof state.hitPrice === 'number' && Number.isFinite(state.hitPrice) && state.hitPrice > 0
+          ? { hitPrice: state.hitPrice }
+          : {}),
+      };
+    } else if (state.status === 'tp' || state.status === 'sl') {
+      if (
+        (state.verifiedBy !== 'live_tick' && state.verifiedBy !== 'candle_1m') ||
+        typeof state.hitPrice !== 'number' ||
+        !Number.isFinite(state.hitPrice) ||
+        state.hitPrice <= 0
+      ) {
+        recordSignalDiagnostic({
+          signalKey: canonicalKey,
+          symbolCode: targetMsg.signal.symbolCode,
+          side: targetMsg.signal.side,
+          currentStatus: existingState.status,
+          reasonCode: 'backend_sync_rejected',
+          reasonDetail: 'unverified_transition',
+          source: 'backend_post_signal_state',
+        });
+        return jsonResponse(
+          {
+            status: 'ignored',
+            reason: 'unverified_transition',
+            signalKey: canonicalKey,
+            state: existingState,
+            serverTimeMs: nowMs,
+          },
+          200,
+          'no-cache, no-store, must-revalidate'
+        );
+      }
+
+      const sig = targetMsg.signal;
+      const validPrice =
+        state.status === 'tp'
+          ? sig.side === 'BUY'
+            ? state.hitPrice >= sig.tp
+            : state.hitPrice <= sig.tp
+          : sig.side === 'BUY'
+            ? state.hitPrice <= sig.sl
+            : state.hitPrice >= sig.sl;
+      if (!validPrice) {
+        recordSignalDiagnostic({
+          signalKey: canonicalKey,
+          symbolCode: sig.symbolCode,
+          side: sig.side,
+          currentStatus: existingState.status,
+          reasonCode: 'backend_sync_rejected',
+          reasonDetail: `invalid_hit_price (${state.hitPrice} for ${sig.side} ${state.status})`,
+          livePrice: state.hitPrice,
+          source: 'backend_post_signal_state',
+        });
+        return jsonResponse(
+          {
+            status: 'ignored',
+            reason: 'invalid_hit_price',
+            signalKey: canonicalKey,
+            state: existingState,
+            serverTimeMs: nowMs,
+          },
+          200,
+          'no-cache, no-store, must-revalidate'
+        );
+      }
+
+      const rawActivatedIso = existingState.activatedAt || state.activatedAt;
+      const rawActivatedMs = rawActivatedIso ? Date.parse(rawActivatedIso) : NaN;
+      const effectiveActivatedMs =
+        Number.isFinite(rawActivatedMs) && rawActivatedMs > 0
+          ? Number.isFinite(createdMs)
+            ? Math.max(rawActivatedMs, createdMs + 1)
+            : rawActivatedMs
+          : Number.isFinite(createdMs)
+            ? createdMs + 1
+            : NaN;
+      const rawClosedMs = state.closedAt ? Date.parse(state.closedAt) : NaN;
+
+      if (
+        !Number.isFinite(effectiveActivatedMs) ||
+        !Number.isFinite(rawClosedMs) ||
+        (Number.isFinite(createdMs) && rawClosedMs < createdMs - CLOCK_SKEW_TOLERANCE_MS) ||
+        rawClosedMs < effectiveActivatedMs - CLOCK_SKEW_TOLERANCE_MS ||
+        rawClosedMs > nowMs + 60_000
+      ) {
+        recordSignalDiagnostic({
+          signalKey: canonicalKey,
+          symbolCode: sig.symbolCode,
+          side: sig.side,
+          currentStatus: existingState.status,
+          reasonCode: 'backend_sync_rejected',
+          reasonDetail: `invalid_close_timestamp (closed=${state.closedAt}, act=${rawActivatedIso})`,
+          livePrice: state.hitPrice,
+          source: 'backend_post_signal_state',
+        });
+        return jsonResponse(
+          {
+            status: 'ignored',
+            reason: 'invalid_close_timestamp',
+            signalKey: canonicalKey,
+            state: existingState,
+            serverTimeMs: nowMs,
+          },
+          200,
+          'no-cache, no-store, must-revalidate'
+        );
+      }
+
+      if (typeof state.resultPips === 'number') {
+        if ((state.status === 'tp' && state.resultPips < 0) || (state.status === 'sl' && state.resultPips > 0)) {
+          return jsonResponse(
+            {
+              status: 'ignored',
+              reason: 'invalid_result_pips',
+              signalKey: canonicalKey,
+              state: existingState,
+              serverTimeMs: nowMs,
+            },
+            200,
+            'no-cache, no-store, must-revalidate'
+          );
+        }
+      }
+
+      const normalizedCloseMs = Math.max(
+        rawClosedMs,
+        effectiveActivatedMs + 1,
+        Number.isFinite(createdMs) ? createdMs + 2 : 0
+      );
+
+      nextState = {
+        status: state.status,
+        activatedAt: new Date(effectiveActivatedMs).toISOString(),
+        closedAt: new Date(normalizedCloseMs).toISOString(),
+        resultPips: state.resultPips,
+        hitPrice: state.hitPrice,
+        verifiedBy: state.verifiedBy,
+      };
+    } else {
+      return jsonResponse(
+        {
+          status: 'ignored',
+          reason: 'noop',
+          signalKey: canonicalKey,
+          state: existingState,
+          serverTimeMs: nowMs,
+        },
+        200,
+        'no-cache, no-store, must-revalidate'
+      );
+    }
+
+    room.signalStates[canonicalKey] = nextState;
+
+    const keys = Object.keys(room.signalStates);
+    if (keys.length > MAX_ROOM_SIGNAL_STATES) {
+      for (const oldKey of keys.slice(0, keys.length - MAX_ROOM_SIGNAL_STATES)) {
+        delete room.signalStates[oldKey];
+      }
+    }
+
+    for (let i = 0; i < room.messages.length; i += 1) {
+      const m = room.messages[i];
+      if (m.signal && getMessageKeys(m).includes(canonicalKey)) {
+        room.messages[i] = { ...m, signalState: nextState };
+      }
+    }
+
+    await saveDb(db, env);
+
+    return jsonResponse(
+      {
+        status: 'success',
+        signalKey: canonicalKey,
+        state: nextState,
+        serverTimeMs: Date.now(),
+      },
+      200,
+      'no-cache, no-store, must-revalidate'
+    );
+  } catch (err: any) {
+    return errorResponse(err?.message || 'Gagal menyimpan status sinyal', 400);
+  }
+}
+
+// POST /api/community/special-code
+export async function handleVerifyCommunitySpecialCode(req: Request, env?: Env): Promise<Response> {
+  try {
+    const body = await req.json();
+    const code = typeof body?.code === 'string' ? body.code.trim() : '';
+    if (!isValidSpecialCode(code, env)) {
+      return jsonResponse(
+        {
+          status: 'error',
+          valid: false,
+          message: 'Kode salah',
+        },
+        403,
+        'no-cache, no-store, must-revalidate'
+      );
+    }
+
+    return jsonResponse(
+      {
+        status: 'success',
+        valid: true,
+      },
+      200,
+      'no-cache, no-store, must-revalidate'
+    );
+  } catch {
+    return errorResponse('Kode salah', 400);
+  }
+}
+
+// DELETE /api/community/messages
+export async function handleDeleteCommunityMessages(req: Request, env?: Env): Promise<Response> {
+  try {
+    const body = await req.json();
+    const roomId = sanitizeRoomId(body?.room || '');
+    const senderId =
+      typeof body?.senderId === 'string' ? body.senderId.trim().slice(0, 80) : '';
+    const isAuthorizedSpecial = isValidSpecialCode(body?.specialCode, env);
+    const clearAll = Boolean(body?.clearAll);
+    const rawKeys: unknown[] = Array.isArray(body?.keys) ? body.keys : [];
+    const reqKeys = rawKeys
+      .map((k) => String(k || '').trim().slice(0, 100))
+      .filter(Boolean);
+
+    const db = await loadDb(env);
+    const room = getOrCreateRoom(db, roomId);
+
+    if (roomId === ANNOUNCEMENTS_ROOM_ID && !isAuthorizedSpecial) {
+      if (clearAll || !senderId || reqKeys.length === 0) {
+        return errorResponse('Hanya Admin yang dapat mengelola pesan di saluran Pengumuman.', 403);
+      }
+      const reqKeySetCheck = new Set(reqKeys);
+      const hasOwnedNonAdminComment = room.messages.some(
+        (m) =>
+          !m.isAdmin &&
+          m.senderId === senderId &&
+          getMessageKeys(m).some((k) => reqKeySetCheck.has(k))
+      );
+      if (!hasOwnedNonAdminComment) {
+        return errorResponse('Hanya Admin atau pemilik komentar yang dapat menghapus pesan ini.', 403);
+      }
+    }
+
+    const tombstoneKeys = new Set<string>(room.deletedKeys);
+
+    if (clearAll) {
+      if (!isAuthorizedSpecial) {
+        return errorResponse('Kode salah', 403);
+      }
+      const clearedKeys: string[] = [];
+      for (const m of room.messages) {
+        for (const k of getMessageKeys(m)) {
+          tombstoneKeys.add(k);
+          clearedKeys.push(k);
+        }
+      }
+      for (const k of reqKeys) {
+        tombstoneKeys.add(k);
+        clearedKeys.push(k);
+      }
+      room.messages = [];
+      room.signalStates = {};
+      room.deletedKeys = Array.from(tombstoneKeys).slice(-MAX_ROOM_DELETED_KEYS);
+      await saveDb(db, env);
+
+      return jsonResponse(
+        {
+          status: 'success',
+          room: roomId,
+          deletedKeys: Array.from(new Set(clearedKeys)),
+          allDeletedKeys: room.deletedKeys,
+        },
+        200,
+        'no-cache, no-store, must-revalidate'
+      );
+    }
+
+    if (reqKeys.length === 0 || (!senderId && !isAuthorizedSpecial)) {
+      return errorResponse('Parameter penghapusan pesan tidak lengkap', 400);
+    }
+
+    const reqKeySet = new Set(reqKeys);
+    const remaining: StoredChatMessage[] = [];
+    const removedKeys: string[] = [];
+    let blockedByOwnership = false;
+
+    for (const m of room.messages) {
+      const mKeys = getMessageKeys(m);
+      const matches = mKeys.some((k) => reqKeySet.has(k));
+      if (matches) {
+        if (isAuthorizedSpecial || m.senderId === senderId) {
+          for (const k of mKeys) {
+            tombstoneKeys.add(k);
+            removedKeys.push(k);
+            delete room.signalStates[k];
+          }
+          continue;
+        } else {
+          blockedByOwnership = true;
+        }
+      }
+      remaining.push(m);
+    }
+
+    if (blockedByOwnership && removedKeys.length === 0) {
+      return errorResponse('Hanya pengirim pesan yang dapat menghapus pesan ini', 403);
+    }
+
+    // Also tombstone requested keys (e.g. legacy P2P messages not stored on server yet)
+    if (removedKeys.length === 0) {
+      for (const k of reqKeys) {
+        tombstoneKeys.add(k);
+        removedKeys.push(k);
+        delete room.signalStates[k];
+      }
+    }
+
+    room.messages = remaining;
+    room.deletedKeys = Array.from(tombstoneKeys).slice(-MAX_ROOM_DELETED_KEYS);
+
+    await saveDb(db, env);
+
+    return jsonResponse(
+      {
+        status: 'success',
+        room: roomId,
+        deletedKeys: Array.from(new Set(removedKeys)),
+        allDeletedKeys: room.deletedKeys,
+      },
+      200,
+      'no-cache, no-store, must-revalidate'
+    );
+  } catch (err: any) {
+    return errorResponse(err?.message || 'Gagal menghapus pesan community', 400);
+  }
+}

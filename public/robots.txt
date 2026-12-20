@@ -1,0 +1,24 @@
+# ====================================================================
+# MasterFX Robots Configuration - SEO Optimized
+# Platform Analisis Pasar Finansial & Charting Real-Time
+# ====================================================================
+
+User-agent: *
+Allow: /
+Allow: /chart
+Allow: /news
+Allow: /calendar
+Allow: /live-tv
+Allow: /sitemap.xml
+Allow: /assets/
+Allow: /public/
+
+# Protect internal services, APIs, and administrative interfaces
+Disallow: /api/
+Disallow: /data/
+Disallow: /healthz
+Disallow: /*?token=*
+Disallow: /*?session=*
+
+# Sitemap Reference
+Sitemap: https://masterfx.web.id/sitemap.xml

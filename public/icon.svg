@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512"  fill="#f6f2e9"/>
+
+  <g id="mfx-brand" transform="translate(0, 0) scale(1)">
+    <!-- 1. M Left Vertical Stem -->
+    <rect x="76" y="166" width="43" height="180" fill="#0a0a0a" />
+
+    <!-- 2. M Center V Shape (sharp inner crotch, apex at 314) -->
+    <path d="
+      M 118 166
+      L 174 232
+      L 230 166
+      L 230 248
+      L 174 314
+      L 118 248
+      Z" fill="#0a0a0a" />
+
+    <!-- 3. F Vertical Stem (Upper section) -->
+    <rect x="229" y="166" width="43" height="69" fill="#0a0a0a" />
+
+    <!-- 4. F Top Horizontal Bar (Slanted right edge parallel to X diagonal) -->
+    <polygon points="229,166 378,166 352,208 229,208" fill="#0a0a0a" />
+
+    <!-- 5. F Vertical Stem (Lower section with 45° angled cut) -->
+    <polygon points="229,277 272,277 272,304 229,346" fill="#0a0a0a" />
+
+    <!-- 6. F Middle Orange Arrow Bar -->
+    <polygon points="229,234 302,234 322,256 302,278 229,278" fill="#eb440f" />
+
+    <!-- 7. Letter X (Solid Vermilion Orange #eb440f) -->
+    <polygon points="
+      388,166
+      436,166
+      387,256
+      436,346
+      388,346
+      357,301
+      326,346
+      278,346
+    " fill="#eb440f" />
+  </g>
+</svg>
