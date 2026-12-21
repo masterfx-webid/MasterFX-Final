@@ -18,8 +18,6 @@ import {
 import { marketPriceService } from './marketPriceService';
 import { idleScheduler, TaskPriority, waitUntilIdle, yieldToMainThread } from '../utils/idleScheduler';
 import { mapGranularityToBiquoteInterval } from './biquoteService';
-import { autoSignalService } from './autoSignalService';
-import { journalService } from './journalService';
 
 interface PreloadTask {
   symbol: SymbolInfo;
@@ -29,7 +27,7 @@ interface PreloadTask {
 
 async function parseRawBarsCooperatively(rawBars: any[]): Promise<Candle[]> {
   const out: Candle[] = [];
-  const CHUNK_SIZE = 2500;
+  const CHUNK_SIZE = 4000;
   for (let i = 0; i < rawBars.length; i++) {
     const b = rawBars[i];
     if (b) {
@@ -59,46 +57,13 @@ async function parseRawBarsCooperatively(rawBars: any[]): Promise<Candle[]> {
   return out;
 }
 
-function getPreloadFreshTtlMs(tfSec: number): number {
-  if (tfSec <= 60) return 60_000;
-  if (tfSec <= 300) return 2 * 60_000;
-  if (tfSec <= 1800) return 5 * 60_000;
-  if (tfSec <= 14400) return 15 * 60_000;
-  return 30 * 60_000;
-}
-
-function getPreloadInitialLimit(tfSec: number): number {
-  if (tfSec <= 300) return 15000;
-  if (tfSec <= 1800) return 10000;
-  if (tfSec <= 14400) return 6500;
-  return 4000;
-}
-
 class HistoryPreloaderService {
   private isPreloading: boolean = false;
   private queue: PreloadTask[] = [];
   private completedKeys: Set<string> = new Set();
-  private inFlightKeys: Set<string> = new Set();
-  private syncedAtMap: Map<string, number> = new Map();
   private isPaused: boolean = false;
   private activeSymbolId: string = 'bq_XAUUSD';
   private activeGranularity: number = 300;
-
-  private isKeyFresh(symbolId: string, tf: number): boolean {
-    const k = `${symbolId}_${tf}`;
-    const last = this.syncedAtMap.get(k);
-    if (!last) return false;
-    return Date.now() - last < getPreloadFreshTtlMs(tf);
-  }
-
-  private markKeySynced(symbolId: string, tf: number, candles: Candle[]) {
-    const k = `${symbolId}_${tf}`;
-    this.syncedAtMap.set(k, Date.now());
-    this.completedKeys.add(`live_ws_synced_${k}`);
-    if (candles.length > 0) {
-      autoSignalService.syncPreloadedCandles(symbolId, tf, candles);
-    }
-  }
 
   /**
    * Initializes non-blocking background fetching and comprehensive processing
@@ -117,17 +82,16 @@ class HistoryPreloaderService {
     this.isPreloading = true;
     this.buildFullMatrixQueue(activeSymbolId, activeGranularity);
 
-    // 1. Cooperative idle warming of memory cache from IndexedDB & localStorage
+    // 1. Cooperative idle warming of memory cache from localStorage
     this.warmMemoryCacheSliced();
 
-    // 2. If user is actively viewing a MetaTrader broker symbol, preload all 9 TFs directly from broker session
+    // 2. Skip TradingView background matrix preload when user is actively viewing a MetaTrader broker symbol
     if (activeSymbolId.startsWith('bq_broker_')) {
-      this.preloadBrokerSymbolAllTimeframes(activeSymbolId, activeGranularity);
       this.preloadIndicatorsInIdleSlices(activeSymbolId, activeGranularity);
       return;
     }
 
-    // 3. Preload all timeframes for active BiQuote symbol (skips any already loaded & fresh TF)
+    // 3. Preload all timeframes for active BiQuote symbol
     const activeBqSym =
       BIQUOTE_SYMBOLS.find((s) => s.id === activeSymbolId) ||
       BIQUOTE_SYMBOLS.find((s) => s.id === DEFAULT_SYMBOL) ||
@@ -141,8 +105,7 @@ class HistoryPreloaderService {
   }
 
   /**
-   * Dynamically adjusts task priority when user switches symbol or timeframe.
-   * Never re-fetches timeframes that are already loaded and fresh in this session.
+   * Dynamically adjusts task priority when user switches symbol or timeframe
    */
   public reprioritizeQueue(activeSymbolId: string, activeGranularity: number) {
     this.activeSymbolId = activeSymbolId;
@@ -152,7 +115,6 @@ class HistoryPreloaderService {
     idleScheduler.prioritize((task) => task.id.includes(activeSymbolId));
 
     if (activeSymbolId.startsWith('bq_broker_')) {
-      this.preloadBrokerSymbolAllTimeframes(activeSymbolId, activeGranularity);
       return;
     }
 
@@ -166,107 +128,9 @@ class HistoryPreloaderService {
   }
 
   /**
-   * Cooperatively preloads all 9 timeframes (1m–1w) for a connected MetaTrader broker symbol.
-   * Skips already-loaded fresh timeframes so switching views never triggers redundant broker calls.
-   */
-  private preloadBrokerSymbolAllTimeframes(symbolId: string, activeGran: number) {
-    const brokerCode = symbolId.replace(/^bq_broker_/, '').trim();
-    if (!brokerCode || !journalService.getSession()) return;
-
-    const officialTfs = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
-    const orderedTfs = Array.from(new Set([activeGran, ...officialTfs.filter((t) => t !== activeGran)]));
-
-    for (const tf of orderedTfs) {
-      const pairKey = `${symbolId}_${tf}`;
-      if (this.inFlightKeys.has(pairKey) || this.isKeyFresh(symbolId, tf)) {
-        continue;
-      }
-
-      const priority = tf === activeGran ? TaskPriority.HIGH : TaskPriority.LOW;
-      idleScheduler.enqueue(
-        `preload_broker_${symbolId}_${tf}`,
-        priority,
-        async () => {
-          if (this.isPaused || this.inFlightKeys.has(pairKey) || this.isKeyFresh(symbolId, tf)) return;
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-          if (!journalService.getSession()) return;
-
-          this.inFlightKeys.add(pairKey);
-          try {
-            const syncMem = loadCandlesCache(symbolId, tf);
-            const idbCached =
-              syncMem && syncMem.length > 400
-                ? null
-                : await loadCandlesCacheAsync(symbolId, tf);
-            const cached =
-              idbCached && idbCached.length > 0 && isCandlesMatchingGranularity(idbCached, tf)
-                ? idbCached
-                : syncMem && syncMem.length > 0 && isCandlesMatchingGranularity(syncMem, tf)
-                  ? syncMem
-                  : null;
-
-            const nowSec = Math.floor(Date.now() / 1000);
-            if (cached && cached.length >= 250) {
-              const latestTime = cached[cached.length - 1].time;
-              const missingBars = Math.ceil(Math.max(0, nowSec - latestTime) / tf);
-              if (missingBars <= 1 || isWeekendMarketBreak(latestTime, nowSec)) {
-                this.markKeySynced(symbolId, tf, cached);
-                return;
-              }
-            }
-
-            await waitUntilIdle();
-            const res = await journalService.fetchBrokerBarsWithStatus(brokerCode, tf, 1000);
-            if (!res.ok) return;
-            let candles: Candle[] = res.candles
-              .map((c) => ({
-                time: Number(c.time),
-                open: Number(c.open),
-                high: Number(c.high),
-                low: Number(c.low),
-                close: Number(c.close),
-                volume: Number(c.volume || 1),
-              }))
-              .filter(
-                (c) =>
-                  Number.isFinite(c.time) &&
-                  c.time > 0 &&
-                  Number.isFinite(c.close) &&
-                  c.close > 0
-              )
-              .sort((a, b) => a.time - b.time);
-
-            await yieldToMainThread();
-            if (tf > 60 && candles.length > 1 && !isCandlesMatchingGranularity(candles, tf)) {
-              candles = aggregateCandlesToTimeframe(candles, tf);
-            }
-            if (candles.length > 0 && isCandlesMatchingGranularity(candles, tf)) {
-              const finalCandles =
-                cached && cached.length > 0
-                  ? mergeCandleArrays(cached, candles, tf)
-                  : candles;
-              saveCandlesCache(symbolId, tf, finalCandles);
-              this.markKeySynced(symbolId, tf, finalCandles);
-            }
-          } catch {
-            // Silently defer transient broker errors
-          } finally {
-            this.inFlightKeys.delete(pairKey);
-          }
-
-          await new Promise((resolve) => setTimeout(resolve, 350));
-          await waitUntilIdle();
-        },
-        `Preload Broker ${brokerCode} ${tf}s`
-      );
-    }
-  }
-
-  /**
    * Preloads and processes ALL timeframes for a Biquote symbol
    * in cooperative idle slices with zero UI performance impact.
    * If stored cached candles already exist, ONLY downloads the incremental delta.
-   * Already-loaded fresh timeframes are skipped completely.
    */
   private preloadBiquoteSymbolAllTimeframes(symbol: SymbolInfo, activeGran: number) {
     // 9 official timeframes: 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1d, 1w
@@ -275,11 +139,6 @@ class HistoryPreloaderService {
     const uniqueTfs = Array.from(new Set(orderedTfs));
 
     for (const tf of uniqueTfs) {
-      const pairKey = `${symbol.id}_${tf}`;
-      if (this.inFlightKeys.has(pairKey) || this.isKeyFresh(symbol.id, tf)) {
-        continue;
-      }
-
       const isHigh = tf === activeGran;
       const isNormal = [60, 180, 300, 900, 3600].includes(tf);
       const priority = isHigh ? TaskPriority.HIGH : isNormal ? TaskPriority.NORMAL : TaskPriority.LOW;
@@ -288,25 +147,14 @@ class HistoryPreloaderService {
         `preload_biquote_${symbol.id}_${tf}`,
         priority,
         async () => {
-          if (this.isPaused || this.inFlightKeys.has(pairKey) || this.isKeyFresh(symbol.id, tf)) return;
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-
-          this.inFlightKeys.add(pairKey);
           try {
-            // Check full IndexedDB cache whenever localStorage slice looks compact (<= 400 bars)
-            const syncCached = loadCandlesCache(symbol.id, tf);
-            const idbCached =
-              syncCached && syncCached.length > 400
-                ? null
-                : await loadCandlesCacheAsync(symbol.id, tf);
-            let cached: Candle[] | null =
-              idbCached && idbCached.length > 0 ? idbCached : syncCached;
-            if (
-              syncCached &&
-              syncCached.length > 0 &&
-              (!cached || syncCached.length > cached.length)
-            ) {
-              cached = syncCached;
+            if (this.isPaused) return;
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+            // Check existing cache (memory or IndexedDB)
+            let cached = loadCandlesCache(symbol.id, tf);
+            if (!cached || cached.length < 20) {
+              cached = await loadCandlesCacheAsync(symbol.id, tf);
             }
 
             const nowSec = Math.floor(Date.now() / 1000);
@@ -320,18 +168,18 @@ class HistoryPreloaderService {
               const missingBars = Math.ceil(elapsedSec / tf);
 
               if (missingBars <= 1 || isWeekendMarketBreak(latestTime, nowSec)) {
-                this.markKeySynced(symbol.id, tf, cached);
+                this.completedKeys.add(`live_ws_synced_${symbol.id}_${tf}`);
                 if (tf === this.activeGranularity && symbol.id === this.activeSymbolId) {
                   this.syncMarketStatsFromCandles(symbol, cached);
                 }
                 return;
               }
 
-              // Case B: Deep cache exists -> fetch incremental delta only
+              // Case B: Deep cache exists -> fetch incremental delta (up to 5000 bars instead of wiping/re-fetching 50k)
               const deltaLimit = Math.min(5000, missingBars + 10);
               const deltaStart = Math.max(1, latestTime - tf * 3);
-              const deltaUrl = `/api/tradingview/history?symbol=${encodeURIComponent(symbol.code)}&interval=${fetchInterval}&start=${deltaStart}&limit=${deltaLimit}&granularity=${tf}`;
-              const resDelta = await fetch(deltaUrl, { signal: AbortSignal.timeout(12000) });
+              const deltaUrl = `/api/tradingview/history?symbol=${symbol.code}&interval=${fetchInterval}&start=${deltaStart}&limit=${deltaLimit}&granularity=${tf}`;
+              const resDelta = await fetch(deltaUrl, { signal: AbortSignal.timeout(8000) });
               if (resDelta.ok) {
                 const deltaData = await resDelta.json();
                 await yieldToMainThread();
@@ -351,23 +199,20 @@ class HistoryPreloaderService {
                   if (deltaCandles.length > 0 && isCandlesMatchingGranularity(deltaCandles, tf)) {
                     const merged = mergeCandleArrays(cached, deltaCandles, tf);
                     saveCandlesCache(symbol.id, tf, merged);
-                    this.markKeySynced(symbol.id, tf, merged);
+                    this.completedKeys.add(`live_ws_synced_${symbol.id}_${tf}`);
                     if (tf === this.activeGranularity && symbol.id === this.activeSymbolId) {
                       this.syncMarketStatsFromCandles(symbol, merged);
                     }
                     return;
                   }
                 }
-                this.markKeySynced(symbol.id, tf, cached);
                 return;
               }
             }
 
-            // Case C: No deep cache exists -> fetch balanced initial dataset from TradingView
-            const initialLimit = getPreloadInitialLimit(tf);
+            // Case C: No deep cache exists -> fetch full dataset from TradingView
             const res = await fetch(
-              `/api/tradingview/history?symbol=${encodeURIComponent(symbol.code)}&interval=${fetchInterval}&limit=${initialLimit}&granularity=${tf}`,
-              { signal: AbortSignal.timeout(22000) }
+              `/api/tradingview/history?symbol=${symbol.code}&interval=${fetchInterval}&limit=50000&granularity=${tf}`
             );
             if (res.ok) {
               const data = await res.json();
@@ -389,7 +234,7 @@ class HistoryPreloaderService {
                     ? mergeCandleArrays(cached, candles, tf)
                     : candles;
                   saveCandlesCache(symbol.id, tf, finalToSave);
-                  this.markKeySynced(symbol.id, tf, finalToSave);
+                  this.completedKeys.add(`live_ws_synced_${symbol.id}_${tf}`);
                   if (tf === this.activeGranularity && symbol.id === this.activeSymbolId) {
                     this.syncMarketStatsFromCandles(symbol, finalToSave);
                   }
@@ -398,12 +243,10 @@ class HistoryPreloaderService {
             }
           } catch {
             // Handled gracefully
-          } finally {
-            this.inFlightKeys.delete(pairKey);
           }
 
-          // Non-blocking cooperative pacing between timeframe requests: 320ms pause to ensure smooth 60/120fps UI
-          await new Promise((resolve) => setTimeout(resolve, 320));
+          // Non-blocking cooperative pacing between timeframe requests: 250ms pause to ensure smooth 60fps UI
+          await new Promise((resolve) => setTimeout(resolve, 250));
           await waitUntilIdle();
         },
         `Preload BiQuote ${symbol.name} ${tf}s`

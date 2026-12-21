@@ -2399,69 +2399,32 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       return;
     }
 
+    const controller = new AbortController();
     const force = periodCoverageForceRef.current;
     periodCoverageForceRef.current = false;
 
     const totalCount = selectedTargetSymbols.length * 9;
+    setPeriodCoverageSnap({
+      isLoading: true,
+      completedCount: 0,
+      totalCount,
+      activeLabel: 'Memeriksa sampel 1m – 1w...',
+      entries: autoSignalService.getCandleCoverageForSymbols(historyTargetSymbolIds),
+      exhaustedKeys: [],
+      errorKeys: [],
+      targetStartSec: historyPeriodBoundsSec.startSec,
+      targetEndSec: historyPeriodBoundsSec.endSec,
+    });
 
-    // Fast path: if already loaded & fresh for this period (and user didn't click Refresh), show instantaneously!
-    if (
-      !force &&
-      autoSignalService.isCoverageAlreadyLoadedForPeriod(
-        historyTargetSymbolIds,
-        historyPeriodBoundsSec.startSec
-      )
-    ) {
-      const readySnap = autoSignalService.getCachedPeriodCoverageSnapshot(
-        historyTargetSymbolIds,
-        historyPeriodBoundsSec.startSec,
-        historyPeriodBoundsSec.endSec
-      );
-      if (readySnap) {
-        setPeriodCoverageSnap({
-          ...readySnap,
-          isLoading: false,
-          completedCount: totalCount,
-          totalCount,
-          activeLabel: '',
-        });
-        return;
-      }
-    }
-
-    const cachedSnap = autoSignalService.getCachedPeriodCoverageSnapshot(
-      historyTargetSymbolIds,
-      historyPeriodBoundsSec.startSec,
-      historyPeriodBoundsSec.endSec
-    );
-    if (cachedSnap && !force) {
-      setPeriodCoverageSnap(cachedSnap);
-    } else if (force || !cachedSnap) {
-      setPeriodCoverageSnap({
-        isLoading: true,
-        completedCount: cachedSnap?.completedCount ?? 0,
-        totalCount,
-        activeLabel: 'Memeriksa sampel 1m – 1w...',
-        entries:
-          cachedSnap?.entries && cachedSnap.entries.length > 0
-            ? cachedSnap.entries
-            : autoSignalService.getCandleCoverageForSymbols(historyTargetSymbolIds),
-        exhaustedKeys: cachedSnap?.exhaustedKeys ?? [],
-        errorKeys: cachedSnap?.errorKeys ?? [],
-        targetStartSec: historyPeriodBoundsSec.startSec,
-        targetEndSec: historyPeriodBoundsSec.endSec,
-      });
-    }
-
-    let cancelled = false;
     void autoSignalService.ensurePeriodCoverageForSymbols(
       selectedTargetSymbols,
       historyPeriodBoundsSec.startSec,
       historyPeriodBoundsSec.endSec,
       {
         forceRefresh: force,
+        signal: controller.signal,
         onProgress: (nextSnap) => {
-          if (!cancelled) {
+          if (!controller.signal.aborted) {
             setPeriodCoverageSnap(nextSnap);
           }
         },
@@ -2469,7 +2432,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     );
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [
     isActive,

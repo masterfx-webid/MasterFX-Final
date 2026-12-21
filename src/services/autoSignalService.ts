@@ -34,7 +34,7 @@ import {
   mergeCandleArrays,
   saveCandlesCache,
 } from '../utils/cache';
-import { idleScheduler, TaskPriority, waitUntilIdle, yieldToMainThread } from '../utils/idleScheduler';
+import { idleScheduler, waitUntilIdle, yieldToMainThread } from '../utils/idleScheduler';
 import { mapGranularityToBiquoteInterval, BiquoteOHLCResponse, biquoteService } from './biquoteService';
 import { fetchEconomicEvents, getInitialEconomicEvents } from './economicCalendarService';
 import { evaluateInstitutionalEntryGuard } from './institutionalRobotGuard';
@@ -230,23 +230,6 @@ class AutoSignalService {
   private inflightFetches: Map<string, Promise<Candle[]>> = new Map();
   private lastScanMeta: Map<string, ScanSignature> = new Map();
   private lastSymbolScanMeta: Map<string, { ts: number; indKey: string; slTpKey: string }> = new Map();
-  private coverageRegistry: Map<
-    string,
-    {
-      syncedAtMs: number;
-      earliestSec: number;
-      latestSec: number;
-      count: number;
-      exhaustedUntilMs: number;
-    }
-  > = new Map();
-  private coverageErrorKeys: Set<string> = new Set();
-  private lastPeriodCoverageSnap: PeriodCoverageSnapshot | null = null;
-  private inflightCoverageKey: string | null = null;
-  private inflightCoverageTargetStartSec = Infinity;
-  private inflightCoveragePromise: Promise<PeriodCoverageSnapshot> | null = null;
-  private coverageListeners: Set<(snap: PeriodCoverageSnapshot) => void> = new Set();
-  private backgroundCoverageTimer: number | null = null;
 
   private worker: Worker | null = null;
   private workerDisabled = false;
@@ -3262,21 +3245,9 @@ class AutoSignalService {
           }
         }
 
-        // Load existing fast memCache / IndexedDB cache first (never stop at a compact 300-bar localStorage slice)
+        // Load existing fast memCache / IndexedDB cache first
         const syncMem = loadCandlesCache(symbol.id, timeframeSec);
-        const idbRaw =
-          syncMem && syncMem.length > 400
-            ? null
-            : await loadCandlesCacheAsync(symbol.id, timeframeSec);
-        let rawCached: Candle[] | null =
-          idbRaw && idbRaw.length > 0 ? idbRaw : syncMem;
-        if (
-          syncMem &&
-          syncMem.length > 0 &&
-          (!rawCached || syncMem.length > rawCached.length)
-        ) {
-          rawCached = syncMem;
-        }
+        const rawCached = syncMem && syncMem.length >= 60 ? syncMem : await loadCandlesCacheAsync(symbol.id, timeframeSec);
         const cached =
           rawCached && rawCached.length >= 60 && isCandlesMatchingGranularity(rawCached, timeframeSec)
             ? rawCached
@@ -4487,198 +4458,24 @@ class AutoSignalService {
     });
   }
 
-  /**
-   * Syncs candles already preloaded by historyPreloader directly into AutoSignal memory cache,
-   * scanProgress, and coverageRegistry so data is never fetched twice.
-   */
-  public syncPreloadedCandles(symbolId: string, tfSec: number, candles: Candle[]) {
-    if (!symbolId || !Number.isFinite(tfSec) || tfSec <= 0 || !candles || candles.length === 0) {
-      return;
-    }
-    const key = `${symbolId}_${tfSec}`;
-    const existing = this.getCandleMemEntry(key)?.candles;
-    let best = candles;
-    if (existing && existing.length > 0) {
-      if (existing[0].time < candles[0].time || existing.length > candles.length) {
-        best = mergeCandleArrays(existing, candles, tfSec);
-      } else if (existing[existing.length - 1].time > candles[candles.length - 1].time) {
-        best = mergeCandleArrays(candles, existing, tfSec);
-      }
-    }
-    const nowMs = Date.now();
-    markCandlesVerifiedClean(best, tfSec);
-    this.setCandleMemEntry(key, best, nowMs);
-    const bounds = this.getCandleBounds(best);
-    const prevProg = this.scanProgress.get(key);
-    this.setScanProgressEntry(key, {
-      timeframeSec: tfSec,
-      timeframeLabel: formatSignalTimeframeLabel(tfSec),
-      status: 'ready',
-      candleCount: best.length,
-      ...bounds,
-      signalsFound: prevProg?.signalsFound || 0,
-      lastScannedAtMs: nowMs,
-    });
-    const prevReg = this.coverageRegistry.get(key);
-    this.coverageRegistry.set(key, {
-      syncedAtMs: nowMs,
-      earliestSec: bounds.firstCandleSec ?? 0,
-      latestSec: bounds.lastCandleSec ?? 0,
-      count: best.length,
-      exhaustedUntilMs: prevReg?.exhaustedUntilMs ?? 0,
-    });
-    this.coverageErrorKeys.delete(key);
-  }
-
-  public getCachedPeriodCoverageSnapshot(
-    symbolIds: string[],
-    targetStartSec: number,
-    targetEndSec: number
-  ): PeriodCoverageSnapshot | null {
-    const validIds = symbolIds.filter(Boolean);
-    if (validIds.length === 0) return null;
-    const orderedTfs = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
-    const nowMs = Date.now();
-    const nowSec = Math.floor(nowMs / 1000);
-    const exhaustedKeys: string[] = [];
-    const errorKeys: string[] = [];
-    let completedCount = 0;
-
-    for (const symId of validIds) {
-      for (const tfSec of orderedTfs) {
-        const key = `${symId}_${tfSec}`;
-        const reg = this.coverageRegistry.get(key);
-        const mem = this.candleMemCache.get(key)?.candles;
-        const isExhausted = Boolean(reg && reg.exhaustedUntilMs > nowMs);
-        if (isExhausted) exhaustedKeys.push(key);
-        if (this.coverageErrorKeys.has(key)) errorKeys.push(key);
-
-        if (
-          mem &&
-          mem.length > 0 &&
-          reg &&
-          (reg.earliestSec <= targetStartSec || isExhausted) &&
-          this.isCacheFreshForTimeframe(mem, tfSec, nowSec)
-        ) {
-          completedCount += 1;
-        }
-      }
-    }
-
-    const totalCount = validIds.length * orderedTfs.length;
-    if (completedCount === 0 && !this.lastPeriodCoverageSnap) return null;
-
-    const entries = this.getCandleCoverageForSymbols(validIds);
-    const isComplete = completedCount >= totalCount;
-    return {
-      isLoading: !isComplete && Boolean(this.inflightCoveragePromise),
-      completedCount,
-      totalCount,
-      activeLabel: isComplete ? '' : this.lastPeriodCoverageSnap?.activeLabel || '',
-      entries,
-      exhaustedKeys,
-      errorKeys,
-      targetStartSec,
-      targetEndSec,
-    };
-  }
-
-  public isCoverageAlreadyLoadedForPeriod(
-    symbolIds: string[],
-    targetStartSec: number
-  ): boolean {
-    const validIds = symbolIds.filter(Boolean);
-    if (validIds.length === 0) return false;
-    const orderedTfs = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
-    const nowMs = Date.now();
-    const nowSec = Math.floor(nowMs / 1000);
-    for (const symId of validIds) {
-      for (const tfSec of orderedTfs) {
-        const key = `${symId}_${tfSec}`;
-        const reg = this.coverageRegistry.get(key);
-        const mem = this.candleMemCache.get(key)?.candles;
-        if (!reg || !mem || mem.length === 0) return false;
-        const isExhausted = reg.exhaustedUntilMs > nowMs;
-        if (reg.earliestSec > targetStartSec && !isExhausted) return false;
-        if (!this.isCacheFreshForTimeframe(mem, tfSec, nowSec)) return false;
-      }
-    }
-    return true;
-  }
-
-  /**
-   * Non-blocking startup auto-preload for all 9 timeframes (1m–1w).
-   * Runs cooperatively in idle slices so opening the app automatically populates
-   * full coverage (including connected MetaTrader broker symbols) without hurting UI FPS.
-   */
-  public scheduleBackgroundCoveragePreload(primaryHint?: SymbolInfo) {
-    if (typeof window === 'undefined') return;
-    if (primaryHint) {
-      this.primarySymbol = primaryHint;
-    }
-    if (this.backgroundCoverageTimer !== null) {
-      clearTimeout(this.backgroundCoverageTimer);
-    }
-    this.backgroundCoverageTimer = window.setTimeout(() => {
-      this.backgroundCoverageTimer = null;
-      if (this.hostPaused) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-
-      const resolvedPrimary = this.primarySymbol || primaryHint;
-      const targets: SymbolInfo[] = [];
-      if (resolvedPrimary) {
-        targets.push(resolvedPrimary);
-      }
-      for (const id of this.activeScanSymbolIds) {
-        if (!targets.some((t) => t.id === id)) {
-          const found = this.resolveKnownSymbol(id);
-          if (found) targets.push(found);
-        }
-      }
-      if (targets.length === 0) return;
-
-      // Default auto-preload covers Weekly (7 days) so opening the app prepares 1m–1w silently
-      const { startSec, endSec } = this.getPeriodBoundsSec('weekly');
-      idleScheduler.enqueue(
-        'autosignal_bg_coverage_preload',
-        TaskPriority.LOW,
-        async () => {
-          if (this.hostPaused) return;
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-          await waitUntilIdle();
-          await this.ensurePeriodCoverageForSymbols(targets.slice(0, 1), startSec, endSec, {
-            forceRefresh: false,
-            background: true,
-          });
-        },
-        'Background 1m-1w Coverage Preload'
-      );
-    }, 3200);
-  }
-
   private async fetchOlderBarsPage(
     symbol: SymbolInfo,
     timeframeSec: number,
     endEpochSec: number,
     limit: number
-  ): Promise<{ candles: Candle[]; ok: boolean; endReached?: boolean }> {
+  ): Promise<Candle[]> {
     // Connected MetaTrader broker feed: paginate historical OHLC directly from MT4/MT5 account
     if (this.isBrokerSymbol(symbol)) {
       const brokerCode = symbol.brokerSymbol || symbol.code;
-      if (!journalService.getSession() || !brokerCode) {
-        return { candles: [], ok: false };
-      }
+      if (!journalService.getSession() || !brokerCode) return [];
       try {
-        const res = await journalService.fetchBrokerBarsWithStatus(
+        const brokerRaw = await journalService.fetchBrokerBars(
           brokerCode,
           timeframeSec,
           Math.min(1000, Math.max(100, limit)),
           Math.max(1, Math.floor(endEpochSec))
         );
-        if (!res.ok) {
-          return { candles: [], ok: false };
-        }
-        let brokerCandles: Candle[] = res.candles
+        let brokerCandles: Candle[] = brokerRaw
           .map((c) => ({
             time: Number(c.time),
             open: Number(c.open),
@@ -4702,9 +4499,9 @@ class AutoSignalService {
           }
           brokerCandles = deduplicateCollidingBarsClient(brokerCandles, timeframeSec);
         }
-        return { candles: brokerCandles, ok: true, endReached: brokerCandles.length === 0 };
+        return brokerCandles;
       } catch {
-        return { candles: [], ok: false };
+        return [];
       }
     }
 
@@ -4716,14 +4513,9 @@ class AutoSignalService {
 
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(25000) });
-      if (!res.ok) return { candles: [], ok: false };
-      const data: BiquoteOHLCResponse & { dataCompleted?: string; data_completed?: string } =
-        await res.json();
-      const endFlag =
-        data?.dataCompleted === 'end' || data?.data_completed === 'end';
-      if (!data || !Array.isArray(data.bars) || data.bars.length === 0) {
-        return { candles: [], ok: true, endReached: endFlag };
-      }
+      if (!res.ok) return [];
+      const data: BiquoteOHLCResponse = await res.json();
+      if (!data || !Array.isArray(data.bars) || data.bars.length === 0) return [];
       let candles: Candle[] = data.bars
         .map((b) => ({
           time:
@@ -4751,9 +4543,9 @@ class AutoSignalService {
         }
         candles = deduplicateCollidingBarsClient(candles, timeframeSec);
       }
-      return { candles, ok: true, endReached: endFlag };
+      return candles;
     } catch {
-      return { candles: [], ok: false };
+      return [];
     }
   }
 
@@ -4763,7 +4555,6 @@ class AutoSignalService {
     targetEndSec: number,
     options?: {
       forceRefresh?: boolean;
-      background?: boolean;
       signal?: AbortSignal;
       onProgress?: (snap: PeriodCoverageSnapshot) => void;
     }
@@ -4772,71 +4563,10 @@ class AutoSignalService {
     const orderedTfs = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
     const totalCount = validSymbols.length * orderedTfs.length;
     const targetIds = validSymbols.map((s) => s.id);
-    const idsKey = targetIds.join(',');
-    const forceRefresh = Boolean(options?.forceRefresh);
-    const isBackground = Boolean(options?.background);
-    const onProgress = options?.onProgress;
-
-    if (validSymbols.length === 0) {
-      return {
-        isLoading: false,
-        completedCount: 0,
-        totalCount: 0,
-        activeLabel: '',
-        entries: [],
-        exhaustedKeys: [],
-        errorKeys: [],
-        targetStartSec,
-        targetEndSec,
-      };
-    }
-
-    // Fast path: if every TF is already loaded & covers [targetStartSec] (or reached verified limit) and fresh, return immediately!
-    if (!forceRefresh && this.isCoverageAlreadyLoadedForPeriod(targetIds, targetStartSec)) {
-      const cachedSnap = this.getCachedPeriodCoverageSnapshot(targetIds, targetStartSec, targetEndSec);
-      if (cachedSnap) {
-        const doneSnap: PeriodCoverageSnapshot = {
-          ...cachedSnap,
-          isLoading: false,
-          completedCount: totalCount,
-          totalCount,
-          activeLabel: '',
-        };
-        this.lastPeriodCoverageSnap = doneSnap;
-        onProgress?.(doneSnap);
-        return doneSnap;
-      }
-    }
-
-    // Deduplicate concurrent runs for the same symbol set if an existing run already covers this startSec or earlier
-    if (
-      !forceRefresh &&
-      this.inflightCoveragePromise &&
-      this.inflightCoverageKey === idsKey &&
-      this.inflightCoverageTargetStartSec <= targetStartSec
-    ) {
-      if (onProgress) {
-        this.coverageListeners.add(onProgress);
-        if (this.lastPeriodCoverageSnap) {
-          onProgress(this.lastPeriodCoverageSnap);
-        }
-      }
-      try {
-        return await this.inflightCoveragePromise;
-      } finally {
-        if (onProgress) {
-          this.coverageListeners.delete(onProgress);
-        }
-      }
-    }
-
     const exhaustedKeys = new Set<string>();
     const errorKeys = new Set<string>();
+    const forceRefresh = Boolean(options?.forceRefresh);
     let completedCount = 0;
-
-    if (onProgress) {
-      this.coverageListeners.add(onProgress);
-    }
 
     const emitProgress = (isLoading: boolean, activeLabel: string): PeriodCoverageSnapshot => {
       const snap: PeriodCoverageSnapshot = {
@@ -4850,403 +4580,296 @@ class AutoSignalService {
         targetStartSec,
         targetEndSec,
       };
-      this.lastPeriodCoverageSnap = snap;
-      this.coverageListeners.forEach((cb) => {
-        try {
-          cb(snap);
-        } catch {
-          // ignore
-        }
-      });
+      options?.onProgress?.(snap);
       return snap;
     };
 
-    const run = (async (): Promise<PeriodCoverageSnapshot> => {
-      try {
-        const nowMs = Date.now();
-        const nowSec = Math.floor(nowMs / 1000);
+    if (validSymbols.length === 0) {
+      return emitProgress(false, '');
+    }
 
-        // 1. Deep hydration from IndexedDB (never stop at a 300-bar localStorage cold-boot slice!)
-        for (const sym of validSymbols) {
-          if (options?.signal?.aborted) break;
-          for (const tfSec of orderedTfs) {
-            const key = `${sym.id}_${tfSec}`;
-            const mem = this.getCandleMemEntry(key);
-            if (mem && mem.candles.length > 400) continue;
-            const syncMem = loadCandlesCache(sym.id, tfSec);
-            const idbCached =
-              syncMem && syncMem.length > 400
-                ? null
-                : await loadCandlesCacheAsync(sym.id, tfSec);
-            let bestCached: Candle[] | null = null;
-            if (idbCached && idbCached.length > 0 && isCandlesMatchingGranularity(idbCached, tfSec)) {
-              bestCached = idbCached;
-            }
-            if (
-              syncMem &&
-              syncMem.length > 0 &&
-              isCandlesMatchingGranularity(syncMem, tfSec) &&
-              (!bestCached || syncMem.length > bestCached.length)
-            ) {
-              bestCached = syncMem;
-            }
-            if (bestCached && mem && mem.candles.length > 0) {
-              if (bestCached.length > mem.candles.length || bestCached[0].time < mem.candles[0].time) {
-                bestCached = mergeCandleArrays(bestCached, mem.candles, tfSec);
-              } else {
-                bestCached = mem.candles;
-              }
-            }
-            if (bestCached && bestCached.length > 0) {
-              markCandlesVerifiedClean(bestCached, tfSec);
-              this.setCandleMemEntry(key, bestCached, nowMs);
-              const bounds = this.getCandleBounds(bestCached);
-              const prevProg = this.scanProgress.get(key);
-              this.setScanProgressEntry(key, {
-                timeframeSec: tfSec,
-                timeframeLabel: formatSignalTimeframeLabel(tfSec),
-                status: 'ready',
-                candleCount: bestCached.length,
-                ...bounds,
-                signalsFound: prevProg?.signalsFound || 0,
-                lastScannedAtMs: prevProg?.lastScannedAtMs || nowMs,
-              });
-            }
-            await yieldToMainThread();
+    // 1. Deep hydration from IndexedDB (never stop at a 300-bar localStorage cold-boot slice!)
+    for (const sym of validSymbols) {
+      if (options?.signal?.aborted) break;
+      for (const tfSec of orderedTfs) {
+        const key = `${sym.id}_${tfSec}`;
+        const mem = this.getCandleMemEntry(key);
+        if (mem && mem.candles.length > 400) continue;
+        const syncMem = loadCandlesCache(sym.id, tfSec);
+        // Always inspect IndexedDB when syncMem looks like a compact 300-bar localStorage slice
+        const idbCached =
+          syncMem && syncMem.length > 400
+            ? null
+            : await loadCandlesCacheAsync(sym.id, tfSec);
+        let bestCached: Candle[] | null = null;
+        if (idbCached && idbCached.length > 0 && isCandlesMatchingGranularity(idbCached, tfSec)) {
+          bestCached = idbCached;
+        }
+        if (
+          syncMem &&
+          syncMem.length > 0 &&
+          isCandlesMatchingGranularity(syncMem, tfSec) &&
+          (!bestCached || syncMem.length > bestCached.length)
+        ) {
+          bestCached = syncMem;
+        }
+        if (bestCached && mem && mem.candles.length > 0) {
+          if (bestCached.length > mem.candles.length || bestCached[0].time < mem.candles[0].time) {
+            bestCached = mergeCandleArrays(bestCached, mem.candles, tfSec);
+          } else {
+            bestCached = mem.candles;
           }
         }
+        if (bestCached && bestCached.length > 0) {
+          this.setCandleMemEntry(key, bestCached, Date.now());
+          const prevProg = this.scanProgress.get(key);
+          this.setScanProgressEntry(key, {
+            timeframeSec: tfSec,
+            timeframeLabel: formatSignalTimeframeLabel(tfSec),
+            status: 'ready',
+            candleCount: bestCached.length,
+            ...this.getCandleBounds(bestCached),
+            signalsFound: prevProg?.signalsFound || 0,
+            lastScannedAtMs: prevProg?.lastScannedAtMs || Date.now(),
+          });
+        }
+      }
+    }
 
+    if (options?.signal?.aborted) {
+      return emitProgress(false, '');
+    }
+    emitProgress(true, 'Memeriksa cache 1m – 1w...');
+
+    // 2. Ensure every timeframe 1m -> 1w covers [targetStartSec, targetEndSec] with automatic multi-page backfill
+    const getBatchLimitForTf = (tfSec: number, isBroker: boolean): number => {
+      if (isBroker) return 1000;
+      if (tfSec <= 60) return 20000;
+      if (tfSec <= 300) return 15000;
+      if (tfSec <= 1800) return 10000;
+      if (tfSec <= 3600) return 8000;
+      if (tfSec <= 14400) return 6500;
+      if (tfSec <= 86400) return 4000;
+      return 1500;
+    };
+
+    const getMinDepthForTf = (tfSec: number, isBroker: boolean): number => {
+      if (isBroker) return 500;
+      if (tfSec >= 604800) return 250;
+      if (tfSec >= 86400) return 1000;
+      if (tfSec >= 14400) return 1500;
+      return 2500;
+    };
+
+    const backfillUntilCovered = async (
+      sym: SymbolInfo,
+      tfSec: number,
+      tfLabel: string,
+      key: string,
+      initialCandles: Candle[],
+      isBroker: boolean
+    ): Promise<Candle[]> => {
+      const batchLimit = getBatchLimitForTf(tfSec, isBroker);
+      const maxPages = isBroker ? 15 : 6;
+      let merged = [...initialCandles];
+
+      for (let page = 0; page < maxPages; page++) {
+        if (options?.signal?.aborted) break;
+        const oldestTime = merged[0]?.time || 0;
+        if (oldestTime <= 0 || oldestTime <= targetStartSec) break;
+        emitProgress(
+          true,
+          `Menambah ${sym.code} ${tfLabel} (hal. ${page + 1}, ${merged.length.toLocaleString('id-ID')} candle)...`
+        );
+        const older = await this.fetchOlderBarsPage(sym, tfSec, oldestTime, batchLimit);
+        if (older.length === 0) {
+          exhaustedKeys.add(key);
+          break;
+        }
+        const nextMerged = mergeCandleArrays(older, merged, tfSec);
+        if (nextMerged.length === 0 || nextMerged[0].time >= oldestTime) {
+          exhaustedKeys.add(key);
+          break;
+        }
+        merged = nextMerged;
+        markCandlesVerifiedClean(merged, tfSec);
+        this.setCandleMemEntry(key, merged, Date.now());
+        this.setScanProgressEntry(key, {
+          timeframeSec: tfSec,
+          timeframeLabel: tfLabel,
+          status: 'loading',
+          candleCount: merged.length,
+          ...this.getCandleBounds(merged),
+          signalsFound: this.scanProgress.get(key)?.signalsFound || 0,
+          lastScannedAtMs: Date.now(),
+        });
+        emitProgress(
+          true,
+          `Memuat ${sym.code} ${tfLabel} (${merged.length.toLocaleString('id-ID')} candle)...`
+        );
+      }
+      return merged;
+    };
+
+    for (const sym of validSymbols) {
+      const isBroker = this.isBrokerSymbol(sym);
+
+      for (const tfSec of orderedTfs) {
         if (options?.signal?.aborted) {
           return emitProgress(false, '');
         }
-        emitProgress(true, 'Memeriksa cache 1m – 1w...');
+        const tfLabel = formatSignalTimeframeLabel(tfSec);
+        const key = `${sym.id}_${tfSec}`;
+        emitProgress(true, `Memuat ${sym.code} ${tfLabel}...`);
 
-        const getBatchLimitForTf = (tfSec: number, isBroker: boolean): number => {
-          if (isBroker) return 1000;
-          if (tfSec <= 60) return 20000;
-          if (tfSec <= 300) return 15000;
-          if (tfSec <= 1800) return 10000;
-          if (tfSec <= 3600) return 8000;
-          if (tfSec <= 14400) return 6500;
-          if (tfSec <= 86400) return 4000;
-          return 1500;
-        };
+        const prevProg = this.scanProgress.get(key);
+        this.setScanProgressEntry(key, {
+          timeframeSec: tfSec,
+          timeframeLabel: tfLabel,
+          status: 'loading',
+          candleCount: this.candleMemCache.get(key)?.candles.length || prevProg?.candleCount || 0,
+          ...this.getCandleBounds(this.candleMemCache.get(key)?.candles),
+          signalsFound: prevProg?.signalsFound || 0,
+          lastScannedAtMs: prevProg?.lastScannedAtMs,
+        });
+        emitProgress(true, `Memuat ${sym.code} ${tfLabel}...`);
 
-        const getMinDepthForTf = (tfSec: number, isBroker: boolean): number => {
-          if (isBroker) return 500;
-          if (tfSec >= 604800) return 250;
-          if (tfSec >= 86400) return 1000;
-          if (tfSec >= 14400) return 1500;
-          return 2500;
-        };
-
-        const backfillUntilCovered = async (
-          sym: SymbolInfo,
-          tfSec: number,
-          tfLabel: string,
-          key: string,
-          initialCandles: Candle[],
-          isBroker: boolean
-        ): Promise<{ candles: Candle[]; exhausted: boolean; hadError: boolean }> => {
-          const batchLimit = getBatchLimitForTf(tfSec, isBroker);
-          const maxPages = isBroker ? 15 : 6;
-          let merged = [...initialCandles];
-          let exhausted = false;
-          let hadError = false;
-
-          for (let page = 0; page < maxPages; page++) {
-            if (options?.signal?.aborted) break;
-            if (isBackground && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-              break;
-            }
-            const oldestTime = merged[0]?.time || 0;
-            if (oldestTime <= 0 || oldestTime <= targetStartSec) break;
-            await waitUntilIdle();
-            emitProgress(
-              true,
-              `Menambah ${sym.code} ${tfLabel} (hal. ${page + 1}, ${merged.length.toLocaleString('id-ID')} candle)...`
+        try {
+          let candles: Candle[] = [];
+          const existingMem = this.getCandleMemEntry(key)?.candles || [];
+          const minDepth = getMinDepthForTf(tfSec, isBroker);
+          const alreadyCoversTarget =
+            !forceRefresh &&
+            existingMem.length >= minDepth &&
+            existingMem[0].time <= targetStartSec &&
+            this.isCacheFreshForTimeframe(
+              existingMem,
+              tfSec,
+              Math.floor(Date.now() / 1000)
             );
-            const pageRes = await this.fetchOlderBarsPage(sym, tfSec, oldestTime, batchLimit);
-            if (!pageRes.ok) {
-              // Transient network/server/broker error — NEVER falsely label as "Maks. Data"!
-              hadError = true;
-              errorKeys.add(key);
-              this.coverageErrorKeys.add(key);
-              break;
-            }
-            if (pageRes.candles.length === 0) {
-              if (pageRes.endReached || isBroker) {
-                exhausted = true;
-                exhaustedKeys.add(key);
-              } else {
-                // Empty transient response without explicit end-of-history marker
-                hadError = true;
-                errorKeys.add(key);
-                this.coverageErrorKeys.add(key);
+
+          if (alreadyCoversTarget) {
+            candles = existingMem;
+          } else if (tfSec === 180 && isBroker) {
+            // Broker MT4/MT5: fetch native 3m if supported or aggregate from deep 1m
+            candles = await this.fetchCandlesForTimeframeIsolated(sym, tfSec, forceRefresh);
+            if (candles.length === 0) {
+              const base1m = this.getCandleMemEntry(`${sym.id}_60`)?.candles || [];
+              if (base1m.length > 0) {
+                await yieldToMainThread();
+                candles = deduplicateCollidingBarsClient(
+                  aggregateCandlesToTimeframe(base1m, 180),
+                  180
+                );
               }
-              break;
             }
-            const nextMerged = mergeCandleArrays(pageRes.candles, merged, tfSec);
-            if (nextMerged.length === 0 || nextMerged[0].time >= oldestTime) {
-              exhausted = true;
-              exhaustedKeys.add(key);
-              break;
+            if (candles.length > 0 && candles[0].time > targetStartSec) {
+              candles = await backfillUntilCovered(sym, tfSec, tfLabel, key, candles, true);
             }
-            merged = nextMerged;
-            markCandlesVerifiedClean(merged, tfSec);
-            this.setCandleMemEntry(key, merged, Date.now());
-            this.setScanProgressEntry(key, {
-              timeframeSec: tfSec,
-              timeframeLabel: tfLabel,
-              status: 'loading',
-              candleCount: merged.length,
-              ...this.getCandleBounds(merged),
-              signalsFound: this.scanProgress.get(key)?.signalsFound || 0,
-              lastScannedAtMs: Date.now(),
-            });
-            emitProgress(
-              true,
-              `Memuat ${sym.code} ${tfLabel} (${merged.length.toLocaleString('id-ID')} candle)...`
-            );
-            // Gentle pacing so rapid pagination never causes UI jank or backend saturation
-            await new Promise((resolve) => setTimeout(resolve, isBackground ? 300 : 120));
-            await waitUntilIdle();
+            if (candles.length > 0) {
+              markCandlesVerifiedClean(candles, tfSec);
+              this.setCandleMemEntry(key, candles, Date.now());
+              saveCandlesCache(sym.id, tfSec, candles);
+            }
+          } else if (tfSec === 604800) {
+            const base1d = this.getCandleMemEntry(`${sym.id}_86400`)?.candles || [];
+            if (base1d.length >= 14) {
+              await yieldToMainThread();
+              candles = deduplicateCollidingBarsClient(
+                aggregateCandlesToTimeframe(base1d, 604800),
+                604800
+              );
+            }
+            if (candles.length < minDepth || (candles.length > 0 && candles[0].time > targetStartSec)) {
+              const direct1w = await this.fetchCandlesForTimeframeIsolated(sym, tfSec, forceRefresh);
+              candles =
+                direct1w.length > 0 && candles.length > 0
+                  ? mergeCandleArrays(direct1w, candles, 604800)
+                  : direct1w.length > 0
+                    ? direct1w
+                    : candles;
+            }
+            if (candles.length > 0 && candles[0].time > targetStartSec) {
+              candles = await backfillUntilCovered(sym, tfSec, tfLabel, key, candles, isBroker);
+            }
+            if (candles.length > 0) {
+              markCandlesVerifiedClean(candles, 604800);
+              this.setCandleMemEntry(key, candles, Date.now());
+              saveCandlesCache(sym.id, 604800, candles);
+            }
+          } else {
+            candles = await this.fetchCandlesForTimeframeIsolated(sym, tfSec, forceRefresh);
+            // If native 3m came back empty on TradingView, fall back to aggregating 1m
+            if (tfSec === 180 && candles.length === 0) {
+              const base1m = this.getCandleMemEntry(`${sym.id}_60`)?.candles || [];
+              if (base1m.length > 0) {
+                await yieldToMainThread();
+                candles = deduplicateCollidingBarsClient(
+                  aggregateCandlesToTimeframe(base1m, 180),
+                  180
+                );
+              }
+            }
+            // Merge with any deeper previously-cached history so we never regress coverage
+            if (existingMem.length > 0 && candles.length > 0 && existingMem[0].time < candles[0].time) {
+              candles = mergeCandleArrays(existingMem, candles, tfSec);
+            }
+            if (candles.length > 0 && candles[0].time > targetStartSec) {
+              candles = await backfillUntilCovered(sym, tfSec, tfLabel, key, candles, isBroker);
+            }
+            if (candles.length > 0) {
+              markCandlesVerifiedClean(candles, tfSec);
+              this.setCandleMemEntry(key, candles, Date.now());
+              saveCandlesCache(sym.id, tfSec, candles);
+            }
           }
-          return { candles: merged, exhausted, hadError };
-        };
 
-        for (const sym of validSymbols) {
-          const isBroker = this.isBrokerSymbol(sym);
-
-          for (const tfSec of orderedTfs) {
-            if (options?.signal?.aborted) {
-              return emitProgress(false, '');
+          // Count real signals belonging to this symbol+timeframe for accurate per-row readout
+          let matchedSignals = 0;
+          this.signalsMap.forEach((s) => {
+            if (
+              s.symbolId === sym.id &&
+              s.timeframeSec === tfSec &&
+              s.createdAtSec >= targetStartSec &&
+              s.createdAtSec <= targetEndSec
+            ) {
+              matchedSignals += 1;
             }
-            if (isBackground && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-              return emitProgress(false, '');
-            }
-            const tfLabel = formatSignalTimeframeLabel(tfSec);
-            const key = `${sym.id}_${tfSec}`;
-            const curNowMs = Date.now();
-            const curNowSec = Math.floor(curNowMs / 1000);
-            const existingMem = this.getCandleMemEntry(key)?.candles || [];
-            const prevReg = this.coverageRegistry.get(key);
-            const regExhausted = Boolean(prevReg && prevReg.exhaustedUntilMs > curNowMs);
-            const minDepth = getMinDepthForTf(tfSec, isBroker);
+          });
 
-            const isFresh =
-              existingMem.length > 0 &&
-              this.isCacheFreshForTimeframe(existingMem, tfSec, curNowSec);
-            const coversStart =
-              existingMem.length > 0 && existingMem[0].time <= targetStartSec;
-            const alreadySatisfied =
-              !forceRefresh &&
-              isFresh &&
-              ((coversStart && (existingMem.length >= minDepth || Boolean(prevReg))) ||
-                regExhausted);
-
-            // SKIP completely if already loaded & fresh for this range (no network, no loading flash!)
-            if (alreadySatisfied) {
-              if (regExhausted) {
-                exhaustedKeys.add(key);
-              }
-              this.coverageErrorKeys.delete(key);
-              const bounds = this.getCandleBounds(existingMem);
-              this.coverageRegistry.set(key, {
-                syncedAtMs: prevReg?.syncedAtMs || curNowMs,
-                earliestSec: bounds.firstCandleSec ?? 0,
-                latestSec: bounds.lastCandleSec ?? 0,
-                count: existingMem.length,
-                exhaustedUntilMs: prevReg?.exhaustedUntilMs ?? 0,
-              });
-              completedCount += 1;
-              continue;
-            }
-
-            // Cooperative pause while user scrolls/touches the screen
-            await waitUntilIdle();
-
-            const prevProg = this.scanProgress.get(key);
-            this.setScanProgressEntry(key, {
-              timeframeSec: tfSec,
-              timeframeLabel: tfLabel,
-              status: 'loading',
-              candleCount: existingMem.length || prevProg?.candleCount || 0,
-              ...this.getCandleBounds(existingMem),
-              signalsFound: prevProg?.signalsFound || 0,
-              lastScannedAtMs: prevProg?.lastScannedAtMs,
-            });
-            emitProgress(true, `Memuat ${sym.code} ${tfLabel}...`);
-
-            try {
-              let candles: Candle[] = [];
-              let hitExhausted = false;
-              let hadBackfillError = false;
-
-              if (tfSec === 180 && isBroker) {
-                candles = await this.fetchCandlesForTimeframeIsolated(sym, tfSec, forceRefresh);
-                if (candles.length === 0) {
-                  const base1m = this.getCandleMemEntry(`${sym.id}_60`)?.candles || [];
-                  if (base1m.length > 0) {
-                    await yieldToMainThread();
-                    candles = deduplicateCollidingBarsClient(
-                      aggregateCandlesToTimeframe(base1m, 180),
-                      180
-                    );
-                  }
-                }
-                if (candles.length > 0 && candles[0].time > targetStartSec && (forceRefresh || !regExhausted)) {
-                  const bf = await backfillUntilCovered(sym, tfSec, tfLabel, key, candles, true);
-                  candles = bf.candles;
-                  hitExhausted = bf.exhausted;
-                  hadBackfillError = bf.hadError;
-                }
-                if (candles.length > 0) {
-                  markCandlesVerifiedClean(candles, tfSec);
-                  this.setCandleMemEntry(key, candles, Date.now());
-                  saveCandlesCache(sym.id, tfSec, candles);
-                }
-              } else if (tfSec === 604800) {
-                const base1d = this.getCandleMemEntry(`${sym.id}_86400`)?.candles || [];
-                if (base1d.length >= 14) {
-                  await yieldToMainThread();
-                  candles = deduplicateCollidingBarsClient(
-                    aggregateCandlesToTimeframe(base1d, 604800),
-                    604800
-                  );
-                }
-                if (candles.length < minDepth || (candles.length > 0 && candles[0].time > targetStartSec)) {
-                  const direct1w = await this.fetchCandlesForTimeframeIsolated(sym, tfSec, forceRefresh);
-                  candles =
-                    direct1w.length > 0 && candles.length > 0
-                      ? mergeCandleArrays(direct1w, candles, 604800)
-                      : direct1w.length > 0
-                        ? direct1w
-                        : candles;
-                }
-                if (candles.length > 0 && candles[0].time > targetStartSec && (forceRefresh || !regExhausted)) {
-                  const bf = await backfillUntilCovered(sym, tfSec, tfLabel, key, candles, isBroker);
-                  candles = bf.candles;
-                  hitExhausted = bf.exhausted;
-                  hadBackfillError = bf.hadError;
-                }
-                if (candles.length > 0) {
-                  markCandlesVerifiedClean(candles, 604800);
-                  this.setCandleMemEntry(key, candles, Date.now());
-                  saveCandlesCache(sym.id, 604800, candles);
-                }
-              } else {
-                candles = await this.fetchCandlesForTimeframeIsolated(sym, tfSec, forceRefresh);
-                if (tfSec === 180 && candles.length === 0) {
-                  const base1m = this.getCandleMemEntry(`${sym.id}_60`)?.candles || [];
-                  if (base1m.length > 0) {
-                    await yieldToMainThread();
-                    candles = deduplicateCollidingBarsClient(
-                      aggregateCandlesToTimeframe(base1m, 180),
-                      180
-                    );
-                  }
-                }
-                if (existingMem.length > 0 && candles.length > 0 && existingMem[0].time < candles[0].time) {
-                  candles = mergeCandleArrays(existingMem, candles, tfSec);
-                }
-                if (candles.length > 0 && candles[0].time > targetStartSec && (forceRefresh || !regExhausted)) {
-                  const bf = await backfillUntilCovered(sym, tfSec, tfLabel, key, candles, isBroker);
-                  candles = bf.candles;
-                  hitExhausted = bf.exhausted;
-                  hadBackfillError = bf.hadError;
-                }
-                if (candles.length > 0) {
-                  markCandlesVerifiedClean(candles, tfSec);
-                  this.setCandleMemEntry(key, candles, Date.now());
-                  saveCandlesCache(sym.id, tfSec, candles);
-                }
-              }
-
-              let matchedSignals = 0;
-              this.signalsMap.forEach((s) => {
-                if (
-                  s.symbolId === sym.id &&
-                  s.timeframeSec === tfSec &&
-                  s.createdAtSec >= targetStartSec &&
-                  s.createdAtSec <= targetEndSec
-                ) {
-                  matchedSignals += 1;
-                }
-              });
-
-              const finalNowMs = Date.now();
-              const bounds = this.getCandleBounds(candles);
-              this.setScanProgressEntry(key, {
-                timeframeSec: tfSec,
-                timeframeLabel: tfLabel,
-                status: candles.length > 0 ? 'ready' : 'error',
-                candleCount: candles.length,
-                ...bounds,
-                signalsFound: matchedSignals,
-                lastScannedAtMs: finalNowMs,
-              });
-
-              if (candles.length > 0 && !hadBackfillError) {
-                this.coverageErrorKeys.delete(key);
-                this.coverageRegistry.set(key, {
-                  syncedAtMs: finalNowMs,
-                  earliestSec: bounds.firstCandleSec ?? 0,
-                  latestSec: bounds.lastCandleSec ?? 0,
-                  count: candles.length,
-                  exhaustedUntilMs: hitExhausted
-                    ? finalNowMs + 30 * 60_000
-                    : forceRefresh
-                      ? 0
-                      : prevReg?.exhaustedUntilMs ?? 0,
-                });
-              } else if (candles.length === 0) {
-                errorKeys.add(key);
-                this.coverageErrorKeys.add(key);
-              }
-            } catch {
-              errorKeys.add(key);
-              this.coverageErrorKeys.add(key);
-              const fallbackCandles = this.candleMemCache.get(key)?.candles || [];
-              this.setScanProgressEntry(key, {
-                timeframeSec: tfSec,
-                timeframeLabel: tfLabel,
-                status: fallbackCandles.length > 0 ? 'ready' : 'error',
-                candleCount: fallbackCandles.length,
-                ...this.getCandleBounds(fallbackCandles),
-                signalsFound: prevProg?.signalsFound || 0,
-                lastScannedAtMs: Date.now(),
-              });
-            }
-
-            completedCount += 1;
-            this.emitSnapshotThrottled();
-            emitProgress(
-              completedCount < totalCount,
-              completedCount < totalCount ? `Menyiapkan ${sym.code}...` : ''
-            );
-
-            // Cooperative breathing room between timeframes so scrolling/interactions stay 60/120fps
-            await new Promise((resolve) => setTimeout(resolve, isBackground ? 350 : 90));
-            await waitUntilIdle();
+          this.setScanProgressEntry(key, {
+            timeframeSec: tfSec,
+            timeframeLabel: tfLabel,
+            status: candles.length > 0 ? 'ready' : 'error',
+            candleCount: candles.length,
+            ...this.getCandleBounds(candles),
+            signalsFound: matchedSignals,
+            lastScannedAtMs: Date.now(),
+          });
+          if (candles.length === 0) {
+            errorKeys.add(key);
           }
+        } catch {
+          errorKeys.add(key);
+          const fallbackCandles = this.candleMemCache.get(key)?.candles || [];
+          this.setScanProgressEntry(key, {
+            timeframeSec: tfSec,
+            timeframeLabel: tfLabel,
+            status: fallbackCandles.length > 0 ? 'ready' : 'error',
+            candleCount: fallbackCandles.length,
+            ...this.getCandleBounds(fallbackCandles),
+            signalsFound: prevProg?.signalsFound || 0,
+            lastScannedAtMs: Date.now(),
+          });
         }
 
-        return emitProgress(false, '');
-      } finally {
-        if (onProgress) {
-          this.coverageListeners.delete(onProgress);
-        }
-        this.inflightCoveragePromise = null;
-        this.inflightCoverageKey = null;
-        this.inflightCoverageTargetStartSec = Infinity;
+        completedCount += 1;
+        this.emitSnapshotThrottled();
+        emitProgress(completedCount < totalCount, completedCount < totalCount ? `Menyiapkan ${sym.code}...` : '');
       }
-    })();
+    }
 
-    this.inflightCoverageKey = idsKey;
-    this.inflightCoverageTargetStartSec = targetStartSec;
-    this.inflightCoveragePromise = run;
-    return run;
+    return emitProgress(false, '');
   }
 
   public computeStats(signals: AutoSignalItem[]): AutoSignalStats {
