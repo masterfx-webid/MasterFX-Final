@@ -200,8 +200,7 @@ export class VpsOrchestrator {
         }
         for (const uid of this.storage.getUserIds()) {
           const st = this.storage.getUserState(uid);
-          const hasCreds = Boolean(st.mtCredentials?.accountNumber && st.mtCredentials?.password);
-          if (st.stopGridConfig?.enabled && st.autoTradeConfig.enabled && hasCreds) {
+          if (st.stopGridConfig?.enabled) {
             void this.autoTrade.syncStopGridOnTick(uid);
           }
         }
@@ -714,8 +713,6 @@ export class VpsOrchestrator {
 
       let didSlTpChange = false;
       let didWsBotRulesChange = false;
-      let didWsStopGridChange = false;
-      let wsStopGridEnabledTransition: boolean | null = null;
       let wsAutoTradeTransition: boolean | null = null;
       let wsCredentialsChanged = false;
       let updatedAutoAccountNumber: string | undefined;
@@ -878,13 +875,6 @@ export class VpsOrchestrator {
               getStrategyBotRules(updatedState.indicatorConfig, key, updatedState.autoTradeConfig)
             )
         );
-        didWsStopGridChange =
-          JSON.stringify(prevState.stopGridConfig) !== JSON.stringify(updatedState.stopGridConfig);
-        const prevWsSgEnabled = Boolean(prevState.stopGridConfig?.enabled);
-        const nextWsSgEnabled = Boolean(updatedState.stopGridConfig?.enabled);
-        if (prevWsSgEnabled !== nextWsSgEnabled) {
-          wsStopGridEnabledTransition = nextWsSgEnabled;
-        }
         if (didWsBotRulesChange) {
           shouldRescanSignals = true;
         }
@@ -896,9 +886,6 @@ export class VpsOrchestrator {
       }
       if (incomingSessionId) {
         this.autoTrade.adoptExternalSession(uid, incomingSessionId, incomingCreds ?? undefined);
-      }
-      if (wsStopGridEnabledTransition === true) {
-        this.autoTrade.resetStopGridCycleStateForUser(uid);
       }
 
       if (wsAutoTradeTransition !== null) {
@@ -964,15 +951,11 @@ export class VpsOrchestrator {
           wsAutoTradeEnabled &&
           (didSlTpChange ||
             didWsBotRulesChange ||
-            didWsStopGridChange ||
             msg.autoTradeConfig ||
             msg.stopGridConfig ||
             wsCredentialsChanged ||
             incomingSessionId)
         ) {
-          const forceSg = Boolean(
-            didWsStopGridChange || wsStopGridEnabledTransition === true || wsAutoTradeTransition === true
-          );
           void this.autoTrade
             .ensureMtSessionConnected(uid, {
               bypassBackoff: true,
@@ -980,7 +963,7 @@ export class VpsOrchestrator {
             })
             .then(() => {
               void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
-              void this.autoTrade.syncStopGridOnTick(uid, { force: forceSg });
+              void this.autoTrade.syncStopGridOnTick(uid, { force: true });
               void this.autoTrade.tickAllArmedUsers();
             });
         }
@@ -1668,15 +1651,6 @@ export class VpsOrchestrator {
           getStrategyBotRules(updated.indicatorConfig, key, updated.autoTradeConfig)
         )
     );
-    const didSyncStopGridChange =
-      JSON.stringify(prevSnapshotForSync.stopGridConfig) !== JSON.stringify(updated.stopGridConfig);
-    const syncStopGridEnabledTransition =
-      Boolean(prevSnapshotForSync.stopGridConfig?.enabled) !== Boolean(updated.stopGridConfig?.enabled)
-        ? Boolean(updated.stopGridConfig?.enabled)
-        : null;
-    if (syncStopGridEnabledTransition === true) {
-      this.autoTrade.resetStopGridCycleStateForUser(uid);
-    }
 
     if (!isStaleStrategySync && (body.signalScope || body.indicatorConfig || body.slTpConfig)) {
       const pruned = this.storage.pruneStaleAndOutOfScopeOpenSignals(
@@ -1706,23 +1680,15 @@ export class VpsOrchestrator {
       if ((didSyncSlTpChange || didSyncBotRulesChange || body.autoTradeConfig) && updated.autoTradeConfig.enabled) {
         void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
       }
+      if (body.stopGridConfig && updated.stopGridConfig?.enabled && updated.autoTradeConfig.enabled) {
+        void this.autoTrade.syncStopGridOnTick(uid, { force: true });
+      }
     } else if (!isStaleStrategySync && body.autoTradeConfig && updated.autoTradeConfig.enabled) {
       void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
+      if (updated.stopGridConfig?.enabled) {
+        void this.autoTrade.syncStopGridOnTick(uid, { force: true });
+      }
     }
-
-    const shouldRunStopGridAfterSync =
-      !isStaleStrategySync &&
-      Boolean(updated.stopGridConfig?.enabled) &&
-      updated.autoTradeConfig.enabled &&
-      Boolean(
-        body.stopGridConfig ||
-          didSyncStopGridChange ||
-          syncStopGridEnabledTransition === true ||
-          autoTradeTransition === true ||
-          credentialsChanged ||
-          syncedSessionId ||
-          forceSync
-      );
 
     this.storage.addLog(
       'info',
@@ -1739,10 +1705,7 @@ export class VpsOrchestrator {
     }
 
     const hasSignalConfigSync = Boolean(body.signalScope || body.indicatorConfig || body.slTpConfig);
-    if (
-      updated.autoTradeConfig.enabled &&
-      (autoTradeTransition === true || credentialsChanged || syncedSessionId || shouldRunStopGridAfterSync)
-    ) {
+    if (updated.autoTradeConfig.enabled && (autoTradeTransition === true || credentialsChanged || syncedSessionId)) {
       void this.autoTrade
         .ensureMtSessionConnected(uid, {
           bypassBackoff: true,
@@ -1750,9 +1713,6 @@ export class VpsOrchestrator {
         })
         .then(() => {
           void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
-          if (shouldRunStopGridAfterSync) {
-            void this.autoTrade.syncStopGridOnTick(uid, { force: true });
-          }
           void this.autoTrade.tickAllArmedUsers();
         });
     }

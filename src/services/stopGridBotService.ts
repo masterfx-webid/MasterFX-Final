@@ -360,15 +360,6 @@ class StopGridBotService {
     this.scheduleEvaluate();
   }
 
-  public hydrateFromVps(rawConfig?: Partial<StopGridBotStrategyConfig> | null): void {
-    if (!rawConfig) return;
-    const next = normalizeStopGridConfig(rawConfig);
-    if (JSON.stringify(next) === JSON.stringify(this.config)) return;
-    this.config = next;
-    this.persistConfig();
-    this.emit();
-  }
-
   public resetConfig(): void {
     this.config = { ...DEFAULT_STOP_GRID_BOT_STRATEGY_CONFIG };
     this.lastActionNote = 'Konfigurasi dikembalikan ke default.';

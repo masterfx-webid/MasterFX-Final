@@ -2392,16 +2392,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       (s) => !s.isClosed && (s.status === 'RUNNING' || s.status === 'TP1' || s.status === 'TP2')
     );
     if (running) return running;
-    if (stopGridSnapshot.config.enabled) {
-      const sgRunning = stopGridLiveOrderSignals.find((s) => s.status === 'RUNNING');
-      if (sgRunning) return sgRunning;
-    }
+    const sgRunning = stopGridLiveOrderSignals.find((s) => s.status === 'RUNNING');
+    if (sgRunning) return sgRunning;
     const pending = filtered.find((s) => s.status === 'PENDING' && !s.isClosed);
     if (pending) return pending;
-    if (stopGridSnapshot.config.enabled) {
-      const sgPending = stopGridLiveOrderSignals.find((s) => s.status === 'PENDING');
-      if (sgPending) return sgPending;
-    }
+    const sgPending = stopGridLiveOrderSignals.find((s) => s.status === 'PENDING');
+    if (sgPending) return sgPending;
     const activeBotMatched = filtered.find((s) => getSignalBotOrderMatch(s)?.state === 'active');
     if (activeBotMatched) return activeBotMatched;
     return null;
@@ -2621,9 +2617,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         trustedTicketMap.set(tk, rec);
       }
     }
-    const hasAnyEnabledInd = SIGNAL_INDICATOR_ORDER.some((k) =>
-      Boolean(snapshot.indicatorConfig[k]?.enabled)
-    );
     const out: AutoSignalItem[] = [];
     for (const t of mtClosedTrades) {
       if (t.state !== 'closed') continue;
@@ -2637,15 +2630,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       const isBot = isSg || isBotOrderComment(t.comment) || Boolean(matchedRec);
       if (!isBot) continue;
 
-      if (isSg) {
-        if (!stopGridSnapshot.config.enabled) continue;
-      } else {
-        const recInd = matchedRec?.primaryIndicator;
-        if (recInd) {
-          if (!snapshot.indicatorConfig[recInd]?.enabled) continue;
-        } else if (!hasAnyEnabledInd) {
-          continue;
-        }
+      const hasAnyEnabledInd = SIGNAL_INDICATOR_ORDER.some((k) =>
+        Boolean(snapshot.indicatorConfig[k]?.enabled)
+      );
+      if (!isSg && !hasAnyEnabledInd && stopGridSnapshot.config.enabled) {
+        continue;
       }
 
       const symCode = resolveCanonicalSymbolCode(t.symbol) || t.symbol.toUpperCase();
@@ -2759,7 +2748,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           mtExecutedHistorySignals.filter((s) => isStopGridSignal(s))
         )
       : [];
-    const sgLive = stopGridSnapshot.config.enabled ? stopGridLiveOrderSignals : [];
+    const sgLive =
+      stopGridSnapshot.config.enabled || stopGridLiveOrderSignals.length > 0
+        ? stopGridLiveOrderSignals
+        : [];
     const hasEnabledInd = SIGNAL_INDICATOR_ORDER.some((k) => Boolean(snapshot.indicatorConfig[k]?.enabled));
     const combined = hasEnabledInd
       ? [...sgLive, ...indicatorToday, ...sgTodayClosed]
