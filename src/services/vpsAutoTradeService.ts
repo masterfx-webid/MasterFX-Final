@@ -3,6 +3,7 @@ import {
   AutoSignalItem,
   DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS,
   DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG,
+  DEFAULT_STOP_GRID_BOT_STRATEGY_CONFIG,
   EXPECTED_VPS_WORKER_BUILD_VERSION,
   SavedVpsProfile,
   VpsConnectionProfile,
@@ -21,6 +22,7 @@ import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
 import { mtAutoTradeService } from './mtAutoTradeService';
 import { stopGridBotService } from './stopGridBotService';
+import { normalizeStopGridConfig } from './stopGridUtils';
 import { getOrCreateVpsUserId, vpsStreamService } from './vpsStreamService';
 
 const LS_VPS_PROFILE_KEY = 'mfx_vps_autotrade_profile_v1';
@@ -355,7 +357,16 @@ class VpsAutoTradeService {
       slTpConfig: localSlTp,
       signalScope: { symbolIds: localScopeIds },
     });
-    return remoteHash === localHash;
+    if (remoteHash !== localHash) return false;
+
+    const localSg = normalizeStopGridConfig(stopGridBotService.getConfig());
+    const remoteSg = normalizeStopGridConfig(remoteStatus.stopGridConfig);
+    if (remoteStatus.stopGridConfig || localSg.enabled) {
+      if (JSON.stringify(localSg) !== JSON.stringify(remoteSg)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private hasAnyEnabledIndicator(indCfg?: AutoSignalIndicatorSettings | null): boolean {
@@ -372,6 +383,13 @@ class VpsAutoTradeService {
 
   private hasCustomLocalBotConfig(): boolean {
     if (this.hasCustomLocalIndicatorConfig()) return true;
+    const localSg = normalizeStopGridConfig(stopGridBotService.getConfig());
+    if (
+      localSg.enabled ||
+      JSON.stringify(localSg) !== JSON.stringify(DEFAULT_STOP_GRID_BOT_STRATEGY_CONFIG)
+    ) {
+      return true;
+    }
     const scope = mtAutoTradeService.getSignalScope();
     if (
       Array.isArray(scope?.symbolIds) &&
@@ -435,6 +453,10 @@ class VpsAutoTradeService {
         remoteConfigUpdatedAtMs: remoteStatus.configUpdatedAtMs,
       });
 
+      if (remoteStatus.stopGridConfig) {
+        stopGridBotService.hydrateFromVps(remoteStatus.stopGridConfig);
+      }
+
       if (typeof remoteStatus.lastClientConfigSeq === 'number' && remoteStatus.lastClientConfigSeq > 0) {
         vpsStreamService.adoptRemoteClientConfigSeq(remoteStatus.lastClientConfigSeq);
       }
@@ -443,6 +465,7 @@ class VpsAutoTradeService {
       vpsStreamService.syncCachedStrategyConfig({
         indicatorConfig: currentPayload.indicatorConfig,
         slTpConfig: currentPayload.slTpConfig,
+        stopGridConfig: currentPayload.stopGridConfig,
         signalScope: currentPayload.signalScope,
         clientConfigSeq: vpsStreamService.getCurrentClientConfigSeq(),
       });
@@ -630,6 +653,7 @@ class VpsAutoTradeService {
           vpsStreamService.syncCachedStrategyConfig({
             indicatorConfig: localPayload.indicatorConfig,
             slTpConfig: localPayload.slTpConfig,
+            stopGridConfig: localPayload.stopGridConfig,
             signalScope: localPayload.signalScope,
             clientConfigSeq: vpsStreamService.getCurrentClientConfigSeq(),
           });
@@ -657,6 +681,7 @@ class VpsAutoTradeService {
           vpsStreamService.syncCachedStrategyConfig({
             indicatorConfig: localPayload.indicatorConfig,
             slTpConfig: localPayload.slTpConfig,
+            stopGridConfig: localPayload.stopGridConfig,
             signalScope: localPayload.signalScope,
             clientConfigSeq: vpsStreamService.getCurrentClientConfigSeq(),
           });
@@ -737,6 +762,7 @@ class VpsAutoTradeService {
               vpsStreamService.syncCachedStrategyConfig({
                 indicatorConfig: recoveredPayload.indicatorConfig,
                 slTpConfig: recoveredPayload.slTpConfig,
+                stopGridConfig: recoveredPayload.stopGridConfig,
                 signalScope: recoveredPayload.signalScope,
                 clientConfigSeq: vpsStreamService.getCurrentClientConfigSeq(),
               });
@@ -1154,9 +1180,16 @@ class VpsAutoTradeService {
     if (this.status?.autoTradeEnabled) {
       const localHasEnabled = this.hasAnyEnabledIndicator(autoSignalService.getIndicatorConfig());
       const remoteHasEnabled = this.hasAnyEnabledIndicator(this.status?.indicatorConfig);
-      // If local has enabled strategies but remote worker is stuck with 0 enabled strategies after sync,
-      // allow browser fallback until the VPS sync/worker state matches.
-      if (localHasEnabled && !remoteHasEnabled && this.hasHydratedFromVps) {
+      const localSgEnabled = Boolean(stopGridBotService.getConfig().enabled);
+      const remoteSgEnabled = Boolean(this.status?.stopGridConfig?.enabled);
+      // If local has enabled strategies (indicators or Stop Grid) but remote worker is stuck with 0 enabled
+      // strategies after sync, allow browser fallback until the VPS sync/worker state matches.
+      if (
+        (localHasEnabled || localSgEnabled) &&
+        !remoteHasEnabled &&
+        !remoteSgEnabled &&
+        this.hasHydratedFromVps
+      ) {
         return false;
       }
       return true;
@@ -1288,7 +1321,10 @@ class VpsAutoTradeService {
     stopGridBotService.setExternalAutoExecutorGuard(() => {
       if (!this.isVpsActivelyHandlingAutoTrade()) return false;
       const workerVer = this.status?.workerBuildVersion ?? 0;
-      return workerVer >= EXPECTED_VPS_WORKER_BUILD_VERSION && Boolean(this.status?.stopGridConfig);
+      if (workerVer < EXPECTED_VPS_WORKER_BUILD_VERSION || !this.status?.stopGridConfig) {
+        return false;
+      }
+      return Boolean(this.status.stopGridConfig.enabled) === Boolean(stopGridBotService.getConfig().enabled);
     });
 
     const initialPayload = this.buildSyncPayload();
@@ -1321,6 +1357,7 @@ class VpsAutoTradeService {
       vpsStreamService.syncCachedStrategyConfig({
         indicatorConfig: updatedPayload.indicatorConfig,
         slTpConfig: updatedPayload.slTpConfig,
+        stopGridConfig: updatedPayload.stopGridConfig,
         signalScope: updatedPayload.signalScope,
         clientConfigSeq: nextSeq,
       });
@@ -1840,6 +1877,7 @@ class VpsAutoTradeService {
         vpsStreamService.syncCachedStrategyConfig({
           indicatorConfig: payload.indicatorConfig,
           slTpConfig: payload.slTpConfig,
+          stopGridConfig: payload.stopGridConfig,
           signalScope: payload.signalScope,
           clientConfigSeq: payload.clientConfigSeq,
         });

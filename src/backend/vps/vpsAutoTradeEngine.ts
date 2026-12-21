@@ -91,6 +91,8 @@ export interface MtUserRuntime {
   mtOpenTrades: MtOpenTradeSnapshot[];
   prevOpenTradesMap: Map<string, MtOpenTradeSnapshot>;
   mtOpenTradesVerified: boolean;
+  mtPendingTickets: Set<string>;
+  mtPendingOrdersVerified: boolean;
   wasMtConnected: boolean;
   lastError: string | null;
   lastSyncAtMs: number;
@@ -234,13 +236,16 @@ export class VpsAutoTradeEngine extends EventEmitter {
   private started = false;
   private lastActivityAtMs: number | null = null;
   private stopGridBusyUsers = new Set<string>();
+  private stopGridPendingForceUsers = new Set<string>();
   private stopGridLastSyncAtByUser = new Map<string, number>();
   private stopGridLastCycleClosedAtByUser = new Map<string, number>();
   private stopGridHadActiveCycleByUser = new Map<string, boolean>();
+  private stopGridLastEnabledByUser = new Map<string, boolean>();
   private stopGridActiveCountsByUser = new Map<string, { openCount: number; pendingCount: number }>();
-  private stopGridPeakPriceByTicket = new Map<string, number>();
+  private stopGridPeakPricesByUser = new Map<string, Map<string, number>>();
   private stopGridModifyCooldownByTicket = new Map<string, { sl: number; atMs: number }>();
   private stopGridGuardLogCooldownByUser = new Map<string, { code: string; atMs: number }>();
+  private stopGridStatusLogCooldownByUser = new Map<string, { code: string; atMs: number }>();
   private stopGridLastDeployAttemptByUser = new Map<string, number>();
 
   constructor(
@@ -287,6 +292,8 @@ export class VpsAutoTradeEngine extends EventEmitter {
         mtOpenTrades: [],
         prevOpenTradesMap: new Map(),
         mtOpenTradesVerified: false,
+        mtPendingTickets: new Set(),
+        mtPendingOrdersVerified: false,
         wasMtConnected: false,
         lastError: null,
         lastSyncAtMs: 0,
@@ -974,6 +981,45 @@ export class VpsAutoTradeEngine extends EventEmitter {
     };
   }
 
+  public resetStopGridCycleStateForUser(rawUserId: string): void {
+    const uid = sanitizeVpsUserId(rawUserId);
+    this.stopGridLastCycleClosedAtByUser.delete(uid);
+    this.stopGridLastDeployAttemptByUser.delete(uid);
+    this.stopGridGuardLogCooldownByUser.delete(uid);
+    this.stopGridStatusLogCooldownByUser.delete(uid);
+  }
+
+  private logStopGridStatusThrottled(
+    uid: string,
+    code: string,
+    level: 'info' | 'warn' | 'error',
+    message: string,
+    cooldownMs = 120_000
+  ): boolean {
+    const nowMs = Date.now();
+    const prev = this.stopGridStatusLogCooldownByUser.get(uid);
+    if (prev && prev.code === code && nowMs - prev.atMs < cooldownMs) {
+      return false;
+    }
+    this.stopGridStatusLogCooldownByUser.set(uid, { code, atMs: nowMs });
+    this.storage.addLog(level, message, uid);
+    return true;
+  }
+
+  private syncRuntimePendingOrders(rt: MtUserRuntime, rawPending: unknown): any[] {
+    const list = Array.isArray(rawPending) ? rawPending : [];
+    const nextTickets = new Set<string>();
+    for (const p of list) {
+      if (p && (p as any).ticket !== undefined && (p as any).ticket !== null) {
+        const tk = String((p as any).ticket).trim();
+        if (tk) nextTickets.add(tk);
+      }
+    }
+    rt.mtPendingTickets = nextTickets;
+    rt.mtPendingOrdersVerified = Array.isArray(rawPending);
+    return list;
+  }
+
   public prepareForAutoTradeRearm(rawUserId: string): void {
     const uid = sanitizeVpsUserId(rawUserId);
     const rt = this.getRuntime(uid);
@@ -981,6 +1027,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     rt.nextReconnectAtMs = 0;
     rt.reconnectAttempts = 0;
     rt.liveCheckFailures = 0;
+    this.resetStopGridCycleStateForUser(uid);
     const userState = this.storage.getUserState(uid);
     if (userState.lastExecutionError) {
       this.storage.setUserExecutionMeta(uid, { lastExecutionError: null });
@@ -1058,6 +1105,9 @@ export class VpsAutoTradeEngine extends EventEmitter {
             ? liveData.openTrades.length
             : rt.mtOpenTrades.length;
           this.applyLiveSummarySafely(rt, liveData.summary, liveOpenCount);
+          if (Array.isArray(liveData.pendingOrders)) {
+            this.syncRuntimePendingOrders(rt, liveData.pendingOrders);
+          }
           if (liveData.openTradesOk && Array.isArray(liveData.openTrades)) {
             this.inspectLiveOpenTradesDiff(
               uid,
@@ -1221,6 +1271,9 @@ export class VpsAutoTradeEngine extends EventEmitter {
             ? liveRes.openTrades.length
             : rt.mtOpenTrades.length;
           this.applyLiveSummarySafely(rt, liveRes.summary, liveOpenCount);
+          if (Array.isArray(liveRes.pendingOrders)) {
+            this.syncRuntimePendingOrders(rt, liveRes.pendingOrders);
+          }
           if (liveRes.openTradesOk && Array.isArray(liveRes.openTrades)) {
             this.inspectLiveOpenTradesDiff(
               uid,
@@ -1531,8 +1584,15 @@ export class VpsAutoTradeEngine extends EventEmitter {
   private async reconcileClosedTradesFromBroker(uid: string, userState: PersistedUserState, rt: MtUserRuntime) {
     if (!rt.mtOpenTradesVerified) return;
     const openSet = new Set(rt.mtOpenTrades.map((t) => String(t.ticket)));
+    const pendingSet = rt.mtPendingTickets || new Set<string>();
     const closedRecords = userState.records.filter(
-      (rec) => rec.status === 'ordered' && rec.ticket !== undefined && !openSet.has(String(rec.ticket)) && Date.now() - rec.createdAtMs > 8_000
+      (rec) =>
+        rec.status === 'ordered' &&
+        rec.ticket !== undefined &&
+        !openSet.has(String(rec.ticket)) &&
+        !pendingSet.has(String(rec.ticket)) &&
+        !(isStopGridOrderComment(rec.comment) && !rt.mtPendingOrdersVerified) &&
+        Date.now() - rec.createdAtMs > 8_000
     );
     if (closedRecords.length === 0) return;
 
@@ -2312,6 +2372,12 @@ export class VpsAutoTradeEngine extends EventEmitter {
         // Keep broker MT4/MT5 session alive & self-healing while Auto-Trade is stopped, without sending automated orders/modifies
         if (!this.busyUsers.has(uid)) {
           await this.ensureMtSessionConnected(uid);
+        }
+        const sgCfg = normalizeStopGridConfig(userState.stopGridConfig);
+        const rt = this.runtimes.get(uid);
+        const hasOpenSg = Boolean(rt?.mtOpenTrades.some((t) => isStopGridOrderComment(t.comment)));
+        if (sgCfg.enabled || hasOpenSg) {
+          await this.syncStopGridOnTick(uid);
         }
         continue;
       }
@@ -3371,16 +3437,66 @@ export class VpsAutoTradeEngine extends EventEmitter {
   ): Promise<void> {
     if (!this.started) return;
     const uid = sanitizeVpsUserId(rawUserId);
-    if (this.stopGridBusyUsers.has(uid)) return;
+    if (this.stopGridBusyUsers.has(uid)) {
+      if (options?.force) {
+        this.stopGridPendingForceUsers.add(uid);
+      }
+      return;
+    }
 
     const userState = this.storage.getUserState(uid);
     const sgCfg = normalizeStopGridConfig(userState.stopGridConfig);
-    const rt = this.runtimes.get(uid);
-    if (!rt || !rt.mtSessionId || rt.mtIsInvestor) return;
+    const prevEnabled = this.stopGridLastEnabledByUser.get(uid);
+    this.stopGridLastEnabledByUser.set(uid, sgCfg.enabled);
+    if (prevEnabled === false && sgCfg.enabled) {
+      this.resetStopGridCycleStateForUser(uid);
+      this.storage.addLog(
+        'info',
+        '[Stop Grid] Strategi aktif di VPS — menyiapkan evaluasi order otomatis.',
+        uid
+      );
+      this.emit('userUpdated', uid);
+    }
 
-    const hasKnownSgOpen = rt.mtOpenTrades.some((t) => isStopGridOrderComment(t.comment));
+    const existingRt = this.runtimes.get(uid);
+    const hasKnownSgOpen = Boolean(
+      existingRt?.mtOpenTrades.some((t) => isStopGridOrderComment(t.comment))
+    );
     if (!sgCfg.enabled && !hasKnownSgOpen) {
       this.stopGridActiveCountsByUser.set(uid, { openCount: 0, pendingCount: 0 });
+      return;
+    }
+
+    const hasCreds = Boolean(
+      userState.mtCredentials?.accountNumber && userState.mtCredentials?.password
+    );
+    if (!existingRt?.mtSessionId && !hasCreds) {
+      if (sgCfg.enabled && userState.autoTradeConfig.enabled) {
+        if (
+          this.logStopGridStatusThrottled(
+            uid,
+            'no_mt_creds',
+            'warn',
+            '[Stop Grid] Menunggu akun MetaTrader terhubung di VPS.'
+          )
+        ) {
+          this.emit('userUpdated', uid);
+        }
+      }
+      return;
+    }
+
+    if (sgCfg.enabled && !userState.autoTradeConfig.enabled && !hasKnownSgOpen) {
+      if (
+        this.logStopGridStatusThrottled(
+          uid,
+          'master_off',
+          'info',
+          '[Stop Grid] Strategi aktif, menunggu tombol Robot Auto-Trade utama dinyalakan.'
+        )
+      ) {
+        this.emit('userUpdated', uid);
+      }
       return;
     }
 
@@ -3392,16 +3508,89 @@ export class VpsAutoTradeEngine extends EventEmitter {
     this.stopGridLastSyncAtByUser.set(uid, nowMs);
 
     try {
-      const liveRes = await this.journalCall(
+      // Self-heal & reconnect MT4/MT5 session on VPS (matching BBMA processSignalsForUser)
+      const armedAgeSec = userState.autoTradeConfig.armedAtSec
+        ? Math.floor(Date.now() / 1000) - userState.autoTradeConfig.armedAtSec
+        : null;
+      const recentlyArmed =
+        Boolean(options?.force) ||
+        (armedAgeSec !== null && armedAgeSec >= -5 && armedAgeSec <= 60);
+      const connected = await this.ensureMtSessionConnected(
+        uid,
+        recentlyArmed ? { bypassBackoff: true } : undefined
+      );
+      const rt = this.getRuntime(uid);
+      if (!connected || !rt.mtSessionId) {
+        if (sgCfg.enabled && userState.autoTradeConfig.enabled) {
+          if (
+            this.logStopGridStatusThrottled(
+              uid,
+              'mt_disconnected',
+              'warn',
+              '[Stop Grid] Koneksi MetaTrader di VPS terputus — mencoba hubungkan ulang.'
+            )
+          ) {
+            this.emit('userUpdated', uid);
+          }
+        }
+        return;
+      }
+      if (rt.mtIsInvestor) {
+        if (
+          this.logStopGridStatusThrottled(
+            uid,
+            'investor_pw',
+            'warn',
+            '[Stop Grid] Akun menggunakan Investor Password (read-only) — tidak bisa pasang order.'
+          )
+        ) {
+          this.emit('userUpdated', uid);
+        }
+        return;
+      }
+
+      let liveRes = await this.journalCall(
         `/api/journal/live?sessionId=${encodeURIComponent(rt.mtSessionId)}`,
         'GET'
       ).catch(() => null);
-      if (!liveRes?.success || !liveRes.openTradesOk) return;
+      if (!liveRes?.success || !liveRes.openTradesOk) {
+        const errText = String(liveRes?.error || '');
+        const isExpired =
+          Boolean(liveRes?.sessionExpired) ||
+          /session|sesi tidak ditemukan|expired|not found|unauth|invalid|terputus/i.test(errText);
+        if (isExpired) {
+          const reconnected = await this.ensureMtSessionConnected(uid, {
+            bypassBackoff: true,
+            forceVerify: true,
+          });
+          if (reconnected && rt.mtSessionId) {
+            liveRes = await this.journalCall(
+              `/api/journal/live?sessionId=${encodeURIComponent(rt.mtSessionId)}`,
+              'GET'
+            ).catch(() => null);
+          }
+        }
+        if (!liveRes?.success || !liveRes.openTradesOk) {
+          if (
+            this.logStopGridStatusThrottled(
+              uid,
+              'live_unavailable',
+              'warn',
+              `[Stop Grid] Gagal membaca posisi live MetaTrader: ${errText || 'respons tidak lengkap'}`
+            )
+          ) {
+            this.emit('userUpdated', uid);
+          }
+          return;
+        }
+      }
 
       const openTrades = Array.isArray(liveRes.openTrades)
         ? this.normalizeOpenTrades(liveRes.openTrades)
         : rt.mtOpenTrades;
-      const pendingOrders: any[] = Array.isArray(liveRes.pendingOrders) ? liveRes.pendingOrders : [];
+      const pendingOrders = this.syncRuntimePendingOrders(rt, liveRes.pendingOrders);
+      rt.mtOpenTrades = openTrades;
+      rt.mtOpenTradesVerified = true;
 
       const sgOpen = openTrades.filter((t) => isStopGridOrderComment(t.comment));
       const sgPending = pendingOrders.filter((p) => isStopGridOrderComment(p?.comment));
@@ -3420,7 +3609,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const hadActive = Boolean(this.stopGridHadActiveCycleByUser.get(uid));
       if (hadActive && !hasActiveCycle) {
         this.stopGridLastCycleClosedAtByUser.set(uid, Date.now());
-        this.stopGridPeakPriceByTicket.clear();
+        this.stopGridPeakPricesByUser.delete(uid);
         this.storage.addLog(
           'info',
           '[Stop Grid] Siklus selesai (0 open / 0 pending) — siap evaluasi ulang.',
@@ -3515,10 +3704,15 @@ export class VpsAutoTradeEngine extends EventEmitter {
             );
             if (!Number.isFinite(pipSize) || pipSize <= 0) continue;
 
+            let userPeakMap = this.stopGridPeakPricesByUser.get(uid);
+            if (!userPeakMap) {
+              userPeakMap = new Map<string, number>();
+              this.stopGridPeakPricesByUser.set(uid, userPeakMap);
+            }
             const refPrice = isSell ? quote.ask : quote.bid;
-            const prevPeak = this.stopGridPeakPriceByTicket.get(ticketKey) ?? refPrice;
+            const prevPeak = userPeakMap.get(ticketKey) ?? refPrice;
             const peakPrice = isSell ? Math.min(prevPeak, refPrice) : Math.max(prevPeak, refPrice);
-            this.stopGridPeakPriceByTicket.set(ticketKey, peakPrice);
+            userPeakMap.set(ticketKey, peakPrice);
 
             const profitPips = (isSell ? openPx - peakPrice : peakPrice - openPx) / pipSize;
             const currentSl = Number(trade.stopLoss || 0);
@@ -3586,14 +3780,15 @@ export class VpsAutoTradeEngine extends EventEmitter {
       }
 
       // 2. Auto-deploy pending stop grid when both Master Auto-Trade & Stop Grid are enabled
-      if (!userState.autoTradeConfig.enabled || !sgCfg.enabled) {
+      const freshState = this.storage.getUserState(uid);
+      if (!freshState.autoTradeConfig.enabled || !sgCfg.enabled) {
         if (changed) this.emit('userUpdated', uid);
         return;
       }
 
       const deployNowMs = Date.now();
       const lastAttemptMs = this.stopGridLastDeployAttemptByUser.get(uid) || 0;
-      if (deployNowMs - lastAttemptMs < 15_000) {
+      if (!options?.force && deployNowMs - lastAttemptMs < 15_000) {
         if (changed) this.emit('userUpdated', uid);
         return;
       }
@@ -3601,15 +3796,24 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const lastClosedAtMs = this.stopGridLastCycleClosedAtByUser.get(uid) || 0;
       if (lastClosedAtMs > 0) {
         const elapsedSec = (deployNowMs - lastClosedAtMs) / 1000;
-        if (elapsedSec < sgCfg.cooldownSeconds) return;
-        if (!sgCfg.autoRestartAfterClose) return;
-      } else if (
-        !sgCfg.autoRestartAfterClose &&
-        userState.records.some(
-          (r) => r.timeframeLabel === 'GRID' && r.status === 'ordered' && isStopGridOrderComment(r.comment)
-        )
-      ) {
-        return;
+        if (elapsedSec < sgCfg.cooldownSeconds) {
+          if (changed) this.emit('userUpdated', uid);
+          return;
+        }
+        if (!sgCfg.autoRestartAfterClose) {
+          if (
+            this.logStopGridStatusThrottled(
+              uid,
+              'auto_restart_off',
+              'info',
+              '[Stop Grid] Siklus sebelumnya selesai & Auto Restart nonaktif — aktifkan Auto Restart atau tekan Pasang ulang untuk siklus baru.'
+            )
+          ) {
+            changed = true;
+          }
+          if (changed) this.emit('userUpdated', uid);
+          return;
+        }
       }
 
       const requestedRaw = sgCfg.symbolId.replace(/^bq_broker_/i, '').replace(/^bq_/i, '').trim();
@@ -3625,6 +3829,16 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const quote = await this.fetchQuoteForStopGrid(uid, rt, brokerSymbol, symbolCode, digits);
       if (!quote) {
         this.stopGridLastDeployAttemptByUser.set(uid, deployNowMs);
+        if (
+          this.logStopGridStatusThrottled(
+            uid,
+            `no_quote_${brokerSymbol}`,
+            'warn',
+            `[Stop Grid] Harga live ${brokerSymbol} belum tersedia di VPS — mencoba ulang.`
+          )
+        ) {
+          this.emit('userUpdated', uid);
+        }
         return;
       }
 
@@ -3780,21 +3994,87 @@ export class VpsAutoTradeEngine extends EventEmitter {
                 )
               : null;
           const comment = buildStopGridComment(cycleTag, side, i, 'vps');
-          const res = await this.journalCall('/api/journal/order/send', 'POST', {
-            sessionId: rt.mtSessionId,
-            symbol: brokerSymbol,
-            operation,
-            volume: sgCfg.lotSize,
-            price: entryPrice,
-            marketPriceHint: side === 'BUY' ? quote.ask : quote.bid,
-            stopLoss: stopLoss ?? undefined,
-            takeProfit: takeProfit ?? undefined,
-            comment,
-          }).catch((err: any) => ({ success: false, error: err?.message || 'Error order VPS' }));
+          const sendPendingOnce = () => {
+            if (!this.storage.getUserState(uid).autoTradeConfig.enabled) {
+              return Promise.resolve({
+                success: false,
+                error: 'Robot Auto-Trade dinonaktifkan sebelum order dikirim',
+              });
+            }
+            return this.journalCall('/api/journal/order/send', 'POST', {
+              sessionId: rt.mtSessionId,
+              symbol: brokerSymbol,
+              operation,
+              volume: sgCfg.lotSize,
+              price: entryPrice,
+              marketPriceHint: side === 'BUY' ? quote.ask : quote.bid,
+              stopLoss: stopLoss ?? undefined,
+              takeProfit: takeProfit ?? undefined,
+              comment,
+            }).catch((err: any) => ({ success: false, error: err?.message || 'Error order VPS' }));
+          };
+
+          let res = await sendPendingOnce();
+          if (!res?.success) {
+            const errLow = String(res?.error || '').toLowerCase();
+            const isDeadSession =
+              Boolean(res?.sessionExpired) ||
+              (errLow.includes('client with id') && errLow.includes('not found')) ||
+              errLow.includes('client not found') ||
+              errLow.includes('session not found') ||
+              errLow.includes('kedaluwarsa');
+            const isRateLim =
+              Boolean(res?.rateLimited) ||
+              errLow.includes('rate limit') ||
+              errLow.includes('rate_limit') ||
+              errLow.includes('too many requests');
+            if (isDeadSession) {
+              const reconnected = await this.ensureMtSessionConnected(uid, {
+                bypassBackoff: true,
+                forceVerify: true,
+              });
+              if (reconnected && rt.mtSessionId) {
+                res = await sendPendingOnce();
+              }
+            } else if (isRateLim) {
+              await new Promise((r) => setTimeout(r, 1500));
+              res = await sendPendingOnce();
+            }
+          }
+
+          if (
+            !res?.success &&
+            (stopLoss || takeProfit) &&
+            isEcnStopsRejectedError(res?.error) &&
+            this.storage.getUserState(uid).autoTradeConfig.enabled
+          ) {
+            const rawRes = await this.journalCall('/api/journal/order/send', 'POST', {
+              sessionId: rt.mtSessionId,
+              symbol: brokerSymbol,
+              operation,
+              volume: sgCfg.lotSize,
+              price: entryPrice,
+              marketPriceHint: side === 'BUY' ? quote.ask : quote.bid,
+              comment,
+            }).catch(() => null);
+            if (rawRes?.success && rawRes.ticket !== undefined) {
+              res = rawRes;
+              await this.journalCall('/api/journal/order/modify', 'POST', {
+                sessionId: rt.mtSessionId,
+                ticket: rawRes.ticket,
+                symbol: rawRes.symbol || brokerSymbol,
+                stopLoss: stopLoss ?? 0,
+                takeProfit: takeProfit ?? 0,
+              }).catch(() => null);
+            }
+          }
 
           const sigId = `sg_${cycleTag}_${side}_${i}`;
           if (res?.success) {
             placedCount += 1;
+            if (res.ticket !== undefined) {
+              rt.mtPendingTickets.add(String(res.ticket));
+            }
             this.storage.upsertTradeRecord(uid, {
               signalId: sigId,
               accountNumber: userState.mtCredentials?.accountNumber,
@@ -3837,6 +4117,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       }
 
       if (placedCount > 0) {
+        rt.mtPendingOrdersVerified = true;
         this.stopGridActiveCountsByUser.set(uid, { openCount: 0, pendingCount: placedCount });
         this.stopGridHadActiveCycleByUser.set(uid, true);
         this.storage.setUserExecutionMeta(uid, { lastOrderAtMs: Date.now() });
@@ -3861,6 +4142,11 @@ export class VpsAutoTradeEngine extends EventEmitter {
       );
     } finally {
       this.stopGridBusyUsers.delete(uid);
+      if (this.stopGridPendingForceUsers.delete(uid)) {
+        setTimeout(() => {
+          void this.syncStopGridOnTick(uid, { force: true });
+        }, 250);
+      }
     }
   }
 }

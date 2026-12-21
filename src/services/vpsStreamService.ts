@@ -7,6 +7,7 @@ import type {
   NotificationItem,
   SmcCalculatedOutput,
   SmcMtfSettings,
+  StopGridBotStrategyConfig,
   VpsActiveChartConfig,
   VpsConnectionProfile,
   VpsMarketSource,
@@ -172,6 +173,7 @@ class VpsStreamService {
   private currentSmcSettings: SmcMtfSettings | undefined;
   private currentIndicatorConfig: AutoSignalIndicatorSettings | undefined;
   private currentSlTpConfig: AutoSignalSlTpConfig | undefined;
+  private currentStopGridConfig: StopGridBotStrategyConfig | undefined;
   private currentSignalScope: { symbolIds: string[] } | undefined;
   private currentClientConfigSeq = readPersistedClientConfigSeq();
   private configPushReady = false;
@@ -268,11 +270,13 @@ class VpsStreamService {
   public syncCachedStrategyConfig(params: {
     indicatorConfig?: AutoSignalIndicatorSettings;
     slTpConfig?: AutoSignalSlTpConfig;
+    stopGridConfig?: StopGridBotStrategyConfig;
     signalScope?: { symbolIds: string[] };
     clientConfigSeq?: number;
   }): void {
     if (params.indicatorConfig) this.currentIndicatorConfig = params.indicatorConfig;
     if (params.slTpConfig) this.currentSlTpConfig = params.slTpConfig;
+    if (params.stopGridConfig) this.currentStopGridConfig = params.stopGridConfig;
     if (params.signalScope) this.currentSignalScope = params.signalScope;
     if (typeof params.clientConfigSeq === 'number' && params.clientConfigSeq > this.currentClientConfigSeq) {
       this.currentClientConfigSeq = Math.round(params.clientConfigSeq);
@@ -281,6 +285,7 @@ class VpsStreamService {
     this.lastPushedStrategySig = JSON.stringify({
       ind: this.currentIndicatorConfig,
       sl: this.currentSlTpConfig,
+      sg: this.currentStopGridConfig,
       sc: this.currentSignalScope,
       seq: this.currentClientConfigSeq,
     });
@@ -427,6 +432,7 @@ class VpsStreamService {
               ? {
                   indicatorConfig: this.currentIndicatorConfig,
                   slTpConfig: this.currentSlTpConfig,
+                  ...(this.currentStopGridConfig ? { stopGridConfig: this.currentStopGridConfig } : {}),
                   signalScope: this.currentSignalScope,
                   ...(this.currentClientConfigSeq > 0
                     ? { clientConfigSeq: this.currentClientConfigSeq }
@@ -611,6 +617,7 @@ class VpsStreamService {
     const nextStrategySig = JSON.stringify({
       ind: this.currentIndicatorConfig,
       sl: this.currentSlTpConfig,
+      sg: this.currentStopGridConfig,
       sc: this.currentSignalScope,
       seq: this.currentClientConfigSeq,
     });
@@ -629,6 +636,7 @@ class VpsStreamService {
           ? {
               indicatorConfig: this.currentIndicatorConfig,
               slTpConfig: this.currentSlTpConfig,
+              ...(this.currentStopGridConfig ? { stopGridConfig: this.currentStopGridConfig } : {}),
               signalScope: this.currentSignalScope,
               ...seqPayload,
             }
@@ -648,6 +656,7 @@ class VpsStreamService {
           ? {
               indicatorConfig: params.indicatorConfig ?? this.currentIndicatorConfig,
               slTpConfig: params.slTpConfig ?? this.currentSlTpConfig,
+              ...(this.currentStopGridConfig ? { stopGridConfig: this.currentStopGridConfig } : {}),
               signalScope: params.signalScope ?? this.currentSignalScope,
               ...seqPayload,
             }
@@ -667,11 +676,13 @@ class VpsStreamService {
     }
     this.currentIndicatorConfig = payload.indicatorConfig;
     this.currentSlTpConfig = payload.slTpConfig;
+    if (payload.stopGridConfig) this.currentStopGridConfig = payload.stopGridConfig;
     this.currentSignalScope = payload.signalScope;
     const seq = this.currentClientConfigSeq;
     this.lastPushedStrategySig = JSON.stringify({
       ind: this.currentIndicatorConfig,
       sl: this.currentSlTpConfig,
+      sg: this.currentStopGridConfig,
       sc: this.currentSignalScope,
       seq,
     });
