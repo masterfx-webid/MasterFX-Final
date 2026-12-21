@@ -170,12 +170,14 @@ async function startServer() {
     CLOUDFLARE_R2_ACCESS_KEY_ID: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID,
     CLOUDFLARE_R2_SECRET_ACCESS_KEY: process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY,
     CLOUDFLARE_R2_ENDPOINT: process.env.CLOUDFLARE_R2_ENDPOINT,
+    COMMUNITY_SPECIAL_CODE: process.env.COMMUNITY_SPECIAL_CODE,
     VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY,
     VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY,
     VAPID_SUBJECT: process.env.VAPID_SUBJECT,
     DEFAULT_VPS_HOST: process.env.DEFAULT_VPS_HOST,
     DEFAULT_VPS_PORT: process.env.DEFAULT_VPS_PORT,
     DEFAULT_VPS_TOKEN: process.env.DEFAULT_VPS_TOKEN,
+    VPS_TICKET_SECRET: process.env.VPS_TICKET_SECRET,
   };
 
   // 301 Permanent Redirect for www.masterfx.web.id to canonical masterfx.web.id
