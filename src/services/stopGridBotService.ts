@@ -469,6 +469,12 @@ class StopGridBotService {
     this.emit();
   }
 
+  public clearActionNote(): void {
+    if (!this.lastActionNote) return;
+    this.lastActionNote = null;
+    this.emit();
+  }
+
   private pushLog(entry: StopGridOrderLogItem) {
     this.logs = [entry, ...this.logs].slice(0, MAX_STOP_GRID_LOGS);
     this.persistLogs();

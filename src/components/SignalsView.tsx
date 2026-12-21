@@ -6882,7 +6882,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 fintech-floating-header select-none">
           <div className="pointer-events-none max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
             {/* Left Floating Capsule */}
-            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] pl-1.5 pr-3 py-[5px] flex items-center gap-2 min-w-0`}>
+            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[46px] sm:h-[50px] pl-1.5 pr-3 sm:pr-4 py-[5px] flex items-center gap-2 sm:gap-2.5 min-w-0`}>
               <button
                 type="button"
                 id="btn_back_from_stop_grid_edit"
@@ -6891,36 +6891,36 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   setActivePicker(null);
                   setScreen('settings');
                 }}
-                className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
+                className="w-[34px] h-[34px] sm:w-[38px] sm:h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
                 <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
               </button>
               <div className="min-w-0 text-left">
-                <span className="text-[8.5px] font-mono-num font-bold tracking-wider uppercase text-[#059669] dark:text-[#34d399] block leading-none mb-0.5 truncate">
-                  TANPA TIMEFRAME · PENDING STOP
+                <span className="text-[8.5px] sm:text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#059669] dark:text-[#34d399] block leading-none mb-0.5 whitespace-nowrap">
+                  PENDING STOP GRID
                 </span>
-                <h1 className="text-[11px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                <h1 className="text-[11px] sm:text-[13.5px] font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight whitespace-nowrap">
                   BREAKOUT STOP GRID
                 </h1>
               </div>
             </div>
 
             {/* Right Floating Capsule (Toggle + Reset) */}
-            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] shrink-0 p-[5px] flex items-center gap-0.5`}>
+            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[46px] sm:h-[50px] shrink-0 p-[5px] flex items-center gap-0.5`}>
               <button
                 type="button"
                 id="btn_toggle_stop_grid_edit_active"
                 onClick={() =>
                   stopGridBotService.updateConfig({ enabled: !stopGridSnapshot.config.enabled })
                 }
-                className={`h-[38px] flex items-center gap-1 px-2.5 rounded-full text-[9.5px] font-bold uppercase font-mono-num border transition-colors cursor-pointer active:scale-95 ${
+                className={`h-[34px] sm:h-[38px] flex items-center gap-1 px-2 sm:px-2.5 rounded-full text-[9px] sm:text-[9.5px] font-bold uppercase font-mono-num border whitespace-nowrap transition-colors cursor-pointer active:scale-95 ${
                   stopGridSnapshot.config.enabled
                     ? BTN_ACTIVE_FINTECH
                     : 'fintech-pill-inactive'
                 }`}
               >
-                {stopGridSnapshot.config.enabled && <Check className="w-3 h-3 stroke-[1]" />}
-                <span>{stopGridSnapshot.config.enabled ? 'AKTIF' : 'NONAKTIF'}</span>
+                {stopGridSnapshot.config.enabled && <Check className="w-3 h-3 stroke-[1] shrink-0" />}
+                <span>{stopGridSnapshot.config.enabled ? 'AKTIF' : 'OFF'}</span>
               </button>
 
               <button
@@ -6928,7 +6928,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 id="btn_reset_stop_grid_edit"
                 onClick={() => stopGridBotService.resetConfig()}
                 title="Reset Breakout Stop Grid ke default"
-                className="w-[38px] h-[38px] rounded-full flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer active:scale-95"
+                className="w-[34px] h-[34px] sm:w-[38px] sm:h-[38px] rounded-full flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer active:scale-95 shrink-0"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -7117,7 +7117,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       >
         <div
           className={`max-w-3xl lg:max-w-5xl mx-auto flex flex-col gap-3.5 ${
-            screen === 'main' || screen === 'history' ? 'pb-36' : 'pb-28'
+            screen === 'main' || screen === 'history' || screen === 'stop_grid_edit' ? 'pb-36' : 'pb-28'
           }`}
         >
           {screen === 'indicator_edit' ? (
