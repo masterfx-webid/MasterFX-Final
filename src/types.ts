@@ -2953,6 +2953,77 @@ export interface MtAutoTradeRecord {
   manual?: boolean;
 }
 
+export type StopGridDirectionMode = 'straddle' | 'buy_only' | 'sell_only';
+
+export interface StopGridBotStrategyConfig {
+  enabled: boolean;
+  symbolId: string;
+  directionMode: StopGridDirectionMode;
+  lotSize: number;
+  layerCount: number;
+  startOffsetPips: number;
+  layerStepPips: number;
+  initialSlPips: number;
+  takeProfitPips: number;
+  breakevenEnabled: boolean;
+  breakevenTriggerPips: number;
+  breakevenLockPips: number;
+  trailingEnabled: boolean;
+  trailingStartPips: number;
+  trailingDistancePips: number;
+  trailingStepPips: number;
+  cancelOppositeOnFill: boolean;
+  autoRestartAfterClose: boolean;
+  cooldownSeconds: number;
+  spreadFilterEnabled: boolean;
+  maxSpreadPips: number;
+}
+
+export const DEFAULT_STOP_GRID_BOT_STRATEGY_CONFIG: StopGridBotStrategyConfig = {
+  enabled: false,
+  symbolId: 'bq_XAUUSD',
+  directionMode: 'buy_only',
+  lotSize: 0.01,
+  layerCount: 5,
+  startOffsetPips: 10,
+  layerStepPips: 7,
+  initialSlPips: 25,
+  takeProfitPips: 150,
+  breakevenEnabled: true,
+  breakevenTriggerPips: 35,
+  breakevenLockPips: 8,
+  trailingEnabled: true,
+  trailingStartPips: 45,
+  trailingDistancePips: 45,
+  trailingStepPips: 5,
+  cancelOppositeOnFill: true,
+  autoRestartAfterClose: false,
+  cooldownSeconds: 20,
+  spreadFilterEnabled: true,
+  maxSpreadPips: 40,
+};
+
+export interface StopGridOrderLogItem {
+  id: string;
+  cycleId: string;
+  accountNumber: string;
+  platform: MetaTraderPlatform;
+  symbolCode: string;
+  brokerSymbol: string;
+  side: 'BUY' | 'SELL';
+  orderType: 'BUY_STOP' | 'SELL_STOP';
+  layerIndex: number;
+  lots: number;
+  price: number;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  ticket?: string | number;
+  comment: string;
+  status: 'ordered' | 'closed' | 'cancelled' | 'failed';
+  note: string;
+  createdAtMs: number;
+}
+
 export interface VpsOrderIntent {
   intentId: string;
   userId: string;
