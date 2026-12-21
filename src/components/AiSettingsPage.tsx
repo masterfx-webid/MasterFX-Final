@@ -38,6 +38,7 @@ import { aiPersonaService } from '../services/aiPersonaService';
 import { speechService } from '../services/speechService';
 import { AnimeSingleAssistantVisualizer } from './AnimeSingleAssistantVisualizer';
 import { AnimeCharacterPortrait } from './AnimeCharacterPortrait';
+import { FloatingScrollButtons } from './FloatingScrollButtons';
 
 interface AiSettingsPageProps {
   isOpen: boolean;
@@ -61,6 +62,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
   const [isSpeakingLive, setIsSpeakingLive] = useState<boolean>(() => speechService.isSpeaking());
   const activeClickSeqRef = useRef<number>(0);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const modelHealth = aiState.modelHealth || {};
   const masterfxModels = useMemo(
@@ -495,10 +497,11 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       {/* Subtle Editorial Grid */}
       <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-ledger-lines z-0" />
 
-      {/* Clean Non-Overlapping Sticky Header (no top voice test button) */}
-      <header className="relative z-30 shrink-0 px-3 sm:px-5 pt-2.5 pb-2.5 bg-[#f6f2e9]/92 dark:bg-[#0f0e0d]/92 backdrop-blur-md border-b border-[#e5ded1]/75 dark:border-[#2a2520]/75 select-none">
-        <div className="max-w-3xl lg:max-w-4xl mx-auto flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* Floating Split-Capsule Header */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 fintech-floating-header text-left select-none">
+        <div className="pointer-events-none max-w-3xl lg:max-w-4xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
+          {/* Left Floating Capsule: Back + Title */}
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0 text-left">
             <button
               type="button"
               id="btn_back_from_ai_settings"
@@ -511,20 +514,21 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 }
                 onClose();
               }}
-              className="w-[40px] h-[40px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
+              className="w-[38px] h-[38px] shrink-0 rounded-full fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
             </button>
             <div className="min-w-0 text-left">
-              <span className="text-[10px] font-semibold text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
+              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                 MasterFX AI
               </span>
-              <h1 className="text-[15px] font-extrabold font-sans tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
                 Pengaturan AI
               </h1>
             </div>
           </div>
 
+          {/* Right Floating Capsule Button: Sync Models */}
           {activeTab === 'models' && (
             <button
               type="button"
@@ -533,7 +537,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               onClick={() => void handleManualSyncMasterfxModels()}
               aria-label="Sinkron model AI"
               title="Sinkron model AI"
-              className="w-[40px] h-[40px] shrink-0 rounded-full fintech-capsule flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] transition-colors cursor-pointer active:scale-95 disabled:opacity-70"
+              className="pointer-events-auto relative w-[50px] h-[50px] shrink-0 rounded-full fintech-capsule hover:border-[#ea580c]/70 hover:text-[#c2410c] dark:hover:text-[#fdba74] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] transition-all cursor-pointer active:scale-95 disabled:opacity-70"
             >
               <RefreshCw className={`w-4 h-4 ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
             </button>
@@ -541,19 +545,23 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
         </div>
       </header>
 
-      {/* Scrollable Body cleanly separated below header */}
-      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-5 pt-3.5 pb-12">
+      {/* Scrollable Body flowing smoothly underneath the floating translucent header */}
+      <div
+        ref={scrollContainerRef}
+        className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-3 sm:px-5 pt-[calc(62px+max(10px,env(safe-area-inset-top,10px)))]"
+        style={{ paddingBottom: 'max(64px, env(safe-area-inset-bottom, 64px))' }}
+      >
         <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-4">
-          {/* Symmetrical Section Switcher */}
-          <div className="fintech-capsule rounded-2xl p-1.5 grid grid-cols-2 gap-1.5">
+          {/* Symmetrical Floating Capsule Section Switcher */}
+          <div className="fintech-capsule rounded-full p-[5px] grid grid-cols-2 gap-1">
             <button
               type="button"
               id="tab_ai_settings_models"
               onClick={() => setActiveTab('models')}
-              className={`h-10 rounded-xl text-xs sm:text-[13px] font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+              className={`h-[38px] rounded-full text-xs sm:text-[13px] font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'models'
-                  ? 'bg-[#ea580c] text-[#faf7ef]'
-                  : 'text-[#5c5448] dark:text-[#b5ada0] hover:bg-[#efe9dc] dark:hover:bg-[#23201c]'
+                  ? 'bg-[#ea580c] text-[#faf7ef] shadow-xs'
+                  : 'text-[#5c5448] dark:text-[#b5ada0] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
               }`}
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -563,10 +571,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               type="button"
               id="tab_ai_settings_persona"
               onClick={() => setActiveTab('persona')}
-              className={`h-10 rounded-xl text-xs sm:text-[13px] font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+              className={`h-[38px] rounded-full text-xs sm:text-[13px] font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'persona'
-                  ? 'bg-[#ea580c] text-[#faf7ef]'
-                  : 'text-[#5c5448] dark:text-[#b5ada0] hover:bg-[#efe9dc] dark:hover:bg-[#23201c]'
+                  ? 'bg-[#ea580c] text-[#faf7ef] shadow-xs'
+                  : 'text-[#5c5448] dark:text-[#b5ada0] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
               }`}
             >
               <UserRound className="w-3.5 h-3.5 shrink-0" />
@@ -676,7 +684,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 id="btn_sync_masterfx_models"
                 disabled={isAutoSyncingModels}
                 onClick={() => void handleManualSyncMasterfxModels()}
-                className="h-9 px-3.5 rounded-lg fintech-pill-inactive hover:border-[#ea580c]/50 text-xs font-semibold text-[#3f3931] dark:text-[#e7e2d8] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-70"
+                className="h-9 px-3.5 rounded-full fintech-pill-inactive hover:border-[#ea580c]/50 text-xs font-semibold text-[#3f3931] dark:text-[#e7e2d8] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all disabled:opacity-70"
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
                 <span>{isAutoSyncingModels ? 'Mengecek' : 'Sinkron'}</span>
@@ -742,10 +750,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         key={tab.id}
                         type="button"
                         onClick={() => setMasterfxCategoryFilter(tab.id)}
-                        className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        className={`h-8 px-3.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer ${
                           active
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
-                            : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                            ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef] shadow-xs'
+                            : 'fintech-pill-inactive text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
                         }`}
                       >
                         <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5" inverted={active} />
@@ -769,10 +777,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         key={tab.id}
                         type="button"
                         onClick={() => setMasterfxCategoryFilter(tab.id)}
-                        className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        className={`h-8 px-3.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer ${
                           active
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
-                            : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                            ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef] shadow-xs'
+                            : 'fintech-pill-inactive text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
                         }`}
                       >
                         <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5" inverted={active} />
@@ -795,7 +803,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     setMasterfxSearch('');
                     setMasterfxCategoryFilter('ALL');
                   }}
-                  className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 cursor-pointer"
+                  className="h-9 px-4 rounded-full fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 active:scale-95 transition-all cursor-pointer"
                 >
                   Tampilkan Semua ({masterfxModels.length})
                 </button>
@@ -989,10 +997,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                           key={cat.id}
                           type="button"
                           onClick={() => setVoiceCategoryFilter(cat.id)}
-                          className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                          className={`h-8 px-3.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer ${
                             active
-                              ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
-                              : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                              ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef] shadow-xs'
+                              : 'fintech-pill-inactive text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
                           }`}
                         >
                           <span className="font-mono-num">
@@ -1008,10 +1016,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     <button
                       type="button"
                       onClick={() => setVoiceMotionFilter('ALL')}
-                      className={`h-8 px-3 rounded-xl text-[11.5px] font-semibold whitespace-nowrap border shrink-0 transition-colors cursor-pointer ${
+                      className={`h-8 px-3.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap border shrink-0 transition-all active:scale-95 cursor-pointer ${
                         voiceMotionFilter === 'ALL'
-                          ? 'bg-[#121110] dark:bg-[#f5f2eb] border-[#121110] dark:border-[#f5f2eb] text-[#faf7ef] dark:text-[#121110]'
-                          : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                          ? 'bg-[#121110] dark:bg-[#f5f2eb] border-[#121110] dark:border-[#f5f2eb] text-[#faf7ef] dark:text-[#121110] shadow-xs'
+                          : 'fintech-pill-inactive text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
                       }`}
                     >
                       Semua Gaya ({ALL_TTS_VOICES.length})
@@ -1026,10 +1034,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                           key={mId}
                           type="button"
                           onClick={() => setVoiceMotionFilter(active ? 'ALL' : mId)}
-                          className={`h-8 px-3 rounded-xl text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                          className={`h-8 px-3.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 shrink-0 transition-all active:scale-95 cursor-pointer ${
                             active
                               ? 'bg-[#f4ece4] dark:bg-[#2a1d15] border-[#ea580c] text-[#c2410c] dark:text-[#fb923c]'
-                              : 'bg-[#faf7f0] dark:bg-[#191714] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                              : 'fintech-pill-inactive text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
                           }`}
                         >
                           <span>{shortLabel}</span>
@@ -1052,7 +1060,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         setVoiceCategoryFilter('ALL');
                         setVoiceMotionFilter('ALL');
                       }}
-                      className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] cursor-pointer"
+                      className="h-9 px-4 rounded-full fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] active:scale-95 transition-all cursor-pointer"
                     >
                       Tampilkan Semua ({ALL_TTS_VOICES.length})
                     </button>
@@ -1158,6 +1166,19 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
           )}
         </div>
       </div>
+
+      {/* Subtle Translucent Floating Bottom Fade */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-0 inset-x-0 h-12 z-20 fintech-floating-footer"
+      />
+
+      <FloatingScrollButtons
+        containerRef={scrollContainerRef}
+        idPrefix="ai_settings"
+        isActive={isOpen}
+        bottomOffset="calc(14px + max(10px, env(safe-area-inset-bottom, 0px)))"
+      />
     </motion.div>
   );
 };
