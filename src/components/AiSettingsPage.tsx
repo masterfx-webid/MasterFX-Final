@@ -363,45 +363,47 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       {/* Subtle Editorial Grid */}
       <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-ledger-lines z-0" />
 
-      {/* Symmetrical Floating Split-Capsule Header */}
-      <header className="relative z-30 shrink-0 px-3 sm:px-5 pt-2.5 pb-2 select-none">
-        <div className="max-w-3xl lg:max-w-4xl mx-auto flex items-center justify-between gap-2.5">
-          <div className="relative rounded-full fintech-capsule h-[50px] pl-1.5 pr-4 py-[5px] flex items-center gap-2.5 min-w-0">
+      {/* Floating Split-Capsule Header */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
+        <div className="pointer-events-none max-w-3xl lg:max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
+          <div className="pointer-events-auto relative rounded-full fintech-capsule h-[50px] pl-1.5 pr-4 py-[5px] flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               id="btn_back_from_ai_settings"
               aria-label="Kembali"
               title="Kembali"
               onClick={onClose}
-              className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
+              className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-all"
             >
               <ChevronLeft className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
             </button>
             <div className="min-w-0 text-left">
-              <span className="text-[10px] font-semibold text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
-                MasterFX AI
+              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
+                MASTERFX AI
               </span>
-              <h1 className="text-sm font-extrabold font-sans tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
-                Pengaturan AI
+              <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight text-[#121110] dark:text-[#f5f2eb] uppercase leading-tight truncate">
+                PENGATURAN AI
               </h1>
             </div>
           </div>
 
           <button
             type="button"
-            id="btn_close_ai_settings"
-            onClick={onClose}
-            aria-label="Tutup"
-            title="Tutup"
-            className="relative w-[50px] h-[50px] shrink-0 rounded-full fintech-capsule hover:bg-[#ea580c] hover:border-[#ea580c] flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] hover:text-[#faf7ef] transition-colors cursor-pointer active:scale-95"
+            id="btn_sync_masterfx_models"
+            disabled={isAutoSyncingModels}
+            onClick={() => void handleManualSyncMasterfxModels()}
+            aria-label={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
+            title={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
+            className="pointer-events-auto relative h-[50px] px-4 rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center gap-2 text-xs font-bold text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
           >
-            <X className="w-4 h-4" />
+            <RefreshCw className={`w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0 ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
+            <span className="whitespace-nowrap">{isAutoSyncingModels ? 'Mengecek' : 'Sinkron'}</span>
           </button>
         </div>
       </header>
 
       {/* Scrollable Body */}
-      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-5 pt-2 pb-12">
+      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] pb-12">
         <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-4">
           {/* Status Alerts */}
           {errorMsg && (
@@ -499,16 +501,6 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       : 'Sinkron otomatis'}
                 </p>
               </div>
-              <button
-                type="button"
-                id="btn_sync_masterfx_models"
-                disabled={isAutoSyncingModels}
-                onClick={() => void handleManualSyncMasterfxModels()}
-                className="h-9 px-3.5 rounded-lg fintech-pill-inactive hover:border-[#ea580c]/50 text-xs font-semibold text-[#3f3931] dark:text-[#e7e2d8] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-70"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
-                <span>{isAutoSyncingModels ? 'Mengecek' : 'Sinkron'}</span>
-              </button>
             </div>
 
             {/* Live Catalog Change Notice (Added / Removed models) */}
