@@ -2128,9 +2128,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       });
     }
     const sortedTfs = Array.from(activeTfSet).sort((a, b) => a - b);
+    const sgCfgSummary = stopGridSnapshot.config;
+    const sgModeLabel =
+      sgCfgSummary.directionMode === 'straddle'
+        ? 'Dua Arah'
+        : sgCfgSummary.directionMode === 'sell_only'
+          ? 'Sell Stop'
+          : 'Buy Stop';
+    const sgSummaryLine = `${sgModeLabel} · ${sgCfgSummary.lotSize.toFixed(2)} lot × ${sgCfgSummary.layerCount} · Step ${sgCfgSummary.layerStepPips}p · SL ${sgCfgSummary.initialSlPips}p · Trail ${sgCfgSummary.trailingEnabled ? `${sgCfgSummary.trailingDistancePips}p` : 'OFF'}`;
     const tfText =
       enabledIndicatorCount === 0
-        ? 'Semua Strategi Nonaktif'
+        ? sgCfgSummary.enabled
+          ? `Breakout Stop Grid · ${sgSummaryLine}`
+          : 'Semua Strategi Nonaktif'
         : hasWildcardTf
           ? sortedTfs.length > 0
             ? `Semua TF (${sortedTfs.map(formatSignalTimeframeLabel).join(', ')})`
@@ -2200,20 +2210,198 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     [snapshot.indicatorConfig]
   );
 
+  const isStopGridSignal = React.useCallback(
+    (sig: AutoSignalItem): boolean =>
+      sig.timeframeLabel === 'STOP GRID' ||
+      sig.timeframeLabel === 'GRID' ||
+      sig.id.startsWith('sg_') ||
+      String(sig.reasons?.[0] || '').includes('Breakout Stop Grid'),
+    []
+  );
+
+  // Build live AutoSignalItem entries from active Stop Grid open trades & pending orders
+  const stopGridLiveOrderSignals = useMemo<AutoSignalItem[]>(() => {
+    if (!isMtConnected || !mtSession) return [];
+    const openMatches = stopGridBotService.getMatchingOpenTrades(
+      mtOpenTrades,
+      mtSession.accountNumber,
+      mtSession.platform
+    );
+    const pendingMatches = stopGridBotService.getMatchingPendingOrders(
+      mtPendingOrders,
+      mtSession.accountNumber,
+      mtSession.platform
+    );
+    const out: AutoSignalItem[] = [];
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const t of openMatches) {
+      const tk = String(t.ticket || '').trim();
+      const symCode = resolveCanonicalSymbolCode(t.symbol) || t.symbol.toUpperCase();
+      const matchedSym = findAnySymbol(symCode, accountSymbols);
+      const symDigits =
+        matchedSym?.decimals ?? (symCode === 'XAUUSD' ? 2 : symCode.includes('JPY') ? 3 : 5);
+      const isSell = String(t.type || '').toUpperCase().includes('SELL');
+      const openPx = Number(t.openPrice || 0);
+      const pipSize = getPipMultiplier(
+        symCode,
+        symDigits,
+        matchedSym?.pipSize,
+        matchedSym?.category,
+        openPx || undefined
+      );
+      const openParsed = parseTradeTimeSec(t.openTime);
+      const openSec = openParsed?.sec ?? nowSec;
+      const slVal = Number(t.stopLoss || 0);
+      const tpVal = Number(t.takeProfit || 0);
+      out.push({
+        id: `sg_open_${tk}`,
+        symbolId: matchedSym?.id || `bq_${symCode}`,
+        symbolCode: symCode,
+        symbolName: matchedSym?.name || symCode,
+        decimals: symDigits,
+        pipSize,
+        timeframeSec: 60,
+        timeframeLabel: 'STOP GRID',
+        side: isSell ? 'SELL' : 'BUY',
+        zoneTouchTime: openSec,
+        confirmCandleTime: openSec,
+        createdAtSec: openSec,
+        entryPrice: openPx,
+        slPrice: slVal,
+        slEnabled: Boolean(slVal),
+        tp1Enabled: Boolean(tpVal),
+        tp2Enabled: false,
+        tp3Enabled: false,
+        beEnabled: stopGridSnapshot.config.breakevenEnabled,
+        beTriggered: false,
+        atrValue: 0,
+        rrRatio: 2,
+        tp1Price: tpVal,
+        tp2Price: 0,
+        tp3Price: 0,
+        zoneTop: openPx,
+        zoneBottom: openPx,
+        primaryIndicator: 'bbma',
+        indicators: [],
+        zonesUsed: [],
+        reasons: [`Breakout Stop Grid · Tiket #${tk}`],
+        status: 'RUNNING',
+        activatedAtSec: openSec,
+        isClosed: false,
+        resultPips: 0,
+        resultR: 0,
+        verificationMethod: 'live_tick',
+        isHistoricalReconstruction: false,
+        lastEvaluatedAtSec: nowSec,
+      });
+    }
+    for (const p of pendingMatches) {
+      const tk = String(p.ticket || '').trim();
+      const symCode = resolveCanonicalSymbolCode(p.symbol) || p.symbol.toUpperCase();
+      const matchedSym = findAnySymbol(symCode, accountSymbols);
+      const symDigits =
+        matchedSym?.decimals ?? (symCode === 'XAUUSD' ? 2 : symCode.includes('JPY') ? 3 : 5);
+      const isSell = String(p.side || p.orderType || '').toUpperCase().includes('SELL');
+      const openPx = Number(p.openPrice || 0);
+      const pipSize = getPipMultiplier(
+        symCode,
+        symDigits,
+        matchedSym?.pipSize,
+        matchedSym?.category,
+        openPx || undefined
+      );
+      const openParsed = parseTradeTimeSec(p.openTime);
+      const openSec = openParsed?.sec ?? nowSec;
+      const slVal = Number(p.stopLoss || 0);
+      const tpVal = Number(p.takeProfit || 0);
+      out.push({
+        id: `sg_pend_${tk}`,
+        symbolId: matchedSym?.id || `bq_${symCode}`,
+        symbolCode: symCode,
+        symbolName: matchedSym?.name || symCode,
+        decimals: symDigits,
+        pipSize,
+        timeframeSec: 60,
+        timeframeLabel: 'STOP GRID',
+        side: isSell ? 'SELL' : 'BUY',
+        zoneTouchTime: openSec,
+        confirmCandleTime: openSec,
+        createdAtSec: openSec,
+        entryPrice: openPx,
+        slPrice: slVal,
+        slEnabled: Boolean(slVal),
+        tp1Enabled: Boolean(tpVal),
+        tp2Enabled: false,
+        tp3Enabled: false,
+        beEnabled: stopGridSnapshot.config.breakevenEnabled,
+        beTriggered: false,
+        atrValue: 0,
+        rrRatio: 2,
+        tp1Price: tpVal,
+        tp2Price: 0,
+        tp3Price: 0,
+        zoneTop: openPx,
+        zoneBottom: openPx,
+        primaryIndicator: 'bbma',
+        indicators: [],
+        zonesUsed: [],
+        reasons: [`Breakout Stop Grid · Pending #${tk}`],
+        status: 'PENDING',
+        activatedAtSec: openSec,
+        isClosed: false,
+        resultPips: 0,
+        resultR: 0,
+        verificationMethod: 'live_tick',
+        isHistoricalReconstruction: false,
+        lastEvaluatedAtSec: nowSec,
+      });
+    }
+    return out;
+  }, [
+    isMtConnected,
+    mtSession,
+    mtOpenTrades,
+    mtPendingOrders,
+    stopGridSnapshot.logs,
+    stopGridSnapshot.config.breakevenEnabled,
+    accountSymbols,
+  ]);
+
   // Main Screen: Hero live signal = active (RUNNING > fresh PENDING > open bot-managed order).
   const heroSignal = useMemo(() => {
     if (!isActive || screen !== 'main') return null;
     const filtered = applySecondaryFilters(symbolScopedSignals);
+    const hasEnabledInd = SIGNAL_INDICATOR_ORDER.some((k) => Boolean(snapshot.indicatorConfig[k]?.enabled));
+    if (!hasEnabledInd && stopGridSnapshot.config.enabled) {
+      const sgRunning = stopGridLiveOrderSignals.find((s) => s.status === 'RUNNING');
+      if (sgRunning) return sgRunning;
+      const sgPending = stopGridLiveOrderSignals.find((s) => s.status === 'PENDING');
+      if (sgPending) return sgPending;
+    }
     const running = filtered.find(
       (s) => !s.isClosed && (s.status === 'RUNNING' || s.status === 'TP1' || s.status === 'TP2')
     );
     if (running) return running;
+    const sgRunning = stopGridLiveOrderSignals.find((s) => s.status === 'RUNNING');
+    if (sgRunning) return sgRunning;
     const pending = filtered.find((s) => s.status === 'PENDING' && !s.isClosed);
     if (pending) return pending;
+    const sgPending = stopGridLiveOrderSignals.find((s) => s.status === 'PENDING');
+    if (sgPending) return sgPending;
     const activeBotMatched = filtered.find((s) => getSignalBotOrderMatch(s)?.state === 'active');
     if (activeBotMatched) return activeBotMatched;
     return null;
-  }, [isActive, screen, symbolScopedSignals, applySecondaryFilters, mtOpenTrades, combinedAutoRecords]);
+  }, [
+    isActive,
+    screen,
+    symbolScopedSignals,
+    applySecondaryFilters,
+    mtOpenTrades,
+    combinedAutoRecords,
+    snapshot.indicatorConfig,
+    stopGridSnapshot.config.enabled,
+    stopGridLiveOrderSignals,
+  ]);
 
   heroSymbolIdRef.current = heroSignal?.symbolId ?? activeTargetSymbol.id;
 
@@ -2405,39 +2593,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     mtQuoteTickSeq,
   ]);
 
-  // Main Screen: "SINYAL HARI INI" uses all today's SMC signals
-  const mainTodayFiltered = useMemo(() => {
-    if (!isActive || (screen !== 'main' && !(screen === 'settings' && returnScreen === 'main'))) {
-      return [];
-    }
-    const todayRaw = autoSignalService.filterTodaySignals(symbolScopedSignals);
-    return applySecondaryFilters(todayRaw);
-  }, [
-    isActive,
-    screen,
-    returnScreen,
-    applySecondaryFilters,
-    symbolScopedSignals,
-  ]);
-
-  const todayStats = useMemo(() => {
-    if (!isActive || screen !== 'main') {
-      return autoSignalService.computeStats([]);
-    }
-    return autoSignalService.computeStats(mainTodayFiltered);
-  }, [isActive, screen, mainTodayFiltered]);
-
-  // History Screen: Harian / Mingguan / Custom recap
-  const historyPeriodBoundsSec = useMemo(
-    () =>
-      autoSignalService.getPeriodBoundsSec(
-        historyPeriodMode,
-        historyCustomStartDate,
-        historyCustomEndDate
-      ),
-    [historyPeriodMode, historyCustomStartDate, historyCustomEndDate]
-  );
-
   const mtExecutedHistorySignals = useMemo<AutoSignalItem[]>(() => {
     if (!isMtConnected || !mtSession || mtClosedTrades.length === 0) {
       return [];
@@ -2457,10 +2612,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       if (t.state !== 'closed') continue;
       const tk = String(t.ticket || '').trim();
       if (!tk || tk === '0' || tk.startsWith('opt_')) continue;
-      const isSg = isStopGridOrderComment(t.comment);
       const matchedRec = trustedTicketMap.get(tk);
+      const isSg =
+        isStopGridOrderComment(t.comment) ||
+        matchedRec?.timeframeLabel === 'GRID' ||
+        matchedRec?.timeframeLabel === 'STOP GRID';
       const isBot = isSg || isBotOrderComment(t.comment) || Boolean(matchedRec);
       if (!isBot) continue;
+
+      const hasAnyEnabledInd = SIGNAL_INDICATOR_ORDER.some((k) =>
+        Boolean(snapshot.indicatorConfig[k]?.enabled)
+      );
+      if (!isSg && !hasAnyEnabledInd && stopGridSnapshot.config.enabled) {
+        continue;
+      }
 
       const symCode = resolveCanonicalSymbolCode(t.symbol) || t.symbol.toUpperCase();
       const matchedSym = findAnySymbol(symCode, accountSymbols);
@@ -2524,7 +2689,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         zoneTop: openPx,
         zoneBottom: openPx,
         primaryIndicator: matchedRec?.primaryIndicator || 'bbma',
-        indicators: [matchedRec?.primaryIndicator || 'bbma'],
+        indicators: isSg
+          ? []
+          : matchedRec?.primaryIndicator
+            ? [matchedRec.primaryIndicator]
+            : [],
         zonesUsed: [],
         reasons: [
           isSg
@@ -2547,7 +2716,67 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       });
     }
     return out.sort((a, b) => (b.closedAtSec ?? b.createdAtSec) - (a.closedAtSec ?? a.createdAtSec));
-  }, [isMtConnected, mtSession, mtClosedTrades, combinedAutoRecords, accountSymbols]);
+  }, [
+    isMtConnected,
+    mtSession,
+    mtClosedTrades,
+    combinedAutoRecords,
+    accountSymbols,
+    snapshot.indicatorConfig,
+    stopGridSnapshot.config.enabled,
+  ]);
+
+  // Main Screen: "ROBOT HARI INI" includes active indicator signals and Stop Grid MT orders
+  const mainTodayFiltered = useMemo(() => {
+    if (!isActive || (screen !== 'main' && !(screen === 'settings' && returnScreen === 'main'))) {
+      return [];
+    }
+    const todayRaw = autoSignalService.filterTodaySignals(symbolScopedSignals);
+    const indicatorToday = applySecondaryFilters(todayRaw);
+    const sgTodayClosed = stopGridSnapshot.config.enabled
+      ? autoSignalService.filterTodaySignals(
+          mtExecutedHistorySignals.filter((s) => isStopGridSignal(s))
+        )
+      : [];
+    const sgLive =
+      stopGridSnapshot.config.enabled || stopGridLiveOrderSignals.length > 0
+        ? stopGridLiveOrderSignals
+        : [];
+    const hasEnabledInd = SIGNAL_INDICATOR_ORDER.some((k) => Boolean(snapshot.indicatorConfig[k]?.enabled));
+    const combined = hasEnabledInd
+      ? [...sgLive, ...indicatorToday, ...sgTodayClosed]
+      : [...sgLive, ...sgTodayClosed];
+    return combined.sort((a, b) => (b.closedAtSec ?? b.createdAtSec) - (a.closedAtSec ?? a.createdAtSec));
+  }, [
+    isActive,
+    screen,
+    returnScreen,
+    applySecondaryFilters,
+    symbolScopedSignals,
+    stopGridSnapshot.config.enabled,
+    stopGridLiveOrderSignals,
+    mtExecutedHistorySignals,
+    isStopGridSignal,
+    snapshot.indicatorConfig,
+  ]);
+
+  const todayStats = useMemo(() => {
+    if (!isActive || screen !== 'main') {
+      return autoSignalService.computeStats([]);
+    }
+    return autoSignalService.computeStats(mainTodayFiltered);
+  }, [isActive, screen, mainTodayFiltered]);
+
+  // History Screen: Harian / Mingguan / Custom recap
+  const historyPeriodBoundsSec = useMemo(
+    () =>
+      autoSignalService.getPeriodBoundsSec(
+        historyPeriodMode,
+        historyCustomStartDate,
+        historyCustomEndDate
+      ),
+    [historyPeriodMode, historyCustomStartDate, historyCustomEndDate]
+  );
 
   const stopGridSymbol = useMemo(
     () =>
@@ -6169,6 +6398,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   );
 
   const getSignalIndicatorBadges = (sig: AutoSignalItem): AutoSignalIndicatorKey[] => {
+    if (isStopGridSignal(sig)) {
+      return [];
+    }
     const raw =
       Array.isArray(sig.indicators) && sig.indicators.length > 0
         ? sig.indicators
@@ -7777,30 +8009,44 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     const enabledIndKeys = SIGNAL_INDICATOR_ORDER.filter(
                       (k) => snapshot.indicatorConfig[k]?.enabled
                     );
+                    const isSgOnly = activeIndicatorCount === 0 && stopGridSnapshot.config.enabled;
+                    const sgCfg = stopGridSnapshot.config;
+                    const sgDirText =
+                      sgCfg.directionMode === 'straddle'
+                        ? 'Dua Arah'
+                        : sgCfg.directionMode === 'sell_only'
+                          ? 'Sell Stop'
+                          : 'Buy Stop';
                     return (
                       <div className="relative z-10 p-3.5 sm:p-4">
-                        {/* Row 1: MENCARI SINYAL + Status Badge + Strategy Count Badge */}
+                        {/* Row 1: MENCARI SINYAL / GRID AKTIF + Status Badge + Strategy Count Badge */}
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
                             <span
                               className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                                 activeStrategyCount === 0
                                   ? 'bg-[#716d66]'
-                                  : 'bg-[#ea580c] animate-pulse'
+                                  : isSgOnly
+                                    ? 'bg-[#059669] animate-pulse'
+                                    : 'bg-[#ea580c] animate-pulse'
                               }`}
                             />
                             <span
                               className={`text-[11px] font-mono-num font-extrabold tracking-[0.08em] uppercase whitespace-nowrap ${
                                 activeStrategyCount === 0
                                   ? 'text-[#716d66] dark:text-[#a69e91]'
-                                  : 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : isSgOnly
+                                    ? 'text-[#059669] dark:text-[#34d399]'
+                                    : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
                               {activeStrategyCount === 0
                                 ? 'PEMINDAIAN NONAKTIF'
-                                : snapshot.isScanning
-                                  ? 'ROBOT MEMINDAI'
-                                  : 'ROBOT MENCARI'}
+                                : isSgOnly
+                                  ? 'BOT ORDER AKTIF'
+                                  : snapshot.isScanning
+                                    ? 'ROBOT MEMINDAI'
+                                    : 'ROBOT MENCARI'}
                             </span>
                           </div>
 
@@ -7809,14 +8055,18 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase ${
                                 activeStrategyCount === 0
                                   ? 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91]'
-                                  : 'border border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
+                                  : isSgOnly
+                                    ? 'fintech-badge-green'
+                                    : 'border border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
                               }`}
                             >
                               {activeStrategyCount === 0
                                 ? 'OFF'
-                                : snapshot.isScanning
-                                  ? 'SCANNING'
-                                  : 'AUTO SCAN'}
+                                : isSgOnly
+                                  ? 'STOP GRID'
+                                  : snapshot.isScanning
+                                    ? 'SCANNING'
+                                    : 'AUTO SCAN'}
                             </span>
 
                             <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase tabular-nums fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]">
@@ -7825,24 +8075,28 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           </div>
                         </div>
 
-                        {/* Row 2: Big Symbol + TF/TP meta + Enabled Strategy Badges */}
+                        {/* Row 2: Big Symbol + TF/Grid meta + Enabled Strategy Badges */}
                         <div className="mt-2.5 flex items-baseline flex-wrap gap-1.5">
                           <span className="text-[26px] sm:text-[28px] font-mono-num font-black tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-none">
-                            {selectedTargetSymbols.length > 1
-                              ? `${selectedTargetSymbols.length} PAIR`
-                              : activeTargetSymbol.code}
+                            {isSgOnly
+                              ? stopGridSymbol.code
+                              : selectedTargetSymbols.length > 1
+                                ? `${selectedTargetSymbols.length} PAIR`
+                                : activeTargetSymbol.code}
                           </span>
                           <span className="text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91]">
-                            {selectedTargetSymbols.length > 1
-                              ? `${selectedTargetSymbols
-                                  .slice(0, 2)
-                                  .map((s) => s.code)
-                                  .join(' · ')}${
-                                  selectedTargetSymbols.length > 2
-                                    ? ` +${selectedTargetSymbols.length - 2}`
-                                    : ''
-                                }`
-                              : `${botSignalSyncSummary.tfText} · ${botSignalSyncSummary.slTpText}`}
+                            {isSgOnly
+                              ? `${sgDirText} · ${sgCfg.lotSize.toFixed(2)} lot × ${sgCfg.layerCount} · Step ${sgCfg.layerStepPips}p · SL ${sgCfg.initialSlPips}p · Trail ${sgCfg.trailingEnabled ? `${sgCfg.trailingDistancePips}p` : 'OFF'}`
+                              : selectedTargetSymbols.length > 1
+                                ? `${selectedTargetSymbols
+                                    .slice(0, 2)
+                                    .map((s) => s.code)
+                                    .join(' · ')}${
+                                    selectedTargetSymbols.length > 2
+                                      ? ` +${selectedTargetSymbols.length - 2}`
+                                      : ''
+                                  }`
+                                : `${botSignalSyncSummary.tfText} · ${botSignalSyncSummary.slTpText}`}
                           </span>
                           {enabledIndKeys.map((indKey) => (
                             <span
@@ -7853,6 +8107,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               {INDICATOR_SHORT_BADGES[indKey]}
                             </span>
                           ))}
+                          {stopGridSnapshot.config.enabled && (
+                            <span className="self-center px-1.5 py-[1px] rounded-[5px] bg-[#059669]/12 border border-[#059669]/30 text-[#059669] dark:text-[#34d399] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-tight shrink-0">
+                              ORDER
+                            </span>
+                          )}
                         </div>
 
                         {/* Row 3: Live Price / Scanning Status */}
@@ -7860,10 +8119,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           {activeStrategyCount === 0
                             ? 'AKTIFKAN MINIMAL 1 STRATEGI DI STRATEGI ROBOT'
                             : searchingLivePrice && searchingLivePrice > 0
-                              ? `HARGA LIVE: ${formatIndoNumber(searchingLivePrice, activeTargetSymbol.decimals)}`
-                              : snapshot.isScanning
-                                ? 'MEMINDAI STRUKTUR & KONFLUENSI ZONA...'
-                                : 'MENUNGGU REAKSI ZONA & KONFIRMASI MOMENTUM'}
+                              ? `HARGA LIVE: ${formatIndoNumber(searchingLivePrice, isSgOnly ? stopGridSymbol.decimals : activeTargetSymbol.decimals)}`
+                              : isSgOnly
+                                ? `${stopGridOpenTrades.length} OPEN · ${stopGridPendingOrders.length} PENDING · MENUNGGU BREAKOUT`
+                                : snapshot.isScanning
+                                  ? 'MEMINDAI STRUKTUR & KONFLUENSI ZONA...'
+                                  : 'MENUNGGU REAKSI ZONA & KONFIRMASI MOMENTUM'}
                         </div>
 
                         <div className="border-t border-[#e5decb] dark:border-[#2a2520] my-3" />
@@ -7875,12 +8136,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               TARGET
                             </div>
                             <div className="text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] mt-0.5 truncate">
-                              {selectedTargetSymbols.length > 1
-                                ? `${selectedTargetSymbols.length} Pair`
-                                : activeTargetSymbol.code}
+                              {isSgOnly
+                                ? stopGridSymbol.code
+                                : selectedTargetSymbols.length > 1
+                                  ? `${selectedTargetSymbols.length} Pair`
+                                  : activeTargetSymbol.code}
                             </div>
                             <div className="text-[10.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5">
-                              BUY &amp; SELL
+                              {isSgOnly ? sgDirText : 'BUY & SELL'}
                             </div>
                           </div>
 
@@ -7904,7 +8167,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                                   : 'text-[#716d66] dark:text-[#a69e91]'
                               }`}
                             >
-                              {activeIndicatorCount > 0 ? 'Konfluensi SMC' : 'Nonaktif'}
+                              {activeIndicatorCount > 0 && stopGridSnapshot.config.enabled
+                                ? 'SMC + Grid'
+                                : activeIndicatorCount > 0
+                                  ? 'Konfluensi SMC'
+                                  : stopGridSnapshot.config.enabled
+                                    ? 'Stop Grid'
+                                    : 'Nonaktif'}
                             </div>
                           </div>
 
@@ -7916,23 +8185,41 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               className={`text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums mt-0.5 ${
                                 activeStrategyCount === 0
                                   ? 'text-[#716d66] dark:text-[#a69e91]'
-                                  : 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : isSgOnly
+                                    ? 'text-[#059669] dark:text-[#34d399]'
+                                    : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
                               {activeStrategyCount === 0
                                 ? 'JEDA'
-                                : snapshot.isScanning
-                                  ? 'SCAN...'
-                                  : 'SIAGA'}
+                                : isSgOnly
+                                  ? stopGridOpenTrades.length > 0
+                                    ? `${stopGridOpenTrades.length} OPEN`
+                                    : stopGridPendingOrders.length > 0
+                                      ? `${stopGridPendingOrders.length} PEND`
+                                      : 'SIAGA'
+                                  : snapshot.isScanning
+                                    ? 'SCAN...'
+                                    : 'SIAGA'}
                             </div>
                             <div
                               className={`text-[10.5px] font-mono-num font-semibold mt-0.5 ${
                                 activeStrategyCount === 0
                                   ? 'text-[#716d66] dark:text-[#a69e91]'
-                                  : 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : isSgOnly
+                                    ? 'text-[#059669] dark:text-[#34d399]'
+                                    : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
-                              {activeStrategyCount === 0 ? 'Butuh Strategi' : 'Cari Momentum'}
+                              {activeStrategyCount === 0
+                                ? 'Butuh Strategi'
+                                : isSgOnly
+                                  ? stopGridOpenTrades.length > 0
+                                    ? 'Trailing Aktif'
+                                    : stopGridPendingOrders.length > 0
+                                      ? 'Menunggu Trigger'
+                                      : 'Breakout Order'
+                                  : 'Cari Momentum'}
                             </div>
                           </div>
                         </div>
