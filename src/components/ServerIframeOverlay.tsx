@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   CheckCircle2,
-  ExternalLink,
   Home,
   Loader2,
   RefreshCw,
@@ -546,17 +545,17 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleExit}
-                    className="h-10 rounded-full fintech-pill-inactive text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors"
-                  >
-                    <Home className="w-3.5 h-3.5" />
-                    <span>Home</span>
-                  </button>
+                {loadTimedOut && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleExit}
+                      className="h-10 rounded-full fintech-pill-inactive text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors"
+                    >
+                      <Home className="w-3.5 h-3.5" />
+                      <span>Home</span>
+                    </button>
 
-                  {loadTimedOut ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -571,18 +570,8 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
                       <RefreshCw className="w-3.5 h-3.5" />
                       <span>Muat Ulang</span>
                     </button>
-                  ) : (
-                    <a
-                      href={server.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="h-10 rounded-full fintech-subcard hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors"
-                    >
-                      <span>Tab Baru</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             </motion.div>
           )}
