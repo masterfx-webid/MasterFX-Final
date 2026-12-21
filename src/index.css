@@ -2122,3 +2122,89 @@ html.black .mfx-btn-skeleton::after,
   }
 }
 
+/* MasterFX Anime Robot Mascot Blink Animation */
+@keyframes mfx-robot-eyelid-blink {
+  0%, 42%, 51%, 88%, 94%, 99%, 100% {
+    opacity: 0;
+    transform: scaleY(0.15);
+  }
+  45%, 48% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+  90.5%, 92% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+  96%, 97.5% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes mfx-robot-blink-glint {
+  0%, 44%, 49%, 89.5%, 93%, 95%, 98.5%, 100% {
+    opacity: 0;
+    transform: scaleX(0.75);
+  }
+  46%, 47.5% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  91%, 91.8% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  96.3%, 97.2% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+.mfx-robot-eyelid {
+  position: absolute;
+  top: 44.6%;
+  height: 8.6%;
+  width: 10.6%;
+  border-radius: 9999px;
+  transform-origin: center top;
+  animation: mfx-robot-eyelid-blink 4.2s ease-in-out infinite;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.mfx-robot-eyelid-left {
+  left: 33.6%;
+  background: linear-gradient(180deg, #353742 0%, #37343b 100%);
+  box-shadow: 0 0 2px 1px rgba(53, 55, 66, 0.9);
+}
+
+.mfx-robot-eyelid-right {
+  left: 55.8%;
+  background: linear-gradient(90deg, #39363e 0%, #2b2933 100%);
+  box-shadow: 0 0 2px 1px rgba(45, 43, 53, 0.9);
+}
+
+.mfx-robot-eyelid::after {
+  content: '';
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  top: 52%;
+  height: 22%;
+  border-radius: 9999px;
+  background: #ff9248;
+  box-shadow: 0 0 3px 1px rgba(234, 88, 12, 0.85);
+  animation: mfx-robot-blink-glint 4.2s ease-in-out infinite;
+  transform-origin: center center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mfx-robot-eyelid,
+  .mfx-robot-eyelid::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+}
+
+

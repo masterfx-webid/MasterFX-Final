@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import masterfxRobotMascot from '../assets/images/masterfx_robot_mascot_1797854287952.jpg';
 import {
   AutoSignalBbmaConfig,
   AutoSignalBeTriggerMode,
@@ -108,7 +109,6 @@ import {
   RotateCcw,
   Server,
   Settings,
-  Target,
   X,
 } from 'lucide-react';
 
@@ -7593,15 +7593,26 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   ? `Strategi Robot (${activeStrategyCount} aktif)`
                   : 'Strategi Robot'
               }
-              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
+              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] p-[2px] flex items-center justify-center cursor-pointer active:scale-95 transition-transform ${
                 activeStrategyCount > 0
-                  ? 'text-[#ea580c] dark:text-[#fb923c]'
-                  : 'text-[#544d42] dark:text-[#d6cfc4] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                  ? 'ring-1 ring-[#ea580c]/35'
+                  : ''
               }`}
             >
-              <Target className="w-[19px] h-[19px]" />
+              <span className="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#f6f2e9] dark:bg-[#1c1916]">
+                <span className="relative block w-full h-full scale-[1.06] pointer-events-none select-none">
+                  <img
+                    src={masterfxRobotMascot}
+                    alt="Karakter Anime Robot MasterFX"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover select-none pointer-events-none"
+                  />
+                  <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-left" />
+                  <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-right" />
+                </span>
+              </span>
               {activeStrategyCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ea580c] text-[#faf7ef] border border-[#faf7ef] dark:border-[#181614] text-[9.5px] font-mono-num font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute -top-0.5 -right-0.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ea580c] text-[#faf7ef] border border-[#faf7ef] dark:border-[#181614] text-[9.5px] font-mono-num font-bold flex items-center justify-center tabular-nums">
                   {activeStrategyCount}
                 </span>
               )}
