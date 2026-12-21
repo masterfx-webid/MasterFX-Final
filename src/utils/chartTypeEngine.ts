@@ -44,44 +44,6 @@ interface SanitizedCacheEntry {
 }
 
 const sanitizedCandlesCache = new WeakMap<Candle[], SanitizedCacheEntry>();
-interface SanitizedTailCacheEntry {
-  granularity: number;
-  len: number;
-  firstTime: number;
-  midTime: number;
-  prevTime: number;
-  prevClose: number;
-  lastTime: number;
-  result: TransformedCandle[];
-}
-const sanitizedTailCache = new Map<string, SanitizedTailCacheEntry>();
-const SANITIZED_TAIL_CACHE_MAX = 6;
-
-function normalizeSingleRawCandle(c: Candle): TransformedCandle | null {
-  if (
-    !c ||
-    typeof c.time !== 'number' ||
-    isNaN(c.time) ||
-    c.time <= 0 ||
-    typeof c.close !== 'number' ||
-    isNaN(c.close) ||
-    c.close <= 0
-  ) {
-    return null;
-  }
-  const close = c.close;
-  const open = typeof c.open === 'number' && !isNaN(c.open) ? c.open : close;
-  const high = typeof c.high === 'number' && !isNaN(c.high) ? c.high : Math.max(open, close);
-  const low = typeof c.low === 'number' && !isNaN(c.low) ? c.low : Math.min(open, close);
-  return {
-    time: c.time as UTCTimestamp,
-    open,
-    high,
-    low,
-    close,
-    volume: c.volume,
-  };
-}
 
 export function sanitizeRawCandles(
   rawCandles: Candle[],
@@ -105,70 +67,6 @@ export function sanitizeRawCandles(
   }
 
   const minInterval = granularity > 60 ? granularity * 0.7 : 1;
-
-  // O(1) incremental tail update when only the last bar updated or 1 new bar appended
-  if (len >= 3) {
-    const mid = rawCandles[len >> 1];
-    const prev = rawCandles[len - 2];
-    const tailKey = `${granularity}|${first?.time}|${mid?.time}:${mid?.close}`;
-    const tailCached = sanitizedTailCache.get(tailKey);
-    if (
-      tailCached &&
-      tailCached.granularity === granularity &&
-      tailCached.firstTime === first?.time &&
-      tailCached.len === len &&
-      tailCached.prevTime === prev?.time &&
-      tailCached.prevClose === prev?.close &&
-      tailCached.lastTime === last?.time &&
-      last.time - prev.time >= minInterval
-    ) {
-      const normalizedLast = normalizeSingleRawCandle(last);
-      if (normalizedLast) {
-        const nextArr = tailCached.result.slice();
-        nextArr[len - 1] = normalizedLast;
-        tailCached.result = nextArr;
-        sanitizedCandlesCache.set(rawCandles, {
-          granularity,
-          len,
-          firstTime: first.time,
-          lastTime: last.time,
-          lastClose: last.close,
-          result: nextArr,
-        });
-        return nextArr;
-      }
-    }
-    if (
-      tailCached &&
-      tailCached.granularity === granularity &&
-      tailCached.firstTime === first?.time &&
-      len === tailCached.len + 1 &&
-      tailCached.lastTime === prev?.time &&
-      last.time - prev.time >= minInterval
-    ) {
-      const normalizedPrev = normalizeSingleRawCandle(prev);
-      const normalizedLast = normalizeSingleRawCandle(last);
-      if (normalizedPrev && normalizedLast) {
-        const nextArr = tailCached.result.slice();
-        nextArr[len - 2] = normalizedPrev;
-        nextArr.push(normalizedLast);
-        tailCached.len = len;
-        tailCached.prevTime = prev.time;
-        tailCached.prevClose = prev.close;
-        tailCached.lastTime = last.time;
-        tailCached.result = nextArr;
-        sanitizedCandlesCache.set(rawCandles, {
-          granularity,
-          len,
-          firstTime: first.time,
-          lastTime: last.time,
-          lastClose: last.close,
-          result: nextArr,
-        });
-        return nextArr;
-      }
-    }
-  }
 
   // Fast single-pass path when input is already valid, strictly sorted, and collision-free
   let isAlreadyClean = true;
@@ -216,27 +114,6 @@ export function sanitizeRawCandles(
       lastClose: last.close,
       result: fastOut,
     });
-    if (len >= 3) {
-      const mid = rawCandles[len >> 1];
-      const prev = rawCandles[len - 2];
-      const tailKey = `${granularity}|${first.time}|${mid.time}:${mid.close}`;
-      if (sanitizedTailCache.has(tailKey)) {
-        sanitizedTailCache.delete(tailKey);
-      } else if (sanitizedTailCache.size >= SANITIZED_TAIL_CACHE_MAX) {
-        const oldest = sanitizedTailCache.keys().next().value;
-        if (oldest !== undefined) sanitizedTailCache.delete(oldest);
-      }
-      sanitizedTailCache.set(tailKey, {
-        granularity,
-        len,
-        firstTime: first.time,
-        midTime: mid.time,
-        prevTime: prev.time,
-        prevClose: prev.close,
-        lastTime: last.time,
-        result: fastOut,
-      });
-    }
     return fastOut;
   }
 

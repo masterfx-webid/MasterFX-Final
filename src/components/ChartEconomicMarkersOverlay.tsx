@@ -165,54 +165,23 @@ export const ChartEconomicMarkersOverlay: React.FC<ChartEconomicMarkersOverlayPr
         const timeScale = chart.timeScale();
         const gran = Math.max(1, granularityRef.current || 300);
 
-        // Compute affine linear projection once per frame so pan/zoom doesn't call options() or timeToCoordinate() per event
-        let affineI0: number | null = null;
-        let affineX0 = 0;
-        let barSpacing = 8;
-        try {
-          const vr = (timeScale as any).getVisibleLogicalRange?.();
-          if (vr && typeof vr.from === 'number' && typeof vr.to === 'number' && vr.to - vr.from >= 1) {
-            const i0 = Math.floor(vr.from + (vr.to - vr.from) * 0.2);
-            const i1 = Math.floor(vr.from + (vr.to - vr.from) * 0.8);
-            if (i1 > i0) {
-              const x0 = timeScale.logicalToCoordinate(i0 as any);
-              const x1 = timeScale.logicalToCoordinate(i1 as any);
-              if (typeof x0 === 'number' && Number.isFinite(x0) && typeof x1 === 'number' && Number.isFinite(x1)) {
-                const bs = (x1 - x0) / (i1 - i0);
-                if (Math.abs(bs) > 0.05) {
-                  affineI0 = i0;
-                  affineX0 = x0;
-                  barSpacing = bs;
-                }
-              }
-            }
-          }
-        } catch {
-          // fallback below
-        }
-
         const getCoordAtIndex = (idx: number): number | null => {
-          if (affineI0 !== null) {
-            return affineX0 + (idx - affineI0) * barSpacing;
-          }
           const c = activeCandles[idx];
           if (!c) return null;
-          const logical = timeScale.logicalToCoordinate(idx as any);
-          if (typeof logical === 'number' && Number.isFinite(logical)) return logical;
           const direct = timeScale.timeToCoordinate(c.time as UTCTimestamp);
           if (typeof direct === 'number' && Number.isFinite(direct)) return direct;
+          const logical = timeScale.logicalToCoordinate(idx as any);
+          if (typeof logical === 'number' && Number.isFinite(logical)) return logical;
           return null;
         };
 
-        if (affineI0 === null) {
-          barSpacing = Number((timeScale.options() as any)?.barSpacing) || 8;
-          if (activeCandles.length >= 2) {
-            const lastIdx = activeCandles.length - 1;
-            const x1 = getCoordAtIndex(lastIdx);
-            const x0 = getCoordAtIndex(lastIdx - 1);
-            if (x1 !== null && x0 !== null && Math.abs(x1 - x0) > 0.05) {
-              barSpacing = Math.abs(x1 - x0);
-            }
+        let barSpacing = Number((timeScale.options() as any)?.barSpacing) || 8;
+        if (activeCandles.length >= 2) {
+          const lastIdx = activeCandles.length - 1;
+          const x1 = getCoordAtIndex(lastIdx);
+          const x0 = getCoordAtIndex(lastIdx - 1);
+          if (x1 !== null && x0 !== null && Math.abs(x1 - x0) > 0.05) {
+            barSpacing = Math.abs(x1 - x0);
           }
         }
 

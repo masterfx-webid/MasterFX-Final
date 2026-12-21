@@ -729,253 +729,37 @@ export function getCandlesForTimeframe(
   });
 }
 
-function touchLruMap<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number) {
-  if (map.has(key)) {
-    map.delete(key);
-  } else if (map.size >= maxSize) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
-  map.set(key, value);
-}
-
-function areCandlesAllValidOhlc(candles: Candle[]): boolean {
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i];
-    if (
-      !c ||
-      !Number.isFinite(c.time) ||
-      !Number.isFinite(c.open) ||
-      !Number.isFinite(c.high) ||
-      !Number.isFinite(c.low) ||
-      !Number.isFinite(c.close)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function candleTailFingerprint(candles: Candle[]): string {
-  const len = candles.length;
-  if (len === 0) return '0';
-  const first = candles[0];
-  const mid = candles[len >> 1];
-  const prev = len > 1 ? candles[len - 2] : undefined;
-  const last = candles[len - 1];
-  return `${len}|${first.time}|${mid.time}:${mid.close}|${prev ? `${prev.time}:${prev.open}:${prev.high}:${prev.low}:${prev.close}:${prev.volume ?? ''}` : ''}|${last.time}:${last.open}:${last.high}:${last.low}:${last.close}:${last.volume ?? ''}`;
-}
-
-interface AtrCacheEntry {
-  period: number;
-  len: number;
-  firstTime: number;
-  midTime: number;
-  prevTime: number;
-  prevClose: number;
-  lastTime: number;
-  lastOpen: number;
-  lastHigh: number;
-  lastLow: number;
-  lastClose: number;
-  atrs: number[];
-}
-
-const atrWeakCache = new WeakMap<Candle[], Map<number, number[]>>();
-const atrTailCache = new Map<string, AtrCacheEntry>();
-const ATR_TAIL_CACHE_MAX = 24;
-
 /**
- * Calculates Average True Range (ATR) with WeakMap & O(1) incremental live-tick update.
+ * Calculates Average True Range (ATR)
  */
 export function computeAtr(candles: Candle[], period: number = 14): number[] {
-  const len = candles.length;
-  if (len === 0) return [];
-  if (len < 2) return new Array(len).fill(0);
+  const atrs: number[] = new Array(candles.length).fill(0);
+  if (candles.length < 2) return atrs;
 
-  let perArrMap = atrWeakCache.get(candles);
-  const weakHit = perArrMap?.get(period);
-  if (weakHit && weakHit.length === len) {
-    return weakHit;
-  }
-
-  const first = candles[0];
-  const mid = candles[len >> 1];
-  const prev = candles[len - 2];
-  const last = candles[len - 1];
-  const p = Math.min(period, len);
-  const tailKey = `${period}|${len}|${first.time}|${mid.time}|${prev.time}`;
-  const cached = atrTailCache.get(tailKey);
-
-  if (
-    cached &&
-    cached.period === period &&
-    cached.len === len &&
-    cached.firstTime === first.time &&
-    cached.midTime === mid.time &&
-    cached.prevTime === prev.time &&
-    cached.prevClose === prev.close &&
-    cached.lastTime === last.time
-  ) {
-    if (
-      cached.lastHigh === last.high &&
-      cached.lastLow === last.low &&
-      cached.lastClose === last.close
-    ) {
-      if (!perArrMap) {
-        perArrMap = new Map();
-        atrWeakCache.set(candles, perArrMap);
-      }
-      perArrMap.set(period, cached.atrs);
-      return cached.atrs;
-    }
-
-    // O(1) incremental update for intra-bar live tick on last candle
-    if (len > p) {
-      const nextAtrs = cached.atrs.slice();
-      const lastTr = Math.max(
-        last.high - last.low,
-        Math.abs(last.high - prev.close),
-        Math.abs(last.low - prev.close)
-      );
-      nextAtrs[len - 1] = (nextAtrs[len - 2] * (p - 1) + lastTr) / p;
-      const updatedEntry: AtrCacheEntry = {
-        period,
-        len,
-        firstTime: first.time,
-        midTime: mid.time,
-        prevTime: prev.time,
-        prevClose: prev.close,
-        lastTime: last.time,
-        lastOpen: last.open,
-        lastHigh: last.high,
-        lastLow: last.low,
-        lastClose: last.close,
-        atrs: nextAtrs,
-      };
-      touchLruMap(atrTailCache, tailKey, updatedEntry, ATR_TAIL_CACHE_MAX);
-      if (!perArrMap) {
-        perArrMap = new Map();
-        atrWeakCache.set(candles, perArrMap);
-      }
-      perArrMap.set(period, nextAtrs);
-      return nextAtrs;
-    }
-  }
-
-  const atrs: number[] = new Array(len).fill(0);
-  let sum = candles[0].high - candles[0].low;
-  if (p === 1) {
-    atrs[0] = sum;
-  }
-
-  for (let i = 1; i < len; i++) {
+  const trs: number[] = [candles[0].high - candles[0].low];
+  for (let i = 1; i < candles.length; i++) {
     const c = candles[i];
-    const pBar = candles[i - 1];
+    const prev = candles[i - 1];
     const tr = Math.max(
       c.high - c.low,
-      Math.abs(c.high - pBar.close),
-      Math.abs(c.low - pBar.close)
+      Math.abs(c.high - prev.close),
+      Math.abs(c.low - prev.close)
     );
-    if (i < p) {
-      sum += tr;
-      if (i === p - 1) {
-        atrs[i] = sum / p;
-      }
-    } else {
-      atrs[i] = (atrs[i - 1] * (p - 1) + tr) / p;
-    }
+    trs.push(tr);
   }
 
-  touchLruMap(
-    atrTailCache,
-    tailKey,
-    {
-      period,
-      len,
-      firstTime: first.time,
-      midTime: mid.time,
-      prevTime: prev.time,
-      prevClose: prev.close,
-      lastTime: last.time,
-      lastOpen: last.open,
-      lastHigh: last.high,
-      lastLow: last.low,
-      lastClose: last.close,
-      atrs,
-    },
-    ATR_TAIL_CACHE_MAX
-  );
-  if (!perArrMap) {
-    perArrMap = new Map();
-    atrWeakCache.set(candles, perArrMap);
+  let sum = 0;
+  const p = Math.min(period, trs.length);
+  for (let i = 0; i < p; i++) {
+    sum += trs[i];
   }
-  perArrMap.set(period, atrs);
+  atrs[p - 1] = sum / p;
+
+  for (let i = p; i < candles.length; i++) {
+    atrs[i] = (atrs[i - 1] * (p - 1) + trs[i]) / p;
+  }
   return atrs;
 }
-
-const obResultCache = new Map<string, SmcOrderBlockItem[]>();
-const obSwingsCache = new Map<
-  string,
-  {
-    prefixKey: string;
-    highs: Array<{ index: number; price: number; time: number }>;
-    lows: Array<{ index: number; price: number; time: number }>;
-  }
->();
-const liqResultCache = new Map<string, SmcLiquidityLevelItem[]>();
-const liqSwingsCache = new Map<
-  string,
-  {
-    prefixKey: string;
-    highIndices: number[];
-    lowIndices: number[];
-  }
->();
-const srResultCache = new Map<string, SmcSupportResistanceZoneItem[]>();
-const oclResultCache = new Map<string, SmcOclItem[]>();
-interface SrMsnrClosedZoneSnapshot {
-  base: InternalSrZone;
-  inZone: boolean;
-  eligibleForLiveTick: boolean;
-}
-const srMsnrClosedCache = new Map<
-  string,
-  {
-    closedKey: string;
-    latestAtr: number;
-    snapshots: SrMsnrClosedZoneSnapshot[];
-  }
->();
-interface OclClosedCandidateSnapshot {
-  type: 'bullish' | 'bearish';
-  linePrice: number;
-  top: number;
-  bottom: number;
-  c1Close: number;
-  c2Open: number;
-  mappedStartTime: number;
-  c2Time: number;
-  confirmedTime: number;
-  atr: number;
-  status: 'fresh' | 'used' | 'broken';
-  touchCount: number;
-  inZone: boolean;
-  firstTouchTime?: number;
-  breakTime?: number;
-  brokenEarly: boolean;
-  minCheckTime: number;
-}
-const oclClosedCache = new Map<
-  string,
-  {
-    closedKey: string;
-    tfLabel: string;
-    snapshots: OclClosedCandidateSnapshot[];
-  }
->();
-const SMC_RESULT_CACHE_MAX = 12;
-const SMC_SWINGS_CACHE_MAX = 16;
 
 /**
  * 1. MULTI-TIMEFRAME ORDER BLOCKS & BREAKER BLOCKS
@@ -1014,12 +798,6 @@ export function calculateOrderBlocks(
   const maxBull = Math.max(1, settings.zoneCountBullish ?? 1);
   const maxBear = Math.max(1, settings.zoneCountBearish ?? 1);
 
-  const obResultKey = `${symbolId || ''}|${currentGranularity}|${causalMode ? 1 : 0}|${settings.showOBs ? 1 : 0}|${settings.showBBs ? 1 : 0}|${settings.combineOBs ? 1 : 0}|${settings.obEndMethod || ''}|${swingLen}|${maxBull}|${maxBear}|${timeframes.map((t) => `${t.slot}:${t.tfStr}`).join(',')}|${candleTailFingerprint(baseCandles)}`;
-  const obCachedResult = obResultCache.get(obResultKey);
-  if (obCachedResult) {
-    return obCachedResult;
-  }
-
   timeframes.forEach(({ tfStr, slot }) => {
     const { candles: tfCandles, label: tfLabel, tfSeconds } = getCandlesForTimeframe(
       baseCandles,
@@ -1041,63 +819,23 @@ export function calculateOrderBlocks(
     };
     const maxAtrMult = 3.5;
 
-    // Detect swing points on this timeframe (closed-bar prefix cached for fast intra-bar ticks)
-    const tfLen = tfCandles.length;
-    const scanEnd = tfLen - swingLen;
-    const stableEnd = Math.max(swingLen, scanEnd - 1);
-    const prevClosed = tfLen > 1 ? tfCandles[tfLen - 2] : tfCandles[0];
-    const swingPrefixKey = `${symbolId || ''}|${tfStr}|${tfSeconds}|${swingLen}|${tfLen}|${tfCandles[0].time}|${prevClosed.time}:${prevClosed.high}:${prevClosed.low}`;
-    let swingHighs: Array<{ index: number; price: number; time: number; crossed: boolean }>;
-    let swingLows: Array<{ index: number; price: number; time: number; crossed: boolean }>;
-    const cachedSwings = obSwingsCache.get(swingPrefixKey);
+    // Detect swing points on this timeframe
+    const swingHighs: Array<{ index: number; price: number; time: number; crossed: boolean }> = [];
+    const swingLows: Array<{ index: number; price: number; time: number; crossed: boolean }> = [];
 
-    if (cachedSwings && cachedSwings.prefixKey === swingPrefixKey) {
-      swingHighs = cachedSwings.highs.map((s) => ({ index: s.index, price: s.price, time: s.time, crossed: false }));
-      swingLows = cachedSwings.lows.map((s) => ({ index: s.index, price: s.price, time: s.time, crossed: false }));
-      // Check only the final index whose right window touches the forming bar
-      for (let i = stableEnd; i < scanEnd; i++) {
-        let isHigh = true;
-        let isLow = true;
-        const c = tfCandles[i];
-        for (let k = 1; k <= swingLen; k++) {
-          if (isHigh && (tfCandles[i - k].high >= c.high || tfCandles[i + k].high > c.high)) isHigh = false;
-          if (isLow && (tfCandles[i - k].low <= c.low || tfCandles[i + k].low < c.low)) isLow = false;
-          if (!isHigh && !isLow) break;
-        }
-        if (isHigh) swingHighs.push({ index: i, price: c.high, time: c.time, crossed: false });
-        if (isLow) swingLows.push({ index: i, price: c.low, time: c.time, crossed: false });
+    for (let i = swingLen; i < tfCandles.length - swingLen; i++) {
+      let isHigh = true;
+      let isLow = true;
+      const c = tfCandles[i];
+
+      for (let k = 1; k <= swingLen; k++) {
+        if (isHigh && (tfCandles[i - k].high >= c.high || tfCandles[i + k].high > c.high)) isHigh = false;
+        if (isLow && (tfCandles[i - k].low <= c.low || tfCandles[i + k].low < c.low)) isLow = false;
+        if (!isHigh && !isLow) break;
       }
-    } else {
-      const stableHighs: Array<{ index: number; price: number; time: number }> = [];
-      const stableLows: Array<{ index: number; price: number; time: number }> = [];
-      swingHighs = [];
-      swingLows = [];
-      for (let i = swingLen; i < scanEnd; i++) {
-        let isHigh = true;
-        let isLow = true;
-        const c = tfCandles[i];
 
-        for (let k = 1; k <= swingLen; k++) {
-          if (isHigh && (tfCandles[i - k].high >= c.high || tfCandles[i + k].high > c.high)) isHigh = false;
-          if (isLow && (tfCandles[i - k].low <= c.low || tfCandles[i + k].low < c.low)) isLow = false;
-          if (!isHigh && !isLow) break;
-        }
-
-        if (isHigh) {
-          swingHighs.push({ index: i, price: c.high, time: c.time, crossed: false });
-          if (i < stableEnd) stableHighs.push({ index: i, price: c.high, time: c.time });
-        }
-        if (isLow) {
-          swingLows.push({ index: i, price: c.low, time: c.time, crossed: false });
-          if (i < stableEnd) stableLows.push({ index: i, price: c.low, time: c.time });
-        }
-      }
-      touchLruMap(
-        obSwingsCache,
-        swingPrefixKey,
-        { prefixKey: swingPrefixKey, highs: stableHighs, lows: stableLows },
-        SMC_SWINGS_CACHE_MAX
-      );
+      if (isHigh) swingHighs.push({ index: i, price: c.high, time: c.time, crossed: false });
+      if (isLow) swingLows.push({ index: i, price: c.low, time: c.time, crossed: false });
     }
 
     const currentTfOBs: SmcOrderBlockItem[] = [];
@@ -1380,7 +1118,6 @@ export function calculateOrderBlocks(
       finalBlocks.push(...bullList.slice(-maxBull), ...bearList.slice(-maxBear));
     }
   });
-  touchLruMap(obResultCache, obResultKey, finalBlocks, SMC_RESULT_CACHE_MAX);
   return finalBlocks;
 }
 
@@ -1412,12 +1149,6 @@ export function calculateLiquidityLevels(
   const limitBuy = Math.max(1, settings.displayLimitBuy ?? 1);
   const limitSell = Math.max(1, settings.displayLimitSell ?? 1);
 
-  const liqResultKey = `${symbolId || ''}|${currentGranularity}|${lookback}|${limitBuy}|${limitSell}|${settings.combineLiquidity ? 1 : 0}|${settings.mitiOptions || ''}|${settings._candleType || ''}|${settings.box_width ?? -3}|${settings.length_extend_liq ?? 20}|${timeframes.map((t) => `${t.slot}:${t.tfStr}`).join(',')}|${candleTailFingerprint(baseCandles)}`;
-  const liqCachedResult = liqResultCache.get(liqResultKey);
-  if (liqCachedResult) {
-    return liqCachedResult;
-  }
-
   const buySides: SmcLiquidityLevelItem[] = [];
   const sellSides: SmcLiquidityLevelItem[] = [];
 
@@ -1433,88 +1164,23 @@ export function calculateLiquidityLevels(
 
     const atrs = computeAtr(tfCandles, 50);
     const lastAtr = atrs[atrs.length - 1] || tfCandles[tfCandles.length - 1].close * 0.003;
-    const baseLastTime = baseCandles && baseCandles.length > 0
-      ? baseCandles[baseCandles.length - 1].time
-      : tfCandles[tfCandles.length - 1].time;
-    const targetFutureTime = baseLastTime + 10 * currentGranularity;
+    const thold = lastAtr * (Math.abs(settings.box_width || -3) / 10);
+    const extendBars = settings.length_extend_liq || 20;
 
-    const tfLen = tfCandles.length;
-    const scanEnd = tfLen - lookback;
-    const stableEnd = Math.max(lookback, scanEnd - 1);
-    const prevClosed = tfLen > 1 ? tfCandles[tfLen - 2] : tfCandles[0];
-    const swingPrefixKey = `${symbolId || ''}|${tfStr}|${lookback}|${tfLen}|${tfCandles[0].time}|${prevClosed.time}:${prevClosed.high}:${prevClosed.low}`;
-    const cachedSwings = liqSwingsCache.get(swingPrefixKey);
-
-    let highIndices: number[];
-    let lowIndices: number[];
-    if (cachedSwings && cachedSwings.prefixKey === swingPrefixKey) {
-      highIndices = cachedSwings.highIndices.slice();
-      lowIndices = cachedSwings.lowIndices.slice();
-      for (let i = stableEnd; i < scanEnd; i++) {
-        let isHigh = true;
-        let isLow = true;
-        const c = tfCandles[i];
-        for (let k = 1; k <= lookback; k++) {
-          if (isHigh && (tfCandles[i - k].high >= c.high || tfCandles[i + k].high > c.high)) isHigh = false;
-          if (isLow && (tfCandles[i - k].low <= c.low || tfCandles[i + k].low < c.low)) isLow = false;
-          if (!isHigh && !isLow) break;
-        }
-        if (isHigh) highIndices.push(i);
-        if (isLow) lowIndices.push(i);
-      }
-    } else {
-      const stableHighIdx: number[] = [];
-      const stableLowIdx: number[] = [];
-      highIndices = [];
-      lowIndices = [];
-      for (let i = lookback; i < scanEnd; i++) {
-        let isHigh = true;
-        let isLow = true;
-        const c = tfCandles[i];
-        for (let k = 1; k <= lookback; k++) {
-          if (isHigh && (tfCandles[i - k].high >= c.high || tfCandles[i + k].high > c.high)) isHigh = false;
-          if (isLow && (tfCandles[i - k].low <= c.low || tfCandles[i + k].low < c.low)) isLow = false;
-          if (!isHigh && !isLow) break;
-        }
-        if (isHigh) {
-          highIndices.push(i);
-          if (i < stableEnd) stableHighIdx.push(i);
-        }
-        if (isLow) {
-          lowIndices.push(i);
-          if (i < stableEnd) stableLowIdx.push(i);
-        }
-      }
-      touchLruMap(
-        liqSwingsCache,
-        swingPrefixKey,
-        { prefixKey: swingPrefixKey, highIndices: stableHighIdx, lowIndices: stableLowIdx },
-        SMC_SWINGS_CACHE_MAX
-      );
-    }
-
-    const candidates: Array<{ i: number; isHigh: boolean; isLow: boolean }> = [];
-    let hPtr = 0;
-    let lPtr = 0;
-    while (hPtr < highIndices.length || lPtr < lowIndices.length) {
-      const hIdx = hPtr < highIndices.length ? highIndices[hPtr] : Infinity;
-      const lIdx = lPtr < lowIndices.length ? lowIndices[lPtr] : Infinity;
-      if (hIdx === lIdx) {
-        candidates.push({ i: hIdx, isHigh: true, isLow: true });
-        hPtr++;
-        lPtr++;
-      } else if (hIdx < lIdx) {
-        candidates.push({ i: hIdx, isHigh: true, isLow: false });
-        hPtr++;
-      } else {
-        candidates.push({ i: lIdx, isHigh: false, isLow: true });
-        lPtr++;
-      }
-    }
-
-    for (let ci = 0; ci < candidates.length; ci++) {
-      const { i, isHigh, isLow } = candidates[ci];
+    for (let i = lookback; i < tfCandles.length - lookback; i++) {
+      let isHigh = true;
+      let isLow = true;
       const c = tfCandles[i];
+
+      for (let k = 1; k <= lookback; k++) {
+        if (tfCandles[i - k].high >= c.high || tfCandles[i + k].high > c.high) isHigh = false;
+        if (tfCandles[i - k].low <= c.low || tfCandles[i + k].low < c.low) isLow = false;
+      }
+
+      const baseLastTime = baseCandles && baseCandles.length > 0
+        ? baseCandles[baseCandles.length - 1].time
+        : tfCandles[tfCandles.length - 1].time;
+      const targetFutureTime = baseLastTime + 10 * currentGranularity;
 
       // Buy Side Liquidity (BSL)
       if (isHigh) {
@@ -1646,12 +1312,10 @@ export function calculateLiquidityLevels(
     return out;
   };
 
-  const finalLiq = [
+  return [
     ...filterLiqByTf(combinedBuySides, limitBuy),
     ...filterLiqByTf(combinedSellSides, limitSell),
   ];
-  touchLruMap(liqResultCache, liqResultKey, finalLiq, SMC_RESULT_CACHE_MAX);
-  return finalLiq;
 }
 
 /**
@@ -2853,12 +2517,6 @@ export function calculateSupportResistanceZones(
   const baseLastTime = baseCandles[baseCandles.length - 1].time;
   const targetFutureTime = baseLastTime + SR_EXTEND_BARS * baseGran;
 
-  const srResultKey = `${symbolId || ''}|${baseGran}|${causalMode ? 1 : 0}|${isMsnrMode ? 1 : 0}|${srPivotLen}|${maxZones}|${overlapAtrMul}|${useVolFilter ? 1 : 0}|${useMitigation ? 1 : 0}|${zoneMode}|${touchFilter}|${showFlipRbsSbr ? 1 : 0}|${maxFlips}|${detectGap ? 1 : 0}|${settings.srCombineZones ? 1 : 0}|${timeframes.map((t) => `${t.slot}:${t.tfStr}`).join(',')}|${candleTailFingerprint(baseCandles)}`;
-  const srCachedResult = srResultCache.get(srResultKey);
-  if (srCachedResult) {
-    return srCachedResult;
-  }
-
   const allZones: SmcSupportResistanceZoneItem[] = [];
 
   timeframes.forEach(({ tfStr, slot }) => {
@@ -2873,132 +2531,16 @@ export function calculateSupportResistanceZones(
 
     if (!rawTfCandles || rawTfCandles.length < minRequiredCandles) return;
 
-    const tfCandles = areCandlesAllValidOhlc(rawTfCandles)
-      ? rawTfCandles
-      : rawTfCandles.filter(
-          (c) =>
-            c &&
-            Number.isFinite(c.time) &&
-            Number.isFinite(c.open) &&
-            Number.isFinite(c.high) &&
-            Number.isFinite(c.low) &&
-            Number.isFinite(c.close)
-        );
+    const tfCandles = rawTfCandles.filter(
+      (c) =>
+        c &&
+        Number.isFinite(c.time) &&
+        Number.isFinite(c.open) &&
+        Number.isFinite(c.high) &&
+        Number.isFinite(c.low) &&
+        Number.isFinite(c.close)
+    );
     if (tfCandles.length < minRequiredCandles) return;
-
-    const baseLen = baseCandles.length;
-    const baseLastBar = baseCandles[baseLen - 1];
-    const basePrevClosedBar = baseLen >= 2 ? baseCandles[baseLen - 2] : undefined;
-    const rawLastIdx = rawTfCandles.length - 1;
-    const rawPrevClosed = rawLastIdx >= 1 ? rawTfCandles[rawLastIdx - 1] : undefined;
-    const srClosedCacheBucket = `${symbolId || ''}|${baseGran}|${slot}|${tfStr}|${srPivotLen}|${overlapAtrMul}|${useVolFilter ? 1 : 0}|${useMitigation ? 1 : 0}|${zoneMode}|${touchFilter}|${showFlipRbsSbr ? 1 : 0}|${maxFlips}|${detectGap ? 1 : 0}`;
-    const srClosedKey =
-      !causalMode && isMsnrMode && basePrevClosedBar && rawPrevClosed
-        ? `${rawTfCandles.length}|${rawPrevClosed.time}|${rawPrevClosed.high}|${rawPrevClosed.low}|${rawPrevClosed.close}|${baseLen}|${baseFirstTime}|${basePrevClosedBar.time}|${basePrevClosedBar.close}`
-        : '';
-
-    if (srClosedKey) {
-      const cachedSrClosed = srMsnrClosedCache.get(srClosedCacheBucket);
-      if (cachedSrClosed && cachedSrClosed.closedKey === srClosedKey) {
-        const evalZones: InternalSrZone[] = [];
-        for (let si = 0; si < cachedSrClosed.snapshots.length; si++) {
-          const snap = cachedSrClosed.snapshots[si];
-          const z = snap.base;
-          let status = z.status;
-          let touchCount = z.touchCount;
-          let firstTouchTime = z.firstTouchTime;
-          if (snap.eligibleForLiveTick && status !== 'broken') {
-            const touchedNow = baseLastBar.low <= z.topLevel && baseLastBar.high >= z.botLevel;
-            if (touchedNow && !snap.inZone) {
-              touchCount += 1;
-              if (firstTouchTime === undefined) firstTouchTime = baseLastBar.time;
-              status = 'tested';
-            }
-          }
-          if (status === 'broken' && useMitigation && touchFilter !== 'All') continue;
-          if (touchFilter === 'FreshOnly' && status !== 'fresh') continue;
-          if (touchFilter === 'FreshAndTested' && status === 'broken') continue;
-          if (
-            status !== z.status ||
-            touchCount !== z.touchCount ||
-            firstTouchTime !== z.firstTouchTime
-          ) {
-            evalZones.push({ ...z, status, touchCount, firstTouchTime });
-          } else {
-            evalZones.push(z);
-          }
-        }
-        const minSpacing = cachedSrClosed.latestAtr * overlapAtrMul;
-        const selectSide = (sideList: InternalSrZone[]): InternalSrZone[] => {
-          const rankActive = (s: MsnrLevelStatus) => (s === 'broken' ? 1 : 2);
-          const prioritized = [...sideList].sort((a, b) => {
-            const srDiff = rankActive(b.status) - rankActive(a.status);
-            if (srDiff !== 0) return srDiff;
-            return b.createTime - a.createTime;
-          });
-          const selected: InternalSrZone[] = [];
-          for (const cand of prioritized) {
-            if (selected.length >= maxZones) break;
-            const tooClose = selected.some(
-              (ex) => ex.status !== 'broken' && cand.status !== 'broken' && Math.abs(ex.linePrice - cand.linePrice) < minSpacing
-            );
-            if (tooClose) continue;
-            selected.push(cand);
-          }
-          return selected.sort((a, b) => a.createTime - b.createTime);
-        };
-        const effectiveTfSecCached = tfSeconds > 0 ? tfSeconds : baseGran;
-        const selSup = selectSide(evalZones.filter((z) => z.isSupport));
-        const selRes = selectSide(evalZones.filter((z) => !z.isSupport));
-        const lastIdxCached = rawTfCandles.length - 1;
-        for (const z of [...selRes, ...selSup]) {
-          let mappedStartTime = z.createTime;
-          if (baseCandles.length > 0 && effectiveTfSecCached > baseGran) {
-            const startK = findFirstCandleIndexAtOrAfter(baseCandles, z.createTime);
-            const endWindow = z.createTime + effectiveTfSecCached;
-            let bestDist = Infinity;
-            for (let k = startK; k < baseCandles.length; k++) {
-              const bc = baseCandles[k];
-              if (bc.time >= endWindow) break;
-              const refP = Math.max(bc.open, bc.close) * 0.5 + Math.min(bc.open, bc.close) * 0.5;
-              const dist = Math.abs(refP - z.linePrice);
-              if (dist < bestDist) {
-                bestDist = dist;
-                mappedStartTime = bc.time;
-              }
-            }
-          }
-          const ageBars = Math.max(0, lastIdxCached - z.createBar);
-          allZones.push({
-            id: z.id,
-            isSupport: z.isSupport,
-            initialIsSupport: z.initialIsSupport,
-            topLevel: z.topLevel,
-            botLevel: z.botLevel,
-            center: z.center,
-            linePrice: z.linePrice,
-            startTime: mappedStartTime,
-            endTime: z.status === 'broken' && z.breakTime ? z.breakTime : targetFutureTime,
-            createBar: z.createBar,
-            ageBars,
-            decayRatio: Math.min(ageBars / SR_DECAY_BARS, 1.0),
-            strikeCount: z.strikeCount,
-            timeframeStr: z.timeframeStr,
-            tfSlot: z.tfSlot,
-            confirmedTime: z.confirmedTime,
-            msnrKind: z.msnrKind,
-            initialMsnrKind: z.initialMsnrKind,
-            status: z.status,
-            touchCount: z.touchCount,
-            firstTouchTime: z.firstTouchTime,
-            flipTime: z.flipTime,
-            breakTime: z.breakTime,
-            hasGap: z.hasGap,
-          });
-        }
-        return;
-      }
-    }
 
     const targetAtrLen = isMsnrMode ? SR_ATR_LENGTH : SR_PIVOT_ATR_LENGTH;
     const atrLen = causalMode
@@ -3393,7 +2935,6 @@ export function calculateSupportResistanceZones(
 
       // Live Chart Lifecycle Scan per Candidate (Break by Close -> RBS/SBR Flip -> Fresh/Tested Touch)
       const evaluatedZones: InternalSrZone[] = [];
-      const closedSnapshots: SrMsnrClosedZoneSnapshot[] = [];
 
       for (const z of candidates) {
         let isSupport = z.initialIsSupport;
@@ -3405,8 +2946,6 @@ export function calculateSupportResistanceZones(
         let flipTime: number | undefined;
         let breakTime: number | undefined;
         let activeAfterTime = z.confirmedTime;
-        let inZoneBeforeLastBar = false;
-        let eligibleForLiveTick = false;
 
         // 1. Evaluate confirmed HTF candle closes after confirmIdx for Break & Role Flip (RBS/SBR)
         for (let j = z.confirmIdx + 1; j < lastIdx; j++) {
@@ -3433,11 +2972,6 @@ export function calculateSupportResistanceZones(
             }
           }
         }
-
-        // Snapshot state before the single forming bar for incremental live-tick reuse
-        let closedStatus: MsnrLevelStatus = status;
-        let closedTouchCount = touchCount;
-        let closedFirstTouchTime = firstTouchTime;
 
         // 2. Scan exact touches for Fresh vs Tested (Unfresh) status on current role
         if (status !== 'broken') {
@@ -3466,43 +3000,12 @@ export function calculateSupportResistanceZones(
           // Then scan chart baseCandles for monotonic range retest detection (immune to live close-tick oscillation)
           const minBaseCheckTime = Math.max(activeAfterTime, baseFirstTime);
           const startBIdx = findFirstCandleIndexAtOrAfter(baseCandles, minBaseCheckTime);
-          const lastBaseIdx = baseCandles.length - 1;
           for (let bIdx = startBIdx; bIdx < baseCandles.length; bIdx++) {
-            if (bIdx === lastBaseIdx) {
-              inZoneBeforeLastBar = inZone;
-              closedStatus = status;
-              closedTouchCount = touchCount;
-              closedFirstTouchTime = firstTouchTime;
-              eligibleForLiveTick = true;
-            }
             const bc = baseCandles[bIdx];
             const touchedNow = bc.low <= z.topLevel && bc.high >= z.botLevel;
             if (touchedNow) recordTouch(bc.time);
             else inZone = false;
           }
-          if (!eligibleForLiveTick) {
-            closedStatus = status;
-            closedTouchCount = touchCount;
-            closedFirstTouchTime = firstTouchTime;
-          }
-        }
-
-        if (srClosedKey) {
-          closedSnapshots.push({
-            base: {
-              ...z,
-              isSupport,
-              msnrKind,
-              strikeCount,
-              status: closedStatus,
-              touchCount: closedTouchCount,
-              firstTouchTime: closedFirstTouchTime,
-              flipTime,
-              breakTime,
-            },
-            inZone: inZoneBeforeLastBar,
-            eligibleForLiveTick,
-          });
         }
 
         if (status === 'broken' && useMitigation && touchFilter !== 'All') continue;
@@ -3527,15 +3030,6 @@ export function calculateSupportResistanceZones(
       // equally by recency so touching a zone never evicts it in favor of distant historical fresh zones.
       const latestAtr = lastIdx > 0 ? getCausalSrAtr(lastIdx - 1) : getCausalSrAtr(0);
       const minSpacing = latestAtr * overlapAtrMul;
-
-      if (srClosedKey) {
-        touchLruMap(
-          srMsnrClosedCache,
-          srClosedCacheBucket,
-          { closedKey: srClosedKey, latestAtr, snapshots: closedSnapshots },
-          SMC_SWINGS_CACHE_MAX
-        );
-      }
 
       const selectSideZones = (sideList: InternalSrZone[]): InternalSrZone[] => {
         const rankActive = (s: MsnrLevelStatus) => (s === 'broken' ? 1 : 2);
@@ -3820,7 +3314,6 @@ export function calculateSupportResistanceZones(
     finalZones = result;
   }
 
-  touchLruMap(srResultCache, srResultKey, finalZones, SMC_RESULT_CACHE_MAX);
   return finalZones;
 }
 
@@ -5927,12 +5420,6 @@ export function calculateOclLevels(
   const targetFutureTime = baseLastTime + 10 * baseGran;
   const baseFirstTime = baseCandles[0].time;
 
-  const oclResultKey = `${symbolId || ''}|${baseGran}|${causalMode ? 1 : 0}|${minConsecutive}|${minBodyAtr}|${maxPerSide}|${zoneAtrWidth}|${breakMethod}|${touchFilter}|${settings.oclCombineZones ? 1 : 0}|${timeframes.map((t) => `${t.slot}:${t.tfStr}`).join(',')}|${candleTailFingerprint(baseCandles)}`;
-  const oclCachedResult = oclResultCache.get(oclResultKey);
-  if (oclCachedResult) {
-    return oclCachedResult;
-  }
-
   const allOcls: SmcOclItem[] = [];
 
   timeframes.forEach(({ tfStr, slot }) => {
@@ -5947,124 +5434,16 @@ export function calculateOclLevels(
     );
     if (!rawTfCandles || rawTfCandles.length < minConsecutive + 2) return;
 
-    const tfCandles = areCandlesAllValidOhlc(rawTfCandles)
-      ? rawTfCandles
-      : rawTfCandles.filter(
-          (c) =>
-            c &&
-            Number.isFinite(c.time) &&
-            Number.isFinite(c.open) &&
-            Number.isFinite(c.high) &&
-            Number.isFinite(c.low) &&
-            Number.isFinite(c.close)
-        );
+    const tfCandles = rawTfCandles.filter(
+      (c) =>
+        c &&
+        Number.isFinite(c.time) &&
+        Number.isFinite(c.open) &&
+        Number.isFinite(c.high) &&
+        Number.isFinite(c.low) &&
+        Number.isFinite(c.close)
+    );
     if (tfCandles.length < minConsecutive + 2) return;
-
-    const baseLen = baseCandles.length;
-    const baseLastBar = baseCandles[baseLen - 1];
-    const basePrevClosedBar = baseLen >= 2 ? baseCandles[baseLen - 2] : undefined;
-    const rawLastIdx = rawTfCandles.length - 1;
-    const rawPrevClosed = rawLastIdx >= 1 ? rawTfCandles[rawLastIdx - 1] : undefined;
-    const oclClosedBucket = `${symbolId || ''}|${baseGran}|${slot}|${tfStr}|${minConsecutive}|${minBodyAtr}|${zoneAtrWidth}|${breakMethod}`;
-    const oclClosedKey =
-      !causalMode && basePrevClosedBar && rawPrevClosed
-        ? `${rawTfCandles.length}|${rawPrevClosed.time}|${rawPrevClosed.high}|${rawPrevClosed.low}|${rawPrevClosed.close}|${baseLen}|${baseFirstTime}|${basePrevClosedBar.time}|${basePrevClosedBar.close}`
-        : '';
-
-    const selectTopSide = (list: SmcOclItem[]): SmcOclItem[] => {
-      if (list.length <= maxPerSide) return list;
-      if (touchFilter === 'All') {
-        const activeOnes = list.filter((x) => x.status !== 'broken');
-        const brokenOnes = list.filter((x) => x.status === 'broken');
-        if (activeOnes.length >= maxPerSide) {
-          return activeOnes.slice(-maxPerSide);
-        }
-        return [...brokenOnes.slice(-(maxPerSide - activeOnes.length)), ...activeOnes];
-      }
-      return list.slice(-maxPerSide);
-    };
-
-    if (oclClosedKey) {
-      const cachedOcl = oclClosedCache.get(oclClosedBucket);
-      if (cachedOcl && cachedOcl.closedKey === oclClosedKey) {
-        const bullFast: SmcOclItem[] = [];
-        const bearFast: SmcOclItem[] = [];
-        const snaps = cachedOcl.snapshots;
-        for (let si = 0; si < snaps.length; si++) {
-          const sn = snaps[si];
-          let status = sn.status;
-          let touchCount = sn.touchCount;
-          let firstTouchTime = sn.firstTouchTime;
-          let breakTime = sn.breakTime;
-          if (!sn.brokenEarly && status !== 'broken' && sn.minCheckTime <= baseLastBar.time) {
-            if (sn.type === 'bullish') {
-              const isBroken = breakMethod === 'Wick' ? baseLastBar.low < sn.bottom : baseLastBar.close < sn.bottom;
-              if (isBroken) {
-                status = 'broken';
-                breakTime = baseLastBar.time;
-              } else {
-                const touchedNow = baseLastBar.low <= sn.top;
-                if (touchedNow && !sn.inZone) {
-                  touchCount += 1;
-                  if (firstTouchTime === undefined) firstTouchTime = baseLastBar.time;
-                  status = 'used';
-                }
-              }
-            } else {
-              const isBroken = breakMethod === 'Wick' ? baseLastBar.high > sn.top : baseLastBar.close > sn.top;
-              if (isBroken) {
-                status = 'broken';
-                breakTime = baseLastBar.time;
-              } else {
-                const touchedNow = baseLastBar.high >= sn.bottom;
-                if (touchedNow && !sn.inZone) {
-                  touchCount += 1;
-                  if (firstTouchTime === undefined) firstTouchTime = baseLastBar.time;
-                  status = 'used';
-                }
-              }
-            }
-          }
-          if (touchFilter === 'FreshOnly' && status !== 'fresh') continue;
-          if (touchFilter === 'FreshAndUsed' && status === 'broken') continue;
-
-          const targetList = sn.type === 'bullish' ? bullFast : bearFast;
-          const minSpacing = sn.atr * 0.35;
-          const existingIdx = targetList.findIndex(
-            (existing) =>
-              existing.status !== 'broken' &&
-              Math.abs(existing.linePrice - sn.linePrice) < minSpacing
-          );
-          if (existingIdx !== -1) {
-            if (targetList[existingIdx].status === 'used' && status === 'fresh') {
-              targetList.splice(existingIdx, 1);
-            } else if (status !== 'broken') {
-              continue;
-            }
-          }
-          targetList.push({
-            id: `ocl_${sn.type}_${cachedOcl.tfLabel}_${sn.c2Time}`,
-            type: sn.type,
-            linePrice: sn.linePrice,
-            top: sn.top,
-            bottom: sn.bottom,
-            c1Close: sn.c1Close,
-            c2Open: sn.c2Open,
-            startTime: sn.mappedStartTime,
-            endTime: status === 'broken' && breakTime ? breakTime : targetFutureTime,
-            timeframeStr: cachedOcl.tfLabel,
-            tfSlot: slot,
-            status,
-            touchCount,
-            firstTouchTime,
-            breakTime,
-            confirmedTime: sn.confirmedTime,
-          });
-        }
-        allOcls.push(...selectTopSide(bullFast), ...selectTopSide(bearFast));
-        return;
-      }
-    }
 
     const atrs = computeAtr(tfCandles, 14);
     const getCausalOclAtr = (idx: number): number => {
@@ -6077,7 +5456,6 @@ export function calculateOclLevels(
 
     const bullCandidates: SmcOclItem[] = [];
     const bearCandidates: SmcOclItem[] = [];
-    const oclClosedSnapshots: OclClosedCandidateSnapshot[] = [];
 
     // In causalMode all candles in tfCandles are already closed; chart mode skips the forming bar at length - 1
     const loopEnd = causalMode ? tfCandles.length : tfCandles.length - 1;
@@ -6211,59 +5589,14 @@ export function calculateOclLevels(
       }
 
       // 2. Scan exact chart baseCandles for bar-accurate retest/mitigation
-      const minCheckTime = Math.max(confirmedTime, baseFirstTime);
-      let closedStatus: 'fresh' | 'used' | 'broken' = oclState.status;
-      let closedTouchCount = oclState.touchCount;
-      let closedInZone = oclState.inZone;
-      let closedFirstTouchTime = oclState.firstTouchTime;
-      let closedBreakTime = oclState.breakTime;
-      let savedBeforeLast = false;
-
       if (!brokenEarly) {
+        const minCheckTime = Math.max(confirmedTime, baseFirstTime);
         const startBIdx = findFirstCandleIndexAtOrAfter(baseCandles, minCheckTime);
-        const lastBaseIdx = baseCandles.length - 1;
         for (let bIdx = startBIdx; bIdx < baseCandles.length; bIdx++) {
-          if (bIdx === lastBaseIdx) {
-            closedStatus = oclState.status;
-            closedTouchCount = oclState.touchCount;
-            closedInZone = oclState.inZone;
-            closedFirstTouchTime = oclState.firstTouchTime;
-            closedBreakTime = oclState.breakTime;
-            savedBeforeLast = true;
-          }
           if (scanBar(baseCandles[bIdx])) {
             break;
           }
         }
-      }
-
-      if (oclClosedKey) {
-        if (!savedBeforeLast) {
-          closedStatus = oclState.status;
-          closedTouchCount = oclState.touchCount;
-          closedInZone = oclState.inZone;
-          closedFirstTouchTime = oclState.firstTouchTime;
-          closedBreakTime = oclState.breakTime;
-        }
-        oclClosedSnapshots.push({
-          type,
-          linePrice,
-          top,
-          bottom,
-          c1Close: c1.close,
-          c2Open: c2.open,
-          mappedStartTime,
-          c2Time: c2.time,
-          confirmedTime,
-          atr,
-          status: closedStatus,
-          touchCount: closedTouchCount,
-          inZone: closedInZone,
-          firstTouchTime: closedFirstTouchTime,
-          breakTime: closedBreakTime,
-          brokenEarly,
-          minCheckTime,
-        });
       }
 
       const { status, touchCount, firstTouchTime, breakTime } = oclState;
@@ -6307,19 +5640,23 @@ export function calculateOclLevels(
       });
     }
 
-    if (oclClosedKey) {
-      touchLruMap(
-        oclClosedCache,
-        oclClosedBucket,
-        { closedKey: oclClosedKey, tfLabel, snapshots: oclClosedSnapshots },
-        SMC_SWINGS_CACHE_MAX
-      );
-    }
-
     if (causalMode) {
       allOcls.push(...bullCandidates, ...bearCandidates);
       return;
     }
+
+    const selectTopSide = (list: SmcOclItem[]): SmcOclItem[] => {
+      if (list.length <= maxPerSide) return list;
+      if (touchFilter === 'All') {
+        const activeOnes = list.filter((x) => x.status !== 'broken');
+        const brokenOnes = list.filter((x) => x.status === 'broken');
+        if (activeOnes.length >= maxPerSide) {
+          return activeOnes.slice(-maxPerSide);
+        }
+        return [...brokenOnes.slice(-(maxPerSide - activeOnes.length)), ...activeOnes];
+      }
+      return list.slice(-maxPerSide);
+    };
 
     allOcls.push(...selectTopSide(bullCandidates), ...selectTopSide(bearCandidates));
   });
@@ -6365,11 +5702,9 @@ export function calculateOclLevels(
       }
       mergedList.push(merged);
     }
-    touchLruMap(oclResultCache, oclResultKey, mergedList, SMC_RESULT_CACHE_MAX);
     return mergedList;
   }
 
-  touchLruMap(oclResultCache, oclResultKey, allOcls, SMC_RESULT_CACHE_MAX);
   return allOcls;
 }
 
