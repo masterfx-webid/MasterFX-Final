@@ -27,29 +27,96 @@ import {
 } from './chartTimeframeUtils';
 import { formatPrice } from './formatters';
 
+const HEX_TO_RGBA_CACHE_MAX = 512;
+const hexToRgbaCache = new Map<string, string>();
+
+const MEASURE_TEXT_CACHE_MAX = 1024;
+const measureTextCache = new Map<string, number>();
+
+const frameXCache = new Map<number, number | null>();
+
+let cachedHiddenLayerRef: string[] | undefined;
+let cachedHiddenLayerKey = '';
+let cachedHiddenLayerSet = new Set<string>();
+
+function getCachedHiddenLayerSet(ids?: string[]): Set<string> {
+  if (!ids || ids.length === 0) {
+    if (cachedHiddenLayerSet.size !== 0) {
+      cachedHiddenLayerRef = ids;
+      cachedHiddenLayerKey = '';
+      cachedHiddenLayerSet = new Set<string>();
+    }
+    return cachedHiddenLayerSet;
+  }
+  if (ids === cachedHiddenLayerRef) return cachedHiddenLayerSet;
+  const key = ids.join('\0');
+  if (key === cachedHiddenLayerKey) {
+    cachedHiddenLayerRef = ids;
+    return cachedHiddenLayerSet;
+  }
+  const next = new Set<string>();
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    next.add(normalizeSmcLayerId(id) || id);
+  }
+  cachedHiddenLayerRef = ids;
+  cachedHiddenLayerKey = key;
+  cachedHiddenLayerSet = next;
+  return next;
+}
+
+function measureTextWidthCached(ctx: CanvasRenderingContext2D, text: string): number {
+  if (!text) return 0;
+  const key = `${ctx.font}\0${text}`;
+  const cached = measureTextCache.get(key);
+  if (cached !== undefined) return cached;
+  const w = ctx.measureText(text).width;
+  if (measureTextCache.size >= MEASURE_TEXT_CACHE_MAX) {
+    const oldest = measureTextCache.keys().next().value;
+    if (oldest !== undefined) measureTextCache.delete(oldest);
+  }
+  measureTextCache.set(key, w);
+  return w;
+}
+
 export function hexToRgba(hex: string, alpha: number): string {
   if (!hex) return `rgba(128, 128, 128, ${alpha})`;
+  const cacheKey = `${hex}|${alpha}`;
+  const cached = hexToRgbaCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  let result: string;
   const rgbaMatch = hex.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i);
   if (rgbaMatch) {
     const r = Number(rgbaMatch[1]);
     const g = Number(rgbaMatch[2]);
     const b = Number(rgbaMatch[3]);
     const baseA = rgbaMatch[4] !== undefined ? Number(rgbaMatch[4]) : 1;
-    return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, baseA * alpha))})`;
+    result = `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, baseA * alpha))})`;
+  } else {
+    let c = hex.replace('#', '');
+    if (c.length === 3) {
+      c = c.split('').map((char) => char + char).join('');
+    }
+    if (c.length === 8) {
+      c = c.slice(0, 6);
+    }
+    const num = parseInt(c, 16);
+    if (isNaN(num)) {
+      result = `rgba(128, 128, 128, ${alpha})`;
+    } else {
+      const r = (num >> 16) & 255;
+      const g = (num >> 8) & 255;
+      const b = num & 255;
+      result = `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
   }
-  let c = hex.replace('#', '');
-  if (c.length === 3) {
-    c = c.split('').map((char) => char + char).join('');
+  if (hexToRgbaCache.size >= HEX_TO_RGBA_CACHE_MAX) {
+    const oldest = hexToRgbaCache.keys().next().value;
+    if (oldest !== undefined) hexToRgbaCache.delete(oldest);
   }
-  if (c.length === 8) {
-    c = c.slice(0, 6);
-  }
-  const num = parseInt(c, 16);
-  if (isNaN(num)) return `rgba(128, 128, 128, ${alpha})`;
-  const r = (num >> 16) & 255;
-  const g = (num >> 8) & 255;
-  const b = num & 255;
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  hexToRgbaCache.set(cacheKey, result);
+  return result;
 }
 
 function parseColorRgb(hex: string): [number, number, number] {
@@ -731,9 +798,7 @@ export function renderSmcOverlay(
     ctx.clearRect(0, 0, width + 2, height + 2);
   }
 
-  const hiddenLayerSet = new Set<string>(
-    (settings.hiddenLayerIds || []).map((id) => normalizeSmcLayerId(id) || id)
-  );
+  const hiddenLayerSet = getCachedHiddenLayerSet(settings.hiddenLayerIds);
 
   const isObActive = Boolean(
     !hiddenLayerSet.has('ob') &&
@@ -970,13 +1035,15 @@ export function renderSmcOverlay(
   const barIndexPlus50X = logicalToX(lastBarIndex + 50);
 
   // Per-frame cache: shared timestamps across MA/BBMA/Rally/OB/FVG/Liq layers are projected once per frame
-  const xCache = new Map<number, number | null>();
+  frameXCache.clear();
+  const xCache = frameXCache;
 
   // Authoritative coordinate converter: perfectly locked to Lightweight Charts internal TimeScale
   // Eliminates 1-frame lag, visual jitter, and coordinate drift during drag/zoom/kinetic scroll
   const getX = (time: number): number | null => {
-    if (xCache.has(time)) {
-      return xCache.get(time)!;
+    const cached = xCache.get(time);
+    if (cached !== undefined) {
+      return cached;
     }
     const result = computeX(time);
     xCache.set(time, result);
@@ -987,18 +1054,13 @@ export function renderSmcOverlay(
     try {
       if (!candles || candles.length === 0) return null;
 
-      // 1. Direct TimeScale lookup from Lightweight Charts engine
-      // This is the authoritative native API in Lightweight Charts.
-      // If the candle exists in the series, this returns its exact pixel center.
-      const direct = timeScale.timeToCoordinate(time as UTCTimestamp);
-      if (direct !== null && typeof direct === 'number' && !isNaN(direct)) {
-        return direct;
-      }
-
-      // 2. Beyond last candle: project forward into future bars
+      // Fast path for timestamps strictly outside loaded candles: avoid wasted timeToCoordinate(time) call
       if (time > lastCandle.time) {
         const barsAfter = (time - lastCandle.time) / gran;
-        const futureLogical = (candles.length - 1) + barsAfter;
+        const futureLogical = lastBarIndex + barsAfter;
+        if (timeAffine) {
+          return timeAffine.x0 + (futureLogical - timeAffine.i0) * timeAffine.barSpacing;
+        }
         const directFutureCoord = logicalToX(futureLogical);
         if (directFutureCoord !== null && typeof directFutureCoord === 'number' && !isNaN(directFutureCoord)) {
           return directFutureCoord;
@@ -1007,7 +1069,7 @@ export function renderSmcOverlay(
         const lastCoord = timeScale.timeToCoordinate(lastCandle.time as UTCTimestamp) ??
           logicalToX(lastBarIndex);
         if (lastCoord !== null && typeof lastCoord === 'number' && !isNaN(lastCoord)) {
-          let barSpacing = timeAffine?.barSpacing ?? 8;
+          let barSpacing = 8;
           const nextLogCoord = logicalToX(lastBarIndex + 1);
           if (nextLogCoord !== null && typeof nextLogCoord === 'number' && !isNaN(nextLogCoord)) {
             barSpacing = Math.max(1, nextLogCoord - lastCoord);
@@ -1021,9 +1083,11 @@ export function renderSmcOverlay(
         }
       }
 
-      // 3. Before first candle: project backward into past bars
       if (time < firstCandle.time) {
         const barsBefore = (firstCandle.time - time) / gran;
+        if (timeAffine) {
+          return timeAffine.x0 + (-barsBefore - timeAffine.i0) * timeAffine.barSpacing;
+        }
         const pastCoord = logicalToX(-barsBefore);
         if (pastCoord !== null && typeof pastCoord === 'number' && !isNaN(pastCoord)) {
           return pastCoord;
@@ -1032,7 +1096,7 @@ export function renderSmcOverlay(
         const firstCoord = timeScale.timeToCoordinate(firstCandle.time as UTCTimestamp) ??
           logicalToX(0);
         if (firstCoord !== null && typeof firstCoord === 'number' && !isNaN(firstCoord)) {
-          let barSpacing = timeAffine?.barSpacing ?? 8;
+          let barSpacing = 8;
           if (candles.length >= 2) {
             const nextCoord = timeScale.timeToCoordinate(candles[1].time as UTCTimestamp);
             if (nextCoord !== null && typeof nextCoord === 'number' && !isNaN(nextCoord)) {
@@ -1041,6 +1105,14 @@ export function renderSmcOverlay(
           }
           return firstCoord - barsBefore * barSpacing;
         }
+      }
+
+      // Direct TimeScale lookup from Lightweight Charts engine
+      // This is the authoritative native API in Lightweight Charts.
+      // If the candle exists in the series, this returns its exact pixel center.
+      const direct = timeScale.timeToCoordinate(time as UTCTimestamp);
+      if (direct !== null && typeof direct === 'number' && !isNaN(direct)) {
+        return direct;
       }
 
       // 4. Binary search for exact candle or sub-bar linear interpolation between neighboring candles
@@ -1224,7 +1296,7 @@ export function renderSmcOverlay(
             ctx.save();
             const titleTxt = b.title.trim().toUpperCase();
             ctx.font = `600 ${Math.max(7.5, kzFontSize - 1)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-            const tw = ctx.measureText(titleTxt).width;
+            const tw = measureTextWidthCached(ctx, titleTxt);
             if (crispBox.w >= tw + 10) {
               ctx.fillStyle = hexToRgba(boxColor, 0.85);
               ctx.textAlign = 'left';
@@ -1253,7 +1325,7 @@ export function renderSmcOverlay(
           const x1 = rawX1;
           const minSpan = l.startTime === l.endTime ? Math.max(14, estBarSpacing) : 4;
           const x2 = Math.max(x1 + minSpan, rawX2);
-          const tw = l.labelText ? ctx.measureText(l.labelText).width : 0;
+          const tw = l.labelText ? measureTextWidthCached(ctx, l.labelText) : 0;
           const rightExtent = l.labelText
             ? (l.labelAlign === 'left' ? Math.max(x2, x1 + 3 + tw) : Math.max(x2, x2 + 4 + tw))
             : x2;
@@ -1468,7 +1540,7 @@ export function renderSmcOverlay(
                 !isSameChartTf(box.timeframeStr) && box.timeframeStr ? ` ${box.timeframeStr}` : '';
               const pocLabel = `POC${tfSuffix}`;
               ctx.font = `600 ${vpFontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-              const tw = ctx.measureText(pocLabel).width;
+              const tw = measureTextWidthCached(ctx, pocLabel);
               if (pocVisW >= tw + 14) {
                 const labelRight = pocVisRight - 4;
                 const labelLeft = labelRight - tw - 4;
@@ -1532,9 +1604,9 @@ export function renderSmcOverlay(
             };
 
             const measurePairWidth = (p: { buyText: string; sepText: string; sellText: string }) =>
-              ctx.measureText(p.buyText).width +
-              ctx.measureText(p.sepText).width +
-              ctx.measureText(p.sellText).width;
+              measureTextWidthCached(ctx, p.buyText) +
+              measureTextWidthCached(ctx, p.sepText) +
+              measureTextWidthCached(ctx, p.sellText);
 
             const maxAvailW = visW - 10;
             let chosenPair: { buyText: string; sepText: string; sellText: string } | null = null;
@@ -1578,9 +1650,9 @@ export function renderSmcOverlay(
                   bottom: validCand.btm,
                 });
 
-                const buyW = ctx.measureText(chosenPair.buyText).width;
-                const sepW = ctx.measureText(chosenPair.sepText).width;
-                const sellW = ctx.measureText(chosenPair.sellText).width;
+                const buyW = measureTextWidthCached(ctx, chosenPair.buyText);
+                const sepW = measureTextWidthCached(ctx, chosenPair.sepText);
+                const sellW = measureTextWidthCached(ctx, chosenPair.sellText);
                 const startX = rightAnchor - (buyW + sepW + sellW);
                 const textY = snapTextCoord(validCand.y, activeDpr);
 
@@ -1726,7 +1798,7 @@ export function renderSmcOverlay(
                 const tfTag = !isSameChartTf(z.timeframeStr) && z.timeframeStr ? ` ${z.timeframeStr.toUpperCase()}` : '';
                 const strikeTag = z.strikeCount > 0 ? ` · ${z.strikeCount}/3` : '';
                 const rightLabel = z.combined ? `${baseRole} MTF${strikeTag}` : `${baseRole}${tfTag}${strikeTag}`;
-                const rightTw = ctx.measureText(rightLabel).width;
+                const rightTw = measureTextWidthCached(ctx, rightLabel);
                 const insideBox = boxH >= srFontSize + 6;
                 const labelCy = insideBox
                   ? midY
@@ -1920,8 +1992,8 @@ export function renderSmcOverlay(
               const fullLabel = z.combined ? `${kindStr} MTF${statusTag}` : `${kindStr}${tfTag}${statusTag}`;
               const shortLabel = `${kindStr}${tfTag}`;
 
-              const fullTw = ctx.measureText(fullLabel).width;
-              const shortTw = ctx.measureText(shortLabel).width;
+              const fullTw = measureTextWidthCached(ctx, fullLabel);
+              const shortTw = measureTextWidthCached(ctx, shortLabel);
               const chosenLabel = visWidth >= fullTw + 14 ? fullLabel : visWidth >= shortTw + 10 ? shortLabel : null;
 
               if (chosenLabel) {
@@ -2152,8 +2224,8 @@ export function renderSmcOverlay(
                 : `OCL${tfTag}${statusTag}`;
               const shortLabel = `OCL${tfTag}`;
 
-              const fullTw = ctx.measureText(fullLabel).width;
-              const shortTw = ctx.measureText(shortLabel).width;
+              const fullTw = measureTextWidthCached(ctx, fullLabel);
+              const shortTw = measureTextWidthCached(ctx, shortLabel);
               const chosenLabel = visWidth >= fullTw + 14 ? fullLabel : visWidth >= shortTw + 10 ? shortLabel : null;
 
               if (chosenLabel) {
@@ -2389,7 +2461,7 @@ export function renderSmcOverlay(
 
             if (settings.dailyBiasShowLabels !== false && levelVisWidth >= 32) {
               ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-              const tw = ctx.measureText(label).width;
+              const tw = measureTextWidthCached(ctx, label);
               const anchorX = candleLeftX !== null
                 ? Math.min(visRight - 4, candleLeftX - 6)
                 : visRight - 4;
@@ -2529,8 +2601,8 @@ export function renderSmcOverlay(
                 ctx.font = `700 ${amdLabelSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
                 const fullText = amdBox.label;
                 const shortText = amdBox.shortLabel;
-                const fullW = ctx.measureText(fullText).width;
-                const shortW = ctx.measureText(shortText).width;
+                const fullW = measureTextWidthCached(ctx, fullText);
+                const shortW = measureTextWidthCached(ctx, shortText);
                 const chosenLabel =
                   drawBxW >= fullW + 10
                     ? fullText
@@ -2667,7 +2739,7 @@ export function renderSmcOverlay(
               const dirTag = isBull ? '▲ BULL' : isBear ? '▼ BEAR' : '• NEUT';
               ctx.save();
               ctx.font = `700 ${Math.max(7.5, fontSize - 0.5)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-              const dTw = ctx.measureText(dirTag).width;
+              const dTw = measureTextWidthCached(ctx, dirTag);
               const cx = (visLeft + visRight) * 0.5;
               const lBound = cx - dTw * 0.5 - 4;
               const rBound = cx + dTw * 0.5 + 4;
@@ -2795,7 +2867,7 @@ export function renderSmcOverlay(
           ctx.save();
           for (const card of preparedCards) {
             ctx.font = `700 ${card.dashFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
-            estMaxW = Math.max(estMaxW, ctx.measureText(card.tier1).width);
+            estMaxW = Math.max(estMaxW, measureTextWidthCached(ctx, card.tier1));
           }
           ctx.restore();
 
@@ -2813,13 +2885,13 @@ export function renderSmcOverlay(
             const maxAllowedW = Math.max(40, anchorX - minSafeX);
 
             const statusText =
-              ctx.measureText(card.tier1).width <= maxAllowedW
+              measureTextWidthCached(ctx, card.tier1) <= maxAllowedW
                 ? card.tier1
-                : ctx.measureText(card.tier2).width <= maxAllowedW
+                : measureTextWidthCached(ctx, card.tier2) <= maxAllowedW
                   ? card.tier2
                   : card.tier3;
 
-            const textW = ctx.measureText(statusText).width;
+            const textW = measureTextWidthCached(ctx, statusText);
             const lineH = card.dashFont + 4;
 
             // Avoid colliding with PDH/PWH or other placed level labels
@@ -2919,7 +2991,7 @@ export function renderSmcOverlay(
           hasLabel = true;
           ctx.save();
           ctx.font = obFontStr;
-          const textWidth = ctx.measureText(label).width;
+          const textWidth = measureTextWidthCached(ctx, label);
           ctx.restore();
 
           const pad = Math.max(4, Math.round(obFontSize * 0.65));
@@ -3088,8 +3160,8 @@ export function renderSmcOverlay(
             );
             const liqFontSize = getMtfFontSize(rawLiqFontSize, liq.timeframeStr);
             ctx.font = `600 ${liqFontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-            const fullTw = ctx.measureText(fullLabel).width;
-            const shortTw = ctx.measureText(shortWord).width;
+            const fullTw = measureTextWidthCached(ctx, fullLabel);
+            const shortTw = measureTextWidthCached(ctx, shortWord);
 
             const label =
               segWidth >= fullTw + 10
@@ -3102,7 +3174,7 @@ export function renderSmcOverlay(
               return;
             }
 
-            const chosenTw = ctx.measureText(label).width;
+            const chosenTw = measureTextWidthCached(ctx, label);
             const visLeft = Math.max(4, crispX1 + 4);
             const anchorX = Math.min(visLeft, Math.max(4, maxRenderX - chosenTw - 6));
             const labelOffset = Math.max(5, Math.ceil(liqFontSize * 0.65));
@@ -3213,7 +3285,7 @@ export function renderSmcOverlay(
             hasLabel = true;
             ctx.save();
             ctx.font = fvgFontStr;
-            const tw = ctx.measureText(label).width;
+            const tw = measureTextWidthCached(ctx, label);
             ctx.restore();
 
             const pad = Math.max(4, Math.round(fvgFontSize * 0.65));
@@ -3378,7 +3450,7 @@ export function renderSmcOverlay(
           );
           const tlFontSize = getMtfFontSize(rawTlFontSize, tl.timeframeStr);
           ctx.font = `600 ${tlFontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-          const tw = ctx.measureText(fullTag).width;
+          const tw = measureTextWidthCached(ctx, fullTag);
 
           if (midX + tw / 2 >= 0 && midX - tw / 2 <= maxRenderX) {
             drawIctCleanLabel(ctx, fullTag, midX, midY - (tlFontSize * 0.5 + 4), 'center', strokeCol, activeDpr, 0.88);
@@ -4160,7 +4232,7 @@ export function renderSmcOverlay(
           const yOffset = isMultiObOs && isTF2 ? -(fontSize + 4) : 0;
 
           const drawLabel = (text: string, yCoord: number, color: string) => {
-            const textW = ctx.measureText(text).width + 6;
+            const textW = measureTextWidthCached(ctx, text) + 6;
             const ny = Math.max(fontSize + 4, Math.min(height - 34, yCoord + yOffset));
             if (maxRenderX - baseAnchorX >= 18) {
               const lx = Math.max(4, Math.min(baseAnchorX + 6, maxRenderX - textW - 4));
@@ -4611,7 +4683,7 @@ export function renderSmcOverlay(
               const priceStr = formatPrice(pat.invalidPrice, priceDecimals);
               const tagFont = Math.max(7.5, Math.round(fontSize * 0.8));
               ctx.font = `600 ${tagFont}px "JetBrains Mono", monospace`;
-              const textW = ctx.measureText(priceStr).width;
+              const textW = measureTextWidthCached(ctx, priceStr);
               const tagW = textW + 8;
               const tagH = tagFont + 5;
               const tagX = invLineRight + 2;
@@ -4810,7 +4882,7 @@ export function renderSmcOverlay(
           const formSuffix = isForming ? ' · forming' : '';
           const badgeText = `${isBull ? '▲' : '▼'} ${pat.patternName}${extraSuffix}${formSuffix}`;
           ctx.font = `600 ${badgeFont}px "Plus Jakarta Sans", sans-serif`;
-          const tw = ctx.measureText(badgeText).width;
+          const tw = measureTextWidthCached(ctx, badgeText);
           const bw = tw + 10;
           const bh = badgeFont + 6;
 
@@ -4986,7 +5058,7 @@ export function renderSmcOverlay(
 
         const effFont = isCompactZoom ? Math.max(6.5, tfFontSize - 1) : tfFontSize;
         ctx.font = `600 ${effFont}px "JetBrains Mono", "Plus Jakarta Sans", sans-serif`;
-        const textW = ctx.measureText(labelText).width;
+        const textW = measureTextWidthCached(ctx, labelText);
         const textH = effFont + 2;
 
         const labelCenterX = Math.max(
@@ -5577,7 +5649,7 @@ export function renderSmcOverlay(
                   const item = rightEdgeLabelAnchors[rIdx];
                   if (item.y < 14 || item.y > height - 14) continue;
                   if (placedRightYs.some((py) => Math.abs(py - item.y) < 13)) continue;
-                  const tw = ctx.measureText(item.text).width;
+                  const tw = measureTextWidthCached(ctx, item.text);
                   if (labelX + tw > maxRenderX - 3) continue;
                   placedRightYs.push(item.y);
                   drawIctCleanLabel(ctx, item.text, labelX, item.y, 'left', item.color, activeDpr, 0.78);
@@ -5687,7 +5759,7 @@ export function renderSmcOverlay(
                 if (boxW >= 46 && boxH >= effFont + 3) {
                   const poiTag = `${mk.isZeroLoss ? 'RE·ZL' : 'RE'} POI`;
                   ctx.font = `600 ${Math.max(7, effFont - 0.5)}px "JetBrains Mono", monospace`;
-                  const tw = ctx.measureText(poiTag).width;
+                  const tw = measureTextWidthCached(ctx, poiTag);
                   if (boxW >= tw + 12) {
                     drawIctCleanLabel(
                       ctx,
@@ -5758,7 +5830,7 @@ export function renderSmcOverlay(
               if (isUltraZoomedOut) continue;
 
               const textStr = `${mk.label}${mk.isZeroLoss && mk.label === 'RE' ? '·ZL' : ''}${tfSuffix}`;
-              const textW = ctx.measureText(textStr).width;
+              const textW = measureTextWidthCached(ctx, textStr);
               const textH = effFont + 2;
               const labelCX = Math.max(textW * 0.5 + 4, Math.min(maxRenderX - textW * 0.5 - 4, mk.x));
               let labelCY = isBull
@@ -5848,10 +5920,10 @@ export function renderSmcOverlay(
         });
 
         ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
-        let estMaxW = ctx.measureText(headerFull).width;
+        let estMaxW = measureTextWidthCached(ctx, headerFull);
         ctx.font = `600 ${rowFont}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
         for (const r of rows) {
-          estMaxW = Math.max(estMaxW, ctx.measureText(r.fullTxt).width);
+          estMaxW = Math.max(estMaxW, measureTextWidthCached(ctx, r.fullTxt));
         }
 
         const { startY, minSafeX } = resolveTopRightSummaryOrigin(estMaxW + 8);
@@ -5873,7 +5945,7 @@ export function renderSmcOverlay(
         if (curTopY + 6 < height - 24) {
           ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
           const headerTxt =
-            ctx.measureText(headerFull).width <= maxAllowedW ? headerFull : headerCompact;
+            measureTextWidthCached(ctx, headerFull) <= maxAllowedW ? headerFull : headerCompact;
           drawIctCleanLabel(
             ctx,
             headerTxt,
@@ -5892,7 +5964,7 @@ export function renderSmcOverlay(
           if (curTopY + 6 >= height - 24) break;
           const row = rows[i];
           const rowTxt =
-            ctx.measureText(row.fullTxt).width <= maxAllowedW ? row.fullTxt : row.compactTxt;
+            measureTextWidthCached(ctx, row.fullTxt) <= maxAllowedW ? row.fullTxt : row.compactTxt;
           drawIctCleanLabel(
             ctx,
             rowTxt,
@@ -5927,12 +5999,12 @@ export function renderSmcOverlay(
             const ph = phases[p];
             const isAct = ph === activePhase;
             const tok = p === phases.length - 1 ? ph : `${ph} · `;
-            const tokW = ctx.measureText(tok).width;
+            const tokW = measureTextWidthCached(ctx, tok);
             if (cursorX - tokW < minSafeX) break;
             drawIctCleanLabel(
               ctx,
               ph,
-              p === phases.length - 1 ? cursorX : cursorX - ctx.measureText(' · ').width,
+              p === phases.length - 1 ? cursorX : cursorX - measureTextWidthCached(ctx, ' · '),
               curTopY,
               'right',
               isAct ? headerDirCol : themePalette.mutedInk,
@@ -6138,7 +6210,7 @@ export function renderSmcOverlay(
           if (placedRightYs.some((py) => Math.abs(py - item.y) < 13)) continue;
           ctx.font = `600 ${item.fontSize}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
           const labelX = snapTextCoord(Math.min(maxRenderX - 6, item.x + 6), activeDpr);
-          const tw = ctx.measureText(item.text).width;
+          const tw = measureTextWidthCached(ctx, item.text);
           if (labelX + tw > maxRenderX - 3) continue;
           placedRightYs.push(item.y);
           drawIctCleanLabel(ctx, item.text, labelX, item.y, 'left', item.color, activeDpr, 0.88);
@@ -6277,25 +6349,25 @@ export function renderSmcOverlay(
 
           ctx.save();
           ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
-          let estMaxW = ctx.measureText(headerFull).width;
+          let estMaxW = measureTextWidthCached(ctx, headerFull);
           ctx.font = `600 ${rowFont}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
-          estMaxW = Math.max(estMaxW, ctx.measureText(stochFull).width);
+          estMaxW = Math.max(estMaxW, measureTextWidthCached(ctx, stochFull));
           ctx.font = `700 ${rowFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
-          estMaxW = Math.max(estMaxW, ctx.measureText(planFull).width);
+          estMaxW = Math.max(estMaxW, measureTextWidthCached(ctx, planFull));
 
           const { startY, minSafeX } = resolveTopRightSummaryOrigin(estMaxW + 14);
           const anchorX = maxRenderX - 10;
           const maxAllowedW = Math.max(60, anchorX - minSafeX);
 
           ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
-          const hTxt = ctx.measureText(headerFull).width <= maxAllowedW ? headerFull : headerCompact;
-          const hW = ctx.measureText(hTxt).width;
+          const hTxt = measureTextWidthCached(ctx, headerFull) <= maxAllowedW ? headerFull : headerCompact;
+          const hW = measureTextWidthCached(ctx, hTxt);
           ctx.font = `600 ${rowFont}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
-          const sTxt = ctx.measureText(stochFull).width <= maxAllowedW ? stochFull : stochCompact;
-          const sW = ctx.measureText(sTxt).width;
+          const sTxt = measureTextWidthCached(ctx, stochFull) <= maxAllowedW ? stochFull : stochCompact;
+          const sW = measureTextWidthCached(ctx, sTxt);
           ctx.font = `700 ${rowFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
-          const pTxt = ctx.measureText(planFull).width <= maxAllowedW ? planFull : planCompact;
-          const pW = ctx.measureText(pTxt).width;
+          const pTxt = measureTextWidthCached(ctx, planFull) <= maxAllowedW ? planFull : planCompact;
+          const pW = measureTextWidthCached(ctx, pTxt);
           const drawnMaxW = Math.max(hW, sW, pW);
 
           const curYStart = startY + 4;
@@ -6354,10 +6426,10 @@ export function renderSmcOverlay(
 
         ctx.save();
         ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
-        let estMaxW = ctx.measureText(mtfHeader).width;
+        let estMaxW = measureTextWidthCached(ctx, mtfHeader);
         ctx.font = `600 ${rowFont}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
         for (const fr of formattedRows) {
-          estMaxW = Math.max(estMaxW, ctx.measureText(fr.full).width);
+          estMaxW = Math.max(estMaxW, measureTextWidthCached(ctx, fr.full));
         }
 
         const { startY, minSafeX } = resolveTopRightSummaryOrigin(estMaxW + 14);
@@ -6389,16 +6461,16 @@ export function renderSmcOverlay(
         ctx.stroke();
 
         ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
-        const hTxt = ctx.measureText(mtfHeader).width <= maxAllowedW ? mtfHeader : 'RALLY MTF';
-        let drawnMaxW = ctx.measureText(hTxt).width;
+        const hTxt = measureTextWidthCached(ctx, mtfHeader) <= maxAllowedW ? mtfHeader : 'RALLY MTF';
+        let drawnMaxW = measureTextWidthCached(ctx, hTxt);
         drawIctCleanLabel(ctx, hTxt, anchorX, curYStart, 'right', themePalette.neutralInk, activeDpr, 0.92);
 
         let curY = curYStart;
         ctx.font = `600 ${rowFont}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
         for (const fr of formattedRows) {
           curY += rowGap;
-          const txt = ctx.measureText(fr.full).width <= maxAllowedW ? fr.full : fr.compact;
-          drawnMaxW = Math.max(drawnMaxW, ctx.measureText(txt).width);
+          const txt = measureTextWidthCached(ctx, fr.full) <= maxAllowedW ? fr.full : fr.compact;
+          drawnMaxW = Math.max(drawnMaxW, measureTextWidthCached(ctx, txt));
           drawIctCleanLabel(ctx, txt, anchorX, curY, 'right', fr.col, activeDpr, 0.9);
         }
 
@@ -6555,7 +6627,7 @@ export function renderSmcOverlay(
             ctx.font = `600 8px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
             const lbl = labelText;
             const lx = snapTextCoord(lastDrawnX + 5, activeDpr);
-            const tw = ctx.measureText(lbl).width;
+            const tw = measureTextWidthCached(ctx, lbl);
             const emaRect: LabelBoxRect = { left: lx, right: lx + tw, top: lastDrawnY - 6, bottom: lastDrawnY + 6 };
             if (lx + tw <= maxRenderX - 4 && (!dashSafeRect || !boxesOverlap(emaRect, dashSafeRect, 4))) {
               placedEmaEdgeYs.push(lastDrawnY);
@@ -6656,7 +6728,7 @@ export function renderSmcOverlay(
           if (worldBoxW >= 44 && activeHalf.h >= 11) {
             ctx.save();
             ctx.font = `600 8.5px "Plus Jakarta Sans", system-ui, sans-serif`;
-            const tw = ctx.measureText(ob.label).width;
+            const tw = measureTextWidthCached(ctx, ob.label);
             const lx = x1 + worldBoxW * 0.5;
             const ly = activeHalf.y + activeHalf.h * 0.5;
             const candidateRect: LabelBoxRect = {
@@ -6722,7 +6794,7 @@ export function renderSmcOverlay(
                 const revTxt = showTfBadge ? `REVERSAL · ${fibo.timeframeStr}` : 'REVERSAL ZONE';
                 ctx.save();
                 ctx.font = `600 ${Math.max(7.5, oteFontPx - 0.5)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-                const tw = ctx.measureText(revTxt).width;
+                const tw = measureTextWidthCached(ctx, revTxt);
                 const cx = xStart + worldW * 0.5;
                 const cy = rRect.y + rRect.h * 0.5;
                 const cRect: LabelBoxRect = {
@@ -6761,7 +6833,7 @@ export function renderSmcOverlay(
             if (settings.rallyShowOteTxt !== false && worldW >= 76 && oRect.h >= 12) {
               ctx.save();
               ctx.font = `600 ${oteFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
-              const tw = ctx.measureText(fibo.statusText).width;
+              const tw = measureTextWidthCached(ctx, fibo.statusText);
               const cx = xStart + worldW * 0.5;
               const ly = oRect.y + oRect.h * 0.5;
               const padH = Math.max(7, oteFontPx * 0.72);
@@ -6830,7 +6902,7 @@ export function renderSmcOverlay(
 
             ctx.save();
             ctx.font = `${isKey ? '600' : '500'} ${fiboFontPx}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
-            const tw = ctx.measureText(displayText).width;
+            const tw = measureTextWidthCached(ctx, displayText);
             const boxH = fiboFontPx + 4;
             const candRect: LabelBoxRect = {
               left: lblX,
@@ -6910,9 +6982,9 @@ export function renderSmcOverlay(
           if (segW >= 24) {
             ctx.font = `600 ${tgtFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
             const shortLbl = `${tgt.isHigh ? 'BSL' : 'SSL'}${tgt.tfSeconds !== gran ? ` · ${tgt.timeframeStr}` : ''}`;
-            const fullTw = ctx.measureText(tgt.label).width;
+            const fullTw = measureTextWidthCached(ctx, tgt.label);
             const chosen = segW >= fullTw + 10 ? tgt.label : shortLbl;
-            const chosenTw = ctx.measureText(chosen).width;
+            const chosenTw = measureTextWidthCached(ctx, chosen);
             const anchorX = crispX1 + 5;
             const labelOffset = Math.max(5.5, Math.ceil(tgtFontPx * 0.68));
             const labelCy = tgt.isHigh ? crispY - labelOffset : crispY + labelOffset;
@@ -6973,7 +7045,7 @@ export function renderSmcOverlay(
           ctx.fill();
 
           ctx.font = `700 ${sigFontPx}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
-          const tw = ctx.measureText(sig.label).width;
+          const tw = measureTextWidthCached(ctx, sig.label);
           const lh = sigFontPx + 2;
           const cx = sx;
           const cy = isBuy ? triBaseY + lh * 0.5 + 2 : triBaseY - lh * 0.5 - 2;
@@ -7107,7 +7179,7 @@ export function renderSmcOverlay(
 
         ctx.save();
         ctx.font = `${weight} ${fontPx}px "JetBrains Mono", "Plus Jakarta Sans", system-ui, sans-serif`;
-        const w = ctx.measureText(text).width;
+        const w = measureTextWidthCached(ctx, text);
         const h = fontPx + 2;
         const left =
           align === 'left' ? x : align === 'right' ? x - w : x - w * 0.5;
@@ -7480,7 +7552,7 @@ export function renderSmcOverlay(
         });
         ctx.save();
         ctx.font = `600 8px "JetBrains Mono", "Plus Jakarta Sans", system-ui, sans-serif`;
-        const maxRowW = rowTexts.reduce((acc, t) => Math.max(acc, ctx.measureText(t).width), 88);
+        const maxRowW = rowTexts.reduce((acc, t) => Math.max(acc, measureTextWidthCached(ctx, t)), 88);
         ctx.restore();
         const { startY } = resolveTopRightSummaryOrigin(Math.ceil(maxRowW + 20));
         const anchorX = maxRenderX - 12;

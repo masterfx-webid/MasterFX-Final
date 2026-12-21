@@ -8975,6 +8975,13 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     useEffect(() => {
       const spec = getToolPointSpec(activeDrawingToolId, penDrawType);
       if (!isPenMode) {
+        const hadPenDraft =
+          penPlacedPointsRef.current.length > 0 ||
+          lastPolyTapRef.current !== null ||
+          currentPenStrokeRef.current !== null ||
+          snapIndicatorRef.current !== null ||
+          hasAimedPointRef.current ||
+          activeCrosshairRef.current !== null;
         penPlacedPointsRef.current = [];
         lastPolyTapRef.current = null;
         currentPenStrokeRef.current = null;
@@ -8987,9 +8994,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           activeCrosshairRef.current = null;
         }
         setNativeCrosshairHidden(isDraggingStrokeRef.current);
-        renderPenCanvas();
-        const raf = requestAnimationFrame(() => renderPenCanvas());
-        return () => cancelAnimationFrame(raf);
+        if (hadPenDraft) {
+          schedulePenCanvasRender();
+        }
+        return;
       }
 
       if (!isCutMode && !isPenToolbarOpen && !spec.isFreehand) {
@@ -11721,15 +11729,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       } catch {
         // ignore
       }
-      try {
-        smcOverlayRenderRef.current?.();
-        if (penStrokesRef.current.length > 0 || currentPenStrokeRef.current !== null) {
-          schedulePenCanvasRender();
-        }
-      } catch {
-        // ignore
-      }
-    }, [computeBarCountdown, schedulePenCanvasRender]);
+    }, [computeBarCountdown]);
 
     const schedulePriceBadgeSync = useCallback(() => {
       if (badgeSyncRafRef.current !== null) return;
@@ -12174,7 +12174,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           } catch {
             // ignore
           }
-          updatePriceBadgePosition();
+          schedulePriceBadgeSync();
         } catch {
           // ignore
         }
@@ -12246,7 +12246,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const handlePointerMove = (e: PointerEvent) => {
         if (e.buttons > 0 || isUserDraggingRef.current) {
           lastUserInteractAtMsRef.current = Date.now();
-          updatePriceBadgePosition();
+          schedulePriceBadgeSync();
         }
         if (
           chartPanOrigin &&
@@ -12300,7 +12300,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
       const handleTouchMoveSync = (te: TouchEvent) => {
         lastUserInteractAtMsRef.current = Date.now();
-        updatePriceBadgePosition();
+        schedulePriceBadgeSync();
         if (
           (te.target as HTMLElement | null)?.closest(
             'button, input, textarea, select, form, #drawing_floating_toolbar, #favorite_drawing_tools_bar'
@@ -12339,13 +12339,13 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         tapOrigin = null;
         chartPanOrigin = null;
         touchPanOrigin = null;
-        updatePriceBadgePosition();
+        schedulePriceBadgeSync();
         scheduleVerticalSettleSync();
       };
 
       const handlePointerUp = (e: PointerEvent) => {
         isUserDraggingRef.current = false;
-        updatePriceBadgePosition();
+        schedulePriceBadgeSync();
         scheduleVerticalSettleSync();
 
         const isValidTap =
@@ -12429,14 +12429,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         ) {
           setDrawingToolbarVisible(false);
         }
-        updatePriceBadgePosition();
+        schedulePriceBadgeSync();
         scheduleVerticalSettleSync();
       };
 
       const handleDblClick = () => {
         hasUserAdjustedZoomRef.current = false;
         lastUserInteractAtMsRef.current = Date.now();
-        updatePriceBadgePosition();
+        schedulePriceBadgeSync();
         scheduleVerticalSettleSync();
       };
 
@@ -12480,7 +12480,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         spreadPriceLineRef.current = null;
         spreadLineStateRef.current = null;
       };
-    }, [updatePriceBadgePosition]);
+    }, [schedulePriceBadgeSync, updatePriceBadgePosition]);
 
     // Helper to compute / transform sanitized candles for active chart type
     const getTransformedCandles = useCallback(
@@ -13528,12 +13528,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
       if (incrementalSucceeded && lastCandle) {
         sanitizedCandlesRef.current = sanitized;
-        updatePriceBadgePosition();
         schedulePriceBadgeSync();
-        requestAnimationFrame(() => {
-          smcOverlayRenderRef.current?.();
-          economicMarkersRecomputeRef.current?.();
-        });
+        smcOverlayRenderRef.current?.();
+        economicMarkersRecomputeRef.current?.();
 
         lastDataSignatureRef.current = {
           symbolId: symbolInfo.id,
@@ -14459,23 +14456,45 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const outFlowBatches: KramatFlowPolygonBatch[] = [];
 
         if (currentSettings?.enabled && currentData) {
-          const activeSmcIds = getActiveSmcLayerIds(currentSettings);
-          const hiddenSmcSet = new Set(currentSettings.hiddenLayerIds || []);
-          const visibleSmcIds = hideIndicatorsRef.current
-            ? []
-            : activeSmcIds.filter((id) => !hiddenSmcSet.has(id));
-          const unifiedTopToBottom = getUnifiedLayerTokens(
-            currentSettings.layerOrder,
-            activeSmcIds,
-            penStrokesRef.current.map((s) => s.id)
-          );
-          const { smcCanvasTokens } = splitRenderStacks(unifiedTopToBottom, visibleSmcIds);
-          const strokeById = new Map<string, PenStroke>(penStrokesRef.current.map((s) => [s.id, s]));
+          const curLayerOrderRef = currentSettings.layerOrder;
+          const curHiddenIdsRef = currentSettings.hiddenLayerIds;
+          const curHideInd = hideIndicatorsRef.current;
+          const curPenStrokesRef = penStrokesRef.current;
+          if (
+            cachedRenderStack.settings !== currentSettings ||
+            cachedRenderStack.layerOrder !== curLayerOrderRef ||
+            cachedRenderStack.hiddenLayerIds !== curHiddenIdsRef ||
+            cachedRenderStack.hideIndicators !== curHideInd ||
+            cachedRenderStack.penStrokes !== curPenStrokesRef
+          ) {
+            const activeSmcIds = getActiveSmcLayerIds(currentSettings);
+            const hiddenSmcSet = new Set(curHiddenIdsRef || []);
+            const visibleSmcIds = curHideInd
+              ? []
+              : activeSmcIds.filter((id) => !hiddenSmcSet.has(id));
+            const unifiedTopToBottom = getUnifiedLayerTokens(
+              curLayerOrderRef,
+              activeSmcIds,
+              curPenStrokesRef.map((s) => s.id)
+            );
+            const { smcCanvasTokens } = splitRenderStacks(unifiedTopToBottom, visibleSmcIds);
+            const strokeById = new Map<string, PenStroke>(curPenStrokesRef.map((s) => [s.id, s]));
+            cachedRenderStack = {
+              settings: currentSettings,
+              layerOrder: curLayerOrderRef,
+              hiddenLayerIds: curHiddenIdsRef,
+              hideIndicators: curHideInd,
+              penStrokes: curPenStrokesRef,
+              smcCanvasTokens,
+              strokeById,
+              effectiveSmcSettings: curHideInd
+                ? { ...currentSettings, enabled: false }
+                : currentSettings,
+            };
+          }
+
           const smcAffine = getTimeScaleAffine(currentChart.timeScale());
           const smcDrawW = Math.max(0, width - rightMarginForSmc);
-          const effectiveSmcSettings = hideIndicatorsRef.current
-            ? { ...currentSettings, enabled: false }
-            : currentSettings;
 
           const liveTopHudClearance: SmcTopHudClearance | undefined =
             isPenDrawingActiveRef.current &&
@@ -14503,17 +14522,17 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             currentSeries,
             activeCandles,
             granularityRef.current,
-            effectiveSmcSettings,
+            cachedRenderStack.effectiveSmcSettings,
             currentData,
             isDarkThemeRef.current,
             metrics.dpr,
             {
               outFlowBatches,
               chartSettings: chartSettingsRef.current,
-              renderOrder: smcCanvasTokens,
+              renderOrder: cachedRenderStack.smcCanvasTokens,
               topHudClearance: liveTopHudClearance,
               onRenderStroke: (strokeId, targetCtx) => {
-                const st = strokeById.get(strokeId);
+                const st = cachedRenderStack.strokeById.get(strokeId);
                 if (!st) return;
                 targetCtx.save();
                 targetCtx.beginPath();
@@ -14558,39 +14577,61 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         paintKramatFlow();
       };
 
+      let cachedRenderStack: {
+        settings: SmcMtfSettings | null;
+        layerOrder: string[] | undefined;
+        hiddenLayerIds: string[] | undefined;
+        hideIndicators: boolean;
+        penStrokes: PenStroke[] | null;
+        smcCanvasTokens: string[];
+        strokeById: Map<string, PenStroke>;
+        effectiveSmcSettings: SmcMtfSettings;
+      } = {
+        settings: null,
+        layerOrder: undefined,
+        hiddenLayerIds: undefined,
+        hideIndicators: false,
+        penStrokes: null,
+        smcCanvasTokens: [],
+        strokeById: new Map(),
+        effectiveSmcSettings: smcSettingsRef.current,
+      };
+
       let rafId: number | null = null;
-      const scheduledRender = () => {
+      let pendingIncludePen = false;
+      const scheduledRender = (includePen = false) => {
+        if (includePen) pendingIncludePen = true;
         if (rafId !== null) return;
         rafId = requestAnimationFrame(() => {
+          const drawPen = pendingIncludePen;
+          pendingIncludePen = false;
           rafId = null;
           render();
+          if (drawPen) {
+            renderPenCanvasRef.current?.();
+          }
         });
       };
 
       kramatFlowRenderRef.current = paintKramatFlow;
-      smcOverlayRenderRef.current = scheduledRender;
+      smcOverlayRenderRef.current = () => scheduledRender(false);
       // Immediate initial paint
       render();
       schedulePenCanvasRender();
 
-      // High performance range-change renderer: coalesces both overlays into 1 RAF per frame
+      // Single coordinated RAF per frame for pan/zoom range changes (zero 1-frame skew between SMC & drawings)
       const onRangeChange = () => {
-        scheduledRender();
-        economicMarkersRecomputeRef.current?.();
-        if (
+        const hasPenOverlay =
           penStrokesRef.current.length > 0 ||
           currentPenStrokeRef.current !== null ||
-          activeCrosshairRef.current !== null
-        ) {
-          schedulePenCanvasRender();
-        }
+          activeCrosshairRef.current !== null;
+        scheduledRender(hasPenOverlay);
+        economicMarkersRecomputeRef.current?.();
       };
 
       try {
         chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange);
         chart.timeScale().subscribeVisibleTimeRangeChange(onRangeChange);
-        // Crosshair move ONLY updates SMC overlay hover indicators, never re-renders pen drawings
-        chart.subscribeCrosshairMove(scheduledRender);
       } catch {
         // ignore subscription race
       }
@@ -14676,7 +14717,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         try {
           chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange);
           chart.timeScale().unsubscribeVisibleTimeRangeChange(onRangeChange);
-          chart.unsubscribeCrosshairMove(scheduledRender);
         } catch {
           // ignore
         }
@@ -14904,6 +14944,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           isDarkTheme ? (chartSettings.theme === 'black' ? 'bg-[#000000]' : 'bg-[#0e1117]') : 'bg-[#f6f2e9]'
         } ${isCutMode ? 'cursor-crosshair' : 'cursor-default'}`}
         style={{
+          contain: 'layout style paint',
           backgroundColor: isDarkTheme
             ? (chartSettings.backgroundColor || (chartSettings.theme === 'black' ? '#000000' : '#0e1117'))
             : (!chartSettings.backgroundColor ||

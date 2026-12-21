@@ -58,7 +58,7 @@ export function getAdaptiveChartDpr(cssWidth: number, cssHeight: number): number
     } else if (deviceMemory !== undefined && deviceMemory <= 4) {
       maxPixelBudget = 5_400_000; // ~21 MB RGBA per canvas
     } else {
-      maxPixelBudget = 8_500_000; // Flagship mobile / iPad / tablet
+      maxPixelBudget = 6_500_000; // Flagship mobile / iPad / tablet (keeps native 3x on iPhone Pro Max)
     }
   }
 
