@@ -46,7 +46,6 @@ import {
   doesSignalMatchIndicatorConfig,
   formatSignalTimeframeLabel,
   getDefaultSlTpConfigForSymbol,
-  getPipMultiplier,
   getStrategyBotRules,
   getStrategySlTpConfig,
   getStrategySymbolId,
@@ -55,17 +54,10 @@ import {
   normalizeIndicatorSettings,
 } from '../services/autoSignalEngine';
 import {
-  isBotOrderComment,
   isBrokerTradeConsistentWithSignal,
   isRecordScopedToSignalAndAccount,
   matchesBotOrderComment,
-  parseTradeTimeSec,
 } from '../services/botOrderMatcher';
-import {
-  isStopGridOrderComment,
-  stopGridBotService,
-  StopGridServiceSnapshot,
-} from '../services/stopGridBotService';
 import {
   evaluateInstitutionalSidewaysGuard,
   getInstitutionalSpreadBaseline,
@@ -89,16 +81,6 @@ import {
   SignalHistoryPeriodBar,
 } from './SignalHistoryPeriodPanel';
 import { SignalIndicatorDetailHub } from './SignalIndicatorDetailHub';
-import {
-  StopGridStrategyCard,
-  StopGridStrategyDetailPage,
-} from './StopGridStrategyPanel';
-import {
-  BbmaHelpId,
-  BbmaTooltipContext,
-  BbmaTooltipPanel,
-  BbmaTooltipTrigger,
-} from './BbmaSettingTooltip';
 import {
   IndicatorCardEquityGraph,
   IndicatorEquityPoint,
@@ -150,7 +132,6 @@ type SignalPageScreen =
   | 'history_settings'
   | 'settings'
   | 'indicator_edit'
-  | 'stop_grid_edit'
   | 'bot_settings'
   | 'vps_settings'
   | 'mt_settings';
@@ -517,20 +498,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [vpsSnapshot, setVpsSnapshot] = useState<VpsServiceSnapshot>(() =>
     vpsAutoTradeService.getSnapshot()
   );
-  const [stopGridSnapshot, setStopGridSnapshot] = useState<StopGridServiceSnapshot>(() =>
-    stopGridBotService.getSnapshot()
-  );
-  const [symbolPickerTarget, setSymbolPickerTarget] = useState<'indicator' | 'stop_grid'>('indicator');
   const [mtManualBusyId, setMtManualBusyId] = useState<string | null>(null);
   const [heroTickerPrice, setHeroTickerPrice] = useState<number | null>(null);
   const [mtQuoteTickSeq, setMtQuoteTickSeq] = useState(0);
   const [sidewaysPreviewTick, setSidewaysPreviewTick] = useState(0);
   const [screen, setScreen] = useState<SignalPageScreen>('main');
   const [editingIndicator, setEditingIndicator] = useState<AutoSignalIndicatorKey>('bbma');
-  const [activeBbmaHelpId, setActiveBbmaHelpId] = useState<BbmaHelpId | null>(null);
-  const toggleBbmaHelp = (id: BbmaHelpId) => {
-    setActiveBbmaHelpId((prev) => (prev === id ? null : id));
-  };
   const [isResettingIndicator, setIsResettingIndicator] = useState(false);
   const [returnScreen, setReturnScreen] = useState<'main' | 'history'>('main');
   const [mtReturnScreen, setMtReturnScreen] = useState<
@@ -732,12 +705,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     const unsubSignals = autoSignalService.subscribe((next) => {
       setSnapshot(next);
     });
-    const unsubStopGrid = stopGridBotService.subscribe((next) => {
-      setStopGridSnapshot(next);
-    });
     return () => {
       unsubSignals();
-      unsubStopGrid();
     };
   }, [isActive]);
 
@@ -1199,37 +1168,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         merged.set(k, r);
       }
     }
-    const existingGridTickets = new Set<string>();
-    for (const r of merged.values()) {
-      if (r.timeframeLabel === 'GRID' && r.ticket !== undefined && r.ticket !== null) {
-        existingGridTickets.add(String(r.ticket).trim());
-      }
-    }
-    for (const log of stopGridSnapshot.logs) {
-      const ticketStr = log.ticket !== undefined && log.ticket !== null ? String(log.ticket).trim() : '';
-      if (ticketStr && existingGridTickets.has(ticketStr)) continue;
-      const rec: MtAutoTradeRecord = {
-        signalId: log.id,
-        accountNumber: log.accountNumber,
-        platform: log.platform,
-        comment: log.comment,
-        symbolCode: log.symbolCode,
-        brokerSymbol: log.brokerSymbol,
-        side: log.side,
-        timeframeLabel: 'GRID',
-        lots: log.lots,
-        ticket: log.ticket,
-        entryPrice: log.price,
-        stopLoss: log.stopLoss,
-        takeProfit: log.takeProfit,
-        status: log.status,
-        note: log.note,
-        createdAtMs: log.createdAtMs,
-      };
-      merged.set(makeKey(rec), rec);
-    }
     return Array.from(merged.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
-  }, [mtSnapshot.records, vpsSnapshot.status?.records, stopGridSnapshot.logs]);
+  }, [mtSnapshot.records, vpsSnapshot.status?.records]);
 
   const autoRecordsBySignalId = useMemo(() => {
     const map = new Map<string, MtAutoTradeRecord[]>();
@@ -1825,108 +1765,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         return resolveCanonicalSymbolCode(s.symbolCode) === targetCanon;
       });
 
-      const matchingToday: AutoSignalItem[] = [];
-      if (isMtConnected && mtClosedTrades.length > 0) {
-        const activeAccount = String(mtSession?.accountNumber || '').trim();
-        const trustedTicketSet = new Set<string>();
-        for (const rec of combinedAutoRecords) {
-          if (rec.status !== 'ordered' && rec.status !== 'closed') continue;
-          if (activeAccount && rec.accountNumber && rec.accountNumber !== activeAccount) continue;
-          if (rec.primaryIndicator && rec.primaryIndicator !== key) continue;
-          const tk = String(rec.ticket || '').trim();
-          if (tk && tk !== '0' && !tk.startsWith('opt_')) trustedTicketSet.add(tk);
-        }
-        const dayStart = new Date();
-        dayStart.setHours(0, 0, 0, 0);
-        const dayStartSec = Math.floor(dayStart.getTime() / 1000);
-        for (const t of mtClosedTrades) {
-          if (t.state !== 'closed') continue;
-          const tk = String(t.ticket || '').trim();
-          if (!tk || tk === '0' || tk.startsWith('opt_')) continue;
-          if (isStopGridOrderComment(t.comment)) continue;
-          const isBotTrade = isBotOrderComment(t.comment) || trustedTicketSet.has(tk);
-          if (!isBotTrade) continue;
-          const symCode = resolveCanonicalSymbolCode(t.symbol) || t.symbol.toUpperCase();
-          if (symCode !== targetCanon) continue;
-          const closeParsed = parseTradeTimeSec(t.closeTime) || parseTradeTimeSec(t.openTime);
-          const closeSec = closeParsed?.sec ?? 0;
-          if (closeSec < dayStartSec) continue;
-          const openParsed = parseTradeTimeSec(t.openTime);
-          const openSec = openParsed?.sec ?? closeSec;
-          const isSell = String(t.type || '').toUpperCase().includes('SELL');
-          const openPx = Number(t.openPrice || 0);
-          const closePx = Number(t.closePrice || 0);
-          const symDigits =
-            stratSym.decimals ?? (symCode === 'XAUUSD' ? 2 : symCode.includes('JPY') ? 3 : 5);
-          const pipSize = getPipMultiplier(
-            symCode,
-            symDigits,
-            stratSym.pipSize,
-            stratSym.category,
-            openPx || closePx || undefined
-          );
-          const resPips =
-            openPx > 0 && closePx > 0 && pipSize > 0
-              ? Number((((isSell ? openPx - closePx : closePx - openPx) / pipSize)).toFixed(1))
-              : 0;
-          const isWin = resPips > 0 || (resPips === 0 && Number(t.netProfit ?? 0) > 0);
-          const slVal = Number(t.stopLoss || 0);
-          const tpVal = Number(t.takeProfit || 0);
-          const riskDist = slVal > 0 && openPx > 0 ? Math.abs(openPx - slVal) : 0;
-          const resR =
-            riskDist > 0 && openPx > 0 && closePx > 0
-              ? Number((((isSell ? openPx - closePx : closePx - openPx) / riskDist)).toFixed(2))
-              : isWin
-                ? 1
-                : -1;
-          matchingToday.push({
-            id: `mt_${tk}`,
-            symbolId: stratSym.id,
-            symbolCode: symCode,
-            symbolName: stratSym.name || symCode,
-            decimals: symDigits,
-            pipSize,
-            timeframeSec: 60,
-            timeframeLabel: 'MT',
-            side: isSell ? 'SELL' : 'BUY',
-            zoneTouchTime: openSec,
-            confirmCandleTime: openSec,
-            createdAtSec: openSec,
-            entryPrice: openPx,
-            slPrice: slVal,
-            slEnabled: Boolean(slVal),
-            tp1Enabled: true,
-            tp2Enabled: false,
-            tp3Enabled: false,
-            beEnabled: false,
-            beTriggered: false,
-            atrValue: 0,
-            rrRatio: 2,
-            tp1Price: tpVal,
-            tp2Price: 0,
-            tp3Price: 0,
-            zoneTop: openPx,
-            zoneBottom: openPx,
-            primaryIndicator: key,
-            indicators: [key],
-            zonesUsed: [],
-            reasons: [`Order MetaTrader #${tk}`],
-            status: isWin ? 'TP1' : 'SL',
-            activatedAtSec: openSec,
-            tp1HitAtSec: isWin ? closeSec : undefined,
-            slHitAtSec: isWin ? undefined : closeSec,
-            closedAtSec: closeSec,
-            closedReason: isWin ? 'tp' : 'sl',
-            closedPrice: closePx,
-            isClosed: true,
-            resultPips: resPips,
-            resultR: resR,
-            verificationMethod: 'live_tick',
-            isHistoricalReconstruction: false,
-            lastEvaluatedAtSec: closeSec,
-          });
-        }
-      }
+      const dailySignals = autoSignalService.filterTodaySignals(stratScopedSignals);
+      const isolatedCfg: AutoSignalIndicatorSettings = {
+        bbma: { ...normInd.bbma, enabled: key === 'bbma' },
+      };
+      const matchingToday = dailySignals.filter((sig) =>
+        doesSignalMatchIndicatorConfig(sig, key, isolatedCfg, {
+          checkClosedConfig: true,
+          ignoreSymbolMatch: true,
+        })
+      );
 
       const stats = autoSignalService.computeStats(matchingToday);
       const chronological = [...matchingToday].sort((a, b) => {
@@ -1984,16 +1832,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
 
     return map;
-  }, [
-    isActive,
-    screen,
-    resolveStrategySymbol,
-    snapshot.indicatorConfig,
-    isMtConnected,
-    mtSession?.accountNumber,
-    mtClosedTrades,
-    combinedAutoRecords,
-  ]);
+  }, [isActive, screen, snapshot.signals, resolveStrategySymbol, snapshot.indicatorConfig]);
 
   const sortedIndicatorOrder = useMemo(() => {
     if (!isActive || screen !== 'settings') {
@@ -2138,19 +1977,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       });
     }
     const sortedTfs = Array.from(activeTfSet).sort((a, b) => a - b);
-    const sgCfgSummary = stopGridSnapshot.config;
-    const sgModeLabel =
-      sgCfgSummary.directionMode === 'straddle'
-        ? 'Dua Arah'
-        : sgCfgSummary.directionMode === 'sell_only'
-          ? 'Sell Stop'
-          : 'Buy Stop';
-    const sgSummaryLine = `${sgModeLabel} · ${sgCfgSummary.lotSize.toFixed(2)} lot × ${sgCfgSummary.layerCount} · Step ${sgCfgSummary.layerStepPips}p · SL ${sgCfgSummary.initialSlPips}p · Trail ${sgCfgSummary.trailingEnabled ? `${sgCfgSummary.trailingDistancePips}p` : 'OFF'}`;
     const tfText =
       enabledIndicatorCount === 0
-        ? sgCfgSummary.enabled
-          ? `Breakout Stop Grid · ${sgSummaryLine}`
-          : 'Semua Strategi Nonaktif'
+        ? 'Semua Strategi Nonaktif'
         : hasWildcardTf
           ? sortedTfs.length > 0
             ? `Semua TF (${sortedTfs.map(formatSignalTimeframeLabel).join(', ')})`
@@ -2220,198 +2049,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     [snapshot.indicatorConfig]
   );
 
-  const isStopGridSignal = React.useCallback(
-    (sig: AutoSignalItem): boolean =>
-      sig.timeframeLabel === 'STOP GRID' ||
-      sig.timeframeLabel === 'GRID' ||
-      sig.id.startsWith('sg_') ||
-      String(sig.reasons?.[0] || '').includes('Breakout Stop Grid'),
-    []
-  );
-
-  // Build live AutoSignalItem entries from active Stop Grid open trades & pending orders
-  const stopGridLiveOrderSignals = useMemo<AutoSignalItem[]>(() => {
-    if (!isMtConnected || !mtSession) return [];
-    const openMatches = stopGridBotService.getMatchingOpenTrades(
-      mtOpenTrades,
-      mtSession.accountNumber,
-      mtSession.platform
-    );
-    const pendingMatches = stopGridBotService.getMatchingPendingOrders(
-      mtPendingOrders,
-      mtSession.accountNumber,
-      mtSession.platform
-    );
-    const out: AutoSignalItem[] = [];
-    const nowSec = Math.floor(Date.now() / 1000);
-    for (const t of openMatches) {
-      const tk = String(t.ticket || '').trim();
-      const symCode = resolveCanonicalSymbolCode(t.symbol) || t.symbol.toUpperCase();
-      const matchedSym = findAnySymbol(symCode, accountSymbols);
-      const symDigits =
-        matchedSym?.decimals ?? (symCode === 'XAUUSD' ? 2 : symCode.includes('JPY') ? 3 : 5);
-      const isSell = String(t.type || '').toUpperCase().includes('SELL');
-      const openPx = Number(t.openPrice || 0);
-      const pipSize = getPipMultiplier(
-        symCode,
-        symDigits,
-        matchedSym?.pipSize,
-        matchedSym?.category,
-        openPx || undefined
-      );
-      const openParsed = parseTradeTimeSec(t.openTime);
-      const openSec = openParsed?.sec ?? nowSec;
-      const slVal = Number(t.stopLoss || 0);
-      const tpVal = Number(t.takeProfit || 0);
-      out.push({
-        id: `sg_open_${tk}`,
-        symbolId: matchedSym?.id || `bq_${symCode}`,
-        symbolCode: symCode,
-        symbolName: matchedSym?.name || symCode,
-        decimals: symDigits,
-        pipSize,
-        timeframeSec: 60,
-        timeframeLabel: 'STOP GRID',
-        side: isSell ? 'SELL' : 'BUY',
-        zoneTouchTime: openSec,
-        confirmCandleTime: openSec,
-        createdAtSec: openSec,
-        entryPrice: openPx,
-        slPrice: slVal,
-        slEnabled: Boolean(slVal),
-        tp1Enabled: Boolean(tpVal),
-        tp2Enabled: false,
-        tp3Enabled: false,
-        beEnabled: stopGridSnapshot.config.breakevenEnabled,
-        beTriggered: false,
-        atrValue: 0,
-        rrRatio: 2,
-        tp1Price: tpVal,
-        tp2Price: 0,
-        tp3Price: 0,
-        zoneTop: openPx,
-        zoneBottom: openPx,
-        primaryIndicator: 'bbma',
-        indicators: [],
-        zonesUsed: [],
-        reasons: [`Breakout Stop Grid · Tiket #${tk}`],
-        status: 'RUNNING',
-        activatedAtSec: openSec,
-        isClosed: false,
-        resultPips: 0,
-        resultR: 0,
-        verificationMethod: 'live_tick',
-        isHistoricalReconstruction: false,
-        lastEvaluatedAtSec: nowSec,
-      });
-    }
-    for (const p of pendingMatches) {
-      const tk = String(p.ticket || '').trim();
-      const symCode = resolveCanonicalSymbolCode(p.symbol) || p.symbol.toUpperCase();
-      const matchedSym = findAnySymbol(symCode, accountSymbols);
-      const symDigits =
-        matchedSym?.decimals ?? (symCode === 'XAUUSD' ? 2 : symCode.includes('JPY') ? 3 : 5);
-      const isSell = String(p.side || p.orderType || '').toUpperCase().includes('SELL');
-      const openPx = Number(p.openPrice || 0);
-      const pipSize = getPipMultiplier(
-        symCode,
-        symDigits,
-        matchedSym?.pipSize,
-        matchedSym?.category,
-        openPx || undefined
-      );
-      const openParsed = parseTradeTimeSec(p.openTime);
-      const openSec = openParsed?.sec ?? nowSec;
-      const slVal = Number(p.stopLoss || 0);
-      const tpVal = Number(p.takeProfit || 0);
-      out.push({
-        id: `sg_pend_${tk}`,
-        symbolId: matchedSym?.id || `bq_${symCode}`,
-        symbolCode: symCode,
-        symbolName: matchedSym?.name || symCode,
-        decimals: symDigits,
-        pipSize,
-        timeframeSec: 60,
-        timeframeLabel: 'STOP GRID',
-        side: isSell ? 'SELL' : 'BUY',
-        zoneTouchTime: openSec,
-        confirmCandleTime: openSec,
-        createdAtSec: openSec,
-        entryPrice: openPx,
-        slPrice: slVal,
-        slEnabled: Boolean(slVal),
-        tp1Enabled: Boolean(tpVal),
-        tp2Enabled: false,
-        tp3Enabled: false,
-        beEnabled: stopGridSnapshot.config.breakevenEnabled,
-        beTriggered: false,
-        atrValue: 0,
-        rrRatio: 2,
-        tp1Price: tpVal,
-        tp2Price: 0,
-        tp3Price: 0,
-        zoneTop: openPx,
-        zoneBottom: openPx,
-        primaryIndicator: 'bbma',
-        indicators: [],
-        zonesUsed: [],
-        reasons: [`Breakout Stop Grid · Pending #${tk}`],
-        status: 'PENDING',
-        activatedAtSec: openSec,
-        isClosed: false,
-        resultPips: 0,
-        resultR: 0,
-        verificationMethod: 'live_tick',
-        isHistoricalReconstruction: false,
-        lastEvaluatedAtSec: nowSec,
-      });
-    }
-    return out;
-  }, [
-    isMtConnected,
-    mtSession,
-    mtOpenTrades,
-    mtPendingOrders,
-    stopGridSnapshot.logs,
-    stopGridSnapshot.config.breakevenEnabled,
-    accountSymbols,
-  ]);
-
   // Main Screen: Hero live signal = active (RUNNING > fresh PENDING > open bot-managed order).
   const heroSignal = useMemo(() => {
     if (!isActive || screen !== 'main') return null;
     const filtered = applySecondaryFilters(symbolScopedSignals);
-    const hasEnabledInd = SIGNAL_INDICATOR_ORDER.some((k) => Boolean(snapshot.indicatorConfig[k]?.enabled));
-    if (!hasEnabledInd && stopGridSnapshot.config.enabled) {
-      const sgRunning = stopGridLiveOrderSignals.find((s) => s.status === 'RUNNING');
-      if (sgRunning) return sgRunning;
-      const sgPending = stopGridLiveOrderSignals.find((s) => s.status === 'PENDING');
-      if (sgPending) return sgPending;
-    }
     const running = filtered.find(
       (s) => !s.isClosed && (s.status === 'RUNNING' || s.status === 'TP1' || s.status === 'TP2')
     );
     if (running) return running;
-    const sgRunning = stopGridLiveOrderSignals.find((s) => s.status === 'RUNNING');
-    if (sgRunning) return sgRunning;
     const pending = filtered.find((s) => s.status === 'PENDING' && !s.isClosed);
     if (pending) return pending;
-    const sgPending = stopGridLiveOrderSignals.find((s) => s.status === 'PENDING');
-    if (sgPending) return sgPending;
     const activeBotMatched = filtered.find((s) => getSignalBotOrderMatch(s)?.state === 'active');
     if (activeBotMatched) return activeBotMatched;
     return null;
-  }, [
-    isActive,
-    screen,
-    symbolScopedSignals,
-    applySecondaryFilters,
-    mtOpenTrades,
-    combinedAutoRecords,
-    snapshot.indicatorConfig,
-    stopGridSnapshot.config.enabled,
-    stopGridLiveOrderSignals,
-  ]);
+  }, [isActive, screen, symbolScopedSignals, applySecondaryFilters, mtOpenTrades, combinedAutoRecords]);
 
   heroSymbolIdRef.current = heroSignal?.symbolId ?? activeTargetSymbol.id;
 
@@ -2603,171 +2254,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     mtQuoteTickSeq,
   ]);
 
-  const mtExecutedHistorySignals = useMemo<AutoSignalItem[]>(() => {
-    if (!isMtConnected || !mtSession || mtClosedTrades.length === 0) {
-      return [];
-    }
-    const activeAccount = String(mtSession.accountNumber || '').trim();
-    const trustedTicketMap = new Map<string, MtAutoTradeRecord>();
-    for (const rec of combinedAutoRecords) {
-      if (rec.status !== 'ordered' && rec.status !== 'closed') continue;
-      if (activeAccount && rec.accountNumber && rec.accountNumber !== activeAccount) continue;
-      const tk = String(rec.ticket || '').trim();
-      if (tk && tk !== '0' && !tk.startsWith('opt_')) {
-        trustedTicketMap.set(tk, rec);
-      }
-    }
-    const out: AutoSignalItem[] = [];
-    for (const t of mtClosedTrades) {
-      if (t.state !== 'closed') continue;
-      const tk = String(t.ticket || '').trim();
-      if (!tk || tk === '0' || tk.startsWith('opt_')) continue;
-      const matchedRec = trustedTicketMap.get(tk);
-      const isSg =
-        isStopGridOrderComment(t.comment) ||
-        matchedRec?.timeframeLabel === 'GRID' ||
-        matchedRec?.timeframeLabel === 'STOP GRID';
-      const isBot = isSg || isBotOrderComment(t.comment) || Boolean(matchedRec);
-      if (!isBot) continue;
-
-      const hasAnyEnabledInd = SIGNAL_INDICATOR_ORDER.some((k) =>
-        Boolean(snapshot.indicatorConfig[k]?.enabled)
-      );
-      if (!isSg && !hasAnyEnabledInd && stopGridSnapshot.config.enabled) {
-        continue;
-      }
-
-      const symCode = resolveCanonicalSymbolCode(t.symbol) || t.symbol.toUpperCase();
-      const matchedSym = findAnySymbol(symCode, accountSymbols);
-      const symDigits =
-        matchedSym?.decimals ?? (symCode === 'XAUUSD' ? 2 : symCode.includes('JPY') ? 3 : 5);
-      const isSell = String(t.type || '').toUpperCase().includes('SELL');
-      const openPx = Number(t.openPrice || 0);
-      const closePx = Number(t.closePrice || 0);
-      const pipSize = getPipMultiplier(
-        symCode,
-        symDigits,
-        matchedSym?.pipSize,
-        matchedSym?.category,
-        openPx || closePx || undefined
-      );
-      const resPips =
-        openPx > 0 && closePx > 0 && pipSize > 0
-          ? Number((((isSell ? openPx - closePx : closePx - openPx) / pipSize)).toFixed(1))
-          : 0;
-      const openParsed = parseTradeTimeSec(t.openTime);
-      const closeParsed = parseTradeTimeSec(t.closeTime) || openParsed;
-      const openSec = openParsed?.sec ?? 0;
-      const closeSec = closeParsed?.sec ?? openSec;
-      const isWin = resPips > 0 || (resPips === 0 && Number(t.netProfit ?? 0) > 0);
-      const slVal = Number(t.stopLoss || 0);
-      const tpVal = Number(t.takeProfit || 0);
-      const riskDist = slVal > 0 && openPx > 0 ? Math.abs(openPx - slVal) : 0;
-      const resR =
-        riskDist > 0 && openPx > 0 && closePx > 0
-          ? Number((((isSell ? openPx - closePx : closePx - openPx) / riskDist)).toFixed(2))
-          : isWin
-            ? 1
-            : -1;
-
-      out.push({
-        id: `mt_${tk}`,
-        symbolId: matchedSym?.id || `bq_${symCode}`,
-        symbolCode: symCode,
-        symbolName: matchedSym?.name || symCode,
-        decimals: symDigits,
-        pipSize,
-        timeframeSec: 60,
-        timeframeLabel: isSg ? 'STOP GRID' : matchedRec?.timeframeLabel || 'MT',
-        side: isSell ? 'SELL' : 'BUY',
-        zoneTouchTime: openSec,
-        confirmCandleTime: openSec,
-        createdAtSec: closeSec || openSec,
-        entryPrice: openPx,
-        slPrice: slVal,
-        slEnabled: Boolean(slVal),
-        tp1Enabled: true,
-        tp2Enabled: false,
-        tp3Enabled: false,
-        beEnabled: false,
-        beTriggered: false,
-        atrValue: 0,
-        rrRatio: 2,
-        tp1Price: tpVal,
-        tp2Price: 0,
-        tp3Price: 0,
-        zoneTop: openPx,
-        zoneBottom: openPx,
-        primaryIndicator: matchedRec?.primaryIndicator || 'bbma',
-        indicators: isSg
-          ? []
-          : matchedRec?.primaryIndicator
-            ? [matchedRec.primaryIndicator]
-            : [],
-        zonesUsed: [],
-        reasons: [
-          isSg
-            ? `Breakout Stop Grid · Tiket #${tk}`
-            : `Order Bot MetaTrader · Tiket #${tk}`,
-        ],
-        status: isWin ? 'TP1' : 'SL',
-        activatedAtSec: openSec,
-        tp1HitAtSec: isWin ? (closeSec || openSec) : undefined,
-        slHitAtSec: isWin ? undefined : (closeSec || openSec),
-        closedAtSec: closeSec || openSec,
-        closedReason: isWin ? 'tp' : 'sl',
-        closedPrice: closePx,
-        isClosed: true,
-        resultPips: resPips,
-        resultR: resR,
-        verificationMethod: 'live_tick',
-        isHistoricalReconstruction: false,
-        lastEvaluatedAtSec: closeSec || openSec,
-      });
-    }
-    return out.sort((a, b) => (b.closedAtSec ?? b.createdAtSec) - (a.closedAtSec ?? a.createdAtSec));
-  }, [
-    isMtConnected,
-    mtSession,
-    mtClosedTrades,
-    combinedAutoRecords,
-    accountSymbols,
-    snapshot.indicatorConfig,
-    stopGridSnapshot.config.enabled,
-  ]);
-
-  // Main Screen: "ROBOT HARI INI" includes active indicator signals and Stop Grid MT orders
+  // Main Screen: "SINYAL HARI INI" uses all today's SMC signals
   const mainTodayFiltered = useMemo(() => {
     if (!isActive || (screen !== 'main' && !(screen === 'settings' && returnScreen === 'main'))) {
       return [];
     }
     const todayRaw = autoSignalService.filterTodaySignals(symbolScopedSignals);
-    const indicatorToday = applySecondaryFilters(todayRaw);
-    const sgTodayClosed = stopGridSnapshot.config.enabled
-      ? autoSignalService.filterTodaySignals(
-          mtExecutedHistorySignals.filter((s) => isStopGridSignal(s))
-        )
-      : [];
-    const sgLive =
-      stopGridSnapshot.config.enabled || stopGridLiveOrderSignals.length > 0
-        ? stopGridLiveOrderSignals
-        : [];
-    const hasEnabledInd = SIGNAL_INDICATOR_ORDER.some((k) => Boolean(snapshot.indicatorConfig[k]?.enabled));
-    const combined = hasEnabledInd
-      ? [...sgLive, ...indicatorToday, ...sgTodayClosed]
-      : [...sgLive, ...sgTodayClosed];
-    return combined.sort((a, b) => (b.closedAtSec ?? b.createdAtSec) - (a.closedAtSec ?? a.createdAtSec));
+    return applySecondaryFilters(todayRaw);
   }, [
     isActive,
     screen,
     returnScreen,
     applySecondaryFilters,
     symbolScopedSignals,
-    stopGridSnapshot.config.enabled,
-    stopGridLiveOrderSignals,
-    mtExecutedHistorySignals,
-    isStopGridSignal,
-    snapshot.indicatorConfig,
   ]);
 
   const todayStats = useMemo(() => {
@@ -2788,62 +2287,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     [historyPeriodMode, historyCustomStartDate, historyCustomEndDate]
   );
 
-  const stopGridSymbol = useMemo(
-    () =>
-      findAnySymbol(
-        stopGridSnapshot.config.symbolId.replace(/^bq_broker_/, '').replace(/^bq_/, ''),
-        accountSymbols
-      ) ||
-      ALL_SYMBOLS.find((s) => s.id === stopGridSnapshot.config.symbolId) ||
-      currentSymbol,
-    [stopGridSnapshot.config.symbolId, accountSymbols, currentSymbol]
-  );
-
-  const stopGridPendingOrders = useMemo(
-    () =>
-      isMtConnected && mtSession
-        ? stopGridBotService.getMatchingPendingOrders(
-            mtPendingOrders,
-            mtSession.accountNumber,
-            mtSession.platform
-          )
-        : [],
-    [isMtConnected, mtSession, mtPendingOrders, stopGridSnapshot.logs]
-  );
-
-  const stopGridOpenTrades = useMemo(
-    () =>
-      isMtConnected && mtSession
-        ? stopGridBotService.getMatchingOpenTrades(
-            mtOpenTrades,
-            mtSession.accountNumber,
-            mtSession.platform
-          )
-        : [],
-    [isMtConnected, mtSession, mtOpenTrades, stopGridSnapshot.logs]
-  );
-
-  const stopGridClosedTrades = useMemo(
-    () =>
-      isMtConnected && mtSession
-        ? stopGridBotService.getMatchingClosedTrades(
-            mtClosedTrades,
-            mtSession.accountNumber,
-            mtSession.platform
-          )
-        : [],
-    [isMtConnected, mtSession, mtClosedTrades, stopGridSnapshot.logs]
-  );
-
-  const stopGridStats = useMemo(
-    () =>
-      stopGridBotService.computeStatsFromClosedTrades(
-        stopGridClosedTrades,
-        stopGridOpenTrades.length
-      ),
-    [stopGridClosedTrades, stopGridOpenTrades.length]
-  );
-
   const isHistoryContext =
     screen === 'history' ||
     screen === 'history_settings' ||
@@ -2853,11 +2296,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     if (!isActive || !isHistoryContext) {
       return { daily: 0, weekly: 0, custom: 0 };
     }
+    const base = applySecondaryFilters(symbolScopedSignals);
     return {
-      daily: autoSignalService.filterSignalsByPeriod(mtExecutedHistorySignals, 'daily').length,
-      weekly: autoSignalService.filterSignalsByPeriod(mtExecutedHistorySignals, 'weekly').length,
+      daily: autoSignalService.filterSignalsByPeriod(base, 'daily').length,
+      weekly: autoSignalService.filterSignalsByPeriod(base, 'weekly').length,
       custom: autoSignalService.filterSignalsByPeriod(
-        mtExecutedHistorySignals,
+        base,
         'custom',
         historyCustomStartDate,
         historyCustomEndDate
@@ -2866,7 +2310,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   }, [
     isActive,
     isHistoryContext,
-    mtExecutedHistorySignals,
+    applySecondaryFilters,
+    symbolScopedSignals,
     historyCustomStartDate,
     historyCustomEndDate,
   ]);
@@ -2875,17 +2320,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     if (!isActive || (screen !== 'history' && !(screen === 'settings' && returnScreen === 'history'))) {
       return [];
     }
-    return autoSignalService.filterSignalsByPeriod(
-      mtExecutedHistorySignals,
+    const periodRaw = autoSignalService.filterSignalsByPeriod(
+      symbolScopedSignals,
       historyPeriodMode,
       historyCustomStartDate,
       historyCustomEndDate
     );
+    return applySecondaryFilters(periodRaw);
   }, [
     isActive,
     screen,
     returnScreen,
-    mtExecutedHistorySignals,
+    applySecondaryFilters,
+    symbolScopedSignals,
     historyPeriodMode,
     historyCustomStartDate,
     historyCustomEndDate,
@@ -3058,8 +2505,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       screen === 'bot_settings' ||
       screen === 'vps_settings' ||
       screen === 'mt_settings' ||
-      screen === 'indicator_edit' ||
-      screen === 'stop_grid_edit'
+      screen === 'indicator_edit'
     ) {
       return [];
     }
@@ -3736,7 +3182,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const editingSymbolLabel = `${editingStrategySymbol.code} — ${editingTargetDisplayName}`;
 
   const openPicker = (type: Exclude<SettingsPickerType, null>) => {
-    setSymbolPickerTarget('indicator');
     setActivePicker(type);
   };
 
@@ -3782,59 +3227,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     },
   ];
 
-  const activeStrategyCount =
-    activeIndicatorCount + (stopGridSnapshot.config.enabled ? 1 : 0);
-  const totalStrategyCount = SIGNAL_INDICATOR_ORDER.length + 1;
-
-  const buildBbmaTooltipContext = (
-    indicatorKey: AutoSignalIndicatorKey,
-    extra?: {
-      liveSpreadPips?: number | null;
-      activeMaxSpreadPips?: number;
-      isLiveSpreadWide?: boolean;
-      activeGuardsCount?: number;
-    }
-  ): BbmaTooltipContext | null => {
-    if (indicatorKey !== 'bbma') return null;
-    const stratSym = editingStrategySymbol;
-    const botRules = editingStrategyBotRules;
-    const spreadBaseline = getInstitutionalSpreadBaseline(stratSym.code, stratSym.category);
-    const defaultGuardsCount = [
-      botRules.newsFilterEnabled,
-      botRules.hmrFilterEnabled,
-      botRules.spreadFilterEnabled,
-      botRules.sidewaysFilterEnabled,
-    ].filter(Boolean).length;
-    const indEntry = snapshot.indicatorConfig[indicatorKey];
-    const autoMax =
-      botRules.maxSpreadPips !== null && botRules.maxSpreadPips > 0
-        ? botRules.maxSpreadPips
-        : spreadBaseline.autoMaxPips;
-    return {
-      symbolCode: stratSym.code,
-      strategyTitle: SIGNAL_INDICATOR_META[indicatorKey].shortTitle,
-      slTp: editingStrategySlTp,
-      botRules,
-      bbma: snapshot.indicatorConfig.bbma,
-      strategyTfCount: Array.isArray(indEntry.strategyTimeframes)
-        ? indEntry.strategyTimeframes.length
-        : 0,
-      signalTfCount: Array.isArray(indEntry.signalTimeframes)
-        ? indEntry.signalTimeframes.length
-        : 0,
-      liveSpreadPips: extra?.liveSpreadPips ?? null,
-      activeMaxSpreadPips: extra?.activeMaxSpreadPips ?? autoMax,
-      isLiveSpreadWide: extra?.isLiveSpreadWide ?? false,
-      activeGuardsCount: extra?.activeGuardsCount ?? defaultGuardsCount,
-    };
-  };
+  const activeStrategyCount = activeIndicatorCount;
+  const totalStrategyCount = SIGNAL_INDICATOR_ORDER.length;
 
   const renderSettingSectionHeader = (
     title: string,
     rightSlot?: React.ReactNode,
-    subtitle?: string,
-    helpId?: BbmaHelpId,
-    tooltipCtx?: BbmaTooltipContext | null
+    subtitle?: string
   ) => (
     <div className="flex flex-col gap-1 pb-2.5 border-b border-[#ebe3d4] dark:border-[#2a2520] min-w-0">
       <div className="flex items-center justify-between gap-2.5 min-w-0">
@@ -3843,14 +3242,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           <h4 className="font-sans font-extrabold text-[11.5px] sm:text-[12px] uppercase tracking-[0.07em] text-[#18140f] dark:text-[#f5f2eb] leading-none truncate">
             {title}
           </h4>
-          {helpId && tooltipCtx && (
-            <BbmaTooltipTrigger
-              id={helpId}
-              label={title}
-              activeHelpId={activeBbmaHelpId}
-              onToggle={toggleBbmaHelp}
-            />
-          )}
         </div>
         {rightSlot && <div className="shrink-0 flex items-center">{rightSlot}</div>}
       </div>
@@ -3859,38 +3250,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           {subtitle}
         </p>
       )}
-      {helpId && tooltipCtx && (
-        <BbmaTooltipPanel
-          id={helpId}
-          activeHelpId={activeBbmaHelpId}
-          ctx={tooltipCtx}
-          onClose={() => setActiveBbmaHelpId(null)}
-          className="mt-1.5"
-        />
-      )}
     </div>
   );
 
-  const renderSettingFieldLabel = (
-    label: string,
-    description?: string,
-    helpId?: BbmaHelpId,
-    tooltipCtx?: BbmaTooltipContext | null
-  ) => (
+  const renderSettingFieldLabel = (label: string, description?: string) => (
     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-      <div className="flex items-center gap-1.5 min-w-0">
-        <span className="text-[12px] font-sans font-semibold text-[#18140f] dark:text-[#f5f2eb] leading-snug truncate">
-          {label}
-        </span>
-        {helpId && tooltipCtx && (
-          <BbmaTooltipTrigger
-            id={helpId}
-            label={label}
-            activeHelpId={activeBbmaHelpId}
-            onToggle={toggleBbmaHelp}
-          />
-        )}
-      </div>
+      <span className="text-[12px] font-sans font-semibold text-[#18140f] dark:text-[#f5f2eb] leading-snug truncate">
+        {label}
+      </span>
       {description && (
         <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
           {description}
@@ -3908,8 +3275,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     checked: boolean;
     onChange: (checked: boolean) => void;
     withTopBorder?: boolean;
-    helpId?: BbmaHelpId;
-    tooltipCtx?: BbmaTooltipContext | null;
   }) => {
     const badgeCls =
       opts.badgeTone === 'green'
@@ -3919,78 +3284,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           : opts.badgeTone === 'amber'
             ? 'bg-[#ea580c]/12 text-[#c2410c] dark:bg-[#fb923c]/15 dark:text-[#fb923c]'
             : 'bg-[#e7e1d4]/75 text-[#6d665c] dark:bg-[#231f1b] dark:text-[#a69e91]';
-
-    if (opts.helpId && opts.tooltipCtx) {
-      return (
-        <div
-          className={`flex flex-col ${
-            opts.withTopBorder ? 'border-t border-[#ebe3d4] dark:border-[#2a2520]' : ''
-          }`}
-        >
-          <div
-            onClick={() => opts.onChange(!opts.checked)}
-            className="w-full text-left flex items-center justify-between gap-3 min-h-[42px] py-2 cursor-pointer select-none"
-          >
-            <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-              <div className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                <span className="text-[12px] font-sans font-semibold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                  {opts.label}
-                </span>
-                <BbmaTooltipTrigger
-                  id={opts.helpId}
-                  label={opts.label}
-                  activeHelpId={activeBbmaHelpId}
-                  onToggle={toggleBbmaHelp}
-                />
-                {opts.badge && (
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-bold tabular-nums whitespace-nowrap shrink-0 ${badgeCls}`}
-                  >
-                    {opts.badge}
-                  </span>
-                )}
-              </div>
-              {opts.description && (
-                <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
-                  {opts.description}
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              id={opts.id}
-              role="switch"
-              aria-checked={opts.checked}
-              aria-label={opts.label}
-              onClick={(e) => {
-                e.stopPropagation();
-                opts.onChange(!opts.checked);
-              }}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                opts.checked
-                  ? 'bg-[#ea580c] border-[#ea580c] dark:bg-[#ea580c] dark:border-[#fb923c]'
-                  : 'bg-[#d8cfc0] border-[#c9bfae] dark:bg-[#2a2520] dark:border-[#3a342d]'
-              }`}
-            >
-              <span
-                className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
-                  opts.checked
-                    ? 'translate-x-[17px] fintech-knob'
-                    : 'translate-x-[2px] bg-[#faf7ef] dark:bg-[#a69e91]'
-                }`}
-              />
-            </button>
-          </div>
-          <BbmaTooltipPanel
-            id={opts.helpId}
-            activeHelpId={activeBbmaHelpId}
-            ctx={opts.tooltipCtx}
-            onClose={() => setActiveBbmaHelpId(null)}
-            className="mb-2"
-          />
-        </div>
-      );
-    }
 
     return (
       <button
@@ -4075,8 +3368,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           ? `${bePct}% ${firstActiveTp || '1:1'}`
           : `+${beFixedPips} pips`;
 
-    const bbmaCtx = buildBbmaTooltipContext(indicatorKey);
-
     return (
       <section
         aria-label={`Pair dan Target Risiko ${stratMeta.shortTitle}`}
@@ -4085,9 +3376,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         {renderSettingSectionHeader(
           'PAIR & TARGET RISIKO',
           undefined,
-          'Pilih aset trading, batas rugi (SL), target untung (TP), dan pengaman modal.',
-          'pair_risk',
-          bbmaCtx
+          'Pilih aset trading, batas rugi (SL), target untung (TP), dan pengaman modal.'
         )}
 
         {/* Pair Selector */}
@@ -4114,19 +3403,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         <div className="pt-3 border-t border-[#ebe3d4] dark:border-[#2a2520] flex flex-col gap-2.5">
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb]">
-                  SL &amp; TP (Pips)
-                </span>
-                {bbmaCtx && (
-                  <BbmaTooltipTrigger
-                    id="sl_tp"
-                    label="SL & TP (Pips)"
-                    activeHelpId={activeBbmaHelpId}
-                    onToggle={toggleBbmaHelp}
-                  />
-                )}
-              </div>
+              <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb]">
+                SL &amp; TP (Pips)
+              </span>
               <span className="text-[10px] font-mono-num font-medium text-[#716d66] dark:text-[#a69e91]">
                 Kosong = Auto
               </span>
@@ -4134,15 +3413,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
               SL = batas rugi, TP1–3 = target untung bertahap (rasio 1:1–1:3). Kosongkan agar dihitung otomatis.
             </p>
-            {bbmaCtx && (
-              <BbmaTooltipPanel
-                id="sl_tp"
-                activeHelpId={activeBbmaHelpId}
-                ctx={bbmaCtx}
-                onClose={() => setActiveBbmaHelpId(null)}
-                className="mt-1.5"
-              />
-            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -4269,18 +3539,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         <div className="pt-3 border-t border-[#ebe3d4] dark:border-[#2a2520] flex flex-col gap-2.5">
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center justify-between gap-3 min-h-[30px] min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
                 <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
                   Break Even (BE)
                 </span>
-                {bbmaCtx && (
-                  <BbmaTooltipTrigger
-                    id="breakeven"
-                    label="Break Even (BE)"
-                    activeHelpId={activeBbmaHelpId}
-                    onToggle={toggleBbmaHelp}
-                  />
-                )}
                 <span
                   className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-bold tabular-nums whitespace-nowrap shrink-0 ${
                     beEnabled
@@ -4317,15 +3579,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
               Geser SL otomatis ke titik aman agar posisi tidak berbalik rugi saat sudah profit.
             </p>
-            {bbmaCtx && (
-              <BbmaTooltipPanel
-                id="breakeven"
-                activeHelpId={activeBbmaHelpId}
-                ctx={bbmaCtx}
-                onClose={() => setActiveBbmaHelpId(null)}
-                className="mt-1.5"
-              />
-            )}
           </div>
 
           {beEnabled && (
@@ -4372,19 +3625,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <div className="p-2.5 rounded-xl border border-[#e5ded1] dark:border-[#2f2a24] bg-[#f7f3ea]/70 dark:bg-[#191613] flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-1 min-w-0">
-                    <div className="flex items-center gap-1 min-w-0">
-                      <span className="text-[11px] font-sans font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
-                        Pemicu
-                      </span>
-                      {bbmaCtx && (
-                        <BbmaTooltipTrigger
-                          id="be_trigger"
-                          label="Pemicu Break Even"
-                          activeHelpId={activeBbmaHelpId}
-                          onToggle={toggleBbmaHelp}
-                        />
-                      )}
-                    </div>
+                    <span className="text-[11px] font-sans font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                      Pemicu
+                    </span>
                     <span className="text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
                       {beMode === 'auto'
                         ? activeTpCount === 1
@@ -4516,19 +3759,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                 <div className="p-2.5 rounded-xl border border-[#e5ded1] dark:border-[#2f2a24] bg-[#f7f3ea]/70 dark:bg-[#191613] flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-1 min-w-0">
-                    <div className="flex items-center gap-1 min-w-0">
-                      <span className="text-[11px] font-sans font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
-                        Kunci Profit
-                      </span>
-                      {bbmaCtx && (
-                        <BbmaTooltipTrigger
-                          id="be_lock"
-                          label="Kunci Profit"
-                          activeHelpId={activeBbmaHelpId}
-                          onToggle={toggleBbmaHelp}
-                        />
-                      )}
-                    </div>
+                    <span className="text-[11px] font-sans font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                      Kunci Profit
+                    </span>
                     <span className="text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap tabular-nums">
                       {beOffset > 0 ? `+${beOffset}p` : 'Entry'}
                     </span>
@@ -4585,22 +3818,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   </span>
                 </div>
               </div>
-              {bbmaCtx && (
-                <>
-                  <BbmaTooltipPanel
-                    id="be_trigger"
-                    activeHelpId={activeBbmaHelpId}
-                    ctx={bbmaCtx}
-                    onClose={() => setActiveBbmaHelpId(null)}
-                  />
-                  <BbmaTooltipPanel
-                    id="be_lock"
-                    activeHelpId={activeBbmaHelpId}
-                    ctx={bbmaCtx}
-                    onClose={() => setActiveBbmaHelpId(null)}
-                  />
-                </>
-              )}
             </>
           )}
         </div>
@@ -4706,13 +3923,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       stratBotRules.sidewaysFilterEnabled ? 'Sideways' : null,
     ].filter((x): x is string => x !== null);
 
-    const bbmaCtx = buildBbmaTooltipContext(indicatorKey, {
-      liveSpreadPips,
-      activeMaxSpreadPips,
-      isLiveSpreadWide,
-      activeGuardsCount: activeGuardsList.length,
-    });
-
     return (
       <>
         {/* LOT & AUTO-TRADE */}
@@ -4732,28 +3942,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 Reset
               </button>
             ) : undefined,
-            'Atur volume transaksi & cara robot mengelola posisi otomatis.',
-            'lot_autotrade',
-            bbmaCtx
+            'Atur volume transaksi & cara robot mengelola posisi otomatis.'
           )}
 
           {/* Lot Order */}
           <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb]">
-                    Ukuran Lot
-                  </span>
-                  {bbmaCtx && (
-                    <BbmaTooltipTrigger
-                      id="lot_size"
-                      label="Ukuran Lot"
-                      activeHelpId={activeBbmaHelpId}
-                      onToggle={toggleBbmaHelp}
-                    />
-                  )}
-                </div>
+                <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb]">
+                  Ukuran Lot
+                </span>
                 <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
                   Volume per order yang dibuka robot.
                 </span>
@@ -4767,14 +3965,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 className="w-[136px] shrink-0"
               />
             </div>
-            {bbmaCtx && (
-              <BbmaTooltipPanel
-                id="lot_size"
-                activeHelpId={activeBbmaHelpId}
-                ctx={bbmaCtx}
-                onClose={() => setActiveBbmaHelpId(null)}
-              />
-            )}
 
             <div
               className="grid grid-cols-3 sm:grid-cols-6 gap-2"
@@ -4809,8 +3999,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               description: 'Pasang SL otomatis pada tiap order agar risiko tetap terjaga.',
               checked: stratBotRules.slEnabled,
               onChange: (checked) => updateStrategyBotRules(indicatorKey, { slEnabled: checked }),
-              helpId: 'auto_sl',
-              tooltipCtx: bbmaCtx,
             })}
             {renderSettingSwitchRow({
               id: `chk_strategy_bot_close_end_${indicatorKey}`,
@@ -4820,8 +4008,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               onChange: (checked) =>
                 updateStrategyBotRules(indicatorKey, { autoCloseOnSignalEnd: checked }),
               withTopBorder: true,
-              helpId: 'auto_close_end',
-              tooltipCtx: bbmaCtx,
             })}
             {renderSettingSwitchRow({
               id: `chk_strategy_bot_close_opp_${indicatorKey}`,
@@ -4831,8 +4017,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               onChange: (checked) =>
                 updateStrategyBotRules(indicatorKey, { autoCloseOnOppositeSignal: checked }),
               withTopBorder: true,
-              helpId: 'auto_close_opp',
-              tooltipCtx: bbmaCtx,
             })}
           </div>
         </section>
@@ -4853,9 +4037,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             >
               {activeGuardsList.length > 0 ? `${activeGuardsList.length}/4 Aktif` : 'Nonaktif'}
             </span>,
-            'Tahan pembuatan sinyal & entry robot saat kondisi pasar sedang berisiko tinggi.',
-            'guard_overview',
-            bbmaCtx
+            'Tahan pembuatan sinyal & entry robot saat kondisi pasar sedang berisiko tinggi.'
           )}
 
           <div className="flex flex-col divide-y divide-[#ebe3d4] dark:divide-[#2a2520]">
@@ -4872,8 +4054,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 checked: stratBotRules.newsFilterEnabled,
                 onChange: (checked) =>
                   updateStrategyBotRules(indicatorKey, { newsFilterEnabled: checked }),
-                helpId: 'filter_news',
-                tooltipCtx: bbmaCtx,
               })}
 
               {stratBotRules.newsFilterEnabled && (
@@ -4974,8 +4154,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 checked: stratBotRules.hmrFilterEnabled,
                 onChange: (checked) =>
                   updateStrategyBotRules(indicatorKey, { hmrFilterEnabled: checked }),
-                helpId: 'filter_hmr',
-                tooltipCtx: bbmaCtx,
               })}
 
               {stratBotRules.hmrFilterEnabled && (
@@ -5035,8 +4213,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 checked: stratBotRules.spreadFilterEnabled,
                 onChange: (checked) =>
                   updateStrategyBotRules(indicatorKey, { spreadFilterEnabled: checked }),
-                helpId: 'filter_spread',
-                tooltipCtx: bbmaCtx,
               })}
 
               {stratBotRules.spreadFilterEnabled && (
@@ -5168,8 +4344,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 checked: stratBotRules.sidewaysFilterEnabled,
                 onChange: (checked) =>
                   updateStrategyBotRules(indicatorKey, { sidewaysFilterEnabled: checked }),
-                helpId: 'filter_sideways',
-                tooltipCtx: bbmaCtx,
               })}
 
               {stratBotRules.sidewaysFilterEnabled && (
@@ -5259,46 +4433,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   const renderSettingsPage = () => (
     <div className="flex flex-col gap-3.5">
-      {/* SECTION 1: STRATEGI BOT ORDER (Tanpa Indikator & Tanpa Timeframe) */}
-      <section
-        aria-label="Strategi Bot Order Tanpa Indikator"
-        className="fintech-card rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#059669] dark:text-[#34d399] block">
-              STRATEGI BOT ORDER
-            </span>
-            <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] block leading-snug mt-0.5">
-              Eksekusi harga murni · Tanpa indikator &amp; tanpa pilihan timeframe
-            </span>
-          </div>
-          <span className="text-[10.5px] font-mono-num font-bold text-[#544d42] dark:text-[#d6cfc4] tabular-nums whitespace-nowrap shrink-0">
-            {stopGridSnapshot.config.enabled ? 1 : 0}/1
-          </span>
-        </div>
-
-        <StopGridStrategyCard
-          config={stopGridSnapshot.config}
-          symbol={stopGridSymbol}
-          stats={stopGridStats}
-          pendingCount={stopGridPendingOrders.length}
-          openCount={stopGridOpenTrades.length}
-          isMtConnected={isMtConnected}
-          onToggleEnabled={() =>
-            stopGridBotService.updateConfig({ enabled: !stopGridSnapshot.config.enabled })
-          }
-          onOpenDetail={() => {
-            if (scrollContainerRef.current) {
-              savedScrollTopByScreenRef.current.settings =
-                scrollContainerRef.current.scrollTop;
-            }
-            setScreen('stop_grid_edit');
-          }}
-        />
-      </section>
-
-      {/* SECTION 2: STRATEGI INDIKATOR (Berbasis Indikator & Timeframe) */}
+      {/* INDIKATOR & STRATEGI (Pair & SL/TP diatur di dalam Setting masing-masing strategi) */}
       <section
         aria-label="Indikator & Strategi Robot"
         className="fintech-card rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3"
@@ -5306,16 +4441,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
             <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91] block">
-              STRATEGI INDIKATOR
+              INDIKATOR &amp; STRATEGI
             </span>
             <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] block leading-snug mt-0.5">
-              Sinyal berbasis indikator &amp; TF · Hasil pips hanya dari eksekusi MetaTrader
+              Urutan pips tertinggi · Ketuk kartu untuk Pair, SL/TP &amp; TF
             </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-[10.5px] font-mono-num font-bold text-[#544d42] dark:text-[#d6cfc4] tabular-nums whitespace-nowrap">
-              {activeIndicatorCount}/{SIGNAL_INDICATOR_ORDER.length}
+              {activeStrategyCount}/{totalStrategyCount}
             </span>
           </div>
         </div>
@@ -5534,11 +4669,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       points={equityCurve}
                       netPips={netPips}
                       peakPips={peakPips}
-                      emptyLabel={
-                        isMtConnected
-                          ? `Belum ada eksekusi MT ${stratSym.code} hari ini`
-                          : `Hubungkan MetaTrader untuk hasil ${stratSym.code}`
-                      }
+                      emptyLabel={`Belum ada riwayat ${stratSym.code} hari ini`}
                     />
                   </div>
                 </div>
@@ -5868,22 +4999,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           {!vpsSnapshot.reachableExternally
                             ? `Worker terpasang · Buka port ${vpsSnapshot.profile.agentPort}/tcp`
                             : isVpsRunningAuto
-                              ? (() => {
-                                  const indCount = vpsSnapshot.status?.activeSignalCount ?? 0;
-                                  const gridEnabled = Boolean(
-                                    vpsSnapshot.status?.stopGridConfig?.enabled
-                                  );
-                                  const gridOpen = vpsSnapshot.status?.stopGridOpenCount ?? 0;
-                                  const gridPending = vpsSnapshot.status?.stopGridPendingCount ?? 0;
-                                  const gridActiveText = gridEnabled
-                                    ? gridOpen > 0 || gridPending > 0
-                                      ? `Grid ${gridOpen}O/${gridPending}P`
-                                      : 'Grid Aktif'
-                                    : null;
-                                  return gridActiveText
-                                    ? `Auto-Trade Enabled · ${indCount} sinyal · ${gridActiveText}`
-                                    : `Auto-Trade Enabled · ${indCount} robot aktif`;
-                                })()
+                              ? `Auto-Trade Enabled · ${vpsSnapshot.status?.activeSignalCount ?? 0} robot aktif`
                               : vpsSnapshot.status?.vpsProcessRunning
                                 ? 'VPS Process Running · Auto-Trade Disabled'
                                 : 'Worker terpasang · Siap sinkronisasi'}
@@ -6061,14 +5177,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             vpsSnapshot.reachableExternally &&
             !vpsSnapshot.isSyncing &&
             vpsSnapshot.status.autoTradeEnabled &&
-            (Object.values(snapshot.indicatorConfig).some((entry: { enabled?: boolean }) =>
+            Object.values(snapshot.indicatorConfig).some((entry: { enabled?: boolean }) =>
               Boolean(entry && entry.enabled)
-            ) ||
-              stopGridSnapshot.config.enabled) &&
+            ) &&
             !Object.values(vpsSnapshot.status.indicatorConfig || {}).some(
               (entry: { enabled?: boolean }) => Boolean(entry && entry.enabled)
-            ) &&
-            !vpsSnapshot.status.stopGridConfig?.enabled && (
+            ) && (
               <div className="rounded-xl px-3 py-2 border border-[#ea580c]/30 bg-[#ea580c]/8 text-[10.5px] font-sans text-[#c2410c] dark:text-[#fb923c] leading-snug">
                 Strategi aktif di perangkat belum tersinkron ke VPS (0 strategi aktif di VPS). Tekan <span className="font-bold">Sinkron</span> agar VPS otomatis membuka order.
               </div>
@@ -6085,7 +5199,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             if (visibleVpsLogs.length === 0) return null;
             return (
               <div className="pt-2 border-t border-[#e5ded1] dark:border-[#302b26] space-y-1.5">
-                {visibleVpsLogs.slice(0, 5).map((log, idx) => (
+                {visibleVpsLogs.slice(0, 4).map((log, idx) => (
                   <div
                     key={`${log.ts}_${idx}`}
                     className="flex items-start justify-between gap-2 text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91]"
@@ -6133,7 +5247,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           </button>
         </div>
 
-        {botSignalSyncSummary.enabledStrategyDetails.length === 0 && !stopGridSnapshot.config.enabled ? (
+        {botSignalSyncSummary.enabledStrategyDetails.length === 0 ? (
           <div className="fintech-subcard rounded-xl p-3 text-[11px] font-mono-num text-[#716d66] dark:text-[#a69e91] leading-snug">
             Belum ada strategi yang diaktifkan. Buka menu{' '}
             <button
@@ -6143,67 +5257,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             >
               Atur Strategi
             </button>{' '}
-            untuk memilih strategi Bot Order (Pending Stop Grid) atau Strategi Indikator (BBMA).
+            untuk memilih pair, lot, SL/TP, dan aturan bot per strategi.
           </div>
         ) : (
           <div className="space-y-2">
-            {stopGridSnapshot.config.enabled && (
-              <div className="fintech-subcard rounded-xl p-3 flex items-center justify-between gap-3 border border-[#089981]/30">
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="px-1.5 py-[1px] rounded bg-[#089981]/12 text-[#059669] dark:text-[#34d399] text-[9px] font-mono-num font-bold uppercase">
-                      Bot Order
-                    </span>
-                    <span className="text-[11px] font-mono-num font-extrabold text-[#121110] dark:text-[#f5f2eb]">
-                      Breakout Stop Grid
-                    </span>
-                    <span className="px-1.5 py-[1px] rounded bg-[#ea580c]/12 text-[#c2410c] dark:bg-[#fb923c]/15 dark:text-[#fb923c] text-[9.5px] font-mono-num font-bold tabular-nums">
-                      {stopGridSnapshot.config.lotSize.toFixed(2)} lot × {stopGridSnapshot.config.layerCount}
-                    </span>
-                  </div>
-                  <div className="text-[10px] font-mono-num text-[#544d42] dark:text-[#d6cfc4] leading-snug">
-                    {stopGridSymbol.code} · Tanpa Timeframe ·{' '}
-                    {stopGridSnapshot.config.directionMode === 'straddle'
-                      ? 'Dua Arah'
-                      : stopGridSnapshot.config.directionMode === 'sell_only'
-                        ? 'Sell Stop'
-                        : 'Buy Stop'}
-                  </div>
-                  <div className="text-[9.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] leading-snug">
-                    Step {stopGridSnapshot.config.layerStepPips}p · SL {stopGridSnapshot.config.initialSlPips}p ·{' '}
-                    {stopGridSnapshot.config.trailingEnabled
-                      ? `Trailing ${stopGridSnapshot.config.trailingDistancePips}p`
-                      : 'Trailing Off'}
-                  </div>
-                  <div className="text-[9.5px] font-mono-num text-[#059669] dark:text-[#34d399] leading-snug">
-                    {stopGridSnapshot.config.newsFilterEnabled
-                      ? `News -${stopGridSnapshot.config.newsBeforeMinutes}/+${stopGridSnapshot.config.newsAfterMinutes}m`
-                      : 'News Off'}{' '}
-                    · {stopGridSnapshot.config.hmrFilterEnabled ? 'HMR Guard' : 'HMR Off'} ·{' '}
-                    {stopGridSnapshot.config.spreadFilterEnabled
-                      ? stopGridSnapshot.config.maxSpreadPips
-                        ? `Spread ≤${stopGridSnapshot.config.maxSpreadPips}p`
-                        : 'Spread Auto'
-                      : 'Spread Off'}{' '}
-                    ·{' '}
-                    {stopGridSnapshot.config.sidewaysFilterEnabled
-                      ? stopGridSnapshot.config.sidewaysSensitivity === 'strict'
-                        ? 'Anti-Sideways Ketat'
-                        : stopGridSnapshot.config.sidewaysSensitivity === 'relaxed'
-                          ? 'Anti-Sideways Longgar'
-                          : 'Anti-Sideways'
-                      : 'Sideways Off'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setScreen('stop_grid_edit')}
-                  className="h-7 px-2.5 rounded-lg fintech-pill-inactive hover:border-[#ea580c] text-[10px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer shrink-0 transition-colors"
-                >
-                  Atur
-                </button>
-              </div>
-            )}
             {botSignalSyncSummary.enabledStrategyDetails.map((item) => (
               <div
                 key={item.key}
@@ -6277,7 +5334,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               type="button"
               onClick={() => {
                 mtAutoTradeService.clearRecords();
-                stopGridBotService.clearLogs();
                 void vpsAutoTradeService.clearVpsRecords();
               }}
               className="text-[10.5px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] hover:underline cursor-pointer"
@@ -6346,7 +5402,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     const selectedStratTfs = snapshot.indicatorConfig[indicatorKey].strategyTimeframes || [];
     const selectedSignalTfs = snapshot.indicatorConfig[indicatorKey].signalTimeframes || [];
     const pairScopeLabel = editingStrategySymbol.code;
-    const bbmaCtx = buildBbmaTooltipContext(indicatorKey);
 
     return (
       <section
@@ -6356,28 +5411,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         {renderSettingSectionHeader(
           'TIMEFRAME',
           undefined,
-          'Atur timeframe pembacaan arah tren & pemicu eksekusi sinyal.',
-          'tf_overview',
-          bbmaCtx
+          'Atur timeframe pembacaan arah tren & pemicu eksekusi sinyal.'
         )}
 
         {/* A. Timeframe Analisa */}
         <div className="flex flex-col gap-2.5">
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
-                  TF Analisa
-                </span>
-                {bbmaCtx && (
-                  <BbmaTooltipTrigger
-                    id="tf_analisa"
-                    label="TF Analisa"
-                    activeHelpId={activeBbmaHelpId}
-                    onToggle={toggleBbmaHelp}
-                  />
-                )}
-              </div>
+              <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
+                TF Analisa
+              </span>
               <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
                 Acuan tren &amp; area setup utama strategi.
               </span>
@@ -6397,14 +5440,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </span>
             )}
           </div>
-          {bbmaCtx && (
-            <BbmaTooltipPanel
-              id="tf_analisa"
-              activeHelpId={activeBbmaHelpId}
-              ctx={bbmaCtx}
-              onClose={() => setActiveBbmaHelpId(null)}
-            />
-          )}
 
           <div className="grid grid-cols-3 gap-2">
             {ALL_SCAN_TIMEFRAMES.map((tf) => {
@@ -6437,19 +5472,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         <div className="pt-3 border-t border-[#ebe3d4] dark:border-[#2a2520] flex flex-col gap-2.5">
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
-                  TF Entry ({pairScopeLabel})
-                </span>
-                {bbmaCtx && (
-                  <BbmaTooltipTrigger
-                    id="tf_entry"
-                    label="TF Entry"
-                    activeHelpId={activeBbmaHelpId}
-                    onToggle={toggleBbmaHelp}
-                  />
-                )}
-              </div>
+              <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
+                TF Entry ({pairScopeLabel})
+              </span>
               <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
                 Timeframe pemicu sinyal &amp; eksekusi order.
               </span>
@@ -6469,14 +5494,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </span>
             )}
           </div>
-          {bbmaCtx && (
-            <BbmaTooltipPanel
-              id="tf_entry"
-              activeHelpId={activeBbmaHelpId}
-              ctx={bbmaCtx}
-              onClose={() => setActiveBbmaHelpId(null)}
-            />
-          )}
 
           <div className="grid grid-cols-3 gap-2">
             {timeframeMatrix.map((tf) => {
@@ -6516,9 +5533,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       editingIndicator,
       activeMeta.shortTitle
     );
-    const bbmaCtx = buildBbmaTooltipContext(editingIndicator);
     const indicatorContentNode =
-      editingIndicator === 'bbma' && bbmaCtx ? (
+      editingIndicator === 'bbma' ? (
         <section
           aria-label="Parameter BBMA Oma Ally"
           className="fintech-card p-4 rounded-2xl flex flex-col gap-3.5 min-w-0"
@@ -6526,9 +5542,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           {renderSettingSectionHeader(
             'PARAMETER BBMA',
             undefined,
-            'Kombinasi Bollinger Bands & Moving Average untuk membaca jenuh & lanjutan tren.',
-            'bbma_overview',
-            bbmaCtx
+            'Kombinasi Bollinger Bands & Moving Average untuk membaca jenuh & lanjutan tren.'
           )}
 
           {/* Sub-group A: Parameter Indikator */}
@@ -6537,133 +5551,78 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               Indikator
             </span>
 
-            <div className="flex flex-col">
-              <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
-                {renderSettingFieldLabel(
-                  'BB Period',
-                  'Periode garis tengah & batas atas/bawah Bollinger Bands.',
-                  'bb_period',
-                  bbmaCtx
-                )}
-                <NumberStepper
-                  min={5}
-                  max={100}
-                  step={1}
-                  value={cfg.bbma.bbmaBbPeriod}
-                  onChange={(val) => updateBbmaConfig({ bbmaBbPeriod: val })}
-                  className="w-[124px] shrink-0"
-                />
-              </div>
-              <BbmaTooltipPanel
-                id="bb_period"
-                activeHelpId={activeBbmaHelpId}
-                ctx={bbmaCtx}
-                onClose={() => setActiveBbmaHelpId(null)}
-                className="mb-2"
+            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
+              {renderSettingFieldLabel(
+                'BB Period',
+                'Periode garis tengah & batas atas/bawah Bollinger Bands.'
+              )}
+              <NumberStepper
+                min={5}
+                max={100}
+                step={1}
+                value={cfg.bbma.bbmaBbPeriod}
+                onChange={(val) => updateBbmaConfig({ bbmaBbPeriod: val })}
+                className="w-[124px] shrink-0"
               />
             </div>
 
-            <div className="flex flex-col border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
-                {renderSettingFieldLabel(
-                  'BB Deviation',
-                  'Lebar simpangan pita atas & bawah BB.',
-                  'bb_deviation',
-                  bbmaCtx
-                )}
-                <NumberStepper
-                  min={0.5}
-                  max={5}
-                  step={0.5}
-                  value={cfg.bbma.bbmaBbDeviation}
-                  onChange={(val) => updateBbmaConfig({ bbmaBbDeviation: val })}
-                  className="w-[124px] shrink-0"
-                />
-              </div>
-              <BbmaTooltipPanel
-                id="bb_deviation"
-                activeHelpId={activeBbmaHelpId}
-                ctx={bbmaCtx}
-                onClose={() => setActiveBbmaHelpId(null)}
-                className="mb-2"
+            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+              {renderSettingFieldLabel(
+                'BB Deviation',
+                'Lebar simpangan pita atas & bawah BB.'
+              )}
+              <NumberStepper
+                min={0.5}
+                max={5}
+                step={0.5}
+                value={cfg.bbma.bbmaBbDeviation}
+                onChange={(val) => updateBbmaConfig({ bbmaBbDeviation: val })}
+                className="w-[124px] shrink-0"
               />
             </div>
 
-            <div className="flex flex-col border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
-                {renderSettingFieldLabel(
-                  'LWMA Cepat (5)',
-                  'Garis MA cepat pendeteksi Extreme & titik entry.',
-                  'ma_fast',
-                  bbmaCtx
-                )}
-                <NumberStepper
-                  min={2}
-                  max={30}
-                  step={1}
-                  value={cfg.bbma.bbmaMaFastPeriod}
-                  onChange={(val) => updateBbmaConfig({ bbmaMaFastPeriod: val })}
-                  className="w-[124px] shrink-0"
-                />
-              </div>
-              <BbmaTooltipPanel
-                id="ma_fast"
-                activeHelpId={activeBbmaHelpId}
-                ctx={bbmaCtx}
-                onClose={() => setActiveBbmaHelpId(null)}
-                className="mb-2"
+            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+              {renderSettingFieldLabel(
+                'LWMA Cepat (5)',
+                'Garis MA cepat pendeteksi Extreme & titik entry.'
+              )}
+              <NumberStepper
+                min={2}
+                max={30}
+                step={1}
+                value={cfg.bbma.bbmaMaFastPeriod}
+                onChange={(val) => updateBbmaConfig({ bbmaMaFastPeriod: val })}
+                className="w-[124px] shrink-0"
               />
             </div>
 
-            <div className="flex flex-col border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
-                {renderSettingFieldLabel(
-                  'LWMA Lambat (10)',
-                  'Garis MA lambat batas area Reentry.',
-                  'ma_slow',
-                  bbmaCtx
-                )}
-                <NumberStepper
-                  min={3}
-                  max={60}
-                  step={1}
-                  value={cfg.bbma.bbmaMaSlowPeriod}
-                  onChange={(val) => updateBbmaConfig({ bbmaMaSlowPeriod: val })}
-                  className="w-[124px] shrink-0"
-                />
-              </div>
-              <BbmaTooltipPanel
-                id="ma_slow"
-                activeHelpId={activeBbmaHelpId}
-                ctx={bbmaCtx}
-                onClose={() => setActiveBbmaHelpId(null)}
-                className="mb-2"
+            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+              {renderSettingFieldLabel(
+                'LWMA Lambat (10)',
+                'Garis MA lambat batas area Reentry.'
+              )}
+              <NumberStepper
+                min={3}
+                max={60}
+                step={1}
+                value={cfg.bbma.bbmaMaSlowPeriod}
+                onChange={(val) => updateBbmaConfig({ bbmaMaSlowPeriod: val })}
+                className="w-[124px] shrink-0"
               />
             </div>
 
-            <div className="flex flex-col border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
-                {renderSettingFieldLabel(
-                  'EMA Trend (50)',
-                  'Garis penentu arah tren besar (filter Zero Loss).',
-                  'ema_trend',
-                  bbmaCtx
-                )}
-                <NumberStepper
-                  min={10}
-                  max={200}
-                  step={5}
-                  value={cfg.bbma.bbmaEmaTrendPeriod}
-                  onChange={(val) => updateBbmaConfig({ bbmaEmaTrendPeriod: val })}
-                  className="w-[124px] shrink-0"
-                />
-              </div>
-              <BbmaTooltipPanel
-                id="ema_trend"
-                activeHelpId={activeBbmaHelpId}
-                ctx={bbmaCtx}
-                onClose={() => setActiveBbmaHelpId(null)}
-                className="mb-2"
+            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+              {renderSettingFieldLabel(
+                'EMA Trend (50)',
+                'Garis penentu arah tren besar (filter Zero Loss).'
+              )}
+              <NumberStepper
+                min={10}
+                max={200}
+                step={5}
+                value={cfg.bbma.bbmaEmaTrendPeriod}
+                onChange={(val) => updateBbmaConfig({ bbmaEmaTrendPeriod: val })}
+                className="w-[124px] shrink-0"
               />
             </div>
           </div>
@@ -6679,8 +5638,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               description: 'MA 5 keluar dari BB, tanda awal tren mulai jenuh.',
               checked: cfg.bbma.bbmaShowExtreme,
               onChange: (checked) => updateBbmaConfig({ bbmaShowExtreme: checked }),
-              helpId: 'setup_extreme',
-              tooltipCtx: bbmaCtx,
             })}
 
             {renderSettingSwitchRow({
@@ -6689,8 +5646,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               checked: cfg.bbma.bbmaShowMhv,
               onChange: (checked) => updateBbmaConfig({ bbmaShowMhv: checked }),
               withTopBorder: true,
-              helpId: 'setup_mhv',
-              tooltipCtx: bbmaCtx,
             })}
 
             {renderSettingSwitchRow({
@@ -6699,8 +5654,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               checked: cfg.bbma.bbmaShowCsak,
               onChange: (checked) => updateBbmaConfig({ bbmaShowCsak: checked }),
               withTopBorder: true,
-              helpId: 'setup_csak',
-              tooltipCtx: bbmaCtx,
             })}
 
             {renderSettingSwitchRow({
@@ -6709,8 +5662,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               checked: cfg.bbma.bbmaShowMomentum,
               onChange: (checked) => updateBbmaConfig({ bbmaShowMomentum: checked }),
               withTopBorder: true,
-              helpId: 'setup_momentum',
-              tooltipCtx: bbmaCtx,
             })}
 
             {renderSettingSwitchRow({
@@ -6719,8 +5670,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               checked: cfg.bbma.bbmaShowReentry,
               onChange: (checked) => updateBbmaConfig({ bbmaShowReentry: checked }),
               withTopBorder: true,
-              helpId: 'setup_reentry',
-              tooltipCtx: bbmaCtx,
             })}
 
             {renderSettingSwitchRow({
@@ -6729,8 +5678,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               checked: cfg.bbma.bbmaZeroLossOnly,
               onChange: (checked) => updateBbmaConfig({ bbmaZeroLossOnly: checked }),
               withTopBorder: true,
-              helpId: 'setup_zero_loss',
-              tooltipCtx: bbmaCtx,
             })}
           </div>
         </section>
@@ -6787,9 +5734,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   );
 
   const getSignalIndicatorBadges = (sig: AutoSignalItem): AutoSignalIndicatorKey[] => {
-    if (isStopGridSignal(sig)) {
-      return [];
-    }
     const raw =
       Array.isArray(sig.indicators) && sig.indicators.length > 0
         ? sig.indicators
@@ -7546,63 +6490,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             </header>
           );
         })()
-      ) : screen === 'stop_grid_edit' ? (
-        <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 fintech-floating-header select-none">
-          <div className="pointer-events-none max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
-            {/* Left Floating Capsule */}
-            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[46px] sm:h-[50px] pl-1.5 pr-3 sm:pr-4 py-[5px] flex items-center gap-2 sm:gap-2.5 min-w-0`}>
-              <button
-                type="button"
-                id="btn_back_from_stop_grid_edit"
-                aria-label="Kembali"
-                onClick={() => {
-                  setActivePicker(null);
-                  setScreen('settings');
-                }}
-                className="w-[34px] h-[34px] sm:w-[38px] sm:h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
-              >
-                <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
-              </button>
-              <div className="min-w-0 text-left">
-                <span className="text-[8.5px] sm:text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#059669] dark:text-[#34d399] block leading-none mb-0.5 whitespace-nowrap">
-                  PENDING STOP GRID
-                </span>
-                <h1 className="text-[11px] sm:text-[13.5px] font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight whitespace-nowrap">
-                  BREAKOUT STOP GRID
-                </h1>
-              </div>
-            </div>
-
-            {/* Right Floating Capsule (Toggle + Reset) */}
-            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[46px] sm:h-[50px] shrink-0 p-[5px] flex items-center gap-0.5`}>
-              <button
-                type="button"
-                id="btn_toggle_stop_grid_edit_active"
-                onClick={() =>
-                  stopGridBotService.updateConfig({ enabled: !stopGridSnapshot.config.enabled })
-                }
-                className={`h-[34px] sm:h-[38px] flex items-center gap-1 px-2 sm:px-2.5 rounded-full text-[9px] sm:text-[9.5px] font-bold uppercase font-mono-num border whitespace-nowrap transition-colors cursor-pointer active:scale-95 ${
-                  stopGridSnapshot.config.enabled
-                    ? BTN_ACTIVE_FINTECH
-                    : 'fintech-pill-inactive'
-                }`}
-              >
-                {stopGridSnapshot.config.enabled && <Check className="w-3 h-3 stroke-[1] shrink-0" />}
-                <span>{stopGridSnapshot.config.enabled ? 'AKTIF' : 'OFF'}</span>
-              </button>
-
-              <button
-                type="button"
-                id="btn_reset_stop_grid_edit"
-                onClick={() => stopGridBotService.resetConfig()}
-                title="Reset Breakout Stop Grid ke default"
-                className="w-[34px] h-[34px] sm:w-[38px] sm:h-[38px] rounded-full flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer active:scale-95 shrink-0"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </header>
       ) : screen === 'bot_settings' ? (
         <header className="relative z-30 shrink-0 px-3 sm:px-5 pt-[max(10px,env(safe-area-inset-top,10px))] pb-1 select-none">
           <div className="max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
@@ -7785,32 +6672,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       >
         <div
           className={`max-w-3xl lg:max-w-5xl mx-auto flex flex-col gap-3.5 ${
-            screen === 'main' || screen === 'history' || screen === 'stop_grid_edit' ? 'pb-36' : 'pb-28'
+            screen === 'main' || screen === 'history' ? 'pb-36' : 'pb-28'
           }`}
         >
           {screen === 'indicator_edit' ? (
             renderIndicatorEditPage()
-          ) : screen === 'stop_grid_edit' ? (
-            <StopGridStrategyDetailPage
-              config={stopGridSnapshot.config}
-              symbol={stopGridSymbol}
-              brokerSymbols={brokerRawSymbols}
-              mtSession={mtSession}
-              pendingOrders={stopGridPendingOrders}
-              openTrades={stopGridOpenTrades}
-              closedTrades={stopGridClosedTrades}
-              stats={stopGridStats}
-              isDeploying={stopGridSnapshot.isDeploying}
-              lastActionNote={stopGridSnapshot.lastActionNote}
-              onOpenSymbolPicker={() => {
-                setSymbolPickerTarget('stop_grid');
-                setActivePicker('symbol');
-              }}
-              onSaveAndBack={() => {
-                setActivePicker(null);
-                setScreen('settings');
-              }}
-            />
           ) : screen === 'vps_settings' ? (
             <VpsSettingsPage
               onOpenMetaTraderConnect={() => openMetaTraderSettingsPage('vps_settings')}
@@ -8398,44 +7264,30 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     const enabledIndKeys = SIGNAL_INDICATOR_ORDER.filter(
                       (k) => snapshot.indicatorConfig[k]?.enabled
                     );
-                    const isSgOnly = activeIndicatorCount === 0 && stopGridSnapshot.config.enabled;
-                    const sgCfg = stopGridSnapshot.config;
-                    const sgDirText =
-                      sgCfg.directionMode === 'straddle'
-                        ? 'Dua Arah'
-                        : sgCfg.directionMode === 'sell_only'
-                          ? 'Sell Stop'
-                          : 'Buy Stop';
                     return (
                       <div className="relative z-10 p-3.5 sm:p-4">
-                        {/* Row 1: MENCARI SINYAL / GRID AKTIF + Status Badge + Strategy Count Badge */}
+                        {/* Row 1: MENCARI SINYAL + Status Badge + Strategy Count Badge */}
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
                             <span
                               className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                                 activeStrategyCount === 0
                                   ? 'bg-[#716d66]'
-                                  : isSgOnly
-                                    ? 'bg-[#059669] animate-pulse'
-                                    : 'bg-[#ea580c] animate-pulse'
+                                  : 'bg-[#ea580c] animate-pulse'
                               }`}
                             />
                             <span
                               className={`text-[11px] font-mono-num font-extrabold tracking-[0.08em] uppercase whitespace-nowrap ${
                                 activeStrategyCount === 0
                                   ? 'text-[#716d66] dark:text-[#a69e91]'
-                                  : isSgOnly
-                                    ? 'text-[#059669] dark:text-[#34d399]'
-                                    : 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
                               {activeStrategyCount === 0
                                 ? 'PEMINDAIAN NONAKTIF'
-                                : isSgOnly
-                                  ? 'BOT ORDER AKTIF'
-                                  : snapshot.isScanning
-                                    ? 'ROBOT MEMINDAI'
-                                    : 'ROBOT MENCARI'}
+                                : snapshot.isScanning
+                                  ? 'ROBOT MEMINDAI'
+                                  : 'ROBOT MENCARI'}
                             </span>
                           </div>
 
@@ -8444,18 +7296,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase ${
                                 activeStrategyCount === 0
                                   ? 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91]'
-                                  : isSgOnly
-                                    ? 'fintech-badge-green'
-                                    : 'border border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
+                                  : 'border border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
                               }`}
                             >
                               {activeStrategyCount === 0
                                 ? 'OFF'
-                                : isSgOnly
-                                  ? 'STOP GRID'
-                                  : snapshot.isScanning
-                                    ? 'SCANNING'
-                                    : 'AUTO SCAN'}
+                                : snapshot.isScanning
+                                  ? 'SCANNING'
+                                  : 'AUTO SCAN'}
                             </span>
 
                             <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase tabular-nums fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]">
@@ -8464,28 +7312,24 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           </div>
                         </div>
 
-                        {/* Row 2: Big Symbol + TF/Grid meta + Enabled Strategy Badges */}
+                        {/* Row 2: Big Symbol + TF/TP meta + Enabled Strategy Badges */}
                         <div className="mt-2.5 flex items-baseline flex-wrap gap-1.5">
                           <span className="text-[26px] sm:text-[28px] font-mono-num font-black tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-none">
-                            {isSgOnly
-                              ? stopGridSymbol.code
-                              : selectedTargetSymbols.length > 1
-                                ? `${selectedTargetSymbols.length} PAIR`
-                                : activeTargetSymbol.code}
+                            {selectedTargetSymbols.length > 1
+                              ? `${selectedTargetSymbols.length} PAIR`
+                              : activeTargetSymbol.code}
                           </span>
                           <span className="text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91]">
-                            {isSgOnly
-                              ? `${sgDirText} · ${sgCfg.lotSize.toFixed(2)} lot × ${sgCfg.layerCount} · Step ${sgCfg.layerStepPips}p · SL ${sgCfg.initialSlPips}p · Trail ${sgCfg.trailingEnabled ? `${sgCfg.trailingDistancePips}p` : 'OFF'}`
-                              : selectedTargetSymbols.length > 1
-                                ? `${selectedTargetSymbols
-                                    .slice(0, 2)
-                                    .map((s) => s.code)
-                                    .join(' · ')}${
-                                    selectedTargetSymbols.length > 2
-                                      ? ` +${selectedTargetSymbols.length - 2}`
-                                      : ''
-                                  }`
-                                : `${botSignalSyncSummary.tfText} · ${botSignalSyncSummary.slTpText}`}
+                            {selectedTargetSymbols.length > 1
+                              ? `${selectedTargetSymbols
+                                  .slice(0, 2)
+                                  .map((s) => s.code)
+                                  .join(' · ')}${
+                                  selectedTargetSymbols.length > 2
+                                    ? ` +${selectedTargetSymbols.length - 2}`
+                                    : ''
+                                }`
+                              : `${botSignalSyncSummary.tfText} · ${botSignalSyncSummary.slTpText}`}
                           </span>
                           {enabledIndKeys.map((indKey) => (
                             <span
@@ -8496,11 +7340,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               {INDICATOR_SHORT_BADGES[indKey]}
                             </span>
                           ))}
-                          {stopGridSnapshot.config.enabled && (
-                            <span className="self-center px-1.5 py-[1px] rounded-[5px] bg-[#059669]/12 border border-[#059669]/30 text-[#059669] dark:text-[#34d399] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-tight shrink-0">
-                              ORDER
-                            </span>
-                          )}
                         </div>
 
                         {/* Row 3: Live Price / Scanning Status */}
@@ -8508,12 +7347,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           {activeStrategyCount === 0
                             ? 'AKTIFKAN MINIMAL 1 STRATEGI DI STRATEGI ROBOT'
                             : searchingLivePrice && searchingLivePrice > 0
-                              ? `HARGA LIVE: ${formatIndoNumber(searchingLivePrice, isSgOnly ? stopGridSymbol.decimals : activeTargetSymbol.decimals)}`
-                              : isSgOnly
-                                ? `${stopGridOpenTrades.length} OPEN · ${stopGridPendingOrders.length} PENDING · MENUNGGU BREAKOUT`
-                                : snapshot.isScanning
-                                  ? 'MEMINDAI STRUKTUR & KONFLUENSI ZONA...'
-                                  : 'MENUNGGU REAKSI ZONA & KONFIRMASI MOMENTUM'}
+                              ? `HARGA LIVE: ${formatIndoNumber(searchingLivePrice, activeTargetSymbol.decimals)}`
+                              : snapshot.isScanning
+                                ? 'MEMINDAI STRUKTUR & KONFLUENSI ZONA...'
+                                : 'MENUNGGU REAKSI ZONA & KONFIRMASI MOMENTUM'}
                         </div>
 
                         <div className="border-t border-[#e5decb] dark:border-[#2a2520] my-3" />
@@ -8525,14 +7362,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               TARGET
                             </div>
                             <div className="text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] mt-0.5 truncate">
-                              {isSgOnly
-                                ? stopGridSymbol.code
-                                : selectedTargetSymbols.length > 1
-                                  ? `${selectedTargetSymbols.length} Pair`
-                                  : activeTargetSymbol.code}
+                              {selectedTargetSymbols.length > 1
+                                ? `${selectedTargetSymbols.length} Pair`
+                                : activeTargetSymbol.code}
                             </div>
                             <div className="text-[10.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5">
-                              {isSgOnly ? sgDirText : 'BUY & SELL'}
+                              BUY &amp; SELL
                             </div>
                           </div>
 
@@ -8556,13 +7391,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                                   : 'text-[#716d66] dark:text-[#a69e91]'
                               }`}
                             >
-                              {activeIndicatorCount > 0 && stopGridSnapshot.config.enabled
-                                ? 'SMC + Grid'
-                                : activeIndicatorCount > 0
-                                  ? 'Konfluensi SMC'
-                                  : stopGridSnapshot.config.enabled
-                                    ? 'Stop Grid'
-                                    : 'Nonaktif'}
+                              {activeIndicatorCount > 0 ? 'Konfluensi SMC' : 'Nonaktif'}
                             </div>
                           </div>
 
@@ -8574,41 +7403,23 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               className={`text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums mt-0.5 ${
                                 activeStrategyCount === 0
                                   ? 'text-[#716d66] dark:text-[#a69e91]'
-                                  : isSgOnly
-                                    ? 'text-[#059669] dark:text-[#34d399]'
-                                    : 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
                               {activeStrategyCount === 0
                                 ? 'JEDA'
-                                : isSgOnly
-                                  ? stopGridOpenTrades.length > 0
-                                    ? `${stopGridOpenTrades.length} OPEN`
-                                    : stopGridPendingOrders.length > 0
-                                      ? `${stopGridPendingOrders.length} PEND`
-                                      : 'SIAGA'
-                                  : snapshot.isScanning
-                                    ? 'SCAN...'
-                                    : 'SIAGA'}
+                                : snapshot.isScanning
+                                  ? 'SCAN...'
+                                  : 'SIAGA'}
                             </div>
                             <div
                               className={`text-[10.5px] font-mono-num font-semibold mt-0.5 ${
                                 activeStrategyCount === 0
                                   ? 'text-[#716d66] dark:text-[#a69e91]'
-                                  : isSgOnly
-                                    ? 'text-[#059669] dark:text-[#34d399]'
-                                    : 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
-                              {activeStrategyCount === 0
-                                ? 'Butuh Strategi'
-                                : isSgOnly
-                                  ? stopGridOpenTrades.length > 0
-                                    ? 'Trailing Aktif'
-                                    : stopGridPendingOrders.length > 0
-                                      ? 'Menunggu Trigger'
-                                      : 'Breakout Order'
-                                  : 'Cari Momentum'}
+                              {activeStrategyCount === 0 ? 'Butuh Strategi' : 'Cari Momentum'}
                             </div>
                           </div>
                         </div>
@@ -8762,14 +7573,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 {orderedSignals.length === 0 && isTargetSignalsLoading ? (
                   <SignalsCardListSkeleton count={3} />
                 ) : orderedSignals.length === 0 ? (
-                  <div className="fintech-card rounded-2xl py-6 px-6 text-center">
+                  <div className="fintech-card rounded-2xl py-6 px-10 sm:px-6 text-center">
                     <p className="text-[12.5px] font-bold">
-                      {!isMtConnected
-                        ? 'Belum ada akun MetaTrader terhubung.'
-                        : 'Belum ada order robot yang berhasil dieksekusi di MetaTrader untuk periode ini.'}
-                    </p>
-                    <p className="text-[11px] font-sans text-[#716d66] dark:text-[#a69e91] mt-1">
-                      Riwayat &amp; hasil pips hanya menampilkan order yang benar-benar berhasil tereksekusi di MetaTrader.
+                      Belum ada riwayat robot untuk periode ini.
                     </p>
                   </div>
                 ) : (
@@ -8845,32 +7651,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         isOpen={activePicker === 'symbol'}
         mode="single"
         title="PILIH PAIR / INSTRUMEN"
-        subtitle={
-          symbolPickerTarget === 'stop_grid'
-            ? 'Breakout Stop Grid (Bot Order)'
-            : SIGNAL_INDICATOR_META[editingIndicator].shortTitle
-        }
+        subtitle={SIGNAL_INDICATOR_META[editingIndicator].shortTitle}
         symbols={symbolDropdownOptions}
         isLoading={isLoadingSymbols}
-        selectedIds={[
-          symbolPickerTarget === 'stop_grid'
-            ? stopGridSymbol.id
-            : editingStrategySymbol.id,
-        ]}
+        selectedIds={[editingStrategySymbol.id]}
         defaultSymbolId={defaultSignalSymbolId}
-        restoreSymbolCode={
-          symbolPickerTarget === 'stop_grid'
-            ? stopGridSymbol.code
-            : editingStrategySymbol.code
-        }
-        onSelectSingle={(sym) => {
-          if (symbolPickerTarget === 'stop_grid') {
-            stopGridBotService.setSymbol(sym);
-            setActivePicker(null);
-          } else {
-            handleSelectStrategySymbol(editingIndicator, sym);
-          }
-        }}
+        restoreSymbolCode={editingStrategySymbol.code}
+        onSelectSingle={(sym) => handleSelectStrategySymbol(editingIndicator, sym)}
         onClose={() => setActivePicker(null)}
       />
 

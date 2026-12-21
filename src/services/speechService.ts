@@ -12,29 +12,10 @@ export interface SpeechSentenceItem {
   speechText: string;
 }
 
-export interface VoiceTelemetry {
-  level: number;
-  bass: number;
-  mid: number;
-  high: number;
-  pitchTilt: number;
-  isRealAudio: boolean;
-}
-
-const ZERO_TELEMETRY: VoiceTelemetry = {
-  level: 0,
-  bass: 0,
-  mid: 0,
-  high: 0,
-  pitchTilt: 0,
-  isRealAudio: false,
-};
-
 type SpeakingListener = (isSpeaking: boolean) => void;
 type SentenceListener = (sentence: string) => void;
 type PlaybackRateListener = (rate: number) => void;
 type VoiceIdListener = (voiceId: string) => void;
-type TelemetryListener = (telemetry: VoiceTelemetry) => void;
 
 const STORAGE_KEY_PLAYBACK_RATE = 'masterfx_voice_playback_rate';
 const STORAGE_KEY_VOICE_ID = 'masterfx_ai_voice_id';
@@ -113,18 +94,10 @@ class SpeechService {
   private activeAbortController: AbortController | null = null;
   private activeOnFinish: (() => void) | null = null;
 
-  private audioCtx: AudioContext | null = null;
-  private analyser: AnalyserNode | null = null;
-  private mediaSourceConnected = false;
-  private freqBins: Uint8Array<ArrayBuffer> | null = null;
-  private telemetryRafId: number | null = null;
-  private telemetry: VoiceTelemetry = { ...ZERO_TELEMETRY };
-
   private speakingListeners = new Set<SpeakingListener>();
   private sentenceListeners = new Set<SentenceListener>();
   private rateListeners = new Set<PlaybackRateListener>();
   private voiceListeners = new Set<VoiceIdListener>();
-  private telemetryListeners = new Set<TelemetryListener>();
 
   constructor() {
     this.playbackRate = this.loadSavedPlaybackRate();
@@ -282,97 +255,6 @@ class SpeechService {
     };
   }
 
-  public getTelemetry(): VoiceTelemetry {
-    return this.telemetry;
-  }
-
-  public onTelemetry(listener: TelemetryListener): () => void {
-    this.telemetryListeners.add(listener);
-    return () => {
-      this.telemetryListeners.delete(listener);
-    };
-  }
-
-  private emitTelemetry(next: VoiceTelemetry): void {
-    this.telemetry = next;
-    this.telemetryListeners.forEach((cb) => {
-      try {
-        cb(next);
-      } catch {
-        // ignore listener error
-      }
-    });
-  }
-
-  private ensureAnalyserConnected(audio: HTMLAudioElement): void {
-    if (typeof window === 'undefined' || this.mediaSourceConnected) return;
-    try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!this.audioCtx) {
-        this.audioCtx = new AudioCtx();
-      }
-      if (!this.analyser) {
-        this.analyser = this.audioCtx.createAnalyser();
-        this.analyser.fftSize = 128;
-        this.analyser.smoothingTimeConstant = 0.62;
-        this.freqBins = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
-      }
-      const source = this.audioCtx.createMediaElementSource(audio);
-      source.connect(this.analyser);
-      this.analyser.connect(this.audioCtx.destination);
-      this.mediaSourceConnected = true;
-    } catch {
-      // Safe fallback if browser restricts MediaElementSource
-    }
-  }
-
-  private startTelemetryLoop(): void {
-    if (typeof window === 'undefined' || this.telemetryRafId !== null) return;
-    if (this.audioCtx && this.audioCtx.state === 'suspended') {
-      void this.audioCtx.resume().catch(() => {});
-    }
-    const tick = () => {
-      if (!this.speaking) {
-        this.stopTelemetryLoop();
-        return;
-      }
-      if (this.analyser && this.freqBins && this.audioEl && !this.audioEl.paused) {
-        this.analyser.getByteFrequencyData(this.freqBins);
-        const n = this.freqBins.length;
-        let bassSum = 0;
-        let midSum = 0;
-        let highSum = 0;
-        const bassEnd = Math.max(2, Math.floor(n * 0.16));
-        const midEnd = Math.max(bassEnd + 2, Math.floor(n * 0.52));
-        for (let i = 0; i < n; i++) {
-          const v = this.freqBins[i] / 255;
-          if (i < bassEnd) bassSum += v;
-          else if (i < midEnd) midSum += v;
-          else highSum += v;
-        }
-        const bass = Math.min(1, bassSum / bassEnd);
-        const mid = Math.min(1, midSum / Math.max(1, midEnd - bassEnd));
-        const high = Math.min(1, highSum / Math.max(1, n - midEnd));
-        const level = Math.min(1, bass * 0.35 + mid * 0.5 + high * 0.15);
-        const pitchTilt = Math.max(-1, Math.min(1, (high + mid * 0.35) - (bass * 0.9)));
-        this.emitTelemetry({ level, bass, mid, high, pitchTilt, isRealAudio: true });
-      }
-      this.telemetryRafId = window.requestAnimationFrame(tick);
-    };
-    this.telemetryRafId = window.requestAnimationFrame(tick);
-  }
-
-  private stopTelemetryLoop(): void {
-    if (typeof window !== 'undefined' && this.telemetryRafId !== null) {
-      window.cancelAnimationFrame(this.telemetryRafId);
-      this.telemetryRafId = null;
-    }
-    if (this.telemetry.level !== 0 || this.telemetry.isRealAudio) {
-      this.emitTelemetry({ ...ZERO_TELEMETRY });
-    }
-  }
-
   public previewVoice(voiceId: string, sampleText?: string, onFinish?: () => void): boolean {
     if (typeof window === 'undefined') return false;
     const resolved = resolveTtsVoice(voiceId);
@@ -470,7 +352,6 @@ class SpeechService {
       }
     }
 
-    this.stopTelemetryLoop();
     this.activeOnFinish = null;
     this.emitSentence('');
     this.emitSpeaking(false);
@@ -581,23 +462,17 @@ class SpeechService {
       const audio = this.audioEl;
       audio.src = url;
       audio.playbackRate = this.playbackRate;
-      this.ensureAnalyserConnected(audio);
 
       return await new Promise<boolean>((resolve) => {
         const done = (ok: boolean) => {
           audio.onended = null;
           audio.onerror = null;
-          this.stopTelemetryLoop();
           this.cleanupAudioUrl();
           resolve(ok);
         };
         audio.onended = () => done(true);
         audio.onerror = () => done(false);
-        audio.play().then(() => {
-          if (this.runId === currentRun) {
-            this.startTelemetryLoop();
-          }
-        }).catch(() => done(false));
+        audio.play().catch(() => done(false));
       });
     } catch {
       return false;

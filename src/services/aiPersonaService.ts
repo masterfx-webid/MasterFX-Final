@@ -1,74 +1,51 @@
-import {
-  DEFAULT_AI_CHARACTER_ID,
-  resolveAiCharacter,
-  resolveCharacterForVoice,
-} from '../constants/aiCharacters';
-import { speechService } from './speechService';
+import { DEFAULT_AI_CHARACTER_ID, resolveAiCharacter } from '../constants/aiCharacters';
 
 const STORAGE_KEY_AI_CHARACTER = 'masterfx_ai_character_id';
 
 type CharacterListener = (characterId: string) => void;
 
-/**
- * Unified Character & Voice Persona Service.
- * The active anime character is ALWAYS derived from and synced with the active
- * TTS voice so character appearance, lip-sync, eye gaze, and body movement
- * match the selected voice as one single persona.
- */
 class AiPersonaService {
   private characterId: string = DEFAULT_AI_CHARACTER_ID;
   private listeners = new Set<CharacterListener>();
 
   constructor() {
-    this.characterId = this.resolveInitialCharacterId();
-    // Keep character automatically synced whenever voice changes anywhere in the app
-    speechService.onVoiceChange((nextVoiceId) => {
-      const matchedChar = resolveCharacterForVoice(nextVoiceId).id;
-      this.applyCharacter(matchedChar);
-    });
+    this.characterId = this.loadSavedCharacterId();
   }
 
-  private resolveInitialCharacterId(): string {
-    const voiceId = speechService.getVoiceId();
-    const matched = resolveCharacterForVoice(voiceId).id;
-    this.persistCharacterId(matched);
-    return matched;
-  }
-
-  private persistCharacterId(id: string): void {
-    if (typeof window === 'undefined') return;
+  private loadSavedCharacterId(): string {
+    if (typeof window === 'undefined') return DEFAULT_AI_CHARACTER_ID;
     try {
-      window.localStorage.setItem(STORAGE_KEY_AI_CHARACTER, id);
+      const raw = window.localStorage.getItem(STORAGE_KEY_AI_CHARACTER);
+      if (raw) {
+        return resolveAiCharacter(raw).id;
+      }
     } catch {
       // ignore storage errors
     }
+    return DEFAULT_AI_CHARACTER_ID;
   }
 
-  private applyCharacter(resolvedId: string): void {
-    if (this.characterId === resolvedId) return;
-    this.characterId = resolvedId;
-    this.persistCharacterId(resolvedId);
+  public getCharacterId(): string {
+    return this.characterId;
+  }
+
+  public setCharacterId(nextId: string): void {
+    const resolved = resolveAiCharacter(nextId).id;
+    this.characterId = resolved;
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(STORAGE_KEY_AI_CHARACTER, resolved);
+      } catch {
+        // ignore storage errors
+      }
+    }
     this.listeners.forEach((cb) => {
       try {
-        cb(resolvedId);
+        cb(resolved);
       } catch {
         // ignore
       }
     });
-  }
-
-  public getCharacterId(): string {
-    return resolveCharacterForVoice(speechService.getVoiceId()).id;
-  }
-
-  /**
-   * Switches character by switching to its unified recommended voice so
-   * character & voice can never drift out of sync.
-   */
-  public setCharacterId(nextId: string): void {
-    const resolved = resolveAiCharacter(nextId);
-    speechService.setVoiceId(resolved.recommendedVoiceId);
-    this.applyCharacter(resolved.id);
   }
 
   public subscribe(listener: CharacterListener): () => void {

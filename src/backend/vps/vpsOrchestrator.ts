@@ -25,7 +25,6 @@ import {
   normalizeIndicatorSettings,
   normalizeSlTpConfig,
 } from '../../services/autoSignalEngine';
-import { normalizeStopGridConfig } from '../../services/stopGridUtils';
 
 export const VPS_WORKER_BUILD_VERSION = EXPECTED_VPS_WORKER_BUILD_VERSION;
 import { VpsStorage } from './vpsStorage';
@@ -193,16 +192,9 @@ export class VpsOrchestrator {
 
       if (evt.userId) {
         void this.autoTrade.syncOpenTradesOnTick(evt.userId);
-        void this.autoTrade.syncStopGridOnTick(evt.userId);
       } else {
         for (const uid of this.autoTrade.getActiveOpenTradeUserIdsForSymbol(evt.symbolCode)) {
           void this.autoTrade.syncOpenTradesOnTick(uid);
-        }
-        for (const uid of this.storage.getUserIds()) {
-          const st = this.storage.getUserState(uid);
-          if (st.stopGridConfig?.enabled) {
-            void this.autoTrade.syncStopGridOnTick(uid);
-          }
         }
       }
 
@@ -658,7 +650,7 @@ export class VpsOrchestrator {
       const curState = this.storage.getUserState(uid);
       const curSeq = curState.lastClientConfigSeq ?? 0;
       const hasStrategyPayload = Boolean(
-        msg.autoTradeConfig || msg.indicatorConfig || msg.slTpConfig || msg.stopGridConfig || msg.signalScope
+        msg.autoTradeConfig || msg.indicatorConfig || msg.slTpConfig || msg.signalScope
       );
       const incomingAllDisabled = Boolean(
         msg.indicatorConfig &&
@@ -694,7 +686,6 @@ export class VpsOrchestrator {
           msg.autoTradeConfig?.enabled ||
           (msg.indicatorConfig &&
             Object.values(msg.indicatorConfig).some((entry: any) => Boolean(entry && entry.enabled))) ||
-          Boolean(msg.stopGridConfig?.enabled) ||
           (msg.signalScope?.symbolIds &&
             msg.signalScope.symbolIds.some((id) => id && id !== 'bq_XAUUSD')) ||
           incomingCreds ||
@@ -741,11 +732,7 @@ export class VpsOrchestrator {
               incomingSeq <= curSavedSeq;
             const acceptBotFields = Boolean(
               (forceSync || (!seqStale && !subscribeResetBlocked)) &&
-                (msg.autoTradeConfig ||
-                  msg.indicatorConfig ||
-                  msg.slTpConfig ||
-                  msg.stopGridConfig ||
-                  msg.signalScope)
+                (msg.autoTradeConfig || msg.indicatorConfig || msg.slTpConfig || msg.signalScope)
             );
             let nextAutoTrade = cur.autoTradeConfig;
             if (acceptBotFields && msg.autoTradeConfig) {
@@ -828,9 +815,6 @@ export class VpsOrchestrator {
               ...(acceptBotFields && msg.autoTradeConfig ? { autoTradeConfig: nextAutoTrade } : {}),
               ...(acceptBotFields && msg.indicatorConfig ? { indicatorConfig: nextIndicatorCfg } : {}),
               ...(acceptBotFields && msg.slTpConfig ? { slTpConfig: nextSlTp } : {}),
-              ...(acceptBotFields && msg.stopGridConfig
-                ? { stopGridConfig: normalizeStopGridConfig(msg.stopGridConfig) }
-                : {}),
               ...(acceptBotFields && (msg.indicatorConfig || msg.signalScope)
                 ? {
                     signalScope: {
@@ -949,12 +933,7 @@ export class VpsOrchestrator {
         });
         if (
           wsAutoTradeEnabled &&
-          (didSlTpChange ||
-            didWsBotRulesChange ||
-            msg.autoTradeConfig ||
-            msg.stopGridConfig ||
-            wsCredentialsChanged ||
-            incomingSessionId)
+          (didSlTpChange || didWsBotRulesChange || msg.autoTradeConfig || wsCredentialsChanged || incomingSessionId)
         ) {
           void this.autoTrade
             .ensureMtSessionConnected(uid, {
@@ -963,7 +942,6 @@ export class VpsOrchestrator {
             })
             .then(() => {
               void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
-              void this.autoTrade.syncStopGridOnTick(uid, { force: true });
               void this.autoTrade.tickAllArmedUsers();
             });
         }
@@ -1333,7 +1311,6 @@ export class VpsOrchestrator {
       this.signalConfigHashCache.set(uid, hashEntry);
     }
 
-    const sgCounts = this.autoTrade.getStopGridCountsForUser(uid);
     return {
       ok: true,
       service: 'masterfx-autotrade-vps',
@@ -1356,9 +1333,6 @@ export class VpsOrchestrator {
       scopedSymbolIds: userState.signalScope.symbolIds,
       slTpConfig: userState.slTpConfig,
       indicatorConfig: userState.indicatorConfig,
-      stopGridConfig: userState.stopGridConfig,
-      stopGridPendingCount: sgCounts.pendingCount,
-      stopGridOpenCount: sgCounts.openCount,
       signalConfigHash: hashEntry.hash,
       workerBuildVersion: VPS_WORKER_BUILD_VERSION,
       activeSignalCount: activeCount,
@@ -1499,10 +1473,6 @@ export class VpsOrchestrator {
             botRules: next.autoTradeConfig,
           });
         }
-        if (body.stopGridConfig) {
-          strategyFieldsApplied = true;
-          next.stopGridConfig = normalizeStopGridConfig(body.stopGridConfig);
-        }
         if (body.indicatorConfig || body.signalScope) {
           const derivedIds = collectStrategySymbolIds(next.indicatorConfig, {
             enabledOnly: true,
@@ -1570,7 +1540,6 @@ export class VpsOrchestrator {
             body.autoTradeConfig?.enabled ||
             (body.indicatorConfig &&
               Object.values(body.indicatorConfig).some((entry: any) => Boolean(entry && entry.enabled))) ||
-            Boolean(body.stopGridConfig?.enabled) ||
             (body.signalScope?.symbolIds &&
               body.signalScope.symbolIds.some((id) => id && id !== 'bq_XAUUSD')) ||
             incomingSeq > 0)) ||
@@ -1588,7 +1557,6 @@ export class VpsOrchestrator {
             body.signalScope ||
             body.slTpConfig ||
             body.indicatorConfig ||
-            body.stopGridConfig ||
             body.mtCredentials?.accountNumber)
       ),
     });
@@ -1680,14 +1648,8 @@ export class VpsOrchestrator {
       if ((didSyncSlTpChange || didSyncBotRulesChange || body.autoTradeConfig) && updated.autoTradeConfig.enabled) {
         void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
       }
-      if (body.stopGridConfig && updated.stopGridConfig?.enabled && updated.autoTradeConfig.enabled) {
-        void this.autoTrade.syncStopGridOnTick(uid, { force: true });
-      }
     } else if (!isStaleStrategySync && body.autoTradeConfig && updated.autoTradeConfig.enabled) {
       void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
-      if (updated.stopGridConfig?.enabled) {
-        void this.autoTrade.syncStopGridOnTick(uid, { force: true });
-      }
     }
 
     this.storage.addLog(

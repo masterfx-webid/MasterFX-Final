@@ -7068,38 +7068,6 @@ export function renderSmcOverlay(
         getX(lastCandle.time + extendBars * gran) ??
         (lastCandleX !== null ? lastCandleX + barSpacing * extendBars : null);
 
-      // Snap any sub-bar timestamp (e.g. cached/VPS M3 timestamp on M15 chart) strictly to
-      // its containing chart candle center so lines never float in empty space between wicks.
-      const getMsX = (time: number): number | null => {
-        try {
-          const direct = timeScale.timeToCoordinate(time as UTCTimestamp);
-          if (direct !== null && typeof direct === 'number' && !isNaN(direct)) {
-            return direct;
-          }
-        } catch {
-          // fall through to candle containment snap
-        }
-        if (time >= firstCandle.time && time <= lastCandle.time + gran) {
-          let lo = 0;
-          let hi = candles.length - 1;
-          let best = 0;
-          while (lo <= hi) {
-            const mid = (lo + hi) >> 1;
-            if (candles[mid].time <= time) {
-              best = mid;
-              lo = mid + 1;
-            } else {
-              hi = mid - 1;
-            }
-          }
-          const snapped = getX(candles[best].time);
-          if (snapped !== null && Number.isFinite(snapped)) {
-            return snapped;
-          }
-        }
-        return getX(time);
-      };
-
       interface MsRect {
         left: number;
         right: number;
@@ -7196,8 +7164,8 @@ export function renderSmcOverlay(
         // 1. Equal Highs / Equal Lows (EQH / EQL) — pure 1px dotted lines, zero dots
         if (settings.msShowEqhEql !== false && tfData.eqLevels.length > 0) {
           for (const eq of tfData.eqLevels) {
-            const x1 = getMsX(eq.startTime);
-            const x2 = getMsX(eq.endTime);
+            const x1 = getX(eq.startTime);
+            const x2 = getX(eq.endTime);
             const yRaw = getY(eq.price);
             if (x1 === null || x2 === null || yRaw === null || !Number.isFinite(yRaw)) continue;
             const leftX = Math.min(x1, x2);
@@ -7247,8 +7215,8 @@ export function renderSmcOverlay(
           tfData.inducements.length > 0
         ) {
           for (const idm of tfData.inducements) {
-            const x1 = getMsX(idm.startTime);
-            const rawX2 = idm.swept && idm.endTime !== null ? getMsX(idm.endTime) : barEndX;
+            const x1 = getX(idm.startTime);
+            const rawX2 = idm.swept && idm.endTime !== null ? getX(idm.endTime) : barEndX;
             const yRaw = getY(idm.price);
             if (x1 === null || rawX2 === null || yRaw === null || !Number.isFinite(yRaw)) continue;
             const leftX = Math.min(x1, rawX2);
@@ -7317,7 +7285,7 @@ export function renderSmcOverlay(
             (l): l is NonNullable<typeof l> => Boolean(l)
           );
           for (const lvl of levels) {
-            const x1 = getMsX(lvl.startTime);
+            const x1 = getX(lvl.startTime);
             const yRaw = getY(lvl.price);
             if (x1 === null || yRaw === null || !Number.isFinite(yRaw)) continue;
             if (barEndX <= x1 + 4) continue;
@@ -7385,8 +7353,8 @@ export function renderSmcOverlay(
           const fontPx = Math.max(7.2, baseFontPx - 0.4);
 
           for (const brk of tfData.breaks) {
-            const x1 = getMsX(brk.startTime);
-            const x2 = getMsX(brk.endTime);
+            const x1 = getX(brk.startTime);
+            const x2 = getX(brk.endTime);
             const yRaw = getY(brk.price);
             if (x1 === null || x2 === null || yRaw === null || !Number.isFinite(yRaw)) continue;
             const leftX = Math.min(x1, x2);
@@ -7447,7 +7415,7 @@ export function renderSmcOverlay(
           const offsetPx = 9;
 
           for (const lbl of tfData.labels) {
-            const xRaw = getMsX(lbl.time);
+            const xRaw = getX(lbl.time);
             const yRaw = getY(lbl.price);
             if (xRaw === null || yRaw === null || !Number.isFinite(xRaw) || !Number.isFinite(yRaw)) {
               continue;

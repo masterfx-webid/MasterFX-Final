@@ -7,7 +7,6 @@ import type {
   NotificationItem,
   SmcCalculatedOutput,
   SmcMtfSettings,
-  StopGridBotStrategyConfig,
   VpsActiveChartConfig,
   VpsMarketSource,
   VpsMtCredentialsPayload,
@@ -86,7 +85,6 @@ export type VpsWsClientMessage =
       autoTradeConfig?: MtAutoTradeConfig;
       indicatorConfig?: AutoSignalIndicatorSettings;
       slTpConfig?: AutoSignalSlTpConfig;
-      stopGridConfig?: StopGridBotStrategyConfig;
       signalScope?: {
         symbolIds: string[];
       };
@@ -100,7 +98,6 @@ export type VpsWsClientMessage =
       autoTradeConfig?: MtAutoTradeConfig;
       indicatorConfig?: AutoSignalIndicatorSettings;
       slTpConfig?: AutoSignalSlTpConfig;
-      stopGridConfig?: StopGridBotStrategyConfig;
       signalScope?: {
         symbolIds: string[];
       };

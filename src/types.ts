@@ -2953,93 +2953,6 @@ export interface MtAutoTradeRecord {
   manual?: boolean;
 }
 
-export type StopGridDirectionMode = 'straddle' | 'buy_only' | 'sell_only';
-
-export interface StopGridBotStrategyConfig {
-  enabled: boolean;
-  symbolId: string;
-  directionMode: StopGridDirectionMode;
-  lotSize: number;
-  layerCount: number;
-  startOffsetPips: number;
-  layerStepPips: number;
-  initialSlPips: number;
-  takeProfitPips: number;
-  breakevenEnabled: boolean;
-  breakevenTriggerPips: number;
-  breakevenLockPips: number;
-  trailingEnabled: boolean;
-  trailingStartPips: number;
-  trailingDistancePips: number;
-  trailingStepPips: number;
-  cancelOppositeOnFill: boolean;
-  autoRestartAfterClose: boolean;
-  cooldownSeconds: number;
-  newsFilterEnabled: boolean;
-  newsImpactScope: InstitutionalNewsImpactScope;
-  newsBeforeMinutes: number;
-  newsAfterMinutes: number;
-  hmrFilterEnabled: boolean;
-  hmrGuardMode: InstitutionalHmrGuardMode;
-  spreadFilterEnabled: boolean;
-  maxSpreadPips: number | null;
-  sidewaysFilterEnabled: boolean;
-  sidewaysSensitivity: InstitutionalSidewaysSensitivity;
-}
-
-export const DEFAULT_STOP_GRID_BOT_STRATEGY_CONFIG: StopGridBotStrategyConfig = {
-  enabled: false,
-  symbolId: 'bq_XAUUSD',
-  directionMode: 'buy_only',
-  lotSize: 0.01,
-  layerCount: 5,
-  startOffsetPips: 10,
-  layerStepPips: 7,
-  initialSlPips: 25,
-  takeProfitPips: 150,
-  breakevenEnabled: true,
-  breakevenTriggerPips: 35,
-  breakevenLockPips: 8,
-  trailingEnabled: true,
-  trailingStartPips: 45,
-  trailingDistancePips: 45,
-  trailingStepPips: 5,
-  cancelOppositeOnFill: true,
-  autoRestartAfterClose: false,
-  cooldownSeconds: 20,
-  newsFilterEnabled: true,
-  newsImpactScope: 'high',
-  newsBeforeMinutes: 15,
-  newsAfterMinutes: 15,
-  hmrFilterEnabled: true,
-  hmrGuardMode: 'active_and_imminent',
-  spreadFilterEnabled: true,
-  maxSpreadPips: null,
-  sidewaysFilterEnabled: true,
-  sidewaysSensitivity: 'balanced',
-};
-
-export interface StopGridOrderLogItem {
-  id: string;
-  cycleId: string;
-  accountNumber: string;
-  platform: MetaTraderPlatform;
-  symbolCode: string;
-  brokerSymbol: string;
-  side: 'BUY' | 'SELL';
-  orderType: 'BUY_STOP' | 'SELL_STOP';
-  layerIndex: number;
-  lots: number;
-  price: number;
-  stopLoss: number | null;
-  takeProfit: number | null;
-  ticket?: string | number;
-  comment: string;
-  status: 'ordered' | 'closed' | 'cancelled' | 'failed';
-  note: string;
-  createdAtMs: number;
-}
-
 export interface VpsOrderIntent {
   intentId: string;
   userId: string;
@@ -3172,7 +3085,7 @@ export interface VpsCacheStats {
   encryptedCredentials: boolean;
 }
 
-export const EXPECTED_VPS_WORKER_BUILD_VERSION = 23;
+export const EXPECTED_VPS_WORKER_BUILD_VERSION = 22;
 
 export interface VpsSyncPayload {
   userId?: string;
@@ -3182,7 +3095,6 @@ export interface VpsSyncPayload {
   };
   slTpConfig: AutoSignalSlTpConfig;
   indicatorConfig: AutoSignalIndicatorSettings;
-  stopGridConfig?: StopGridBotStrategyConfig;
   smcSettings?: SmcMtfSettings;
   activeChart?: VpsActiveChartConfig;
   mtCredentials?: VpsMtCredentialsPayload | null;
@@ -3218,9 +3130,6 @@ export interface VpsWorkerStatus {
   scopedSymbolIds: string[];
   slTpConfig?: AutoSignalSlTpConfig;
   indicatorConfig?: AutoSignalIndicatorSettings;
-  stopGridConfig?: StopGridBotStrategyConfig;
-  stopGridPendingCount?: number;
-  stopGridOpenCount?: number;
   signalConfigHash?: string;
   workerBuildVersion?: number;
   activeSignalCount: number;

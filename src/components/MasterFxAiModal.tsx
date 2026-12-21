@@ -143,21 +143,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const [selectedCharacterId, setSelectedCharacterId] = useState<string>(() =>
     aiPersonaService.getCharacterId()
   );
-  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(() =>
-    speechService.getVoiceId()
-  );
 
   useEffect(() => {
-    const unsubChar = aiPersonaService.subscribe((nextId) => {
+    return aiPersonaService.subscribe((nextId) => {
       setSelectedCharacterId(nextId);
     });
-    const unsubVoice = speechService.onVoiceChange((nextVoiceId) => {
-      setSelectedVoiceId(nextVoiceId);
-    });
-    return () => {
-      unsubChar();
-      unsubVoice();
-    };
   }, []);
 
   // Voice Assistant states - initialized to listening when open or speaking from speechService
@@ -1118,42 +1108,40 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   </button>
                 </div>
 
-                {/* Centered Avatar & Voice Caption Block — zero overlap between pills, portrait, caption & buttons */}
-                <div className="relative z-10 flex-1 w-full flex flex-col items-center justify-center gap-1.5 min-h-0 overflow-hidden pt-1">
+                {/* Centered Avatar & Voice Caption Block */}
+                <div className="relative z-10 flex-1 w-full flex flex-col items-center justify-center gap-1.5 min-h-0 py-1">
                   {/* Central Animated Anime Character Visualizer */}
-                  <div className="flex-1 min-h-[120px] max-h-[210px] w-full flex items-end justify-center overflow-hidden">
+                  <div className="w-full flex flex-col items-center justify-center shrink-0">
                     <AnimeSingleAssistantVisualizer
                       voiceState={voiceState}
                       audioLevel={audioLevel}
                       currentAiSentence={currentAiSentence}
                       characterId={selectedCharacterId}
-                      voiceId={selectedVoiceId}
-                      size="modal"
                       onClick={handleOrbClick}
-                      className="w-full h-full items-center justify-end cursor-pointer"
+                      className="w-full flex items-center justify-center cursor-pointer"
                     />
                   </div>
 
-                  {/* Live Voice Caption & Subtitle Display in its own dedicated non-overlapping slot */}
-                  <div className="w-full shrink-0 min-h-[38px] max-h-[68px] overflow-y-auto no-scrollbar flex flex-col justify-center px-3 py-1 text-center">
-                    <div className="w-full flex flex-col items-center">
+                  {/* Live Voice Caption & Subtitle Display (Scrolls from top safely using my-auto so first/last lines never clip) */}
+                  <div className="w-full flex-1 min-h-[48px] max-h-[124px] overflow-y-auto no-scrollbar flex flex-col px-3 py-1 text-center">
+                    <div className="my-auto w-full flex flex-col items-center">
                       {voiceState === 'listening' && (
                         <div className="animate-fade-in max-w-md w-full">
                           {transcribedText ? (
-                            <p className="text-xs sm:text-[13px] text-[#121110] dark:text-[#f5f2eb] font-sans font-semibold leading-snug break-words">
+                            <p className="text-xs sm:text-[13px] text-[#121110] dark:text-[#f5f2eb] font-sans font-semibold leading-relaxed break-words">
                               "{transcribedText}"
                             </p>
                           ) : (
-                            <p className="text-[11.5px] sm:text-xs text-[#ea580c] dark:text-[#fb923c] font-sans font-medium leading-snug italic">
+                            <p className="text-xs sm:text-sm text-[#ea580c] dark:text-[#fb923c] font-sans font-medium leading-relaxed italic">
                               Mendengarkan suara Anda... (bicara langsung tentang {symDisplay})
                             </p>
                           )}
                         </div>
                       )}
                       {voiceState === 'thinking' && (
-                        <div className="flex flex-col items-center justify-center max-w-md w-full gap-1">
+                        <div className="flex flex-col items-center justify-center max-w-md w-full gap-1.5">
                           {transcribedText && (
-                            <p className="text-xs sm:text-[13px] text-[#121110] dark:text-[#f5f2eb] font-sans font-semibold leading-snug break-words">
+                            <p className="text-xs sm:text-[13px] text-[#121110] dark:text-[#f5f2eb] font-sans font-semibold leading-relaxed break-words">
                               "{transcribedText}"
                             </p>
                           )}
@@ -1165,17 +1153,17 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       )}
                       {voiceState === 'speaking' && (
                         <p
-                          className="text-xs sm:text-[13px] text-[#121110] dark:text-[#f5f2eb] font-sans font-semibold leading-snug max-w-md break-words"
+                          className="text-xs sm:text-[13px] text-[#121110] dark:text-[#f5f2eb] font-sans font-semibold leading-relaxed max-w-md break-words"
                           dangerouslySetInnerHTML={{
                             __html: formatMarkdownInline(currentAiSentence || 'Menyuarakan analisa pasar...'),
                           }}
                         />
                       )}
                       {voiceState === 'idle' && (
-                        <p className="text-[11px] sm:text-xs text-[#716d66] dark:text-[#a69e91] font-mono leading-snug max-w-md">
+                        <p className="text-[11px] sm:text-xs text-[#716d66] dark:text-[#a69e91] font-mono leading-relaxed max-w-md">
                           {isMicMuted
-                            ? 'Mikrofon dijeda. Ketuk ikon mic di bawah untuk menyalakan.'
-                            : `Silakan bicara langsung tentang ${symDisplay} atau pilih opsi di bawah.`}
+                            ? 'Mikrofon dijeda. Ketuk ikon mic di samping tombol kirim untuk menyalakan.'
+                            : `Silakan bicara langsung tentang ${symDisplay} atau ketuk opsi cepat di bawah.`}
                         </p>
                       )}
                       {voiceState === 'error' && (
@@ -1188,7 +1176,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 </div>
 
                 {/* Symmetrical 2x2 Quick 1-Tap Question Chips */}
-                <div className="relative z-10 w-full max-w-md mx-auto grid grid-cols-2 gap-2 pt-1.5 pb-0.5 shrink-0">
+                <div className="relative z-10 w-full max-w-md mx-auto grid grid-cols-2 gap-2 pt-1 shrink-0">
                   {[
                     `Tren ${symDisplay}`,
                     `SMC & Order Block`,
@@ -1200,7 +1188,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       type="button"
                       onClick={() => handleSendMessage(q)}
                       disabled={isLoading}
-                      className="w-full h-9 px-3 rounded-xl text-[10.5px] sm:text-[11px] font-mono font-bold fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed enabled:active:scale-[0.98] flex items-center justify-center text-center truncate"
+                      className="w-full h-8 px-2.5 rounded-xl text-[10px] sm:text-[10.5px] font-mono font-bold fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed enabled:active:scale-[0.98] flex items-center justify-center text-center truncate"
                     >
                       <span className="truncate">{q}</span>
                     </button>

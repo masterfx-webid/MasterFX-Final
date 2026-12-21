@@ -142,42 +142,6 @@ function snapToBaseBreakTime(
   return lastInsideTime;
 }
 
-function inferBaseGranularity(baseCandles: Candle[] | undefined, fallbackSec: number): number {
-  if (!baseCandles || baseCandles.length < 2) return fallbackSec;
-  let minDiff = Infinity;
-  const sampleStart = Math.max(1, baseCandles.length - 40);
-  for (let i = sampleStart; i < baseCandles.length; i++) {
-    const diff = baseCandles[i].time - baseCandles[i - 1].time;
-    if (diff > 0 && diff < minDiff) minDiff = diff;
-  }
-  return Number.isFinite(minDiff) && minDiff > 0 ? minDiff : fallbackSec;
-}
-
-/**
- * Snaps a lower-TF timestamp (e.g. M3 inside M15 chart) to the containing chart-TF candle
- * so lines attach cleanly to the candle wick center instead of floating between candles.
- */
-function snapToContainingBaseCandleTime(
-  baseCandles: Candle[] | undefined,
-  targetTime: number
-): number {
-  if (!baseCandles || baseCandles.length === 0) return targetTime;
-  if (targetTime <= baseCandles[0].time) return baseCandles[0].time;
-  let lo = 0;
-  let hi = baseCandles.length - 1;
-  let best = 0;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (baseCandles[mid].time <= targetTime) {
-      best = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return baseCandles[best].time;
-}
-
 function runCausalStructure(
   candles: Candle[],
   length: number,
@@ -217,10 +181,7 @@ function runCausalStructure(
   }
 
   const revLabel: 'CHoCH' | 'MSS' = breakLabelStyle === 'MSS' ? 'MSS' : 'CHoCH';
-  const hasBase = Boolean(baseCandles && baseCandles.length > 0 && tfSeconds > 0);
-  const baseGran = hasBase ? inferBaseGranularity(baseCandles, tfSeconds) : tfSeconds;
-  const isHigherThanBase = hasBase && tfSeconds > baseGran;
-  const isLowerThanBase = hasBase && tfSeconds < baseGran;
+  const needSnap = Boolean(baseCandles && baseCandles.length > 0 && tfSeconds > 0);
 
   let trend: MarketStructureTrendDirection = 'neutral';
   let activeHigh: PivotPoint | null = null;
@@ -241,23 +202,17 @@ function runCausalStructure(
   let trailingHigh: { time: number; price: number } | null = null;
   let trailingLow: { time: number; price: number } | null = null;
 
-  const mapExtremeTime = (rawTime: number, kind: 'high' | 'low', price: number): number => {
-    if (isHigherThanBase) return snapToBaseExtremeTime(baseCandles, rawTime, tfSeconds, kind, price);
-    if (isLowerThanBase) return snapToContainingBaseCandleTime(baseCandles, rawTime);
-    return rawTime;
-  };
+  const mapExtremeTime = (htfTime: number, kind: 'high' | 'low', price: number): number =>
+    needSnap ? snapToBaseExtremeTime(baseCandles, htfTime, tfSeconds, kind, price) : htfTime;
 
   const mapBreakTime = (
-    rawTime: number,
+    htfTime: number,
     direction: 'bullish' | 'bearish',
     price: number
-  ): number => {
-    if (isHigherThanBase) {
-      return snapToBaseBreakTime(baseCandles, rawTime, tfSeconds, direction, price, breakMode);
-    }
-    if (isLowerThanBase) return snapToContainingBaseCandleTime(baseCandles, rawTime);
-    return rawTime;
-  };
+  ): number =>
+    needSnap
+      ? snapToBaseBreakTime(baseCandles, htfTime, tfSeconds, direction, price, breakMode)
+      : htfTime;
 
   const pushOrReplaceAltLabel = (
     kind: 'high' | 'low',
@@ -466,11 +421,11 @@ function runCausalStructure(
         if (candles[k].low <= minBar.low) minBar = candles[k];
       }
       trailingLow = {
-        time: minBar.time,
+        time: mapExtremeTime(minBar.time, 'low', minBar.low),
         price: minBar.low,
       };
       trailingHigh = {
-        time: bar.time,
+        time: mapExtremeTime(bar.time, 'high', bar.high),
         price: bar.high,
       };
     } else if (brokeDown && activeLow) {
@@ -499,11 +454,11 @@ function runCausalStructure(
         if (candles[k].high >= maxBar.high) maxBar = candles[k];
       }
       trailingHigh = {
-        time: maxBar.time,
+        time: mapExtremeTime(maxBar.time, 'high', maxBar.high),
         price: maxBar.high,
       };
       trailingLow = {
-        time: bar.time,
+        time: mapExtremeTime(bar.time, 'low', bar.low),
         price: bar.low,
       };
     }
@@ -553,26 +508,15 @@ function detectInducements(
   const pullbackLen = Math.max(2, Math.min(6, Math.floor(pivotLength / 2)));
   if (candles.length < pullbackLen * 2 + 4 || maxInducements <= 0) return [];
 
-  const hasBase = Boolean(baseCandles && baseCandles.length > 0 && tfSeconds > 0);
-  const baseGran = hasBase ? inferBaseGranularity(baseCandles, tfSeconds) : tfSeconds;
-  const isHigherThanBase = hasBase && tfSeconds > baseGran;
-  const isLowerThanBase = hasBase && tfSeconds < baseGran;
-  const mapExtremeTime = (rawTime: number, kind: 'high' | 'low', price: number): number => {
-    if (isHigherThanBase) return snapToBaseExtremeTime(baseCandles, rawTime, tfSeconds, kind, price);
-    if (isLowerThanBase) return snapToContainingBaseCandleTime(baseCandles, rawTime);
-    return rawTime;
-  };
+  const needSnap = Boolean(baseCandles && baseCandles.length > 0 && tfSeconds > 0);
+  const mapExtremeTime = (htfTime: number, kind: 'high' | 'low', price: number): number =>
+    needSnap ? snapToBaseExtremeTime(baseCandles, htfTime, tfSeconds, kind, price) : htfTime;
   const mapSweepTime = (
-    rawTime: number,
+    htfTime: number,
     direction: 'bullish' | 'bearish',
     price: number
-  ): number => {
-    if (isHigherThanBase) {
-      return snapToBaseBreakTime(baseCandles, rawTime, tfSeconds, direction, price, 'wick');
-    }
-    if (isLowerThanBase) return snapToContainingBaseCandleTime(baseCandles, rawTime);
-    return rawTime;
-  };
+  ): number =>
+    needSnap ? snapToBaseBreakTime(baseCandles, htfTime, tfSeconds, direction, price, 'wick') : htfTime;
 
   const sortedBreaks = [...structureBreaks].sort((a, b) => a.endTime - b.endTime);
   let brkCursor = 0;
