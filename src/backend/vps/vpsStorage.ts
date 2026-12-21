@@ -12,6 +12,7 @@ import {
   DEFAULT_MT_AUTOTRADE_CONFIG,
   DEFAULT_NOTIFICATION_PREFERENCES,
   DEFAULT_SMC_MTF_SETTINGS,
+  DEFAULT_STOP_GRID_BOT_STRATEGY_CONFIG,
   MtAutoTradeConfig,
   MtAutoTradeRecord,
   NotificationCategory,
@@ -25,6 +26,7 @@ import {
   PushSubscriptionRecord,
   SmcCalculatedOutput,
   SmcMtfSettings,
+  StopGridBotStrategyConfig,
   VpsActiveChartConfig,
   VpsMarketSource,
   VpsMtCredentialsPayload,
@@ -45,6 +47,7 @@ import {
   reconcileOppositeSignalsWithCandles,
   trimSignalsBalanced,
 } from '../../services/autoSignalEngine';
+import { normalizeStopGridConfig } from '../../services/stopGridUtils';
 import {
   normalizeSymbolCodeForSource,
   normalizeVpsSource,
@@ -68,6 +71,7 @@ export interface PersistedUserState {
   };
   slTpConfig: AutoSignalSlTpConfig;
   indicatorConfig: AutoSignalIndicatorSettings;
+  stopGridConfig?: StopGridBotStrategyConfig;
   smcSettings: SmcMtfSettings;
   activeChart?: VpsActiveChartConfig | null;
   mtCredentials: VpsMtCredentialsPayload | null;
@@ -976,6 +980,7 @@ export class VpsStorage {
             signalScope: user.signalScope,
             slTpConfig: user.slTpConfig,
             indicatorConfig: user.indicatorConfig,
+            stopGridConfig: user.stopGridConfig,
             smcSettings: user.smcSettings,
             activeChart: user.activeChart ?? null,
             expiresAtMs: user.expiresAtMs ?? null,
@@ -1299,6 +1304,7 @@ export class VpsStorage {
       signalScope: { symbolIds: ['bq_XAUUSD'] },
       slTpConfig: normalizeSlTpConfig(DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG),
       indicatorConfig: normalizeIndicatorSettings(DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS),
+      stopGridConfig: { ...DEFAULT_STOP_GRID_BOT_STRATEGY_CONFIG },
       smcSettings: { ...DEFAULT_SMC_MTF_SETTINGS },
       activeChart: null,
       mtCredentials: null,
@@ -1399,6 +1405,7 @@ export class VpsStorage {
       },
       slTpConfig: normalizedSlTp,
       indicatorConfig: normalizedInd,
+      stopGridConfig: normalizeStopGridConfig(raw.stopGridConfig),
       smcSettings: normalizedSmc,
       activeChart: raw.activeChart ?? null,
       mtCredentials: raw.mtCredentials ?? null,
@@ -1985,6 +1992,7 @@ export class VpsStorage {
           signalScope: parsed.signalScope ?? existing.signalScope,
           slTpConfig: parsed.slTpConfig ?? existing.slTpConfig,
           indicatorConfig: parsed.indicatorConfig ?? existing.indicatorConfig,
+          stopGridConfig: parsed.stopGridConfig ?? existing.stopGridConfig,
           smcSettings: parsed.smcSettings ?? existing.smcSettings,
           activeChart: parsed.activeChart ?? existing.activeChart,
           mtCredentials: decryptedCreds ?? null,
@@ -2248,6 +2256,7 @@ export class VpsStorage {
       signalScope: user.signalScope,
       slTpConfig: user.slTpConfig,
       indicatorConfig: user.indicatorConfig,
+      stopGridConfig: user.stopGridConfig,
       smcSettings: user.smcSettings,
       activeChart: user.activeChart ?? null,
       expiresAtMs: user.expiresAtMs ?? null,

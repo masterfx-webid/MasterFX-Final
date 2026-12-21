@@ -687,6 +687,7 @@ class VpsStreamService {
       autoTradeConfig: payload.autoTradeConfig,
       indicatorConfig: payload.indicatorConfig,
       slTpConfig: payload.slTpConfig,
+      ...(payload.stopGridConfig ? { stopGridConfig: payload.stopGridConfig } : {}),
       signalScope: payload.signalScope,
       ...(payload.mtCredentials ? { mtCredentials: payload.mtCredentials } : {}),
       ...(payload.mtSessionId ? { mtSessionId: payload.mtSessionId } : {}),

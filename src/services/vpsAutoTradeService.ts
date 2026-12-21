@@ -20,6 +20,7 @@ import { autoSignalService } from './autoSignalService';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
 import { mtAutoTradeService } from './mtAutoTradeService';
+import { stopGridBotService } from './stopGridBotService';
 import { getOrCreateVpsUserId, vpsStreamService } from './vpsStreamService';
 
 const LS_VPS_PROFILE_KEY = 'mfx_vps_autotrade_profile_v1';
@@ -316,6 +317,7 @@ class VpsAutoTradeService {
       s: payload.signalScope,
       sl: payload.slTpConfig,
       ind: payload.indicatorConfig,
+      sg: payload.stopGridConfig,
       acc: payload.mtCredentials?.accountNumber,
       srv: payload.mtCredentials?.serverName,
       pw: Boolean(payload.mtCredentials?.password),
@@ -1269,6 +1271,7 @@ class VpsAutoTradeService {
       signalScope: { symbolIds: effectiveSymbolIds },
       slTpConfig: signalSnap.slTpConfig,
       indicatorConfig: signalSnap.indicatorConfig,
+      stopGridConfig: stopGridBotService.getConfig(),
       mtCredentials,
       ...(session?.sessionId ? { mtSessionId: session.sessionId } : {}),
       expiresAtMs: this.profile?.expiresAtMs ?? null,
@@ -1282,6 +1285,11 @@ class VpsAutoTradeService {
     mtAutoTradeService.setExternalAutoExecutorGuard(() =>
       this.isVpsActivelyHandlingAutoTrade()
     );
+    stopGridBotService.setExternalAutoExecutorGuard(() => {
+      if (!this.isVpsActivelyHandlingAutoTrade()) return false;
+      const workerVer = this.status?.workerBuildVersion ?? 0;
+      return workerVer >= EXPECTED_VPS_WORKER_BUILD_VERSION && Boolean(this.status?.stopGridConfig);
+    });
 
     const initialPayload = this.buildSyncPayload();
     this.lastSyncSignature = this.computePayloadSignature(initialPayload);
@@ -1369,6 +1377,9 @@ class VpsAutoTradeService {
     });
     journalService.subscribeState(() => {
       scheduleIfChanged(false);
+    });
+    stopGridBotService.subscribe(() => {
+      scheduleIfChanged(true);
     });
     attaching = false;
   }

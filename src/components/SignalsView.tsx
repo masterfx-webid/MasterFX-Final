@@ -1189,8 +1189,37 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         merged.set(k, r);
       }
     }
+    const existingGridTickets = new Set<string>();
+    for (const r of merged.values()) {
+      if (r.timeframeLabel === 'GRID' && r.ticket !== undefined && r.ticket !== null) {
+        existingGridTickets.add(String(r.ticket).trim());
+      }
+    }
+    for (const log of stopGridSnapshot.logs) {
+      const ticketStr = log.ticket !== undefined && log.ticket !== null ? String(log.ticket).trim() : '';
+      if (ticketStr && existingGridTickets.has(ticketStr)) continue;
+      const rec: MtAutoTradeRecord = {
+        signalId: log.id,
+        accountNumber: log.accountNumber,
+        platform: log.platform,
+        comment: log.comment,
+        symbolCode: log.symbolCode,
+        brokerSymbol: log.brokerSymbol,
+        side: log.side,
+        timeframeLabel: 'GRID',
+        lots: log.lots,
+        ticket: log.ticket,
+        entryPrice: log.price,
+        stopLoss: log.stopLoss,
+        takeProfit: log.takeProfit,
+        status: log.status,
+        note: log.note,
+        createdAtMs: log.createdAtMs,
+      };
+      merged.set(makeKey(rec), rec);
+    }
     return Array.from(merged.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
-  }, [mtSnapshot.records, vpsSnapshot.status?.records]);
+  }, [mtSnapshot.records, vpsSnapshot.status?.records, stopGridSnapshot.logs]);
 
   const autoRecordsBySignalId = useMemo(() => {
     const map = new Map<string, MtAutoTradeRecord[]>();
@@ -5330,7 +5359,22 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           {!vpsSnapshot.reachableExternally
                             ? `Worker terpasang · Buka port ${vpsSnapshot.profile.agentPort}/tcp`
                             : isVpsRunningAuto
-                              ? `Auto-Trade Enabled · ${vpsSnapshot.status?.activeSignalCount ?? 0} robot aktif`
+                              ? (() => {
+                                  const indCount = vpsSnapshot.status?.activeSignalCount ?? 0;
+                                  const gridEnabled = Boolean(
+                                    vpsSnapshot.status?.stopGridConfig?.enabled
+                                  );
+                                  const gridOpen = vpsSnapshot.status?.stopGridOpenCount ?? 0;
+                                  const gridPending = vpsSnapshot.status?.stopGridPendingCount ?? 0;
+                                  const gridActiveText = gridEnabled
+                                    ? gridOpen > 0 || gridPending > 0
+                                      ? `Grid ${gridOpen}O/${gridPending}P`
+                                      : 'Grid Aktif'
+                                    : null;
+                                  return gridActiveText
+                                    ? `Auto-Trade Enabled · ${indCount} sinyal · ${gridActiveText}`
+                                    : `Auto-Trade Enabled · ${indCount} robot aktif`;
+                                })()
                               : vpsSnapshot.status?.vpsProcessRunning
                                 ? 'VPS Process Running · Auto-Trade Disabled'
                                 : 'Worker terpasang · Siap sinkronisasi'}
@@ -5508,12 +5552,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             vpsSnapshot.reachableExternally &&
             !vpsSnapshot.isSyncing &&
             vpsSnapshot.status.autoTradeEnabled &&
-            Object.values(snapshot.indicatorConfig).some((entry: { enabled?: boolean }) =>
+            (Object.values(snapshot.indicatorConfig).some((entry: { enabled?: boolean }) =>
               Boolean(entry && entry.enabled)
-            ) &&
+            ) ||
+              stopGridSnapshot.config.enabled) &&
             !Object.values(vpsSnapshot.status.indicatorConfig || {}).some(
               (entry: { enabled?: boolean }) => Boolean(entry && entry.enabled)
-            ) && (
+            ) &&
+            !vpsSnapshot.status.stopGridConfig?.enabled && (
               <div className="rounded-xl px-3 py-2 border border-[#ea580c]/30 bg-[#ea580c]/8 text-[10.5px] font-sans text-[#c2410c] dark:text-[#fb923c] leading-snug">
                 Strategi aktif di perangkat belum tersinkron ke VPS (0 strategi aktif di VPS). Tekan <span className="font-bold">Sinkron</span> agar VPS otomatis membuka order.
               </div>
@@ -5530,7 +5576,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             if (visibleVpsLogs.length === 0) return null;
             return (
               <div className="pt-2 border-t border-[#e5ded1] dark:border-[#302b26] space-y-1.5">
-                {visibleVpsLogs.slice(0, 4).map((log, idx) => (
+                {visibleVpsLogs.slice(0, 5).map((log, idx) => (
                   <div
                     key={`${log.ts}_${idx}`}
                     className="flex items-start justify-between gap-2 text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91]"
@@ -5722,6 +5768,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               type="button"
               onClick={() => {
                 mtAutoTradeService.clearRecords();
+                stopGridBotService.clearLogs();
                 void vpsAutoTradeService.clearVpsRecords();
               }}
               className="text-[10.5px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] hover:underline cursor-pointer"

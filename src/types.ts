@@ -3172,7 +3172,7 @@ export interface VpsCacheStats {
   encryptedCredentials: boolean;
 }
 
-export const EXPECTED_VPS_WORKER_BUILD_VERSION = 22;
+export const EXPECTED_VPS_WORKER_BUILD_VERSION = 23;
 
 export interface VpsSyncPayload {
   userId?: string;
@@ -3182,6 +3182,7 @@ export interface VpsSyncPayload {
   };
   slTpConfig: AutoSignalSlTpConfig;
   indicatorConfig: AutoSignalIndicatorSettings;
+  stopGridConfig?: StopGridBotStrategyConfig;
   smcSettings?: SmcMtfSettings;
   activeChart?: VpsActiveChartConfig;
   mtCredentials?: VpsMtCredentialsPayload | null;
@@ -3217,6 +3218,9 @@ export interface VpsWorkerStatus {
   scopedSymbolIds: string[];
   slTpConfig?: AutoSignalSlTpConfig;
   indicatorConfig?: AutoSignalIndicatorSettings;
+  stopGridConfig?: StopGridBotStrategyConfig;
+  stopGridPendingCount?: number;
+  stopGridOpenCount?: number;
   signalConfigHash?: string;
   workerBuildVersion?: number;
   activeSignalCount: number;

@@ -361,6 +361,20 @@ export class VpsMarketDataEngine extends EventEmitter {
         }
       }
 
+      if (userState.stopGridConfig?.enabled && userState.stopGridConfig.symbolId) {
+        const sgSymId = userState.stopGridConfig.symbolId;
+        if (sgSymId.startsWith('bq_broker_')) {
+          if (hasCreds) {
+            const sym = normalizeSymbolCodeForSource('broker', sgSymId, sgSymId);
+            if (sym) {
+              nextBroker.set(`${uid}::${sym}`, { userId: uid, brokerSymbol: sym });
+            }
+          }
+        } else {
+          tvCodes.push(normalizeSymbolCodeForSource('tradingview', sgSymId));
+        }
+      }
+
       if (userState.activeChart?.symbolId) {
         if (userState.activeChart.source === 'broker' || userState.activeChart.symbolId.startsWith('bq_broker_')) {
           if (hasCreds) {
