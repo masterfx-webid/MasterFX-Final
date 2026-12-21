@@ -7469,14 +7469,14 @@ function calculateMarketStructureMtf(
       cacheMap
     );
     if (!resolved || resolved.candles.length < 10) continue;
-    const isHigherTf = resolved.tfSeconds > baseGran;
+    const needsSnapToBase = resolved.tfSeconds !== baseGran;
     const out = calculateMarketStructureForTimeframe(
       resolved.candles,
       resolved.label,
       slot as 1 | 2,
       resolved.tfSeconds,
       settings,
-      isHigherTf ? baseCandles : undefined
+      needsSnapToBase ? baseCandles : undefined
     );
     if (out) {
       results.push(out);

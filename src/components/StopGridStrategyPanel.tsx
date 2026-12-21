@@ -39,6 +39,12 @@ import { PairIcon } from './PairIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 import { IndicatorCardEquityGraph, IndicatorEquityPoint } from './IndicatorCardEquityGraph';
 import { ProfessionalSelect } from './ProfessionalSelect';
+import {
+  StopGridHelpId,
+  StopGridTooltipContext,
+  StopGridTooltipPanel,
+  StopGridTooltipTrigger,
+} from './StopGridSettingTooltip';
 
 function formatIndo(value: number, decimals = 1): string {
   if (!Number.isFinite(value)) return '0';
@@ -368,6 +374,10 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
   );
   const maxSpreadFocusedRef = useRef(false);
   const [sidewaysTick, setSidewaysTick] = useState(0);
+  const [activeHelpId, setActiveHelpId] = useState<StopGridHelpId | null>(null);
+  const toggleHelp = (id: StopGridHelpId) => {
+    setActiveHelpId((prev) => (prev === id ? null : id));
+  };
 
   useEffect(() => {
     return () => {
@@ -660,43 +670,76 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
   const priceDigits = liveQuote?.digits ?? symbol.decimals ?? 2;
   const feedbackMessage = localToast || lastActionNote;
 
+  const tooltipContext: StopGridTooltipContext = {
+    symbolCode: resolvedBroker?.brokerSymbol || symbol.code,
+    liveSpreadPips,
+    activeMaxSpreadPips,
+    isLiveSpreadWide,
+    openCount: openTrades.length,
+    pendingCount: pendingOrders.length,
+    canExecute,
+    isMtConnected,
+    activeGuardsCount: activeGuardsList.length,
+  };
+
   const renderSwitch = (
     label: string,
     description: string,
     checked: boolean,
     onChange: (next: boolean) => void,
-    withBorder = false
+    withBorder = false,
+    helpId?: StopGridHelpId
   ) => (
     <div
-      className={`flex items-center justify-between gap-3 py-2.5 ${
+      className={`flex flex-col ${
         withBorder ? 'border-t border-[#ebe3d4] dark:border-[#2a2520]' : ''
       }`}
     >
-      <div className="min-w-0 flex-1 pr-1">
-        <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-          {label}
+      <div className="flex items-center justify-between gap-3 py-2.5">
+        <div className="min-w-0 flex-1 pr-1">
+          <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+            <span>{label}</span>
+            {helpId && (
+              <StopGridTooltipTrigger
+                id={helpId}
+                label={label}
+                activeHelpId={activeHelpId}
+                onToggle={toggleHelp}
+              />
+            )}
+          </div>
+          <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+            {description}
+          </div>
         </div>
-        <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-          {description}
-        </div>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        onClick={() => onChange(!checked)}
-        className={`relative w-10 h-6 p-0.5 rounded-full transition-colors cursor-pointer flex items-center border shrink-0 active:scale-95 ${
-          checked
-            ? 'bg-[#ea580c] border-[#ea580c]'
-            : 'bg-[#ded6c5] dark:bg-[#2a2622] border-[#d0c7b4] dark:border-[#3a342e]'
-        }`}
-      >
-        <span
-          className={`block w-4 h-4 rounded-full fintech-knob transition-transform transform ${
-            checked ? 'translate-x-4' : 'translate-x-0'
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          onClick={() => onChange(!checked)}
+          className={`relative w-10 h-6 p-0.5 rounded-full transition-colors cursor-pointer flex items-center border shrink-0 active:scale-95 ${
+            checked
+              ? 'bg-[#ea580c] border-[#ea580c]'
+              : 'bg-[#ded6c5] dark:bg-[#2a2622] border-[#d0c7b4] dark:border-[#3a342e]'
           }`}
+        >
+          <span
+            className={`block w-4 h-4 rounded-full fintech-knob transition-transform transform ${
+              checked ? 'translate-x-4' : 'translate-x-0'
+            }`}
+          />
+        </button>
+      </div>
+      {helpId && (
+        <StopGridTooltipPanel
+          id={helpId}
+          activeHelpId={activeHelpId}
+          config={config}
+          ctx={tooltipContext}
+          onClose={() => setActiveHelpId(null)}
+          className="mb-2.5"
         />
-      </button>
+      )}
     </div>
   );
 
@@ -760,15 +803,30 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
           {/* Card 1: Pair & Direction Mode */}
           <section className="fintech-card rounded-2xl p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
-                PAIR &amp; ARAH GRID
-              </h2>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+                  PAIR &amp; ARAH GRID
+                </h2>
+                <StopGridTooltipTrigger
+                  id="pair_direction"
+                  label="Pair & Arah Grid"
+                  activeHelpId={activeHelpId}
+                  onToggle={toggleHelp}
+                />
+              </div>
               {liveQuote && (
                 <span className="text-[10px] font-mono-num font-bold text-[#059669] dark:text-[#34d399] tabular-nums whitespace-nowrap">
                   Spread {liveQuote.spreadPips}p
                 </span>
               )}
             </div>
+            <StopGridTooltipPanel
+              id="pair_direction"
+              activeHelpId={activeHelpId}
+              config={config}
+              ctx={tooltipContext}
+              onClose={() => setActiveHelpId(null)}
+            />
 
             <button
               type="button"
@@ -859,13 +917,28 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
           <section className="fintech-card rounded-2xl p-4 flex flex-col gap-3">
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
-                  PARAMETER GRID
-                </h2>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+                    PARAMETER GRID
+                  </h2>
+                  <StopGridTooltipTrigger
+                    id="grid_profile"
+                    label="Parameter Grid"
+                    activeHelpId={activeHelpId}
+                    onToggle={toggleHelp}
+                  />
+                </div>
                 <span className="text-[10px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] tabular-nums whitespace-nowrap">
                   {totalSideSlPips > 0 ? `SL/Sisi ${totalSideSlPips}p` : 'SL Nonaktif'}
                 </span>
               </div>
+              <StopGridTooltipPanel
+                id="grid_profile"
+                activeHelpId={activeHelpId}
+                config={config}
+                ctx={tooltipContext}
+                onClose={() => setActiveHelpId(null)}
+              />
 
               <div className="grid grid-cols-3 gap-1.5">
                 {gridProfiles.map((profile) => {
@@ -889,117 +962,213 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
             </div>
 
             <div className="flex flex-col divide-y divide-[#ebe3d4] dark:divide-[#2a2520] border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <div className="min-w-0 flex-1 pr-1">
-                  <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                    Lot per Layer
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1 pr-1">
+                    <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                      <span>Lot per Layer</span>
+                      <StopGridTooltipTrigger
+                        id="lot_size"
+                        label="Lot per Layer"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
+                    </div>
+                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Ukuran posisi tiap order stop.
+                    </div>
                   </div>
-                  <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                    Ukuran posisi tiap order stop.
-                  </div>
+                  <NumberStepper
+                    min={0.01}
+                    max={50}
+                    step={0.01}
+                    value={config.lotSize}
+                    onChange={(v) => update({ lotSize: Number(v.toFixed(2)) })}
+                    className="w-[118px] sm:w-[126px] shrink-0"
+                  />
                 </div>
-                <NumberStepper
-                  min={0.01}
-                  max={50}
-                  step={0.01}
-                  value={config.lotSize}
-                  onChange={(v) => update({ lotSize: Number(v.toFixed(2)) })}
-                  className="w-[118px] sm:w-[126px] shrink-0"
+                <StopGridTooltipPanel
+                  id="lot_size"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2.5"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <div className="min-w-0 flex-1 pr-1">
-                  <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                    Jumlah Layer
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1 pr-1">
+                    <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                      <span>Jumlah Layer</span>
+                      <StopGridTooltipTrigger
+                        id="layer_count"
+                        label="Jumlah Layer"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
+                    </div>
+                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Order per sisi (1–10 layer).
+                    </div>
                   </div>
-                  <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                    Order per sisi (1–10 layer).
-                  </div>
+                  <NumberStepper
+                    min={1}
+                    max={10}
+                    step={1}
+                    value={config.layerCount}
+                    onChange={(v) => update({ layerCount: Math.round(v) })}
+                    className="w-[118px] sm:w-[126px] shrink-0"
+                  />
                 </div>
-                <NumberStepper
-                  min={1}
-                  max={10}
-                  step={1}
-                  value={config.layerCount}
-                  onChange={(v) => update({ layerCount: Math.round(v) })}
-                  className="w-[118px] sm:w-[126px] shrink-0"
+                <StopGridTooltipPanel
+                  id="layer_count"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2.5"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <div className="min-w-0 flex-1 pr-1">
-                  <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                    Jarak Awal (Pips)
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1 pr-1">
+                    <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                      <span>Jarak Awal (Pips)</span>
+                      <StopGridTooltipTrigger
+                        id="start_offset"
+                        label="Jarak Awal (Pips)"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
+                    </div>
+                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Offset layer #1 dari harga pasar.
+                    </div>
                   </div>
-                  <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                    Offset layer #1 dari harga pasar.
-                  </div>
+                  <NumberStepper
+                    min={1}
+                    max={300}
+                    step={1}
+                    value={config.startOffsetPips}
+                    onChange={(v) => update({ startOffsetPips: v })}
+                    className="w-[118px] sm:w-[126px] shrink-0"
+                  />
                 </div>
-                <NumberStepper
-                  min={1}
-                  max={300}
-                  step={1}
-                  value={config.startOffsetPips}
-                  onChange={(v) => update({ startOffsetPips: v })}
-                  className="w-[118px] sm:w-[126px] shrink-0"
+                <StopGridTooltipPanel
+                  id="start_offset"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2.5"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <div className="min-w-0 flex-1 pr-1">
-                  <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                    Jarak Layer (Pips)
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1 pr-1">
+                    <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                      <span>Jarak Layer (Pips)</span>
+                      <StopGridTooltipTrigger
+                        id="layer_step"
+                        label="Jarak Layer (Pips)"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
+                    </div>
+                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Spasi antar order berurutan.
+                    </div>
                   </div>
-                  <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                    Spasi antar order berurutan.
-                  </div>
+                  <NumberStepper
+                    min={1}
+                    max={150}
+                    step={1}
+                    value={config.layerStepPips}
+                    onChange={(v) => update({ layerStepPips: v })}
+                    className="w-[118px] sm:w-[126px] shrink-0"
+                  />
                 </div>
-                <NumberStepper
-                  min={1}
-                  max={150}
-                  step={1}
-                  value={config.layerStepPips}
-                  onChange={(v) => update({ layerStepPips: v })}
-                  className="w-[118px] sm:w-[126px] shrink-0"
+                <StopGridTooltipPanel
+                  id="layer_step"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2.5"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <div className="min-w-0 flex-1 pr-1">
-                  <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                    Initial SL (Pips)
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1 pr-1">
+                    <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                      <span>Initial SL (Pips)</span>
+                      <StopGridTooltipTrigger
+                        id="initial_sl"
+                        label="Initial SL (Pips)"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
+                    </div>
+                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Stop Loss awal (0 = nonaktif).
+                    </div>
                   </div>
-                  <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                    Stop Loss awal (0 = nonaktif).
-                  </div>
+                  <NumberStepper
+                    min={0}
+                    max={500}
+                    step={1}
+                    value={config.initialSlPips}
+                    onChange={(v) => update({ initialSlPips: v })}
+                    className="w-[118px] sm:w-[126px] shrink-0"
+                  />
                 </div>
-                <NumberStepper
-                  min={0}
-                  max={500}
-                  step={1}
-                  value={config.initialSlPips}
-                  onChange={(v) => update({ initialSlPips: v })}
-                  className="w-[118px] sm:w-[126px] shrink-0"
+                <StopGridTooltipPanel
+                  id="initial_sl"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2.5"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <div className="min-w-0 flex-1 pr-1">
-                  <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                    Take Profit (Pips)
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1 pr-1">
+                    <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                      <span>Take Profit (Pips)</span>
+                      <StopGridTooltipTrigger
+                        id="take_profit"
+                        label="Take Profit (Pips)"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
+                    </div>
+                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Target TP (0 = ikut trailing).
+                    </div>
                   </div>
-                  <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                    Target TP (0 = ikut trailing).
-                  </div>
+                  <NumberStepper
+                    min={0}
+                    max={2000}
+                    step={5}
+                    value={config.takeProfitPips}
+                    onChange={(v) => update({ takeProfitPips: v })}
+                    className="w-[118px] sm:w-[126px] shrink-0"
+                  />
                 </div>
-                <NumberStepper
-                  min={0}
-                  max={2000}
-                  step={5}
-                  value={config.takeProfitPips}
-                  onChange={(v) => update({ takeProfitPips: v })}
-                  className="w-[118px] sm:w-[126px] shrink-0"
+                <StopGridTooltipPanel
+                  id="take_profit"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2.5"
                 />
               </div>
             </div>
@@ -1009,13 +1178,28 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
           {previewLadder.length > 0 && liveQuote && (
             <section className="fintech-card rounded-2xl p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
-                  SIMULASI HARGA LIVE
-                </h2>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+                    SIMULASI HARGA LIVE
+                  </h2>
+                  <StopGridTooltipTrigger
+                    id="live_ladder"
+                    label="Simulasi Harga Live"
+                    activeHelpId={activeHelpId}
+                    onToggle={toggleHelp}
+                  />
+                </div>
                 <span className="text-[10px] font-mono-num font-bold text-[#544d42] dark:text-[#a69e91] whitespace-nowrap">
                   {config.lotSize.toFixed(2)} lot/layer
                 </span>
               </div>
+              <StopGridTooltipPanel
+                id="live_ladder"
+                activeHelpId={activeHelpId}
+                config={config}
+                ctx={tooltipContext}
+                onClose={() => setActiveHelpId(null)}
+              />
 
               <div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,0.9fr)] gap-1.5 px-2.5 text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#8e8679]">
                 <span>Order</span>
@@ -1084,9 +1268,17 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
           {/* Card 4: Direct Execution Controls (MetaTrader Only) */}
           <section className="fintech-card rounded-2xl p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
-                EKSEKUSI METATRADER
-              </h2>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+                  EKSEKUSI METATRADER
+                </h2>
+                <StopGridTooltipTrigger
+                  id="mt_execution"
+                  label="Eksekusi MetaTrader"
+                  activeHelpId={activeHelpId}
+                  onToggle={toggleHelp}
+                />
+              </div>
               <span
                 className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-bold whitespace-nowrap ${
                   canExecute
@@ -1099,6 +1291,13 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                 {canExecute ? 'Siap Eksekusi' : isMtConnected ? 'Read-Only' : 'Offline'}
               </span>
             </div>
+            <StopGridTooltipPanel
+              id="mt_execution"
+              activeHelpId={activeHelpId}
+              config={config}
+              ctx={tooltipContext}
+              onClose={() => setActiveHelpId(null)}
+            />
 
             <button
               type="button"
@@ -1155,15 +1354,31 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
           {/* Card 1: Breakeven Otomatis */}
           <section className="fintech-card rounded-2xl p-4 flex flex-col">
             <div className="flex items-center justify-between gap-2 pb-1">
-              <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
-                BREAKEVEN OTOMATIS
-              </h2>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+                  BREAKEVEN OTOMATIS
+                </h2>
+                <StopGridTooltipTrigger
+                  id="breakeven"
+                  label="Breakeven Otomatis"
+                  activeHelpId={activeHelpId}
+                  onToggle={toggleHelp}
+                />
+              </div>
               {config.breakevenEnabled && (
                 <span className="text-[10px] font-mono-num font-bold text-[#059669] dark:text-[#34d399] tabular-nums whitespace-nowrap">
                   +{config.breakevenTriggerPips}p → +{config.breakevenLockPips}p
                 </span>
               )}
             </div>
+            <StopGridTooltipPanel
+              id="breakeven"
+              activeHelpId={activeHelpId}
+              config={config}
+              ctx={tooltipContext}
+              onClose={() => setActiveHelpId(null)}
+              className="mb-1.5"
+            />
 
             {renderSwitch(
               'Aktifkan Breakeven',
@@ -1174,41 +1389,73 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
 
             {config.breakevenEnabled && (
               <div className="flex flex-col divide-y divide-[#ebe3d4] dark:divide-[#2a2520] border-t border-[#ebe3d4] dark:border-[#2a2520]">
-                <div className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="min-w-0 flex-1 pr-1">
-                    <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                      Trigger BE (Pips)
+                <div className="flex flex-col">
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0 flex-1 pr-1">
+                      <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                        <span>Trigger BE (Pips)</span>
+                        <StopGridTooltipTrigger
+                          id="be_trigger"
+                          label="Trigger BE (Pips)"
+                          activeHelpId={activeHelpId}
+                          onToggle={toggleHelp}
+                        />
+                      </div>
+                      <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                        Profit minimum aktivasi breakeven.
+                      </div>
                     </div>
-                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                      Profit minimum aktivasi breakeven.
-                    </div>
+                    <NumberStepper
+                      min={2}
+                      max={500}
+                      step={1}
+                      value={config.breakevenTriggerPips}
+                      onChange={(v) => update({ breakevenTriggerPips: v })}
+                      className="w-[118px] sm:w-[126px] shrink-0"
+                    />
                   </div>
-                  <NumberStepper
-                    min={2}
-                    max={500}
-                    step={1}
-                    value={config.breakevenTriggerPips}
-                    onChange={(v) => update({ breakevenTriggerPips: v })}
-                    className="w-[118px] sm:w-[126px] shrink-0"
+                  <StopGridTooltipPanel
+                    id="be_trigger"
+                    activeHelpId={activeHelpId}
+                    config={config}
+                    ctx={tooltipContext}
+                    onClose={() => setActiveHelpId(null)}
+                    className="mb-2.5"
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="min-w-0 flex-1 pr-1">
-                    <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                      Kunci Profit (Pips)
+                <div className="flex flex-col">
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0 flex-1 pr-1">
+                      <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                        <span>Kunci Profit (Pips)</span>
+                        <StopGridTooltipTrigger
+                          id="be_lock"
+                          label="Kunci Profit (Pips)"
+                          activeHelpId={activeHelpId}
+                          onToggle={toggleHelp}
+                        />
+                      </div>
+                      <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                        Jarak SL di atas/bawah entry saat aktif.
+                      </div>
                     </div>
-                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                      Jarak SL di atas/bawah entry saat aktif.
-                    </div>
+                    <NumberStepper
+                      min={0}
+                      max={200}
+                      step={1}
+                      value={config.breakevenLockPips}
+                      onChange={(v) => update({ breakevenLockPips: v })}
+                      className="w-[118px] sm:w-[126px] shrink-0"
+                    />
                   </div>
-                  <NumberStepper
-                    min={0}
-                    max={200}
-                    step={1}
-                    value={config.breakevenLockPips}
-                    onChange={(v) => update({ breakevenLockPips: v })}
-                    className="w-[118px] sm:w-[126px] shrink-0"
+                  <StopGridTooltipPanel
+                    id="be_lock"
+                    activeHelpId={activeHelpId}
+                    config={config}
+                    ctx={tooltipContext}
+                    onClose={() => setActiveHelpId(null)}
+                    className="mb-2.5"
                   />
                 </div>
               </div>
@@ -1218,9 +1465,17 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
           {/* Card 2: Trailing Stop Satu Arah */}
           <section className="fintech-card rounded-2xl p-4 flex flex-col">
             <div className="flex items-center justify-between gap-2 pb-1">
-              <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
-                TRAILING STOP SATU ARAH
-              </h2>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+                  TRAILING STOP SATU ARAH
+                </h2>
+                <StopGridTooltipTrigger
+                  id="trailing"
+                  label="Trailing Stop Satu Arah"
+                  activeHelpId={activeHelpId}
+                  onToggle={toggleHelp}
+                />
+              </div>
               {config.trailingEnabled && (
                 <span
                   className={`text-[10px] font-mono-num font-bold tabular-nums whitespace-nowrap ${
@@ -1233,6 +1488,14 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                 </span>
               )}
             </div>
+            <StopGridTooltipPanel
+              id="trailing"
+              activeHelpId={activeHelpId}
+              config={config}
+              ctx={tooltipContext}
+              onClose={() => setActiveHelpId(null)}
+              className="mb-1.5"
+            />
 
             {renderSwitch(
               'Aktifkan Trailing Stop',
@@ -1243,60 +1506,108 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
 
             {config.trailingEnabled && (
               <div className="flex flex-col divide-y divide-[#ebe3d4] dark:divide-[#2a2520] border-t border-[#ebe3d4] dark:border-[#2a2520]">
-                <div className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="min-w-0 flex-1 pr-1">
-                    <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                      Mulai Trailing (Pips)
+                <div className="flex flex-col">
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0 flex-1 pr-1">
+                      <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                        <span>Mulai Trailing (Pips)</span>
+                        <StopGridTooltipTrigger
+                          id="trail_start"
+                          label="Mulai Trailing (Pips)"
+                          activeHelpId={activeHelpId}
+                          onToggle={toggleHelp}
+                        />
+                      </div>
+                      <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                        Profit minimum sebelum SL mengejar.
+                      </div>
                     </div>
-                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                      Profit minimum sebelum SL mengejar.
-                    </div>
+                    <NumberStepper
+                      min={3}
+                      max={1000}
+                      step={1}
+                      value={config.trailingStartPips}
+                      onChange={(v) => update({ trailingStartPips: v })}
+                      className="w-[118px] sm:w-[126px] shrink-0"
+                    />
                   </div>
-                  <NumberStepper
-                    min={3}
-                    max={1000}
-                    step={1}
-                    value={config.trailingStartPips}
-                    onChange={(v) => update({ trailingStartPips: v })}
-                    className="w-[118px] sm:w-[126px] shrink-0"
+                  <StopGridTooltipPanel
+                    id="trail_start"
+                    activeHelpId={activeHelpId}
+                    config={config}
+                    ctx={tooltipContext}
+                    onClose={() => setActiveHelpId(null)}
+                    className="mb-2.5"
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="min-w-0 flex-1 pr-1">
-                    <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                      Jarak Trailing (Pips)
+                <div className="flex flex-col">
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0 flex-1 pr-1">
+                      <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                        <span>Jarak Trailing (Pips)</span>
+                        <StopGridTooltipTrigger
+                          id="trail_distance"
+                          label="Jarak Trailing (Pips)"
+                          activeHelpId={activeHelpId}
+                          onToggle={toggleHelp}
+                        />
+                      </div>
+                      <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                        Jarak SL di belakang puncak harga.
+                      </div>
                     </div>
-                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                      Jarak SL di belakang puncak harga.
-                    </div>
+                    <NumberStepper
+                      min={3}
+                      max={500}
+                      step={1}
+                      value={config.trailingDistancePips}
+                      onChange={(v) => update({ trailingDistancePips: v })}
+                      className="w-[118px] sm:w-[126px] shrink-0"
+                    />
                   </div>
-                  <NumberStepper
-                    min={3}
-                    max={500}
-                    step={1}
-                    value={config.trailingDistancePips}
-                    onChange={(v) => update({ trailingDistancePips: v })}
-                    className="w-[118px] sm:w-[126px] shrink-0"
+                  <StopGridTooltipPanel
+                    id="trail_distance"
+                    activeHelpId={activeHelpId}
+                    config={config}
+                    ctx={tooltipContext}
+                    onClose={() => setActiveHelpId(null)}
+                    className="mb-2.5"
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="min-w-0 flex-1 pr-1">
-                    <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                      Step Geser (Pips)
+                <div className="flex flex-col">
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0 flex-1 pr-1">
+                      <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                        <span>Step Geser (Pips)</span>
+                        <StopGridTooltipTrigger
+                          id="trail_step"
+                          label="Step Geser (Pips)"
+                          activeHelpId={activeHelpId}
+                          onToggle={toggleHelp}
+                        />
+                      </div>
+                      <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                        Kenaikan minimum per modifikasi SL.
+                      </div>
                     </div>
-                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                      Kenaikan minimum per modifikasi SL.
-                    </div>
+                    <NumberStepper
+                      min={1}
+                      max={100}
+                      step={1}
+                      value={config.trailingStepPips}
+                      onChange={(v) => update({ trailingStepPips: v })}
+                      className="w-[118px] sm:w-[126px] shrink-0"
+                    />
                   </div>
-                  <NumberStepper
-                    min={1}
-                    max={100}
-                    step={1}
-                    value={config.trailingStepPips}
-                    onChange={(v) => update({ trailingStepPips: v })}
-                    className="w-[118px] sm:w-[126px] shrink-0"
+                  <StopGridTooltipPanel
+                    id="trail_step"
+                    activeHelpId={activeHelpId}
+                    config={config}
+                    ctx={tooltipContext}
+                    onClose={() => setActiveHelpId(null)}
+                    className="mb-2.5"
                   />
                 </div>
               </div>
@@ -1313,7 +1624,9 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
               'OCO Batal Sisi Lawan',
               'Pada mode Dua Arah, batalkan sisi lawan saat salah satu terisi.',
               config.cancelOppositeOnFill,
-              (v) => update({ cancelOppositeOnFill: v })
+              (v) => update({ cancelOppositeOnFill: v }),
+              false,
+              'oco_cancel'
             )}
 
             {renderSwitch(
@@ -1321,26 +1634,43 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
               'Pasang siklus baru otomatis setelah semua posisi tertutup.',
               config.autoRestartAfterClose,
               (v) => update({ autoRestartAfterClose: v }),
-              true
+              true,
+              'auto_restart'
             )}
 
             {config.autoRestartAfterClose && (
-              <div className="flex items-center justify-between gap-3 py-2.5 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-                <div className="min-w-0 flex-1 pr-1">
-                  <div className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
-                    Cooldown (Detik)
+              <div className="flex flex-col border-t border-[#ebe3d4] dark:border-[#2a2520]">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1 pr-1">
+                    <div className="flex items-center flex-wrap gap-1.5 text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                      <span>Cooldown (Detik)</span>
+                      <StopGridTooltipTrigger
+                        id="cooldown"
+                        label="Cooldown (Detik)"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
+                    </div>
+                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Jeda aman sebelum siklus berikutnya.
+                    </div>
                   </div>
-                  <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
-                    Jeda aman sebelum siklus berikutnya.
-                  </div>
+                  <NumberStepper
+                    min={5}
+                    max={600}
+                    step={5}
+                    value={config.cooldownSeconds}
+                    onChange={(v) => update({ cooldownSeconds: Math.round(v) })}
+                    className="w-[118px] sm:w-[126px] shrink-0"
+                  />
                 </div>
-                <NumberStepper
-                  min={5}
-                  max={600}
-                  step={5}
-                  value={config.cooldownSeconds}
-                  onChange={(v) => update({ cooldownSeconds: Math.round(v) })}
-                  className="w-[118px] sm:w-[126px] shrink-0"
+                <StopGridTooltipPanel
+                  id="cooldown"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2"
                 />
               </div>
             )}
@@ -1353,9 +1683,17 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
-                <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
-                  FILTER PROTEKSI
-                </h2>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+                    FILTER PROTEKSI
+                  </h2>
+                  <StopGridTooltipTrigger
+                    id="guard_overview"
+                    label="Filter Proteksi"
+                    activeHelpId={activeHelpId}
+                    onToggle={toggleHelp}
+                  />
+                </div>
                 <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug">
                   Tahan pemasangan grid &amp; pending order robot saat kondisi pasar sedang berisiko tinggi.
                 </p>
@@ -1370,6 +1708,13 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                 {activeGuardsList.length > 0 ? `${activeGuardsList.length}/4 Aktif` : 'Nonaktif'}
               </span>
             </div>
+            <StopGridTooltipPanel
+              id="guard_overview"
+              activeHelpId={activeHelpId}
+              config={config}
+              ctx={tooltipContext}
+              onClose={() => setActiveHelpId(null)}
+            />
 
             <div className="flex flex-col divide-y divide-[#ebe3d4] dark:divide-[#2a2520]">
               {/* 1. Filter News */}
@@ -1380,6 +1725,12 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                       <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
                         Filter News
                       </span>
+                      <StopGridTooltipTrigger
+                        id="filter_news"
+                        label="Filter News"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
                       {config.newsFilterEnabled && (
                         <span className="px-1.5 py-0.5 rounded bg-[#d97706]/12 text-[#9a5400] dark:bg-[#f59e0b]/15 dark:text-[#ffb454] text-[9.5px] font-mono-num font-bold whitespace-nowrap">
                           {config.newsImpactScope === 'high' ? 'High' : 'Med+'} · -{config.newsBeforeMinutes}/+{config.newsAfterMinutes}m
@@ -1409,6 +1760,14 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                     />
                   </button>
                 </div>
+                <StopGridTooltipPanel
+                  id="filter_news"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2.5"
+                />
 
                 {config.newsFilterEnabled && (
                   <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 mb-2.5 space-y-2.5">
@@ -1489,6 +1848,12 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                       <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
                         Filter HMR Broker
                       </span>
+                      <StopGridTooltipTrigger
+                        id="filter_hmr"
+                        label="Filter HMR Broker"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
                       {config.hmrFilterEnabled && (
                         <span className="px-1.5 py-0.5 rounded bg-[#d97706]/12 text-[#9a5400] dark:bg-[#f59e0b]/15 dark:text-[#ffb454] text-[9.5px] font-mono-num font-bold whitespace-nowrap">
                           {config.hmrGuardMode === 'active_only' ? 'Aktif' : 'Aktif & -15m'}
@@ -1518,6 +1883,14 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                     />
                   </button>
                 </div>
+                <StopGridTooltipPanel
+                  id="filter_hmr"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2.5"
+                />
 
                 {config.hmrFilterEnabled && (
                   <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 mb-2.5 flex flex-col gap-2">
@@ -1560,6 +1933,12 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                       <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
                         Filter Spread
                       </span>
+                      <StopGridTooltipTrigger
+                        id="filter_spread"
+                        label="Filter Spread"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
                       {config.spreadFilterEnabled && (
                         <span
                           className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono-num font-bold whitespace-nowrap ${
@@ -1599,6 +1978,14 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                     />
                   </button>
                 </div>
+                <StopGridTooltipPanel
+                  id="filter_spread"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2.5"
+                />
 
                 {config.spreadFilterEnabled && (
                   <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 mb-2.5 space-y-2.5">
@@ -1709,6 +2096,12 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                       <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
                         Filter Sideways
                       </span>
+                      <StopGridTooltipTrigger
+                        id="filter_sideways"
+                        label="Filter Sideways"
+                        activeHelpId={activeHelpId}
+                        onToggle={toggleHelp}
+                      />
                       {config.sidewaysFilterEnabled && (
                         <span
                           className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono-num font-bold whitespace-nowrap ${
@@ -1754,6 +2147,14 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
                     />
                   </button>
                 </div>
+                <StopGridTooltipPanel
+                  id="filter_sideways"
+                  activeHelpId={activeHelpId}
+                  config={config}
+                  ctx={tooltipContext}
+                  onClose={() => setActiveHelpId(null)}
+                  className="mb-2.5"
+                />
 
                 {config.sidewaysFilterEnabled && (
                   <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 space-y-2.5">

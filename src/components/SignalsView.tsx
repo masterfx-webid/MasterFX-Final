@@ -94,6 +94,12 @@ import {
   StopGridStrategyDetailPage,
 } from './StopGridStrategyPanel';
 import {
+  BbmaHelpId,
+  BbmaTooltipContext,
+  BbmaTooltipPanel,
+  BbmaTooltipTrigger,
+} from './BbmaSettingTooltip';
+import {
   IndicatorCardEquityGraph,
   IndicatorEquityPoint,
 } from './IndicatorCardEquityGraph';
@@ -521,6 +527,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [sidewaysPreviewTick, setSidewaysPreviewTick] = useState(0);
   const [screen, setScreen] = useState<SignalPageScreen>('main');
   const [editingIndicator, setEditingIndicator] = useState<AutoSignalIndicatorKey>('bbma');
+  const [activeBbmaHelpId, setActiveBbmaHelpId] = useState<BbmaHelpId | null>(null);
+  const toggleBbmaHelp = (id: BbmaHelpId) => {
+    setActiveBbmaHelpId((prev) => (prev === id ? null : id));
+  };
   const [isResettingIndicator, setIsResettingIndicator] = useState(false);
   const [returnScreen, setReturnScreen] = useState<'main' | 'history'>('main');
   const [mtReturnScreen, setMtReturnScreen] = useState<
@@ -3776,10 +3786,55 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     activeIndicatorCount + (stopGridSnapshot.config.enabled ? 1 : 0);
   const totalStrategyCount = SIGNAL_INDICATOR_ORDER.length + 1;
 
+  const buildBbmaTooltipContext = (
+    indicatorKey: AutoSignalIndicatorKey,
+    extra?: {
+      liveSpreadPips?: number | null;
+      activeMaxSpreadPips?: number;
+      isLiveSpreadWide?: boolean;
+      activeGuardsCount?: number;
+    }
+  ): BbmaTooltipContext | null => {
+    if (indicatorKey !== 'bbma') return null;
+    const stratSym = editingStrategySymbol;
+    const botRules = editingStrategyBotRules;
+    const spreadBaseline = getInstitutionalSpreadBaseline(stratSym.code, stratSym.category);
+    const defaultGuardsCount = [
+      botRules.newsFilterEnabled,
+      botRules.hmrFilterEnabled,
+      botRules.spreadFilterEnabled,
+      botRules.sidewaysFilterEnabled,
+    ].filter(Boolean).length;
+    const indEntry = snapshot.indicatorConfig[indicatorKey];
+    const autoMax =
+      botRules.maxSpreadPips !== null && botRules.maxSpreadPips > 0
+        ? botRules.maxSpreadPips
+        : spreadBaseline.autoMaxPips;
+    return {
+      symbolCode: stratSym.code,
+      strategyTitle: SIGNAL_INDICATOR_META[indicatorKey].shortTitle,
+      slTp: editingStrategySlTp,
+      botRules,
+      bbma: snapshot.indicatorConfig.bbma,
+      strategyTfCount: Array.isArray(indEntry.strategyTimeframes)
+        ? indEntry.strategyTimeframes.length
+        : 0,
+      signalTfCount: Array.isArray(indEntry.signalTimeframes)
+        ? indEntry.signalTimeframes.length
+        : 0,
+      liveSpreadPips: extra?.liveSpreadPips ?? null,
+      activeMaxSpreadPips: extra?.activeMaxSpreadPips ?? autoMax,
+      isLiveSpreadWide: extra?.isLiveSpreadWide ?? false,
+      activeGuardsCount: extra?.activeGuardsCount ?? defaultGuardsCount,
+    };
+  };
+
   const renderSettingSectionHeader = (
     title: string,
     rightSlot?: React.ReactNode,
-    subtitle?: string
+    subtitle?: string,
+    helpId?: BbmaHelpId,
+    tooltipCtx?: BbmaTooltipContext | null
   ) => (
     <div className="flex flex-col gap-1 pb-2.5 border-b border-[#ebe3d4] dark:border-[#2a2520] min-w-0">
       <div className="flex items-center justify-between gap-2.5 min-w-0">
@@ -3788,6 +3843,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           <h4 className="font-sans font-extrabold text-[11.5px] sm:text-[12px] uppercase tracking-[0.07em] text-[#18140f] dark:text-[#f5f2eb] leading-none truncate">
             {title}
           </h4>
+          {helpId && tooltipCtx && (
+            <BbmaTooltipTrigger
+              id={helpId}
+              label={title}
+              activeHelpId={activeBbmaHelpId}
+              onToggle={toggleBbmaHelp}
+            />
+          )}
         </div>
         {rightSlot && <div className="shrink-0 flex items-center">{rightSlot}</div>}
       </div>
@@ -3796,14 +3859,38 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           {subtitle}
         </p>
       )}
+      {helpId && tooltipCtx && (
+        <BbmaTooltipPanel
+          id={helpId}
+          activeHelpId={activeBbmaHelpId}
+          ctx={tooltipCtx}
+          onClose={() => setActiveBbmaHelpId(null)}
+          className="mt-1.5"
+        />
+      )}
     </div>
   );
 
-  const renderSettingFieldLabel = (label: string, description?: string) => (
+  const renderSettingFieldLabel = (
+    label: string,
+    description?: string,
+    helpId?: BbmaHelpId,
+    tooltipCtx?: BbmaTooltipContext | null
+  ) => (
     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-      <span className="text-[12px] font-sans font-semibold text-[#18140f] dark:text-[#f5f2eb] leading-snug truncate">
-        {label}
-      </span>
+      <div className="flex items-center gap-1.5 min-w-0">
+        <span className="text-[12px] font-sans font-semibold text-[#18140f] dark:text-[#f5f2eb] leading-snug truncate">
+          {label}
+        </span>
+        {helpId && tooltipCtx && (
+          <BbmaTooltipTrigger
+            id={helpId}
+            label={label}
+            activeHelpId={activeBbmaHelpId}
+            onToggle={toggleBbmaHelp}
+          />
+        )}
+      </div>
       {description && (
         <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
           {description}
@@ -3821,6 +3908,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     checked: boolean;
     onChange: (checked: boolean) => void;
     withTopBorder?: boolean;
+    helpId?: BbmaHelpId;
+    tooltipCtx?: BbmaTooltipContext | null;
   }) => {
     const badgeCls =
       opts.badgeTone === 'green'
@@ -3830,6 +3919,78 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           : opts.badgeTone === 'amber'
             ? 'bg-[#ea580c]/12 text-[#c2410c] dark:bg-[#fb923c]/15 dark:text-[#fb923c]'
             : 'bg-[#e7e1d4]/75 text-[#6d665c] dark:bg-[#231f1b] dark:text-[#a69e91]';
+
+    if (opts.helpId && opts.tooltipCtx) {
+      return (
+        <div
+          className={`flex flex-col ${
+            opts.withTopBorder ? 'border-t border-[#ebe3d4] dark:border-[#2a2520]' : ''
+          }`}
+        >
+          <div
+            onClick={() => opts.onChange(!opts.checked)}
+            className="w-full text-left flex items-center justify-between gap-3 min-h-[42px] py-2 cursor-pointer select-none"
+          >
+            <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+              <div className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                <span className="text-[12px] font-sans font-semibold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                  {opts.label}
+                </span>
+                <BbmaTooltipTrigger
+                  id={opts.helpId}
+                  label={opts.label}
+                  activeHelpId={activeBbmaHelpId}
+                  onToggle={toggleBbmaHelp}
+                />
+                {opts.badge && (
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-bold tabular-nums whitespace-nowrap shrink-0 ${badgeCls}`}
+                  >
+                    {opts.badge}
+                  </span>
+                )}
+              </div>
+              {opts.description && (
+                <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+                  {opts.description}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              id={opts.id}
+              role="switch"
+              aria-checked={opts.checked}
+              aria-label={opts.label}
+              onClick={(e) => {
+                e.stopPropagation();
+                opts.onChange(!opts.checked);
+              }}
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                opts.checked
+                  ? 'bg-[#ea580c] border-[#ea580c] dark:bg-[#ea580c] dark:border-[#fb923c]'
+                  : 'bg-[#d8cfc0] border-[#c9bfae] dark:bg-[#2a2520] dark:border-[#3a342d]'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                  opts.checked
+                    ? 'translate-x-[17px] fintech-knob'
+                    : 'translate-x-[2px] bg-[#faf7ef] dark:bg-[#a69e91]'
+                }`}
+              />
+            </button>
+          </div>
+          <BbmaTooltipPanel
+            id={opts.helpId}
+            activeHelpId={activeBbmaHelpId}
+            ctx={opts.tooltipCtx}
+            onClose={() => setActiveBbmaHelpId(null)}
+            className="mb-2"
+          />
+        </div>
+      );
+    }
 
     return (
       <button
@@ -3914,6 +4075,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           ? `${bePct}% ${firstActiveTp || '1:1'}`
           : `+${beFixedPips} pips`;
 
+    const bbmaCtx = buildBbmaTooltipContext(indicatorKey);
+
     return (
       <section
         aria-label={`Pair dan Target Risiko ${stratMeta.shortTitle}`}
@@ -3922,7 +4085,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         {renderSettingSectionHeader(
           'PAIR & TARGET RISIKO',
           undefined,
-          'Pilih aset trading, batas rugi (SL), target untung (TP), dan pengaman modal.'
+          'Pilih aset trading, batas rugi (SL), target untung (TP), dan pengaman modal.',
+          'pair_risk',
+          bbmaCtx
         )}
 
         {/* Pair Selector */}
@@ -3949,9 +4114,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         <div className="pt-3 border-t border-[#ebe3d4] dark:border-[#2a2520] flex flex-col gap-2.5">
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb]">
-                SL &amp; TP (Pips)
-              </span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb]">
+                  SL &amp; TP (Pips)
+                </span>
+                {bbmaCtx && (
+                  <BbmaTooltipTrigger
+                    id="sl_tp"
+                    label="SL & TP (Pips)"
+                    activeHelpId={activeBbmaHelpId}
+                    onToggle={toggleBbmaHelp}
+                  />
+                )}
+              </div>
               <span className="text-[10px] font-mono-num font-medium text-[#716d66] dark:text-[#a69e91]">
                 Kosong = Auto
               </span>
@@ -3959,6 +4134,15 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
               SL = batas rugi, TP1–3 = target untung bertahap (rasio 1:1–1:3). Kosongkan agar dihitung otomatis.
             </p>
+            {bbmaCtx && (
+              <BbmaTooltipPanel
+                id="sl_tp"
+                activeHelpId={activeBbmaHelpId}
+                ctx={bbmaCtx}
+                onClose={() => setActiveBbmaHelpId(null)}
+                className="mt-1.5"
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -4085,10 +4269,18 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         <div className="pt-3 border-t border-[#ebe3d4] dark:border-[#2a2520] flex flex-col gap-2.5">
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center justify-between gap-3 min-h-[30px] min-w-0">
-              <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
                 <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
                   Break Even (BE)
                 </span>
+                {bbmaCtx && (
+                  <BbmaTooltipTrigger
+                    id="breakeven"
+                    label="Break Even (BE)"
+                    activeHelpId={activeBbmaHelpId}
+                    onToggle={toggleBbmaHelp}
+                  />
+                )}
                 <span
                   className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-bold tabular-nums whitespace-nowrap shrink-0 ${
                     beEnabled
@@ -4125,6 +4317,15 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
               Geser SL otomatis ke titik aman agar posisi tidak berbalik rugi saat sudah profit.
             </p>
+            {bbmaCtx && (
+              <BbmaTooltipPanel
+                id="breakeven"
+                activeHelpId={activeBbmaHelpId}
+                ctx={bbmaCtx}
+                onClose={() => setActiveBbmaHelpId(null)}
+                className="mt-1.5"
+              />
+            )}
           </div>
 
           {beEnabled && (
@@ -4171,9 +4372,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <div className="p-2.5 rounded-xl border border-[#e5ded1] dark:border-[#2f2a24] bg-[#f7f3ea]/70 dark:bg-[#191613] flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-1 min-w-0">
-                    <span className="text-[11px] font-sans font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
-                      Pemicu
-                    </span>
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-[11px] font-sans font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                        Pemicu
+                      </span>
+                      {bbmaCtx && (
+                        <BbmaTooltipTrigger
+                          id="be_trigger"
+                          label="Pemicu Break Even"
+                          activeHelpId={activeBbmaHelpId}
+                          onToggle={toggleBbmaHelp}
+                        />
+                      )}
+                    </div>
                     <span className="text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
                       {beMode === 'auto'
                         ? activeTpCount === 1
@@ -4305,9 +4516,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                 <div className="p-2.5 rounded-xl border border-[#e5ded1] dark:border-[#2f2a24] bg-[#f7f3ea]/70 dark:bg-[#191613] flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-1 min-w-0">
-                    <span className="text-[11px] font-sans font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
-                      Kunci Profit
-                    </span>
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-[11px] font-sans font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                        Kunci Profit
+                      </span>
+                      {bbmaCtx && (
+                        <BbmaTooltipTrigger
+                          id="be_lock"
+                          label="Kunci Profit"
+                          activeHelpId={activeBbmaHelpId}
+                          onToggle={toggleBbmaHelp}
+                        />
+                      )}
+                    </div>
                     <span className="text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap tabular-nums">
                       {beOffset > 0 ? `+${beOffset}p` : 'Entry'}
                     </span>
@@ -4364,6 +4585,22 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   </span>
                 </div>
               </div>
+              {bbmaCtx && (
+                <>
+                  <BbmaTooltipPanel
+                    id="be_trigger"
+                    activeHelpId={activeBbmaHelpId}
+                    ctx={bbmaCtx}
+                    onClose={() => setActiveBbmaHelpId(null)}
+                  />
+                  <BbmaTooltipPanel
+                    id="be_lock"
+                    activeHelpId={activeBbmaHelpId}
+                    ctx={bbmaCtx}
+                    onClose={() => setActiveBbmaHelpId(null)}
+                  />
+                </>
+              )}
             </>
           )}
         </div>
@@ -4469,6 +4706,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       stratBotRules.sidewaysFilterEnabled ? 'Sideways' : null,
     ].filter((x): x is string => x !== null);
 
+    const bbmaCtx = buildBbmaTooltipContext(indicatorKey, {
+      liveSpreadPips,
+      activeMaxSpreadPips,
+      isLiveSpreadWide,
+      activeGuardsCount: activeGuardsList.length,
+    });
+
     return (
       <>
         {/* LOT & AUTO-TRADE */}
@@ -4488,16 +4732,28 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 Reset
               </button>
             ) : undefined,
-            'Atur volume transaksi & cara robot mengelola posisi otomatis.'
+            'Atur volume transaksi & cara robot mengelola posisi otomatis.',
+            'lot_autotrade',
+            bbmaCtx
           )}
 
           {/* Lot Order */}
           <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb]">
-                  Ukuran Lot
-                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb]">
+                    Ukuran Lot
+                  </span>
+                  {bbmaCtx && (
+                    <BbmaTooltipTrigger
+                      id="lot_size"
+                      label="Ukuran Lot"
+                      activeHelpId={activeBbmaHelpId}
+                      onToggle={toggleBbmaHelp}
+                    />
+                  )}
+                </div>
                 <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
                   Volume per order yang dibuka robot.
                 </span>
@@ -4511,6 +4767,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 className="w-[136px] shrink-0"
               />
             </div>
+            {bbmaCtx && (
+              <BbmaTooltipPanel
+                id="lot_size"
+                activeHelpId={activeBbmaHelpId}
+                ctx={bbmaCtx}
+                onClose={() => setActiveBbmaHelpId(null)}
+              />
+            )}
 
             <div
               className="grid grid-cols-3 sm:grid-cols-6 gap-2"
@@ -4545,6 +4809,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               description: 'Pasang SL otomatis pada tiap order agar risiko tetap terjaga.',
               checked: stratBotRules.slEnabled,
               onChange: (checked) => updateStrategyBotRules(indicatorKey, { slEnabled: checked }),
+              helpId: 'auto_sl',
+              tooltipCtx: bbmaCtx,
             })}
             {renderSettingSwitchRow({
               id: `chk_strategy_bot_close_end_${indicatorKey}`,
@@ -4554,6 +4820,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               onChange: (checked) =>
                 updateStrategyBotRules(indicatorKey, { autoCloseOnSignalEnd: checked }),
               withTopBorder: true,
+              helpId: 'auto_close_end',
+              tooltipCtx: bbmaCtx,
             })}
             {renderSettingSwitchRow({
               id: `chk_strategy_bot_close_opp_${indicatorKey}`,
@@ -4563,6 +4831,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               onChange: (checked) =>
                 updateStrategyBotRules(indicatorKey, { autoCloseOnOppositeSignal: checked }),
               withTopBorder: true,
+              helpId: 'auto_close_opp',
+              tooltipCtx: bbmaCtx,
             })}
           </div>
         </section>
@@ -4583,7 +4853,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             >
               {activeGuardsList.length > 0 ? `${activeGuardsList.length}/4 Aktif` : 'Nonaktif'}
             </span>,
-            'Tahan pembuatan sinyal & entry robot saat kondisi pasar sedang berisiko tinggi.'
+            'Tahan pembuatan sinyal & entry robot saat kondisi pasar sedang berisiko tinggi.',
+            'guard_overview',
+            bbmaCtx
           )}
 
           <div className="flex flex-col divide-y divide-[#ebe3d4] dark:divide-[#2a2520]">
@@ -4600,6 +4872,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 checked: stratBotRules.newsFilterEnabled,
                 onChange: (checked) =>
                   updateStrategyBotRules(indicatorKey, { newsFilterEnabled: checked }),
+                helpId: 'filter_news',
+                tooltipCtx: bbmaCtx,
               })}
 
               {stratBotRules.newsFilterEnabled && (
@@ -4700,6 +4974,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 checked: stratBotRules.hmrFilterEnabled,
                 onChange: (checked) =>
                   updateStrategyBotRules(indicatorKey, { hmrFilterEnabled: checked }),
+                helpId: 'filter_hmr',
+                tooltipCtx: bbmaCtx,
               })}
 
               {stratBotRules.hmrFilterEnabled && (
@@ -4759,6 +5035,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 checked: stratBotRules.spreadFilterEnabled,
                 onChange: (checked) =>
                   updateStrategyBotRules(indicatorKey, { spreadFilterEnabled: checked }),
+                helpId: 'filter_spread',
+                tooltipCtx: bbmaCtx,
               })}
 
               {stratBotRules.spreadFilterEnabled && (
@@ -4890,6 +5168,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 checked: stratBotRules.sidewaysFilterEnabled,
                 onChange: (checked) =>
                   updateStrategyBotRules(indicatorKey, { sidewaysFilterEnabled: checked }),
+                helpId: 'filter_sideways',
+                tooltipCtx: bbmaCtx,
               })}
 
               {stratBotRules.sidewaysFilterEnabled && (
@@ -6066,6 +6346,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     const selectedStratTfs = snapshot.indicatorConfig[indicatorKey].strategyTimeframes || [];
     const selectedSignalTfs = snapshot.indicatorConfig[indicatorKey].signalTimeframes || [];
     const pairScopeLabel = editingStrategySymbol.code;
+    const bbmaCtx = buildBbmaTooltipContext(indicatorKey);
 
     return (
       <section
@@ -6075,16 +6356,28 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         {renderSettingSectionHeader(
           'TIMEFRAME',
           undefined,
-          'Atur timeframe pembacaan arah tren & pemicu eksekusi sinyal.'
+          'Atur timeframe pembacaan arah tren & pemicu eksekusi sinyal.',
+          'tf_overview',
+          bbmaCtx
         )}
 
         {/* A. Timeframe Analisa */}
         <div className="flex flex-col gap-2.5">
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-              <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
-                TF Analisa
-              </span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
+                  TF Analisa
+                </span>
+                {bbmaCtx && (
+                  <BbmaTooltipTrigger
+                    id="tf_analisa"
+                    label="TF Analisa"
+                    activeHelpId={activeBbmaHelpId}
+                    onToggle={toggleBbmaHelp}
+                  />
+                )}
+              </div>
               <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
                 Acuan tren &amp; area setup utama strategi.
               </span>
@@ -6104,6 +6397,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </span>
             )}
           </div>
+          {bbmaCtx && (
+            <BbmaTooltipPanel
+              id="tf_analisa"
+              activeHelpId={activeBbmaHelpId}
+              ctx={bbmaCtx}
+              onClose={() => setActiveBbmaHelpId(null)}
+            />
+          )}
 
           <div className="grid grid-cols-3 gap-2">
             {ALL_SCAN_TIMEFRAMES.map((tf) => {
@@ -6136,9 +6437,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         <div className="pt-3 border-t border-[#ebe3d4] dark:border-[#2a2520] flex flex-col gap-2.5">
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-              <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
-                TF Entry ({pairScopeLabel})
-              </span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
+                  TF Entry ({pairScopeLabel})
+                </span>
+                {bbmaCtx && (
+                  <BbmaTooltipTrigger
+                    id="tf_entry"
+                    label="TF Entry"
+                    activeHelpId={activeBbmaHelpId}
+                    onToggle={toggleBbmaHelp}
+                  />
+                )}
+              </div>
               <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
                 Timeframe pemicu sinyal &amp; eksekusi order.
               </span>
@@ -6158,6 +6469,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </span>
             )}
           </div>
+          {bbmaCtx && (
+            <BbmaTooltipPanel
+              id="tf_entry"
+              activeHelpId={activeBbmaHelpId}
+              ctx={bbmaCtx}
+              onClose={() => setActiveBbmaHelpId(null)}
+            />
+          )}
 
           <div className="grid grid-cols-3 gap-2">
             {timeframeMatrix.map((tf) => {
@@ -6197,8 +6516,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       editingIndicator,
       activeMeta.shortTitle
     );
+    const bbmaCtx = buildBbmaTooltipContext(editingIndicator);
     const indicatorContentNode =
-      editingIndicator === 'bbma' ? (
+      editingIndicator === 'bbma' && bbmaCtx ? (
         <section
           aria-label="Parameter BBMA Oma Ally"
           className="fintech-card p-4 rounded-2xl flex flex-col gap-3.5 min-w-0"
@@ -6206,7 +6526,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           {renderSettingSectionHeader(
             'PARAMETER BBMA',
             undefined,
-            'Kombinasi Bollinger Bands & Moving Average untuk membaca jenuh & lanjutan tren.'
+            'Kombinasi Bollinger Bands & Moving Average untuk membaca jenuh & lanjutan tren.',
+            'bbma_overview',
+            bbmaCtx
           )}
 
           {/* Sub-group A: Parameter Indikator */}
@@ -6215,78 +6537,133 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               Indikator
             </span>
 
-            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
-              {renderSettingFieldLabel(
-                'BB Period',
-                'Periode garis tengah & batas atas/bawah Bollinger Bands.'
-              )}
-              <NumberStepper
-                min={5}
-                max={100}
-                step={1}
-                value={cfg.bbma.bbmaBbPeriod}
-                onChange={(val) => updateBbmaConfig({ bbmaBbPeriod: val })}
-                className="w-[124px] shrink-0"
+            <div className="flex flex-col">
+              <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
+                {renderSettingFieldLabel(
+                  'BB Period',
+                  'Periode garis tengah & batas atas/bawah Bollinger Bands.',
+                  'bb_period',
+                  bbmaCtx
+                )}
+                <NumberStepper
+                  min={5}
+                  max={100}
+                  step={1}
+                  value={cfg.bbma.bbmaBbPeriod}
+                  onChange={(val) => updateBbmaConfig({ bbmaBbPeriod: val })}
+                  className="w-[124px] shrink-0"
+                />
+              </div>
+              <BbmaTooltipPanel
+                id="bb_period"
+                activeHelpId={activeBbmaHelpId}
+                ctx={bbmaCtx}
+                onClose={() => setActiveBbmaHelpId(null)}
+                className="mb-2"
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              {renderSettingFieldLabel(
-                'BB Deviation',
-                'Lebar simpangan pita atas & bawah BB.'
-              )}
-              <NumberStepper
-                min={0.5}
-                max={5}
-                step={0.5}
-                value={cfg.bbma.bbmaBbDeviation}
-                onChange={(val) => updateBbmaConfig({ bbmaBbDeviation: val })}
-                className="w-[124px] shrink-0"
+            <div className="flex flex-col border-t border-[#ebe3d4] dark:border-[#2a2520]">
+              <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
+                {renderSettingFieldLabel(
+                  'BB Deviation',
+                  'Lebar simpangan pita atas & bawah BB.',
+                  'bb_deviation',
+                  bbmaCtx
+                )}
+                <NumberStepper
+                  min={0.5}
+                  max={5}
+                  step={0.5}
+                  value={cfg.bbma.bbmaBbDeviation}
+                  onChange={(val) => updateBbmaConfig({ bbmaBbDeviation: val })}
+                  className="w-[124px] shrink-0"
+                />
+              </div>
+              <BbmaTooltipPanel
+                id="bb_deviation"
+                activeHelpId={activeBbmaHelpId}
+                ctx={bbmaCtx}
+                onClose={() => setActiveBbmaHelpId(null)}
+                className="mb-2"
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              {renderSettingFieldLabel(
-                'LWMA Cepat (5)',
-                'Garis MA cepat pendeteksi Extreme & titik entry.'
-              )}
-              <NumberStepper
-                min={2}
-                max={30}
-                step={1}
-                value={cfg.bbma.bbmaMaFastPeriod}
-                onChange={(val) => updateBbmaConfig({ bbmaMaFastPeriod: val })}
-                className="w-[124px] shrink-0"
+            <div className="flex flex-col border-t border-[#ebe3d4] dark:border-[#2a2520]">
+              <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
+                {renderSettingFieldLabel(
+                  'LWMA Cepat (5)',
+                  'Garis MA cepat pendeteksi Extreme & titik entry.',
+                  'ma_fast',
+                  bbmaCtx
+                )}
+                <NumberStepper
+                  min={2}
+                  max={30}
+                  step={1}
+                  value={cfg.bbma.bbmaMaFastPeriod}
+                  onChange={(val) => updateBbmaConfig({ bbmaMaFastPeriod: val })}
+                  className="w-[124px] shrink-0"
+                />
+              </div>
+              <BbmaTooltipPanel
+                id="ma_fast"
+                activeHelpId={activeBbmaHelpId}
+                ctx={bbmaCtx}
+                onClose={() => setActiveBbmaHelpId(null)}
+                className="mb-2"
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              {renderSettingFieldLabel(
-                'LWMA Lambat (10)',
-                'Garis MA lambat batas area Reentry.'
-              )}
-              <NumberStepper
-                min={3}
-                max={60}
-                step={1}
-                value={cfg.bbma.bbmaMaSlowPeriod}
-                onChange={(val) => updateBbmaConfig({ bbmaMaSlowPeriod: val })}
-                className="w-[124px] shrink-0"
+            <div className="flex flex-col border-t border-[#ebe3d4] dark:border-[#2a2520]">
+              <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
+                {renderSettingFieldLabel(
+                  'LWMA Lambat (10)',
+                  'Garis MA lambat batas area Reentry.',
+                  'ma_slow',
+                  bbmaCtx
+                )}
+                <NumberStepper
+                  min={3}
+                  max={60}
+                  step={1}
+                  value={cfg.bbma.bbmaMaSlowPeriod}
+                  onChange={(val) => updateBbmaConfig({ bbmaMaSlowPeriod: val })}
+                  className="w-[124px] shrink-0"
+                />
+              </div>
+              <BbmaTooltipPanel
+                id="ma_slow"
+                activeHelpId={activeBbmaHelpId}
+                ctx={bbmaCtx}
+                onClose={() => setActiveBbmaHelpId(null)}
+                className="mb-2"
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              {renderSettingFieldLabel(
-                'EMA Trend (50)',
-                'Garis penentu arah tren besar (filter Zero Loss).'
-              )}
-              <NumberStepper
-                min={10}
-                max={200}
-                step={5}
-                value={cfg.bbma.bbmaEmaTrendPeriod}
-                onChange={(val) => updateBbmaConfig({ bbmaEmaTrendPeriod: val })}
-                className="w-[124px] shrink-0"
+            <div className="flex flex-col border-t border-[#ebe3d4] dark:border-[#2a2520]">
+              <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
+                {renderSettingFieldLabel(
+                  'EMA Trend (50)',
+                  'Garis penentu arah tren besar (filter Zero Loss).',
+                  'ema_trend',
+                  bbmaCtx
+                )}
+                <NumberStepper
+                  min={10}
+                  max={200}
+                  step={5}
+                  value={cfg.bbma.bbmaEmaTrendPeriod}
+                  onChange={(val) => updateBbmaConfig({ bbmaEmaTrendPeriod: val })}
+                  className="w-[124px] shrink-0"
+                />
+              </div>
+              <BbmaTooltipPanel
+                id="ema_trend"
+                activeHelpId={activeBbmaHelpId}
+                ctx={bbmaCtx}
+                onClose={() => setActiveBbmaHelpId(null)}
+                className="mb-2"
               />
             </div>
           </div>
@@ -6302,6 +6679,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               description: 'MA 5 keluar dari BB, tanda awal tren mulai jenuh.',
               checked: cfg.bbma.bbmaShowExtreme,
               onChange: (checked) => updateBbmaConfig({ bbmaShowExtreme: checked }),
+              helpId: 'setup_extreme',
+              tooltipCtx: bbmaCtx,
             })}
 
             {renderSettingSwitchRow({
@@ -6310,6 +6689,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               checked: cfg.bbma.bbmaShowMhv,
               onChange: (checked) => updateBbmaConfig({ bbmaShowMhv: checked }),
               withTopBorder: true,
+              helpId: 'setup_mhv',
+              tooltipCtx: bbmaCtx,
             })}
 
             {renderSettingSwitchRow({
@@ -6318,6 +6699,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               checked: cfg.bbma.bbmaShowCsak,
               onChange: (checked) => updateBbmaConfig({ bbmaShowCsak: checked }),
               withTopBorder: true,
+              helpId: 'setup_csak',
+              tooltipCtx: bbmaCtx,
             })}
 
             {renderSettingSwitchRow({
@@ -6326,6 +6709,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               checked: cfg.bbma.bbmaShowMomentum,
               onChange: (checked) => updateBbmaConfig({ bbmaShowMomentum: checked }),
               withTopBorder: true,
+              helpId: 'setup_momentum',
+              tooltipCtx: bbmaCtx,
             })}
 
             {renderSettingSwitchRow({
@@ -6334,6 +6719,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               checked: cfg.bbma.bbmaShowReentry,
               onChange: (checked) => updateBbmaConfig({ bbmaShowReentry: checked }),
               withTopBorder: true,
+              helpId: 'setup_reentry',
+              tooltipCtx: bbmaCtx,
             })}
 
             {renderSettingSwitchRow({
@@ -6342,6 +6729,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               checked: cfg.bbma.bbmaZeroLossOnly,
               onChange: (checked) => updateBbmaConfig({ bbmaZeroLossOnly: checked }),
               withTopBorder: true,
+              helpId: 'setup_zero_loss',
+              tooltipCtx: bbmaCtx,
             })}
           </div>
         </section>

@@ -1083,13 +1083,190 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             }
             let liveBaseCanvas: HTMLCanvasElement | null = null;
             let liveOverlays: ReturnType<typeof collectCaptureOverlayData> | null = null;
+            let tempSmcCanvas: HTMLCanvasElement | null = null;
+            let tempKramatFlowCanvas: HTMLCanvasElement | null = null;
+            let tempPenCanvas: HTMLCanvasElement | null = null;
             try {
               liveBaseCanvas = liveChart.takeScreenshot(true, false);
+              const liveDrawW = Math.max(100, liveContainerW - livePriceScaleW);
               liveOverlays = collectCaptureOverlayData(
                 liveChart,
                 mainSeriesRef.current,
-                Math.max(100, liveContainerW - livePriceScaleW)
+                liveDrawW
               );
+
+              // Re-render SMC, Kramat Flow, and Pen overlays while timeScale.visible is temporarily true
+              // so lines stay locked 1:1 to candle wicks instead of reusing stale taller-pane coordinates.
+              if (
+                needTempTimeScale &&
+                liveBaseCanvas &&
+                liveBaseCanvas.width > 0 &&
+                liveBaseCanvas.height > 0 &&
+                mainSeriesRef.current &&
+                activeCandles &&
+                activeCandles.length > 0 &&
+                typeof document !== 'undefined'
+              ) {
+                const liveScaleX = liveBaseCanvas.width / Math.max(1, liveContainerW);
+                const liveScaleY = liveBaseCanvas.height / Math.max(1, liveContainerH);
+                const liveOverlayDpr = (liveScaleX + liveScaleY) * 0.5;
+                const liveStrokesToDraw = [
+                  ...penStrokesRef.current,
+                  ...(currentPenStrokeRef.current ? [currentPenStrokeRef.current] : []),
+                ];
+                const liveIncludeSmc =
+                  !hideIndicatorsRef.current &&
+                  options?.includeSmc !== false &&
+                  Boolean(smcSettingsRef.current?.enabled) &&
+                  Boolean(smcDataRef.current);
+                const liveActiveSmc = liveIncludeSmc ? getActiveSmcLayerIds(smcSettingsRef.current) : [];
+                const liveHiddenSet = new Set(smcSettingsRef.current?.hiddenLayerIds || []);
+                const liveVisibleSmc = liveActiveSmc.filter((id) => !liveHiddenSet.has(id));
+                const liveUnified = getUnifiedLayerTokens(
+                  smcSettingsRef.current?.layerOrder,
+                  liveActiveSmc,
+                  liveStrokesToDraw.map((s) => s.id)
+                );
+                const { smcCanvasTokens: liveSmcTokens, penCanvasStrokeIds: livePenIds } =
+                  splitRenderStacks(liveUnified, liveVisibleSmc);
+                const liveStrokeMap = new Map<string, PenStroke>(liveStrokesToDraw.map((s) => [s.id, s]));
+                const liveAffineNow = getTimeScaleAffineRef.current
+                  ? getTimeScaleAffineRef.current(liveChart.timeScale())
+                  : null;
+                const liveFocusedSig = focusedAutoSignalRef.current;
+                const liveIncludeFocusedSig = Boolean(
+                  liveFocusedSig && liveFocusedSig.symbolId === symbolInfo.id
+                );
+                const shouldRenderLiveSmc =
+                  liveIncludeSmc &&
+                  (liveVisibleSmc.length > 0 || liveSmcTokens.some((t) => t.startsWith('stroke:')));
+
+                if (shouldRenderLiveSmc || liveIncludeFocusedSig) {
+                  tempSmcCanvas = document.createElement('canvas');
+                  tempSmcCanvas.width = liveBaseCanvas.width;
+                  tempSmcCanvas.height = liveBaseCanvas.height;
+                  const smcCtx = tempSmcCanvas.getContext('2d');
+                  if (smcCtx) {
+                    const outFlowBatchesLive: KramatFlowPolygonBatch[] = [];
+                    smcCtx.save();
+                    smcCtx.setTransform(liveScaleX, 0, 0, liveScaleY, 0, 0);
+                    if (shouldRenderLiveSmc) {
+                      renderSmcOverlay(
+                        smcCtx,
+                        liveContainerW,
+                        liveContainerH,
+                        liveChart,
+                        mainSeriesRef.current,
+                        activeCandles,
+                        granularity,
+                        smcSettingsRef.current!,
+                        smcDataRef.current!,
+                        isDarkThemeRef.current,
+                        liveOverlayDpr,
+                        {
+                          outFlowBatches: outFlowBatchesLive,
+                          chartSettings: chartSettingsRef.current,
+                          renderOrder: liveSmcTokens,
+                          topHudClearance:
+                            options?.includeHeader !== false
+                              ? {
+                                  totalHeightPx:
+                                    46 +
+                                    (activeIndicatorTitles.length > 0
+                                      ? Math.min(4, activeIndicatorTitles.length) * 14 + 18
+                                      : 0),
+                                  row1BottomPx: 40,
+                                  leftHudRightPx: 220,
+                                }
+                              : undefined,
+                          onRenderStroke: (strokeId, targetCtx) => {
+                            const st = liveStrokeMap.get(strokeId);
+                            if (!st || !mainSeriesRef.current) return;
+                            targetCtx.save();
+                            targetCtx.beginPath();
+                            targetCtx.rect(0, 0, liveDrawW, liveContainerH);
+                            targetCtx.clip();
+                            drawPenStroke(
+                              targetCtx,
+                              st,
+                              liveChart,
+                              mainSeriesRef.current,
+                              liveAffineNow,
+                              liveOverlayDpr,
+                              liveDrawW
+                            );
+                            targetCtx.restore();
+                          },
+                        }
+                      );
+                    }
+                    if (liveIncludeFocusedSig && liveFocusedSig) {
+                      renderFocusedAutoSignalOverlay(
+                        smcCtx,
+                        liveContainerW,
+                        liveContainerH,
+                        liveChart,
+                        mainSeriesRef.current,
+                        activeCandles,
+                        liveFocusedSig,
+                        granularity,
+                        isDarkThemeRef.current,
+                        liveOverlayDpr,
+                        Math.round(livePriceScaleW * liveScaleX),
+                        {
+                          chartSmcSettings: smcSettingsRef.current,
+                          chartSmcData: smcDataRef.current,
+                          chartIndicatorsVisible: shouldRenderLiveSmc,
+                          chartSettings: chartSettingsRef.current,
+                        }
+                      );
+                    }
+                    smcCtx.restore();
+
+                    if (outFlowBatchesLive.length > 0) {
+                      tempKramatFlowCanvas = document.createElement('canvas');
+                      tempKramatFlowCanvas.width = liveBaseCanvas.width;
+                      tempKramatFlowCanvas.height = liveBaseCanvas.height;
+                      const flowCtx = tempKramatFlowCanvas.getContext('2d');
+                      if (flowCtx) {
+                        flowCtx.save();
+                        flowCtx.setTransform(liveScaleX, 0, 0, liveScaleY, 0, 0);
+                        renderKramatFlowLayer(flowCtx, liveContainerW, liveContainerH, outFlowBatchesLive);
+                        flowCtx.restore();
+                      }
+                    }
+                  }
+                }
+
+                const liveForegroundStrokes = livePenIds
+                  .map((id) => liveStrokeMap.get(id))
+                  .filter((s): s is PenStroke => Boolean(s));
+                if (liveForegroundStrokes.length > 0) {
+                  tempPenCanvas = document.createElement('canvas');
+                  tempPenCanvas.width = liveBaseCanvas.width;
+                  tempPenCanvas.height = liveBaseCanvas.height;
+                  const penCtx = tempPenCanvas.getContext('2d');
+                  if (penCtx) {
+                    penCtx.save();
+                    penCtx.setTransform(liveScaleX, 0, 0, liveScaleY, 0, 0);
+                    penCtx.beginPath();
+                    penCtx.rect(0, 0, liveDrawW, liveContainerH);
+                    penCtx.clip();
+                    for (const stroke of liveForegroundStrokes) {
+                      drawPenStroke(
+                        penCtx,
+                        stroke,
+                        liveChart,
+                        mainSeriesRef.current,
+                        liveAffineNow,
+                        liveOverlayDpr,
+                        liveDrawW
+                      );
+                    }
+                    penCtx.restore();
+                  }
+                }
+              }
             } finally {
               if (needTempTimeScale) {
                 try {
@@ -1104,7 +1281,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               const exactComposite = captureChartComposite(
                 liveChart,
                 liveContainer,
-                smcCanvasRef.current,
+                needTempTimeScale ? tempSmcCanvas : smcCanvasRef.current,
                 {
                   symbolInfo,
                   granularity,
@@ -1113,7 +1290,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                   backgroundColor: currentSettings.backgroundColor,
                   ...options,
                   baseCanvasOverride: liveBaseCanvas,
-                  kramatFlowCanvasOverride: kramatFlowCanvasRef.current,
+                  kramatFlowCanvasOverride: needTempTimeScale
+                    ? tempKramatFlowCanvas
+                    : kramatFlowCanvasRef.current,
+                  penCanvasOverride: needTempTimeScale ? tempPenCanvas : undefined,
                   targetWidth: liveBaseCanvas.width,
                   targetHeight: liveBaseCanvas.height,
                   overlayScale: livePixelScale,
