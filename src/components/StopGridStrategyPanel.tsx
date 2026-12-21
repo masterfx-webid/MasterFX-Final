@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
   History,
@@ -7,9 +7,11 @@ import {
   ShieldCheck,
   Square,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
+  InstitutionalSidewaysSensitivity,
   JournalAccountSession,
   JournalBrokerSymbol,
   JournalPendingOrder,
@@ -26,11 +28,17 @@ import {
   StopGridStats,
 } from '../services/stopGridBotService';
 import { getPipMultiplier } from '../services/autoSignalEngine';
+import { autoSignalService } from '../services/autoSignalService';
+import {
+  evaluateInstitutionalSidewaysGuard,
+  getInstitutionalSpreadBaseline,
+} from '../services/institutionalRobotGuard';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { NumberStepper } from './settings/SettingsControls';
 import { PairIcon } from './PairIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 import { IndicatorCardEquityGraph, IndicatorEquityPoint } from './IndicatorCardEquityGraph';
+import { ProfessionalSelect } from './ProfessionalSelect';
 
 function formatIndo(value: number, decimals = 1): string {
   if (!Number.isFinite(value)) return '0';
@@ -98,6 +106,12 @@ export const StopGridStrategyCard: React.FC<StopGridStrategyCardProps> = ({
       signal: null,
     }));
   }, [hasStats, stats.equityCurve]);
+
+  const activeGuardCount =
+    (config.newsFilterEnabled ? 1 : 0) +
+    (config.hmrFilterEnabled ? 1 : 0) +
+    (config.spreadFilterEnabled ? 1 : 0) +
+    (config.sidewaysFilterEnabled ? 1 : 0);
 
   const configSummary = [
     symbol.code,
@@ -188,6 +202,16 @@ export const StopGridStrategyCard: React.FC<StopGridStrategyCardProps> = ({
           <span aria-hidden="true" className="text-[#b8ae99] dark:text-[#4e473e]">·</span>
           <span className="text-[#544d42] dark:text-[#a69e91]">
             Khusus Eksekusi MetaTrader
+          </span>
+          <span aria-hidden="true" className="text-[#b8ae99] dark:text-[#4e473e]">·</span>
+          <span
+            className={
+              activeGuardCount > 0
+                ? 'text-[#059669] dark:text-[#34d399] font-bold'
+                : 'text-[#716d66] dark:text-[#8e8679]'
+            }
+          >
+            {activeGuardCount > 0 ? `Proteksi ${activeGuardCount}/4` : 'Proteksi Off'}
           </span>
           {(openCount > 0 || pendingCount > 0) && (
             <>
@@ -337,6 +361,19 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
   const [activeTab, setActiveTab] = useState<StopGridTab>('orders');
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [localToast, setLocalToast] = useState<string | null>(null);
+  const [maxSpreadDraft, setMaxSpreadDraft] = useState<string>(() =>
+    config.maxSpreadPips !== null && config.maxSpreadPips > 0 ? String(config.maxSpreadPips) : ''
+  );
+  const maxSpreadFocusedRef = useRef(false);
+  const [sidewaysTick, setSidewaysTick] = useState(0);
+
+  useEffect(() => {
+    if (!maxSpreadFocusedRef.current) {
+      setMaxSpreadDraft(
+        config.maxSpreadPips !== null && config.maxSpreadPips > 0 ? String(config.maxSpreadPips) : ''
+      );
+    }
+  }, [config.maxSpreadPips]);
 
   const isMtConnected = Boolean(mtSession);
   const isInvestor = Boolean(mtSession?.isInvestor);
@@ -351,6 +388,73 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
     if (!resolvedBroker) return null;
     return getLiveQuoteForBrokerSymbol(resolvedBroker.brokerSymbol, resolvedBroker.symbolCode);
   }, [resolvedBroker, openTrades.length, pendingOrders.length]);
+
+  // Silently preload internal M5 candles for live sideways regime preview (no user timeframe selector)
+  useEffect(() => {
+    if (activeTab !== 'trailing' || !config.sidewaysFilterEnabled) return;
+    let cancelled = false;
+    const cached = autoSignalService.getCandlesForSignalOverlay(symbol.id, 300);
+    if (cached.length >= 30) return;
+    void autoSignalService
+      .fetchCandlesForTimeframeIsolated(symbol, 300, false)
+      .then((bars) => {
+        if (!cancelled && Array.isArray(bars) && bars.length >= 30) {
+          setSidewaysTick((t) => t + 1);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, config.sidewaysFilterEnabled, symbol]);
+
+  const spreadBaseline = useMemo(
+    () => getInstitutionalSpreadBaseline(resolvedBroker?.symbolCode || symbol.code, symbol.category),
+    [resolvedBroker?.symbolCode, symbol.code, symbol.category]
+  );
+  const activeMaxSpreadPips =
+    config.maxSpreadPips !== null && config.maxSpreadPips > 0
+      ? config.maxSpreadPips
+      : spreadBaseline.autoMaxPips;
+  const liveSpreadPips = liveQuote?.spreadPips ?? null;
+  const isLiveSpreadWide =
+    liveSpreadPips !== null && config.spreadFilterEnabled && liveSpreadPips > activeMaxSpreadPips;
+
+  const liveSidewaysCheck = useMemo(() => {
+    void sidewaysTick;
+    if (!config.sidewaysFilterEnabled) return null;
+    const bars = autoSignalService.getCandlesForSignalOverlay(symbol.id, 300);
+    return evaluateInstitutionalSidewaysGuard({
+      symbolCode: resolvedBroker?.symbolCode || symbol.code,
+      candles: bars,
+      rules: {
+        sidewaysFilterEnabled: config.sidewaysFilterEnabled,
+        sidewaysSensitivity: config.sidewaysSensitivity,
+      },
+    });
+  }, [
+    sidewaysTick,
+    config.sidewaysFilterEnabled,
+    config.sidewaysSensitivity,
+    symbol.id,
+    symbol.code,
+    resolvedBroker?.symbolCode,
+  ]);
+
+  const activeGuardsList = [
+    config.newsFilterEnabled ? 'News' : null,
+    config.hmrFilterEnabled ? 'HMR' : null,
+    config.spreadFilterEnabled ? 'Spread' : null,
+    config.sidewaysFilterEnabled ? 'Sideways' : null,
+  ].filter(Boolean) as string[];
+  const newsMinuteOptions = [5, 10, 15, 30, 45, 60, 90, 120];
+  const spreadPresets = [2.0, 3.5, 5.0, 8.0];
+  const sidewaysSensitivityLabel =
+    config.sidewaysSensitivity === 'strict'
+      ? 'Ketat'
+      : config.sidewaysSensitivity === 'relaxed'
+        ? 'Longgar'
+        : 'Seimbang';
 
   const previewLadder = useMemo(() => {
     const code = resolvedBroker?.symbolCode || symbol.code;
@@ -780,186 +884,650 @@ export const StopGridStrategyDetailPage: React.FC<StopGridStrategyDetailPageProp
       )}
 
       {activeTab === 'trailing' && (
-        <section className="fintech-card rounded-2xl p-4 flex flex-col">
-          <div className="mb-2">
-            <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
-              BREAKEVEN, TRAILING STOP &amp; PENGAMAN
-            </h2>
-            <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] mt-0.5">
-              Mengunci profit otomatis satu arah saat lonjakan harga menyapu layer.
-            </p>
-          </div>
-
-          {renderSwitch(
-            'Breakeven Otomatis',
-            'Geser SL ke profit aman setelah harga bergerak searah target.',
-            config.breakevenEnabled,
-            (v) => update({ breakevenEnabled: v })
-          )}
-
-          {config.breakevenEnabled && (
-            <>
-              <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-                <div>
-                  <div className="text-[12px] font-sans font-bold">Trigger BE (Pips)</div>
-                  <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
-                    Jarak profit untuk mengaktifkan breakeven.
-                  </div>
-                </div>
-                <NumberStepper
-                  min={2}
-                  max={500}
-                  step={1}
-                  value={config.breakevenTriggerPips}
-                  onChange={(v) => update({ breakevenTriggerPips: v })}
-                  className="w-[124px] shrink-0"
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-                <div>
-                  <div className="text-[12px] font-sans font-bold">Kunci Profit BE (Pips)</div>
-                  <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
-                    Offset SL di atas/bawah harga masuk saat BE aktif.
-                  </div>
-                </div>
-                <NumberStepper
-                  min={0}
-                  max={200}
-                  step={1}
-                  value={config.breakevenLockPips}
-                  onChange={(v) => update({ breakevenLockPips: v })}
-                  className="w-[124px] shrink-0"
-                />
-              </div>
-            </>
-          )}
-
-          {renderSwitch(
-            'Trailing Stop Satu Arah',
-            'Geser SL mengikuti harga tertinggi/terendah tanpa pernah mundur.',
-            config.trailingEnabled,
-            (v) => update({ trailingEnabled: v }),
-            true
-          )}
-
-          {config.trailingEnabled && (
-            <>
-              <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-                <div>
-                  <div className="text-[12px] font-sans font-bold">Mulai Trailing (Pips)</div>
-                  <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
-                    Profit minimum sebelum trailing mulai mengejar harga.
-                  </div>
-                </div>
-                <NumberStepper
-                  min={3}
-                  max={1000}
-                  step={1}
-                  value={config.trailingStartPips}
-                  onChange={(v) => update({ trailingStartPips: v })}
-                  className="w-[124px] shrink-0"
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-                <div>
-                  <div className="text-[12px] font-sans font-bold">Jarak Trailing (Pips)</div>
-                  <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
-                    Jarak SL di belakang puncak harga berjalan.
-                  </div>
-                </div>
-                <NumberStepper
-                  min={3}
-                  max={500}
-                  step={1}
-                  value={config.trailingDistancePips}
-                  onChange={(v) => update({ trailingDistancePips: v })}
-                  className="w-[124px] shrink-0"
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-                <div>
-                  <div className="text-[12px] font-sans font-bold">Step Geser (Pips)</div>
-                  <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
-                    Kenaikan minimum SL per pembaruan ke broker.
-                  </div>
-                </div>
-                <NumberStepper
-                  min={1}
-                  max={100}
-                  step={1}
-                  value={config.trailingStepPips}
-                  onChange={(v) => update({ trailingStepPips: v })}
-                  className="w-[124px] shrink-0"
-                />
-              </div>
-            </>
-          )}
-
-          {renderSwitch(
-            'OCO Batal Sisi Lawan',
-            'Pada mode Dua Arah, batalkan pending sisi lawan begitu salah satu terisi.',
-            config.cancelOppositeOnFill,
-            (v) => update({ cancelOppositeOnFill: v }),
-            true
-          )}
-
-          {renderSwitch(
-            'Auto-Pasang Ulang Siklus',
-            'Setelah semua posisi grid tertutup, pasang ulang grid setelah cooldown.',
-            config.autoRestartAfterClose,
-            (v) => update({ autoRestartAfterClose: v }),
-            true
-          )}
-
-          {config.autoRestartAfterClose && (
-            <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              <div>
-                <div className="text-[12px] font-sans font-bold">Cooldown (Detik)</div>
-                <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
-                  Jeda aman sebelum memasang siklus grid berikutnya.
-                </div>
-              </div>
-              <NumberStepper
-                min={5}
-                max={600}
-                step={5}
-                value={config.cooldownSeconds}
-                onChange={(v) => update({ cooldownSeconds: Math.round(v) })}
-                className="w-[124px] shrink-0"
-              />
+        <div className="flex flex-col gap-3.5">
+          <section className="fintech-card rounded-2xl p-4 flex flex-col">
+            <div className="mb-2">
+              <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+                BREAKEVEN, TRAILING STOP &amp; PENGAMAN
+              </h2>
+              <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] mt-0.5">
+                Mengunci profit otomatis satu arah saat lonjakan harga menyapu layer.
+              </p>
             </div>
-          )}
 
-          {renderSwitch(
-            'Filter Spread Maksimal',
-            'Tahan pemasangan pending order saat spread broker terlalu lebar.',
-            config.spreadFilterEnabled,
-            (v) => update({ spreadFilterEnabled: v }),
-            true
-          )}
+            {renderSwitch(
+              'Breakeven Otomatis',
+              'Geser SL ke profit aman setelah harga bergerak searah target.',
+              config.breakevenEnabled,
+              (v) => update({ breakevenEnabled: v })
+            )}
 
-          {config.spreadFilterEnabled && (
-            <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
-              <div>
-                <div className="text-[12px] font-sans font-bold">Maks Spread (Pips)</div>
-                <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
-                  Batas spread tertinggi yang diizinkan untuk deploy grid.
+            {config.breakevenEnabled && (
+              <>
+                <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+                  <div>
+                    <div className="text-[12px] font-sans font-bold">Trigger BE (Pips)</div>
+                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
+                      Jarak profit untuk mengaktifkan breakeven.
+                    </div>
+                  </div>
+                  <NumberStepper
+                    min={2}
+                    max={500}
+                    step={1}
+                    value={config.breakevenTriggerPips}
+                    onChange={(v) => update({ breakevenTriggerPips: v })}
+                    className="w-[124px] shrink-0"
+                  />
                 </div>
+
+                <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+                  <div>
+                    <div className="text-[12px] font-sans font-bold">Kunci Profit BE (Pips)</div>
+                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
+                      Offset SL di atas/bawah harga masuk saat BE aktif.
+                    </div>
+                  </div>
+                  <NumberStepper
+                    min={0}
+                    max={200}
+                    step={1}
+                    value={config.breakevenLockPips}
+                    onChange={(v) => update({ breakevenLockPips: v })}
+                    className="w-[124px] shrink-0"
+                  />
+                </div>
+              </>
+            )}
+
+            {renderSwitch(
+              'Trailing Stop Satu Arah',
+              'Geser SL mengikuti harga tertinggi/terendah tanpa pernah mundur.',
+              config.trailingEnabled,
+              (v) => update({ trailingEnabled: v }),
+              true
+            )}
+
+            {config.trailingEnabled && (
+              <>
+                <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+                  <div>
+                    <div className="text-[12px] font-sans font-bold">Mulai Trailing (Pips)</div>
+                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
+                      Profit minimum sebelum trailing mulai mengejar harga.
+                    </div>
+                  </div>
+                  <NumberStepper
+                    min={3}
+                    max={1000}
+                    step={1}
+                    value={config.trailingStartPips}
+                    onChange={(v) => update({ trailingStartPips: v })}
+                    className="w-[124px] shrink-0"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+                  <div>
+                    <div className="text-[12px] font-sans font-bold">Jarak Trailing (Pips)</div>
+                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
+                      Jarak SL di belakang puncak harga berjalan.
+                    </div>
+                  </div>
+                  <NumberStepper
+                    min={3}
+                    max={500}
+                    step={1}
+                    value={config.trailingDistancePips}
+                    onChange={(v) => update({ trailingDistancePips: v })}
+                    className="w-[124px] shrink-0"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+                  <div>
+                    <div className="text-[12px] font-sans font-bold">Step Geser (Pips)</div>
+                    <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
+                      Kenaikan minimum SL per pembaruan ke broker.
+                    </div>
+                  </div>
+                  <NumberStepper
+                    min={1}
+                    max={100}
+                    step={1}
+                    value={config.trailingStepPips}
+                    onChange={(v) => update({ trailingStepPips: v })}
+                    className="w-[124px] shrink-0"
+                  />
+                </div>
+              </>
+            )}
+
+            {renderSwitch(
+              'OCO Batal Sisi Lawan',
+              'Pada mode Dua Arah, batalkan pending sisi lawan begitu salah satu terisi.',
+              config.cancelOppositeOnFill,
+              (v) => update({ cancelOppositeOnFill: v }),
+              true
+            )}
+
+            {renderSwitch(
+              'Auto-Pasang Ulang Siklus',
+              'Setelah semua posisi grid tertutup, pasang ulang grid setelah cooldown.',
+              config.autoRestartAfterClose,
+              (v) => update({ autoRestartAfterClose: v }),
+              true
+            )}
+
+            {config.autoRestartAfterClose && (
+              <div className="flex items-center justify-between gap-3 py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+                <div>
+                  <div className="text-[12px] font-sans font-bold">Cooldown (Detik)</div>
+                  <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
+                    Jeda aman sebelum memasang siklus grid berikutnya.
+                  </div>
+                </div>
+                <NumberStepper
+                  min={5}
+                  max={600}
+                  step={5}
+                  value={config.cooldownSeconds}
+                  onChange={(v) => update({ cooldownSeconds: Math.round(v) })}
+                  className="w-[124px] shrink-0"
+                />
               </div>
-              <NumberStepper
-                min={1}
-                max={300}
-                step={1}
-                value={config.maxSpreadPips}
-                onChange={(v) => update({ maxSpreadPips: v })}
-                className="w-[124px] shrink-0"
-              />
+            )}
+          </section>
+
+          {/* FILTER PROTEKSI — selaras dengan strategi Robot Bot Order lainnya */}
+          <section
+            aria-label="Proteksi Institusi Breakout Stop Grid"
+            className="fintech-card rounded-2xl p-4 flex flex-col gap-3 min-w-0"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-[11px] font-mono-num font-black uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+                  FILTER PROTEKSI
+                </h2>
+                <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug">
+                  Tahan pemasangan grid &amp; pending order robot saat kondisi pasar sedang berisiko tinggi.
+                </p>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-md text-[10px] font-mono-num font-bold whitespace-nowrap shrink-0 ${
+                  activeGuardsList.length > 0
+                    ? 'bg-[#059669]/12 text-[#047857] dark:bg-[#34d399]/15 dark:text-[#34d399]'
+                    : 'bg-[#e7e1d4]/75 text-[#6d665c] dark:bg-[#231f1b] dark:text-[#a69e91]'
+                }`}
+              >
+                {activeGuardsList.length > 0 ? `${activeGuardsList.length}/4 Aktif` : 'Nonaktif'}
+              </span>
             </div>
-          )}
-        </section>
+
+            <div className="flex flex-col divide-y divide-[#ebe3d4] dark:divide-[#2a2520]">
+              {/* 1. Filter News */}
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center flex-wrap gap-1.5">
+                      <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                        Filter News
+                      </span>
+                      {config.newsFilterEnabled && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#d97706]/12 text-[#9a5400] dark:bg-[#f59e0b]/15 dark:text-[#ffb454] text-[9.5px] font-mono-num font-bold whitespace-nowrap">
+                          {config.newsImpactScope === 'high' ? 'High' : 'Med+'} · -{config.newsBeforeMinutes}/+{config.newsAfterMinutes}m
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Jeda pemasangan grid &amp; batalkan pending belum terisi saat rilis berita penting.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    id="chk_stop_grid_news_filter"
+                    role="switch"
+                    aria-checked={config.newsFilterEnabled}
+                    onClick={() => update({ newsFilterEnabled: !config.newsFilterEnabled })}
+                    className={`relative w-10 h-6 p-0.5 rounded-full transition-colors cursor-pointer flex items-center border shrink-0 active:scale-95 ${
+                      config.newsFilterEnabled
+                        ? 'bg-[#ea580c] border-[#ea580c]'
+                        : 'bg-[#ded6c5] dark:bg-[#2a2622] border-[#d0c7b4] dark:border-[#3a342e]'
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full fintech-knob transition-transform transform ${
+                        config.newsFilterEnabled ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {config.newsFilterEnabled && (
+                  <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 mb-2.5 space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => update({ newsImpactScope: 'high' })}
+                        className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
+                          config.newsImpactScope === 'high'
+                            ? BTN_ACTIVE_FINTECH
+                            : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                        }`}
+                      >
+                        High Only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => update({ newsImpactScope: 'medium_high' })}
+                        className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
+                          config.newsImpactScope === 'medium_high'
+                            ? BTN_ACTIVE_FINTECH
+                            : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                        }`}
+                      >
+                        Med &amp; High
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="flex flex-col gap-1 min-w-0">
+                        <span className="text-[10px] font-sans font-semibold text-[#716d66] dark:text-[#a69e91]">
+                          Sebelum
+                        </span>
+                        <ProfessionalSelect
+                          id="sel_stop_grid_news_before"
+                          value={String(config.newsBeforeMinutes)}
+                          options={newsMinuteOptions.map((m) => ({
+                            label: `-${m} menit`,
+                            value: String(m),
+                          }))}
+                          onChange={(val) => update({ newsBeforeMinutes: Number(val) || 15 })}
+                          className="w-full"
+                          buttonClassName="h-9 text-[10.5px] font-bold"
+                          searchable={false}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1 min-w-0">
+                        <span className="text-[10px] font-sans font-semibold text-[#716d66] dark:text-[#a69e91]">
+                          Sesudah
+                        </span>
+                        <ProfessionalSelect
+                          id="sel_stop_grid_news_after"
+                          value={String(config.newsAfterMinutes)}
+                          options={newsMinuteOptions.map((m) => ({
+                            label: `+${m} menit`,
+                            value: String(m),
+                          }))}
+                          onChange={(val) => update({ newsAfterMinutes: Number(val) || 15 })}
+                          className="w-full"
+                          buttonClassName="h-9 text-[10.5px] font-bold"
+                          searchable={false}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="text-[10px] font-sans font-semibold text-[#9a5400] dark:text-[#ffb454]">
+                      Tahan deploy &amp; batalkan pending grid belum terisi saat berita aktif
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Filter HMR Broker */}
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center flex-wrap gap-1.5">
+                      <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                        Filter HMR Broker
+                      </span>
+                      {config.hmrFilterEnabled && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#d97706]/12 text-[#9a5400] dark:bg-[#f59e0b]/15 dark:text-[#ffb454] text-[9.5px] font-mono-num font-bold whitespace-nowrap">
+                          {config.hmrGuardMode === 'active_only' ? 'Aktif' : 'Aktif & -15m'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Hindari deploy grid saat broker menaikkan syarat margin (High Margin).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    id="chk_stop_grid_hmr_filter"
+                    role="switch"
+                    aria-checked={config.hmrFilterEnabled}
+                    onClick={() => update({ hmrFilterEnabled: !config.hmrFilterEnabled })}
+                    className={`relative w-10 h-6 p-0.5 rounded-full transition-colors cursor-pointer flex items-center border shrink-0 active:scale-95 ${
+                      config.hmrFilterEnabled
+                        ? 'bg-[#ea580c] border-[#ea580c]'
+                        : 'bg-[#ded6c5] dark:bg-[#2a2622] border-[#d0c7b4] dark:border-[#3a342e]'
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full fintech-knob transition-transform transform ${
+                        config.hmrFilterEnabled ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {config.hmrFilterEnabled && (
+                  <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 mb-2.5 flex flex-col gap-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => update({ hmrGuardMode: 'active_only' })}
+                        className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
+                          config.hmrGuardMode === 'active_only'
+                            ? BTN_ACTIVE_FINTECH
+                            : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                        }`}
+                      >
+                        HMR Aktif
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => update({ hmrGuardMode: 'active_and_imminent' })}
+                        className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
+                          config.hmrGuardMode === 'active_and_imminent'
+                            ? BTN_ACTIVE_FINTECH
+                            : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                        }`}
+                      >
+                        Aktif &amp; -15m
+                      </button>
+                    </div>
+                    <p className="text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+                      HMR Aktif: blokir saat aktif · -15m: blokir mulai 15 menit sebelumnya.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Filter Spread */}
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center flex-wrap gap-1.5">
+                      <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                        Filter Spread
+                      </span>
+                      {config.spreadFilterEnabled && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono-num font-bold whitespace-nowrap ${
+                            liveSpreadPips !== null
+                              ? isLiveSpreadWide
+                                ? 'bg-[#e11d48]/12 text-[#be123c] dark:bg-[#fb7185]/15 dark:text-[#fb7185]'
+                                : 'bg-[#059669]/12 text-[#047857] dark:bg-[#34d399]/15 dark:text-[#34d399]'
+                              : 'bg-[#e7e1d4]/75 text-[#6d665c] dark:bg-[#231f1b] dark:text-[#a69e91]'
+                          }`}
+                        >
+                          {liveSpreadPips !== null
+                            ? `Live ${liveSpreadPips.toFixed(1)}p`
+                            : `Max ${activeMaxSpreadPips.toFixed(1)}p`}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Tahan pemasangan grid jika selisih harga Bid/Ask broker terlalu lebar.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    id="chk_stop_grid_spread_filter"
+                    role="switch"
+                    aria-checked={config.spreadFilterEnabled}
+                    onClick={() => update({ spreadFilterEnabled: !config.spreadFilterEnabled })}
+                    className={`relative w-10 h-6 p-0.5 rounded-full transition-colors cursor-pointer flex items-center border shrink-0 active:scale-95 ${
+                      config.spreadFilterEnabled
+                        ? 'bg-[#ea580c] border-[#ea580c]'
+                        : 'bg-[#ded6c5] dark:bg-[#2a2622] border-[#d0c7b4] dark:border-[#3a342e]'
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full fintech-knob transition-transform transform ${
+                        config.spreadFilterEnabled ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {config.spreadFilterEnabled && (
+                  <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 mb-2.5 space-y-2.5">
+                    <div className="grid grid-cols-5 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => update({ maxSpreadPips: null })}
+                        className={`h-9 px-1 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
+                          config.maxSpreadPips === null
+                            ? BTN_ACTIVE_FINTECH
+                            : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                        }`}
+                      >
+                        Auto
+                      </button>
+                      {spreadPresets.map((presetSpread) => {
+                        const selected =
+                          config.maxSpreadPips !== null &&
+                          Math.abs(config.maxSpreadPips - presetSpread) < 0.05;
+                        return (
+                          <button
+                            key={presetSpread}
+                            type="button"
+                            onClick={() => update({ maxSpreadPips: presetSpread })}
+                            className={`h-9 px-1 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
+                              selected
+                                ? BTN_ACTIVE_FINTECH
+                                : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                            }`}
+                          >
+                            {presetSpread.toFixed(1)}p
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                        <span className="text-[11.5px] font-sans font-semibold text-[#18140f] dark:text-[#f5f2eb]">
+                          Batas Maks
+                        </span>
+                        <span className="text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+                          Deploy ditahan jika spread di atas nilai ini.
+                        </span>
+                      </div>
+                      <div className="relative w-32 shrink-0">
+                        <input
+                          id="input_stop_grid_max_spread"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                          data-form-type="other"
+                          data-lpignore="true"
+                          value={maxSpreadDraft}
+                          placeholder={`Auto ${spreadBaseline.autoMaxPips.toFixed(1)}`}
+                          onFocus={() => {
+                            maxSpreadFocusedRef.current = true;
+                          }}
+                          onChange={(e) => {
+                            setMaxSpreadDraft(e.target.value.replace(/[^0-9.,]/g, '').replace(',', '.'));
+                          }}
+                          onBlur={() => {
+                            maxSpreadFocusedRef.current = false;
+                            const parsed = Number(maxSpreadDraft.trim());
+                            const clamped =
+                              Number.isFinite(parsed) && parsed > 0
+                                ? Math.max(0.1, Math.min(500, Math.round(parsed * 10) / 10))
+                                : null;
+                            setMaxSpreadDraft(clamped !== null ? String(clamped) : '');
+                            update({ maxSpreadPips: clamped });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') e.currentTarget.blur();
+                          }}
+                          className="w-full h-9 pl-2.5 pr-9 rounded-lg fintech-input text-[11px] font-mono-num font-bold tabular-nums outline-none text-[#18140f] dark:text-[#f5f2eb] placeholder:text-[#716d66] focus:border-[#ea580c] select-text"
+                        />
+                        {maxSpreadDraft.trim() !== '' ? (
+                          <button
+                            type="button"
+                            aria-label="Reset Batas Spread ke Auto"
+                            onClick={() => {
+                              setMaxSpreadDraft('');
+                              update({ maxSpreadPips: null });
+                            }}
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#ded6c5]/70 dark:hover:bg-[#302b26] flex items-center justify-center text-[#716d66] dark:text-[#a69e91] cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        ) : (
+                          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+                            pips
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Filter Sideways */}
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center flex-wrap gap-1.5">
+                      <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+                        Filter Sideways
+                      </span>
+                      {config.sidewaysFilterEnabled && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono-num font-bold whitespace-nowrap ${
+                            liveSidewaysCheck?.checked
+                              ? liveSidewaysCheck.regime === 'sideways'
+                                ? 'bg-[#e11d48]/12 text-[#be123c] dark:bg-[#fb7185]/15 dark:text-[#fb7185]'
+                                : liveSidewaysCheck.regime === 'transitional'
+                                  ? 'bg-[#d97706]/12 text-[#9a5400] dark:bg-[#f59e0b]/15 dark:text-[#ffb454]'
+                                  : 'bg-[#059669]/12 text-[#047857] dark:bg-[#34d399]/15 dark:text-[#34d399]'
+                              : 'bg-[#e7e1d4]/75 text-[#6d665c] dark:bg-[#231f1b] dark:text-[#a69e91]'
+                          }`}
+                        >
+                          {liveSidewaysCheck?.checked
+                            ? liveSidewaysCheck.regime === 'sideways'
+                              ? `Sideways · ${liveSidewaysCheck.score}`
+                              : liveSidewaysCheck.regime === 'transitional'
+                                ? `Transisi · ADX ${liveSidewaysCheck.adx.toFixed(0)}`
+                                : `Trending · ADX ${liveSidewaysCheck.adx.toFixed(0)}`
+                            : sidewaysSensitivityLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug mt-0.5">
+                      Tahan deploy grid saat harga bergerak datar/choppy tanpa arah tren.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    id="chk_stop_grid_sideways_filter"
+                    role="switch"
+                    aria-checked={config.sidewaysFilterEnabled}
+                    onClick={() => update({ sidewaysFilterEnabled: !config.sidewaysFilterEnabled })}
+                    className={`relative w-10 h-6 p-0.5 rounded-full transition-colors cursor-pointer flex items-center border shrink-0 active:scale-95 ${
+                      config.sidewaysFilterEnabled
+                        ? 'bg-[#ea580c] border-[#ea580c]'
+                        : 'bg-[#ded6c5] dark:bg-[#2a2622] border-[#d0c7b4] dark:border-[#3a342e]'
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full fintech-knob transition-transform transform ${
+                        config.sidewaysFilterEnabled ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {config.sidewaysFilterEnabled && (
+                  <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 space-y-2.5">
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'relaxed', label: 'Longgar' },
+                          { id: 'balanced', label: 'Seimbang' },
+                          { id: 'strict', label: 'Ketat' },
+                        ] as const satisfies readonly { id: InstitutionalSidewaysSensitivity; label: string }[]
+                      ).map((opt) => {
+                        const selected = config.sidewaysSensitivity === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => update({ sidewaysSensitivity: opt.id })}
+                            className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
+                              selected
+                                ? BTN_ACTIVE_FINTECH
+                                : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <p className="text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+                      {config.sidewaysSensitivity === 'relaxed'
+                        ? 'Longgar: hanya tahan pasar sangat datar; breakout cepat tetap bisa masuk.'
+                        : config.sidewaysSensitivity === 'strict'
+                          ? 'Ketat: hanya izinkan deploy saat kekuatan tren institusi terkonfirmasi kuat.'
+                          : 'Seimbang (Rekomendasi): saring area choppy/konsolidasi, tetap loloskan tren & breakout valid.'}
+                    </p>
+
+                    {liveSidewaysCheck?.checked && (
+                      <div className="pt-2.5 border-t border-[#e6dfd1] dark:border-[#2f2a24] space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num">
+                          <span className="font-semibold text-[#716d66] dark:text-[#a69e91]">
+                            Analisa Live · Momentum
+                          </span>
+                          <span
+                            className={`font-bold tabular-nums ${
+                              liveSidewaysCheck.blocked
+                                ? 'text-[#be123c] dark:text-[#fb7185]'
+                                : 'text-[#047857] dark:text-[#34d399]'
+                            }`}
+                          >
+                            {liveSidewaysCheck.blocked ? 'Sideways · Ditahan' : 'Tren Valid · Lolos'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5 text-center font-mono-num">
+                          {[
+                            { k: 'ADX', v: liveSidewaysCheck.adx.toFixed(1) },
+                            { k: 'CHOP', v: liveSidewaysCheck.choppiness.toFixed(1) },
+                            { k: 'ER', v: liveSidewaysCheck.efficiencyRatio.toFixed(2) },
+                            { k: 'SKOR', v: `${liveSidewaysCheck.score}/${liveSidewaysCheck.threshold}` },
+                          ].map((metric) => (
+                            <div
+                              key={metric.k}
+                              className="rounded-lg border border-[#e6dfd1]/80 dark:border-[#2f2a24] bg-[#fbf8f1]/85 dark:bg-[#1f1b17] py-1.5 px-1 flex flex-col items-center justify-center"
+                            >
+                              <span className="text-[8.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] leading-none">
+                                {metric.k}
+                              </span>
+                              <span className="text-[10.5px] font-extrabold tabular-nums text-[#18140f] dark:text-[#f5f2eb] leading-tight mt-0.5">
+                                {metric.v}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        </div>
       )}
 
       {activeTab === 'history' && (

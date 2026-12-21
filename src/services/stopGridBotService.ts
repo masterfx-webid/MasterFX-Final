@@ -1,5 +1,8 @@
 import {
+  AutoSignalBotExecutionRules,
+  Candle,
   DEFAULT_STOP_GRID_BOT_STRATEGY_CONFIG,
+  EconomicEvent,
   JournalBrokerSymbol,
   JournalPendingOrder,
   JournalTrade,
@@ -13,7 +16,15 @@ import {
   resolveCanonicalSymbolCode,
 } from '../constants/symbols';
 import { getPipMultiplier } from './autoSignalEngine';
+import { autoSignalService } from './autoSignalService';
 import { parseTradeTimeSec } from './botOrderMatcher';
+import { fetchEconomicEvents, getInitialEconomicEvents } from './economicCalendarService';
+import {
+  evaluateInstitutionalEntryGuard,
+  evaluateInstitutionalNewsFilter,
+  getInstitutionalSpreadBaseline,
+  resolveSymbolInfoForGuard,
+} from './institutionalRobotGuard';
 import { journalService } from './journalService';
 import { mtAutoTradeService } from './mtAutoTradeService';
 
@@ -90,8 +101,53 @@ export function normalizeStopGridConfig(
     cancelOppositeOnFill: raw?.cancelOppositeOnFill ?? def.cancelOppositeOnFill,
     autoRestartAfterClose: raw?.autoRestartAfterClose ?? def.autoRestartAfterClose,
     cooldownSeconds: clampNumber(raw?.cooldownSeconds, 5, 3600, def.cooldownSeconds, 0),
+    newsFilterEnabled: raw?.newsFilterEnabled ?? def.newsFilterEnabled,
+    newsImpactScope:
+      raw?.newsImpactScope === 'medium_high' || raw?.newsImpactScope === 'high'
+        ? raw.newsImpactScope
+        : def.newsImpactScope,
+    newsBeforeMinutes: clampNumber(raw?.newsBeforeMinutes, 5, 120, def.newsBeforeMinutes, 0),
+    newsAfterMinutes: clampNumber(raw?.newsAfterMinutes, 5, 120, def.newsAfterMinutes, 0),
+    hmrFilterEnabled: raw?.hmrFilterEnabled ?? def.hmrFilterEnabled,
+    hmrGuardMode:
+      raw?.hmrGuardMode === 'active_only' || raw?.hmrGuardMode === 'active_and_imminent'
+        ? raw.hmrGuardMode
+        : def.hmrGuardMode,
     spreadFilterEnabled: raw?.spreadFilterEnabled ?? def.spreadFilterEnabled,
-    maxSpreadPips: clampNumber(raw?.maxSpreadPips, 1, 500, def.maxSpreadPips, 1),
+    maxSpreadPips:
+      raw?.maxSpreadPips === null || raw?.maxSpreadPips === undefined
+        ? null
+        : typeof raw.maxSpreadPips === 'number' && Number.isFinite(raw.maxSpreadPips) && raw.maxSpreadPips > 0
+          ? clampNumber(raw.maxSpreadPips, 0.1, 500, 10, 1)
+          : null,
+    sidewaysFilterEnabled: raw?.sidewaysFilterEnabled ?? def.sidewaysFilterEnabled,
+    sidewaysSensitivity:
+      raw?.sidewaysSensitivity === 'relaxed' ||
+      raw?.sidewaysSensitivity === 'strict' ||
+      raw?.sidewaysSensitivity === 'balanced'
+        ? raw.sidewaysSensitivity
+        : def.sidewaysSensitivity,
+  };
+}
+
+export function buildStopGridGuardRules(
+  cfg: StopGridBotStrategyConfig
+): AutoSignalBotExecutionRules {
+  return {
+    lotSize: cfg.lotSize,
+    slEnabled: cfg.initialSlPips > 0,
+    autoCloseOnSignalEnd: false,
+    autoCloseOnOppositeSignal: cfg.cancelOppositeOnFill,
+    newsFilterEnabled: cfg.newsFilterEnabled,
+    newsImpactScope: cfg.newsImpactScope,
+    newsBeforeMinutes: cfg.newsBeforeMinutes,
+    newsAfterMinutes: cfg.newsAfterMinutes,
+    hmrFilterEnabled: cfg.hmrFilterEnabled,
+    hmrGuardMode: cfg.hmrGuardMode,
+    spreadFilterEnabled: cfg.spreadFilterEnabled,
+    maxSpreadPips: cfg.maxSpreadPips,
+    sidewaysFilterEnabled: cfg.sidewaysFilterEnabled,
+    sidewaysSensitivity: cfg.sidewaysSensitivity,
   };
 }
 
@@ -235,6 +291,72 @@ class StopGridBotService {
   private tickThrottleTimer: number | null = null;
   private modifyCooldownByTicket = new Map<string, { sl: number; atMs: number }>();
   private peakPriceByTicket = new Map<string, number>();
+  private lastCalendarRefreshAtMs = 0;
+  private calendarRefreshInFlight: Promise<EconomicEvent[]> | null = null;
+
+  private async resolveInstitutionalEventsForGuard(): Promise<EconomicEvent[]> {
+    const cached = getInitialEconomicEvents();
+    const nowMs = Date.now();
+    const hasNonBaseline = cached.some((e) => !String(e.id || '').startsWith('baseline_'));
+    if (hasNonBaseline && nowMs - this.lastCalendarRefreshAtMs < 180_000) {
+      return cached;
+    }
+    if (!this.calendarRefreshInFlight) {
+      this.calendarRefreshInFlight = fetchEconomicEvents({ minImportance: -1 })
+        .then((list) => {
+          this.lastCalendarRefreshAtMs = Date.now();
+          return list.length > 0 ? list : cached;
+        })
+        .catch(() => cached)
+        .finally(() => {
+          this.calendarRefreshInFlight = null;
+        });
+    }
+    try {
+      const fetched = await Promise.race([
+        this.calendarRefreshInFlight,
+        new Promise<EconomicEvent[]>((resolve) => setTimeout(() => resolve(cached), 2500)),
+      ]);
+      return fetched.length > 0 ? fetched : cached;
+    } catch {
+      return cached;
+    }
+  }
+
+  private async resolveSidewaysCandlesForGuard(
+    symbolCode: string,
+    brokerSymbol: string,
+    digits: number
+  ): Promise<Candle[]> {
+    const primarySym: SymbolInfo =
+      findAnySymbol(symbolCode) || resolveSymbolInfoForGuard(brokerSymbol || symbolCode, digits);
+    // Internal momentum regime check (no user timeframe selector)
+    const internalTfSec = 300;
+    const nowSec = Math.floor(Date.now() / 1000);
+    let bars = autoSignalService.getCandlesForSignalOverlay(primarySym.id, internalTfSec);
+    if (bars.length < 30 && brokerSymbol && primarySym.id !== `bq_${brokerSymbol}`) {
+      const alt = autoSignalService.getCandlesForSignalOverlay(`bq_broker_${brokerSymbol}`, internalTfSec);
+      if (alt.length > bars.length) bars = alt;
+    }
+    const last = bars[bars.length - 1];
+    const isFresh = bars.length >= 30 && last && Number.isFinite(last.time) && nowSec - last.time <= 900;
+    if (!isFresh) {
+      try {
+        const fetched = await Promise.race([
+          autoSignalService
+            .fetchCandlesForTimeframeIsolated(primarySym, internalTfSec, bars.length >= 30)
+            .catch(() => bars),
+          new Promise<Candle[]>((resolve) => setTimeout(() => resolve(bars), 3000)),
+        ]);
+        if (Array.isArray(fetched) && fetched.length >= bars.length) {
+          bars = fetched;
+        }
+      } catch {
+        // fall back to cached candles
+      }
+    }
+    return bars;
+  }
 
   constructor() {
     this.load();
@@ -618,6 +740,30 @@ class StopGridBotService {
     if (this.isManaging) return;
     this.isManaging = true;
     try {
+      // 0. News Protection: cancel unfilled pending stop orders during active news window
+      if (this.config.newsFilterEnabled && sgPending.length > 0) {
+        const events = await this.resolveInstitutionalEventsForGuard();
+        if (events.length > 0) {
+          const rules = buildStopGridGuardRules(this.config);
+          for (const p of sgPending) {
+            const symCode = resolveCanonicalSymbolCode(p.symbol) || p.symbol.toUpperCase();
+            const newsCheck = evaluateInstitutionalNewsFilter({
+              symbolCode: symCode,
+              economicEvents: events,
+              rules,
+            });
+            if (newsCheck.blocked) {
+              try {
+                await journalService.closeOrder({ ticket: p.ticket, isPending: true });
+                this.lastActionNote = newsCheck.reason || '[Filter Institusi] Pending grid dibatalkan saat rilis berita.';
+              } catch {
+                // retry on next tick
+              }
+            }
+          }
+        }
+      }
+
       // A. OCO Cancel Opposite Pending Orders in Straddle Mode
       if (this.config.cancelOppositeOnFill && sgOpen.length > 0 && sgPending.length > 0) {
         const hasBuyOpen = sgOpen.some((t) => String(t.type || '').toUpperCase().includes('BUY'));
@@ -771,11 +917,64 @@ class StopGridBotService {
       return { ok: false, placed: 0, message: msg };
     }
 
-    if (this.config.spreadFilterEnabled && quote.spreadPips > this.config.maxSpreadPips) {
-      const msg = `Spread ${quote.spreadPips}p melebihi batas maksimal ${this.config.maxSpreadPips}p.`;
+    const rules = buildStopGridGuardRules(this.config);
+    const spreadBaseline = getInstitutionalSpreadBaseline(resolved.symbolCode);
+    const activeMaxSpreadPips =
+      this.config.maxSpreadPips !== null && this.config.maxSpreadPips > 0
+        ? this.config.maxSpreadPips
+        : spreadBaseline.autoMaxPips;
+
+    if (this.config.spreadFilterEnabled && quote.spreadPips > activeMaxSpreadPips) {
+      const msg = `[Filter Institusi] Spread lebar ${quote.spreadPips.toFixed(1)}p melebihi ${
+        this.config.maxSpreadPips !== null ? 'batas' : 'batas auto'
+      } ${activeMaxSpreadPips.toFixed(1)}p.`;
       this.lastActionNote = msg;
       this.emit();
       return { ok: false, placed: 0, message: msg };
+    }
+
+    // Full Institutional Protection Guards (News, HMR, Spread, Sideways) on auto-deploy
+    if (
+      !isManual &&
+      (this.config.newsFilterEnabled ||
+        this.config.hmrFilterEnabled ||
+        this.config.spreadFilterEnabled ||
+        this.config.sidewaysFilterEnabled)
+    ) {
+      const economicEvents =
+        this.config.newsFilterEnabled || this.config.hmrFilterEnabled
+          ? await this.resolveInstitutionalEventsForGuard()
+          : [];
+      const guardCandles = this.config.sidewaysFilterEnabled
+        ? await this.resolveSidewaysCandlesForGuard(
+            resolved.symbolCode,
+            resolved.brokerSymbol,
+            quote.digits
+          )
+        : undefined;
+      const summary = journalService.getLatestSummary();
+      const guardResult = evaluateInstitutionalEntryGuard({
+        symbolCode: resolved.symbolCode,
+        brokerSymbol: resolved.brokerSymbol,
+        decimals: quote.digits,
+        candles: guardCandles,
+        entryPrice: quote.ask,
+        stopLoss: null,
+        bid: quote.bid,
+        ask: quote.ask,
+        spreadPrice: Math.max(0, quote.ask - quote.bid),
+        session,
+        summary,
+        openTrades: journalService.getLatestOpenTrades(),
+        economicEvents,
+        rules,
+      });
+      if (!guardResult.allowed) {
+        const msg = guardResult.reason || '[Filter Institusi] Pemasangan grid ditahan sementara.';
+        this.lastActionNote = msg;
+        this.emit();
+        return { ok: false, placed: 0, message: msg };
+      }
     }
 
     this.isDeploying = true;

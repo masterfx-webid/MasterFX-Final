@@ -2975,8 +2975,16 @@ export interface StopGridBotStrategyConfig {
   cancelOppositeOnFill: boolean;
   autoRestartAfterClose: boolean;
   cooldownSeconds: number;
+  newsFilterEnabled: boolean;
+  newsImpactScope: InstitutionalNewsImpactScope;
+  newsBeforeMinutes: number;
+  newsAfterMinutes: number;
+  hmrFilterEnabled: boolean;
+  hmrGuardMode: InstitutionalHmrGuardMode;
   spreadFilterEnabled: boolean;
-  maxSpreadPips: number;
+  maxSpreadPips: number | null;
+  sidewaysFilterEnabled: boolean;
+  sidewaysSensitivity: InstitutionalSidewaysSensitivity;
 }
 
 export const DEFAULT_STOP_GRID_BOT_STRATEGY_CONFIG: StopGridBotStrategyConfig = {
@@ -2999,8 +3007,16 @@ export const DEFAULT_STOP_GRID_BOT_STRATEGY_CONFIG: StopGridBotStrategyConfig = 
   cancelOppositeOnFill: true,
   autoRestartAfterClose: false,
   cooldownSeconds: 20,
+  newsFilterEnabled: true,
+  newsImpactScope: 'high',
+  newsBeforeMinutes: 15,
+  newsAfterMinutes: 15,
+  hmrFilterEnabled: true,
+  hmrGuardMode: 'active_and_imminent',
   spreadFilterEnabled: true,
-  maxSpreadPips: 40,
+  maxSpreadPips: null,
+  sidewaysFilterEnabled: true,
+  sidewaysSensitivity: 'balanced',
 };
 
 export interface StopGridOrderLogItem {

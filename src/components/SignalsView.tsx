@@ -5614,11 +5614,30 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         ? 'Sell Stop'
                         : 'Buy Stop'}
                   </div>
-                  <div className="text-[9.5px] font-mono-num text-[#059669] dark:text-[#34d399] leading-snug">
+                  <div className="text-[9.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] leading-snug">
                     Step {stopGridSnapshot.config.layerStepPips}p · SL {stopGridSnapshot.config.initialSlPips}p ·{' '}
                     {stopGridSnapshot.config.trailingEnabled
                       ? `Trailing ${stopGridSnapshot.config.trailingDistancePips}p`
                       : 'Trailing Off'}
+                  </div>
+                  <div className="text-[9.5px] font-mono-num text-[#059669] dark:text-[#34d399] leading-snug">
+                    {stopGridSnapshot.config.newsFilterEnabled
+                      ? `News -${stopGridSnapshot.config.newsBeforeMinutes}/+${stopGridSnapshot.config.newsAfterMinutes}m`
+                      : 'News Off'}{' '}
+                    · {stopGridSnapshot.config.hmrFilterEnabled ? 'HMR Guard' : 'HMR Off'} ·{' '}
+                    {stopGridSnapshot.config.spreadFilterEnabled
+                      ? stopGridSnapshot.config.maxSpreadPips
+                        ? `Spread ≤${stopGridSnapshot.config.maxSpreadPips}p`
+                        : 'Spread Auto'
+                      : 'Spread Off'}{' '}
+                    ·{' '}
+                    {stopGridSnapshot.config.sidewaysFilterEnabled
+                      ? stopGridSnapshot.config.sidewaysSensitivity === 'strict'
+                        ? 'Anti-Sideways Ketat'
+                        : stopGridSnapshot.config.sidewaysSensitivity === 'relaxed'
+                          ? 'Anti-Sideways Longgar'
+                          : 'Anti-Sideways'
+                      : 'Sideways Off'}
                   </div>
                 </div>
                 <button
