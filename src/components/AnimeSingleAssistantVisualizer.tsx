@@ -132,7 +132,7 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
       >
         {/* Base Anime Character Image (Clean Anime Only - No charts/graphs) */}
         <img
-          src="/assets/anime/anime_assistant_avatar.png"
+          src="/assets/anime/anime_assistant_avatar_mfx_bright.png"
           alt="Mentor Trading MasterFX Avatar"
           className="w-full h-full object-contain object-bottom pointer-events-none select-none"
           draggable={false}

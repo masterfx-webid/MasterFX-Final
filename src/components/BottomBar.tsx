@@ -20,7 +20,7 @@ import {
   Bell,
   X,
 } from 'lucide-react';
-import masterfxAiAnimeMascot from '../assets/images/masterfx_ai_anime_mascot_transparent.png';
+import masterfxAiAnimeMascot from '../assets/images/masterfx_ai_anime_bright_transparent.png';
 import { PairIcon } from './PairIcon';
 import { notificationService, NotificationStateSnapshot } from '../services/notificationService';
 import {
