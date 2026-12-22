@@ -1196,7 +1196,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       audioLevel={audioLevel}
                       currentAiSentence={currentAiSentence}
                       onClick={handleOrbClick}
-                      avatarSizeClassName="w-[112px] h-[112px] sm:w-[164px] sm:h-[164px]"
+                      avatarSizeClassName="w-[180px] h-[180px] sm:w-[216px] sm:h-[216px]"
                       className="flex items-center justify-center cursor-pointer"
                     />
                   </AiMindMap>
@@ -1239,7 +1239,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         <p className="text-[11px] sm:text-xs text-[#737373] dark:text-[#8a8a8a] font-mono leading-relaxed max-w-md">
                           {isMicMuted
                             ? 'Mikrofon dijeda. Ketuk ikon mic di samping tombol kirim untuk menyalakan.'
-                            : `Silakan bicara langsung tentang ${symDisplay} atau ketuk opsi cepat di sekeliling asisten.`}
+                            : `Silakan bicara langsung tentang ${symDisplay} atau pilih rekomendasi di sekeliling asisten.`}
                         </p>
                       )}
                       {voiceState === 'error' && (
