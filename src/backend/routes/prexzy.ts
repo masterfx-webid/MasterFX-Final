@@ -12,6 +12,300 @@ import {
   getMasterfxEndpointLatency,
 } from './aiConfig';
 
+const PREXZY_HEALTH_API_URL = 'https://health.prexzyapis.com/api/health';
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+const MAX_IMAGE_BYTES = 4.5 * 1024 * 1024;
+const PREXZY_EOL_VISION_IDS = new Set(['mistral-large-4-1t-a52b']);
+const PREXZY_VISION_PREFERRED_ORDER = [
+  'askgpt5',
+  'nemotron-3-nano-omni-30b-a3b-reasoning',
+  'nemotron-3-5-super-vl-120b-a12b',
+  'deepseek-v4-1-flash',
+  'gemma-4-31b',
+  'qwen3-8-27b',
+  'minicpm-v-4-7-1b',
+  'mimo-v2-6-flash',
+  'minicpm-v-4-7-35b-a3b',
+  'minimax-m3-1-flash',
+  'nemotron-3-5-bolt-e4b',
+  'step-5-preview',
+];
+
+interface PrexzyLiveHealthEntry {
+  state: 'up' | 'down' | 'busy' | string;
+  uptime24h: number;
+  avgMs: number;
+}
+
+let cachedPrexzyHealth: { fetchedAt: number; byPath: Map<string, PrexzyLiveHealthEntry> } | null = null;
+const PREXZY_HEALTH_TTL_MS = 2 * 60 * 1000;
+
+async function getPrexzyLiveHealthMap(): Promise<Map<string, PrexzyLiveHealthEntry>> {
+  if (cachedPrexzyHealth && Date.now() - cachedPrexzyHealth.fetchedAt < PREXZY_HEALTH_TTL_MS) {
+    return cachedPrexzyHealth.byPath;
+  }
+  const byPath = new Map<string, PrexzyLiveHealthEntry>();
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const res = await fetch(PREXZY_HEALTH_API_URL, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (res.ok) {
+      const json: any = await res.json();
+      const categories = Array.isArray(json?.categories) ? json.categories : [];
+      const aiCat = categories.find((c: any) => /artificial intelligence|^ai$/i.test(c?.name || c?.category || ''));
+      const endpoints = Array.isArray(aiCat?.endpoints)
+        ? aiCat.endpoints
+        : Array.isArray(aiCat?.items)
+          ? aiCat.items
+          : [];
+      for (const ep of endpoints) {
+        if (!ep?.path) continue;
+        byPath.set(String(ep.path).toLowerCase(), {
+          state: String(ep.state || 'unknown').toLowerCase(),
+          uptime24h: typeof ep.uptime24h === 'number' ? ep.uptime24h : 0,
+          avgMs: typeof ep.avgMs === 'number' && ep.avgMs > 0 ? ep.avgMs : 60000,
+        });
+      }
+      cachedPrexzyHealth = { fetchedAt: Date.now(), byPath };
+    }
+  } catch {
+    // Keep previous snapshot or empty map if health API is temporarily unreachable
+    if (cachedPrexzyHealth) return cachedPrexzyHealth.byPath;
+  }
+  return byPath;
+}
+
+interface ParsedImageAttachment {
+  mimeType: string;
+  base64Data: string;
+  dataUrl: string;
+  name: string;
+}
+
+function parseImageDataUrl(rawUrl: unknown, rawName?: unknown): ParsedImageAttachment | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  const match = trimmed.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) return null;
+
+  let mimeType = match[1].toLowerCase();
+  if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(mimeType)) return null;
+
+  const base64Data = match[2].replace(/\s+/g, '');
+  if (!base64Data) return null;
+
+  const approxBytes = Math.floor((base64Data.length * 3) / 4);
+  if (approxBytes <= 0 || approxBytes > MAX_IMAGE_BYTES) return null;
+
+  const name =
+    typeof rawName === 'string' && rawName.trim()
+      ? rawName.trim().slice(0, 120)
+      : 'gambar-lampiran.jpg';
+
+  return {
+    mimeType,
+    base64Data,
+    dataUrl: `data:${mimeType};base64,${base64Data}`,
+    name,
+  };
+}
+
+async function generateWithPrexzyVision(
+  rawPrompt: string,
+  image: ParsedImageAttachment,
+  options: {
+    preferredModel?: string;
+    signal?: AbortSignal;
+    maxTotalMs?: number;
+    waveTimeoutMs?: number;
+  } = {}
+): Promise<PrexzyOnlineResult | null> {
+  if (options.signal?.aborted) return null;
+
+  const [catalogSnapshot, liveHealthMap] = await Promise.all([
+    fetchMasterfxPrexzyCatalog(false),
+    getPrexzyLiveHealthMap(),
+  ]);
+  const visionCatalog = catalogSnapshot.models.filter(
+    (m) => m.supportsVision && m.imageParamName && !PREXZY_EOL_VISION_IDS.has(m.id)
+  );
+  if (visionCatalog.length === 0) return null;
+
+  const preferredId = normalizeMasterfxModelId(options.preferredModel || '');
+  const staticRank = (id: string) => {
+    const idx = PREXZY_VISION_PREFERRED_ORDER.indexOf(id);
+    return idx === -1 ? 99 : idx;
+  };
+  const compareVisionCandidates = (a: MasterfxEndpointMeta, b: MasterfxEndpointMeta) => {
+    const hA = liveHealthMap.get(a.endpoint.toLowerCase());
+    const hB = liveHealthMap.get(b.endpoint.toLowerCase());
+    const upA = hA?.state === 'up' ? 1 : 0;
+    const upB = hB?.state === 'up' ? 1 : 0;
+    if (upA !== upB) return upB - upA;
+    // Prefer user's selected vision model if both share the same live health state
+    if (a.id === preferredId && b.id !== preferredId) return -1;
+    if (b.id === preferredId && a.id !== preferredId) return 1;
+    // Prefer askgpt5 among UP models (reliable image + media data URL handling)
+    if (upA === 1 && upB === 1) {
+      if (a.id === 'askgpt5' && b.id !== 'askgpt5') return -1;
+      if (b.id === 'askgpt5' && a.id !== 'askgpt5') return 1;
+    }
+    const uA = hA?.uptime24h ?? 0;
+    const uB = hB?.uptime24h ?? 0;
+    if (Math.abs(uA - uB) > 5) return uB - uA;
+    return staticRank(a.id) - staticRank(b.id);
+  };
+
+  const nowMs = Date.now();
+  const sortedAll = [...visionCatalog].sort(compareVisionCandidates);
+  const notCooling = sortedAll.filter((m) => !isMasterfxEndpointCoolingDown(m.id, nowMs));
+  const candidates = notCooling.length > 0 ? notCooling : sortedAll;
+
+  const callVisionEndpoint = async (
+    ep: MasterfxEndpointMeta,
+    timeoutMs: number,
+    raceSignal: AbortSignal
+  ): Promise<{ ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null> => {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const onRaceAbort = () => controller.abort();
+    raceSignal.addEventListener('abort', onRaceAbort, { once: true });
+
+    const textParam = ep.paramName || 'text';
+    const imageParam = ep.imageParamName || 'image';
+
+    try {
+      const fittedPrompt = fitPromptForEndpoint(rawPrompt, ep.id, 'POST');
+      const resp = await fetch(ep.baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          [textParam]: fittedPrompt,
+          [imageParam]: image.dataUrl,
+        }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+      raceSignal.removeEventListener('abort', onRaceAbort);
+
+      if (!resp.ok) {
+        if (resp.status >= 500 || resp.status === 429) {
+          recordMasterfxEndpointFailure(ep.id, 45 * 1000);
+        }
+        return null;
+      }
+
+      const rawBody = await resp.text();
+      const text = extractPrexzyResponseText(rawBody, ep.id);
+      if (!text) {
+        if (/"status"\s*:\s*false/.test(rawBody)) {
+          recordMasterfxEndpointFailure(ep.id, 30 * 1000);
+        }
+        return null;
+      }
+
+      const elapsedMs = Math.max(1, Date.now() - startedAt);
+      recordMasterfxEndpointSuccess(ep.id, elapsedMs);
+      return { ep, text, elapsedMs };
+    } catch {
+      clearTimeout(timeoutId);
+      raceSignal.removeEventListener('abort', onRaceAbort);
+      if (!raceSignal.aborted) {
+        recordMasterfxEndpointFailure(ep.id, 30 * 1000);
+      }
+      return null;
+    }
+  };
+
+  const waveTimeoutMs = options.waveTimeoutMs ?? 50000;
+  const maxTotalMs = options.maxTotalMs ?? 60000;
+
+  const winner = await new Promise<{ ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null>((resolve) => {
+    const raceController = new AbortController();
+    let settled = false;
+    let startedCount = 0;
+    let completedCount = 0;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+
+    const cleanup = () => {
+      for (const t of timers) clearTimeout(t);
+      timers.length = 0;
+      options.signal?.removeEventListener('abort', onClientAbort);
+    };
+
+    const finish = (result: { ep: MasterfxEndpointMeta; text: string; elapsedMs: number } | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      raceController.abort();
+      resolve(result);
+    };
+
+    const onClientAbort = () => finish(null);
+    options.signal?.addEventListener('abort', onClientAbort, { once: true });
+
+    const launchBatch = (entries: MasterfxEndpointMeta[]) => {
+      if (settled || entries.length === 0) return;
+      for (const ep of entries) {
+        startedCount += 1;
+        void callVisionEndpoint(ep, waveTimeoutMs, raceController.signal).then((res) => {
+          completedCount += 1;
+          if (settled) return;
+          if (res && res.text.trim().length > 0) {
+            finish(res);
+            return;
+          }
+          if (completedCount === startedCount) {
+            if (startedCount < candidates.length) {
+              launchBatch(candidates.slice(startedCount, startedCount + 2));
+            } else {
+              finish(null);
+            }
+          }
+        });
+      }
+    };
+
+    // Start the top 2 healthiest vision models (e.g., askgpt5 + nemotron-3-nano-omni) right away
+    launchBatch(candidates.slice(0, Math.min(2, candidates.length)));
+    if (candidates.length > 2) {
+      timers.push(
+        setTimeout(() => {
+          if (!settled && startedCount < candidates.length) {
+            launchBatch(candidates.slice(startedCount, startedCount + 2));
+          }
+        }, 12000)
+      );
+    }
+    timers.push(
+      setTimeout(() => {
+        finish(null);
+      }, maxTotalMs)
+    );
+  });
+
+  if (!winner || !winner.text.trim()) return null;
+  return {
+    text: winner.text,
+    model: winner.ep.id,
+    modelName: winner.ep.name,
+    elapsedMs: winner.elapsedMs,
+  };
+}
+
 /**
  * In-memory cache for recent AI responses to prevent duplicate calls and timeouts
  */
@@ -394,13 +688,15 @@ export async function generateWithPrexzyOnline(
   };
 }
 
-export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promise<Response> {
+export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise<Response> {
   try {
     let prompt = '';
     let symbol = '';
     let analysisType = '';
     let userMessage = '';
     let requestedMasterfxModelParam = '';
+    let rawImageDataUrl: unknown = undefined;
+    let rawImageName: unknown = undefined;
 
     if (req.method === 'POST') {
       try {
@@ -411,6 +707,8 @@ export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promis
         userMessage = (body.userMessage || body.message || body.query || '').trim();
         requestedMasterfxModelParam =
           typeof body.masterfxModel === 'string' ? body.masterfxModel.trim() : '';
+        rawImageDataUrl = body.imageDataUrl ?? body.image;
+        rawImageName = body.imageName;
       } catch {
         // Fallback to query params
       }
@@ -427,6 +725,15 @@ export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promis
       return errorResponse('Parameter prompt diperlukan', 400);
     }
 
+    const hasRawImage = typeof rawImageDataUrl === 'string' && rawImageDataUrl.trim().length > 0;
+    const parsedImage = hasRawImage ? parseImageDataUrl(rawImageDataUrl, rawImageName) : null;
+    if (hasRawImage && !parsedImage) {
+      return errorResponse(
+        'Format gambar tidak valid atau melebihi batas ukuran (maks. 4.5 MB; gunakan JPG, PNG, WebP, atau GIF).',
+        400
+      );
+    }
+
     const selectedMasterfxModel = normalizeMasterfxModelId(
       requestedMasterfxModelParam ||
         req.headers.get('x-masterfx-model') ||
@@ -437,7 +744,10 @@ export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promis
     const queryKey = userMessage
       ? `msg_${userMessage.toLowerCase().replace(/\s+/g, '_').slice(0, 60)}`
       : 'prompt';
-    const cacheKey = `masterfx:${selectedMasterfxModel}:${symbol || 'GLOBAL'}:${queryKey}:${hashString(trimmedPrompt)}`;
+    const imageHashPart = parsedImage
+      ? `:img_${hashString(parsedImage.base64Data.slice(0, 2000) + parsedImage.base64Data.length + parsedImage.base64Data.slice(-2000))}`
+      : '';
+    const cacheKey = `masterfx:${selectedMasterfxModel}:${symbol || 'GLOBAL'}:${queryKey}:${hashString(trimmedPrompt)}${imageHashPart}`;
 
     // Check cache
     const cached = aiResponseCache.get(cacheKey);
@@ -450,6 +760,7 @@ export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promis
           service: `Mentor Trading MasterFX (${cached.modelName})`,
           model: cached.model,
           modelName: cached.modelName,
+          vision: Boolean(parsedImage),
           response: cleanAiResponseText(cached.response),
           symbol,
           analysisType,
@@ -466,12 +777,34 @@ export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promis
       return errorResponse('Permintaan dibatalkan oleh klien', 499);
     }
 
-    const winner = await generateWithPrexzyOnline(trimmedPrompt, {
-      preferredModel: selectedMasterfxModel,
-      signal: req.signal,
-      maxTotalMs: 11500,
-      waveTimeoutMs: 8000,
-    });
+    let winner: PrexzyOnlineResult | null = null;
+
+    if (parsedImage) {
+      winner = await generateWithPrexzyVision(trimmedPrompt, parsedImage, {
+        preferredModel: selectedMasterfxModel,
+        signal: req.signal,
+        maxTotalMs: 60000,
+        waveTimeoutMs: 50000,
+      });
+
+      if (req.signal?.aborted) {
+        return errorResponse('Permintaan dibatalkan oleh klien', 499);
+      }
+
+      if (!winner || !winner.text.trim()) {
+        return errorResponse(
+          'Model pembacaan gambar Prexzy sedang sibuk atau belum dapat memproses foto ini saat ini. Silakan coba kirim ulang beberapa saat lagi.',
+          503
+        );
+      }
+    } else {
+      winner = await generateWithPrexzyOnline(trimmedPrompt, {
+        preferredModel: selectedMasterfxModel,
+        signal: req.signal,
+        maxTotalMs: 11500,
+        waveTimeoutMs: 8000,
+      });
+    }
 
     if (req.signal?.aborted) {
       return errorResponse('Permintaan dibatalkan oleh klien', 499);
@@ -493,6 +826,7 @@ export async function handlePrexzyAi(req: Request, url: URL, _env?: Env): Promis
           service: `Mentor Trading MasterFX (${winner.modelName})`,
           model: winner.model,
           modelName: winner.modelName,
+          vision: Boolean(parsedImage),
           latencyMs: winner.elapsedMs,
           response: cleanAiResponseText(winner.text),
           symbol,

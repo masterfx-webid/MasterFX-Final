@@ -19,7 +19,7 @@ import {
 import { TIMEFRAMES } from '../constants/symbols';
 import { newsPreloader } from './newsPreloader';
 import { articleDetailsCache, getInitialNews, headlinesCache, sanitizeArticleSummary } from './newsService';
-import { getRelevantAppMenuGuide, isAppMenuHelpQuery } from '../data/appMenuGuide';
+import { APP_VISUAL_SCREEN_GUIDE, getRelevantAppMenuGuide, isAppMenuHelpQuery } from '../data/appMenuGuide';
 import {
   getInitialEconomicEvents,
   getBaselineEconomicEvents,
@@ -169,6 +169,11 @@ export interface ChatMessage {
   service?: string;
   model?: string;
   imageUrl?: string;
+  imageName?: string;
+}
+
+export interface ChatImageAttachment {
+  imageDataUrl: string;
   imageName?: string;
 }
 
@@ -614,7 +619,8 @@ export class PrexzyAiService {
   public buildUniversalMarketPrompt(
     userMessage: string,
     context: AppMarketContext,
-    history: ChatMessage[] = []
+    history: ChatMessage[] = [],
+    hasImageAttachment = false
   ): string {
     const {
       currentSymbol,
@@ -635,11 +641,46 @@ export class PrexzyAiService {
       .replace(/[!?.,;:]+$/g, '')
       .replace(/\s+/g, ' ');
     const isSimpleGreeting =
+      !hasImageAttachment &&
       cleanedGreeting.length > 0 &&
       cleanedGreeting.length <= 28 &&
       /^(halo|hallo|hai|hi|hey|yo|p|ping|tes|test|oke|ok|siap|pagi|siang|sore|malam|selamat\s+(?:pagi|siang|sore|malam)|assalamu['’]?alaikum|apa\s+kabar|lagi\s+apa|gimana\s+kabar)$/i.test(
         cleanedGreeting
       );
+    if (hasImageAttachment) {
+      const visionCallName = formatTraderCallName(context.userName || context.userFullName || 'Master');
+      const vSymCode = currentSymbol.code === 'XAUUSD' ? 'GOLD / XAUUSD' : currentSymbol.code;
+      const vDec = currentSymbol.decimals !== undefined ? currentSymbol.decimals : 4;
+      const vPrice =
+        livePrice && livePrice > 0
+          ? livePrice
+          : candles && candles.length > 0
+            ? candles[candles.length - 1].close
+            : currentSymbol.defaultPrice || 100;
+      const vTf = humanTf('', granularity);
+      const shortHistory =
+        history.length > 0
+          ? `\nRIWAYAT SINGKAT:\n${history
+              .slice(-2)
+              .map((h) => `${h.role === 'user' ? visionCallName : 'Mentor'}: ${h.content.replace(/\s+/g, ' ').trim().slice(0, 160)}`)
+              .join('\n')}\n`
+          : '';
+      return `Anda adalah Mentor Trading MasterFX senior Indonesia (BUKAN AI/bot). Panggil trader dengan "${visionCallName}" secara natural. Jawab dalam Bahasa Indonesia yang jelas, terstruktur rapi, mudah dibaca, dan nyaman didengarkan lewat suara (tanpa heading markdown ### atau tabel berat).
+
+PERTANYAAN TRADER:
+"${userMessage}"
+
+${APP_VISUAL_SCREEN_GUIDE}
+
+ATURAN WAJIB GAMBAR LAMPIRAN (VISION):
+1. KENALI ASAL GAMBAR DI KALIMAT PERTAMA: Jika ini tangkapan layar dari aplikasi MasterFX, langsung sebutkan nama menu, halaman, dan sub-tab persisnya (misalnya: Menu Robot → Pengaturan Strategi → tab Risiko → "PAIR & TARGET RISIKO"). Jika ini tangkapan layar layar chat MasterFX yang di dalamnya memuat foto/screenshot menu lain, sebutkan keduanya secara singkat lalu FOKUS menjelaskan secara detail screenshot menu/fitur yang ada di dalam foto tersebut.
+2. BACA & RINCI ISI YANG BENAR-BENAR TERLIHAT: Sebutkan semua teks, pair, timeframe, angka (SL/TP, lot, persentase BE, harga, KPI), dan status toggle ON/OFF yang terlihat di gambar. Jika ada teks terlalu kecil atau terpotong sehingga tidak yakin, katakan dengan jujur bagian tersebut tidak terbaca jelas — JANGAN mengarang angka.
+3. JELASKAN FUNGSI SECARA DETAIL: Untuk setiap menu, kolom, tombol, atau toggle yang tampak pada screenshot MasterFX, jelaskan fungsi praktisnya, dampaknya terhadap eksekusi trading/robot, dan rekomendasi pengaturan yang aman/ideal (serta catatan jika ada pengaturan yang mati/kurang optimal).
+4. JANGAN SALAH ALIHKAN KE LIVE CHART: Jangan mengalihkan jawaban menjadi analisa live chart jika gambar bukan grafik candlestick. Hanya gunakan referensi live chart jika relevan atau diminta membandingkan.
+5. Jika gambar BUKAN dari aplikasi MasterFX (misalnya chart MT4/MT5, TradingView, atau foto umum), jelaskan sesuai isi asli gambar tanpa memaksa mengaitkannya ke menu MasterFX.
+
+Konteks layar terminal saat ini (hanya referensi tambahan jika relevan): tab aktif "${activeTab || 'chart'}", pair ${vSymCode}, TF ${vTf}, harga live ${vPrice.toFixed(vDec)}.${shortHistory}`;
+    }
     if (isSimpleGreeting) {
       const greetingCallName = formatTraderCallName(context.userName || context.userFullName || 'Master');
       const greetCode = currentSymbol.code === 'XAUUSD' ? 'GOLD / XAUUSD' : currentSymbol.code;
@@ -1687,18 +1728,24 @@ ${statsStr}`;
               ? `- FOKUS RISIKO & JURNAL: Berikan panduan praktis lot, manajemen risiko, evaluasi statistik/disiplin sesuai data jurnal yang tersedia.`
               : `- FOKUS KONTEKS: Jawab langsung pertanyaan spesifik trader secara relevan, segar, dan ringkas tanpa template berulang.`;
 
-    const closingReminder = isAppHelpRequest
-      ? `INGAT: Jawab panduan "${userMessage}" secara runtut, praktis, dan 100% sesuai nama menu asli MasterFX di bagian Panduan Aplikasi (misal tab Robot, BBMA Oma Ally, Lot, Break Even, Filter News/HMR/Spread/Sideways, VPS, dll.).`
-      : isSignalRequest
-        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.`
-        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.`;
+    const closingReminder = hasImageAttachment
+      ? `INGAT: Prioritas utama adalah isi GAMBAR yang dilampirkan trader ("${userMessage}"). Baca dan bahas detail yang benar-benar terlihat di gambar secara akurat; jangan memaksakan analisa live chart ${symCode} jika gambar bukan chart.`
+      : isAppHelpRequest
+        ? `INGAT: Jawab panduan "${userMessage}" secara runtut, praktis, dan 100% sesuai nama menu asli MasterFX di bagian Panduan Aplikasi (misal tab Robot, BBMA Oma Ally, Lot, Break Even, Filter News/HMR/Spread/Sideways, VPS, dll.).`
+        : isSignalRequest
+          ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.`
+          : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.`;
 
     const pipInfo = getSymbolPipInfo(dec, currentSymbol.id || currentSymbol.code, currentSymbol.category, effectiveLivePrice);
     const pipUnit = pipInfo.pipLabel === 'pts' ? 'Pt' : 'Pip';
 
+    const visionRuleBlock = hasImageAttachment
+      ? `\nPRIORITAS UTAMA GAMBAR LAMPIRAN (WAJIB):\n- Pengguna melampirkan GAMBAR NYATA yang harus Anda lihat dan analisa terlebih dahulu!\n- Baca dengan teliti isi gambar sebenarnya: teks, judul halaman, pair, timeframe, angka SL/TP/lot, toggle ON/OFF, candlestick, indikator, atau tangkapan layar aplikasi.\n- Jika gambar BUKAN grafik candlestick (misalnya halaman pengaturan Robot/Target Risiko/SL & TP, akun MT4/MT5, kalender, atau menu aplikasi), FOKUS analisa isi gambar tersebut secara akurat — JANGAN memaksakan analisa live chart ${symCode} di bawah ini kecuali gambar memang menampilkan chart ${symCode} atau pengguna meminta perbandingan dengan harga live.\n- Jika ada detail kecil yang kurang jelas/terpotong, sebutkan secara jujur bagian yang belum terbaca.\n`
+      : '';
+
     const corePrompt = `INSTRUKSI / PERTANYAAN TRADER:
 "${userMessage}"
-
+${visionRuleBlock}
 IDENTITAS & ATURAN WAJIB:
 Anda adalah MENTOR TRADING MASTERFX senior Indonesia (BUKAN AI/bot). Gunakan panggilan "${traderCallName}" secara natural (tidak harus selalu di kata pertama setiap jawaban). Jawab dalam BAHASA INDONESIA mengalir & nyaman dibaca maupun untuk suara TTS.
 - Gunakan DATA REAL-TIME TERMINAL di bawah ini sebagai fakta akurat, pilih hanya data yang relevan dengan pertanyaan (jangan membeberkan semua angka bila tidak ditanyakan).
@@ -1781,9 +1828,11 @@ ${appMenuGuideSection}`;
     userMessage: string,
     context: AppMarketContext,
     history: ChatMessage[] = [],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    attachment?: ChatImageAttachment | null
   ): Promise<PrexzyAiResponse> {
-    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
+    const hasImage = Boolean(attachment?.imageDataUrl);
+    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history, hasImage);
     const symCode = context.currentSymbol.code;
     const inv = getActiveIndicatorsInventory(context.smcSettings || DEFAULT_SMC_MTF_SETTINGS, context.granularity);
 
@@ -1793,7 +1842,7 @@ ${appMenuGuideSection}`;
         ? aiCfg.masterfxModels
         : MASTERFX_PREXZY_MODELS;
     const initialMasterfxModel = normalizeMasterfxModelId(aiCfg.masterfxModel || MASTERFX_DEFAULT_MODEL);
-    if (aiCfg.modelHealth[`masterfx:${initialMasterfxModel}`]?.status === 'error') {
+    if (!hasImage && aiCfg.modelHealth[`masterfx:${initialMasterfxModel}`]?.status === 'error') {
       aiConfigService.autoSwitchToOnlineModel(initialMasterfxModel);
     }
     const latestAiCfg = aiConfigService.getState();
@@ -1803,8 +1852,12 @@ ${appMenuGuideSection}`;
       masterfxList.find((m) => m.id === MASTERFX_DEFAULT_MODEL) ||
       masterfxList[0];
 
-    // Check memory cache (scoped strictly to model, symbol, chart TF, active indicators signature, and query)
-    const cacheKey = `masterfx:${selectedMasterfxModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
+    // Check memory cache (scoped strictly to model, symbol, chart TF, active indicators signature, image fingerprint, and query)
+    const imgData = attachment?.imageDataUrl || '';
+    const imgFingerprint = imgData
+      ? `img_${imgData.length}_${imgData.slice(0, 64)}_${imgData.slice(-64)}`
+      : 'noimg';
+    const cacheKey = `masterfx:${selectedMasterfxModel}:${symCode}:${context.granularity}:${inv.signature}:${imgFingerprint}:${userMessage.trim().toLowerCase()}`;
     const cached = aiResponseCache.get(cacheKey);
     if (cached && Date.now() - cached.time < CACHE_TTL_MS) {
       return cached.data;
@@ -1812,10 +1865,10 @@ ${appMenuGuideSection}`;
 
     let lastError: Error | null = null;
 
-    // Method 1: Internal backend proxy route (/api/prexzy/ask) — handles MasterFX AI with fast parallel hedge race
+    // Method 1: Internal backend proxy route (/api/prexzy/ask) — handles multimodal vision & MasterFX AI
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
+      const timeoutId = setTimeout(() => controller.abort(), hasImage ? 65000 : 15000);
       if (signal) {
         signal.addEventListener('abort', () => controller.abort(), { once: true });
       }
@@ -1827,8 +1880,14 @@ ${appMenuGuideSection}`;
           prompt,
           symbol: symCode,
           userMessage: userMessage.trim(),
-          analysisType: 'masterfx',
+          analysisType: hasImage ? 'masterfx_vision' : 'masterfx',
           masterfxModel: selectedMasterfxModel,
+          ...(hasImage && attachment
+            ? {
+                imageDataUrl: attachment.imageDataUrl,
+                imageName: attachment.imageName || 'gambar-lampiran.jpg',
+              }
+            : {}),
         }),
         signal: controller.signal,
       });
@@ -1849,11 +1908,13 @@ ${appMenuGuideSection}`;
               ? { ...activeMasterfxMeta, id: resolvedMasterfxModel, name: String(result.modelName) }
               : activeMasterfxMeta);
 
-          aiConfigService.recordCompletionMetadata({
-            model: resolvedMasterfxModel,
-            cached: Boolean(result.cached),
-            switchToModel: resolvedMasterfxModel !== selectedMasterfxModel,
-          });
+          if (!result.vision) {
+            aiConfigService.recordCompletionMetadata({
+              model: resolvedMasterfxModel,
+              cached: Boolean(result.cached),
+              switchToModel: resolvedMasterfxModel !== selectedMasterfxModel,
+            });
+          }
           const finalResponse = ensureMentorPersonaAndTraderName(result.response, targetTraderName);
           const successData: PrexzyAiResponse = {
             status: true,
@@ -1878,6 +1939,14 @@ ${appMenuGuideSection}`;
         throw err;
       }
       lastError = err;
+      if (hasImage) {
+        // NEVER fall back to text-only endpoints when an image is attached,
+        // because dropping the image causes hallucinated responses unrelated to the photo.
+        throw new Error(
+          err?.message ||
+            'Layanan pembacaan gambar sedang sibuk atau belum dapat memproses foto ini saat ini. Silakan coba kirim ulang beberapa saat lagi.'
+        );
+      }
       console.warn('Backend proxy MasterFX AI fallback triggered:', err?.message || err);
     }
 

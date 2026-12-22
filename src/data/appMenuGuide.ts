@@ -23,23 +23,19 @@ const GUIDE_SECTIONS: Array<{
     keywords: /\b(robot|bot|auto[\s-]*trade|auto[\s-]*signal|bbma|oma\s*ally|break\s*even|\bbe\b|lot\s*size|filter\s*news|filter\s*hmr|filter\s*spread|filter\s*sideways|longgar|seimbang|ketat|power\s*bot|nyalakan\s*bot|matikan\s*bot|auto\s*close|auto\s*sl|close\s*posisi\s*berlawanan|setting\s*robot|atur\s*robot|set\s*robot)\b/i,
     content: `PANDUAN LENGKAP MENU ROBOT (Tab "Robot" di navigasi bawah):
 • Strategi Aktif: BBMA Oma Ally (BB 20 · MA 5/10 · EMA 50 — siklus Extreme, MHV, CSAK, Momentum & Reentry MTF).
-• Cara Buka Pengaturan Robot: Masuk tab "Robot" → ketuk ikon Pengaturan ("Pengaturan Bot Auto-Trade & VPS") di header atas.
-• Di dalam halaman Pengaturan Bot (tab "Pengaturan"):
-  1. Kontrol Bot Auto-Trade: Tombol power besar ON/OFF ("Nyalakan Bot Auto-Trade" / "Matikan Bot Auto-Trade"). Status menampilkan: Belum Terhubung, Read-Only (akun investor), Nonaktif, Bot Aktif, atau VPS 24/7 Aktif.
-  2. Aktif/Nonaktifkan Strategi & Timeframe Analisa/Entry: Pilih timeframe yang aktif untuk pemindaian BBMA Oma Ally serta pilih Pair target.
-  3. Target Risiko SL & TP: Atur SL (default Auto), TP1 (Auto 1:1), TP2 (Auto 1:2), TP3 (Auto 1:3) — tiap level bisa diaktifkan/nonaktifkan atau direset ke Auto.
-  4. Break Even Otomatis: Aktifkan toggle "Aktifkan Break Even Otomatis", pilih mode pemicu ("Auto", "% Target" default 50%, atau "Pips" default 25 pips), dan atur Lock Profit (default 0 / Entry).
-  5. Lot & Aturan Auto-Trade: Pilih/isi ukuran Lot (tersedia pilihan cepat lot), lalu atur 3 sakelar eksekusi:
-     - "Auto Stop Loss (SL)"
-     - "Auto Close saat Selesai"
-     - "Close Posisi Berlawanan"
-  6. Proteksi Institusi (4 Filter Otomatis):
-     - "Filter News" (atur jeda sebelum berita -menit & sesudah berita +menit)
-     - "Filter HMR Broker" (tunda entry saat margin tinggi / HMR broker aktif)
-     - "Filter Spread" (batas maksimal spread dalam pips, atau Reset ke Auto)
-     - "Filter Sideways" (pilih sensitivitas: "Longgar", "Seimbang", atau "Ketat")
-  7. Riwayat & Rekap: Tombol "Pengaturan Riwayat & Rekap" dan bagian "Riwayat Robot" untuk memantau order aktif, pending order, serta hasil eksekusi bot (ticket, lot, pips, TP/SL Hit, BE).
-  8. Portal VPS: Tab "my.vpshosting.id" tersedia langsung di bar atas pengaturan bot.
+• Halaman Utama Robot: Menampilkan kartu strategi dengan KPI ("Win Rate", "Profit F.", "TP / SL", "Max DD"), footer "Risiko · Eksekusi · TF · Indikator", tombol "Pengaturan Bot Auto-Trade", tombol "Pengaturan Riwayat & Rekap", dan "Riwayat Robot".
+• Di dalam Pengaturan Strategi Robot terdapat 4 bagian/tab:
+  1. Tab "Risiko" — bagian "PAIR & TARGET RISIKO":
+     - Dropdown "Pair" untuk memilih aset trading target.
+     - Grid "SL & TP (Pips)": SL (batas rugi), TP1 (1:1), TP2 (1:2), TP3 (1:3) — tiap kartu punya toggle ON/OFF dan input pips ("Kosong = Auto").
+     - "Break Even (BE)": toggle "Aktifkan Break Even Otomatis", mode pemicu ("Auto", "% Target" default 50%, atau "Pips" default 25 pips), kolom "Pemicu", dan "Kunci Profit" (0 = Entry / impas).
+  2. Tab "Eksekusi" — bagian "LOT & AUTO-TRADE" & "FILTER PROTEKSI":
+     - "Ukuran Lot" (+ tombol cepat: 0.01, 0.05, 0.10, 0.25, 0.50, 1.00).
+     - 3 sakelar eksekusi: "Auto Stop Loss (SL)", "Auto Close saat Selesai", dan "Close Posisi Berlawanan".
+     - 4 Filter Proteksi Institusi: "Filter News" (High Only / Med & High, jeda Sebelum -menit & Sesudah +menit), "Filter HMR Broker", "Filter Spread" (batas maksimal pips atau Auto), dan "Filter Sideways" ("Longgar", "Seimbang", atau "Ketat").
+  3. Tab "Timeframe" — bagian "TIMEFRAME": atur timeframe pembacaan arah tren & pemicu eksekusi sinyal.
+  4. Tab "Indikator" — bagian "PARAMETER BBMA": "BB Period", "BB Deviation", "LWMA Cepat (5)", "LWMA Lambat (10)", "EMA Trend (50)", plus toggle setup: "Extreme (EXT)", "MHV", "CSK & CSAK", "Momentum (CSM)", "Reentry (RE)", dan "Filter Zero Loss" (hanya searah EMA 50).
+• Portal VPS: Tab "my.vpshosting.id" & pengaturan Cloud VPS 24/7 tersedia langsung dari pengaturan bot.
 • Tips rekomendasi setting aman pemula: mulai dari Lot kecil (0.01), aktifkan Auto Stop Loss (SL), Break Even Otomatis (Auto / 50% TP1), Filter News (-15/+15 menit), Filter HMR Broker, Filter Spread (Auto), dan Filter Sideways (Seimbang).`,
   },
   {
@@ -143,3 +139,26 @@ export function getRelevantAppMenuGuide(userMessage: string, activeTab?: string)
 
   return APP_MENU_OVERVIEW;
 }
+
+/**
+ * Compact visual recognition guide included on every image/vision request so the
+ * MasterFX AI instantly recognizes screenshots of MasterFX menus, tabs, toggles, and
+ * settings screens and explains every visible feature accurately and in detail.
+ */
+export const APP_VISUAL_SCREEN_GUIDE = `PETA VISUAL LAYAR APLIKASI MASTERFX (ciri khas: aksen oranye #ea580c, logo MFX / MasterFX, navigasi bawah 6 tab: Akun | Chart | Robot | News | Jurnal | Community, tombol Server mengambang di kanan):
+1. Menu "Robot" (Pengaturan Bot Auto-Trade BBMA Oma Ally):
+   - Halaman Utama Robot: kartu strategi (KPI Win Rate, Profit F., TP / SL, Max DD; baris "Risiko · Eksekusi · TF · Indikator"), tombol "Pengaturan Bot Auto-Trade" (power ON/OFF), "Pengaturan Riwayat & Rekap", dan daftar "Riwayat Robot".
+   - Pengaturan Strategi memiliki 4 tab: "Risiko", "Eksekusi", "Timeframe", "Indikator":
+     • Tab "Risiko" — kartu "PAIR & TARGET RISIKO": pemilih "Pair", grid "SL & TP (Pips)" (SL=batas rugi, TP1/TP2/TP3=target bertahap 1:1–1:3, tiap level punya switch ON/OFF, "Kosong = Auto"), dan "Break Even (BE)" (switch ON/OFF, mode "Auto" / "% Target" / "Pips", kolom "Pemicu" & "Kunci Profit" 0=Entry).
+     • Tab "Eksekusi" — kartu "LOT & AUTO-TRADE" ("Ukuran Lot" + preset 0.01–1.00, switch "Auto Stop Loss (SL)", "Auto Close saat Selesai", "Close Posisi Berlawanan") & kartu "FILTER PROTEKSI" (4 filter: "Filter News" High Only/Med & High + jeda Sebelum/Sesudah menit, "Filter HMR Broker", "Filter Spread", "Filter Sideways" Longgar/Seimbang/Ketat).
+     • Tab "Timeframe" — kartu "TIMEFRAME": pilihan timeframe pembacaan arah tren & eksekusi sinyal.
+     • Tab "Indikator" — kartu "PARAMETER BBMA": "BB Period", "BB Deviation", "LWMA Cepat (5)", "LWMA Lambat (10)", "EMA Trend (50)", plus switch setup "Extreme (EXT)", "MHV", "CSK & CSAK", "Momentum (CSM)", "Reentry (RE)", "Filter Zero Loss".
+   - Cloud VPS & Terminal SSH: "VPS Tersimpan", koneksi SSH Ubuntu/Linux (systemd masterfx-autotrade 24/7), terminal SSH interaktif, log VPS, & Push Notifikasi Background.
+2. Menu "Akun": Dual mode (Simulasi Backtest/Demo & MetaTrader MT4/MT5), Deposit/Withdraw simulasi, Order Baru, Quick Trade Bar, login broker (password trading vs investor Read-Only).
+3. Menu "Chart": Grafik live, pilih Pair & Timeframe, tombol APK/Donasi, pill Harga/Spread/HMR Broker, indikator SMC/BBMA, Alat Gambar (Drawings), Replay Bar, Fullscreen, Snapshot/Share, dan Pengaturan Chart 3 tab ("Simbol", "Garis & Skala", "Kanvas & Grid").
+4. Menu "News": 3 sub-tab ("Berita" artikel global, "Kalender" Ekonomi makro, "TV" Live TV Bloomberg TV & CNBC TV).
+5. Menu "Jurnal": MasterFX Jurnal Trading MT4/MT5 (Balance, Equity, Margin Level, Floating P/L, Open/Closed Trades, Winrate, Profit Factor, kalender harian).
+6. Menu "Community": Ruang obrolan trader & feed sinyal real-time + badge pesan belum dibaca.
+7. Modal Asisten "MasterFX" & "Pengaturan AI": kecepatan suara (1X), Reset obrolan, ikon gear Pengaturan AI (filter "Semua", "Utama", "Online", "Baru", tombol "Sinkron"), "Riwayat", input teks, tombol Suara/Mic/Kirim.
+8. Kontrol Global: panel node Server mengambang (Home, Server 1–4), tombol "Donasi", dan tema Dark/Light.`;
+

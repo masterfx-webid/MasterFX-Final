@@ -563,7 +563,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       const img = new Image();
       img.onload = () => {
         try {
-          const maxDim = 720;
+          const maxDim = 1280;
           const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
           const canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.round(img.width * scale));
@@ -571,7 +571,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const compressed = canvas.toDataURL('image/jpeg', 0.78);
+            const compressed = canvas.toDataURL('image/jpeg', 0.85);
             setAttachedImage({ dataUrl: compressed, name: file.name || 'foto-chart.jpg' });
           } else {
             setAttachedImage({ dataUrl: rawUrl, name: file.name || 'foto-chart.jpg' });
@@ -605,15 +605,14 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       const pendingImage = textToSend === undefined ? attachedImage : null;
       if (!rawText && !pendingImage) return;
 
-      const query =
+      const apiPrompt =
         rawText ||
-        `Saya melampirkan foto "${pendingImage?.name || 'screenshot chart'}" pada pair ${currentSymbol.code}. Bantu analisa kondisi saat ini.`;
-      const apiPrompt = pendingImage
-        ? `${query}\n\n[Catatan sistem: Pengguna melampirkan file gambar "${pendingImage.name}". Jika model saat ini belum mendukung pembacaan piksel gambar langsung, sampaikan singkat secara jujur bahwa gambar telah diterima namun detail visual perlu dikonfirmasi (mis. timeframe/harga kunci), lalu tetap berikan analisa berdasarkan data live chart ${currentSymbol.code} saat ini.]`
-        : query;
+        `Kenali dan jelaskan isi gambar "${pendingImage?.name || 'lampiran'}" ini secara detail dan akurat (jika ini tangkapan layar menu atau fitur di aplikasi MasterFX, sebutkan nama menu, fungsi tiap fitur/pengaturan, serta status yang terlihat).`;
 
-      recordAiMindMapCommand(query, currentSymbol.code);
-      setMindMapUpdateNonce((n) => n + 1);
+      if (rawText) {
+        recordAiMindMapCommand(rawText, currentSymbol.code);
+        setMindMapUpdateNonce((n) => n + 1);
+      }
 
       // Turn mic off cleanly once user sends a message
       isMicMutedRef.current = true;
@@ -633,7 +632,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       const userMsg: ChatMessage = {
         id: `user-${Date.now()}`,
         role: 'user',
-        content: query,
+        content: rawText,
         timestamp: new Date(),
         ...(pendingImage
           ? { imageUrl: pendingImage.dataUrl, imageName: pendingImage.name }
@@ -670,7 +669,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       setErrorNotice(null);
       setVoiceState('thinking');
       setCurrentAiSentence('');
-      setTranscribedText(query);
+      setTranscribedText(pendingImage ? '' : rawText);
       voiceRecognitionService.pauseForAiSpeaking();
 
       const lastCandleClose = candles && candles.length > 0 ? candles[candles.length - 1].close : null;
@@ -708,7 +707,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           apiPrompt,
           context,
           messages,
-          reqSignal
+          reqSignal,
+          pendingImage
+            ? {
+                imageDataUrl: pendingImage.dataUrl,
+                imageName: pendingImage.name,
+              }
+            : null
         );
 
         if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) {
@@ -1317,11 +1322,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       {voiceState === 'thinking' && (
                         <div className="flex flex-col items-center justify-center max-w-md w-full gap-2.5">
                           {transcribedText && (
-                            <p className="text-xs sm:text-[13px] text-[#131722] dark:text-[#e5e5e5] font-sans font-semibold leading-relaxed break-words">
+                            <p className="text-xs sm:text-[13px] text-[#131722] dark:text-[#e5e5e5] font-sans font-semibold leading-relaxed break-words line-clamp-2">
                               "{transcribedText}"
                             </p>
                           )}
-                          <AnthropicThinkingIndicator size="md" />
+                          <div className="shrink-0">
+                            <AnthropicThinkingIndicator size="md" />
+                          </div>
                         </div>
                       )}
                       {voiceState === 'speaking' && (
@@ -1453,9 +1460,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                   className="max-h-44 w-auto rounded-xl object-cover border border-white/25"
                                 />
                               )}
-                              <p className="text-xs sm:text-[13px] font-sans font-medium leading-relaxed break-words whitespace-pre-wrap select-text">
-                                {textToDisplay}
-                              </p>
+                              {textToDisplay && (
+                                <p className="text-xs sm:text-[13px] font-sans font-medium leading-relaxed break-words whitespace-pre-wrap select-text">
+                                  {textToDisplay}
+                                </p>
+                              )}
                             </div>
                           </div>
                         );

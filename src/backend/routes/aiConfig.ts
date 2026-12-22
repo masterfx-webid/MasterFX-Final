@@ -5,6 +5,7 @@ export const PREXZY_ENDPOINTS_URL = `${PREXZY_BASE_URL}/endpoints`;
 export const MASTERFX_DEFAULT_MODEL = 'gemini';
 
 export type MasterfxParamName = 'prompt' | 'text' | 'q';
+export type MasterfxImageParamName = 'image' | 'media';
 export type MasterfxModelCategory = 'featured' | 'llm' | 'chat';
 
 export interface MasterfxEndpointMeta {
@@ -13,6 +14,8 @@ export interface MasterfxEndpointMeta {
   endpoint: string;
   baseUrl: string;
   paramName: MasterfxParamName;
+  imageParamName?: MasterfxImageParamName;
+  supportsVision?: boolean;
   supportsGet: boolean;
   provider: string;
   tier: string;
@@ -289,7 +292,7 @@ export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
 export const MASTERFX_INVALID_RESPONSE_REGEX =
-  /rate\s*limit|too\s*many\s*requests|quota\s*exceeded|ip\s*limit|ip\s*blocked|bad\s*gateway|502\s*bad\s*gateway|daily\s*usage\s*limit|could\s*not\s*extract\s*response|failed\s*to\s*get\s*response|tidak\s*dapat\s*memberikan\s*analisis\s*pasar\s*keuangan|belum\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memberikan\s*sinyal\s*entry\s*otomatis|\bAIW3claw\b/i;
+  /rate\s*limit|too\s*many\s*requests|quota\s*exceeded|ip\s*limit|ip\s*blocked|bad\s*gateway|502\s*bad\s*gateway|daily\s*usage\s*limit|could\s*not\s*extract\s*response|failed\s*to\s*get\s*response|experiencing\s*technical\s*difficulties|content\s*safety\s*screening\s*is\s*temporarily\s*unavailable|all\s*model\s*providers\s*are\s*rate-limited|service\s*is\s*temporarily\s*unavailable|please\s*try\s*again\s*in\s*a\s*moment|tidak\s*dapat\s*memberikan\s*analisis\s*pasar\s*keuangan|belum\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memberikan\s*sinyal\s*entry\s*otomatis|\bAIW3claw\b/i;
 
 export function extractPrexzyResponseText(rawBody: string, epId?: string): string | null {
   if (!rawBody || typeof rawBody !== 'string') return null;
@@ -441,6 +444,13 @@ function parsePrexzyAiEndpoints(rawJson: any): {
       continue;
     }
 
+    const imageParamName: MasterfxImageParamName | undefined = allParams.includes('image')
+      ? 'image'
+      : allParams.includes('media')
+        ? 'media'
+        : undefined;
+    const supportsVision = Boolean(imageParamName);
+
     seenIds.add(slug);
 
     const featuredMeta = FEATURED_BY_ID.get(slug);
@@ -450,6 +460,7 @@ function parsePrexzyAiEndpoints(rawJson: any): {
         endpoint: cleanPath,
         baseUrl: `${PREXZY_BASE_URL}${cleanPath}`,
         paramName,
+        ...(supportsVision ? { imageParamName, supportsVision: true } : {}),
         prexzyDesc: desc,
       });
       continue;
@@ -462,6 +473,7 @@ function parsePrexzyAiEndpoints(rawJson: any): {
       endpoint: cleanPath,
       baseUrl: `${PREXZY_BASE_URL}${cleanPath}`,
       paramName,
+      ...(supportsVision ? { imageParamName, supportsVision: true } : {}),
       supportsGet: true,
       provider,
       tier,
@@ -674,6 +686,7 @@ export async function handleMasterfxModels(req: Request, url: URL): Promise<Resp
         name: m.name,
         endpoint: m.endpoint,
         paramName: m.paramName,
+        ...(m.supportsVision ? { supportsVision: true, imageParamName: m.imageParamName } : {}),
         supportsGet: m.supportsGet,
         provider: m.provider,
         tier: m.tier,
