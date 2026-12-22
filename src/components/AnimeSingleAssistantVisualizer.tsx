@@ -7,6 +7,7 @@ export interface AnimeSingleAssistantVisualizerProps {
   currentAiSentence?: string;
   onClick?: () => void;
   className?: string;
+  avatarSizeClassName?: string;
 }
 
 // Pre-generated pixel-perfect visemes matching anime_assistant_avatar.png exactly
@@ -23,6 +24,7 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
   currentAiSentence = '',
   onClick,
   className = '',
+  avatarSizeClassName = 'w-44 h-44 sm:w-52 sm:h-52',
 }) => {
   // Viseme state: 0 = closed (resting smile), 1 = parted, 2 = open, 3 = wide
   const [visemeFrame, setVisemeFrame] = useState<0 | 1 | 2 | 3>(0);
@@ -128,7 +130,7 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
     >
       {/* Main Single Half-Body Front-Facing Anime Assistant (Transparent Background - Seamless with App) */}
       <div
-        className="relative z-10 aspect-square w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center pointer-events-none select-none"
+        className={`relative z-10 aspect-square ${avatarSizeClassName} flex items-center justify-center pointer-events-none select-none`}
       >
         {/* Base Anime Character Image (Clean Anime Only - No charts/graphs) */}
         <img

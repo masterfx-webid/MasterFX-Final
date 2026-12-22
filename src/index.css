@@ -1759,3 +1759,71 @@ html.black .mfx-btn-skeleton::after,
   }
 }
 
+/* ==========================================================================
+   MASTERFX AI MIND MAP — BRANCH FLOW & HUB PULSE
+   ========================================================================== */
+@keyframes mfx-mindmap-dash-flow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes mfx-mindmap-hub-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+}
+
+@keyframes mfx-mindmap-node-pulse {
+  0%, 100% {
+    opacity: 0.65;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.mfx-mindmap-flow {
+  animation: mfx-mindmap-dash-flow 1.9s linear infinite;
+}
+
+.mfx-mindmap-hub-ring {
+  animation: mfx-mindmap-hub-ripple 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.mfx-mindmap-anchor-ring {
+  animation: mfx-mindmap-hub-ripple 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.mfx-mindmap-pulse-dot {
+  animation: mfx-mindmap-node-pulse 1.8s ease-in-out infinite;
+}
+
+.mfx-mindmap-bud-sway {
+  animation: mfx-mindmap-node-pulse 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mfx-mindmap-flow,
+  .mfx-mindmap-hub-ring,
+  .mfx-mindmap-anchor-ring,
+  .mfx-mindmap-pulse-dot,
+  .mfx-mindmap-bud-sway {
+    animation: none !important;
+  }
+  .mfx-mindmap-hub-ring,
+  .mfx-mindmap-anchor-ring {
+    opacity: 0 !important;
+  }
+}
+

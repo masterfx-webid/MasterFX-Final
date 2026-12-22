@@ -29,6 +29,7 @@ import { voiceRecognitionService, VoiceState } from '../services/voiceRecognitio
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 import { AiBrandIcon } from './AiBrandIcon';
 import { AnimeSingleAssistantVisualizer } from './AnimeSingleAssistantVisualizer';
+import { AiMindMap, recordAiMindMapCommand } from './AiMindMap';
 import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
 import { journalService } from '../services/journalService';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
@@ -191,6 +192,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const [isMicMuted, setIsMicMuted] = useState<boolean>(false);
   const [inputMessage, setInputMessage] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [mindMapUpdateNonce, setMindMapUpdateNonce] = useState<number>(0);
   const isLoadingRef = useRef<boolean>(false);
   useEffect(() => {
     isLoadingRef.current = isLoading;
@@ -547,6 +549,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
       const query = (textToSend !== undefined ? textToSend : inputMessage).trim();
       if (!query) return;
+
+      recordAiMindMapCommand(query, currentSymbol.code);
+      setMindMapUpdateNonce((n) => n + 1);
 
       // Prime audio playback synchronously on user gesture so subsequent speech is never blocked by mobile browser
       speechService.prime();
@@ -1176,21 +1181,28 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   </button>
                 </div>
 
-                {/* Centered Avatar & Voice Caption Block */}
-                <div className="relative z-10 flex-1 w-full flex flex-col items-center justify-center gap-1.5 min-h-0 py-1">
-                  {/* Central Animated Anime Character Visualizer */}
-                  <div className="w-full flex flex-col items-center justify-center shrink-0">
+                {/* Centered Avatar with Orbiting Head-Connected Mind Map & Voice Caption Block */}
+                <div className="relative z-10 flex-1 w-full flex flex-col items-center justify-center gap-2 min-h-0 py-1">
+                  <AiMindMap
+                    symbolDisplay={symDisplay}
+                    messages={messages}
+                    disabled={isLoading}
+                    isOpen={isOpen && centerMode === 'anime'}
+                    updateNonce={mindMapUpdateNonce}
+                    onSelectCommand={handleSendMessage}
+                  >
                     <AnimeSingleAssistantVisualizer
                       voiceState={voiceState}
                       audioLevel={audioLevel}
                       currentAiSentence={currentAiSentence}
                       onClick={handleOrbClick}
-                      className="w-full flex items-center justify-center cursor-pointer"
+                      avatarSizeClassName="w-[112px] h-[112px] sm:w-[164px] sm:h-[164px]"
+                      className="flex items-center justify-center cursor-pointer"
                     />
-                  </div>
+                  </AiMindMap>
 
                   {/* Live Voice Caption & Subtitle Display (Scrolls from top safely using my-auto so first/last lines never clip) */}
-                  <div className="w-full flex-1 min-h-[48px] max-h-[124px] overflow-y-auto no-scrollbar flex flex-col px-3 py-1 text-center">
+                  <div className="w-full flex-1 min-h-[48px] max-h-[128px] overflow-y-auto no-scrollbar flex flex-col px-3 py-1 text-center">
                     <div className="my-auto w-full flex flex-col items-center">
                       {voiceState === 'listening' && (
                         <div className="animate-fade-in max-w-md w-full">
@@ -1227,7 +1239,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         <p className="text-[11px] sm:text-xs text-[#737373] dark:text-[#8a8a8a] font-mono leading-relaxed max-w-md">
                           {isMicMuted
                             ? 'Mikrofon dijeda. Ketuk ikon mic di samping tombol kirim untuk menyalakan.'
-                            : `Silakan bicara langsung tentang ${symDisplay} atau ketuk opsi cepat di bawah.`}
+                            : `Silakan bicara langsung tentang ${symDisplay} atau ketuk opsi cepat di sekeliling asisten.`}
                         </p>
                       )}
                       {voiceState === 'error' && (
@@ -1237,26 +1249,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       )}
                     </div>
                   </div>
-                </div>
-
-                {/* Symmetrical 2x2 Quick 1-Tap Question Chips */}
-                <div className="relative z-10 w-full max-w-md mx-auto grid grid-cols-2 gap-2 pt-1 shrink-0">
-                  {[
-                    `Tren ${symDisplay}`,
-                    `SMC & Order Block`,
-                    `Support & Resistance`,
-                    `Sinyal Scalping`,
-                  ].map((q, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => handleSendMessage(q)}
-                      disabled={isLoading}
-                      className="w-full h-8 px-2.5 rounded-xl text-[10px] sm:text-[10.5px] font-mono font-bold fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed enabled:active:scale-[0.98] flex items-center justify-center text-center truncate"
-                    >
-                      <span className="truncate">{q}</span>
-                    </button>
-                  ))}
                 </div>
               </motion.div>
             ) : (
