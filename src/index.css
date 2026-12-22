@@ -1600,8 +1600,8 @@ html.black .mfx-btn-skeleton::after,
    Pure transform/opacity/width keyframes (zero backdrop-filter blur)
    ========================================================================== */
 @keyframes mfx-ai-bubble-float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2.5px); }
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2px); }
 }
 
 @keyframes mfx-ai-typing-reveal {
@@ -1611,17 +1611,16 @@ html.black .mfx-btn-skeleton::after,
 }
 
 @keyframes mfx-ai-dot-bounce {
-  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
-  30% { transform: translateY(-2.4px); opacity: 1; }
+  0%, 60%, 100% { transform: translateY(0px); opacity: 0.45; }
+  30% { transform: translateY(-2px); opacity: 1; }
 }
 
 .mfx-ai-bubble {
   background: #ffffff;
   border: 1px solid rgba(234, 88, 12, 0.36);
   color: #131722;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
   animation: mfx-ai-bubble-float 3s ease-in-out infinite;
-  will-change: transform;
 }
 
 .mfx-ai-bubble-tail {
@@ -1676,7 +1675,6 @@ html.black .mfx-btn-skeleton::after,
   border-radius: 9999px;
   background: #ea580c;
   animation: mfx-ai-dot-bounce 1.2s ease-in-out infinite;
-  will-change: transform, opacity;
 }
 
 .dark .mfx-ai-typing-dot,

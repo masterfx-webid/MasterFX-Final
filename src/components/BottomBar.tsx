@@ -20,7 +20,9 @@ import {
   Bell,
   X,
 } from 'lucide-react';
-import masterfxAiAnimeMascot from '../assets/images/masterfx_ai_anime_bright_transparent.png';
+import masterfxAiAnime80 from '../assets/images/masterfx_ai_anime_bright_80.png';
+import masterfxAiAnime120 from '../assets/images/masterfx_ai_anime_bright_120.png';
+import masterfxAiAnime160 from '../assets/images/masterfx_ai_anime_bright_160.png';
 import { PairIcon } from './PairIcon';
 import { notificationService, NotificationStateSnapshot } from '../services/notificationService';
 import {
@@ -649,10 +651,15 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                   className="relative h-[42px] w-[42px] sm:w-[44px] flex items-end justify-center bg-transparent border-0 p-0 cursor-pointer transition-transform active:scale-95 shrink-0 focus:outline-none focus-visible:outline-none"
                 >
                   <img
-                    src={masterfxAiAnimeMascot}
+                    src={masterfxAiAnime120}
+                    srcSet={`${masterfxAiAnime80} 80w, ${masterfxAiAnime120} 120w, ${masterfxAiAnime160} 160w`}
+                    sizes="40px"
+                    width={40}
+                    height={40}
+                    decoding="sync"
                     alt="Karakter Anime MasterFX AI"
                     referrerPolicy="no-referrer"
-                    className="w-[38px] h-[38px] sm:w-[40px] sm:h-[40px] object-contain object-bottom pointer-events-none select-none drop-shadow-[0_1px_3px_rgba(15,23,42,0.18)] dark:drop-shadow-[0_1px_4px_rgba(0,0,0,0.5)]"
+                    className="w-[40px] h-[40px] object-contain object-bottom pointer-events-none select-none"
                   />
                 </button>
               )}

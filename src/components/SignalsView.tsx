@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import masterfxRobotMascot from '../assets/images/masterfx_robot_mascot_transparent.png';
+import masterfxRobot104 from '../assets/images/masterfx_robot_mascot_104.png';
+import masterfxRobot156 from '../assets/images/masterfx_robot_mascot_156.png';
+import masterfxRobot208 from '../assets/images/masterfx_robot_mascot_208.png';
 import {
   AutoSignalBbmaConfig,
   AutoSignalBeTriggerMode,
@@ -7597,10 +7599,15 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             >
               <span className="relative block w-full h-full pointer-events-none select-none">
                 <img
-                  src={masterfxRobotMascot}
+                  src={masterfxRobot156}
+                  srcSet={`${masterfxRobot104} 104w, ${masterfxRobot156} 156w, ${masterfxRobot208} 208w`}
+                  sizes="52px"
+                  width={52}
+                  height={52}
+                  decoding="sync"
                   alt="Karakter Anime Robot MasterFX"
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain select-none pointer-events-none drop-shadow-[0_2px_6px_rgba(15,23,42,0.18)] dark:drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
+                  className="w-full h-full object-contain select-none pointer-events-none"
                 />
                 <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-left" />
                 <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-right" />
