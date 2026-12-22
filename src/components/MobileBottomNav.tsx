@@ -92,20 +92,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
       }
     >
       <div className="relative grid grid-cols-6 items-center h-full">
-        {/* GPU-composited sliding active pill (zero JS layout measurement) */}
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute left-0 w-1/6 ${
-            isInline ? 'inset-y-[2px] px-[1px]' : 'inset-y-[5px] px-[1px]'
-          } transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] will-change-transform ${
-            activeIndex >= 0 ? 'opacity-100' : 'opacity-0'
-          }`}
-          style={{
-            transform: `translate3d(${Math.max(0, activeIndex) * 100}%, 0, 0)`,
-          }}
-        >
-          <div className="w-full h-full rounded-full bg-[#ea580c]" />
-        </div>
         {NAV_ITEMS.map((item, idx) => {
           const Icon = item.icon;
           const isActive = idx === activeIndex;
@@ -126,7 +112,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
                 isInline ? 'gap-[2px] px-1 h-[36px]' : 'gap-[2px] h-[42px]'
               } cursor-pointer transition-colors duration-150 active:scale-95 ${
                 isActive
-                  ? 'text-[#ffffff]'
+                  ? 'text-[#ea580c] dark:text-[#fb923c]'
                   : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
