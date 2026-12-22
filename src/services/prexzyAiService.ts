@@ -1564,11 +1564,36 @@ export class PrexzyAiService {
     const totalSellScore = techSellVotes + macroSellVotes + newsSellVotes;
     const decisiveLean = totalBuyScore >= totalSellScore ? 'BUY' : 'SELL';
 
+    const userMsgLower = String(userMessage || '').toLowerCase();
+    const isSignalRequest =
+      /\b(sinyal|signal|entry|scalp|scalping|buy\s+atau\s+sell|sell\s+atau\s+buy|open\s*posisi|eksekusi|setup\s+entry|rekomendasi\s+(?:entry|buy|sell)|tp\b|sl\b|stop\s*loss|take\s*profit|update\s+sinyal|arah\s+entry)\b/i.test(
+        userMsgLower
+      );
+    const isStructureRequest =
+      !isSignalRequest &&
+      /\b(choch|bos|mss|struktur|structure|swing|order\s*block|\bob\b|fvg|likuiditas|liquidity|sweep|support|resistance|snr)\b/i.test(
+        userMsgLower
+      );
+    const isNewsRequest =
+      !isSignalRequest &&
+      /\b(news|berita|kalender|nfp|cpi|fomc|powell|ekonomi|fundamental|rilis|jadwal|dxy|suku\s*bunga)\b/i.test(
+        userMsgLower
+      );
+    const isRiskOrJournalRequest =
+      !isSignalRequest &&
+      /\b(risk|risiko|lot|money\s*management|drawdown|jurnal|journal|winrate|evaluasi|performa|disiplin|overtrade|batas\s+rugi)\b/i.test(
+        userMsgLower
+      );
+
+    const leanSummary = isSignalRequest
+      ? `BUY (${totalBuyScore}) vs SELL (${totalSellScore}) → CONDONG KE: [${decisiveLean}]`
+      : `BUY (${totalBuyScore}) vs SELL (${totalSellScore})`;
+
     const confluenceScorecard = `• MATRIKS KONFLUENSI LINTAS DATA:
   - Teknikal Aktif: ${techNotes.length > 0 ? techNotes.join(' | ') : `Candle live (${priceDirection})`}
   - Data AS/Kalender: ${usMacroHeadlineSummary}
   - Sentimen Berita: ${newsBullCount} Bullish vs ${newsBearCount} Bearish (${newsNeutralCount} Netral)
-  - Skor Gabungan: BUY (${totalBuyScore}) vs SELL (${totalSellScore}) → CONDONG KE: [${decisiveLean}]`;
+  - Skor Gabungan: ${leanSummary}`;
 
     // 5. LIVE TV FINANSIAL
     const liveMediaSection = `• Live TV Finansial: Bloomberg TV US & CNBC TV US Live Streaming.`;
@@ -1615,17 +1640,40 @@ ${statsStr}`;
     const traderName = rawAccountName && rawAccountName.toLowerCase() !== 'trader' ? rawAccountName : 'Master';
     const traderCallName = formatTraderCallName(traderName);
 
-    // 7. Conversation history (last 3 turns, concise)
+    // 7. Conversation history (last 3 turns, concise) + anti-repetition guidance
     let historySection = '';
+    let lastAssistantOpening = '';
     if (history.length > 0) {
       const recentHistory = history.slice(-3);
+      const lastAssistant = [...history].reverse().find((h) => h.role === 'assistant' && h.content);
+      if (lastAssistant) {
+        lastAssistantOpening = lastAssistant.content.replace(/\s+/g, ' ').trim().slice(0, 90);
+      }
       const lines = recentHistory.map((h) => {
         const clean = h.content.replace(/\s+/g, ' ').trim();
-        const capped = clean.length > 240 ? `${clean.slice(0, 240)}...` : clean;
+        const capped = clean.length > 220 ? `${clean.slice(0, 220)}...` : clean;
         return `${h.role === 'user' ? traderCallName : 'Mentor'}: ${capped}`;
       });
       historySection = `\nRIWAYAT SINGKAT:\n${lines.join('\n')}\n`;
     }
+
+    const antiRepetitionRule = lastAssistantOpening
+      ? `- VARIASI WAJIB: Jawaban sebelumnya diawali dengan "${lastAssistantOpening}...". DILARANG mengulang kalimat pembuka, struktur paragraf, atau gaya penjelasan yang sama! Mulai langsung ke inti pertanyaan baru dengan susunan kalimat yang segar.`
+      : `- VARIASI GAYA: Susun jawaban secara natural dan langsung ke inti pertanyaan tanpa format kaku yang diulang-ulang.`;
+
+    const intentRule = isSignalRequest
+      ? `- FOKUS SINYAL: Trader meminta sinyal/eksekusi. Berikan 1 keputusan tegas **[BUY]** atau **[SELL]** + Area Entry, Stop Loss (Invalidasi), Target TP, dan catatan waktu eksekusi berdasarkan data live.`
+      : isStructureRequest
+        ? `- FOKUS STRUKTUR: Jawab langsung kondisi struktur pasar (BOS/CHoCH, swing high/low, area kunci/invalidasi). JANGAN memaksakan label [BUY]/[SELL] di awal kalimat jika tidak diminta.`
+        : isNewsRequest
+          ? `- FOKUS BERITA & MAKRO: Bahas jadwal rilis ekonomi, sentimen berita terbaru, serta dampaknya ke volatilitas ${symCode}. Hindari mengulang laporan teknikal generik.`
+          : isRiskOrJournalRequest
+            ? `- FOKUS RISIKO & JURNAL: Berikan panduan praktis lot, manajemen risiko, evaluasi statistik/disiplin sesuai data jurnal yang tersedia.`
+            : `- FOKUS KONTEKS: Jawab langsung pertanyaan spesifik trader secara relevan, segar, dan ringkas tanpa template berulang.`;
+
+    const closingReminder = isSignalRequest
+      ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.`
+      : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.`;
 
     const pipInfo = getSymbolPipInfo(dec, currentSymbol.id || currentSymbol.code, currentSymbol.category, effectiveLivePrice);
     const pipUnit = pipInfo.pipLabel === 'pts' ? 'Pt' : 'Pip';
@@ -1634,10 +1682,11 @@ ${statsStr}`;
 "${userMessage}"
 
 IDENTITAS & ATURAN WAJIB:
-Anda adalah MENTOR TRADING MASTERFX senior Indonesia (BUKAN AI/bot). WAJIB panggil "${traderCallName}" di kalimat pertama, jawab dalam BAHASA INDONESIA mengalir & ramah untuk teks/suara TTS.
-- Gunakan DATA REAL-TIME TERMINAL di bawah ini sebagai fakta mutlak! DILARANG mengaku tidak punya data harga/timeframe/indikator!
-- ATURAN KEPUTUSAN TUNGGAL: Jika trader meminta sinyal, arah, scalping, atau "buy atau sell?", WAJIB pilih SATU keputusan tegas **[BUY]** atau **[SELL]** di kalimat awal + Area Entry, Stop Loss (Invalidasi), dan Target TP berdasarkan indikator [AKTIF], harga live, kalender, dan berita di bawah!
-- Jika hanya menyapa ("Halo", "Pagi", dll.), balas hangat menyapa ${traderCallName} tanpa laporan panjang.
+Anda adalah MENTOR TRADING MASTERFX senior Indonesia (BUKAN AI/bot). Gunakan panggilan "${traderCallName}" secara natural (tidak harus selalu di kata pertama setiap jawaban). Jawab dalam BAHASA INDONESIA mengalir & nyaman dibaca maupun untuk suara TTS.
+- Gunakan DATA REAL-TIME TERMINAL di bawah ini sebagai fakta akurat, pilih hanya data yang relevan dengan pertanyaan (jangan membeberkan semua angka bila tidak ditanyakan).
+${intentRule}
+${antiRepetitionRule}
+- Jika hanya menyapa ("Halo", "Pagi", dll.), balas hangat dan singkat tanpa laporan pasar panjang.
 - Jangan mengarang rilis kalender jika Hari Ini 0 agenda, dan jangan mengarang indikator yang berstatus NONAKTIF.
 
 ==================================================
@@ -1678,7 +1727,7 @@ ${newsSection}
 ${liveMediaSection}
 ${journalSection}
 ${historySection}
-INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Untuk sinyal/arah WAJIB tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.`;
+${closingReminder}`;
 
     const combined = `${corePrompt}\n${secondarySections}`;
     // Keep total prompt comfortably under 7,500 chars so every MasterFX model (including 8,000-char endpoints) succeeds cleanly
@@ -1690,7 +1739,7 @@ INGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} dengan harga live
     const budgetForSecondary = Math.max(800, 7450 - compactCore.length);
     const trimmedSecondary =
       secondarySections.length > budgetForSecondary
-        ? `${secondarySections.slice(0, budgetForSecondary - 160)}\n\nINGAT: Jawab "${userMessage}" langsung untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}) + Entry, SL, TP.`
+        ? `${secondarySections.slice(0, budgetForSecondary - 220)}\n\n${closingReminder}`
         : secondarySections;
 
     return `${compactCore}\n${trimmedSecondary}`;
@@ -2115,29 +2164,19 @@ export function ensureMentorPersonaAndTraderName(
   if (!rawText || typeof rawText !== 'string') return '';
   let text = cleanAiResponseText(rawText);
 
-  // 1. Resolve registered call name (e.g. "Master" -> "Kak Master")
   const rawCleanName = (traderName || '').trim();
   const baseName = rawCleanName && rawCleanName.toLowerCase() !== 'trader'
     ? rawCleanName.split(' ')[0]
     : 'Master';
-
   const honorificName = formatTraderCallName(baseName);
 
-  // 2. Check if the text already contains the trader's name (case-insensitive)
+  // Insert trader name naturally only on explicit greetings; otherwise keep the model's fresh varied opening
   const regexName = new RegExp(`\\b${baseName}\\b`, 'i');
-  const alreadyHasName = regexName.test(text);
-
-  if (!alreadyHasName) {
-    // If text starts with a greeting (e.g. "Halo,", "Selamat pagi,", "Hai,"), insert the name
-    if (/^(halo|hallo|hai|hi|selamat\s+(?:pagi|siang|sore|malam)|assalamu['’]?alaikum)\b/i.test(text)) {
-      text = text.replace(/^(halo|hallo|hai|hi|selamat\s+(?:pagi|siang|sore|malam)|assalamu['’]?alaikum)[,\s]*/i, (match) => {
-        const cleanMatch = match.replace(/[,\s]+$/, '');
-        return `${cleanMatch} ${honorificName}, `;
-      });
-    } else {
-      // Natural prepending so the spoken TTS immediately begins with addressing the registered trader
-      text = `Baik ${honorificName}, ${text}`;
-    }
+  if (!regexName.test(text) && /^(halo|hallo|hai|hi|selamat\s+(?:pagi|siang|sore|malam)|assalamu['’]?alaikum)\b/i.test(text)) {
+    text = text.replace(/^(halo|hallo|hai|hi|selamat\s+(?:pagi|siang|sore|malam)|assalamu['’]?alaikum)[,\s]*/i, (match) => {
+      const cleanMatch = match.replace(/[,\s]+$/, '');
+      return `${cleanMatch} ${honorificName}, `;
+    });
   }
 
   return text;
