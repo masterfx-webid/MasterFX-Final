@@ -326,9 +326,9 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
             r="174"
             gradientUnits="userSpaceOnUse"
           >
-            <stop offset="42%" stopColor={isDark ? '#1c1a17' : '#faf7ef'} stopOpacity={isDark ? '0.78' : '0.82'} />
-            <stop offset="90%" stopColor={isDark ? '#171513' : '#f4efe4'} stopOpacity={isDark ? '0.72' : '0.76'} />
-            <stop offset="100%" stopColor={isDark ? '#0f0e0d' : '#ede7db'} stopOpacity={isDark ? '0.68' : '0.72'} />
+            <stop offset="42%" stopColor={isDark ? '#1e222d' : '#ffffff'} stopOpacity={isDark ? '0.78' : '0.82'} />
+            <stop offset="90%" stopColor={isDark ? '#1e222d' : '#f0f0f0'} stopOpacity={isDark ? '0.72' : '0.76'} />
+            <stop offset="100%" stopColor={isDark ? '#131722' : '#f0f0f0'} stopOpacity={isDark ? '0.68' : '0.72'} />
           </radialGradient>
         </defs>
 
@@ -338,7 +338,7 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
         <path
           d="M 14 188 A 174 174 0 0 1 188 14 L 188 104 A 84 84 0 0 0 104 188 Z"
           fill="url(#arcRibbonGradient)"
-          stroke={isDark ? 'rgba(245,242,235,0.18)' : 'rgba(222,214,197,0.95)'}
+          stroke={isDark ? 'rgba(209,212,220,0.18)' : 'rgba(224,227,235,0.95)'}
           strokeWidth="1"
           className="pointer-events-auto cursor-grab active:cursor-grabbing transition-opacity"
           onPointerDown={handlePointerDown}
@@ -417,8 +417,8 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
                     isActive
                       ? 'text-[#ea580c] dark:text-[#fb923c] scale-110'
                       : isDark
-                        ? 'text-[#f97316] group-hover:text-[#f5f2eb]'
-                        : 'text-[#ea580c] group-hover:text-[#121110]'
+                        ? 'text-[#ea580c] group-hover:text-[#e5e5e5]'
+                        : 'text-[#ea580c] group-hover:text-[#131722]'
                   }`}
                 />
               </div>
@@ -433,8 +433,8 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
                   isActive
                     ? 'text-[#ea580c] dark:text-[#fb923c] font-black'
                     : isDark
-                      ? 'text-[#f5f2eb] group-hover:text-[#fb923c]'
-                      : 'text-[#121110] group-hover:text-[#ea580c]'
+                      ? 'text-[#e5e5e5] group-hover:text-[#fb923c]'
+                      : 'text-[#131722] group-hover:text-[#ea580c]'
                 }`}
               >
                 {item.label}
@@ -473,12 +473,12 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
           >
             <defs>
               <radialGradient id="wedgeBgInactive" cx="84" cy="84" r="84" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor={isDark ? '#201d1a' : '#faf7ef'} />
-                <stop offset="60%" stopColor={isDark ? '#171513' : '#f4efe4'} />
-                <stop offset="100%" stopColor={isDark ? '#0f0e0d' : '#ede7db'} />
+                <stop offset="0%" stopColor={isDark ? '#2a2e39' : '#ffffff'} />
+                <stop offset="60%" stopColor={isDark ? '#1e222d' : '#f0f0f0'} />
+                <stop offset="100%" stopColor={isDark ? '#131722' : '#f0f0f0'} />
               </radialGradient>
               <radialGradient id="wedgeBgActive" cx="84" cy="84" r="84" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#f97316" />
+                <stop offset="0%" stopColor="#ea580c" />
                 <stop offset="100%" stopColor="#ea580c" />
               </radialGradient>
             </defs>
@@ -516,7 +516,7 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
               <path
                 d="M 84 84 L 0 84 A 84 84 0 0 1 24.6 24.6 Z"
                 fill={isAutoScale ? 'url(#wedgeBgActive)' : 'url(#wedgeBgInactive)'}
-                stroke={isDark ? '#302b26' : '#ded6c5'}
+                stroke={isDark ? '#2a2e39' : '#e5e5e5'}
                 strokeWidth="0.75"
                 style={{ outline: 'none' }}
                 className="transition-all duration-150 group-hover:brightness-95 group-active:brightness-90 outline-none"
@@ -526,7 +526,7 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
                 y="58"
                 textAnchor="middle"
                 dominantBaseline="central"
-                fill={isAutoScale ? '#faf7ef' : (isDark ? '#f5f2eb' : '#121110')}
+                fill={isAutoScale ? '#ffffff' : (isDark ? '#d4d4d4' : '#131722')}
                 className="font-mono text-[14px] font-black pointer-events-none select-none tracking-tight transition-colors"
               >
                 A
@@ -536,14 +536,14 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
                 y="71"
                 textAnchor="middle"
                 dominantBaseline="central"
-                fill={isAutoScale ? '#faf7ef' : (isDark ? '#a69e91' : '#716d66')}
+                fill={isAutoScale ? '#ffffff' : (isDark ? '#8a8a8a' : '#737373')}
                 fillOpacity={isAutoScale ? 0.95 : 0.85}
                 className="font-mono-num text-[8px] font-extrabold pointer-events-none select-none tracking-wider uppercase transition-colors"
               >
                 AUTO
               </text>
               {isAutoScale && (
-                <circle cx="16" cy="74" r="2" fill="#faf7ef" className="pointer-events-none" />
+                <circle cx="16" cy="74" r="2" fill="#ffffff" className="pointer-events-none" />
               )}
             </g>
 
@@ -580,7 +580,7 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
               <path
                 d="M 84 84 L 24.6 24.6 A 84 84 0 0 1 84 0 Z"
                 fill={isLogScale ? 'url(#wedgeBgActive)' : 'url(#wedgeBgInactive)'}
-                stroke={isDark ? '#302b26' : '#ded6c5'}
+                stroke={isDark ? '#2a2e39' : '#e5e5e5'}
                 strokeWidth="0.75"
                 style={{ outline: 'none' }}
                 className="transition-all duration-150 group-hover:brightness-95 group-active:brightness-90 outline-none"
@@ -590,7 +590,7 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
                 y="33"
                 textAnchor="middle"
                 dominantBaseline="central"
-                fill={isLogScale ? '#faf7ef' : (isDark ? '#f5f2eb' : '#121110')}
+                fill={isLogScale ? '#ffffff' : (isDark ? '#d4d4d4' : '#131722')}
                 className="font-mono text-[14px] font-black pointer-events-none select-none tracking-tight transition-colors"
               >
                 L
@@ -600,14 +600,14 @@ export const CornerArcMenu: React.FC<CornerArcMenuProps> = React.memo(({
                 y="46"
                 textAnchor="middle"
                 dominantBaseline="central"
-                fill={isLogScale ? '#faf7ef' : (isDark ? '#a69e91' : '#716d66')}
+                fill={isLogScale ? '#ffffff' : (isDark ? '#8a8a8a' : '#737373')}
                 fillOpacity={isLogScale ? 0.95 : 0.85}
                 className="font-mono-num text-[8px] font-extrabold pointer-events-none select-none tracking-wider uppercase transition-colors"
               >
                 LOG
               </text>
               {isLogScale && (
-                <circle cx="74" cy="16" r="2" fill="#faf7ef" className="pointer-events-none" />
+                <circle cx="74" cy="16" r="2" fill="#ffffff" className="pointer-events-none" />
               )}
             </g>
           </svg>

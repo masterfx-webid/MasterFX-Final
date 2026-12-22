@@ -587,10 +587,9 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: 20 }}
       transition={{ duration: 0.2, ease: 'easeOut' }}
-      className="fixed inset-0 z-[60] bg-[#f6f2e9] dark:bg-[#0f0e0d] flex flex-col overflow-hidden select-text text-[#121110] dark:text-[#f5f2eb] font-['Plus_Jakarta_Sans',sans-serif]"
+      className="fixed inset-0 z-[60] bg-[#ffffff] dark:bg-[#131722] flex flex-col overflow-hidden select-text text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif]"
     >
       {/* Subtle Institutional Grid Texture */}
-      <div className="absolute inset-0 pointer-events-none opacity-15 editorial-ledger-lines z-0" />
 
       {/* Symmetrical Floating Split-Capsule Top Bar & Reading Progress */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
@@ -623,11 +622,11 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                 type="button"
                 id="btn_article_open_symbol"
                 onClick={handleOpenSymbol}
-                className="h-[38px] px-2.5 sm:px-3 rounded-full hover:bg-[#f4f0e6] dark:hover:bg-[#24201c] inline-flex items-center justify-center gap-1.5 text-xs font-bold font-mono-num uppercase whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-95"
+                className="h-[38px] px-2.5 sm:px-3 rounded-full hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] inline-flex items-center justify-center gap-1.5 text-xs font-bold font-mono-num uppercase whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-95"
                 title={`Buka instrumen ${currentSymbol.code}`}
               >
                 <PairIcon symbol={currentSymbol} size="xs" variant="single" className="shrink-0" />
-                <span className="text-[#121110] dark:text-[#f5f2eb]">{currentSymbol.code}</span>
+                <span className="text-[#131722] dark:text-[#e5e5e5]">{currentSymbol.code}</span>
               </button>
             )}
 
@@ -642,7 +641,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                 className={`h-full px-2.5 rounded-full text-[11px] font-mono-num font-bold uppercase whitespace-nowrap cursor-pointer transition-all border bg-transparent ${
                   lang === 'id'
                     ? BTN_TAB_ACTIVE_FINTECH
-                    : 'border-transparent text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                    : 'border-transparent text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                 } ${lang === 'id' && isTranslatingId ? 'mfx-btn-skeleton' : ''}`}
               >
                 ID
@@ -653,7 +652,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                 className={`h-full px-2.5 rounded-full text-[11px] font-mono-num font-bold uppercase whitespace-nowrap cursor-pointer transition-all border bg-transparent ${
                   lang === 'us'
                     ? BTN_TAB_ACTIVE_FINTECH
-                    : 'border-transparent text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                    : 'border-transparent text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                 }`}
               >
                 EN
@@ -669,7 +668,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
               className={`h-[38px] w-[38px] rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-95 bg-transparent ${
                 copied
                   ? BTN_TAB_ACTIVE_FINTECH
-                  : 'border-transparent text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                  : 'border-transparent text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
               }`}
             >
               {copied ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
@@ -705,23 +704,23 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
               className="absolute -right-3 -top-2 z-0"
             />
             {/* Top Editorial Metadata Strip: Clean, Balanced & Symmetrical */}
-            <div className="relative z-10 flex items-center justify-between gap-2.5 pb-3 border-b border-[#e5ded1] dark:border-[#302b26]">
+            <div className="relative z-10 flex items-center justify-between gap-2.5 pb-3 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden text-[11px] font-mono-num">
-                <span className="inline-flex items-center gap-1.5 font-bold uppercase text-[#121110] dark:text-[#f5f2eb] min-w-0">
+                <span className="inline-flex items-center gap-1.5 font-bold uppercase text-[#131722] dark:text-[#e5e5e5] min-w-0">
                   <span className="truncate">{sourceName}</span>
                 </span>
 
-                <span aria-hidden="true" className="text-[#a69e91] dark:text-[#544d42] shrink-0">·</span>
+                <span aria-hidden="true" className="text-[#8a8a8a] dark:text-[#525252] shrink-0">·</span>
 
-                <span className="inline-flex items-center gap-1.5 font-semibold uppercase text-[#544d42] dark:text-[#a69e91] whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center gap-1.5 font-semibold uppercase text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap shrink-0">
                   <PairIcon symbol={currentSymbol} size="xs" variant="single" className="shrink-0" />
                   <span>{currentSymbol.code}</span>
                 </span>
 
                 {article.category && (
                   <>
-                    <span aria-hidden="true" className="hidden sm:inline text-[#a69e91] dark:text-[#544d42] shrink-0">·</span>
-                    <span className="hidden sm:inline font-semibold uppercase text-[#716d66] dark:text-[#a69e91] truncate">
+                    <span aria-hidden="true" className="hidden sm:inline text-[#8a8a8a] dark:text-[#525252] shrink-0">·</span>
+                    <span className="hidden sm:inline font-semibold uppercase text-[#737373] dark:text-[#8a8a8a] truncate">
                       {article.category}
                     </span>
                   </>
@@ -742,7 +741,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                   </span>
                 )}
                 {sentiment === 'neutral' && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-bold font-mono-num uppercase border rounded-lg bg-[#f4efe4] dark:bg-[#201d1a] text-[#544d42] dark:text-[#a69e91] border-[#ded6c5] dark:border-[#302b26] whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-bold font-mono-num uppercase border rounded-lg bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#525252] dark:text-[#8a8a8a] border-[#e5e5e5] dark:border-[#2a2e39] whitespace-nowrap">
                     <Minus className="w-3 h-3 shrink-0" />
                     <span>{lang === 'us' ? 'NEUTRAL' : 'NETRAL'}</span>
                   </span>
@@ -751,7 +750,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
             </div>
 
             {/* Headline — High-Contrast Balanced Typography */}
-            <h1 translate="no" className="relative z-10 font-bold text-[#121110] dark:text-[#f5f2eb] text-xl sm:text-2xl md:text-[30px] leading-[1.28] tracking-tight font-sans text-balance notranslate">
+            <h1 translate="no" className="relative z-10 font-bold text-[#131722] dark:text-[#e5e5e5] text-xl sm:text-2xl md:text-[30px] leading-[1.28] tracking-tight font-sans text-balance notranslate">
               {activeTitle}
             </h1>
 
@@ -768,7 +767,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                     className={`h-full min-w-[30px] px-2 rounded-[10px] text-xs font-mono-num flex items-center justify-center cursor-pointer transition-all border whitespace-nowrap bg-transparent ${
                       fontSize === 'sm'
                         ? `${BTN_TAB_ACTIVE_FINTECH} font-black`
-                        : 'border-transparent font-bold text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                        : 'border-transparent font-bold text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                     }`}
                   >
                     A-
@@ -780,7 +779,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                     className={`h-full min-w-[30px] px-2 rounded-[10px] text-xs font-mono-num flex items-center justify-center cursor-pointer transition-all border whitespace-nowrap bg-transparent ${
                       fontSize === 'md'
                         ? `${BTN_TAB_ACTIVE_FINTECH} font-black`
-                        : 'border-transparent font-bold text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                        : 'border-transparent font-bold text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                     }`}
                   >
                     A
@@ -792,7 +791,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                     className={`h-full min-w-[30px] px-2 rounded-[10px] text-xs font-mono-num flex items-center justify-center cursor-pointer transition-all border whitespace-nowrap bg-transparent ${
                       fontSize === 'lg'
                         ? `${BTN_TAB_ACTIVE_FINTECH} font-black`
-                        : 'border-transparent font-bold text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                        : 'border-transparent font-bold text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                     }`}
                   >
                     A+
@@ -827,16 +826,16 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
               </div>
 
               {/* Row 2: Symmetrical Time & Read Duration */}
-              <div className="pt-2.5 border-t border-[#e5ded1] dark:border-[#302b26] flex items-center justify-between gap-2 text-[11px] font-mono-num tabular-nums">
+              <div className="pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-between gap-2 text-[11px] font-mono-num tabular-nums">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Clock className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                  <span className="truncate font-medium text-[#121110] dark:text-[#f5f2eb]">
+                  <span className="truncate font-medium text-[#131722] dark:text-[#e5e5e5]">
                     {formatNewsTimeAgo(article.published, lang)}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <BookOpen className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                  <span className="whitespace-nowrap font-medium text-[#544d42] dark:text-[#a69e91]">
+                  <span className="whitespace-nowrap font-medium text-[#525252] dark:text-[#8a8a8a]">
                     {formatReadTime(readTimeMinutes, lang)}
                   </span>
                 </div>
@@ -857,8 +856,8 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                       : 'text-[15px] sm:text-base'
                   } ${
                     idx === 0
-                      ? 'font-medium text-[#121110] dark:text-[#f5f2eb] pb-4 border-b border-[#e5ded1]/80 dark:border-[#302b26]/80'
-                      : 'text-[#3d372e] dark:text-[#d6cfc4]'
+                      ? 'font-medium text-[#131722] dark:text-[#e5e5e5] pb-4 border-b border-[#e5e5e5]/80 dark:border-[#2a2e39]/80'
+                      : 'text-[#363a45] dark:text-[#e5e5e5]'
                   }`}
                 >
                   {para}
@@ -867,8 +866,8 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
             </div>
 
             {/* Article Footer Attribution */}
-            <div className="pt-3.5 mt-2 border-t border-[#e5ded1] dark:border-[#302b26] flex items-center justify-between gap-2 flex-wrap text-xs">
-              <div className="flex items-center gap-1.5 text-[11px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+            <div className="pt-3.5 mt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-between gap-2 flex-wrap text-xs">
+              <div className="flex items-center gap-1.5 text-[11px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                 <span>
                   {lang === 'us' ? 'Official Financial News Feed' : 'Feed Berita Finansial Resmi'} · {sourceName}
@@ -881,12 +880,12 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
           {/* Related Articles Section - Symmetrical Equal-Height 3-Column Grid */}
           {relatedArticles.length > 0 && (
             <div className="space-y-3 pt-1">
-              <div className="flex items-center justify-between border-b border-[#ded6c5] dark:border-[#302b26] pb-2">
-                <h3 className="text-xs font-bold uppercase text-[#121110] dark:text-[#f5f2eb] tracking-wider font-mono-num flex items-center gap-1.5">
+              <div className="flex items-center justify-between border-b border-[#e5e5e5] dark:border-[#2a2e39] pb-2">
+                <h3 className="text-xs font-bold uppercase text-[#131722] dark:text-[#e5e5e5] tracking-wider font-mono-num flex items-center gap-1.5">
                   <Flame className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                   <span>{lang === 'us' ? 'Related News & Analysis' : 'Berita & Analisis Terkait'}</span>
                 </h3>
-                <span className="text-[11px] text-[#716d66] dark:text-[#a69e91] font-mono-num font-semibold tabular-nums">
+                <span className="text-[11px] text-[#737373] dark:text-[#8a8a8a] font-mono-num font-semibold tabular-nums">
                   {relatedArticles.length} {lang === 'us' ? 'Articles' : 'Analisis'}
                 </span>
               </div>
@@ -909,16 +908,16 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
                       className="absolute -right-2.5 -bottom-3 z-0"
                     />
                     <div className="relative z-10 w-full">
-                      <div className="flex items-center justify-between text-[10.5px] text-[#716d66] dark:text-[#a69e91] mb-2 gap-1.5 font-mono-num">
-                        <span className="font-bold uppercase text-[#121110] dark:text-[#f5f2eb] truncate">{rel.source}</span>
+                      <div className="flex items-center justify-between text-[10.5px] text-[#737373] dark:text-[#8a8a8a] mb-2 gap-1.5 font-mono-num">
+                        <span className="font-bold uppercase text-[#131722] dark:text-[#e5e5e5] truncate">{rel.source}</span>
                         <span className="whitespace-nowrap shrink-0 tabular-nums">{formatNewsTimeAgo(rel.published, lang)}</span>
                       </div>
-                      <h4 className="font-bold text-xs text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#c2410c] dark:group-hover:text-[#fdba74] line-clamp-3 leading-snug font-sans transition-colors">
+                      <h4 className="font-bold text-xs text-[#131722] dark:text-[#e5e5e5] group-hover:text-[#c2410c] dark:group-hover:text-[#fdba74] line-clamp-3 leading-snug font-sans transition-colors">
                         {lang === 'us' ? rel.title : (rel.titleId || rel.title)}
                       </h4>
                     </div>
 
-                    <div className="relative z-10 w-full flex items-center justify-between pt-2.5 mt-3 border-t border-[#e5ded1] dark:border-[#302b26] text-[10.5px] font-bold text-[#c2410c] dark:text-[#fdba74] font-mono-num">
+                    <div className="relative z-10 w-full flex items-center justify-between pt-2.5 mt-3 border-t border-[#e5e5e5] dark:border-[#2a2e39] text-[10.5px] font-bold text-[#c2410c] dark:text-[#fdba74] font-mono-num">
                       <span className="uppercase">{lang === 'us' ? 'READ FULL' : 'BACA LENGKAP'}</span>
                       <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform shrink-0" />
                     </div>

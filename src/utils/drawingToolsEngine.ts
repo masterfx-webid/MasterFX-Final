@@ -2663,7 +2663,7 @@ export function normalizeHarmonicPatternConfig(
   toolId?: string
 ): HarmonicPatternConfig {
   const base: HarmonicPatternConfig = {
-    labelColor: cfg?.labelColor || '#faf7ef',
+    labelColor: cfg?.labelColor || '#ffffff',
     fontSize: typeof cfg?.fontSize === 'number' ? cfg.fontSize : toolId === 'head_shoulders' ? 8 : 9,
     bold: Boolean(cfg?.bold),
     italic: Boolean(cfg?.italic),
@@ -2755,7 +2755,7 @@ export function normalizePositionToolConfig(
     targetFillOpacity: typeof cfg?.targetFillOpacity === 'number' ? cfg.targetFillOpacity : 0.2,
     stopFillColor: cfg?.stopFillColor || '#f23645',
     stopFillOpacity: typeof cfg?.stopFillOpacity === 'number' ? cfg.stopFillOpacity : 0.2,
-    textColor: cfg?.textColor || '#faf7ef',
+    textColor: cfg?.textColor || '#ffffff',
     fontSize: typeof cfg?.fontSize === 'number' ? cfg.fontSize : 12,
     alwaysShowStats: Boolean(cfg?.alwaysShowStats),
     compactStats: typeof cfg?.compactStats === 'boolean' ? cfg.compactStats : false,
@@ -2768,18 +2768,18 @@ export function normalizePositionToolConfig(
 
 export function normalizeForecastConfig(cfg?: Partial<ForecastConfig> | null): ForecastConfig {
   return {
-    sourceTextColor: cfg?.sourceTextColor || '#faf7ef',
-    sourceBgColor: cfg?.sourceBgColor || '#121110',
+    sourceTextColor: cfg?.sourceTextColor || '#ffffff',
+    sourceBgColor: cfg?.sourceBgColor || '#131722',
     sourceBgOpacity: typeof cfg?.sourceBgOpacity === 'number' ? cfg.sourceBgOpacity : 0.9,
     sourceBorderColor: cfg?.sourceBorderColor || '#525866',
-    targetTextColor: cfg?.targetTextColor || '#faf7ef',
+    targetTextColor: cfg?.targetTextColor || '#ffffff',
     targetBgColor: cfg?.targetBgColor || '#64748b',
     targetBgOpacity: typeof cfg?.targetBgOpacity === 'number' ? cfg.targetBgOpacity : 0.88,
     targetBorderColor: cfg?.targetBorderColor || '#64748b',
-    successTextColor: cfg?.successTextColor || '#faf7ef',
+    successTextColor: cfg?.successTextColor || '#ffffff',
     successBgColor: cfg?.successBgColor || '#089981',
     successBgOpacity: typeof cfg?.successBgOpacity === 'number' ? cfg.successBgOpacity : 0.88,
-    failTextColor: cfg?.failTextColor || '#faf7ef',
+    failTextColor: cfg?.failTextColor || '#ffffff',
     failBgColor: cfg?.failBgColor || '#f23645',
     failBgOpacity: typeof cfg?.failBgOpacity === 'number' ? cfg.failBgOpacity : 0.88,
   };
@@ -2899,7 +2899,7 @@ export function normalizeVolumeProfileConfig(
     valWidth: typeof cfg?.valWidth === 'number' ? cfg.valWidth : 1,
     valStyle: cfg?.valStyle || 'DASHED',
     showPoc: typeof cfg?.showPoc === 'boolean' ? cfg.showPoc : true,
-    pocColor: cfg?.pocColor || (isAvp ? '#eb440f' : '#1f1d1a'),
+    pocColor: cfg?.pocColor || (isAvp ? '#eb440f' : '#1e222d'),
     pocWidth: typeof cfg?.pocWidth === 'number' ? cfg.pocWidth : (isAvp ? 1 : 2.1),
     pocStyle: cfg?.pocStyle || 'SOLID',
     showDevPoc: typeof cfg?.showDevPoc === 'boolean' ? cfg.showDevPoc : false,
@@ -2924,7 +2924,7 @@ export function normalizeRangeToolConfig(cfg?: Partial<RangeToolConfig> | null):
     borderWidth: typeof cfg?.borderWidth === 'number' ? cfg.borderWidth : 1,
     borderLineStyle: cfg?.borderLineStyle || 'SOLID',
     labelBgEnabled: typeof cfg?.labelBgEnabled === 'boolean' ? cfg.labelBgEnabled : true,
-    labelBgColor: cfg?.labelBgColor || '#121110',
+    labelBgColor: cfg?.labelBgColor || '#131722',
     labelBgOpacity: typeof cfg?.labelBgOpacity === 'number' ? cfg.labelBgOpacity : 0.9,
   };
 }
@@ -2956,10 +2956,10 @@ export function normalizeAnnotationConfig(
     textBgColor:
       cfg?.textBgColor ||
       (isCallout || isTable || isNote
-        ? '#faf7ef'
+        ? '#ffffff'
         : isPriceLabel || isPriceNote || isComment || isSignpost
-          ? '#121110'
-          : '#faf7ef'),
+          ? '#131722'
+          : '#ffffff'),
     textBgOpacity:
       typeof cfg?.textBgOpacity === 'number'
         ? cfg.textBgOpacity
@@ -2976,7 +2976,7 @@ export function normalizeAnnotationConfig(
       cfg?.textBorderColor ||
       (isPriceLabel || isPriceNote || isComment || isSignpost
         ? '#525866'
-        : '#ded6c5'),
+        : '#e0e3eb'),
     textBorderWidth: typeof cfg?.textBorderWidth === 'number' ? cfg.textBorderWidth : 1,
     textBorderStyle: cfg?.textBorderStyle || 'SOLID',
     textWrap: Boolean(cfg?.textWrap),
@@ -3751,9 +3751,9 @@ export function applyLastToolStyleToStroke(
       stroke.toolId === 'price_label' ||
       stroke.toolId === 'price_note' ||
       stroke.toolId === 'signpost'
-        ? '#faf7ef'
+        ? '#ffffff'
         : ['callout', 'table', 'note', 'text', 'anchored_text', 'pin'].includes(stroke.toolId || '')
-          ? '#121110'
+          ? '#131722'
           : undefined),
     fontSize:
       typeof stroke.fontSize === 'number'
@@ -4032,9 +4032,9 @@ export function resetStrokeStyleToDefault(stroke: EnginePenStroke): EnginePenStr
       ['price_range', 'date_range', 'date_price_range', 'forecast'].includes(id),
     textColor:
       id === 'comment' || id === 'price_label' || id === 'price_note' || id === 'signpost'
-        ? '#faf7ef'
+        ? '#ffffff'
         : ['callout', 'table', 'note', 'text', 'anchored_text', 'pin'].includes(id)
-          ? '#121110'
+          ? '#131722'
           : undefined,
     fontSize:
       ['note', 'callout', 'comment'].includes(id)

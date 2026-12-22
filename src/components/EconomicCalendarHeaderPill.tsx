@@ -61,15 +61,15 @@ export const EconomicCalendarHeaderPill: React.FC<EconomicCalendarHeaderPillProp
       }
       className={`pointer-events-auto shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-black transition-all cursor-pointer rounded-lg select-none h-[28px] uppercase font-mono-num ${
         nearestHighEvent && countdown?.isUrgent
-          ? 'bg-[#dc2626] text-[#faf7ef] border border-[#dc2626]'
+          ? 'bg-[#dc2626] text-[#ffffff] border border-[#dc2626]'
           : nearestHighEvent
           ? 'fintech-chip text-[#ea580c] dark:text-[#fb923c]'
-          : 'fintech-chip text-[#121110] dark:text-[#f5f2eb]'
+          : 'fintech-chip text-[#131722] dark:text-[#e5e5e5]'
       }`}
     >
       {nearestHighEvent ? (
         <>
-          <Flame className={`w-3 h-3 shrink-0 ${countdown?.isUrgent ? 'text-[#faf7ef] fill-[#faf7ef]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />
+          <Flame className={`w-3 h-3 shrink-0 ${countdown?.isUrgent ? 'text-[#ffffff] fill-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />
           <span className="font-mono-num text-[10px] font-black leading-none">
             {nearestHighEvent.currency} {countdown?.text}
           </span>

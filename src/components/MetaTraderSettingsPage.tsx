@@ -296,7 +296,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
     <form id="metatrader_page_connect_form" onSubmit={handleConnectSubmit} className="space-y-4">
       {/* Platform Selection */}
       <div>
-        <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] mb-1.5 tracking-wider">
+        <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
           Pilih Platform Terminal
         </label>
         <div className="grid grid-cols-2 gap-2.5">
@@ -306,14 +306,14 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
             className={`flex items-center justify-center gap-2 p-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer border fintech-subcard ${
               selectedPlatform === 'mt4'
                 ? 'text-[#ea580c] dark:text-[#fb923c] border-[#ea580c]/55'
-                : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
             }`}
           >
             <span
               className={`font-mono-num text-sm sm:text-base font-black ${
                 selectedPlatform === 'mt4'
                   ? 'text-[#ea580c] dark:text-[#fb923c]'
-                  : 'text-[#121110] dark:text-[#f5f2eb]'
+                  : 'text-[#131722] dark:text-[#e5e5e5]'
               }`}
             >
               MT4
@@ -326,14 +326,14 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
             className={`flex items-center justify-center gap-2 p-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer border fintech-subcard ${
               selectedPlatform === 'mt5'
                 ? 'text-[#ea580c] dark:text-[#fb923c] border-[#ea580c]/55'
-                : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
             }`}
           >
             <span
               className={`font-mono-num text-sm sm:text-base font-black ${
                 selectedPlatform === 'mt5'
                   ? 'text-[#ea580c] dark:text-[#fb923c]'
-                  : 'text-[#121110] dark:text-[#f5f2eb]'
+                  : 'text-[#131722] dark:text-[#e5e5e5]'
               }`}
             >
               MT5
@@ -346,7 +346,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
       {/* Cari Broker / Manual Server */}
       <div>
         <div className="flex items-center justify-between mb-1.5 gap-2">
-          <label className="text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] tracking-wider">
+          <label className="text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] tracking-wider">
             {isManualServerMode ? 'Nama Server Broker (Manual)' : 'Cari Broker'}
           </label>
           <div className="flex items-center gap-2">
@@ -377,7 +377,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
         {isManualServerMode ? (
           <div className="space-y-2">
             <div className="relative">
-              <Server className="w-4 h-4 text-[#716d66] dark:text-[#a69e91] absolute left-3.5 top-3" />
+              <Server className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3.5 top-3" />
               <input
                 type="text"
                 value={selectedServerName}
@@ -388,10 +388,10 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                   setSelectedBrokerName(val.split('-')[0] || 'MetaTrader Broker');
                 }}
                 placeholder="Contoh: Exness-MT5Trial7, ICMarketsSC-MT5-2"
-                className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 pl-10 rounded-xl text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] font-mono-num placeholder-[#a69e91] outline-none select-text"
+                className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 pl-10 rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] font-mono-num placeholder-[#8a8a8a] outline-none select-text"
               />
             </div>
-            <p className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
+            <p className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a]">
               Masukkan nama server persis seperti yang tampil di terminal{' '}
               {selectedPlatform.toUpperCase()} Anda.
             </p>
@@ -404,14 +404,14 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                 value={brokerSearchQuery}
                 onChange={(e) => handleSearchBrokers(e.target.value)}
                 placeholder="Ketik nama broker (cth: Exness, RoboForex, IC Markets)..."
-                className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 pl-10 pr-9 rounded-xl text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none select-text"
+                className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 pl-10 pr-9 rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
               />
-              <Search className="w-4 h-4 text-[#716d66] dark:text-[#a69e91] absolute left-3.5 top-3" />
+              <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3.5 top-3" />
               {brokerSearchQuery && (
                 <button
                   type="button"
                   onClick={() => handleSearchBrokers('')}
-                  className="absolute right-3 top-2.5 p-1 text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] cursor-pointer"
+                  className="absolute right-3 top-2.5 p-1 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer"
                   title="Hapus pencarian"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -422,20 +422,20 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
             {!selectedBroker ? (
               brokerSearchQuery.trim().length >= 2 ? (
                 <div className="mt-2.5">
-                  <div className="text-[11px] font-bold text-[#544d42] dark:text-[#a69e91] mb-1.5 flex items-center justify-between">
+                  <div className="text-[11px] font-bold text-[#525252] dark:text-[#8a8a8a] mb-1.5 flex items-center justify-between">
                     {isSearchingBrokers ? (
                       <SkeletonLine className="h-3.5 w-36" />
                     ) : (
                       <span>Daftar Broker ({brokerSearchResults.length} ditemukan):</span>
                     )}
-                    <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">
+                    <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">
                       Klik untuk memilih
                     </span>
                   </div>
                   {isSearchingBrokers ? (
                     <BrokerSearchSkeleton count={4} />
                   ) : brokerSearchResults.length > 0 ? (
-                    <div className="space-y-1.5 max-h-44 overflow-y-auto p-1.5 border border-[#ded6c5] dark:border-[#302b26] rounded-xl bg-[#f4efe4] dark:bg-[#201d1a]">
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto p-1.5 border border-[#e5e5e5] dark:border-[#2a2e39] rounded-xl bg-[#f0f0f0] dark:bg-[#2a2e39]">
                       {brokerSearchResults.map((broker) => (
                         <div
                           key={broker.companyName}
@@ -443,14 +443,14 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                           className="p-2.5 rounded-xl flex items-center justify-between cursor-pointer text-xs fintech-card hover:border-[#ea580c]/40 transition-all group"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-7 h-7 rounded-lg bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] flex items-center justify-center shrink-0">
-                              <Building2 className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#ea580c]" />
+                            <div className="w-7 h-7 rounded-lg bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-center shrink-0">
+                              <Building2 className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5] group-hover:text-[#ea580c]" />
                             </div>
                             <div className="min-w-0">
-                              <p className="font-extrabold text-[#121110] dark:text-[#f5f2eb] truncate">
+                              <p className="font-extrabold text-[#131722] dark:text-[#e5e5e5] truncate">
                                 {broker.companyName}
                               </p>
-                              <p className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+                              <p className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
                                 {broker.results.length} server {selectedPlatform.toUpperCase()}
                               </p>
                             </div>
@@ -463,7 +463,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                       ))}
                     </div>
                   ) : (
-                    <div className="p-3 fintech-subcard rounded-xl text-center text-xs text-[#716d66] dark:text-[#a69e91]">
+                    <div className="p-3 fintech-subcard rounded-xl text-center text-xs text-[#737373] dark:text-[#8a8a8a]">
                       Tidak ada broker yang cocok dengan &quot;{brokerSearchQuery}&quot;.
                     </div>
                   )}
@@ -472,17 +472,17 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
             ) : (
               <div className="mt-2.5 p-3 rounded-xl fintech-subcard flex items-center justify-between">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-7.5 h-7.5 rounded-lg bg-[#faf7ef] dark:bg-[#181614] border border-[#ded6c5] dark:border-[#302b26] flex items-center justify-center shrink-0">
+                  <div className="w-7.5 h-7.5 rounded-lg bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-center shrink-0">
                     <CheckCircle2 className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
                   </div>
                   <div className="min-w-0">
-                    <span className="text-[9.5px] font-mono-num font-bold uppercase text-[#716d66] dark:text-[#a69e91] block leading-none mb-0.5">
+                    <span className="text-[9.5px] font-mono-num font-bold uppercase text-[#737373] dark:text-[#8a8a8a] block leading-none mb-0.5">
                       Broker Terpilih:
                     </span>
-                    <p className="text-xs font-black text-[#121110] dark:text-[#f5f2eb] truncate">
+                    <p className="text-xs font-black text-[#131722] dark:text-[#e5e5e5] truncate">
                       {selectedBroker.companyName}
                     </p>
-                    <span className="text-[10px] text-[#544d42] dark:text-[#a69e91] font-mono-num">
+                    <span className="text-[10px] text-[#525252] dark:text-[#8a8a8a] font-mono-num">
                       {selectedBroker.results.length} server tersedia
                     </span>
                   </div>
@@ -496,7 +496,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                     setSelectedServerHost('');
                     setServerSearchQuery('');
                   }}
-                  className="px-2.5 py-1.5 text-[10px] font-bold uppercase rounded-lg fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb] cursor-pointer shrink-0"
+                  className="px-2.5 py-1.5 text-[10px] font-bold uppercase rounded-lg fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5] cursor-pointer shrink-0"
                 >
                   Ganti Broker
                 </button>
@@ -510,10 +510,10 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
       {!isManualServerMode && selectedBroker && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between mb-1">
-            <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] tracking-wider">
+            <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] tracking-wider">
               Pilih Server {selectedBroker.companyName}
             </label>
-            <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+            <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
               {filteredServers.length !== selectedBroker.results.length
                 ? `${filteredServers.length} / ${selectedBroker.results.length} Server`
                 : `${selectedBroker.results.length} Server`}
@@ -521,19 +521,19 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
           </div>
 
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[#716d66] dark:text-[#a69e91] pointer-events-none" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[#737373] dark:text-[#8a8a8a] pointer-events-none" />
             <input
               type="text"
               value={serverSearchQuery}
               onChange={(e) => setServerSearchQuery(e.target.value)}
               placeholder="Cari server (cth: Trial7, Real43, Demo)..."
-              className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-8.5 pr-8 py-2 rounded-xl text-xs text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none select-text"
+              className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-8.5 pr-8 py-2 rounded-xl text-xs text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
             />
             {serverSearchQuery && (
               <button
                 type="button"
                 onClick={() => setServerSearchQuery('')}
-                className="absolute right-2.5 top-2 text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] cursor-pointer p-0.5"
+                className="absolute right-2.5 top-2 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer p-0.5"
                 title="Hapus pencarian server"
               >
                 <X className="w-3.5 h-3.5" />
@@ -553,19 +553,19 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                       className={`p-2.5 rounded-xl flex items-center justify-between cursor-pointer text-xs transition-all border ${
                         isSelected
                           ? `${BTN_ACTIVE_FINTECH} font-bold`
-                          : 'fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
+                          : 'fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
                       }`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <Server
                           className={`w-3.5 h-3.5 shrink-0 ${
-                            isSelected ? 'text-[#faf7ef]' : 'text-[#716d66] dark:text-[#a69e91]'
+                            isSelected ? 'text-[#ffffff]' : 'text-[#737373] dark:text-[#8a8a8a]'
                           }`}
                         />
                         <div className="min-w-0">
                           <p
                             className={`font-extrabold text-xs truncate ${
-                              isSelected ? 'text-[#faf7ef]' : 'text-[#121110] dark:text-[#f5f2eb]'
+                              isSelected ? 'text-[#ffffff]' : 'text-[#131722] dark:text-[#e5e5e5]'
                             }`}
                           >
                             {server.name}
@@ -573,8 +573,8 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                           <p
                             className={`text-[10px] truncate ${
                               isSelected
-                                ? 'text-[#faf7ef]/90 font-semibold'
-                                : 'text-[#716d66] dark:text-[#a69e91]'
+                                ? 'text-[#ffffff]/90 font-semibold'
+                                : 'text-[#737373] dark:text-[#8a8a8a]'
                             }`}
                           >
                             Server Resmi • Port 443
@@ -589,7 +589,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                             <Check className="w-3 h-3" /> Terpilih
                           </span>
                         ) : (
-                          <span className="text-[#716d66] dark:text-[#a69e91]">Pilih</span>
+                          <span className="text-[#737373] dark:text-[#8a8a8a]">Pilih</span>
                         )}
                       </div>
                     </div>
@@ -597,12 +597,12 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                 })}
               </div>
             ) : (
-              <div className="p-3 fintech-subcard rounded-xl text-center text-xs text-[#716d66] dark:text-[#a69e91]">
+              <div className="p-3 fintech-subcard rounded-xl text-center text-xs text-[#737373] dark:text-[#8a8a8a]">
                 Tidak ada server yang cocok dengan &quot;{serverSearchQuery}&quot;.
               </div>
             )
           ) : (
-            <div className="p-3 fintech-subcard rounded-xl text-center text-xs text-[#716d66] dark:text-[#a69e91]">
+            <div className="p-3 fintech-subcard rounded-xl text-center text-xs text-[#737373] dark:text-[#8a8a8a]">
               Tidak ada server yang terdaftar untuk broker ini.
             </div>
           )}
@@ -619,7 +619,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
       {/* Login ID & Password */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] mb-1.5 tracking-wider">
+          <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
             Nomor Akun (Login ID)
           </label>
           <input
@@ -628,11 +628,11 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
             value={accountNumber}
             onChange={(e) => setAccountNumber(e.target.value)}
             placeholder="Contoh: 50047695"
-            className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] font-mono-num placeholder-[#a69e91] outline-none select-text"
+            className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] font-mono-num placeholder-[#8a8a8a] outline-none select-text"
           />
         </div>
         <div>
-          <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] mb-1.5 tracking-wider">
+          <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
             Password Akun (Trading / Investor)
           </label>
           <div className="relative">
@@ -642,12 +642,12 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Password Trading / Investor"
-              className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 pr-10 rounded-xl text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none select-text"
+              className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 pr-10 rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
             />
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-2.5 text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] cursor-pointer p-0.5"
+              className="absolute right-3 top-2.5 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer p-0.5"
               aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
             >
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -658,33 +658,33 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
 
       {/* Keterangan Login Trading vs Investor */}
       <div className="p-3 fintech-subcard rounded-xl space-y-2">
-        <span className="text-[10.5px] font-black uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb] block">
+        <span className="text-[10.5px] font-black uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] block">
           Keterangan Login Akun MetaTrader
         </span>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-          <div className="p-2.5 rounded-lg bg-[#faf7ef] dark:bg-[#181614] border border-[#ded6c5] dark:border-[#302b26]">
+          <div className="p-2.5 rounded-lg bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39]">
             <div className="flex items-center justify-between gap-1.5 mb-1">
-              <span className="font-extrabold text-[#121110] dark:text-[#f5f2eb]">
+              <span className="font-extrabold text-[#131722] dark:text-[#e5e5e5]">
                 Akun Trading
               </span>
               <span className="px-1.5 py-0.5 rounded text-[9.5px] font-mono-num font-black uppercase fintech-badge-green">
                 Untuk Order
               </span>
             </div>
-            <p className="text-[10.5px] leading-snug text-[#716d66] dark:text-[#a69e91]">
+            <p className="text-[10.5px] leading-snug text-[#737373] dark:text-[#8a8a8a]">
               Login pakai Trading Password untuk buka posisi, ubah SL/TP, dan tutup order.
             </p>
           </div>
-          <div className="p-2.5 rounded-lg bg-[#faf7ef] dark:bg-[#181614] border border-[#ded6c5] dark:border-[#302b26]">
+          <div className="p-2.5 rounded-lg bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39]">
             <div className="flex items-center justify-between gap-1.5 mb-1">
-              <span className="font-extrabold text-[#121110] dark:text-[#f5f2eb]">
+              <span className="font-extrabold text-[#131722] dark:text-[#e5e5e5]">
                 Akun Investor
               </span>
               <span className="px-1.5 py-0.5 rounded text-[9.5px] font-mono-num font-black uppercase fintech-badge-amber">
                 Read Only
               </span>
             </div>
-            <p className="text-[10.5px] leading-snug text-[#716d66] dark:text-[#a69e91]">
+            <p className="text-[10.5px] leading-snug text-[#737373] dark:text-[#8a8a8a]">
               Login pakai password Investor untuk melihat saldo, jurnal, dan pair tanpa akses order.
             </p>
           </div>
@@ -692,13 +692,13 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
       </div>
 
       {/* Security Info Card */}
-      <div className="p-3.5 fintech-subcard rounded-xl text-[11px] text-[#544d42] dark:text-[#a69e91] flex items-start gap-2.5">
+      <div className="p-3.5 fintech-subcard rounded-xl text-[11px] text-[#525252] dark:text-[#8a8a8a] flex items-start gap-2.5">
         <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
         <div>
-          <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mb-0.5">
+          <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mb-0.5">
             Keamanan Koneksi &amp; Privasi Akun
           </span>
-          <p className="leading-relaxed text-[#716d66] dark:text-[#a69e91]">
+          <p className="leading-relaxed text-[#737373] dark:text-[#8a8a8a]">
             Terhubung langsung ke server resmi broker melalui jalur terenkripsi (Port 443). Kredensial hanya digunakan untuk sinkronisasi terminal dan eksekusi sesuai izin akun, serta dapat diputuskan kapan saja.
           </p>
         </div>
@@ -728,7 +728,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
           <AlertCircle className="w-4 h-4 text-[#dc2626] dark:text-[#f87171] shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0">
             <p className="font-bold text-[#dc2626] dark:text-[#f87171]">Status Koneksi Broker</p>
-            <p className="mt-0.5 text-[#544d42] dark:text-[#d6cfc4] break-words">
+            <p className="mt-0.5 text-[#525252] dark:text-[#e5e5e5] break-words">
               {connectionError}
             </p>
           </div>
@@ -760,10 +760,10 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                 <MetaTraderIcon className="w-5 h-5" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-mono-num font-extrabold text-[#121110] dark:text-[#f5f2eb] leading-tight">
+                <div className="text-[13px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight">
                   {session.platform.toUpperCase()} #{session.accountNumber}
                 </div>
-                <div className="text-[10.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug break-words">
+                <div className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
                   {session.brokerName}
                   {session.server ? ` · ${session.server}` : ''}
                 </div>
@@ -788,34 +788,34 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10.5px] font-mono-num">
               <div className="fintech-subcard rounded-xl p-2.5 flex flex-col justify-between gap-0.5">
-                <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase tracking-wider">
+                <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase tracking-wider">
                   Saldo
                 </span>
-                <span className="font-bold text-[11.5px] text-[#121110] dark:text-[#f5f2eb] tabular-nums leading-tight break-words">
+                <span className="font-bold text-[11.5px] text-[#131722] dark:text-[#e5e5e5] tabular-nums leading-tight break-words">
                   {formatBalance(summary.balance)} {summary.currency}
                 </span>
               </div>
               <div className="fintech-subcard rounded-xl p-2.5 flex flex-col justify-between gap-0.5">
-                <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase tracking-wider">
+                <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase tracking-wider">
                   Ekuitas
                 </span>
-                <span className="font-bold text-[11.5px] text-[#121110] dark:text-[#f5f2eb] tabular-nums leading-tight break-words">
+                <span className="font-bold text-[11.5px] text-[#131722] dark:text-[#e5e5e5] tabular-nums leading-tight break-words">
                   {formatBalance(summary.equity)} {summary.currency}
                 </span>
               </div>
               <div className="fintech-subcard rounded-xl p-2.5 flex flex-col justify-between gap-0.5">
-                <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase tracking-wider">
+                <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase tracking-wider">
                   Margin Bebas
                 </span>
-                <span className="font-bold text-[11.5px] text-[#121110] dark:text-[#f5f2eb] tabular-nums leading-tight break-words">
+                <span className="font-bold text-[11.5px] text-[#131722] dark:text-[#e5e5e5] tabular-nums leading-tight break-words">
                   {formatBalance(summary.freeMargin)} {summary.currency}
                 </span>
               </div>
               <div className="fintech-subcard rounded-xl p-2.5 flex flex-col justify-between gap-0.5">
-                <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase tracking-wider">
+                <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase tracking-wider">
                   Leverage
                 </span>
-                <span className="font-bold text-[11.5px] text-[#121110] dark:text-[#f5f2eb] tabular-nums leading-tight">
+                <span className="font-bold text-[11.5px] text-[#131722] dark:text-[#e5e5e5] tabular-nums leading-tight">
                   1:{summary.leverage || 100}
                 </span>
               </div>
@@ -840,7 +840,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
-                  <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] truncate">
+                  <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] truncate">
                     Deteksi HMR · {resolvedHmr.profile.displayName}
                   </span>
                 </div>
@@ -864,10 +864,10 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                           : 'NORMAL'}
                 </span>
               </div>
-              <p className="text-[11px] font-sans font-semibold text-[#121110] dark:text-[#f5f2eb] leading-snug">
+              <p className="text-[11px] font-sans font-semibold text-[#131722] dark:text-[#e5e5e5] leading-snug">
                 {resolvedHmr.headline}
               </p>
-              <p className="text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+              <p className="text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
                 {resolvedHmr.summaryText}
               </p>
             </div>
@@ -899,11 +899,11 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
-              <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91]">
+              <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a]">
                 AKUN TERSIMPAN ({savedAccounts.length})
               </span>
             </div>
-            <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
+            <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
               1-tap sambungkan
             </span>
           </div>
@@ -925,16 +925,16 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                         <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black font-mono-num uppercase fintech-badge">
                           {acc.platform.toUpperCase()}
                         </span>
-                        <span className="text-[13px] font-black font-mono-num text-[#121110] dark:text-[#f5f2eb]">
+                        <span className="text-[13px] font-black font-mono-num text-[#131722] dark:text-[#e5e5e5]">
                           {acc.accountNumber}
                         </span>
                       </div>
                       {typeof acc.lastBalance === 'number' && (
-                        <div className="text-[11.5px] font-bold font-mono-num text-[#121110] dark:text-[#f5f2eb] mt-1 tabular-nums">
+                        <div className="text-[11.5px] font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-1 tabular-nums">
                           {formatBalance(acc.lastBalance)} {acc.lastCurrency || 'USD'}
                         </div>
                       )}
-                      <p className="text-[10.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug break-words">
+                      <p className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
                         {acc.brokerName} • {acc.serverName}
                       </p>
                     </div>
@@ -951,7 +951,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                       type="button"
                       disabled={isConnecting}
                       onClick={() => handleRemoveSavedAccount(acc)}
-                      className="w-full h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#716d66] hover:text-[#dc2626] dark:text-[#a69e91] dark:hover:text-[#f87171] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="w-full h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a] dark:hover:text-[#f87171] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Hapus dari Daftar Tersimpan</span>
@@ -970,7 +970,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                         type="button"
                         disabled={isConnecting}
                         onClick={() => handleRemoveSavedAccount(acc)}
-                        className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#716d66] hover:text-[#dc2626] dark:text-[#a69e91] dark:hover:text-[#f87171] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a] dark:hover:text-[#f87171] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Hapus</span>
@@ -997,14 +997,14 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
             className="w-full flex items-center justify-between gap-2.5 text-left cursor-pointer"
           >
             <div className="min-w-0 flex-1">
-              <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91] block">
+              <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a] block">
                 HUBUNGKAN AKUN METATRADER BARU
               </span>
-              <span className="text-[11px] font-sans text-[#544d42] dark:text-[#d6cfc4] block mt-0.5 leading-snug">
+              <span className="text-[11px] font-sans text-[#525252] dark:text-[#e5e5e5] block mt-0.5 leading-snug">
                 Login dengan akun MT4/MT5 lain atau perbarui ke Trading Password
               </span>
             </div>
-            <div className="w-8 h-8 rounded-lg fintech-pill-inactive flex items-center justify-center shrink-0 text-[#544d42] dark:text-[#d6cfc4]">
+            <div className="w-8 h-8 rounded-lg fintech-pill-inactive flex items-center justify-center shrink-0 text-[#525252] dark:text-[#e5e5e5]">
               {showAddForm ? (
                 <ChevronUp className="w-4 h-4" />
               ) : (
@@ -1014,7 +1014,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
           </button>
 
           {showAddForm && (
-            <div className="pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+            <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
               {renderConnectionForm()}
             </div>
           )}
@@ -1024,7 +1024,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
           aria-label="Hubungkan Akun MetaTrader Baru"
           className="fintech-card rounded-2xl p-4 flex flex-col gap-3"
         >
-          <div className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91]">
+          <div className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a]">
             HUBUNGKAN AKUN METATRADER
           </div>
           {renderConnectionForm()}

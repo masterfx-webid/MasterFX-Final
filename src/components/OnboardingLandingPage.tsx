@@ -362,10 +362,9 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
     <MotionConfig reducedMotion="user">
       <div
         translate="no"
-        className="fixed inset-0 z-[9999] bg-[#f6f2e9] dark:bg-[#11100e] text-[#121110] dark:text-[#f5f2eb] flex flex-col overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] selection:bg-[#ea580c] selection:text-[#faf7ef]"
+        className="fixed inset-0 z-[9999] bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] flex flex-col overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] selection:bg-[#ea580c] selection:text-[#ffffff]"
       >
         {/* Background Ledger Lines Texture */}
-        <div className="absolute inset-0 pointer-events-none opacity-15 editorial-ledger-lines" />
 
         {/* Subtle GPU-Composited Ambient Editorial Glows */}
         <motion.div
@@ -394,7 +393,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                 }
           }
           transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute -bottom-32 -left-32 w-80 h-80 rounded-full bg-[#121110]/6 dark:bg-[#ea580c]/6 blur-3xl pointer-events-none will-change-transform"
+          className="absolute -bottom-32 -left-32 w-80 h-80 rounded-full bg-[#131722]/6 dark:bg-[#ea580c]/6 blur-3xl pointer-events-none will-change-transform"
         />
 
         {/* Floating Split-Capsule Top Header Bar */}
@@ -412,7 +411,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                 rounded="full"
                 className="w-[34px] h-[34px] sm:w-[36px] sm:h-[36px] shrink-0"
               />
-              <span className="font-sans font-extrabold text-[13px] sm:text-sm tracking-tight text-[#121110] dark:text-[#f5f2eb] uppercase whitespace-nowrap shrink-0">
+              <span className="font-sans font-extrabold text-[13px] sm:text-sm tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase whitespace-nowrap shrink-0">
                 MasterFX
               </span>
             </motion.div>
@@ -435,10 +434,10 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                     onClick={() => handleGoToStep(idx)}
                     className={`relative flex items-center gap-1.5 h-[38px] px-3.5 text-[11.5px] font-bold rounded-full transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       isActive
-                        ? 'text-[#faf7ef]'
+                        ? 'text-[#ffffff]'
                         : isCompleted
-                        ? 'text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
-                        : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                        ? 'text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                        : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                     }`}
                   >
                     {isActive && (
@@ -467,7 +466,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
               <button
                 type="button"
                 onClick={handleSkipTour}
-                className="group h-[36px] sm:h-[38px] px-3.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-[#544d42] dark:text-[#d6cfc4] hover:text-[#ea580c] dark:hover:text-[#fb923c] rounded-full hover:bg-[#ede7db]/70 dark:hover:bg-[#2a251f] transition-colors flex items-center gap-0.5 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                className="group h-[36px] sm:h-[38px] px-3.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-[#525252] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] rounded-full hover:bg-[#f0f0f0]/70 dark:hover:bg-[#2a2e39] transition-colors flex items-center gap-0.5 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
                 title="Lewati Pengenalan"
               >
                 <span>Lewati</span>
@@ -539,7 +538,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                       className="w-full max-w-sm sm:max-w-md mt-2.5 flex items-center justify-between gap-2 px-3 py-2 rounded-xl fintech-card text-[10.5px] sm:text-[11px] font-mono-num"
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-bold text-[#121110] dark:text-[#f5f2eb] shrink-0">
+                        <span className="font-bold text-[#131722] dark:text-[#e5e5e5] shrink-0">
                           XAU/USD
                         </span>
                         <motion.span
@@ -572,12 +571,12 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                         </span>
                       </div>
 
-                      <span aria-hidden="true" className="text-[#c8beab] dark:text-[#3d3730] shrink-0">
+                      <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#363a45] shrink-0">
                         ·
                       </span>
 
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-bold text-[#121110] dark:text-[#f5f2eb] shrink-0">
+                        <span className="font-bold text-[#131722] dark:text-[#e5e5e5] shrink-0">
                           EUR/USD
                         </span>
                         <motion.span
@@ -616,14 +615,14 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                   <div className="lg:col-span-6 flex flex-col justify-center space-y-3 sm:space-y-4">
                     <motion.h1
                       variants={revealItem}
-                      className="font-sans font-extrabold text-[26px] sm:text-3xl lg:text-4xl leading-[1.12] tracking-tight text-[#121110] dark:text-[#f5f2eb] text-balance"
+                      className="font-sans font-extrabold text-[26px] sm:text-3xl lg:text-4xl leading-[1.12] tracking-tight text-[#131722] dark:text-[#e5e5e5] text-balance"
                     >
                       Baca Arah Pasar &amp; Pergerakan Harga Lebih Jelas.
                     </motion.h1>
 
                     <motion.p
                       variants={revealItem}
-                      className="text-xs sm:text-sm text-[#544d42] dark:text-[#cfc8bc] leading-relaxed font-sans"
+                      className="text-xs sm:text-sm text-[#525252] dark:text-[#e5e5e5] leading-relaxed font-sans"
                     >
                       Selamat datang di MasterFX. Nikmati grafik Smart Money Concepts otomatis, Bot Sinyal &amp; Auto-Trade VPS 24/7, koneksi langsung MetaTrader (MT4/MT5), simulator backtest &amp; bar replay, jurnal trading, berita &amp; kalender ekonomi, Live TV, komunitas, hingga asisten analisis dalam satu tempat.
                     </motion.p>
@@ -637,13 +636,13 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                         whileHover={prefersReduced ? undefined : { y: -2 }}
                         whileTap={prefersReduced ? undefined : { scale: 0.99 }}
                         transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-                        className="p-3 fintech-card rounded-2xl transition-colors hover:border-[#c8beab] dark:hover:border-[#494139]"
+                        className="p-3 fintech-card rounded-2xl transition-colors hover:border-[#d4d4d4] dark:hover:border-[#404040]"
                       >
-                        <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-[#121110] dark:text-[#f5f2eb] font-sans mb-1">
+                        <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-[#131722] dark:text-[#e5e5e5] font-sans mb-1">
                           <TrendingUp className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
                           <span>SMC &amp; Sinyal Otomatis</span>
                         </div>
-                        <p className="text-[11px] text-[#544d42] dark:text-[#a69e91] leading-snug">
+                        <p className="text-[11px] text-[#525252] dark:text-[#8a8a8a] leading-snug">
                           Menandai Order Block, FVG, BOS, dan MSS secara otomatis serta memindai sinyal entry lengkap dengan target SL dan TP.
                         </p>
                       </motion.div>
@@ -652,13 +651,13 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                         whileHover={prefersReduced ? undefined : { y: -2 }}
                         whileTap={prefersReduced ? undefined : { scale: 0.99 }}
                         transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-                        className="p-3 fintech-card rounded-2xl transition-colors hover:border-[#c8beab] dark:hover:border-[#494139]"
+                        className="p-3 fintech-card rounded-2xl transition-colors hover:border-[#d4d4d4] dark:hover:border-[#404040]"
                       >
-                        <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-[#121110] dark:text-[#f5f2eb] font-sans mb-1">
+                        <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-[#131722] dark:text-[#e5e5e5] font-sans mb-1">
                           <Zap className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
                           <span>Bot Auto-Trade VPS &amp; MT4/MT5</span>
                         </div>
-                        <p className="text-[11px] text-[#544d42] dark:text-[#a69e91] leading-snug">
+                        <p className="text-[11px] text-[#525252] dark:text-[#8a8a8a] leading-snug">
                           Hubungkan akun MetaTrader dan jalankan Bot Auto-Trade di VPS 24/7 agar eksekusi tetap berjalan meski HP tidak aktif.
                         </p>
                       </motion.div>
@@ -690,14 +689,14 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
 
                     <motion.h2
                       variants={revealItem}
-                      className="font-sans font-extrabold text-xl sm:text-2xl lg:text-3xl leading-snug text-[#121110] dark:text-[#f5f2eb] text-balance"
+                      className="font-sans font-extrabold text-xl sm:text-2xl lg:text-3xl leading-snug text-[#131722] dark:text-[#e5e5e5] text-balance"
                     >
                       Semua Alat Analisis Penting dalam Satu Tampilan.
                     </motion.h2>
 
                     <motion.p
                       variants={revealItem}
-                      className="text-xs sm:text-sm text-[#544d42] dark:text-[#cfc8bc] leading-relaxed font-sans"
+                      className="text-xs sm:text-sm text-[#525252] dark:text-[#e5e5e5] leading-relaxed font-sans"
                     >
                       Semua perangkat trading lengkap dalam satu tampilan: indikator SMC &amp; Bar Replay, Bot Sinyal &amp; Auto-Trade VPS 24/7, koneksi MetaTrader (MT4/MT5), simulator backtest, jurnal trading, kalender ekonomi &amp; Live TV, komunitas, serta asisten analisis.
                     </motion.p>
@@ -718,8 +717,8 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                             }}
                             className={`relative w-full text-left p-2.5 sm:p-3 rounded-2xl border transition-colors cursor-pointer overflow-hidden ${
                               isSel
-                                ? 'border-[#ea580c] text-[#faf7ef]'
-                                : 'fintech-card hover:border-[#c8beab] dark:hover:border-[#494139]'
+                                ? 'border-[#ea580c] text-[#ffffff]'
+                                : 'fintech-card hover:border-[#d4d4d4] dark:hover:border-[#404040]'
                             }`}
                           >
                             {isSel && (
@@ -735,15 +734,15 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                                 <IconComp
                                   className={`w-3.5 h-3.5 shrink-0 mt-0.5 transition-colors ${
                                     isSel
-                                      ? 'text-[#faf7ef]'
-                                      : 'text-[#544d42] dark:text-[#a69e91]'
+                                      ? 'text-[#ffffff]'
+                                      : 'text-[#525252] dark:text-[#8a8a8a]'
                                   }`}
                                 />
                                 <span
                                   className={`font-bold text-xs sm:text-sm tracking-tight font-sans leading-snug ${
                                     isSel
-                                      ? 'text-[#faf7ef]'
-                                      : 'text-[#121110] dark:text-[#f5f2eb]'
+                                      ? 'text-[#ffffff]'
+                                      : 'text-[#131722] dark:text-[#e5e5e5]'
                                   }`}
                                 >
                                   {feature.title}
@@ -752,8 +751,8 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                               <span
                                 className={`text-[10px] font-mono-num shrink-0 mt-0.5 font-bold tabular-nums ${
                                   isSel
-                                    ? 'text-[#faf7ef]/90'
-                                    : 'text-[#716d66] dark:text-[#a69e91]'
+                                    ? 'text-[#ffffff]/90'
+                                    : 'text-[#737373] dark:text-[#8a8a8a]'
                                 }`}
                               >
                                 0{idx + 1}
@@ -763,8 +762,8 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                             <p
                               className={`relative z-10 text-[10.5px] sm:text-[11px] leading-relaxed mt-1 ${
                                 isSel
-                                  ? 'text-[#faf7ef]/92'
-                                  : 'text-[#544d42] dark:text-[#a69e91]'
+                                  ? 'text-[#ffffff]/92'
+                                  : 'text-[#525252] dark:text-[#8a8a8a]'
                               }`}
                             >
                               {feature.desc}
@@ -799,7 +798,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                       />
 
                       {/* Measured contrast scrim for bottom active feature caption */}
-                      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#121110]/85 via-[#121110]/45 to-transparent pointer-events-none" />
+                      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#131722]/85 via-[#131722]/45 to-transparent pointer-events-none" />
 
                       <AnimatePresence mode="wait">
                         <motion.div
@@ -808,13 +807,13 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                           animate={{ opacity: 1, y: 0 }}
                           exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
                           transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-                          className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-[#faf7ef]"
+                          className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-[#ffffff]"
                         >
                           <div className="min-w-0">
                             <p className="text-[10px] font-mono-num text-[#fb923c] font-bold truncate">
                               0{selectedFeatureTab + 1} · {activeFeature.meta}
                             </p>
-                            <p className="text-xs sm:text-sm font-sans font-bold text-[#faf7ef] truncate mt-0.5">
+                            <p className="text-xs sm:text-sm font-sans font-bold text-[#ffffff] truncate mt-0.5">
                               {activeFeature.shortLabel}
                             </p>
                           </div>
@@ -876,10 +875,10 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                       className="w-full max-w-sm sm:max-w-md grid grid-cols-4 gap-2 mt-2.5 text-center"
                     >
                       <div className="p-2 fintech-card rounded-xl">
-                        <p className="text-[13px] sm:text-[15px] font-bold font-mono-num tabular-nums text-[#121110] dark:text-[#f5f2eb]">
+                        <p className="text-[13px] sm:text-[15px] font-bold font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5]">
                           {countAssets}+
                         </p>
-                        <p className="text-[9px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+                        <p className="text-[9px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
                           Pasangan Aset
                         </p>
                       </div>
@@ -887,23 +886,23 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                         <p className="text-[13px] sm:text-[15px] font-bold font-mono-num tabular-nums text-[#ea580c] dark:text-[#fb923c]">
                           M1–W1
                         </p>
-                        <p className="text-[9px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+                        <p className="text-[9px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
                           Timeframe
                         </p>
                       </div>
                       <div className="p-2 fintech-card rounded-xl">
-                        <p className="text-[13px] sm:text-[15px] font-bold font-mono-num tabular-nums text-[#121110] dark:text-[#f5f2eb]">
+                        <p className="text-[13px] sm:text-[15px] font-bold font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5]">
                           0
                         </p>
-                        <p className="text-[9px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+                        <p className="text-[9px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
                           Pop-Up Iklan
                         </p>
                       </div>
                       <div className="p-2 fintech-card rounded-xl">
-                        <p className="text-[13px] sm:text-[15px] font-bold font-mono-num tabular-nums text-[#121110] dark:text-[#f5f2eb]">
+                        <p className="text-[13px] sm:text-[15px] font-bold font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5]">
                           {countHours} Jam
                         </p>
-                        <p className="text-[9px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+                        <p className="text-[9px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
                           Siap Dipakai
                         </p>
                       </div>
@@ -922,14 +921,14 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
 
                     <motion.h2
                       variants={revealItem}
-                      className="font-sans font-extrabold text-xl sm:text-2xl lg:text-3xl leading-snug text-[#121110] dark:text-[#f5f2eb] text-balance"
+                      className="font-sans font-extrabold text-xl sm:text-2xl lg:text-3xl leading-snug text-[#131722] dark:text-[#e5e5e5] text-balance"
                     >
                       Tampilan Bersih, Ringan, dan Nyaman Dipakai.
                     </motion.h2>
 
                     <motion.p
                       variants={revealItem}
-                      className="text-xs sm:text-sm text-[#544d42] dark:text-[#cfc8bc] leading-relaxed font-sans"
+                      className="text-xs sm:text-sm text-[#525252] dark:text-[#e5e5e5] leading-relaxed font-sans"
                     >
                       Saat menganalisis grafik hingga menjalankan bot otomatis, tampilan yang rapi bikin Anda lebih fokus. MasterFX dibuat ringan, bebas iklan yang mengganggu, dan siap menghubungkan analisis grafik ke akun MetaTrader maupun server VPS 24/7.
                     </motion.p>
@@ -959,22 +958,22 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                           key={adv.num}
                           whileHover={prefersReduced ? undefined : { y: -2 }}
                           transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-                          className="flex items-start gap-2.5 p-2.5 sm:p-3 fintech-card rounded-2xl transition-colors hover:border-[#c8beab] dark:hover:border-[#494139]"
+                          className="flex items-start gap-2.5 p-2.5 sm:p-3 fintech-card rounded-2xl transition-colors hover:border-[#d4d4d4] dark:hover:border-[#404040]"
                         >
                           <div
                             className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-[10px] font-mono-num font-bold ${
                               adv.highlight
-                                ? 'bg-[#ea580c] text-[#faf7ef]'
-                                : 'fintech-badge text-[#121110] dark:text-[#f5f2eb]'
+                                ? 'bg-[#ea580c] text-[#ffffff]'
+                                : 'fintech-badge text-[#131722] dark:text-[#e5e5e5]'
                             }`}
                           >
                             {adv.num}
                           </div>
                           <div>
-                            <h4 className="font-bold text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] font-sans">
+                            <h4 className="font-bold text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] font-sans">
                               {adv.title}
                             </h4>
-                            <p className="text-[10.5px] sm:text-[11px] text-[#544d42] dark:text-[#a69e91] leading-relaxed mt-0.5">
+                            <p className="text-[10.5px] sm:text-[11px] text-[#525252] dark:text-[#8a8a8a] leading-relaxed mt-0.5">
                               {adv.desc}
                             </p>
                           </div>
@@ -1032,7 +1031,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
 
                     <motion.div
                       variants={revealItem}
-                      className="mt-2.5 flex items-center gap-1.5 text-[11px] font-medium text-[#544d42] dark:text-[#cfc8bc]"
+                      className="mt-2.5 flex items-center gap-1.5 text-[11px] font-medium text-[#525252] dark:text-[#e5e5e5]"
                     >
                       <Shield className="w-3.5 h-3.5 text-[#059669] dark:text-[#34d399]" />
                       <span>Data pasar terhubung dan siap dipantau</span>
@@ -1051,14 +1050,14 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
 
                     <motion.h2
                       variants={revealItem}
-                      className="font-sans font-extrabold text-xl sm:text-2xl lg:text-3xl leading-snug text-[#121110] dark:text-[#f5f2eb] text-balance"
+                      className="font-sans font-extrabold text-xl sm:text-2xl lg:text-3xl leading-snug text-[#131722] dark:text-[#e5e5e5] text-balance"
                     >
                       Semua Sudah Siap, Yuk Mulai Baca Grafik Sekarang.
                     </motion.h2>
 
                     <motion.p
                       variants={revealItem}
-                      className="text-xs sm:text-sm text-[#544d42] dark:text-[#cfc8bc] leading-relaxed font-sans"
+                      className="text-xs sm:text-sm text-[#525252] dark:text-[#e5e5e5] leading-relaxed font-sans"
                     >
                       Semua modul sudah aktif dan siap digunakan—mulai dari grafik SMC &amp; Bar Replay, Bot Sinyal &amp; Auto-Trade VPS 24/7, koneksi MetaTrader (MT4/MT5), simulator backtest, jurnal trading, berita &amp; Live TV, komunitas, hingga asisten analisis.
                     </motion.p>
@@ -1069,7 +1068,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                       className="space-y-2 fintech-card p-3 sm:p-3.5 rounded-2xl"
                     >
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <p className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] font-bold">
+                        <p className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] font-bold">
                           Kelengkapan Workspace Anda
                         </p>
                         <span className="text-[10px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c] tabular-nums">
@@ -1097,7 +1096,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                                 [item.key]: !prev[item.key],
                               }));
                             }}
-                            className="w-full text-left flex items-start sm:items-center gap-2 text-[11px] sm:text-xs text-[#121110] dark:text-[#f5f2eb] cursor-pointer selection:bg-transparent py-0.5"
+                            className="w-full text-left flex items-start sm:items-center gap-2 text-[11px] sm:text-xs text-[#131722] dark:text-[#e5e5e5] cursor-pointer selection:bg-transparent py-0.5"
                           >
                             <motion.div
                               animate={checked ? { scale: [0.85, 1.08, 1] } : { scale: 1 }}
@@ -1105,7 +1104,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                               className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 transition-colors ${
                                 checked
                                   ? 'bg-[#ea580c]/12 border-[#ea580c] text-[#ea580c]'
-                                  : 'bg-transparent border-[#c8beab] dark:border-[#3d3730] text-transparent'
+                                  : 'bg-transparent border-[#d4d4d4] dark:border-[#363a45] text-transparent'
                               }`}
                             >
                               <Check className="w-3 h-3 stroke-[1]" />
@@ -1124,10 +1123,10 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
 
                     {/* Launch Instruction Notice with Disclaimer */}
                     <motion.div variants={revealItem} className="space-y-1">
-                      <p className="text-[11px] sm:text-xs text-[#544d42] dark:text-[#cfc8bc] font-medium leading-relaxed font-sans">
+                      <p className="text-[11px] sm:text-xs text-[#525252] dark:text-[#e5e5e5] font-medium leading-relaxed font-sans">
                         Klik tombol <strong className="text-[#ea580c] font-bold">Mulai</strong> di bawah untuk langsung masuk ke grafik utama.
                       </p>
-                      <p className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-sans leading-tight italic">
+                      <p className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-sans leading-tight italic">
                         *Catatan: MasterFX adalah alat bantu visual dan latihan analisis, bukan broker atau layanan pengelola dana.
                       </p>
                     </motion.div>
@@ -1158,12 +1157,12 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                     <button
                       type="button"
                       onClick={handlePrev}
-                      className="h-[38px] flex items-center gap-1 px-3 sm:px-3.5 bg-[#faf7ef] dark:bg-[#211e1a] hover:bg-[#ede7db] dark:hover:bg-[#2a251f] text-[#121110] dark:text-[#f5f2eb] border border-[#ded6c5] dark:border-[#312c26] rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
+                      className="h-[38px] flex items-center gap-1 px-3 sm:px-3.5 bg-[#ffffff] dark:bg-[#2a2e39] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                       <span>Kembali</span>
                     </button>
-                    <div className="w-px h-5 bg-[#ded6c5] dark:bg-[#312c26] shrink-0" />
+                    <div className="w-px h-5 bg-[#e5e5e5] dark:bg-[#2a2e39] shrink-0" />
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -1193,8 +1192,8 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                           <span
                             className={`block w-1.5 h-1.5 rounded-full transition-colors ${
                               isCompleted
-                                ? 'bg-[#121110] dark:bg-[#f5f2eb]'
-                                : 'bg-[#c9c0ae] dark:bg-[#494139] hover:bg-[#a69e91]'
+                                ? 'bg-[#131722] dark:bg-[#d4d4d4]'
+                                : 'bg-[#d4d4d4] dark:bg-[#404040] hover:bg-[#8a8a8a]'
                             }`}
                           />
                         )}
@@ -1202,7 +1201,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                     );
                   })}
                 </div>
-                <span className="text-[9.5px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] tabular-nums tracking-wider leading-none whitespace-nowrap">
+                <span className="text-[9.5px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] tabular-nums tracking-wider leading-none whitespace-nowrap">
                   {currentStep + 1} / {totalSteps}
                 </span>
               </div>

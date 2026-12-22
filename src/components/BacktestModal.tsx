@@ -561,12 +561,12 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
   if (!isOpen) return null;
 
   // Theme tokens (TradingView-inspired flat fintech surfaces)
-  const surfaceBg = isDarkTheme ? 'bg-[#0f0e0d]' : 'bg-[#f6f2e9]';
-  const cardBg = isDarkTheme ? 'bg-[#181614]' : 'bg-[#faf7ef]';
-  const subtleBg = isDarkTheme ? 'bg-[#211e1a]' : 'bg-[#f4f0e6]';
-  const borderCol = isDarkTheme ? 'border-[#2c2823]' : 'border-[#e4ddd0]';
-  const textPrimary = isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]';
-  const textMuted = isDarkTheme ? 'text-[#a69e91]' : 'text-[#716d66]';
+  const surfaceBg = isDarkTheme ? 'bg-[#131722]' : 'bg-[#ffffff]';
+  const cardBg = isDarkTheme ? 'bg-[#1e222d]' : 'bg-[#ffffff]';
+  const subtleBg = isDarkTheme ? 'bg-[#2a2e39]' : 'bg-[#f0f0f0]';
+  const borderCol = isDarkTheme ? 'border-[#2a2e39]' : 'border-[#f0f0f0]';
+  const textPrimary = isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]';
+  const textMuted = isDarkTheme ? 'text-[#8a8a8a]' : 'text-[#737373]';
 
   // Selected Order helpers for Modifikasi tab
   const selectedOrderLivePrice = selectedOrder
@@ -694,7 +694,6 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
       className={`relative w-full h-full flex flex-col ${surfaceBg} ${textPrimary} overflow-hidden select-none font-['Plus_Jakarta_Sans',sans-serif]`}
     >
       {/* Subtle Institutional Ledger Grid Texture */}
-      <div className="fixed inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-ledger-lines z-0" />
 
       <div className="relative z-10 w-full h-full flex flex-col overflow-hidden">
         {/* ================= VIEW: OVERVIEW ================= */}
@@ -737,7 +736,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                   }}
                   title={isMtMode ? 'Pengaturan Akun MetaTrader' : 'Pengaturan Akun Simulasi'}
                   aria-label={isMtMode ? 'Pengaturan Akun MetaTrader' : 'Pengaturan Akun Simulasi'}
-                  className={`pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] active:scale-95 shrink-0 ${textMuted}`}
+                  className={`pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] active:scale-95 shrink-0 ${textMuted}`}
                 >
                   <Settings className="w-4 h-4" />
                 </button>
@@ -748,12 +747,12 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
             <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-5 pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))] pb-24 sm:pb-24">
               <div className="max-w-3xl lg:max-w-5xl mx-auto w-full space-y-3">
               {/* Dual Mode Segmented Switcher: Backtest | MetaTrader */}
-              <div className={`grid grid-cols-2 p-1 rounded-full border max-w-2xl mx-auto lg:max-w-none ${subtleBg} ${borderCol}`}>
+              <div className="grid grid-cols-2 p-1 rounded-full fintech-capsule max-w-2xl mx-auto lg:max-w-none">
                 <button
                   id="btn_mode_backtest"
                   type="button"
                   onClick={() => onChangeTradingMode('backtest')}
-                  className={`py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                  className={`py-1.5 rounded-full text-xs font-bold cursor-pointer transition-all active:scale-[0.97] ${
                     !isMtMode ? BTN_ACTIVE_FINTECH : textMuted
                   }`}
                 >
@@ -763,7 +762,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                   id="btn_mode_metatrader"
                   type="button"
                   onClick={() => onChangeTradingMode('metatrader')}
-                  className={`py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors flex items-center justify-center ${
+                  className={`py-1.5 rounded-full text-xs font-bold cursor-pointer transition-all active:scale-[0.97] flex items-center justify-center ${
                     isMtMode ? BTN_ACTIVE_FINTECH : textMuted
                   }`}
                 >
@@ -772,8 +771,8 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
               </div>
 
               {isMtMode && !journalSession ? (
-                <div className={`rounded-2xl border p-5 text-center space-y-3 ${cardBg} ${borderCol}`}>
-                  <div className={`w-11 h-11 rounded-full border mx-auto flex items-center justify-center ${subtleBg} ${borderCol}`}>
+                <div className="rounded-2xl fintech-card p-5 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-full bg-[#ea580c]/10 border border-[#ea580c]/25 mx-auto flex items-center justify-center">
                     <MetaTraderIcon className="w-5 h-5 text-[#ea580c]" />
                   </div>
                   <div className="space-y-1">
@@ -914,7 +913,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
 
                 {/* 3 Circular Action Buttons */}
                 {isMtConnected ? (
-                  <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-dashed border-[#ded6c5]/60 dark:border-[#302b26]">
+                  <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-dashed border-[#e5e5e5]/60 dark:border-[#2a2e39]">
                     <button
                       id="btn_backtest_action_trading"
                       type="button"
@@ -953,7 +952,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-dashed border-[#ded6c5]/60 dark:border-[#302b26]">
+                  <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-dashed border-[#e5e5e5]/60 dark:border-[#2a2e39]">
                     <button
                       id="btn_backtest_action_trading"
                       type="button"
@@ -1062,7 +1061,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                       type="button"
                       onClick={() => setActiveTab(tab.id)}
                       className={`relative flex-1 py-2.5 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
-                        isActive ? 'text-[#ea580c] dark:text-[#fb923c]' : `${textMuted} hover:text-[#121110] dark:hover:text-[#f5f2eb]`
+                        isActive ? 'text-[#ea580c] dark:text-[#fb923c]' : `${textMuted} hover:text-[#131722] dark:hover:text-[#e5e5e5]`
                       }`}
                     >
                       <span>{tab.label}</span>
@@ -1074,7 +1073,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                           <span
                             className={`text-[10px] font-mono-num px-1.5 py-0.5 rounded-full ${
                               isActive
-                                ? 'bg-transparent text-[#ea580c] dark:text-[#fb923c]'
+                                ? 'bg-[#ea580c]/10 border border-[#ea580c]/25 text-[#ea580c] dark:text-[#fb923c]'
                                 : `${subtleBg} ${textMuted}`
                             }`}
                           >
@@ -1115,7 +1114,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setCloseConfirm({ payload: { kind: 'all' } })}
-                          className="text-[10.5px] font-bold uppercase px-2.5 py-1 rounded-lg border border-[#f23645]/40 text-[#f23645] hover:bg-[#f23645] hover:text-[#faf7ef] transition-colors cursor-pointer"
+                          className="text-[10.5px] font-bold uppercase px-2.5 py-1 rounded-lg border border-[#f23645]/40 text-[#f23645] hover:bg-[#f23645] hover:text-[#ffffff] transition-colors cursor-pointer"
                         >
                           {account.openPositions.length === 1 ? 'Tutup Order' : 'Tutup Semua'}
                         </button>
@@ -1231,7 +1230,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                                 }}
                                 title="Tutup order"
                                 aria-label="Tutup order"
-                                className="w-7 h-7 rounded-lg border border-[#f23645]/35 text-[#f23645] hover:bg-[#f23645] hover:text-[#faf7ef] active:scale-95 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                className="w-7 h-7 rounded-lg border border-[#f23645]/35 text-[#f23645] hover:bg-[#f23645] hover:text-[#ffffff] active:scale-95 flex items-center justify-center transition-colors cursor-pointer shrink-0"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -1337,7 +1336,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                               }}
                               title="Batalkan pending order"
                               aria-label="Batalkan pending order"
-                              className="w-7 h-7 rounded-lg border border-[#f23645]/35 text-[#f23645] hover:bg-[#f23645] hover:text-[#faf7ef] active:scale-95 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                              className="w-7 h-7 rounded-lg border border-[#f23645]/35 text-[#f23645] hover:bg-[#f23645] hover:text-[#ffffff] active:scale-95 flex items-center justify-center transition-colors cursor-pointer shrink-0"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
@@ -1502,7 +1501,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                   {/* Metrics Grid */}
                   <div
                     className={`rounded-2xl overflow-hidden border grid grid-cols-2 gap-px ${borderCol} ${
-                      isDarkTheme ? 'bg-[#302b26]' : 'bg-[#ded6c5]'
+                      isDarkTheme ? 'bg-[#2a2e39]' : 'bg-[#e5e5e5]'
                     }`}
                   >
                     <div className={`p-3 sm:p-3.5 flex flex-col justify-between min-w-0 ${cardBg}`}>
@@ -1905,7 +1904,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                         }}
                         className={`w-full text-left px-2.5 py-2 rounded-lg flex items-center justify-between text-xs cursor-pointer ${
                           sym.id === orderSymbol.id ? subtleBg : ''
-                        } hover:bg-[#f4f0e6] dark:hover:bg-[#24201c]`}
+                        } hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]`}
                       >
                         <span className="font-bold">{sym.code}</span>
                         <span className={textMuted}>{sym.nameId || sym.name}</span>
@@ -1957,8 +1956,8 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                         className={`py-2 px-3 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
                           pendingType === pt.id
                             ? pt.isBuy
-                              ? 'bg-[#089981] text-[#faf7ef] border-[#089981]'
-                              : 'bg-[#f23645] text-[#faf7ef] border-[#f23645]'
+                              ? 'bg-[#089981] text-[#ffffff] border-[#089981]'
+                              : 'bg-[#f23645] text-[#ffffff] border-[#f23645]'
                             : `${cardBg} ${borderCol} ${textPrimary}`
                         }`}
                       >
@@ -2019,7 +2018,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                       setNewOrderLots(next);
                       setNewOrderLotsInput(next.toFixed(2));
                     }}
-                    className="w-11 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f4f0e6] dark:hover:bg-[#24201c] transition-colors"
+                    className="w-11 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors"
                   >
                     <Minus className="w-4 h-4" />
                   </button>
@@ -2055,7 +2054,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                       setNewOrderLots(next);
                       setNewOrderLotsInput(next.toFixed(2));
                     }}
-                    className="w-11 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f4f0e6] dark:hover:bg-[#24201c] transition-colors"
+                    className="w-11 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors"
                   >
                     <Plus className="w-4 h-4" />
                   </button>
@@ -2248,7 +2247,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                           setActiveTab('open');
                         }
                       }}
-                      className="pointer-events-auto h-[46px] sm:h-[48px] px-3 rounded-full bg-[#f23645] hover:bg-[#d92d3b] active:scale-[0.98] text-[#faf7ef] font-mono-num font-black text-xs uppercase tracking-wider tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-all"
+                      className="pointer-events-auto h-[46px] sm:h-[48px] px-3 rounded-full bg-[#f23645] hover:bg-[#d92d3b] active:scale-[0.98] text-[#ffffff] font-mono-num font-black text-xs uppercase tracking-wider tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-all"
                     >
                       <span>SELL</span>
                       {(() => {
@@ -2285,7 +2284,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                           setActiveTab('open');
                         }
                       }}
-                      className="pointer-events-auto h-[46px] sm:h-[48px] px-3 rounded-full bg-[#089981] hover:bg-[#07826e] active:scale-[0.98] text-[#faf7ef] font-mono-num font-black text-xs uppercase tracking-wider tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-all"
+                      className="pointer-events-auto h-[46px] sm:h-[48px] px-3 rounded-full bg-[#089981] hover:bg-[#07826e] active:scale-[0.98] text-[#ffffff] font-mono-num font-black text-xs uppercase tracking-wider tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-all"
                     >
                       <span>BUY</span>
                       {(() => {
@@ -2443,7 +2442,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                           await onDisconnectMetaTrader();
                           setView('overview');
                         }}
-                        className="px-3.5 py-2.5 rounded-xl border border-[#f23645]/45 text-[#f23645] hover:bg-[#f23645] hover:text-[#faf7ef] text-xs font-black uppercase cursor-pointer transition-colors flex items-center gap-1.5"
+                        className="px-3.5 py-2.5 rounded-xl border border-[#f23645]/45 text-[#f23645] hover:bg-[#f23645] hover:text-[#ffffff] text-xs font-black uppercase cursor-pointer transition-colors flex items-center gap-1.5"
                       >
                         <LogOut className="w-3.5 h-3.5" />
                         <span>Putus</span>
@@ -2569,7 +2568,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                   <span
                     className={`px-2.5 py-1.5 transition-colors ${
                       !account.showQuickTradeBar
-                        ? 'bg-[#ebe3d3] text-[#121110] dark:bg-[#302b26] dark:text-[#f5f2eb]'
+                        ? 'bg-[#f0f0f0] text-[#131722] dark:bg-[#2a2e39] dark:text-[#e5e5e5]'
                         : `${subtleBg} ${textMuted}`
                     }`}
                   >
@@ -2647,7 +2646,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                       setResetError(null);
                       setConfirmReset(true);
                     }}
-                    className="w-full py-2.5 rounded-xl border border-[#f23645] text-[#f23645] hover:bg-[#f23645] hover:text-[#faf7ef] text-xs font-black uppercase cursor-pointer transition-colors"
+                    className="w-full py-2.5 rounded-xl border border-[#f23645] text-[#f23645] hover:bg-[#f23645] hover:text-[#ffffff] text-xs font-black uppercase cursor-pointer transition-colors"
                   >
                     Reset Akun Backtest
                   </button>
@@ -2688,7 +2687,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                         setConfirmReset(false);
                         setView('overview');
                       }}
-                      className="flex-1 py-2.5 rounded-xl bg-[#f23645] hover:bg-[#d92d3b] text-[#faf7ef] text-xs font-black uppercase cursor-pointer transition-colors"
+                      className="flex-1 py-2.5 rounded-xl bg-[#f23645] hover:bg-[#d92d3b] text-[#ffffff] text-xs font-black uppercase cursor-pointer transition-colors"
                     >
                       Konfirmasi Reset
                     </button>
@@ -2722,13 +2721,12 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                 className="relative w-full sm:max-w-[540px] max-h-[88%] flex flex-col rounded-t-2xl sm:rounded-2xl fintech-sheet overflow-hidden"
               >
                 {/* Subtle Institutional Micro-Grid */}
-                <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-5 editorial-ledger-lines z-0" />
 
                 {/* Floating Split-Capsule Header + Floating Tabs */}
                 <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2 fintech-floating-header select-none">
                   {/* Grab Handle */}
                   <div className="flex justify-center pb-1.5">
-                    <div className={`w-10 h-1 rounded-full ${isDarkTheme ? 'bg-[#3a342e]' : 'bg-[#d5cdc0]'}`} />
+                    <div className={`w-10 h-1 rounded-full ${isDarkTheme ? 'bg-[#363a45]' : 'bg-[#e5e5e5]'}`} />
                   </div>
 
                   {/* Top Split Capsules */}
@@ -2785,7 +2783,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                         onClick={() => setSelectedOrderId(null)}
                         title="Tutup Detail Order"
                         aria-label="Tutup Detail Order"
-                        className={`w-[38px] h-[38px] rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] shrink-0 ${subtleBg} ${borderCol} ${textMuted}`}
+                        className={`w-[38px] h-[38px] rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] shrink-0 ${subtleBg} ${borderCol} ${textMuted}`}
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -2812,7 +2810,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                             className={`relative flex-1 py-2.5 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center ${
                               active
                                 ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                : `${textMuted} hover:text-[#121110] dark:hover:text-[#f5f2eb]`
+                                : `${textMuted} hover:text-[#131722] dark:hover:text-[#e5e5e5]`
                             }`}
                           >
                             <span>{t.label}</span>
@@ -3170,7 +3168,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between pt-2 border-t border-dashed border-[#ded6c5]/60 dark:border-[#302b26]">
+                      <div className="flex items-center justify-between pt-2 border-t border-dashed border-[#e5e5e5]/60 dark:border-[#2a2e39]">
                         {(() => {
                           const estPnl = calculatePositionPnl(
                             { ...selectedOrder, lots: partialLots },
@@ -3222,12 +3220,12 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                                     <div
                                       className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
                                         isSelected
-                                          ? 'border-[#121110] dark:border-[#ea580c]'
-                                          : 'border-[#a69e91]'
+                                          ? 'border-[#131722] dark:border-[#ea580c]'
+                                          : 'border-[#8a8a8a]'
                                       }`}
                                     >
                                       {isSelected && (
-                                        <span className="w-2 h-2 rounded-full bg-[#121110] dark:bg-[#ea580c]" />
+                                        <span className="w-2 h-2 rounded-full bg-[#131722] dark:bg-[#ea580c]" />
                                       )}
                                     </div>
                                     <span className="text-xs font-medium">
@@ -3272,7 +3270,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                               );
                               const combined = p1 + p2;
                               return (
-                                <div className="flex items-center justify-between pt-2 border-t border-dashed border-[#ded6c5]/60 dark:border-[#302b26]">
+                                <div className="flex items-center justify-between pt-2 border-t border-dashed border-[#e5e5e5]/60 dark:border-[#2a2e39]">
                                   <span className={`text-xs ${textMuted}`}>
                                     {combined >= 0 ? 'Perkiraan Keuntungan:' : 'Perkiraan Kerugian:'}
                                   </span>
@@ -3308,7 +3306,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                         setSelectedOrderId(null);
                         onClose();
                       }}
-                      className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule hover:bg-[#eae3d5] dark:hover:bg-[#2a2621] hover:border-[#cbc1ae] dark:hover:border-[#423b34] font-bold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer rounded-full active:scale-[0.98] font-mono-num whitespace-nowrap shrink-0"
+                      className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule hover:bg-[#e6e6e6] dark:hover:bg-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040] font-bold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer rounded-full active:scale-[0.98] font-mono-num whitespace-nowrap shrink-0"
                     >
                       Lihat chart
                     </button>
@@ -3317,7 +3315,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setSelectedOrderId(null)}
-                        className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] font-bold text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer rounded-full active:scale-[0.98] transition-colors font-mono-num whitespace-nowrap shrink-0"
+                        className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] font-bold text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer rounded-full active:scale-[0.98] transition-colors font-mono-num whitespace-nowrap shrink-0"
                       >
                         <span>Tutup</span>
                       </button>
@@ -3330,7 +3328,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                             closeSelectedSheet: true,
                           });
                         }}
-                        className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule border-[#f23645]/45 text-[#f23645] hover:bg-[#f23645] hover:text-[#faf7ef] hover:border-[#f23645] font-bold text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer rounded-full active:scale-[0.98] transition-colors font-mono-num whitespace-nowrap shrink-0"
+                        className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule border-[#f23645]/45 text-[#f23645] hover:bg-[#f23645] hover:text-[#ffffff] hover:border-[#f23645] font-bold text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer rounded-full active:scale-[0.98] transition-colors font-mono-num whitespace-nowrap shrink-0"
                       >
                         <XCircle className="w-3.5 h-3.5 shrink-0" />
                         <span>Batalkan order</span>
@@ -3368,7 +3366,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                             closeSelectedSheet: true,
                           });
                         }}
-                        className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule border-[#f23645]/45 text-[#f23645] hover:bg-[#f23645] hover:text-[#faf7ef] hover:border-[#f23645] font-bold text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer rounded-full active:scale-[0.98] transition-colors disabled:opacity-40 disabled:cursor-not-allowed font-mono-num whitespace-nowrap shrink-0"
+                        className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule border-[#f23645]/45 text-[#f23645] hover:bg-[#f23645] hover:text-[#ffffff] hover:border-[#f23645] font-bold text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer rounded-full active:scale-[0.98] transition-colors disabled:opacity-40 disabled:cursor-not-allowed font-mono-num whitespace-nowrap shrink-0"
                       >
                         <XCircle className="w-3.5 h-3.5 shrink-0" />
                         <span>

@@ -1426,48 +1426,72 @@ export default function App() {
           parsed.bullBearOpacity = Math.max(1, Math.min(100, parsed.bullBearOpacity));
         }
         const merged = { ...DEFAULT_CHART_SETTINGS, ...parsed };
-        if (!parsed._version || parsed._version < 4) {
+        if (!parsed._version || parsed._version < 7) {
           const isDarkSaved = parsed.theme === 'dark' || parsed.theme === 'black';
           const bgLower = typeof parsed.backgroundColor === 'string' ? parsed.backgroundColor.toLowerCase() : '';
           const gridLower = typeof parsed.gridColor === 'string' ? parsed.gridColor.toLowerCase() : '';
           const bullLower = typeof parsed.bullishBodyColor === 'string' ? parsed.bullishBodyColor.toLowerCase() : '';
 
           if (!isDarkSaved) {
-            const isLegacyLightBg =
+            merged.theme = 'light';
+            merged.backgroundColor = '#ffffff';
+            if (
+              !gridLower ||
+              gridLower === '#e5ded1' ||
+              gridLower === '#ded6c5' ||
+              gridLower === '#eae5db' ||
+              gridLower === '#e2e8f0' ||
+              gridLower === '#e5e7eb' ||
+              gridLower === '#f0f3fa'
+            ) {
+              merged.gridColor = '#f0f0f0';
+            }
+            if (!parsed.crosshairColor || parsed.crosshairColor === '#2b2926' || parsed.crosshairColor === '#9598a1') {
+              merged.crosshairColor = '#8a8a8a';
+            }
+            if (!parsed.prevCloseLineColor || parsed.prevCloseLineColor === '#716d66' || parsed.prevCloseLineColor === '#787b86') {
+              merged.prevCloseLineColor = '#737373';
+            }
+            if (bullLower && (bullLower === bgLower || bullLower === '#faf7ef')) {
+              merged.bullishBodyColor = '#089981';
+            }
+            merged.showBullBearBg = false;
+            merged.gridStyle = 'solid';
+          } else if (parsed.theme === 'dark') {
+            if (
               !bgLower ||
-              bgLower === '#f3f5f8' ||
-              bgLower === '#f8f8f6' ||
-              bgLower === '#eef2f6' ||
-              bgLower === '#faf7ef' ||
-              (bgLower !== '#f6f2e9' && bgLower !== '#f4efe4');
-            if (isLegacyLightBg || parsed.theme !== 'light') {
-              merged.theme = parsed.theme === 'sand' ? 'sand' : parsed.theme === 'cream' ? 'cream' : 'light';
-              merged.backgroundColor = parsed.theme === 'sand' ? '#f4efe4' : '#f6f2e9';
-              if (!gridLower || gridLower === '#eae5db' || gridLower === '#e2e8f0' || gridLower === '#e5e7eb') {
-                merged.gridColor = '#e5ded1';
-              }
-              if (!parsed.crosshairColor) {
-                merged.crosshairColor = '#2b2926';
-              }
-              if (!parsed.prevCloseLineColor) {
-                merged.prevCloseLineColor = '#716d66';
-              }
+              bgLower === '#0b0f17' ||
+              bgLower === '#0f0e0d' ||
+              bgLower === '#121110'
+            ) {
+              merged.backgroundColor = '#131722';
             }
-            if (bullLower && bullLower === bgLower) {
-              merged.bullishBodyColor = '#faf7ef';
+            if (!gridLower || gridLower === '#26221e' || gridLower === '#302b26') {
+              merged.gridColor = '#242834';
             }
-          } else if (parsed.theme === 'dark' && parsed.backgroundColor === '#0b0f17') {
-            merged.backgroundColor = '#0f0e0d';
-            merged.gridColor = '#26221e';
+            if (parsed.bullishBodyColor === '#00e676' || !parsed.bullishBodyColor) {
+              merged.bullishBodyColor = '#089981';
+            }
+            if (parsed.bearishBodyColor === '#ff1744' || !parsed.bearishBodyColor) {
+              merged.bearishBodyColor = '#f23645';
+            }
+            merged.showBullBearBg = false;
+            merged.gridStyle = 'solid';
+          }
+          if (!merged.spreadLineColor || merged.spreadLineColor === '#2962ff') {
+            merged.spreadLineColor = '#ea580c';
+          }
+          if (!merged.economicEventLineColor || merged.economicEventLineColor === '#2962ff') {
+            merged.economicEventLineColor = '#ea580c';
           }
           merged.bullishBodyColor = merged.bullishBodyColor || '#089981';
-          merged.bearishBodyColor = parsed.bearishBodyColor || '#f23645';
-          merged.bullishBorderColor = parsed.bullishBorderColor || '#089981';
-          merged.bearishBorderColor = parsed.bearishBorderColor || '#f23645';
-          merged.bullishWickColor = parsed.bullishWickColor || '#089981';
-          merged.bearishWickColor = parsed.bearishWickColor || '#f23645';
-          merged.lastPriceLineColor = parsed.lastPriceLineColor || '#089981';
-          merged._version = 4;
+          merged.bearishBodyColor = merged.bearishBodyColor || '#f23645';
+          merged.bullishBorderColor = merged.bullishBodyColor || '#089981';
+          merged.bearishBorderColor = merged.bearishBodyColor || '#f23645';
+          merged.bullishWickColor = merged.bullishBodyColor || '#089981';
+          merged.bearishWickColor = merged.bearishBodyColor || '#f23645';
+          merged.lastPriceLineColor = merged.bullishBodyColor || '#089981';
+          merged._version = 7;
           try {
             localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(merged));
           } catch {
@@ -1493,22 +1517,22 @@ export default function App() {
       root.classList.remove('light');
       root.setAttribute('data-theme', chartSettings.theme === 'black' ? 'black' : 'dark');
       root.style.colorScheme = 'dark';
-      document.body.style.backgroundColor = chartSettings.theme === 'black' ? '#000000' : '#0f0e0d';
-      document.body.style.color = '#f5f2eb';
+      document.body.style.backgroundColor = chartSettings.theme === 'black' ? '#000000' : '#131722';
+      document.body.style.color = '#e5e5e5';
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        meta.setAttribute('content', chartSettings.theme === 'black' ? '#000000' : '#0f0e0d');
+        meta.setAttribute('content', chartSettings.theme === 'black' ? '#000000' : '#131722');
       }
     } else {
       root.classList.add('light');
       root.classList.remove('dark');
-      root.setAttribute('data-theme', chartSettings.theme || 'light');
+      root.setAttribute('data-theme', 'light');
       root.style.colorScheme = 'light';
-      document.body.style.backgroundColor = '#f6f2e9';
-      document.body.style.color = '#121110';
+      document.body.style.backgroundColor = '#ffffff';
+      document.body.style.color = '#131722';
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        meta.setAttribute('content', '#f6f2e9');
+        meta.setAttribute('content', '#ffffff');
       }
     }
   }, [isDark, chartSettings.theme]);
@@ -7141,7 +7165,7 @@ export default function App() {
   }
 
   return (
-    <div className="w-full h-full bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] overflow-clip select-none font-sans relative">
+    <div className="w-full h-full bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] overflow-clip select-none font-sans relative">
       {/* Global Background Vintage Halftone & Ledger Lines Texture (seperti di landing page) */}
       <div className="absolute inset-0 pointer-events-none opacity-40 editorial-halftone z-0" />
       <div className="absolute inset-0 pointer-events-none opacity-15 editorial-ledger-lines z-0" />
@@ -7219,14 +7243,14 @@ export default function App() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 12 }}
                   transition={{ duration: 0.15, ease: 'easeOut' }}
-                  className="pointer-events-auto w-full max-w-[540px] sm:max-w-[560px] lg:max-w-2xl rounded-2xl fintech-popover text-[#121110] dark:text-[#f5f2eb] px-3 py-2 flex items-center justify-between gap-2.5"
+                  className="pointer-events-auto w-full max-w-[540px] sm:max-w-[560px] lg:max-w-2xl rounded-2xl fintech-popover text-[#131722] dark:text-[#e5e5e5] px-3 py-2 flex items-center justify-between gap-2.5"
                 >
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     <div className="relative flex items-center justify-center w-2 h-2 shrink-0">
                       <span className="absolute inline-flex h-full w-full rounded-full bg-[#ea580c] opacity-75 animate-ping" />
                       <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#ea580c]" />
                     </div>
-                    <span className="text-[11px] sm:text-xs font-medium text-[#121110] dark:text-[#f5f2eb] tracking-tight leading-snug">
+                    <span className="text-[11px] sm:text-xs font-medium text-[#131722] dark:text-[#e5e5e5] tracking-tight leading-snug">
                       Pilih candle pada grafik untuk memotong histori
                     </span>
                   </div>
@@ -7247,7 +7271,7 @@ export default function App() {
             <div 
               id="connection_error_banner"
               style={chartTopHudHeight > 0 ? { top: `${chartTopHudHeight + 6}px` } : undefined}
-              className={`absolute left-2 right-2 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:max-w-md z-40 flex items-center justify-between gap-2 rounded-xl fintech-popover border-[#ea580c] px-2.5 py-1.5 text-xs text-[#121110] dark:text-[#f5f2eb] font-sans select-none overflow-hidden ${chartTopHudHeight > 0 ? '' : cfCreditPopupTopClass}`}
+              className={`absolute left-2 right-2 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:max-w-md z-40 flex items-center justify-between gap-2 rounded-xl fintech-popover border-[#ea580c] px-2.5 py-1.5 text-xs text-[#131722] dark:text-[#e5e5e5] font-sans select-none overflow-hidden ${chartTopHudHeight > 0 ? '' : cfCreditPopupTopClass}`}
             >
               <div className="flex items-center gap-1.5 min-w-0">
                 <AlertCircle className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
@@ -7700,7 +7724,7 @@ export default function App() {
             animate={{ x: '0%', opacity: 1 }}
             exit={{ x: '100%', opacity: 0.95 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed inset-0 z-[85] flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] font-['Plus_Jakarta_Sans',sans-serif] overflow-hidden select-none will-change-transform notranslate"
+            className="fixed inset-0 z-[85] flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif] overflow-hidden select-none will-change-transform notranslate"
           >
             {/* Subtle Institutional Micro-Grid */}
             <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-ledger-lines z-0" />
@@ -7723,7 +7747,7 @@ export default function App() {
                     <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
                       AKUN TRADER LIVE
                     </span>
-                    <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                    <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                       {journalSession ? 'KELOLA METATRADER' : 'HUBUNGKAN METATRADER'}
                     </h1>
                   </div>
@@ -7734,7 +7758,7 @@ export default function App() {
                   onClick={() => setIsMetaTraderConnectOpen(false)}
                   aria-label="Tutup"
                   title="Tutup"
-                  className="pointer-events-auto relative w-[50px] h-[50px] shrink-0 rounded-full fintech-capsule hover:bg-[#ea580c] hover:border-[#ea580c] flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] hover:text-[#faf7ef] transition-colors cursor-pointer active:scale-95"
+                  className="pointer-events-auto relative w-[50px] h-[50px] shrink-0 rounded-full fintech-capsule hover:bg-[#ea580c] hover:border-[#ea580c] flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-[#ffffff] transition-colors cursor-pointer active:scale-95"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -8075,7 +8099,7 @@ export default function App() {
                 }}
                 className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
               >
-                <span className="w-7 h-7 rounded-full bg-[#ea580c] text-[#faf7ef] flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center shrink-0">
                   {isAnnouncement ? (
                     <Megaphone className="w-3.5 h-3.5" />
                   ) : (
@@ -8092,12 +8116,12 @@ export default function App() {
                         : unreadItem.sender}
                     </span>
                     {communityUnread.totalUnreadCount > 1 && (
-                      <span className="px-1.5 py-[1px] rounded-full bg-[#ea580c] text-[#faf7ef] text-[9px] leading-tight">
+                      <span className="px-1.5 py-[1px] rounded-full bg-[#ea580c] text-[#ffffff] text-[9px] leading-tight">
                         {communityUnread.totalUnreadCount} baru
                       </span>
                     )}
                   </div>
-                  <div className="text-[11.5px] font-semibold text-[#121110] dark:text-[#f5f2eb] truncate">
+                  <div className="text-[11.5px] font-semibold text-[#131722] dark:text-[#e5e5e5] truncate">
                     {unreadItem.text}
                   </div>
                 </div>
@@ -8108,7 +8132,7 @@ export default function App() {
                   e.stopPropagation();
                   setDismissedCommunityToastKey(toastKey);
                 }}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] cursor-pointer shrink-0"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
                 title="Tutup notifikasi"
                 aria-label="Tutup notifikasi"
               >
@@ -8142,10 +8166,10 @@ export default function App() {
                 : 'top-[calc(34px+max(8px,env(safe-area-inset-top,8px)))] sm:top-[calc(38px+max(8px,env(safe-area-inset-top,8px)))]'
             } ${
               backtestToast.tone === 'profit'
-                ? 'bg-[#089981] border-[#067a67] text-[#faf7ef]'
+                ? 'bg-[#089981] border-[#067a67] text-[#ffffff]'
                 : backtestToast.tone === 'loss'
-                ? 'bg-[#f23645] border-[#d12432] text-[#faf7ef]'
-                : 'fintech-popover text-[#121110] dark:text-[#f5f2eb]'
+                ? 'bg-[#f23645] border-[#d12432] text-[#ffffff]'
+                : 'fintech-popover text-[#131722] dark:text-[#e5e5e5]'
             }`}
           >
             {backtestToast.text}

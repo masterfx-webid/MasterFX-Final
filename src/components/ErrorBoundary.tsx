@@ -53,21 +53,21 @@ export class ErrorBoundary extends React.Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="w-full h-full min-h-[100dvh] flex flex-col items-center justify-center bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] p-6 font-['Plus_Jakarta_Sans',sans-serif] select-none">
+        <div className="w-full h-full min-h-[100dvh] flex flex-col items-center justify-center bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] p-6 font-['Plus_Jakarta_Sans',sans-serif] select-none">
           <div className="w-full max-w-sm fintech-card rounded-2xl p-6 flex flex-col items-center text-center">
             <div className="w-12 h-12 rounded-2xl fintech-subcard flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] mb-4">
               <AlertTriangle className="w-6 h-6" />
             </div>
 
-            <h2 className="text-base font-bold text-[#121110] dark:text-[#f5f2eb] mb-1">
+            <h2 className="text-base font-bold text-[#131722] dark:text-[#e5e5e5] mb-1">
               Memuat Ulang Tampilan
             </h2>
-            <p className="text-xs text-[#716d66] dark:text-[#a69e91] mb-4 leading-relaxed">
+            <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mb-4 leading-relaxed">
               Terjadi kendala visual sementara pada sesi ini. Anda dapat menyegarkan halaman atau membersihkan cache.
             </p>
 
             {this.state.error && (
-              <div className="w-full max-h-24 overflow-auto p-2.5 fintech-subcard rounded-xl text-[10px] font-mono text-[#716d66] dark:text-[#a69e91] text-left mb-5 break-all">
+              <div className="w-full max-h-24 overflow-auto p-2.5 fintech-subcard rounded-xl text-[10px] font-mono text-[#737373] dark:text-[#8a8a8a] text-left mb-5 break-all">
                 {this.state.error.message || String(this.state.error)}
               </div>
             )}

@@ -199,7 +199,6 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
         className="pointer-events-auto relative w-full max-w-[540px] sm:max-w-xl lg:max-w-2xl mx-auto h-[54px] rounded-[22px] fintech-capsule px-2.5 sm:px-4 flex items-center"
       >
         {/* Subtle institutional micro-grid matching BottomBar */}
-        <div className="absolute inset-0 rounded-[22px] overflow-hidden pointer-events-none opacity-25 dark:opacity-15 editorial-halftone z-0" />
 
       {/* Upward Floating Popovers */}
       <AnimatePresence>
@@ -212,11 +211,11 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
             transition={{ duration: 0.14 }}
             className="absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 w-[calc(100%-20px)] max-w-[320px] fintech-popover rounded-xl overflow-hidden z-50"
           >
-            <div className="px-3 py-1.5 border-b border-[#ded6c5] dark:border-[#f5f2eb]/10 flex items-center justify-between">
+            <div className="px-3 py-1.5 border-b border-[#e5e5e5] dark:border-[#d4d4d4]/10 flex items-center justify-between">
               <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase">
                 SNAP MAGNET
               </span>
-              <span className="text-[10px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+              <span className="text-[10px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
                 {magnetMode === 'strong' ? 'KUAT' : magnetMode === 'weak' ? 'LEMAH' : 'MATI'}
               </span>
             </div>
@@ -229,10 +228,10 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
                 onSetMagnetMode(magnetMode === 'weak' ? 'off' : 'weak');
                 setOpenPopover(null);
               }}
-              className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer border-b border-[#ded6c5] dark:border-[#302b26] ${
+              className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer border-b border-[#e5e5e5] dark:border-[#2a2e39] ${
                 magnetMode === 'weak'
                   ? BTN_ACTIVE_FINTECH
-                  : 'text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#201d1a]'
+                  : 'text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
@@ -240,7 +239,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
                   Magnet Lemah
                 </span>
                 {magnetMode === 'weak' && (
-                  <Check className="w-3.5 h-3.5 text-[#faf7ef] shrink-0" strokeWidth={1} />
+                  <Check className="w-3.5 h-3.5 text-[#ffffff] shrink-0" strokeWidth={1} />
                 )}
               </div>
               <WeakMagnetIcon className="w-[19px] h-[19px] shrink-0" />
@@ -257,7 +256,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
               className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
                 magnetMode === 'strong'
                   ? BTN_ACTIVE_FINTECH
-                  : 'text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#201d1a]'
+                  : 'text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
@@ -265,7 +264,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
                   Magnet Kuat
                 </span>
                 {magnetMode === 'strong' && (
-                  <Check className="w-3.5 h-3.5 text-[#faf7ef] shrink-0" strokeWidth={1} />
+                  <Check className="w-3.5 h-3.5 text-[#ffffff] shrink-0" strokeWidth={1} />
                 )}
               </div>
               <StrongMagnetIcon className="w-[19px] h-[19px] shrink-0" />
@@ -282,11 +281,11 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
             transition={{ duration: 0.14 }}
             className="absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 w-[calc(100%-20px)] max-w-[320px] fintech-popover rounded-xl overflow-hidden z-50"
           >
-            <div className="px-3 py-1.5 border-b border-[#ded6c5] dark:border-[#f5f2eb]/10 flex items-center justify-between">
+            <div className="px-3 py-1.5 border-b border-[#e5e5e5] dark:border-[#d4d4d4]/10 flex items-center justify-between">
               <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase">
                 TAMPILAN CHART
               </span>
-              <span className="text-[10px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+              <span className="text-[10px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
                 VISIBILITAS
               </span>
             </div>
@@ -299,10 +298,10 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
                 onToggleHideIndicators();
                 setOpenPopover(null);
               }}
-              className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer border-b border-[#ded6c5] dark:border-[#302b26] ${
+              className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer border-b border-[#e5e5e5] dark:border-[#2a2e39] ${
                 hideIndicators
                   ? BTN_ACTIVE_FINTECH
-                  : 'text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#201d1a]'
+                  : 'text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
@@ -310,7 +309,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
                   {hideIndicators ? 'Tampilkan indikator' : 'Sembunyikan indikator'}
                 </span>
                 {hideIndicators && (
-                  <Check className="w-3.5 h-3.5 text-[#faf7ef] shrink-0" strokeWidth={1} />
+                  <Check className="w-3.5 h-3.5 text-[#ffffff] shrink-0" strokeWidth={1} />
                 )}
               </div>
               <HideIndicatorsIcon className="w-[19px] h-[19px] shrink-0" />
@@ -327,7 +326,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
               className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
                 hidePositionsAndOrders
                   ? BTN_ACTIVE_FINTECH
-                  : 'text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#201d1a]'
+                  : 'text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
@@ -337,7 +336,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
                     : 'Sembunyikan posisi & order'}
                 </span>
                 {hidePositionsAndOrders && (
-                  <Check className="w-3.5 h-3.5 text-[#faf7ef] shrink-0" strokeWidth={1} />
+                  <Check className="w-3.5 h-3.5 text-[#ffffff] shrink-0" strokeWidth={1} />
                 )}
               </div>
               <HidePositionsIcon className="w-[19px] h-[19px] shrink-0" />
@@ -362,7 +361,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
             aria-label={`Alat Aktif: ${activeToolLabel}`}
             style={
               {
-                '--tool-bg': isDarkTheme ? '#201d1a' : '#f4efe4',
+                '--tool-bg': isDarkTheme ? '#2a2e39' : '#f0f0f0',
               } as React.CSSProperties
             }
             className="h-[38px] min-w-[42px] px-2.5 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors"
@@ -373,7 +372,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
             </span>
           </button>
 
-          <div className="h-5 w-px bg-[#ded6c5] dark:bg-[#302b26] shrink-0" />
+          <div className="h-5 w-px bg-[#e5e5e5] dark:bg-[#2a2e39] shrink-0" />
         </div>
 
         {/* Center Group: Evenly Spaced Drawing Assistance Toggles */}
@@ -399,7 +398,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
             className={`relative h-[38px] w-[42px] rounded-xl border flex items-center justify-center cursor-pointer transition-colors active:scale-95 shrink-0 ${
               openPopover === 'magnet' || magnetMode !== 'off'
                 ? BTN_ACTIVE_FINTECH
-                : 'border-transparent text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#201d1a]'
+                : 'border-transparent text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
             }`}
           >
             {magnetMode === 'strong' ? (
@@ -408,7 +407,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
               <WeakMagnetIcon className="w-[19px] h-[19px]" />
             )}
             {magnetMode !== 'off' && (
-              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#faf7ef]" />
+              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#ffffff]" />
             )}
           </button>
 
@@ -431,7 +430,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
             className={`h-[38px] w-[42px] rounded-xl border flex items-center justify-center cursor-pointer transition-colors active:scale-95 shrink-0 ${
               stayInDrawingMode
                 ? BTN_ACTIVE_FINTECH
-                : 'border-transparent text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#201d1a]'
+                : 'border-transparent text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
             }`}
           >
             <StayInDrawingIcon className="w-[19px] h-[19px]" />
@@ -452,7 +451,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
             className={`relative h-[38px] w-[42px] rounded-xl border flex items-center justify-center cursor-pointer transition-colors active:scale-95 shrink-0 ${
               openPopover === 'visibility' || anyVisibilityHidden
                 ? BTN_ACTIVE_FINTECH
-                : 'border-transparent text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#201d1a]'
+                : 'border-transparent text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
             }`}
           >
             {anyVisibilityHidden ? (
@@ -461,14 +460,14 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
               <Eye className="w-[19px] h-[19px] stroke-[1]" />
             )}
             {anyVisibilityHidden && (
-              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#faf7ef]" />
+              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#ffffff]" />
             )}
           </button>
         </div>
 
         {/* Right Group: Divider + Object Tree + Fullscreen */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          <div className="h-5 w-px bg-[#ded6c5] dark:bg-[#302b26] mr-1 shrink-0" />
+          <div className="h-5 w-px bg-[#e5e5e5] dark:bg-[#2a2e39] mr-1 shrink-0" />
 
           {/* Object Tree / Layers */}
           <button
@@ -481,7 +480,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
             }}
             title="Pohon Objek (Lapisan)"
             aria-label="Pohon Objek"
-            className="h-[38px] w-[42px] rounded-xl flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#201d1a] cursor-pointer transition-colors active:scale-95"
+            className="h-[38px] w-[42px] rounded-xl flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] cursor-pointer transition-colors active:scale-95"
           >
             <Layers className="w-[19px] h-[19px] stroke-[1]" />
           </button>
@@ -501,7 +500,7 @@ export const DrawingModeToolbar: React.FC<DrawingModeToolbarProps> = ({
             className={`h-[38px] w-[42px] rounded-xl border flex items-center justify-center cursor-pointer transition-colors active:scale-95 ${
               isFullscreen
                 ? BTN_ACTIVE_FINTECH
-                : 'border-transparent text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#201d1a]'
+                : 'border-transparent text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
             }`}
           >
             {isFullscreen ? (

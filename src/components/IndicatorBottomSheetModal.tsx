@@ -589,7 +589,7 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
         onClick={onClose}
-        className="fixed inset-0 bg-[#121110]/65 cursor-pointer"
+        className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
       />
 
       {/* Sliding Bottom Sheet Drawer */}
@@ -599,11 +599,10 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
         animate={{ y: 0 }}
         exit={{ y: '100%' }}
         transition={{ type: 'spring', damping: 30, stiffness: 350, mass: 0.9 }}
-        className="relative w-full max-w-lg sm:max-w-2xl mx-auto fintech-sheet flex flex-col rounded-t-2xl sm:rounded-2xl sm:mb-4 overflow-hidden z-10 max-h-[90vh] sm:max-h-[85vh]"
+        className="relative w-full max-w-lg sm:max-w-2xl mx-auto fintech-sheet flex flex-col rounded-t-[16px] sm:rounded-2xl sm:mb-4 overflow-hidden z-10 max-h-[90vh] sm:max-h-[85vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Subtle Institutional Micro-Grid */}
-        <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-5 editorial-ledger-lines z-0" />
 
         {/* Floating Split-Capsule Header Bar */}
         <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 fintech-floating-header text-left select-none">
@@ -622,11 +621,11 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                   <div className="min-w-0 text-left">
                     <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase block leading-none mb-0.5 truncate">
                       SMC CONCEPTS{' '}
-                      <span className="text-[#716d66] dark:text-[#a69e91] font-semibold">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] font-semibold">
                         · {activeCount} Aktif
                       </span>
                     </span>
-                    <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+                    <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                       INDIKATOR SMC
                     </h1>
                   </div>
@@ -639,7 +638,7 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                     onClick={() => setIsSearchOpen(true)}
                     title="Cari Indikator & Strategi"
                     aria-label="Cari Indikator & Strategi"
-                    className="relative w-[50px] h-[50px] flex items-center justify-center fintech-capsule text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] rounded-full transition-colors cursor-pointer active:scale-95 shrink-0"
+                    className="relative w-[50px] h-[50px] flex items-center justify-center fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] rounded-full transition-colors cursor-pointer active:scale-95 shrink-0"
                   >
                     <Search className="w-4 h-4" />
                   </button>
@@ -648,7 +647,7 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                     id="btn_close_indicator_modal"
                     type="button"
                     onClick={onClose}
-                    className="relative w-[50px] h-[50px] flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] rounded-full transition-colors cursor-pointer active:scale-95 shrink-0"
+                    className="relative w-[50px] h-[50px] flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#737373] dark:text-[#8a8a8a] hover:text-[#ffffff] hover:border-[#ea580c] rounded-full transition-colors cursor-pointer active:scale-95 shrink-0"
                     title="Tutup Menu Indikator"
                     aria-label="Tutup Menu Indikator"
                   >
@@ -673,7 +672,7 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cari indikator, OB, FVG, OTE..."
                   aria-label="Cari indikator SMC"
-                  className="flex-1 min-w-0 bg-transparent text-[13px] font-medium text-[#121110] dark:text-[#f5f2eb] placeholder-[#8a8275] dark:placeholder-[#7d7569] focus:outline-none select-text"
+                  className="flex-1 min-w-0 bg-transparent text-[13px] font-medium text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#737373] focus:outline-none select-text"
                 />
                 <button
                   type="button"
@@ -683,7 +682,7 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                   }}
                   title="Tutup Pencarian"
                   aria-label="Tutup Pencarian"
-                  className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer rounded-full"
+                  className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer rounded-full"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -726,10 +725,10 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                   role="tab"
                   aria-selected={isCurrent}
                   onClick={() => setActiveCategoryTab(tab.id)}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-xl flex items-center justify-center gap-2 text-[11px] sm:text-xs font-mono-num font-bold whitespace-nowrap transition-all cursor-pointer active:scale-[0.98] ${
+                  className={`min-h-[38px] px-3.5 py-1.5 rounded-full flex items-center justify-center gap-2 text-[11px] sm:text-xs font-mono-num font-bold whitespace-nowrap transition-all cursor-pointer active:scale-[0.96] ${
                     isCurrent
-                      ? 'bg-[#ea580c] text-[#faf7ef] shadow-sm'
-                      : 'text-[#544d42] dark:text-[#a69e91] hover:bg-[#efe9da]/70 dark:hover:bg-[#1e1b17] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      ? 'bg-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                      : 'text-[#525252] dark:text-[#8a8a8a] hover:bg-[#f0f0f0]/70 dark:hover:bg-[#1e222d] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -737,8 +736,8 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                   <span
                     className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-mono-num font-bold tabular-nums leading-none ${
                       isCurrent
-                        ? 'bg-[#faf7ef]/20 text-[#faf7ef]'
-                        : 'bg-[#efe9dc] dark:bg-[#24201b] text-[#544d42] dark:text-[#d6cfc4]'
+                        ? 'bg-[#ffffff]/20 text-[#ffffff]'
+                        : 'bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#525252] dark:text-[#e5e5e5]'
                     }`}
                   >
                     {tab.active > 0 ? `${tab.active}/${tab.total}` : tab.total}
@@ -749,8 +748,8 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
           </nav>
 
           {filteredIndicatorItems.length === 0 ? (
-            <div className="rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#faf7ef] dark:bg-[#161412] p-5 text-center space-y-2">
-              <p className="text-sm font-bold text-[#121110] dark:text-[#f5f2eb]">
+            <div className="rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] p-5 text-center space-y-2">
+              <p className="text-sm font-bold text-[#131722] dark:text-[#e5e5e5]">
                 Indikator tidak ditemukan di tab {activeCategoryTab === 'zona' ? 'Zona' : 'Trend'}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2">
@@ -758,7 +757,7 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                   <button
                     type="button"
                     onClick={() => setActiveCategoryTab(otherCategoryTab)}
-                    className="px-4 py-2 rounded-xl bg-[#ea580c] text-[#faf7ef] text-xs font-bold cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-[#ea580c] text-[#ffffff] text-xs font-bold cursor-pointer"
                   >
                     Lihat Tab {otherCategoryTab === 'zona' ? 'Zona' : 'Trend'} ({otherCategoryMatchCount})
                   </button>
@@ -766,7 +765,7 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="px-4 py-2 rounded-xl border border-[#d6ccb8] dark:border-[#37312a] bg-[#efe9dc] dark:bg-[#24201b] text-xs font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-[#e5e5e5] dark:border-[#363a45] bg-[#f0f0f0] dark:bg-[#2a2e39] text-xs font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer"
                 >
                   Reset Pencarian
                 </button>
@@ -778,8 +777,8 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
               key={item.id}
               className={`rounded-2xl border overflow-hidden flex flex-col ${
                 item.isActive
-                  ? 'bg-[#faf7ef] dark:bg-[#161412] border-[#cbbda3] dark:border-[#3e372f]'
-                  : 'bg-[#faf7ef] dark:bg-[#161412] border-[#ded6c5] dark:border-[#2c2823]'
+                  ? 'bg-[#ffffff] dark:bg-[#131722] border-[#d4d4d4] dark:border-[#363a45]'
+                  : 'bg-[#ffffff] dark:bg-[#131722] border-[#e5e5e5] dark:border-[#2a2e39]'
               }`}
             >
               <div
@@ -792,18 +791,18 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                       className={`text-[13px] sm:text-sm font-bold font-mono-num tracking-tight uppercase leading-none truncate ${
                         item.isActive
                           ? 'text-[#ea580c] dark:text-[#fb923c]'
-                          : 'text-[#121110] dark:text-[#f5f2eb]'
+                          : 'text-[#131722] dark:text-[#e5e5e5]'
                       }`}
                     >
                       {item.title}
                     </span>
                     {item.isActive && (
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono-num font-bold uppercase tracking-wider bg-[#efe9dc] dark:bg-[#24201b] border border-[#d6ccb8] dark:border-[#37312a] text-[#544d42] dark:text-[#d6cfc4] shrink-0">
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono-num font-bold uppercase tracking-wider bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] text-[#525252] dark:text-[#e5e5e5] shrink-0">
                         Aktif
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-[#716d66] dark:text-[#a69e91] truncate font-sans leading-tight">
+                  <p className="text-xs text-[#737373] dark:text-[#8a8a8a] truncate font-sans leading-tight">
                     {item.subtitle}
                   </p>
                 </div>
@@ -819,7 +818,7 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                       onOpenSmcModal?.(item.tab);
                     }}
                     title={`Atur Parameter Lengkap ${item.title}`}
-                    className="w-10 h-10 rounded-xl flex items-center justify-center fintech-pill-inactive hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] transition-all cursor-pointer active:scale-95"
+                    className="w-10 h-10 rounded-xl flex items-center justify-center fintech-pill-inactive hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] transition-all cursor-pointer active:scale-95"
                   >
                     <Settings className="w-4 h-4" />
                   </button>
@@ -831,7 +830,7 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                     className={`relative w-13 h-7.5 p-1 rounded-full transition-colors cursor-pointer flex items-center border active:scale-95 ${
                       item.isActive
                         ? 'bg-[#ea580c] border-[#ea580c]'
-                        : 'bg-[#e4ddd0] dark:bg-[#2a2621] border-[#d0c7b7] dark:border-[#3a342e]'
+                        : 'bg-[#f0f0f0] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#363a45]'
                     }`}
                   >
                     <span
@@ -859,14 +858,14 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
               <button
                 type="button"
                 onClick={() => setSelectedStrategyId(item.id)}
-                className="w-full min-h-[44px] px-3.5 py-2 border-t border-[#e5decb] dark:border-[#25211c] flex items-center justify-between gap-2 text-left hover:bg-[#f3ede0] dark:hover:bg-[#1c1916] transition-colors cursor-pointer group"
+                className="w-full min-h-[44px] px-3.5 py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex items-center justify-between gap-2 text-left hover:bg-[#f5f5f5] dark:hover:bg-[#1e222d] transition-colors cursor-pointer group"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <BookOpen className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                  <span className="text-[11.5px] font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                  <span className="text-[11.5px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                     Tips &amp; Strategi ICT
                   </span>
-                  <span className="hidden sm:inline-block text-[10px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] truncate">
+                  <span className="hidden sm:inline-block text-[10px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] truncate">
                     · {INDICATOR_STRATEGY_GUIDES[item.id].ictTerm}
                   </span>
                 </div>
@@ -875,7 +874,7 @@ export const IndicatorBottomSheetModal: React.FC<IndicatorBottomSheetModalProps>
                   <span className="text-[10px] font-mono-num font-bold text-[#089981] dark:text-[#34d399]">
                     R:R {INDICATOR_STRATEGY_GUIDES[item.id].rrEstimate}
                   </span>
-                  <ChevronRight className="w-4 h-4 text-[#716d66] dark:text-[#a69e91] group-hover:translate-x-0.5 group-hover:text-[#ea580c] transition-all" />
+                  <ChevronRight className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] group-hover:translate-x-0.5 group-hover:text-[#ea580c] transition-all" />
                 </div>
               </button>
             </article>

@@ -386,16 +386,16 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
         <div className="px-3.5 sm:px-4 pt-3 pb-2.5 flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[10px] font-mono-num font-extrabold tracking-[0.11em] uppercase text-[#544d42] dark:text-[#a69e91] whitespace-nowrap">
+              <span className="text-[10px] font-mono-num font-extrabold tracking-[0.11em] uppercase text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
                 {periodLabel}
               </span>
               {stats.profitFactor > 0 && (
-                <span className="text-[10px] font-mono-num font-bold text-[#716d66] dark:text-[#8e8679] tabular-nums whitespace-nowrap">
+                <span className="text-[10px] font-mono-num font-bold text-[#737373] dark:text-[#737373] tabular-nums whitespace-nowrap">
                   · PF {formatIndoNum(stats.profitFactor, 2)}
                 </span>
               )}
             </div>
-            <span className="text-[10px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] tabular-nums whitespace-nowrap shrink-0 text-right">
+            <span className="text-[10px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] tabular-nums whitespace-nowrap shrink-0 text-right">
               {dateRangeText}
             </span>
           </div>
@@ -419,7 +419,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 <span>{formatSignedPips(displayPips, 1)} pips</span>
               </div>
             )}
-            <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] tabular-nums whitespace-nowrap shrink-0 text-right">
+            <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums whitespace-nowrap shrink-0 text-right">
               {isScanning && signals.length === 0 ? (
                 <SkeletonLine className="h-3 w-24" />
               ) : isScrubbing && activePoint ? (
@@ -432,7 +432,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
         </div>
 
         {/* Fixed-Height Interactive Scrubbing Readout Strip (Zero Layout Shift) */}
-        <div className="px-3.5 sm:px-4 h-7 flex items-center justify-between gap-2 border-y border-[#e5decb]/70 dark:border-[#2a2520]/80 bg-[#f6f2e9]/55 dark:bg-[#13110f]/55">
+        <div className="px-3.5 sm:px-4 h-7 flex items-center justify-between gap-2 border-y border-[#f0f0f0]/70 dark:border-[#2a2e39]/80 bg-[#ffffff]/55 dark:bg-[#131722]/55">
           {isScrubbing && activePoint ? (
             <>
               <div className="flex items-center gap-1.5 min-w-0 text-[10.5px] font-mono-num">
@@ -447,7 +447,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                     >
                       {activeSignal.side}
                     </span>
-                    <span className="font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                    <span className="font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                       {activeSignal.symbolCode} {activeSignal.timeframeLabel}
                     </span>
                     <span
@@ -459,12 +459,12 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                     >
                       ({formatSignedPips(activePoint.deltaPips, 1)})
                     </span>
-                    <span className="text-[#716d66] dark:text-[#a69e91] hidden min-[390px]:inline shrink-0">
+                    <span className="text-[#737373] dark:text-[#8a8a8a] hidden min-[390px]:inline shrink-0">
                       · {formatShortDateTime(activePoint.timestampSec)}
                     </span>
                   </>
                 ) : (
-                  <span className="font-semibold text-[#716d66] dark:text-[#a69e91] truncate">
+                  <span className="font-semibold text-[#737373] dark:text-[#8a8a8a] truncate">
                     Titik Awal Periode · 0,0 pips
                   </span>
                 )}
@@ -488,7 +488,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                     lastScrubIdxRef.current = null;
                     setScrubIndex(null);
                   }}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] text-[10px] font-mono-num font-semibold cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] text-[10px] font-mono-num font-semibold cursor-pointer transition-colors"
                 >
                   <RotateCcw className="w-2.5 h-2.5" />
                   <span>Total</span>
@@ -497,10 +497,10 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
             </>
           ) : (
             <>
-              <span className="text-[10px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] truncate">
+              <span className="text-[10px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] truncate">
                 Grafik Pertumbuhan Pips
               </span>
-              <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] shrink-0">
+              <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
                 Sentuh &amp; geser kurva
               </span>
             </>
@@ -562,7 +562,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 y1={PAD_T}
                 x2={PAD_L + PLOT_W}
                 y2={PAD_T}
-                className="stroke-[#e5decb] dark:stroke-[#2b2621]"
+                className="stroke-[#f0f0f0] dark:stroke-[#2a2e39]"
                 strokeWidth="1"
                 strokeDasharray="3 4"
               />
@@ -570,7 +570,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 x={VIEW_W - 2}
                 y={PAD_T + 3}
                 textAnchor="end"
-                className="fill-[#716d66] dark:fill-[#8e8679] font-mono text-[9.5px] font-semibold"
+                className="fill-[#737373] dark:fill-[#737373] font-mono text-[9.5px] font-semibold"
               >
                 {formatCompactAxisPips(growthModel.maxPips)}
               </text>
@@ -581,7 +581,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 y1={growthModel.zeroY}
                 x2={PAD_L + PLOT_W}
                 y2={growthModel.zeroY}
-                className="stroke-[#d2c8b4] dark:stroke-[#3d362f]"
+                className="stroke-[#e5e5e5] dark:stroke-[#363a45]"
                 strokeWidth="1.2"
                 strokeDasharray="4 4"
               />
@@ -591,7 +591,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                     x={VIEW_W - 2}
                     y={growthModel.zeroY + 3}
                     textAnchor="end"
-                    className="fill-[#716d66] dark:fill-[#8e8679] font-mono text-[9.5px] font-bold"
+                    className="fill-[#737373] dark:fill-[#737373] font-mono text-[9.5px] font-bold"
                   >
                     0
                   </text>
@@ -603,7 +603,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 y1={PAD_T + PLOT_H}
                 x2={PAD_L + PLOT_W}
                 y2={PAD_T + PLOT_H}
-                className="stroke-[#e5decb] dark:stroke-[#2b2621]"
+                className="stroke-[#f0f0f0] dark:stroke-[#2a2e39]"
                 strokeWidth="1"
                 strokeDasharray="3 4"
               />
@@ -611,7 +611,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 x={VIEW_W - 2}
                 y={PAD_T + PLOT_H + 3}
                 textAnchor="end"
-                className="fill-[#716d66] dark:fill-[#8e8679] font-mono text-[9.5px] font-semibold"
+                className="fill-[#737373] dark:fill-[#737373] font-mono text-[9.5px] font-semibold"
               >
                 {formatCompactAxisPips(growthModel.minPips)}
               </text>
@@ -670,7 +670,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                     cy={activeCoord.y}
                     r={isScrubbing ? 4.2 : 3.4}
                     fill={isPositive ? '#059669' : '#e11d48'}
-                    stroke="#faf7ef"
+                    stroke="#ffffff"
                     strokeWidth="1.75"
                   />
                 </>
@@ -681,7 +681,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 x={PAD_L}
                 y={VIEW_H - 4}
                 textAnchor="start"
-                className="fill-[#716d66] dark:fill-[#8e8679] font-mono text-[9.5px] font-semibold"
+                className="fill-[#737373] dark:fill-[#737373] font-mono text-[9.5px] font-semibold"
               >
                 {growthModel.startLabel}
               </text>
@@ -690,7 +690,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                   x={PAD_L + PLOT_W / 2}
                   y={VIEW_H - 4}
                   textAnchor="middle"
-                  className="fill-[#716d66] dark:fill-[#8e8679] font-mono text-[9.5px] font-semibold"
+                  className="fill-[#737373] dark:fill-[#737373] font-mono text-[9.5px] font-semibold"
                 >
                   {growthModel.midLabel}
                 </text>
@@ -699,7 +699,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 x={PAD_L + PLOT_W}
                 y={VIEW_H - 4}
                 textAnchor="end"
-                className="fill-[#716d66] dark:fill-[#8e8679] font-mono text-[9.5px] font-semibold"
+                className="fill-[#737373] dark:fill-[#737373] font-mono text-[9.5px] font-semibold"
               >
                 {growthModel.endLabel}
               </text>
@@ -707,7 +707,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
           ) : isScanning ? (
             <SignalGrowthChartSkeleton />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-[11px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
+            <div className="w-full h-full flex items-center justify-center text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
               Belum ada data kurva pertumbuhan untuk periode ini.
             </div>
           )}
@@ -716,7 +716,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
         {/* Symmetrical 4-Column Compact Metrics Strip (PIPS · TP · SL · WIN RATE) */}
         <div
           aria-label="Ringkasan Pips, TP, SL, dan Win Rate"
-          className="grid grid-cols-4 divide-x divide-[#e5decb] dark:divide-[#2a2520] border-t border-[#e5decb] dark:border-[#2a2520]"
+          className="grid grid-cols-4 divide-x divide-[#f0f0f0] dark:divide-[#2a2e39] border-t border-[#f0f0f0] dark:border-[#2a2e39]"
         >
           {/* Col 1: Net Pips */}
           <button
@@ -726,10 +726,10 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
             className={`py-2.5 px-1 flex flex-col items-center justify-center text-center cursor-pointer transition-colors min-w-0 ${
               outcomeFilter === 'all'
                 ? 'bg-[#ea580c]/[0.05] dark:bg-[#fb923c]/[0.07]'
-                : 'hover:bg-[#f0ebe0]/60 dark:hover:bg-[#1f1c18]'
+                : 'hover:bg-[#f0f0f0]/60 dark:hover:bg-[#1e222d]'
             }`}
           >
-            <span className="text-[9px] font-mono-num font-bold tracking-[0.08em] uppercase text-[#716d66] dark:text-[#a69e91] leading-none whitespace-nowrap">
+            <span className="text-[9px] font-mono-num font-bold tracking-[0.08em] uppercase text-[#737373] dark:text-[#8a8a8a] leading-none whitespace-nowrap">
               PIPS
             </span>
             <span
@@ -745,7 +745,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 formatSignedPips(stats.netPips, 1)
               )}
             </span>
-            <span className="mt-1 text-[9px] font-mono-num text-[#716d66] dark:text-[#a69e91] leading-none whitespace-nowrap">
+            <span className="mt-1 text-[9px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-none whitespace-nowrap">
               Net Total
             </span>
           </button>
@@ -764,7 +764,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 : 'hover:bg-[#059669]/[0.05]'
             }`}
           >
-            <span className="text-[9px] font-mono-num font-bold tracking-[0.08em] uppercase text-[#716d66] dark:text-[#a69e91] leading-none whitespace-nowrap">
+            <span className="text-[9px] font-mono-num font-bold tracking-[0.08em] uppercase text-[#737373] dark:text-[#8a8a8a] leading-none whitespace-nowrap">
               TP
             </span>
             <span className="mt-1 text-[13px] sm:text-[14px] font-mono-num font-black tabular-nums text-[#059669] dark:text-[#34d399] leading-none whitespace-nowrap">
@@ -778,7 +778,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
               className={`mt-1 text-[9px] font-mono-num leading-none whitespace-nowrap ${
                 outcomeFilter === 'profit'
                   ? 'font-bold text-[#059669] dark:text-[#34d399]'
-                  : 'text-[#716d66] dark:text-[#a69e91]'
+                  : 'text-[#737373] dark:text-[#8a8a8a]'
               }`}
             >
               {outcomeFilter === 'profit' ? 'Filter Aktif' : 'Profit'}
@@ -799,7 +799,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 : 'hover:bg-[#e11d48]/[0.05]'
             }`}
           >
-            <span className="text-[9px] font-mono-num font-bold tracking-[0.08em] uppercase text-[#716d66] dark:text-[#a69e91] leading-none whitespace-nowrap">
+            <span className="text-[9px] font-mono-num font-bold tracking-[0.08em] uppercase text-[#737373] dark:text-[#8a8a8a] leading-none whitespace-nowrap">
               SL
             </span>
             <span className="mt-1 text-[13px] sm:text-[14px] font-mono-num font-black tabular-nums text-[#e11d48] dark:text-[#fb7185] leading-none whitespace-nowrap">
@@ -813,7 +813,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
               className={`mt-1 text-[9px] font-mono-num leading-none whitespace-nowrap ${
                 outcomeFilter === 'loss'
                   ? 'font-bold text-[#e11d48] dark:text-[#fb7185]'
-                  : 'text-[#716d66] dark:text-[#a69e91]'
+                  : 'text-[#737373] dark:text-[#8a8a8a]'
               }`}
             >
               {outcomeFilter === 'loss' ? 'Filter Aktif' : 'Loss'}
@@ -825,19 +825,19 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
             type="button"
             id="btn_recap_metric_winrate"
             onClick={() => onChangeOutcomeFilter('all')}
-            className="py-2.5 px-1 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-[#f0ebe0]/60 dark:hover:bg-[#1f1c18] transition-colors min-w-0"
+            className="py-2.5 px-1 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-[#f0f0f0]/60 dark:hover:bg-[#1e222d] transition-colors min-w-0"
           >
-            <span className="text-[9px] font-mono-num font-bold tracking-[0.08em] uppercase text-[#716d66] dark:text-[#a69e91] leading-none whitespace-nowrap">
+            <span className="text-[9px] font-mono-num font-bold tracking-[0.08em] uppercase text-[#737373] dark:text-[#8a8a8a] leading-none whitespace-nowrap">
               WIN RATE
             </span>
-            <span className="mt-1 text-[13px] sm:text-[14px] font-mono-num font-black tabular-nums text-[#121110] dark:text-[#f5f2eb] leading-none whitespace-nowrap">
+            <span className="mt-1 text-[13px] sm:text-[14px] font-mono-num font-black tabular-nums text-[#131722] dark:text-[#e5e5e5] leading-none whitespace-nowrap">
               {isScanning && signals.length === 0 ? (
                 <SkeletonLine className="h-3.5 w-10 mx-auto" />
               ) : (
                 `${formatIndoNum(stats.winRate, 1)}%`
               )}
             </span>
-            <span className="mt-1 text-[9px] font-mono-num text-[#716d66] dark:text-[#a69e91] leading-none whitespace-nowrap">
+            <span className="mt-1 text-[9px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-none whitespace-nowrap">
               {isScanning && signals.length === 0 ? (
                 <SkeletonLine className="h-2.5 w-12 mx-auto" />
               ) : (

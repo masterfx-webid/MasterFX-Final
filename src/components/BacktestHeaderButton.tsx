@@ -88,12 +88,12 @@ export const BacktestHeaderButton: React.FC<BacktestHeaderButtonProps> = React.m
       : pnl < 0
       ? 'text-[#f23645]'
       : isDarkTheme
-      ? 'text-[#a69e91]'
-      : 'text-[#716d66]';
+      ? 'text-[#8a8a8a]'
+      : 'text-[#737373]';
 
   const totalActive = openCount + pendingCount;
-  const mutedLabelClass = isDarkTheme ? 'text-[#a69e91]' : 'text-[#716d66]';
-  const dividerClass = isDarkTheme ? 'bg-[#302b26]' : 'bg-[#ded6c5]';
+  const mutedLabelClass = isDarkTheme ? 'text-[#8a8a8a]' : 'text-[#737373]';
+  const dividerClass = isDarkTheme ? 'bg-[#2a2e39]' : 'bg-[#e5e5e5]';
 
   return (
     <motion.button
@@ -104,7 +104,7 @@ export const BacktestHeaderButton: React.FC<BacktestHeaderButtonProps> = React.m
       title={`Saldo: ${fullBalance} | ${hasOpenPositions ? 'Floating' : 'Realized'} PnL: ${fullPnl} — Buka Menu Akun`}
       aria-label="Buka Menu Akun"
       className={`absolute top-0 right-0 z-35 origin-top-right pointer-events-auto select-none cursor-pointer w-[142px] h-[142px] sm:w-[156px] sm:h-[156px] rounded-bl-full overflow-hidden flex flex-col items-stretch justify-start pl-[30px] pr-2.5 pt-2.5 sm:pl-[34px] sm:pr-3 sm:pt-3 transition-all group ${
-        isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]'
+        isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]'
       }`}
       style={{
         WebkitTapHighlightColor: 'transparent',
@@ -124,9 +124,9 @@ export const BacktestHeaderButton: React.FC<BacktestHeaderButtonProps> = React.m
             r="142"
             gradientUnits="userSpaceOnUse"
           >
-            <stop offset="40%" stopColor={isDarkTheme ? '#1c1a17' : '#faf7ef'} stopOpacity={isDarkTheme ? '0.78' : '0.82'} />
-            <stop offset="88%" stopColor={isDarkTheme ? '#171513' : '#f4efe4'} stopOpacity={isDarkTheme ? '0.72' : '0.76'} />
-            <stop offset="100%" stopColor={isDarkTheme ? '#0f0e0d' : '#ede7db'} stopOpacity={isDarkTheme ? '0.68' : '0.72'} />
+            <stop offset="40%" stopColor={isDarkTheme ? '#1e222d' : '#ffffff'} stopOpacity={isDarkTheme ? '0.78' : '0.82'} />
+            <stop offset="88%" stopColor={isDarkTheme ? '#1e222d' : '#f0f0f0'} stopOpacity={isDarkTheme ? '0.72' : '0.76'} />
+            <stop offset="100%" stopColor={isDarkTheme ? '#131722' : '#f0f0f0'} stopOpacity={isDarkTheme ? '0.68' : '0.72'} />
           </radialGradient>
         </defs>
 
@@ -134,7 +134,7 @@ export const BacktestHeaderButton: React.FC<BacktestHeaderButtonProps> = React.m
         <path
           d="M 144 0 L 0.75 0 A 143.25 143.25 0 0 0 144 143.25 Z"
           fill="url(#backtestCornerGradient)"
-          stroke={isDarkTheme ? 'rgba(245,242,235,0.18)' : 'rgba(222,214,197,0.95)'}
+          stroke={isDarkTheme ? 'rgba(209,212,220,0.18)' : 'rgba(224,227,235,0.95)'}
           strokeWidth="1"
           className="transition-colors group-hover:stroke-[#ea580c]"
         />
@@ -163,7 +163,7 @@ export const BacktestHeaderButton: React.FC<BacktestHeaderButtonProps> = React.m
             Akun
           </span>
           {totalActive > 0 && (
-            <span className="min-w-[15px] h-[15px] px-1 rounded-full bg-[#ea580c] text-[#faf7ef] text-[8.5px] sm:text-[9px] font-mono-num font-black inline-flex items-center justify-center leading-none tabular-nums">
+            <span className="min-w-[15px] h-[15px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[8.5px] sm:text-[9px] font-mono-num font-black inline-flex items-center justify-center leading-none tabular-nums">
               {totalActive}
             </span>
           )}
@@ -179,7 +179,7 @@ export const BacktestHeaderButton: React.FC<BacktestHeaderButtonProps> = React.m
           </span>
           <span
             className={`text-[12px] sm:text-[13px] font-black whitespace-nowrap tracking-tight ${
-              isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]'
+              isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]'
             }`}
           >
             {displayBalance}

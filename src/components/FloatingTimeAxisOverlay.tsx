@@ -224,7 +224,7 @@ export const FloatingTimeAxisOverlay: React.FC<FloatingTimeAxisOverlayProps> = R
         return b.x - a.x;
       });
 
-      const textColor = dark ? '#ded6c5' : '#544d42';
+      const textColor = dark ? '#e5e5e5' : '#525252';
 
       ctx.font =
         '500 10.5px "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
@@ -381,7 +381,7 @@ export const FloatingTimeAxisOverlay: React.FC<FloatingTimeAxisOverlayProps> = R
         <div
           ref={crosshairBadgeRef}
           id="floating_native_crosshair_time_badge"
-          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 z-10 pointer-events-none items-center justify-center px-2 h-[22px] font-mono text-[9.5px] font-bold tracking-tight text-[#faf7ef] bg-[#121110] border border-[#f5f2eb]/20 rounded-md whitespace-nowrap select-none"
+          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 z-10 pointer-events-none items-center justify-center px-2 h-[22px] font-mono text-[9.5px] font-bold tracking-tight text-[#ffffff] bg-[#131722] border border-[#d4d4d4]/20 rounded-md whitespace-nowrap select-none"
           style={{ display: 'none', left: '0px' }}
         />
       </div>

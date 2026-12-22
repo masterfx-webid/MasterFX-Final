@@ -256,7 +256,7 @@ export function getDrawingToolLabel(toolId?: string, fallbackType?: string): str
 
 export function renderDrawingToolIcon(id: string): React.ReactNode {
   const s = 'currentColor';
-  const bg = 'var(--tool-bg, #faf7ef)';
+  const bg = 'var(--tool-bg, #ffffff)';
   switch (id) {
     // 1. PERALATAN TREN
     case 'trendline':
@@ -1319,7 +1319,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
         exit={{ opacity: 0 }}
         transition={{ duration: 0.18 }}
         onClick={onClose}
-        className="fixed inset-0 bg-[#121110]/65 cursor-pointer"
+        className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
       />
 
       {/* Slide-Up Bottom Sheet — Institutional ICT/SMC & Rounded */}
@@ -1331,28 +1331,19 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
         transition={{ type: 'spring', damping: 30, stiffness: 350, mass: 0.9 }}
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
-        className="relative z-10 w-full max-w-xl mx-auto h-[84dvh] max-h-[84dvh] flex flex-col fintech-sheet border-t border-x sm:border-b rounded-t-2xl sm:rounded-2xl sm:mb-4 overflow-hidden"
+        className="relative z-10 w-full max-w-xl mx-auto h-[84dvh] max-h-[84dvh] flex flex-col fintech-sheet border-t border-x sm:border-b rounded-t-[20px] sm:rounded-[20px] sm:mb-4 overflow-hidden"
       >
-        <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-5 editorial-ledger-lines z-0" />
+        {/* Floating Split-Capsule Header */}
+        <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
+          <div className="pointer-events-auto relative h-[46px] px-4 rounded-full fintech-capsule flex items-center min-w-0 text-left">
+            <h2 className="text-[14px] font-semibold text-[#131722] dark:text-[#e5e5e5] tracking-tight leading-tight">
+              Alat Gambar
+            </h2>
+          </div>
 
-        {/* Floating Split-Capsule Header Bar */}
-        <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 fintech-floating-header select-none">
-          <div className="pointer-events-none flex items-center justify-between gap-2">
-            {/* Left Floating Capsule */}
-            <div className="pointer-events-auto relative h-[50px] px-4 py-[5px] rounded-full fintech-capsule flex items-center min-w-0 text-left">
-              <div className="min-w-0">
-                <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase block leading-none mb-0.5 truncate">
-                  ALAT GAMBAR CHART
-                </span>
-                <h2 className="text-sm sm:text-base font-black text-[#121110] dark:text-[#f5f2eb] tracking-tight leading-tight">
-                  Tools
-                </h2>
-              </div>
-            </div>
-
-            {/* Right Floating Action(s) */}
+          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
             {isPenMode ? (
-              <div className="pointer-events-auto relative h-[50px] p-[5px] rounded-full fintech-capsule flex items-center gap-1 shrink-0">
+              <div className="h-[46px] p-1 rounded-full fintech-capsule flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -1360,19 +1351,18 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                     onClose();
                   }}
                   title="Nonaktifkan Alat Gambar"
-                  className="h-[38px] px-3 rounded-full fintech-pill-inactive hover:border-[#ea580c] text-[11px] font-bold text-[#716d66] dark:text-[#a69e91] hover:text-[#ea580c] flex items-center gap-1 cursor-pointer transition-colors"
+                  className="h-[36px] px-3 rounded-full fintech-pill-inactive hover:border-[#ea580c] text-[12px] font-semibold text-[#737373] dark:text-[#8a8a8a] hover:text-[#ea580c] flex items-center gap-1 cursor-pointer transition-colors"
                 >
-                  <XCircle className="w-3.5 h-3.5" strokeWidth={1} />
+                  <XCircle className="w-3.5 h-3.5" />
                   <span>Selesai</span>
                 </button>
-
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label="Tutup Menu Tools"
-                  className="w-[38px] h-[38px] rounded-full flex items-center justify-center fintech-pill-inactive hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] transition-colors cursor-pointer"
+                  className="w-[36px] h-[36px] rounded-full flex items-center justify-center fintech-pill-inactive hover:bg-[#ea580c] text-[#131722] dark:text-[#e5e5e5] hover:text-white hover:border-[#ea580c] transition-colors cursor-pointer"
                 >
-                  <X className="w-4 h-4" strokeWidth={1} />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             ) : (
@@ -1380,17 +1370,17 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                 type="button"
                 onClick={onClose}
                 aria-label="Tutup Menu Tools"
-                className="pointer-events-auto relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+                className="w-[46px] h-[46px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#131722] dark:text-[#e5e5e5] hover:text-white hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
               >
-                <X className="w-4 h-4" strokeWidth={1} />
+                <X className="w-4 h-4" />
               </button>
             )}
           </div>
         </header>
 
-        {/* Scrollable Content Area (Search + Category Tabs + Tool Grid pass cleanly behind floating bars) */}
+        {/* Scrollable Content Area */}
         <div
-          className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-[68px] space-y-3"
+          className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-[66px] space-y-3"
           style={
             favoriteToolIds.length > 0
               ? { paddingBottom: 'max(78px, calc(64px + env(safe-area-inset-bottom, 14px)))' }
@@ -1401,19 +1391,19 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
           <div className="space-y-2.5 pb-1">
             {/* Search Bar ("Cari") */}
             <div className="flex items-center gap-2 px-3 py-2 rounded-xl fintech-input focus-within:border-[#ea580c]">
-              <Search className="w-4 h-4 text-[#716d66] dark:text-[#a69e91] shrink-0" strokeWidth={1} />
+              <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] shrink-0" strokeWidth={1} />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari"
-                className="w-full bg-transparent text-xs sm:text-sm font-medium text-[#121110] dark:text-[#f5f2eb] placeholder:text-[#716d66] dark:placeholder:text-[#a69e91] focus:outline-none"
+                className="w-full bg-transparent text-xs sm:text-sm font-medium text-[#131722] dark:text-[#e5e5e5] placeholder:text-[#737373] dark:placeholder:text-[#8a8a8a] focus:outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="text-[#716d66] hover:text-[#ea580c] cursor-pointer"
+                  className="text-[#737373] hover:text-[#ea580c] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={1} />
                 </button>
@@ -1433,7 +1423,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border cursor-pointer transition-colors shrink-0 inline-flex items-center gap-1.5 ${
                         active
                           ? BTN_ACTIVE_FINTECH
-                          : 'bg-transparent text-[#716d66] dark:text-[#a69e91] border-transparent hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                          : 'bg-transparent text-[#737373] dark:text-[#8a8a8a] border-transparent hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                       }`}
                     >
                       {cat.id === 'favorites' && (
@@ -1441,7 +1431,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                           strokeWidth={1}
                           className={`w-3 h-3 shrink-0 ${
                             active
-                              ? 'text-[#faf7ef] fill-[#faf7ef]'
+                              ? 'text-[#ffffff] fill-[#ffffff]'
                               : favoriteToolIds.length > 0
                               ? 'text-[#ea580c] fill-[#ea580c]'
                               : 'text-current'
@@ -1459,22 +1449,22 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
             <div className="py-12 px-4 text-center fintech-subcard rounded-xl">
               {activeCategory === 'favorites' && !searchQuery.trim() ? (
                 <>
-                  <div className="w-8 h-8 mx-auto mb-2.5 rounded-lg bg-[#faf7ef] dark:bg-[#181614] border border-[#ded6c5] dark:border-[#302b26] flex items-center justify-center">
+                  <div className="w-8 h-8 mx-auto mb-2.5 rounded-lg bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-center">
                     <Star className="w-4 h-4 text-[#ea580c]" strokeWidth={1} />
                   </div>
-                  <p className="text-xs font-bold text-[#121110] dark:text-[#f5f2eb]">
+                  <p className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
                     Belum ada tools favorit
                   </p>
-                  <p className="text-[11px] text-[#716d66] dark:text-[#a69e91] mt-1">
+                  <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] mt-1">
                     Ketuk ikon bintang atau tekan tahan salah satu tools untuk menambahkannya ke tab Favorit.
                   </p>
                 </>
               ) : (
                 <>
-                  <p className="text-xs font-bold text-[#121110] dark:text-[#f5f2eb]">
+                  <p className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
                     Alat gambar tidak ditemukan
                   </p>
-                  <p className="text-[11px] text-[#716d66] dark:text-[#a69e91] mt-1">
+                  <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] mt-1">
                     Coba kata kunci lain seperti Garis, Fib, Motif, atau Teks.
                   </p>
                 </>
@@ -1526,14 +1516,14 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                           '--tool-bg': isSelected
                             ? '#ea580c'
                             : isDarkTheme
-                            ? '#201d1a'
-                            : '#f4efe4',
+                            ? '#2a2e39'
+                            : '#f0f0f0',
                         } as React.CSSProperties
                       }
                       className={`w-full h-full px-2 py-2.5 rounded-xl flex flex-col items-center justify-between border text-center transition-colors cursor-pointer ${
                         isSelected
                           ? BTN_ACTIVE_FINTECH
-                          : 'fintech-subcard hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb]'
+                          : 'fintech-subcard hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5]'
                       }`}
                     >
                       <span className="h-7 flex items-center justify-center shrink-0 mt-1">
@@ -1567,11 +1557,11 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                         className={`w-3.5 h-3.5 transition-colors ${
                           isFavorite
                             ? isSelected
-                              ? 'text-[#faf7ef] fill-[#faf7ef]'
+                              ? 'text-[#ffffff] fill-[#ffffff]'
                               : 'text-[#ea580c] fill-[#ea580c] dark:text-[#fb923c] dark:fill-[#fb923c]'
                             : isSelected
-                              ? 'text-[#faf7ef]/75 hover:text-[#faf7ef]'
-                              : 'text-[#716d66]/55 dark:text-[#a69e91]/50 hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                              ? 'text-[#ffffff]/75 hover:text-[#ffffff]'
+                              : 'text-[#737373]/55 dark:text-[#8a8a8a]/50 hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                         }`}
                       />
                     </button>
@@ -1589,7 +1579,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
             style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))' }}
           >
             <div
-              className={`pointer-events-auto relative w-full h-[50px] pl-3.5 pr-2 sm:pl-4 sm:pr-2.5 rounded-full fintech-capsule flex items-center justify-between gap-2 text-[#121110] dark:text-[#f5f2eb] ${
+              className={`pointer-events-auto relative w-full h-[50px] pl-3.5 pr-2 sm:pl-4 sm:pr-2.5 rounded-full fintech-capsule flex items-center justify-between gap-2 text-[#131722] dark:text-[#e5e5e5] ${
                 showFavoritesOnChart ? 'ring-1 ring-[#ea580c]/30' : ''
               }`}
             >
@@ -1620,7 +1610,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                     className={`hidden sm:inline text-[10px] font-mono-num font-bold uppercase tracking-wider ${
                       showFavoritesOnChart
                         ? 'text-[#ea580c]'
-                        : 'text-[#716d66] dark:text-[#a69e91]'
+                        : 'text-[#737373] dark:text-[#8a8a8a]'
                     }`}
                   >
                     {showFavoritesOnChart ? 'AKTIF' : 'MATI'}
@@ -1630,7 +1620,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                     className={`w-9 h-5 rounded-full relative inline-flex items-center transition-colors ${
                       showFavoritesOnChart
                         ? 'bg-[#ea580c]'
-                        : 'bg-[#ded6c5] dark:bg-[#302b26]'
+                        : 'bg-[#e5e5e5] dark:bg-[#2a2e39]'
                     }`}
                   >
                     <span
@@ -1642,7 +1632,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                 </div>
               </button>
 
-              <div className="w-px h-5 bg-[#ded6c5]/80 dark:bg-[#302b26] shrink-0" />
+              <div className="w-px h-5 bg-[#e5e5e5]/80 dark:bg-[#2a2e39] shrink-0" />
 
               <div
                 className="flex items-center gap-0.5 p-0.5 rounded-full fintech-pill-inactive border shrink-0"
@@ -1659,7 +1649,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                   className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-colors active:scale-95 ${
                     favoriteOrientation === 'horizontal'
                       ? BTN_ACTIVE_FINTECH
-                      : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   <svg
@@ -1689,7 +1679,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                   className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-colors active:scale-95 ${
                     favoriteOrientation === 'vertical'
                       ? BTN_ACTIVE_FINTECH
-                      : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   <svg
@@ -1719,26 +1709,26 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
           return (
             <div
               onClick={() => setFavoritePromptTool(null)}
-              className="absolute inset-0 z-30 bg-[#121110]/60 flex items-end sm:items-center justify-center p-4"
+              className="absolute inset-0 z-30 bg-[#131722]/60 flex items-end sm:items-center justify-center p-4"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
                 style={
                   {
-                    '--tool-bg': isDarkTheme ? '#201d1a' : '#f4efe4',
+                    '--tool-bg': isDarkTheme ? '#2a2e39' : '#f0f0f0',
                   } as React.CSSProperties
                 }
                 className="w-full max-w-xs fintech-popover rounded-2xl p-4 space-y-3"
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-lg fintech-subcard flex items-center justify-center shrink-0 text-[#121110] dark:text-[#f5f2eb]">
+                  <div className="w-9 h-9 rounded-lg fintech-subcard flex items-center justify-center shrink-0 text-[#131722] dark:text-[#e5e5e5]">
                     {renderDrawingToolIcon(favoritePromptTool.id)}
                   </div>
                   <div className="min-w-0 flex-1 text-left">
                     <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase block leading-none mb-0.5">
                       TOOLS FAVORIT
                     </span>
-                    <p className="text-sm font-black text-[#121110] dark:text-[#f5f2eb] truncate">
+                    <p className="text-sm font-black text-[#131722] dark:text-[#e5e5e5] truncate">
                       {favoritePromptTool.label}
                     </p>
                   </div>
@@ -1748,7 +1738,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                   <button
                     type="button"
                     onClick={() => setFavoritePromptTool(null)}
-                    className="flex-1 h-9 px-3 rounded-lg fintech-pill-inactive text-xs font-bold text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer transition-colors"
+                    className="flex-1 h-9 px-3 rounded-lg fintech-pill-inactive text-xs font-bold text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer transition-colors"
                   >
                     Batal
                   </button>

@@ -29,7 +29,7 @@ export interface ChartSnapshotModalProps {
   granularity?: number;
   livePrice?: number | null;
   openPrice?: number | null;
-  theme?: 'dark' | 'light' | 'black' | 'cream' | 'sand' | 'warm_light' | string;
+  theme?: 'dark' | 'light' | 'black' | string;
 }
 
 type SnapshotPreset = 'mobile' | 'desktop';
@@ -281,7 +281,7 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
             onClose();
           }
         }}
-        className="fixed inset-0 bg-[#121110]/65 cursor-pointer"
+        className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
       />
 
       {/* Slide-Up Bottom Sheet */}
@@ -294,9 +294,8 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
-        className="relative z-10 w-full max-w-xl mx-auto h-[66dvh] sm:h-[68dvh] max-h-[88dvh] flex flex-col fintech-sheet text-[#121110] dark:text-[#f5f2eb] rounded-t-2xl sm:rounded-2xl sm:mb-4 overflow-hidden"
+        className="relative z-10 w-full max-w-xl mx-auto h-[66dvh] sm:h-[68dvh] max-h-[88dvh] flex flex-col fintech-sheet text-[#131722] dark:text-[#e5e5e5] rounded-t-2xl sm:rounded-2xl sm:mb-4 overflow-hidden"
       >
-        <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-5 editorial-ledger-lines z-0" />
 
         {/* Floating Split Capsule Header */}
         <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
@@ -308,7 +307,7 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase block leading-none mb-0.5 truncate">
                 TANGKAP LAYAR
               </span>
-              <h2 className="text-[13px] sm:text-sm font-black text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+              <h2 className="text-[13px] sm:text-sm font-black text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                 UNDUH GAMBAR CHART
               </h2>
             </div>
@@ -333,7 +332,7 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
                   className={`w-[38px] h-[38px] flex items-center justify-center transition-colors cursor-pointer bg-transparent ${
                     preset === 'mobile'
                       ? BTN_TAB_ACTIVE_FINTECH
-                      : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                   title="Sesuai Layar HP"
                   aria-label="Sesuai Layar HP"
@@ -348,10 +347,10 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
                     e.stopPropagation();
                     handleSelectPreset('desktop');
                   }}
-                  className={`w-[38px] h-[38px] flex items-center justify-center border-l border-[#ded6c5] dark:border-[#302b26] transition-colors cursor-pointer bg-transparent ${
+                  className={`w-[38px] h-[38px] flex items-center justify-center border-l border-[#e5e5e5] dark:border-[#2a2e39] transition-colors cursor-pointer bg-transparent ${
                     preset === 'desktop'
                       ? BTN_TAB_ACTIVE_FINTECH
-                      : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                   title="Sesuai Layar Laptop / Desktop"
                   aria-label="Sesuai Layar Laptop / Desktop"
@@ -369,7 +368,7 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
                 onClose();
               }}
               aria-label="Tutup"
-              className="w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+              className="w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#737373] dark:text-[#8a8a8a] hover:text-[#ffffff] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -388,13 +387,13 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
                 <img
                   src={preparedBlobUrl}
                   alt="Chart Snapshot Preview"
-                  className="max-h-[44dvh] sm:max-h-[48dvh] w-auto max-w-full object-contain rounded-xl border border-[#ded6c5] dark:border-[#f5f2eb]/15 bg-[#faf7ef] block select-auto"
+                  className="max-h-[44dvh] sm:max-h-[48dvh] w-auto max-w-full object-contain rounded-xl border border-[#e5e5e5] dark:border-[#d4d4d4]/15 bg-[#ffffff] block select-auto"
                 />
               ) : (
                 <canvas
                   ref={previewCanvasRef}
                   aria-label="Chart Snapshot Preview"
-                  className="max-h-[44dvh] sm:max-h-[48dvh] w-auto max-w-full object-contain rounded-xl border border-[#ded6c5] dark:border-[#f5f2eb]/15 bg-[#faf7ef] block"
+                  className="max-h-[44dvh] sm:max-h-[48dvh] w-auto max-w-full object-contain rounded-xl border border-[#e5e5e5] dark:border-[#d4d4d4]/15 bg-[#ffffff] block"
                 />
               )}
 
@@ -405,7 +404,7 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
                     target="_blank"
                     rel="noopener noreferrer"
                     title="Buka Gambar Resolusi Penuh di Tab Baru"
-                    className="p-1.5 rounded-lg fintech-capsule text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors cursor-pointer"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
@@ -417,7 +416,7 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
               <SkeletonBox className="w-full h-56 sm:h-64 rounded-xl" />
             </div>
           ) : (
-            <span className="text-xs font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] py-10">
+            <span className="text-xs font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] py-10">
               Chart belum tersedia untuk ditangkap.
             </span>
           )}
@@ -432,7 +431,7 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
             type="button"
             onClick={handleCopy}
             disabled={!currentCanvas || isCopying}
-            className={`pointer-events-auto relative flex-1 h-[48px] sm:h-[50px] px-4 rounded-full flex items-center justify-center gap-2 text-xs font-mono-num font-bold uppercase tracking-wider fintech-capsule hover:bg-[#eae3d5] dark:hover:bg-[#2a2621] text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer active:scale-95 disabled:opacity-50 ${isCopying || (isCapturing && !captureFailed) ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+            className={`pointer-events-auto relative flex-1 h-[48px] sm:h-[50px] px-4 rounded-full flex items-center justify-center gap-2 text-xs font-mono-num font-bold uppercase tracking-wider fintech-capsule hover:bg-[#e6e6e6] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95 disabled:opacity-50 ${isCopying || (isCapturing && !captureFailed) ? 'mfx-btn-skeleton !opacity-95' : ''}`}
           >
             {copied ? (
               <>
@@ -441,7 +440,7 @@ export const ChartSnapshotModal: React.FC<ChartSnapshotModalProps> = ({
               </>
             ) : (
               <>
-                <Copy className="w-4 h-4 text-[#716d66] dark:text-[#a69e91]" />
+                <Copy className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a]" />
                 <span>Salin Gambar</span>
               </>
             )}

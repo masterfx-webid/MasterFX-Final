@@ -883,12 +883,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     >
       {/* Symmetrical Unified Container - Institutional ICT/SMC Pro Theme */}
       <div
-        className={`w-full max-w-lg sm:max-w-xl mx-auto h-[548px] sm:h-[588px] max-h-[85dvh] flex flex-col fintech-sheet rounded-2xl text-[#121110] dark:text-[#f5f2eb] overflow-hidden relative transition-transform duration-200 ${
+        className={`w-full max-w-lg sm:max-w-xl mx-auto h-[548px] sm:h-[588px] max-h-[85dvh] flex flex-col fintech-sheet rounded-2xl text-[#131722] dark:text-[#e5e5e5] overflow-hidden relative transition-transform duration-200 ${
           isOpen ? 'pointer-events-auto scale-100' : 'pointer-events-none scale-[0.98]'
         }`}
       >
         {/* Subtle Institutional Ledger Grid Texture */}
-        <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-ledger-lines z-0" />
 
         {/* Ambient Smooth Linear Gradient Background (Clean Glow Only When Active) */}
         <div
@@ -913,7 +912,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             {/* Left Capsule: Concentric Brand Logo & Title */}
             <div className="pointer-events-auto h-[38px] sm:h-[44px] pl-[4px] sm:pl-[5px] pr-2.5 sm:pr-3.5 py-[4px] sm:py-[5px] rounded-full fintech-capsule flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
               <MasterFxBrandLogo size="xs" rounded="full" className="w-[30px] h-[30px] sm:w-8 sm:h-8 shrink-0" />
-              <span className="text-[12px] sm:text-sm font-black font-sans tracking-tight text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap leading-none truncate">
+              <span className="text-[12px] sm:text-sm font-black font-sans tracking-tight text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap leading-none truncate">
                 MasterFX
               </span>
             </div>
@@ -939,7 +938,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer select-none shrink-0 active:scale-95 ${
                     showResetConfirm
                       ? BTN_ACTIVE_FINTECH
-                      : 'border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc]/85 dark:bg-[#221f1b]/85 hover:bg-[#e6decb] dark:hover:bg-[#2c2722] text-[#2c2823] dark:text-[#e7e2d8] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'border-[#d4d4d4] dark:border-[#363a45] bg-[#f0f0f0]/85 dark:bg-[#2a2e39]/85 hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39] text-[#2a2e39] dark:text-[#e5e5e5] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
@@ -966,7 +965,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     >
                       <div className="flex items-center gap-1.5 mb-2 px-0.5">
                         <RotateCcw className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                        <span className="text-[10.5px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] tracking-tight">
+                        <span className="text-[10.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] tracking-tight">
                           Reset obrolan?
                         </span>
                       </div>
@@ -1008,13 +1007,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   }}
                   title="Pengaturan AI"
                   aria-label="Pengaturan AI"
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer shrink-0 active:scale-95 border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc]/85 dark:bg-[#221f1b]/85 hover:bg-[#e6decb] dark:hover:bg-[#2c2722] text-[#2c2823] dark:text-[#e7e2d8] hover:text-[#ea580c]"
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer shrink-0 active:scale-95 border-[#d4d4d4] dark:border-[#363a45] bg-[#f0f0f0]/85 dark:bg-[#2a2e39]/85 hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39] text-[#2a2e39] dark:text-[#e5e5e5] hover:text-[#ea580c]"
                 >
                   <Settings className="w-3.5 h-3.5 shrink-0" />
                 </button>
               )}
 
-              <span className="w-px h-3.5 sm:h-4 bg-[#ded6c5] dark:bg-[#302b26] mx-0.5 shrink-0" aria-hidden="true" />
+              <span className="w-px h-3.5 sm:h-4 bg-[#e5e5e5] dark:bg-[#2a2e39] mx-0.5 shrink-0" aria-hidden="true" />
 
               {/* Close Button - Keeps speech active in background per user requirement */}
               <button
@@ -1029,7 +1028,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 }}
                 title="Tutup Menu Analisa"
                 aria-label="Tutup"
-                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc]/85 dark:bg-[#221f1b]/85 hover:bg-[#e6decb] dark:hover:bg-[#2c2722] text-[#2c2823] dark:text-[#e7e2d8] hover:text-[#ea580c] transition-colors cursor-pointer flex items-center justify-center shrink-0 active:scale-95"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border border-[#d4d4d4] dark:border-[#363a45] bg-[#f0f0f0]/85 dark:bg-[#2a2e39]/85 hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39] text-[#2a2e39] dark:text-[#e5e5e5] hover:text-[#ea580c] transition-colors cursor-pointer flex items-center justify-center shrink-0 active:scale-95"
               >
                 <X className="w-3.5 h-3.5 shrink-0" />
               </button>
@@ -1038,7 +1037,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         </header>
 
         {/* ================= UNIFIED FULL-HEIGHT CONTENT LAYER ================= */}
-        <div className="relative z-10 w-full flex-1 min-h-0 flex flex-col text-[#121110] dark:text-[#f5f2eb] overflow-hidden">
+        <div className="relative z-10 w-full flex-1 min-h-0 flex flex-col text-[#131722] dark:text-[#e5e5e5] overflow-hidden">
           <AnimatePresence mode="wait">
             {centerMode === 'anime' ? (
               <motion.div
@@ -1059,7 +1058,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     title={`${activeMasterfxModelName} • ${
                       isActiveModelOnline ? 'Online' : isActiveModelOffline ? 'Offline' : 'Mengecek'
                     }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`}
-                    className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[65%] transition-colors ${
+                    className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[65%] transition-colors ${
                       onOpenAiSettings ? 'cursor-pointer hover:border-[#ea580c]/50 active:scale-[0.98]' : 'cursor-default'
                     }`}
                   >
@@ -1073,7 +1072,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                           ? 'bg-[#d97706]'
                           : isActiveModelOnline
                           ? 'bg-[#059669]'
-                          : 'bg-[#716d66]'
+                          : 'bg-[#737373]'
                       }`}
                     />
                     <AiBrandIcon
@@ -1117,7 +1116,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       {voiceState === 'listening' && (
                         <div className="animate-fade-in max-w-md w-full">
                           {transcribedText ? (
-                            <p className="text-xs sm:text-[13px] text-[#121110] dark:text-[#f5f2eb] font-sans font-semibold leading-relaxed break-words">
+                            <p className="text-xs sm:text-[13px] text-[#131722] dark:text-[#e5e5e5] font-sans font-semibold leading-relaxed break-words">
                               "{transcribedText}"
                             </p>
                           ) : (
@@ -1130,11 +1129,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       {voiceState === 'thinking' && (
                         <div className="flex flex-col items-center justify-center max-w-md w-full gap-1.5">
                           {transcribedText && (
-                            <p className="text-xs sm:text-[13px] text-[#121110] dark:text-[#f5f2eb] font-sans font-semibold leading-relaxed break-words">
+                            <p className="text-xs sm:text-[13px] text-[#131722] dark:text-[#e5e5e5] font-sans font-semibold leading-relaxed break-words">
                               "{transcribedText}"
                             </p>
                           )}
-                          <div className="inline-flex items-center gap-1.5 text-[11px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+                          <div className="inline-flex items-center gap-1.5 text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
                             <Loader2 className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] animate-spin shrink-0" />
                             <span>Menyusun analisis {symDisplay}...</span>
                           </div>
@@ -1142,14 +1141,14 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       )}
                       {voiceState === 'speaking' && (
                         <p
-                          className="text-xs sm:text-[13px] text-[#121110] dark:text-[#f5f2eb] font-sans font-semibold leading-relaxed max-w-md break-words"
+                          className="text-xs sm:text-[13px] text-[#131722] dark:text-[#e5e5e5] font-sans font-semibold leading-relaxed max-w-md break-words"
                           dangerouslySetInnerHTML={{
                             __html: formatMarkdownInline(currentAiSentence || 'Menyuarakan analisa pasar...'),
                           }}
                         />
                       )}
                       {voiceState === 'idle' && (
-                        <p className="text-[11px] sm:text-xs text-[#716d66] dark:text-[#a69e91] font-mono leading-relaxed max-w-md">
+                        <p className="text-[11px] sm:text-xs text-[#737373] dark:text-[#8a8a8a] font-mono leading-relaxed max-w-md">
                           {isMicMuted
                             ? 'Mikrofon dijeda. Ketuk ikon mic di samping tombol kirim untuk menyalakan.'
                             : `Silakan bicara langsung tentang ${symDisplay} atau ketuk opsi cepat di bawah.`}
@@ -1177,7 +1176,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       type="button"
                       onClick={() => handleSendMessage(q)}
                       disabled={isLoading}
-                      className="w-full h-8 px-2.5 rounded-xl text-[10px] sm:text-[10.5px] font-mono font-bold fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed enabled:active:scale-[0.98] flex items-center justify-center text-center truncate"
+                      className="w-full h-8 px-2.5 rounded-xl text-[10px] sm:text-[10.5px] font-mono font-bold fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed enabled:active:scale-[0.98] flex items-center justify-center text-center truncate"
                     >
                       <span className="truncate">{q}</span>
                     </button>
@@ -1195,7 +1194,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               >
                 {/* Docked Top Sub-bar inside Center History */}
                 <div className="shrink-0 z-30 px-3 sm:px-4 pt-1 pb-2 flex items-center justify-between gap-2 text-[10px] font-mono-num font-bold uppercase tracking-wider select-none">
-                  <div className="flex items-center gap-1.5 px-3 h-7 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] min-w-0">
+                  <div className="flex items-center gap-1.5 px-3 h-7 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] min-w-0">
                     <MessageSquare className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                     <span className="truncate">RIWAYAT • {symDisplay} ({messages.length})</span>
                   </div>
@@ -1209,7 +1208,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                           disabled={!historyScrollState.canUp}
                           title="Pesan sebelumnya"
                           aria-label="Scroll ke atas"
-                          className="w-7 h-7 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 enabled:active:scale-95"
+                          className="w-7 h-7 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 enabled:active:scale-95"
                         >
                           <ArrowUp className="w-3.5 h-3.5 shrink-0" />
                         </button>
@@ -1220,7 +1219,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                           disabled={!historyScrollState.canDown}
                           title="Pesan berikutnya / paling bawah"
                           aria-label="Scroll ke bawah"
-                          className="w-7 h-7 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 enabled:active:scale-95"
+                          className="w-7 h-7 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] transition-colors flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 enabled:active:scale-95"
                         >
                           <ArrowDown className="w-3.5 h-3.5 shrink-0" />
                         </button>
@@ -1230,7 +1229,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       type="button"
                       id="btn_back_to_anime"
                       onClick={() => setCenterMode('anime')}
-                      className="h-7 px-2.5 sm:px-3 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase tracking-wider cursor-pointer shrink-0"
+                      className="h-7 px-2.5 sm:px-3 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase tracking-wider cursor-pointer shrink-0"
                       title="Kembali ke Visualizer Mentor Trading"
                     >
                       <ArrowLeft className="w-3 h-3 shrink-0" />
@@ -1250,10 +1249,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       <div className="w-10 h-10 mb-2.5 rounded-xl fintech-subcard flex items-center justify-center text-[#ea580c] dark:text-[#fb923c]">
                         <MessageSquare className="w-4 h-4" />
                       </div>
-                      <p className="text-xs font-mono-num font-bold uppercase text-[#121110] dark:text-[#f5f2eb] tracking-wider mb-1">
+                      <p className="text-xs font-mono-num font-bold uppercase text-[#131722] dark:text-[#e5e5e5] tracking-wider mb-1">
                         Belum Ada Percakapan
                       </p>
-                      <p className="text-[11px] text-[#716d66] dark:text-[#a69e91] font-sans max-w-xs leading-relaxed">
+                      <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] font-sans max-w-xs leading-relaxed">
                         Bicara langsung atau ketik pertanyaan di bawah. Riwayat analisa akan tersimpan di sini.
                       </p>
                     </div>
@@ -1272,7 +1271,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                             className="flex flex-col items-end w-full group transition-all duration-150 my-1"
                           >
                             {/* Sender metadata: "Anda • 17:57" */}
-                            <div className="flex items-center gap-1.5 mb-1 px-1 text-[9.5px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] uppercase tracking-wider">
+                            <div className="flex items-center gap-1.5 mb-1 px-1 text-[9.5px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wider">
                               <span>Anda</span>
                               {timeStr && (
                                 <>
@@ -1283,7 +1282,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                             </div>
 
                             {/* User message box - dynamically adjusts to length of text */}
-                            <div className="w-fit max-w-[85%] sm:max-w-[78%] bg-[#ea580c] text-[#faf7ef] border border-[#fdba74]/35 rounded-2xl rounded-tr-md px-3.5 py-2 sm:px-4 sm:py-2.5 relative">
+                            <div className="w-fit max-w-[85%] sm:max-w-[78%] bg-[#ea580c] text-[#ffffff] border border-[#fdba74]/35 rounded-2xl rounded-tr-md px-3.5 py-2 sm:px-4 sm:py-2.5 relative">
                               <p className="text-xs sm:text-[13px] font-sans font-medium leading-relaxed break-words whitespace-pre-wrap select-text">
                                 {textToDisplay}
                               </p>
@@ -1310,13 +1309,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                           <div
                             className={`${
                               isShortReply ? 'w-fit max-w-[92%] sm:max-w-[85%]' : 'w-full'
-                            } fintech-card border-l-[3.5px] border-l-[#ea580c] rounded-2xl rounded-tl-md text-[#121110] dark:text-[#f5f2eb] p-3 sm:p-4 relative transition-all`}
+                            } fintech-card border-l-[3.5px] border-l-[#ea580c] rounded-2xl rounded-tl-md text-[#131722] dark:text-[#e5e5e5] p-3 sm:p-4 relative transition-all`}
                           >
                             {/* Top Action Bar for Assistant Message: Speaker & Copy */}
-                            <div className="flex items-center justify-between gap-3 mb-2 pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26] text-[10.5px]">
+                            <div className="flex items-center justify-between gap-3 mb-2 pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39] text-[10.5px]">
                               <div className="flex items-center gap-2 min-w-0">
                                 {timeStr && (
-                                  <span className="text-[#716d66] dark:text-[#a69e91] font-mono-num text-[10px]">
+                                  <span className="text-[#737373] dark:text-[#8a8a8a] font-mono-num text-[10px]">
                                     {timeStr}
                                   </span>
                                 )}
@@ -1330,14 +1329,14 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                     className={`flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-mono-num font-bold transition-all cursor-pointer ${
                                       isSpeakingActive
                                         ? BTN_ACTIVE_FINTECH
-                                        : 'fintech-pill-inactive text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                                        : 'fintech-pill-inactive text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                                     }`}
                                     title={isSpeakingActive ? 'Hentikan Suara' : 'Dengarkan Analisis Suara'}
                                   >
                                     {isSpeakingActive ? (
                                       <>
-                                        <VolumeX className="w-3.5 h-3.5 text-[#faf7ef]" />
-                                        <span className="text-[#faf7ef]">Hentikan</span>
+                                        <VolumeX className="w-3.5 h-3.5 text-[#ffffff]" />
+                                        <span className="text-[#ffffff]">Hentikan</span>
                                       </>
                                     ) : (
                                       <>
@@ -1351,7 +1350,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleCopy(msg.id, msg.content)}
-                                    className="px-2 py-0.5 rounded-md text-xs font-mono-num font-bold fintech-pill-inactive text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] flex items-center gap-1 cursor-pointer transition-all"
+                                    className="px-2 py-0.5 rounded-md text-xs font-mono-num font-bold fintech-pill-inactive text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] flex items-center gap-1 cursor-pointer transition-all"
                                   >
                                     {copiedId === msg.id ? (
                                       <>
@@ -1374,13 +1373,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                               <div
                                 aria-busy="true"
                                 aria-label="Menyusun analisis AI"
-                                className="flex items-center gap-2 py-1 text-xs font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]"
+                                className="flex items-center gap-2 py-1 text-xs font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]"
                               >
                                 <Loader2 className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] animate-spin shrink-0" />
                                 <span>Menyusun analisis {symDisplay}...</span>
                               </div>
                             ) : (
-                              <div className="space-y-1.5 select-text font-sans text-xs sm:text-[13px] leading-relaxed text-[#121110] dark:text-[#f5f2eb]">
+                              <div className="space-y-1.5 select-text font-sans text-xs sm:text-[13px] leading-relaxed text-[#131722] dark:text-[#e5e5e5]">
                                 {parseMarkdownToBlocks(textToDisplay).map((block, bIdx, bArr) => {
                                   const isLastBlock = bIdx === bArr.length - 1;
 
@@ -1388,10 +1387,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                     return (
                                       <div
                                         key={bIdx}
-                                        className="pt-2 pb-1 border-b border-[#e5ded1] dark:border-[#302b26] flex items-center gap-2 mt-2.5 first:mt-0"
+                                        className="pt-2 pb-1 border-b border-[#e5e5e5] dark:border-[#2a2e39] flex items-center gap-2 mt-2.5 first:mt-0"
                                       >
                                         <span className="w-1.5 h-3 rounded-[4px] bg-[#ea580c] shrink-0" />
-                                        <h4 className="font-mono-num font-black text-[11.5px] sm:text-[12px] uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb]">
+                                        <h4 className="font-mono-num font-black text-[11.5px] sm:text-[12px] uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5]">
                                           <span dangerouslySetInnerHTML={{ __html: formatMarkdownInline(block.text) }} />
                                         </h4>
                                       </div>
@@ -1399,7 +1398,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                   }
 
                                   if (block.type === 'divider') {
-                                    return <div key={bIdx} className="border-t border-[#e5ded1] dark:border-[#302b26] my-2" />;
+                                    return <div key={bIdx} className="border-t border-[#e5e5e5] dark:border-[#2a2e39] my-2" />;
                                   }
 
                                   if (block.type === 'bullet') {
@@ -1455,7 +1454,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               onChange={(e) => setInputMessage(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Tulis pertanyaan..."
-              className="flex-1 bg-transparent py-[7px] text-[#121110] dark:text-[#f5f2eb] placeholder-[#716d66] dark:placeholder-[#a69e91] text-xs sm:text-[13px] outline-none font-medium leading-[22px] resize-none overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words min-h-[36px] max-h-[120px]"
+              className="flex-1 bg-transparent py-[7px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] text-xs sm:text-[13px] outline-none font-medium leading-[22px] resize-none overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words min-h-[36px] max-h-[120px]"
             />
 
             <div className="h-[36px] flex items-center gap-1.5 shrink-0">
@@ -1493,10 +1492,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 aria-label={isMicMuted ? 'Aktifkan Mikrofon' : 'Bisukan Mikrofon'}
                 className={`w-[36px] h-[36px] rounded-full flex items-center justify-center border transition-colors cursor-pointer shrink-0 active:scale-95 ${
                   isMicMuted
-                    ? 'border-[#dfc3b8] dark:border-[#3e2924] bg-[#f4e7e0]/90 dark:bg-[#261b18]/90 text-[#dc2626] dark:text-rose-400'
+                    ? 'border-[#e5e5e5] dark:border-[#363a45] bg-[#f5f5f5]/90 dark:bg-[#2a2e39]/90 text-[#dc2626] dark:text-rose-400'
                     : voiceState === 'listening'
                     ? 'border-[#ea580c] bg-[#ea580c]/12 text-[#ea580c] dark:text-[#fb923c]'
-                    : 'border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc]/85 dark:bg-[#221f1b]/85 hover:bg-[#e6decb] dark:hover:bg-[#2c2722] text-[#ea580c] dark:text-[#fb923c]'
+                    : 'border-[#d4d4d4] dark:border-[#363a45] bg-[#f0f0f0]/85 dark:bg-[#2a2e39]/85 hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c]'
                 }`}
               >
                 {isMicMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -1511,10 +1510,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 title={isLoading ? 'Sedang memproses...' : 'Kirim Pertanyaan'}
                 className={`w-[36px] h-[36px] flex items-center justify-center rounded-full border transition-colors ${
                   isLoading
-                    ? 'border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc] dark:bg-[#221f1b] text-[#ea580c] dark:text-[#fb923c] cursor-wait'
+                    ? 'border-[#d4d4d4] dark:border-[#363a45] bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] cursor-wait'
                     : inputMessage.trim()
                     ? `${BTN_PRIMARY_FINTECH} cursor-pointer active:scale-95`
-                    : 'border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc] dark:bg-[#221f1b] text-[#8a8277] dark:text-[#787166] opacity-75 cursor-not-allowed'
+                    : 'border-[#d4d4d4] dark:border-[#363a45] bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#737373] dark:text-[#737373] opacity-75 cursor-not-allowed'
                 }`}
               >
                 {isLoading ? (
@@ -1609,31 +1608,31 @@ function formatMarkdownInline(text: string): string {
   );
   formatted = formatted.replace(
     /\[(SCALP\s+SELL|STRONG\s+SELL|SELL|BEARISH)\]/gi,
-    '<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-black uppercase font-mono-num tracking-wide bg-[#f4e7e0] dark:bg-[#261b18] text-[#dc2626] dark:text-[#f87171] border border-[#dfc3b8] dark:border-[#3e2924]">$1</span>'
+    '<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-black uppercase font-mono-num tracking-wide bg-[#f5f5f5] dark:bg-[#2a2e39] text-[#dc2626] dark:text-[#f87171] border border-[#e5e5e5] dark:border-[#363a45]">$1</span>'
   );
 
   // Price ranges like [4143.26 - 4147.22] or numbers in brackets
   formatted = formatted.replace(
     /\[(\d{1,6}(?:\.\d{1,5})?\s*[-–]\s*\d{1,6}(?:\.\d{1,5})?)\]/g,
-    '<span class="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#f4efe4] dark:bg-[#221f1b] font-mono-num font-bold text-[11px] border border-[#ded6c5] dark:border-[#36312b] text-[#121110] dark:text-[#f5f2eb] tracking-tight">$1</span>'
+    '<span class="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#f0f0f0] dark:bg-[#2a2e39] font-mono-num font-bold text-[11px] border border-[#e5e5e5] dark:border-[#363a45] text-[#131722] dark:text-[#e5e5e5] tracking-tight">$1</span>'
   );
 
   // Backticks inline code
   formatted = formatted.replace(
     /`([^`]+)`/g,
-    '<code class="font-mono-num text-[11px] bg-[#f2ede2] dark:bg-[#221f1b] px-1.5 py-0.5 rounded-md border border-[#ded6c5] dark:border-[#36312b] text-[#ea580c] dark:text-[#fb923c] font-bold">$1</code>'
+    '<code class="font-mono-num text-[11px] bg-[#f0f0f0] dark:bg-[#2a2e39] px-1.5 py-0.5 rounded-md border border-[#e5e5e5] dark:border-[#363a45] text-[#ea580c] dark:text-[#fb923c] font-bold">$1</code>'
   );
 
   // Bold **text**
   formatted = formatted.replace(
     /\*\*(.+?)\*\*/g,
-    '<strong class="font-bold text-[#121110] dark:text-[#f5f2eb]">$1</strong>'
+    '<strong class="font-bold text-[#131722] dark:text-[#e5e5e5]">$1</strong>'
   );
 
   // Italic *text*
   formatted = formatted.replace(
     /(?<!\*)\*(?!\*)([^\*]+?)(?<!\*)\*(?!\*)/g,
-    '<em class="italic text-[#544d42] dark:text-[#a69e91]">$1</em>'
+    '<em class="italic text-[#525252] dark:text-[#8a8a8a]">$1</em>'
   );
 
   // Clean any remaining rogue asterisks or markdown artifacts (e.g. *, **, ***)

@@ -17,8 +17,8 @@ export const MasterFxBrandLogo: React.FC<MasterFxBrandLogoProps> = ({
   className = '',
   rounded = 'md',
   showBg = true,
-  bg = '#faf7ef',
-  primaryColor = '#121110',
+  bg = '#ffffff',
+  primaryColor = '#131722',
   accentColor = '#ea580c',
   tight = false,
   variant = 'mark',
@@ -43,7 +43,7 @@ export const MasterFxBrandLogo: React.FC<MasterFxBrandLogoProps> = ({
   const sizeClass = sizeMap[size] || sizeMap.md;
   const roundedClass = showBg ? roundedMap[rounded] || roundedMap.md : '';
   const containerClasses = showBg
-    ? `relative inline-flex items-center justify-center shrink-0 overflow-hidden border border-[#ded6c5] dark:border-[#302b26] ${sizeClass} ${roundedClass} ${className}`
+    ? `relative inline-flex items-center justify-center shrink-0 overflow-hidden border border-[#e5e5e5] dark:border-[#2a2e39] ${sizeClass} ${roundedClass} ${className}`
     : `relative inline-flex items-center justify-center shrink-0 ${sizeClass} ${className}`;
 
   const markElement = (
@@ -57,7 +57,7 @@ export const MasterFxBrandLogo: React.FC<MasterFxBrandLogoProps> = ({
         xmlns="http://www.w3.org/2000/svg"
         className="w-full h-full block select-none"
       >
-        {/* Clean institutional warm light surface background */}
+        {/* Clean flat surface background */}
         {showBg && <rect width="512" height="512" fill={bg} />}
 
         <g id="mfx-brand">
@@ -121,7 +121,7 @@ export const MasterFxBrandLogo: React.FC<MasterFxBrandLogoProps> = ({
     return (
       <div className="inline-flex items-center gap-2.5">
         {markElement}
-        <span className="font-sans font-black text-lg tracking-tight text-[#121110] dark:text-[#f5f2eb] uppercase">
+        <span className="font-sans font-black text-lg tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase">
           MasterFX
         </span>
       </div>

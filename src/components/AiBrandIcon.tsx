@@ -94,13 +94,13 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
 
   switch (key) {
     case 'all':
-      return <LayoutGrid className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
+      return <LayoutGrid className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
     case 'featured':
-      return <Sparkles className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#d97706] dark:text-[#fbbf24]'}`} />;
+      return <Sparkles className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#d97706] dark:text-[#fbbf24]'}`} />;
     case 'ready':
-      return <CheckCircle2 className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#3a6b49] dark:text-[#7bc491]'}`} />;
+      return <CheckCircle2 className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#3a6b49] dark:text-[#7bc491]'}`} />;
     case 'new':
-      return <Flame className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
+      return <Flame className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
 
     // Official-inspired crisp geometric AI vendor marks
     case 'google':
@@ -196,12 +196,12 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
         <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
           <rect x="3" y="4" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#F59E0B'} />
           <rect x="17" y="4" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#F59E0B'} />
-          <rect x="3" y="8" width="8" height="4" rx="0.6" fill={inverted ? 'currentColor' : '#F97316'} />
-          <rect x="13" y="8" width="8" height="4" rx="0.6" fill={inverted ? 'currentColor' : '#F97316'} />
-          <rect x="3" y="12" width="18" height="4" rx="0.6" fill={inverted ? 'currentColor' : '#EA580C'} />
-          <rect x="3" y="16" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#C2410C'} />
-          <rect x="10" y="16" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#C2410C'} />
-          <rect x="17" y="16" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#C2410C'} />
+          <rect x="3" y="8" width="8" height="4" rx="0.6" fill={inverted ? 'currentColor' : '#ea580c'} />
+          <rect x="13" y="8" width="8" height="4" rx="0.6" fill={inverted ? 'currentColor' : '#ea580c'} />
+          <rect x="3" y="12" width="18" height="4" rx="0.6" fill={inverted ? 'currentColor' : '#ea580c'} />
+          <rect x="3" y="16" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#c2410c'} />
+          <rect x="10" y="16" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#c2410c'} />
+          <rect x="17" y="16" width="4" height="4" rx="0.8" fill={inverted ? 'currentColor' : '#c2410c'} />
         </svg>
       );
 
@@ -259,14 +259,14 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
             width="18"
             height="18"
             rx="5.5"
-            fill={inverted ? 'currentColor' : '#EA580C'}
+            fill={inverted ? 'currentColor' : '#ea580c'}
             fillOpacity={inverted ? '0.2' : '0.15'}
-            stroke={inverted ? 'currentColor' : '#EA580C'}
+            stroke={inverted ? 'currentColor' : '#ea580c'}
             strokeWidth="1.75"
           />
           <path
             d="M7.2 15.5v-5.2c0-.7.6-1.3 1.3-1.3h3.2c1.1 0 1.9.8 1.9 1.9v4.6M10.4 15.5v-4.2M16.8 15.5V9"
-            stroke={inverted ? 'currentColor' : '#EA580C'}
+            stroke={inverted ? 'currentColor' : '#ea580c'}
             strokeWidth="1.9"
             strokeLinecap="round"
           />
@@ -332,22 +332,22 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
 
     // Curated MasterFX model icons
     case 'swift':
-      return <Zap className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
+      return <Zap className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
     case 'powerbrain':
-      return <Brain className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#b45309] dark:text-[#fbbf24]'}`} />;
+      return <Brain className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#b45309] dark:text-[#fbbf24]'}`} />;
     case 'aiw3':
-      return <Layers className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#4f46e5] dark:text-[#818cf8]'}`} />;
+      return <Layers className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#4f46e5] dark:text-[#818cf8]'}`} />;
     case 'concise':
-      return <Sparkles className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#059669] dark:text-[#34d399]'}`} />;
+      return <Sparkles className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#059669] dark:text-[#34d399]'}`} />;
     case 'openindex':
-      return <Compass className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#0284c7] dark:text-[#38bdf8]'}`} />;
+      return <Compass className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#0284c7] dark:text-[#38bdf8]'}`} />;
     case 'ark':
-      return <Shield className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#7c3aed] dark:text-[#a78bfa]'}`} />;
+      return <Shield className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#7c3aed] dark:text-[#a78bfa]'}`} />;
     case 'seek':
-      return <Search className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#c2410c] dark:text-[#fb923c]'}`} />;
+      return <Search className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#c2410c] dark:text-[#fb923c]'}`} />;
 
     case 'chat':
     default:
-      return <MessageSquare className={`${cls} ${inverted ? 'text-[#faf7ef]' : 'text-[#9a6318] dark:text-[#d6b27c]'}`} />;
+      return <MessageSquare className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#9a6318] dark:text-[#d6b27c]'}`} />;
   }
 };

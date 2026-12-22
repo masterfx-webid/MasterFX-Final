@@ -126,9 +126,9 @@ export interface ChartSettings {
   logScale: boolean;
 
   // Kanvas & Tampilan
-  theme: 'light' | 'dark' | 'black' | 'cream' | 'sand' | 'warm_light';
+  theme: 'light' | 'dark' | 'black';
   backgroundColor: string;
-  showBullBearBg?: boolean; // Tampilkan gambar editorial banteng dan beruang / gambar kustom di latar chart
+  showBullBearBg?: boolean; // Tampilkan gambar latar / gambar kustom di latar chart
   bullBearOpacity?: number; // Opasitas gambar latar (1-100, default 4)
   customBgImage?: string; // Data URL gambar latar belakang kustom yang diunggah pengguna
   customBgImageName?: string; // Nama file gambar kustom
@@ -150,13 +150,13 @@ export interface ChartSettings {
 }
 
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
-  _version: 4,
+  _version: 7,
   showMainSeries: true,
   chartType: 'candle',
   colorBarByPrevClose: false,
   showBody: true,
-  bullishBodyColor: '#089981', // Institutional Emerald Green
-  bearishBodyColor: '#f23645', // Institutional Ruby Red
+  bullishBodyColor: '#089981', // TradingView Bullish Emerald Green
+  bearishBodyColor: '#f23645', // TradingView Bearish Ruby Red
   showBorders: true,
   bullishBorderColor: '#089981',
   bearishBorderColor: '#f23645',
@@ -171,7 +171,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   showSpreadLine: true,
   spreadLineColor: '#ea580c',
   showPrevCloseLine: false,
-  prevCloseLineColor: '#716d66',
+  prevCloseLineColor: '#737373',
   showHighLowLine: false,
   highLowLineColor: '#089981',
   orderLineStyle: 'solid',
@@ -180,17 +180,17 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   logScale: false,
 
   theme: 'light',
-  backgroundColor: '#f6f2e9', // Institutional Warm Light Canvas
-  showBullBearBg: true,
+  backgroundColor: '#ffffff', // TradingView iOS Neutral White Canvas
+  showBullBearBg: false,
   bullBearOpacity: 4,
   customBgImage: '',
   customBgImageName: '',
   customBgFit: 'cover',
   showGridVert: true,
   showGridHorz: true,
-  gridColor: '#e5ded1',
-  gridStyle: 'dashed',
-  crosshairColor: '#2b2926',
+  gridColor: '#f0f0f0',
+  gridStyle: 'solid',
+  crosshairColor: '#8a8a8a',
   crosshairStyle: 'dashed',
 
   showEconomicEvents: true,

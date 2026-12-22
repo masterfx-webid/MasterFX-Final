@@ -1,15 +1,15 @@
 /**
- * MasterFX Unified TradingView-Inspired Minimalist Fintech UI Button Tokens
- * Crisp solid surfaces, 1px hairline borders, high-contrast active states, zero glass/blur.
+ * MasterFX Unified TradingView Mobile iOS Minimalist Button Tokens
+ * Flat neutral surfaces, 1px hairline borders, crisp active states, zero blur/glow.
  */
 
-/** Selected / active state for boxed tabs, filter pills, and option tiles (keeps neutral box, colors text & icon) */
+/** Selected / active state for boxed tabs, filter pills, and option tiles */
 export const BTN_ACTIVE_FINTECH = 'fintech-pill-active';
 
-/** Selected / active state for unboxed capsule tabs, segmented tracks, and toolbar icon buttons */
+/** Selected / active state for unboxed tabs, segmented tracks, and toolbar icon buttons */
 export const BTN_TAB_ACTIVE_FINTECH = 'fintech-tab-active';
 
-/** Primary CTA / action button (TradingView Obsidian & Vermilion Fintech CTA) */
+/** Primary CTA / action button (Orange Accent) */
 export const BTN_PRIMARY_FINTECH = 'fintech-pill-primary';
 
 /** Unselected / neutral secondary button surface */

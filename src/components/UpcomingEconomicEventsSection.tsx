@@ -105,13 +105,13 @@ export const UpcomingEconomicEventsSection: React.FC<UpcomingEconomicEventsSecti
       className="fintech-card rounded-2xl p-3 text-left"
     >
       {/* Sleek Header Bar */}
-      <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-[#e5ded1] dark:border-[#302b26] gap-1.5">
+      <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-[#e5e5e5] dark:border-[#2a2e39] gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0">
           <CalendarDays className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
-          <span className="text-[10.5px] font-mono-num font-black uppercase tracking-tight text-[#121110] dark:text-[#f5f2eb] truncate">
+          <span className="text-[10.5px] font-mono-num font-black uppercase tracking-tight text-[#131722] dark:text-[#e5e5e5] truncate">
             {language === 'us' ? 'UPCOMING ECONOMIC RELEASES' : 'JADWAL RILIS NEWS TERDEKAT'}
           </span>
-          <span className="text-[#ded6c5] dark:text-[#544d42] hidden sm:inline">•</span>
+          <span className="text-[#e5e5e5] dark:text-[#525252] hidden sm:inline">•</span>
           <span className="text-[9.5px] font-bold text-[#ea580c] dark:text-[#fb923c] uppercase font-mono-num hidden sm:inline shrink-0">
             {currentSymbol.code}
           </span>
@@ -122,7 +122,7 @@ export const UpcomingEconomicEventsSection: React.FC<UpcomingEconomicEventsSecti
             type="button"
             onClick={onOpenCalendar}
             title={language === 'us' ? 'Open Full Calendar' : 'Buka Kalender Lengkap'}
-            className="inline-flex items-center gap-1 text-[9px] font-bold uppercase font-mono-num text-[#716d66] dark:text-[#a69e91] hover:text-[#ea580c] transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1 text-[9px] font-bold uppercase font-mono-num text-[#737373] dark:text-[#8a8a8a] hover:text-[#ea580c] transition-colors cursor-pointer shrink-0"
           >
             <span>{language === 'us' ? 'CALENDAR' : 'KALENDER LENGKAP'}</span>
             <ExternalLink className="w-2.5 h-2.5 shrink-0" />
@@ -145,23 +145,23 @@ export const UpcomingEconomicEventsSection: React.FC<UpcomingEconomicEventsSecti
           return (
             <div
               key={ev.id}
-              className={`p-2.5 bg-[#f4efe4] dark:bg-[#201d1a] border rounded-xl flex flex-col gap-1.5 transition-all ${
+              className={`p-2.5 bg-[#f0f0f0] dark:bg-[#2a2e39] border rounded-xl flex flex-col gap-1.5 transition-all ${
                 cd.isUrgent
-                  ? 'border-[#dfc3b8] dark:border-[#3e2924]'
-                  : 'border-[#e5ded1] dark:border-[#302b26] hover:border-[#ea580c]/50'
+                  ? 'border-[#e5e5e5] dark:border-[#363a45]'
+                  : 'border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/50'
               }`}
             >
               {/* Row 1 (Meta Header): Flag, Dual Time WIB · UTC & Impact on Left | Countdown Badge on Right */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#faf7ef] dark:bg-[#171513] border border-[#ded6c5] dark:border-[#302b26] rounded-md font-mono-num font-bold text-[9.5px] text-[#121110] dark:text-[#f5f2eb] shrink-0">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md font-mono-num font-bold text-[9.5px] text-[#131722] dark:text-[#e5e5e5] shrink-0">
                     <CountryFlagIcon country={ev.country} size={10} />
                     <span>{ev.currency || ev.country}</span>
                   </span>
-                  <span className="px-1.5 py-0.5 bg-[#faf7ef] dark:bg-[#171513] border border-[#ded6c5] dark:border-[#302b26] rounded-md font-mono-num font-bold text-[9.5px] text-[#121110] dark:text-[#f5f2eb] shrink-0 whitespace-nowrap">
-                    {wibInfo.timeStr} <span className="text-[8px] text-[#716d66] dark:text-[#a69e91]">WIB</span>
-                    <span className="mx-1 text-[#ded6c5] dark:text-[#544d42]">·</span>
-                    {utcInfo.timeStr} <span className="text-[8px] text-[#716d66] dark:text-[#a69e91]">UTC</span>
+                  <span className="px-1.5 py-0.5 bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md font-mono-num font-bold text-[9.5px] text-[#131722] dark:text-[#e5e5e5] shrink-0 whitespace-nowrap">
+                    {wibInfo.timeStr} <span className="text-[8px] text-[#737373] dark:text-[#8a8a8a]">WIB</span>
+                    <span className="mx-1 text-[#e5e5e5] dark:text-[#525252]">·</span>
+                    {utcInfo.timeStr} <span className="text-[8px] text-[#737373] dark:text-[#8a8a8a]">UTC</span>
                   </span>
                   <span
                     className={`px-1.5 py-0.5 rounded-md text-[8px] font-bold uppercase font-mono-num shrink-0 ${
@@ -169,7 +169,7 @@ export const UpcomingEconomicEventsSection: React.FC<UpcomingEconomicEventsSecti
                         ? 'fintech-badge-red'
                         : impactBucket === 'medium'
                         ? 'fintech-badge-amber'
-                        : 'bg-[#faf7ef] dark:bg-[#171513] border border-[#ded6c5] dark:border-[#302b26] text-[#716d66] dark:text-[#a69e91]'
+                        : 'bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a]'
                     }`}
                   >
                     {impactLabel}
@@ -180,33 +180,33 @@ export const UpcomingEconomicEventsSection: React.FC<UpcomingEconomicEventsSecti
                 <div
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-black font-mono-num uppercase border shrink-0 whitespace-nowrap ${
                     cd.isUrgent
-                      ? 'bg-[#dc2626] text-[#faf7ef] border-[#dc2626]'
-                      : 'bg-[#faf7ef] dark:bg-[#181614] text-[#ea580c] dark:text-[#fb923c] border-[#ded6c5] dark:border-[#302b26]'
+                      ? 'bg-[#dc2626] text-[#ffffff] border-[#dc2626]'
+                      : 'bg-[#ffffff] dark:bg-[#1e222d] text-[#ea580c] dark:text-[#fb923c] border-[#e5e5e5] dark:border-[#2a2e39]'
                   }`}
                 >
-                  <Timer className={`w-2.5 h-2.5 ${cd.isUrgent ? 'text-[#faf7ef]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />
+                  <Timer className={`w-2.5 h-2.5 ${cd.isUrgent ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />
                   <span>{cd.label}</span>
                 </div>
               </div>
 
               {/* Row 2 (Content): Full Event Title on Left | Forecast / Previous on Right */}
-              <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-[#e5ded1] dark:border-[#302b26]">
-                <span className="font-extrabold text-[11.5px] sm:text-[12px] text-[#121110] dark:text-[#f5f2eb] leading-snug">
+              <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                <span className="font-extrabold text-[11.5px] sm:text-[12px] text-[#131722] dark:text-[#e5e5e5] leading-snug">
                   {ev.title}
                 </span>
 
                 {(ev.forecast || ev.previous) && (
-                  <div className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] font-mono-num shrink-0 text-right whitespace-nowrap">
+                  <div className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] font-mono-num shrink-0 text-right whitespace-nowrap">
                     {ev.forecast && (
                       <span>
-                        <span className="text-[#716d66] dark:text-[#a69e91]">{language === 'us' ? 'F: ' : 'Kons: '}</span>
-                        <span className="font-bold text-[#121110] dark:text-[#f5f2eb]">{ev.forecast}{ev.unit || ''}</span>
+                        <span className="text-[#737373] dark:text-[#8a8a8a]">{language === 'us' ? 'F: ' : 'Kons: '}</span>
+                        <span className="font-bold text-[#131722] dark:text-[#e5e5e5]">{ev.forecast}{ev.unit || ''}</span>
                       </span>
                     )}
-                    {ev.forecast && ev.previous && <span className="mx-1 text-[#ded6c5] dark:text-[#544d42]">•</span>}
+                    {ev.forecast && ev.previous && <span className="mx-1 text-[#e5e5e5] dark:text-[#525252]">•</span>}
                     {ev.previous && (
                       <span>
-                        <span className="text-[#716d66] dark:text-[#a69e91]">{language === 'us' ? 'P: ' : 'Seb: '}</span>
+                        <span className="text-[#737373] dark:text-[#8a8a8a]">{language === 'us' ? 'P: ' : 'Seb: '}</span>
                         <span>{ev.previous}{ev.unit || ''}</span>
                       </span>
                     )}

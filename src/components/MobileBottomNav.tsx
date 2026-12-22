@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import { NavigationTab } from '../types';
 import {
   BarChart2,
@@ -13,15 +14,15 @@ const AccountGridIcon: React.FC<{ className?: string }> = ({ className }) => (
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="1"
+    strokeWidth="1.5"
     strokeLinecap="round"
     strokeLinejoin="round"
     className={className}
     aria-hidden="true"
   >
-    <rect x="3.5" y="3.5" width="7" height="7" rx="1.35" />
-    <rect x="13.5" y="3.5" width="7" height="7" rx="1.35" />
-    <rect x="3.5" y="13.5" width="7" height="7" rx="1.35" />
+    <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
+    <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
+    <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
     <rect
       x="14.2"
       y="14.2"
@@ -61,7 +62,6 @@ const NAV_ITEMS: NavItem[] = [
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
   activeTab,
   onSelectTab,
-  isChartTab = false,
   variant = 'floating',
   communityUnreadCount = 0,
 }) => {
@@ -77,17 +77,17 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
 
   const isInline = variant === 'inline';
 
-  const navCapsule = (
+  const navContent = (
     <nav
       id={isInline ? 'mobile_bottom_nav_inline' : 'mobile_bottom_nav'}
       aria-label="Navigasi Utama"
       className={
         isInline
-          ? 'pointer-events-auto relative w-full h-[54px] rounded-full overflow-hidden fintech-capsule'
-          : 'pointer-events-auto relative w-full max-w-[540px] sm:max-w-[560px] lg:max-w-2xl mx-auto h-[56px] rounded-[28px] overflow-hidden fintech-capsule'
+          ? 'pointer-events-auto relative w-full h-[40px] bg-transparent'
+          : 'pointer-events-auto relative w-full max-w-3xl mx-auto h-[52px] px-1.5 rounded-full fintech-capsule'
       }
     >
-      <div className="relative z-10 grid grid-cols-6 items-stretch h-full p-1 gap-0.5">
+      <div className="grid grid-cols-6 items-center h-full gap-0.5">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive =
@@ -106,40 +106,43 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
               title={item.title}
               aria-label={item.title}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative min-w-0 flex flex-col items-center justify-center ${
-                isInline ? 'gap-[2px] rounded-full' : 'gap-[3px] rounded-[24px]'
-              } h-full cursor-pointer transition-all active:scale-95 border ${
+              className={`relative min-w-0 flex flex-col items-center justify-center rounded-full ${
+                isInline ? 'gap-[2px] px-1 h-[36px]' : 'gap-[2px] h-[42px]'
+              } cursor-pointer transition-colors active:scale-95 ${
                 isActive
-                  ? 'fintech-tab-active'
-                  : 'bg-transparent border-transparent text-[#544d42] dark:text-[#b5ada0] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                  ? 'text-[#ffffff]'
+                  : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
-              <span className="relative inline-flex items-center justify-center shrink-0">
+              {isActive && (
+                <motion.span
+                  layoutId={isInline ? 'mfx-bottom-nav-inline-pill' : 'mfx-bottom-nav-pill'}
+                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 rounded-full bg-[#ea580c] shadow-[0_3px_12px_rgba(234,88,12,0.32)]"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center justify-center shrink-0">
                 <Icon
                   className={`${
-                    isInline ? 'w-[16px] h-[16px]' : 'w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]'
-                  } shrink-0 transition-transform stroke-[1] ${
-                    isActive ? 'scale-105' : ''
-                  }`}
+                    isInline ? 'w-[16px] h-[16px]' : 'w-[18px] h-[18px]'
+                  } shrink-0`}
                 />
                 {item.id === 'messages' && communityUnreadCount > 0 && (
                   <span
                     aria-label={`${communityUnreadCount} pesan belum dibaca`}
-                    className={`absolute ${
-                      isInline ? '-top-1.5 -right-2.5' : '-top-1.5 -right-2.5'
-                    } min-w-[15px] h-[15px] px-1 rounded-full bg-[#ea580c] text-[#faf7ef] text-[8.5px] font-mono-num font-black inline-flex items-center justify-center leading-none border border-[#faf7ef] dark:border-[#141210]`}
+                    className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[#f23645] text-white text-[9px] font-mono-num font-bold inline-flex items-center justify-center leading-none border border-white dark:border-[#131722]"
                   >
                     {communityUnreadCount > 99 ? '99+' : communityUnreadCount}
                   </span>
                 )}
               </span>
               <span
-                className={`${
+                className={`relative z-10 ${
                   isInline
-                    ? 'text-[9px] xl:text-[9.5px] leading-none tracking-[-0.02em]'
-                    : 'text-[8.5px] min-[375px]:text-[9px] min-[420px]:text-[9.5px] sm:text-[10px] leading-none tracking-[-0.02em] sm:tracking-tight'
+                    ? 'text-[9px] leading-none tracking-tight'
+                    : 'text-[9.5px] leading-none tracking-tight'
                 } whitespace-nowrap ${
-                  isActive ? 'font-extrabold' : 'font-semibold'
+                  isActive ? 'font-bold' : 'font-medium'
                 }`}
               >
                 {item.label}
@@ -152,19 +155,17 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
   );
 
   if (isInline) {
-    return navCapsule;
+    return navContent;
   }
 
   return (
     <div
-      className={`w-full shrink-0 z-40 px-2.5 sm:px-4 pt-2 pointer-events-none select-none ${
-        isChartTab ? 'fintech-floating-footer-soft' : 'fintech-floating-footer'
-      }`}
+      className="pointer-events-none w-full shrink-0 z-40 px-2.5 sm:px-3 pt-1.5 bg-transparent select-none"
       style={{
-        paddingBottom: 'max(10px, calc(env(safe-area-inset-bottom, 0px) + 6px))',
+        paddingBottom: 'max(8px, env(safe-area-inset-bottom, 8px))',
       }}
     >
-      {navCapsule}
+      {navContent}
     </div>
   );
 });

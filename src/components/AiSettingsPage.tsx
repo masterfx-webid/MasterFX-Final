@@ -343,8 +343,8 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       );
     }
     return (
-      <span className={`inline-flex items-center gap-1.5 ${textSize} font-medium text-[#7c7468] dark:text-[#9c9488] whitespace-nowrap shrink-0`}>
-        <span className="w-1.5 h-1.5 rounded-full bg-[#9a9082] dark:bg-[#6e675d] shrink-0" />
+      <span className={`inline-flex items-center gap-1.5 ${textSize} font-medium text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap shrink-0`}>
+        <span className="w-1.5 h-1.5 rounded-full bg-[#8a8a8a] dark:bg-[#737373] shrink-0" />
         <span>{AI_MODEL_UNREACHABLE_MESSAGE}</span>
       </span>
     );
@@ -358,10 +358,9 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       animate={{ x: '0%', opacity: 1 }}
       exit={{ x: '100%', opacity: 0.96 }}
       transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-[90] flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] font-['Plus_Jakarta_Sans',sans-serif] overflow-hidden select-none will-change-transform notranslate"
+      className="fixed inset-0 z-[90] flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif] overflow-hidden select-none will-change-transform notranslate"
     >
       {/* Subtle Editorial Grid */}
-      <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-ledger-lines z-0" />
 
       {/* Floating Split-Capsule Header */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
@@ -381,7 +380,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                 MASTERFX AI
               </span>
-              <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight text-[#121110] dark:text-[#f5f2eb] uppercase leading-tight truncate">
+              <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight truncate">
                 PENGATURAN AI
               </h1>
             </div>
@@ -394,7 +393,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             onClick={() => void handleManualSyncMasterfxModels()}
             aria-label={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
             title={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
-            className="pointer-events-auto relative h-[50px] px-4 rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center gap-2 text-xs font-bold text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
+            className="pointer-events-auto relative h-[50px] px-4 rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center gap-2 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
           >
             <RefreshCw className={`w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0 ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
             <span className="whitespace-nowrap">{isAutoSyncingModels ? 'Mengecek' : 'Sinkron'}</span>
@@ -407,7 +406,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
         <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-4">
           {/* Status Alerts */}
           {errorMsg && (
-            <div className="rounded-xl px-3.5 py-3 bg-[#f4e7e0] dark:bg-[#261b18] border border-[#dfc3b8] dark:border-[#3e2924] flex items-start gap-2.5 text-xs text-[#b04b36] dark:text-[#f29d89]">
+            <div className="rounded-xl px-3.5 py-3 bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-start gap-2.5 text-xs text-[#b04b36] dark:text-[#f29d89]">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span className="flex-1 leading-relaxed font-semibold">{errorMsg}</span>
               <button
@@ -440,7 +439,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
           <section id="section_masterfx_dashboard" className="fintech-card rounded-2xl p-4 sm:p-5">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-xl bg-[#f4ece4] dark:bg-[#241b16] border border-[#e3d3c3] dark:border-[#3d2d22] flex items-center justify-center shrink-0">
+                <div className="w-11 h-11 rounded-xl bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0">
                   <AiBrandIcon
                     brand={`${activeMasterfxModelObj.id} ${activeMasterfxModelObj.name} ${activeMasterfxModelObj.provider}`}
                     className="w-6 h-6"
@@ -450,7 +449,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   <span className="text-[11px] font-semibold text-[#ea580c] dark:text-[#fb923c] block leading-none mb-1">
                     Model Aktif
                   </span>
-                  <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-snug truncate">
+                  <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-snug truncate">
                     {activeMasterfxModelObj.name}
                   </h2>
                 </div>
@@ -461,23 +460,23 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               </div>
             </div>
 
-            <div className="mt-3.5 pt-3.5 border-t border-[#e5ded1] dark:border-[#302b26] space-y-2">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#5c5448] dark:text-[#a69e91]">
-                <span className="font-semibold text-[#121110] dark:text-[#e7e2d8]">{cleanActiveProvider}</span>
+            <div className="mt-3.5 pt-3.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#404040] dark:text-[#8a8a8a]">
+                <span className="font-semibold text-[#131722] dark:text-[#e5e5e5]">{cleanActiveProvider}</span>
                 {showActiveTier && (
                   <>
-                    <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
+                    <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
                     <span>{activeMasterfxModelObj.tier}</span>
                   </>
                 )}
-                <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
+                <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
                 <span className="font-mono-num">
                   {onlineModelCount} dari {masterfxModels.length} model online
                 </span>
               </div>
 
               {activeMasterfxModelObj.description && (
-                <p className="text-xs sm:text-[13px] text-[#5c5448] dark:text-[#a69e91] leading-relaxed">
+                <p className="text-xs sm:text-[13px] text-[#404040] dark:text-[#8a8a8a] leading-relaxed">
                   {activeMasterfxModelObj.description}
                 </p>
               )}
@@ -486,12 +485,12 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
 
           {/* Model Catalog & Picker */}
           <section id="section_masterfx_models" className="fintech-card rounded-2xl p-4 sm:p-5">
-            <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 border-b border-[#e5ded1] dark:border-[#302b26]">
+            <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
               <div className="min-w-0">
-                <h2 className="text-[15px] font-extrabold tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                   Pilih Model AI
                 </h2>
-                <p className="text-xs text-[#7c7468] dark:text-[#a69e91] mt-0.5 truncate">
+                <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
                   {masterfxModels.length} model tersedia
                   <span aria-hidden="true"> · </span>
                   {masterfxMeta?.source === 'fallback'
@@ -505,7 +504,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
 
             {/* Live Catalog Change Notice (Added / Removed models) */}
             {((masterfxMeta?.addedIds?.length || 0) > 0 || (masterfxMeta?.removedIds?.length || 0) > 0) && (
-              <div className="mb-4 rounded-xl px-3.5 py-2.5 bg-[#f4ede0] dark:bg-[#231e17] border border-[#e2d4bc] dark:border-[#3d3324] flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6d4f20] dark:text-[#e6b365]">
+              <div className="mb-4 rounded-xl px-3.5 py-2.5 bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6d4f20] dark:text-[#e6b365]">
                 <span className="font-bold text-[#ea580c] dark:text-[#fb923c]">
                   Pembaruan Katalog:
                 </span>
@@ -528,21 +527,21 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             {/* Search & Two Separated Wrapped Filter Groups */}
             <div className="space-y-3.5 mb-4">
               <div className="relative">
-                <Search className="w-4 h-4 text-[#7c7468] dark:text-[#a69e91] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   id="input_search_masterfx_models"
                   value={masterfxSearch}
                   onChange={(e) => setMasterfxSearch(e.target.value)}
                   placeholder="Cari nama atau penyedia model AI..."
-                  className="w-full h-10 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-9 pr-9 rounded-xl text-[13px] text-[#121110] dark:text-[#f5f2eb] placeholder-[#9b9284] outline-none select-text"
+                  className="w-full h-10 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-9 pr-9 rounded-xl text-[13px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
                 />
                 {masterfxSearch && (
                   <button
                     type="button"
                     onClick={() => setMasterfxSearch('')}
                     aria-label="Hapus pencarian"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#7c7468] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -551,7 +550,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
 
               {/* Group 1: Filter & Status */}
               <div className="space-y-2">
-                <span className="block text-[11px] font-semibold text-[#7c7468] dark:text-[#9c9488]">
+                <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                   Filter &amp; Status
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -562,10 +561,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         key={tab.id}
                         type="button"
                         onClick={() => setMasterfxCategoryFilter(tab.id)}
-                        className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer ${
                           active
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
-                            : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                            : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
                         }`}
                       >
                         <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5" inverted={active} />
@@ -577,8 +576,8 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               </div>
 
               {/* Group 2: Penyedia Model AI */}
-              <div className="space-y-2 pt-3 border-t border-[#ebe3d5] dark:border-[#2a2520]">
-                <span className="block text-[11px] font-semibold text-[#7c7468] dark:text-[#9c9488]">
+              <div className="space-y-2 pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                   Penyedia Model AI
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -589,10 +588,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         key={tab.id}
                         type="button"
                         onClick={() => setMasterfxCategoryFilter(tab.id)}
-                        className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer ${
                           active
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
-                            : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                            : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
                         }`}
                       >
                         <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5" inverted={active} />
@@ -605,8 +604,8 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             </div>
 
             {filteredMasterfxModels.length === 0 ? (
-              <div className="py-8 px-4 text-center space-y-3 border-t border-[#ebe3d5] dark:border-[#2a2520]">
-                <p className="text-xs font-medium text-[#5c5448] dark:text-[#a69e91]">
+              <div className="py-8 px-4 text-center space-y-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                <p className="text-xs font-medium text-[#404040] dark:text-[#8a8a8a]">
                   Tidak ada model AI yang cocok dengan pencarian atau filter ini.
                 </p>
                 <button
@@ -634,51 +633,51 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       key={m.id}
                       type="button"
                       onClick={() => void handleSelectMasterfxModel(m.id)}
-                      className={`w-full rounded-xl border p-3.5 text-left transition-colors cursor-pointer flex flex-col gap-2.5 ${
+                      className={`w-full rounded-2xl border p-3.5 text-left transition-all active:scale-[0.988] cursor-pointer flex flex-col gap-2.5 ${
                         isSelected
-                          ? 'bg-[#f4ece4] dark:bg-[#241b16] border-[#d96930]/65'
-                          : 'bg-[#faf7f0] dark:bg-[#191714] border-[#e5ded1] dark:border-[#2e2923] hover:border-[#d9b89c] dark:hover:border-[#4b382c]'
+                          ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#ea580c] shadow-[0_4px_16px_rgba(234,88,12,0.14)]'
+                          : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] shadow-[0_2px_10px_rgba(0,0,0,0.03)] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
                       }`}
                     >
                       {/* Row 1: Brand Symbol, Model Name & Selection Indicator */}
                       <div className="flex items-center justify-between gap-2.5 w-full">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="w-8 h-8 rounded-lg bg-[#efe9dc] dark:bg-[#24201b] border border-[#e3dac9] dark:border-[#342f28] flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0">
                             <AiBrandIcon brand={`${m.id} ${m.name} ${cleanProvider}`} className="w-4 h-4" />
                           </span>
-                          <span className="text-[13.5px] font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                          <span className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                             {m.name}
                           </span>
                         </div>
                         {isSelected ? (
-                          <span className="w-5 h-5 rounded-full bg-[#ea580c] text-[#faf7ef] flex items-center justify-center shrink-0">
+                          <span className="w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center shrink-0">
                             <Check className="w-3 h-3" />
                           </span>
                         ) : (
-                          <span className="w-5 h-5 rounded-full border border-[#cfc6b6] dark:border-[#463f36] bg-[#faf7f0] dark:bg-transparent shrink-0" />
+                          <span className="w-5 h-5 rounded-full border border-[#e5e5e5] dark:border-[#404040] bg-[#ffffff] dark:bg-transparent shrink-0" />
                         )}
                       </div>
 
                       {/* Row 2: Description */}
-                      <p className="text-xs text-[#5c5448] dark:text-[#a69e91] leading-relaxed line-clamp-2">
+                      <p className="text-xs text-[#404040] dark:text-[#8a8a8a] leading-relaxed line-clamp-2">
                         {m.description}
                       </p>
 
                       {/* Row 3: Unboxed Metadata & Inline Live Status */}
-                      <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#e8e0d2] dark:border-[#2a2520] w-full">
-                        <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-[#7c7468] dark:text-[#9c9488] truncate">
+                      <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full">
+                        <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-[#737373] dark:text-[#8a8a8a] truncate">
                           <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] truncate">
                             {cleanProvider}
                           </span>
                           {showTier && (
                             <>
-                              <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
+                              <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
                               <span className="truncate">{m.tier}</span>
                             </>
                           )}
                           {m.isNew && (
                             <>
-                              <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
+                              <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
                               <span className="font-semibold text-[#ea580c] dark:text-[#fb923c] shrink-0">Baru</span>
                             </>
                           )}
@@ -698,10 +697,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 <ShieldCheck className="w-4 h-4 text-[#2f6b43] dark:text-[#6ec089]" />
               </div>
               <div className="min-w-0">
-                <h2 className="text-[13.5px] font-bold text-[#121110] dark:text-[#f5f2eb] mb-1">
+                <h2 className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] mb-1">
                   Pengalihan Otomatis
                 </h2>
-                <p className="text-xs text-[#5c5448] dark:text-[#a69e91] leading-relaxed">
+                <p className="text-xs text-[#404040] dark:text-[#8a8a8a] leading-relaxed">
                   Jika model yang sedang dipilih sedang offline, MasterFX AI otomatis beralih ke
                   model lain yang tersedia agar analisa pasar dan tanya jawab tetap berjalan lancar.
                 </p>

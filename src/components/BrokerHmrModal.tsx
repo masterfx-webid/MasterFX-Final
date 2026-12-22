@@ -91,7 +91,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
             onClick={onClose}
-            className="fixed inset-0 bg-[#0f0e0d]/65 backdrop-blur-[2px] cursor-pointer"
+            className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
           />
 
           {/* Sliding Sheet Card */}
@@ -102,10 +102,9 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
             exit={{ opacity: 0, y: 20, scale: 0.985 }}
             transition={{ type: 'spring', damping: 30, stiffness: 360, mass: 0.9 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative z-10 w-full sm:max-w-lg max-h-[88dvh] sm:mx-4 flex flex-col rounded-t-2xl sm:rounded-2xl fintech-sheet text-[#121110] dark:text-[#f5f2eb] overflow-hidden shadow-2xl"
+            className="relative z-10 w-full sm:max-w-lg max-h-[88dvh] sm:mx-4 flex flex-col rounded-t-2xl sm:rounded-2xl fintech-sheet text-[#131722] dark:text-[#e5e5e5] overflow-hidden shadow-2xl"
           >
             {/* Subtle Ledger Texture */}
-            <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-ledger-lines z-0" />
 
             {/* Floating Split-Capsule Header */}
             <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 fintech-floating-header select-none">
@@ -141,7 +140,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                   onClick={onClose}
                   aria-label="Tutup"
                   title="Tutup"
-                  className="pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] active:scale-95 shrink-0 text-[#716d66] dark:text-[#a69e91]"
+                  className="pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] active:scale-95 shrink-0 text-[#737373] dark:text-[#8a8a8a]"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -173,7 +172,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                 <div className="text-[13px] font-black font-sans tracking-tight leading-snug">
                   {hmrStatus.headline}
                 </div>
-                <p className="text-[11.5px] text-[#544d42] dark:text-[#d6cfc4] leading-relaxed">
+                <p className="text-[11.5px] text-[#525252] dark:text-[#e5e5e5] leading-relaxed">
                   {hmrStatus.summaryText}
                 </p>
               </div>
@@ -181,7 +180,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
               {/* Symmetrical 3-Column Leverage & Margin Impact Grid */}
               <div className="grid grid-cols-3 gap-2 text-center font-mono-num">
                 <div className="fintech-subcard rounded-xl px-2 py-2.5 flex flex-col items-center justify-center">
-                  <span className="text-[9px] uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] leading-tight">
+                  <span className="text-[9px] uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] leading-tight">
                     Leverage
                   </span>
                   <strong className="text-xs font-black tabular-nums mt-1 leading-tight whitespace-nowrap">
@@ -189,7 +188,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                   </strong>
                 </div>
                 <div className="fintech-subcard rounded-xl px-2 py-2.5 flex flex-col items-center justify-center">
-                  <span className="text-[9px] uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] leading-tight">
+                  <span className="text-[9px] uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] leading-tight">
                     Batas HMR
                   </span>
                   <strong className="text-xs font-black tabular-nums mt-1 leading-tight whitespace-nowrap text-[#ea580c] dark:text-[#fb923c]">
@@ -197,7 +196,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                   </strong>
                 </div>
                 <div className="fintech-subcard rounded-xl px-2 py-2.5 flex flex-col items-center justify-center">
-                  <span className="text-[9px] uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] leading-tight">
+                  <span className="text-[9px] uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] leading-tight">
                     Dampak
                   </span>
                   <strong
@@ -216,8 +215,8 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
 
               {/* Trigger Windows Breakdown */}
               <div className="fintech-card rounded-2xl p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-dashed border-[#ded6c5] dark:border-[#302b26]">
-                  <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] truncate">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-dashed border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] truncate">
                     Aturan &amp; Jadwal HMR
                   </span>
                   <span className="text-[9.5px] font-mono-num font-bold uppercase text-[#ea580c] dark:text-[#fb923c] shrink-0">
@@ -226,14 +225,14 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                 </div>
 
                 {/* News HMR Row */}
-                <div className="flex items-start justify-between gap-2.5 py-1.5 border-b border-[#ded6c5]/60 dark:border-[#302b26]/70">
+                <div className="flex items-start justify-between gap-2.5 py-1.5 border-b border-[#e5e5e5]/60 dark:border-[#2a2e39]/70">
                   <div className="flex items-start gap-2 min-w-0">
                     <Calendar className="w-3.5 h-3.5 text-[#ea580c] shrink-0 mt-0.5" />
                     <div className="min-w-0">
                       <div className="text-[11.5px] font-bold">
                         HMR Berita High-Impact
                       </div>
-                      <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug">
+                      <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug">
                         {!hmrStatus.profile.supportsNewsHmr
                           ? 'Broker tidak menerapkan auto-cap 15m pra-berita rutin (waspadai pelebaran spread).'
                           : hmrStatus.instrumentExempt
@@ -246,7 +245,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                       </div>
                     </div>
                   </div>
-                  <span className="text-[10px] font-mono-num font-bold shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                  <span className="text-[10px] font-mono-num font-bold shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                     {hmrStatus.profile.supportsNewsHmr
                       ? `-${hmrStatus.profile.newsBeforeMinutes}m/+${hmrStatus.profile.newsAfterMinutes}m`
                       : 'ECN'}
@@ -254,14 +253,14 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                 </div>
 
                 {/* Weekend HMR Row */}
-                <div className="flex items-start justify-between gap-2.5 py-1.5 border-b border-[#ded6c5]/60 dark:border-[#302b26]/70">
+                <div className="flex items-start justify-between gap-2.5 py-1.5 border-b border-[#e5e5e5]/60 dark:border-[#2a2e39]/70">
                   <div className="flex items-start gap-2 min-w-0">
                     <Clock className="w-3.5 h-3.5 text-[#ea580c] shrink-0 mt-0.5" />
                     <div className="min-w-0">
                       <div className="text-[11.5px] font-bold">
                         HMR Tutup Pasar Akhir Pekan
                       </div>
-                      <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug">
+                      <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug">
                         {hmrStatus.instrumentExempt
                           ? `Pasar ${hmrStatus.instrumentCategory} buka 24/7 (bebas Weekend HMR).`
                           : hmrStatus.activeWindow?.source === 'weekend'
@@ -272,7 +271,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                       </div>
                     </div>
                   </div>
-                  <span className="text-[10px] font-mono-num font-bold shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                  <span className="text-[10px] font-mono-num font-bold shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                     {hmrStatus.profile.supportsWeekendHmr
                       ? `-${Math.round(hmrStatus.profile.weekendBeforeMinutes / 60)}j/+${Math.round(hmrStatus.profile.weekendAfterMinutes / 60)}j`
                       : 'Off'}
@@ -287,7 +286,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                       <div className="text-[11.5px] font-bold">
                         Telemetri Margin &amp; Spread Live
                       </div>
-                      <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-snug">
+                      <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug">
                         {hmrStatus.liveMarginSpikeDetected
                           ? `Terdeteksi margin aktual broker ${hmrStatus.observedMarginRatio?.toFixed(1)}× di atas standar.`
                           : hmrStatus.observedMarginRatio !== null
@@ -307,7 +306,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
               </div>
 
               {/* Policy Note */}
-              <p className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] leading-relaxed px-1">
+              <p className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed px-1">
                 {hmrStatus.profile.policySummaryId}
               </p>
             </div>
@@ -326,7 +325,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                         onClose();
                         onOpenCalendar();
                       }}
-                      className={`pointer-events-auto relative h-[48px] sm:h-[50px] px-4 sm:px-5 rounded-full fintech-capsule hover:bg-[#eae3d5] dark:hover:bg-[#2a2621] hover:border-[#cbc1ae] dark:hover:border-[#423b34] text-[#121110] dark:text-[#f5f2eb] font-bold text-[11px] sm:text-xs tracking-wide transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                      className={`pointer-events-auto relative h-[48px] sm:h-[50px] px-4 sm:px-5 rounded-full fintech-capsule hover:bg-[#e6e6e6] dark:hover:bg-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040] text-[#131722] dark:text-[#e5e5e5] font-bold text-[11px] sm:text-xs tracking-wide transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-1.5 whitespace-nowrap ${
                         onOpenMetaTraderSettings ? 'flex-1' : 'w-full'
                       }`}
                     >

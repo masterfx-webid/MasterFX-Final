@@ -325,13 +325,13 @@ function getStatusPillDisplay(sig: AutoSignalItem): {
     return {
       label: 'CLOSED (0)',
       toneClass:
-        'fintech-badge text-[#544d42] dark:text-[#a69e91]',
+        'fintech-badge text-[#525252] dark:text-[#8a8a8a]',
     };
   }
   return {
     label: 'PENDING',
     toneClass:
-      'fintech-badge text-[#544d42] dark:text-[#a69e91]',
+      'fintech-badge text-[#525252] dark:text-[#8a8a8a]',
   };
 }
 
@@ -381,7 +381,7 @@ function buildTaperedOrbitalSlices(
         ? tMid > 0.85
           ? '#fb923c'
           : tMid > 0.55
-            ? '#f97316'
+            ? '#ea580c'
             : '#ea580c'
         : tMid > 0.85
           ? '#34d399'
@@ -3198,18 +3198,18 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     rightSlot?: React.ReactNode,
     subtitle?: string
   ) => (
-    <div className="flex flex-col gap-1 pb-2.5 border-b border-[#ebe3d4] dark:border-[#2a2520] min-w-0">
+    <div className="flex flex-col gap-1 pb-2.5 border-b border-[#f0f0f0] dark:border-[#2a2e39] min-w-0">
       <div className="flex items-center justify-between gap-2.5 min-w-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="w-[3px] h-3.5 rounded-full bg-[#ea580c] dark:bg-[#fb923c] shrink-0" />
-          <h4 className="font-sans font-extrabold text-[11.5px] sm:text-[12px] uppercase tracking-[0.07em] text-[#18140f] dark:text-[#f5f2eb] leading-none truncate">
+          <h4 className="font-sans font-extrabold text-[11.5px] sm:text-[12px] uppercase tracking-[0.07em] text-[#1e222d] dark:text-[#e5e5e5] leading-none truncate">
             {title}
           </h4>
         </div>
         {rightSlot && <div className="shrink-0 flex items-center">{rightSlot}</div>}
       </div>
       {subtitle && (
-        <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug pl-[11px]">
+        <p className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug pl-[11px]">
           {subtitle}
         </p>
       )}
@@ -3218,11 +3218,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   const renderSettingFieldLabel = (label: string, description?: string) => (
     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-      <span className="text-[12px] font-sans font-semibold text-[#18140f] dark:text-[#f5f2eb] leading-snug truncate">
+      <span className="text-[12px] font-sans font-semibold text-[#1e222d] dark:text-[#e5e5e5] leading-snug truncate">
         {label}
       </span>
       {description && (
-        <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+        <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
           {description}
         </span>
       )}
@@ -3246,7 +3246,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           ? 'bg-[#e11d48]/12 text-[#be123c] dark:bg-[#fb7185]/15 dark:text-[#fb7185]'
           : opts.badgeTone === 'amber'
             ? 'bg-[#ea580c]/12 text-[#c2410c] dark:bg-[#fb923c]/15 dark:text-[#fb923c]'
-            : 'bg-[#e7e1d4]/75 text-[#6d665c] dark:bg-[#231f1b] dark:text-[#a69e91]';
+            : 'bg-[#f0f0f0]/75 text-[#737373] dark:bg-[#2a2e39] dark:text-[#8a8a8a]';
 
     return (
       <button
@@ -3256,12 +3256,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         aria-checked={opts.checked}
         onClick={() => opts.onChange(!opts.checked)}
         className={`w-full text-left flex items-center justify-between gap-3 min-h-[42px] py-2 cursor-pointer select-none ${
-          opts.withTopBorder ? 'border-t border-[#ebe3d4] dark:border-[#2a2520]' : ''
+          opts.withTopBorder ? 'border-t border-[#f0f0f0] dark:border-[#2a2e39]' : ''
         }`}
       >
         <div className="min-w-0 flex-1 flex flex-col gap-0.5">
           <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-[12px] font-sans font-semibold text-[#18140f] dark:text-[#f5f2eb] leading-snug">
+            <span className="text-[12px] font-sans font-semibold text-[#1e222d] dark:text-[#e5e5e5] leading-snug">
               {opts.label}
             </span>
             {opts.badge && (
@@ -3273,7 +3273,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             )}
           </div>
           {opts.description && (
-            <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+            <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
               {opts.description}
             </span>
           )}
@@ -3283,14 +3283,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
             opts.checked
               ? 'bg-[#ea580c] border-[#ea580c] dark:bg-[#ea580c] dark:border-[#fb923c]'
-              : 'bg-[#d8cfc0] border-[#c9bfae] dark:bg-[#2a2520] dark:border-[#3a342d]'
+              : 'bg-[#e5e5e5] border-[#d4d4d4] dark:bg-[#2a2e39] dark:border-[#363a45]'
           }`}
         >
           <span
             className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
               opts.checked
                 ? 'translate-x-[17px] fintech-knob'
-                : 'translate-x-[2px] bg-[#faf7ef] dark:bg-[#a69e91]'
+                : 'translate-x-[2px] bg-[#ffffff] dark:bg-[#8a8a8a]'
             }`}
           />
         </span>
@@ -3348,32 +3348,32 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           id="select_signal_symbol"
           aria-label={`Pilih Pair untuk ${stratMeta.shortTitle}`}
           onClick={() => openPicker('symbol')}
-          className="w-full min-w-0 h-11 px-3.5 rounded-xl bg-[#f7f3ea]/85 dark:bg-[#191613] border border-[#dfd7c7] dark:border-[#2f2a24] hover:border-[#ea580c] flex items-center justify-between gap-2.5 text-left cursor-pointer transition-colors"
+          className="w-full min-w-0 h-11 px-3.5 rounded-xl bg-[#f5f5f5]/85 dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c] flex items-center justify-between gap-2.5 text-left cursor-pointer transition-colors"
         >
           <span className="flex items-center gap-2.5 min-w-0">
             <PairIcon symbol={stratSymbol} size="sm" className="shrink-0" />
-            <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] shrink-0">
+            <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] shrink-0">
               Pair
             </span>
-            <span className="text-[12px] font-mono-num font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
+            <span className="text-[12px] font-mono-num font-bold text-[#1e222d] dark:text-[#e5e5e5] truncate">
               {editingSymbolLabel}
             </span>
           </span>
-          <ChevronDown className="w-4 h-4 text-[#716d66] dark:text-[#a69e91] shrink-0" />
+          <ChevronDown className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] shrink-0" />
         </button>
 
         {/* Target SL / TP Grid */}
-        <div className="pt-3 border-t border-[#ebe3d4] dark:border-[#2a2520] flex flex-col gap-2.5">
+        <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex flex-col gap-2.5">
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb]">
+              <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5]">
                 SL &amp; TP (Pips)
               </span>
-              <span className="text-[10px] font-mono-num font-medium text-[#716d66] dark:text-[#a69e91]">
+              <span className="text-[10px] font-mono-num font-medium text-[#737373] dark:text-[#8a8a8a]">
                 Kosong = Auto
               </span>
             </div>
-            <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+            <p className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
               SL = batas rugi, TP1–3 = target untung bertahap (rasio 1:1–1:3). Kosongkan agar dihitung otomatis.
             </p>
           </div>
@@ -3387,8 +3387,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   key={item.field}
                   className={`p-3 rounded-xl border transition-all flex flex-col gap-2.5 ${
                     isEnabled
-                      ? 'border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613]'
-                      : 'border-[#e6dfd1]/60 dark:border-[#25211c] bg-[#f4efe4]/45 dark:bg-[#151310]/60 opacity-75'
+                      ? 'border-[#f0f0f0] dark:border-[#2a2e39] bg-[#f5f5f5]/80 dark:bg-[#1e222d]'
+                      : 'border-[#f0f0f0]/60 dark:border-[#2a2e39] bg-[#f0f0f0]/45 dark:bg-[#131722]/60 opacity-75'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5 min-w-0">
@@ -3396,7 +3396,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       <span
                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                           !isEnabled
-                            ? 'bg-[#a69e91]'
+                            ? 'bg-[#8a8a8a]'
                             : isSl
                               ? 'bg-[#e11d48]'
                               : 'bg-[#059669]'
@@ -3405,13 +3405,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       <span
                         className={`text-[11.5px] font-mono-num font-extrabold whitespace-nowrap ${
                           isEnabled
-                            ? 'text-[#121110] dark:text-[#f5f2eb]'
-                            : 'text-[#716d66] dark:text-[#a69e91]'
+                            ? 'text-[#131722] dark:text-[#e5e5e5]'
+                            : 'text-[#737373] dark:text-[#8a8a8a]'
                         }`}
                       >
                         {item.label}
                       </span>
-                      <span className="text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                      <span className="text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                         {isEnabled ? item.ratioBadge : 'Off'}
                       </span>
                     </div>
@@ -3426,14 +3426,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
                         isEnabled
                           ? 'bg-[#ea580c] border-[#ea580c] dark:bg-[#ea580c] dark:border-[#fb923c]'
-                          : 'bg-[#d8cfc0] border-[#c9bfae] dark:bg-[#2a2520] dark:border-[#3a342d]'
+                          : 'bg-[#e5e5e5] border-[#d4d4d4] dark:bg-[#2a2e39] dark:border-[#363a45]'
                       }`}
                     >
                       <span
                         className={`inline-block h-3 w-3 rounded-full transition-transform ${
                           isEnabled
                             ? 'translate-x-[15px] fintech-knob'
-                            : 'translate-x-[2px] bg-[#faf7ef] dark:bg-[#a69e91]'
+                            : 'translate-x-[2px] bg-[#ffffff] dark:bg-[#8a8a8a]'
                         }`}
                       />
                     </button>
@@ -3473,8 +3473,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       placeholder={isEnabled ? item.placeholder : 'Nonaktif'}
                       className={`w-full h-9 pl-2.5 pr-9 rounded-lg fintech-input text-[11.5px] font-mono-num font-bold tabular-nums outline-none transition-colors select-text ${
                         !isEnabled
-                          ? 'opacity-60 text-[#716d66] placeholder:text-[#8c8478] cursor-not-allowed'
-                          : 'text-[#121110] dark:text-[#f5f2eb] placeholder:text-[#716d66] placeholder:font-semibold focus:border-[#ea580c] dark:focus:border-[#fb923c]'
+                          ? 'opacity-60 text-[#737373] placeholder:text-[#737373] cursor-not-allowed'
+                          : 'text-[#131722] dark:text-[#e5e5e5] placeholder:text-[#737373] placeholder:font-semibold focus:border-[#ea580c] dark:focus:border-[#fb923c]'
                       }`}
                     />
                     {isEnabled && item.draft.trim() !== '' ? (
@@ -3482,12 +3482,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         type="button"
                         aria-label={`Reset ${item.label} ke Auto`}
                         onClick={() => clearSinglePipField(item.field)}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#ded6c5]/70 dark:hover:bg-[#302b26] flex items-center justify-center text-[#716d66] dark:text-[#a69e91] cursor-pointer"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#e5e5e5]/70 dark:hover:bg-[#2a2e39] flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] cursor-pointer"
                       >
                         <X className="w-3 h-3" />
                       </button>
                     ) : (
-                      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+                      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         pips
                       </span>
                     )}
@@ -3499,18 +3499,18 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         </div>
 
         {/* Break Even Otomatis */}
-        <div className="pt-3 border-t border-[#ebe3d4] dark:border-[#2a2520] flex flex-col gap-2.5">
+        <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex flex-col gap-2.5">
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center justify-between gap-3 min-h-[30px] min-w-0">
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
+                <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5] truncate">
                   Break Even (BE)
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-bold tabular-nums whitespace-nowrap shrink-0 ${
                     beEnabled
                       ? 'bg-[#ea580c]/12 text-[#c2410c] dark:bg-[#fb923c]/15 dark:text-[#fb923c]'
-                      : 'bg-[#e7e1d4]/75 text-[#6d665c] dark:bg-[#231f1b] dark:text-[#a69e91]'
+                      : 'bg-[#f0f0f0]/75 text-[#737373] dark:bg-[#2a2e39] dark:text-[#8a8a8a]'
                   }`}
                 >
                   {beStatusBadge}
@@ -3527,19 +3527,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
                   beEnabled
                     ? 'bg-[#ea580c] border-[#ea580c] dark:bg-[#ea580c] dark:border-[#fb923c]'
-                    : 'bg-[#d8cfc0] border-[#c9bfae] dark:bg-[#2a2520] dark:border-[#3a342d]'
+                    : 'bg-[#e5e5e5] border-[#d4d4d4] dark:bg-[#2a2e39] dark:border-[#363a45]'
                 }`}
               >
                 <span
                   className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
                     beEnabled
                       ? 'translate-x-[17px] fintech-knob'
-                      : 'translate-x-[2px] bg-[#faf7ef] dark:bg-[#a69e91]'
+                      : 'translate-x-[2px] bg-[#ffffff] dark:bg-[#8a8a8a]'
                   }`}
                 />
               </button>
             </div>
-            <p className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+            <p className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
               Geser SL otomatis ke titik aman agar posisi tidak berbalik rugi saat sudah profit.
             </p>
           </div>
@@ -3548,7 +3548,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <>
               {/* Segmented Mode Control */}
               <div className="flex flex-col gap-1.5">
-                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#efe9da]/80 dark:bg-[#141210] border border-[#e6dfd1] dark:border-[#2a2520]">
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#f0f0f0]/80 dark:bg-[#131722] border border-[#f0f0f0] dark:border-[#2a2e39]">
                   {(
                     [
                       { id: 'auto' as const, label: 'Auto' },
@@ -3564,10 +3564,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         id={`btn_signal_be_mode_${modeOpt.id}`}
                         aria-pressed={active}
                         onClick={() => setBeTriggerMode(modeOpt.id)}
-                        className={`h-8 px-2 rounded-lg text-[10.5px] font-mono-num font-bold whitespace-nowrap transition-all cursor-pointer ${
+                        className={`h-8 px-2 rounded-lg text-[10.5px] font-mono-num font-bold whitespace-nowrap transition-colors cursor-pointer bg-transparent ${
                           active
-                            ? 'bg-[#ea580c] text-[#faf7ef] shadow-sm'
-                            : 'text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                            ? 'text-[#ea580c] dark:text-[#fb923c]'
+                            : 'text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                         }`}
                       >
                         {modeOpt.label}
@@ -3575,7 +3575,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     );
                   })}
                 </div>
-                <p className="text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug px-0.5">
+                <p className="text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug px-0.5">
                   {beMode === 'auto'
                     ? 'Mode Auto: pemicu menyesuaikan otomatis (50% TP atau saat TP1 tersentuh).'
                     : beMode === 'tp_pct'
@@ -3586,12 +3586,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
               {/* Symmetrical 2-Column BE Parameters */}
               <div className="grid grid-cols-2 gap-2">
-                <div className="p-2.5 rounded-xl border border-[#e5ded1] dark:border-[#2f2a24] bg-[#f7f3ea]/70 dark:bg-[#191613] flex flex-col gap-1.5">
+                <div className="p-2.5 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f5f5f5]/70 dark:bg-[#1e222d] flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-1 min-w-0">
-                    <span className="text-[11px] font-sans font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                    <span className="text-[11px] font-sans font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                       Pemicu
                     </span>
-                    <span className="text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                    <span className="text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                       {beMode === 'auto'
                         ? activeTpCount === 1
                           ? '50% TP'
@@ -3606,7 +3606,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                   {beMode === 'auto' ? (
                     <div className="w-full h-9 px-2.5 rounded-lg fintech-input flex items-center justify-between gap-1.5">
-                      <span className="text-[11px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] tabular-nums truncate">
+                      <span className="text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums truncate">
                         {activeTpCount === 1
                           ? `50% ${firstActiveTp}`
                           : activeTpCount >= 2
@@ -3646,19 +3646,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           if (e.key === 'Enter') e.currentTarget.blur();
                         }}
                         placeholder="50"
-                        className="w-full h-9 pl-2.5 pr-9 rounded-lg fintech-input text-[11.5px] font-mono-num font-bold tabular-nums outline-none text-[#121110] dark:text-[#f5f2eb] placeholder:text-[#716d66] focus:border-[#ea580c] dark:focus:border-[#fb923c] select-text"
+                        className="w-full h-9 pl-2.5 pr-9 rounded-lg fintech-input text-[11.5px] font-mono-num font-bold tabular-nums outline-none text-[#131722] dark:text-[#e5e5e5] placeholder:text-[#737373] focus:border-[#ea580c] dark:focus:border-[#fb923c] select-text"
                       />
                       {bePctDraft.trim() !== '' && bePctDraft.trim() !== '50' ? (
                         <button
                           type="button"
                           aria-label="Reset Persen BE ke 50%"
                           onClick={() => clearSinglePipField('bePct')}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#ded6c5]/70 dark:hover:bg-[#302b26] flex items-center justify-center text-[#716d66] dark:text-[#a69e91] cursor-pointer"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#e5e5e5]/70 dark:hover:bg-[#2a2e39] flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] cursor-pointer"
                         >
                           <X className="w-3 h-3" />
                         </button>
                       ) : (
-                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
                           %
                         </span>
                       )}
@@ -3693,25 +3693,25 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           if (e.key === 'Enter') e.currentTarget.blur();
                         }}
                         placeholder="25"
-                        className="w-full h-9 pl-2.5 pr-9 rounded-lg fintech-input text-[11.5px] font-mono-num font-bold tabular-nums outline-none text-[#121110] dark:text-[#f5f2eb] placeholder:text-[#716d66] focus:border-[#ea580c] dark:focus:border-[#fb923c] select-text"
+                        className="w-full h-9 pl-2.5 pr-9 rounded-lg fintech-input text-[11.5px] font-mono-num font-bold tabular-nums outline-none text-[#131722] dark:text-[#e5e5e5] placeholder:text-[#737373] focus:border-[#ea580c] dark:focus:border-[#fb923c] select-text"
                       />
                       {beTrigPipsDraft.trim() !== '' ? (
                         <button
                           type="button"
                           aria-label="Reset Pemicu BE Pips"
                           onClick={() => clearSinglePipField('beTrigPips')}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#ded6c5]/70 dark:hover:bg-[#302b26] flex items-center justify-center text-[#716d66] dark:text-[#a69e91] cursor-pointer"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#e5e5e5]/70 dark:hover:bg-[#2a2e39] flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] cursor-pointer"
                         >
                           <X className="w-3 h-3" />
                         </button>
                       ) : (
-                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
                           pips
                         </span>
                       )}
                     </div>
                   )}
-                  <span className="text-[9.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+                  <span className="text-[9.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
                     {beMode === 'auto'
                       ? 'Titik mulai aktifnya BE'
                       : beMode === 'tp_pct'
@@ -3720,12 +3720,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   </span>
                 </div>
 
-                <div className="p-2.5 rounded-xl border border-[#e5ded1] dark:border-[#2f2a24] bg-[#f7f3ea]/70 dark:bg-[#191613] flex flex-col gap-1.5">
+                <div className="p-2.5 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f5f5f5]/70 dark:bg-[#1e222d] flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-1 min-w-0">
-                    <span className="text-[11px] font-sans font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                    <span className="text-[11px] font-sans font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                       Kunci Profit
                     </span>
-                    <span className="text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap tabular-nums">
+                    <span className="text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap tabular-nums">
                       {beOffset > 0 ? `+${beOffset}p` : 'Entry'}
                     </span>
                   </div>
@@ -3759,24 +3759,24 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         if (e.key === 'Enter') e.currentTarget.blur();
                       }}
                       placeholder="0 (Entry)"
-                      className="w-full h-9 pl-2.5 pr-9 rounded-lg fintech-input text-[11.5px] font-mono-num font-bold tabular-nums outline-none text-[#121110] dark:text-[#f5f2eb] placeholder:text-[#716d66] placeholder:font-semibold focus:border-[#ea580c] dark:focus:border-[#fb923c] select-text"
+                      className="w-full h-9 pl-2.5 pr-9 rounded-lg fintech-input text-[11.5px] font-mono-num font-bold tabular-nums outline-none text-[#131722] dark:text-[#e5e5e5] placeholder:text-[#737373] placeholder:font-semibold focus:border-[#ea580c] dark:focus:border-[#fb923c] select-text"
                     />
                     {beOffsetDraft.trim() !== '' ? (
                       <button
                         type="button"
                         aria-label="Reset Lock Profit ke Entry (0)"
                         onClick={() => clearSinglePipField('beOffset')}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#ded6c5]/70 dark:hover:bg-[#302b26] flex items-center justify-center text-[#716d66] dark:text-[#a69e91] cursor-pointer"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#e5e5e5]/70 dark:hover:bg-[#2a2e39] flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] cursor-pointer"
                       >
                         <X className="w-3 h-3" />
                       </button>
                     ) : (
-                      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+                      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         pips
                       </span>
                     )}
                   </div>
-                  <span className="text-[9.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+                  <span className="text-[9.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
                     SL digeser +pips dari entry (0 = impas)
                   </span>
                 </div>
@@ -3909,13 +3909,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           )}
 
           {/* Lot Order */}
-          <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 flex flex-col gap-2.5">
+          <div className="rounded-xl border border-[#f0f0f0] dark:border-[#2a2e39] bg-[#f5f5f5]/80 dark:bg-[#1e222d] p-3 flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb]">
+                <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5]">
                   Ukuran Lot
                 </span>
-                <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+                <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
                   Volume per order yang dibuka robot.
                 </span>
               </div>
@@ -3944,7 +3944,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     className={`h-9 rounded-lg border text-[10.5px] font-mono-num font-bold cursor-pointer transition-colors tabular-nums ${
                       isSelected
                         ? BTN_ACTIVE_FINTECH
-                        : 'fintech-pill-inactive text-[#18140f] dark:text-[#f5f2eb]'
+                        : 'fintech-pill-inactive text-[#1e222d] dark:text-[#e5e5e5]'
                     }`}
                   >
                     {presetLot.toFixed(2)}
@@ -3995,7 +3995,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               className={`px-2 py-0.5 rounded-md text-[10px] font-mono-num font-bold whitespace-nowrap ${
                 activeGuardsList.length > 0
                   ? 'bg-[#059669]/12 text-[#047857] dark:bg-[#34d399]/15 dark:text-[#34d399]'
-                  : 'bg-[#e7e1d4]/75 text-[#6d665c] dark:bg-[#231f1b] dark:text-[#a69e91]'
+                  : 'bg-[#f0f0f0]/75 text-[#737373] dark:bg-[#2a2e39] dark:text-[#8a8a8a]'
               }`}
             >
               {activeGuardsList.length > 0 ? `${activeGuardsList.length}/4 Aktif` : 'Nonaktif'}
@@ -4003,7 +4003,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             'Tahan pembuatan sinyal & entry robot saat kondisi pasar sedang berisiko tinggi.'
           )}
 
-          <div className="flex flex-col divide-y divide-[#ebe3d4] dark:divide-[#2a2520]">
+          <div className="flex flex-col divide-y divide-[#f0f0f0] dark:divide-[#2a2e39]">
             {/* News Filter */}
             <div className="flex flex-col">
               {renderSettingSwitchRow({
@@ -4020,7 +4020,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               })}
 
               {stratBotRules.newsFilterEnabled && (
-                <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 mb-2.5 space-y-2.5">
+                <div className="rounded-xl border border-[#f0f0f0] dark:border-[#2a2e39] bg-[#f5f5f5]/80 dark:bg-[#1e222d] p-3 mb-2.5 space-y-2.5">
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -4030,7 +4030,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
                         stratBotRules.newsImpactScope === 'high'
                           ? BTN_ACTIVE_FINTECH
-                          : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                          : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                       }`}
                     >
                       High Only
@@ -4043,7 +4043,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
                         stratBotRules.newsImpactScope === 'medium_high'
                           ? BTN_ACTIVE_FINTECH
-                          : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                          : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                       }`}
                     >
                       Med &amp; High
@@ -4052,7 +4052,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                   <div className="grid grid-cols-2 gap-2">
                     <div className="flex flex-col gap-1 min-w-0">
-                      <span className="text-[10px] font-sans font-semibold text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[10px] font-sans font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         Sebelum
                       </span>
                       <ProfessionalSelect
@@ -4073,7 +4073,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       />
                     </div>
                     <div className="flex flex-col gap-1 min-w-0">
-                      <span className="text-[10px] font-sans font-semibold text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[10px] font-sans font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         Sesudah
                       </span>
                       <ProfessionalSelect
@@ -4120,7 +4120,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               })}
 
               {stratBotRules.hmrFilterEnabled && (
-                <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 mb-2.5 flex flex-col gap-2">
+                <div className="rounded-xl border border-[#f0f0f0] dark:border-[#2a2e39] bg-[#f5f5f5]/80 dark:bg-[#1e222d] p-3 mb-2.5 flex flex-col gap-2">
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -4130,7 +4130,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
                         stratBotRules.hmrGuardMode === 'active_only'
                           ? BTN_ACTIVE_FINTECH
-                          : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                          : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                       }`}
                     >
                       HMR Aktif
@@ -4143,13 +4143,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
                         stratBotRules.hmrGuardMode === 'active_and_imminent'
                           ? BTN_ACTIVE_FINTECH
-                          : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                          : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                       }`}
                     >
                       Aktif &amp; -15m
                     </button>
                   </div>
-                  <p className="text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+                  <p className="text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
                     HMR Aktif: blokir saat aktif · -15m: blokir mulai 15 menit sebelumnya.
                   </p>
                 </div>
@@ -4179,7 +4179,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               })}
 
               {stratBotRules.spreadFilterEnabled && (
-                <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 mb-2.5 space-y-2.5">
+                <div className="rounded-xl border border-[#f0f0f0] dark:border-[#2a2e39] bg-[#f5f5f5]/80 dark:bg-[#1e222d] p-3 mb-2.5 space-y-2.5">
                   <div className="grid grid-cols-5 gap-1.5">
                     <button
                       type="button"
@@ -4187,7 +4187,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       className={`h-9 px-1 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
                         stratBotRules.maxSpreadPips === null
                           ? BTN_ACTIVE_FINTECH
-                          : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                          : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                       }`}
                     >
                       Auto
@@ -4206,7 +4206,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           className={`h-9 px-1 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
                             selected
                               ? BTN_ACTIVE_FINTECH
-                              : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                              : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                           }`}
                         >
                           {presetSpread.toFixed(1)}p
@@ -4217,10 +4217,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                   <div className="flex items-center justify-between gap-2.5">
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <span className="text-[11.5px] font-sans font-semibold text-[#18140f] dark:text-[#f5f2eb]">
+                      <span className="text-[11.5px] font-sans font-semibold text-[#1e222d] dark:text-[#e5e5e5]">
                         Batas Maks
                       </span>
-                      <span className="text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+                      <span className="text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
                         Entry ditahan jika spread di atas nilai ini.
                       </span>
                     </div>
@@ -4257,7 +4257,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') e.currentTarget.blur();
                         }}
-                        className="w-full h-9 pl-2.5 pr-9 rounded-lg fintech-input text-[11px] font-mono-num font-bold tabular-nums outline-none text-[#18140f] dark:text-[#f5f2eb] placeholder:text-[#716d66] focus:border-[#ea580c] select-text"
+                        className="w-full h-9 pl-2.5 pr-9 rounded-lg fintech-input text-[11px] font-mono-num font-bold tabular-nums outline-none text-[#1e222d] dark:text-[#e5e5e5] placeholder:text-[#737373] focus:border-[#ea580c] select-text"
                       />
                       {maxSpreadDraft.trim() !== '' ? (
                         <button
@@ -4267,12 +4267,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             setMaxSpreadDraft('');
                             updateStrategyBotRules(indicatorKey, { maxSpreadPips: null });
                           }}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#ded6c5]/70 dark:hover:bg-[#302b26] flex items-center justify-center text-[#716d66] dark:text-[#a69e91] cursor-pointer"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#e5e5e5]/70 dark:hover:bg-[#2a2e39] flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] cursor-pointer"
                         >
                           <X className="w-3 h-3" />
                         </button>
                       ) : (
-                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
                           pips
                         </span>
                       )}
@@ -4310,7 +4310,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               })}
 
               {stratBotRules.sidewaysFilterEnabled && (
-                <div className="rounded-xl border border-[#e6dfd1] dark:border-[#2f2a24] bg-[#f7f3ea]/80 dark:bg-[#191613] p-3 space-y-2.5">
+                <div className="rounded-xl border border-[#f0f0f0] dark:border-[#2a2e39] bg-[#f5f5f5]/80 dark:bg-[#1e222d] p-3 space-y-2.5">
                   <div className="grid grid-cols-3 gap-2">
                     {(
                       [
@@ -4330,7 +4330,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
                             selected
                               ? BTN_ACTIVE_FINTECH
-                              : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                              : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                           }`}
                         >
                           {opt.label}
@@ -4339,7 +4339,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     })}
                   </div>
 
-                  <p className="text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+                  <p className="text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
                     {stratBotRules.sidewaysSensitivity === 'relaxed'
                       ? 'Longgar: hanya tahan pasar sangat datar; breakout cepat tetap bisa masuk.'
                       : stratBotRules.sidewaysSensitivity === 'strict'
@@ -4348,9 +4348,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   </p>
 
                   {liveSidewaysCheck?.checked && (
-                    <div className="pt-2.5 border-t border-[#e6dfd1] dark:border-[#2f2a24] space-y-2">
+                    <div className="pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] space-y-2">
                       <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num">
-                        <span className="font-semibold text-[#716d66] dark:text-[#a69e91]">
+                        <span className="font-semibold text-[#737373] dark:text-[#8a8a8a]">
                           Analisa Live · {previewTfLabel}
                         </span>
                         <span
@@ -4372,12 +4372,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         ].map((metric) => (
                           <div
                             key={metric.k}
-                            className="rounded-lg border border-[#e6dfd1]/80 dark:border-[#2f2a24] bg-[#fbf8f1]/85 dark:bg-[#1f1b17] py-1.5 px-1 flex flex-col items-center justify-center"
+                            className="rounded-lg border border-[#f0f0f0]/80 dark:border-[#2a2e39] bg-[#ffffff]/85 dark:bg-[#1e222d] py-1.5 px-1 flex flex-col items-center justify-center"
                           >
-                            <span className="text-[8.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] leading-none">
+                            <span className="text-[8.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] leading-none">
                               {metric.k}
                             </span>
-                            <span className="text-[10.5px] font-extrabold tabular-nums text-[#18140f] dark:text-[#f5f2eb] leading-tight mt-0.5">
+                            <span className="text-[10.5px] font-extrabold tabular-nums text-[#1e222d] dark:text-[#e5e5e5] leading-tight mt-0.5">
                               {metric.v}
                             </span>
                           </div>
@@ -4403,16 +4403,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       >
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91] block">
+            <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a] block">
               INDIKATOR &amp; STRATEGI
             </span>
-            <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] block leading-snug mt-0.5">
+            <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] block leading-snug mt-0.5">
               Urutan pips tertinggi · Ketuk kartu untuk Pair, SL/TP &amp; TF
             </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[10.5px] font-mono-num font-bold text-[#544d42] dark:text-[#d6cfc4] tabular-nums whitespace-nowrap">
+            <span className="text-[10.5px] font-mono-num font-bold text-[#525252] dark:text-[#e5e5e5] tabular-nums whitespace-nowrap">
               {activeStrategyCount}/{totalStrategyCount}
             </span>
           </div>
@@ -4534,8 +4534,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       <h3
                         className={`text-[13.5px] sm:text-[14px] font-mono-num font-black uppercase tracking-tight leading-tight truncate min-w-0 ${
                           isEnabled
-                            ? 'text-[#121110] dark:text-[#f5f2eb]'
-                            : 'text-[#544d42] dark:text-[#d6cfc4]'
+                            ? 'text-[#131722] dark:text-[#e5e5e5]'
+                            : 'text-[#525252] dark:text-[#e5e5e5]'
                         }`}
                       >
                         {meta.shortTitle}
@@ -4550,7 +4550,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         className={`text-[9px] font-mono-num font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border whitespace-nowrap leading-none ${
                           isEnabled
                             ? 'border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
-                            : 'border-[#ded6c5] dark:border-[#342f2a] bg-[#f4efe4]/60 dark:bg-[#1c1915]/60 text-[#716d66] dark:text-[#8e8679]'
+                            : 'border-[#e5e5e5] dark:border-[#363a45] bg-[#f0f0f0]/60 dark:bg-[#1e222d]/60 text-[#737373] dark:text-[#737373]'
                         }`}
                       >
                         {isEnabled ? 'Aktif' : 'Standby'}
@@ -4564,7 +4564,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         className={`relative w-9 h-5 p-0.5 rounded-full transition-colors cursor-pointer flex items-center border active:scale-95 ${
                           isEnabled
                             ? 'bg-[#ea580c] border-[#ea580c]'
-                            : 'bg-[#ded6c5] dark:bg-[#2a2622] border-[#d0c7b4] dark:border-[#3a342e]'
+                            : 'bg-[#e5e5e5] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#363a45]'
                         }`}
                       >
                         <span
@@ -4576,13 +4576,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     </div>
                   </div>
 
-                  <p className="text-[10px] font-mono-num text-[#6a6358] dark:text-[#a69e91] tabular-nums leading-[1.45]">
+                  <p className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums leading-[1.45]">
                     {compactConfigLine}
                   </p>
                 </div>
 
                 {/* Middle Panel: Equity Growth Chart */}
-                <div className="relative z-10 rounded-xl border border-[#e5decb]/90 dark:border-[#2d2823] bg-[#faf7ef]/75 dark:bg-[#141210]/75 p-3 space-y-2 overflow-hidden">
+                <div className="relative z-10 rounded-xl border border-[#f0f0f0]/90 dark:border-[#2a2e39] bg-[#ffffff]/75 dark:bg-[#131722]/75 p-3 space-y-2 overflow-hidden">
                   {/* Chart Telemetry Header (Non-overlapping symmetrical flex) */}
                   <div className="relative z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 min-w-0">
                     <div className="flex items-baseline gap-2 min-w-0">
@@ -4592,19 +4592,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             ? isPositive
                               ? 'text-[#059669] dark:text-[#34d399]'
                               : 'text-[#e11d48] dark:text-[#fb7185]'
-                            : 'text-[#544d42] dark:text-[#d6cfc4]'
+                            : 'text-[#525252] dark:text-[#e5e5e5]'
                         }`}
                       >
                         {hasStats ? `${formatSignedPips(netPips, 1)}p` : '0p'}
                       </span>
                       {hasStats && (
-                        <span className="text-[10px] font-mono-num font-bold tabular-nums text-[#544d42] dark:text-[#a69e91] whitespace-nowrap">
+                        <span className="text-[10px] font-mono-num font-bold tabular-nums text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
                           Exp {formatSignedPips(expectancyPips, 1)}p
                         </span>
                       )}
                     </div>
 
-                    <span className="text-[9.5px] font-mono-num font-bold text-[#544d42] dark:text-[#d6cfc4] tabular-nums leading-none whitespace-nowrap shrink-0">
+                    <span className="text-[9.5px] font-mono-num font-bold text-[#525252] dark:text-[#e5e5e5] tabular-nums leading-none whitespace-nowrap shrink-0">
                       Hari Ini · {cardStats?.symbolCode || stratSym.code}{' '}
                       {cardStats?.timeframeLabel || tfSignalSummary}
                     </span>
@@ -4624,7 +4624,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         size="md"
                         primaryColor="currentColor"
                         accentColor="#ea580c"
-                        className="!w-10 !h-[22px] text-[#121110] dark:text-[#f5f2eb]"
+                        className="!w-10 !h-[22px] text-[#131722] dark:text-[#e5e5e5]"
                       />
                     </div>
 
@@ -4639,35 +4639,35 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                 {/* 4-Column Symmetrical KPI Strip */}
                 <div className="relative z-10 grid grid-cols-4 gap-2">
-                  <div className="rounded-xl border border-[#e5decb]/85 dark:border-[#2a2520]/85 bg-[#faf7ef]/55 dark:bg-[#191613]/55 px-1.5 py-2 text-center min-w-0 flex flex-col items-center justify-center">
-                    <span className="text-[8.5px] font-mono-num font-bold uppercase tracking-normal text-[#716d66] dark:text-[#8e8679] block leading-none whitespace-nowrap">
+                  <div className="rounded-xl border border-[#f0f0f0]/85 dark:border-[#2a2e39]/85 bg-[#ffffff]/55 dark:bg-[#1e222d]/55 px-1.5 py-2 text-center min-w-0 flex flex-col items-center justify-center">
+                    <span className="text-[8.5px] font-mono-num font-bold uppercase tracking-normal text-[#737373] dark:text-[#737373] block leading-none whitespace-nowrap">
                       Win Rate
                     </span>
-                    <span className="text-[11.5px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] block mt-1.5 leading-none whitespace-nowrap">
+                    <span className="text-[11.5px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] block mt-1.5 leading-none whitespace-nowrap">
                       {hasStats ? `${formatIndoNumber(winRate, 1)}%` : '--'}
                     </span>
                   </div>
 
-                  <div className="rounded-xl border border-[#e5decb]/85 dark:border-[#2a2520]/85 bg-[#faf7ef]/55 dark:bg-[#191613]/55 px-1.5 py-2 text-center min-w-0 flex flex-col items-center justify-center">
-                    <span className="text-[8.5px] font-mono-num font-bold uppercase tracking-normal text-[#716d66] dark:text-[#8e8679] block leading-none whitespace-nowrap">
+                  <div className="rounded-xl border border-[#f0f0f0]/85 dark:border-[#2a2e39]/85 bg-[#ffffff]/55 dark:bg-[#1e222d]/55 px-1.5 py-2 text-center min-w-0 flex flex-col items-center justify-center">
+                    <span className="text-[8.5px] font-mono-num font-bold uppercase tracking-normal text-[#737373] dark:text-[#737373] block leading-none whitespace-nowrap">
                       Profit F.
                     </span>
-                    <span className="text-[11.5px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] block mt-1.5 leading-none whitespace-nowrap">
+                    <span className="text-[11.5px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] block mt-1.5 leading-none whitespace-nowrap">
                       {hasStats ? formatIndoNumber(profitFactor, 2) : '--'}
                     </span>
                   </div>
 
-                  <div className="rounded-xl border border-[#e5decb]/85 dark:border-[#2a2520]/85 bg-[#faf7ef]/55 dark:bg-[#191613]/55 px-1.5 py-2 text-center min-w-0 flex flex-col items-center justify-center">
-                    <span className="text-[8.5px] font-mono-num font-bold uppercase tracking-normal text-[#716d66] dark:text-[#8e8679] block leading-none whitespace-nowrap">
+                  <div className="rounded-xl border border-[#f0f0f0]/85 dark:border-[#2a2e39]/85 bg-[#ffffff]/55 dark:bg-[#1e222d]/55 px-1.5 py-2 text-center min-w-0 flex flex-col items-center justify-center">
+                    <span className="text-[8.5px] font-mono-num font-bold uppercase tracking-normal text-[#737373] dark:text-[#737373] block leading-none whitespace-nowrap">
                       TP / SL
                     </span>
-                    <span className="text-[11.5px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] block mt-1.5 leading-none whitespace-nowrap">
+                    <span className="text-[11.5px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] block mt-1.5 leading-none whitespace-nowrap">
                       {hasStats ? `${tpCount}/${slCount}` : '0/0'}
                     </span>
                   </div>
 
-                  <div className="rounded-xl border border-[#e5decb]/85 dark:border-[#2a2520]/85 bg-[#faf7ef]/55 dark:bg-[#191613]/55 px-1.5 py-2 text-center min-w-0 flex flex-col items-center justify-center">
-                    <span className="text-[8.5px] font-mono-num font-bold uppercase tracking-normal text-[#716d66] dark:text-[#8e8679] block leading-none whitespace-nowrap">
+                  <div className="rounded-xl border border-[#f0f0f0]/85 dark:border-[#2a2e39]/85 bg-[#ffffff]/55 dark:bg-[#1e222d]/55 px-1.5 py-2 text-center min-w-0 flex flex-col items-center justify-center">
+                    <span className="text-[8.5px] font-mono-num font-bold uppercase tracking-normal text-[#737373] dark:text-[#737373] block leading-none whitespace-nowrap">
                       Max DD
                     </span>
                     <span className="text-[11.5px] font-mono-num font-extrabold tabular-nums text-[#e11d48] dark:text-[#fb7185] block mt-1.5 leading-none whitespace-nowrap">
@@ -4677,7 +4677,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 </div>
 
                 {/* Footer Row: Symmetrical Action Affordance */}
-                <div className="relative z-10 pt-2.5 border-t border-[#e5decb]/80 dark:border-[#2a2520]/80 flex items-center justify-between gap-2 text-[10px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors">
+                <div className="relative z-10 pt-2.5 border-t border-[#f0f0f0]/80 dark:border-[#2a2e39]/80 flex items-center justify-between gap-2 text-[10px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors">
                   <span className="truncate min-w-0">Risiko · Eksekusi · TF · Indikator</span>
                   <span className="inline-flex items-center gap-0.5 text-[#ea580c] dark:text-[#fb923c] shrink-0 whitespace-nowrap">
                     <span>Detail</span>
@@ -4721,7 +4721,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         className="fintech-card rounded-2xl p-4 sm:p-5 flex flex-col items-center text-center gap-3"
       >
         <div className="w-full flex items-center justify-between gap-2">
-          <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91]">
+          <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a]">
             KONTROL BOT AUTO-TRADE
           </span>
           <span
@@ -4733,8 +4733,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     ? 'fintech-badge-red'
                     : mtAutoEnabled
                       ? 'fintech-badge-green'
-                      : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
-                  : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91]'
+                      : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
+                  : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
             }`}
           >
             {isVpsRunningAuto
@@ -4766,10 +4766,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             onClick={handleToggleMtAutoTrade}
             className={`relative w-24 h-24 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 border-2 ${
               mtAutoEnabled
-                ? 'bg-[#089981] border-[#059669] text-[#faf7ef] shadow-lg shadow-[#089981]/25'
+                ? 'bg-[#089981] border-[#059669] text-[#ffffff] shadow-lg shadow-[#089981]/25'
                 : !isMtConnected || isMtInvestor
-                  ? 'bg-[#f4efe4] dark:bg-[#201d19] border-[#ea580c]/45 text-[#ea580c] dark:text-[#fb923c] ring-8 ring-[#ea580c]/10 hover:border-[#ea580c]'
-                  : 'bg-[#f4efe4] dark:bg-[#201d19] border-[#d0c7b4] dark:border-[#3a342e] text-[#544d42] dark:text-[#d6cfc4] ring-8 ring-[#d0c7b4]/25 dark:ring-[#302b26]/35 hover:border-[#089981]/55 hover:text-[#059669]'
+                  ? 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#ea580c]/45 text-[#ea580c] dark:text-[#fb923c] ring-8 ring-[#ea580c]/10 hover:border-[#ea580c]'
+                  : 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#363a45] text-[#525252] dark:text-[#e5e5e5] ring-8 ring-[#e5e5e5]/25 dark:ring-[#2a2e39]/35 hover:border-[#089981]/55 hover:text-[#059669]'
             }`}
           >
             <MasterFxBrandLogo
@@ -4777,14 +4777,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               rounded="none"
               showBg={false}
               tight
-              primaryColor={mtAutoEnabled ? '#faf7ef' : 'currentColor'}
+              primaryColor={mtAutoEnabled ? '#ffffff' : 'currentColor'}
               accentColor={mtAutoEnabled ? '#fb923c' : '#ea580c'}
               className={`transition-all duration-200 ${
                 mtAutoEnabled
                   ? 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.22)]'
                   : !isMtConnected || isMtInvestor
-                    ? 'text-[#121110] dark:text-[#f5f2eb] opacity-95'
-                    : 'text-[#121110] dark:text-[#f5f2eb] opacity-75 grayscale-[25%]'
+                    ? 'text-[#131722] dark:text-[#e5e5e5] opacity-95'
+                    : 'text-[#131722] dark:text-[#e5e5e5] opacity-75 grayscale-[25%]'
               }`}
             />
           </button>
@@ -4797,7 +4797,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 ? 'text-[#059669] dark:text-[#34d399]'
                 : !isMtConnected || isMtInvestor
                   ? 'text-[#ea580c] dark:text-[#fb923c]'
-                  : 'text-[#121110] dark:text-[#f5f2eb]'
+                  : 'text-[#131722] dark:text-[#e5e5e5]'
             }`}
           >
             {!isMtConnected
@@ -4808,7 +4808,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   ? 'BOT AUTO-TRADE AKTIF'
                   : 'BOT AUTO-TRADE NONAKTIF'}
           </div>
-          <p className="text-[11px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+          <p className="text-[11px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
             {!isMtConnected || isMtInvestor
               ? 'Tekan tombol power untuk menghubungkan akun MT4/MT5 dengan Trading Password.'
               : mtAutoEnabled
@@ -4826,7 +4826,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         className="fintech-card rounded-2xl p-4 flex flex-col gap-3"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91]">
+          <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a]">
             KONEKSI AKUN &amp; VPS 24/7
           </span>
         </div>
@@ -4847,7 +4847,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <div className="min-w-0 flex-1">
                 {isMtConnected && mtSession ? (
                   <>
-                    <div className="text-[12px] font-mono-num font-extrabold text-[#121110] dark:text-[#f5f2eb] leading-tight">
+                    <div className="text-[12px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight">
                       {mtSession.platform.toUpperCase()} #{mtSession.accountNumber}
                     </div>
                     {!mtLoadingState.hasVerifiedSummary || !mtSummary ? (
@@ -4857,17 +4857,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         {formatIndoNumber(mtSummary.balance, 2)} {mtSummary.currency}
                       </div>
                     )}
-                    <div className="text-[10.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug break-words">
+                    <div className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
                       {mtSession.brokerName}
                       {mtSession.server ? ` · ${mtSession.server}` : ''}
                     </div>
                   </>
                 ) : (
                   <>
-                    <div className="text-[11.5px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] leading-tight">
+                    <div className="text-[11.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] leading-tight">
                       Belum Ada Akun MT4/MT5
                     </div>
-                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug">
+                    <div className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug">
                       Hubungkan untuk auto order, close &amp; SL/TP otomatis
                     </div>
                   </>
@@ -4896,7 +4896,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 type="button"
                 id="btn_mt_switch_account_settings"
                 onClick={() => openMetaTraderSettingsPage('bot_settings')}
-                className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer flex items-center justify-center"
+                className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer flex items-center justify-center"
               >
                 Kelola Akun
               </button>
@@ -4944,7 +4944,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <div className="min-w-0 flex-1">
                 {isVpsConnected && vpsSnapshot.profile ? (
                   <>
-                    <div className="text-[12px] font-mono-num font-extrabold text-[#121110] dark:text-[#f5f2eb] leading-tight break-words">
+                    <div className="text-[12px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight break-words">
                       VPS 24/7 · {vpsSnapshot.profile.host}
                     </div>
                     {vpsSnapshot.isLoadingStatus && !vpsSnapshot.status ? (
@@ -4958,7 +4958,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       </>
                     ) : (
                       <>
-                        <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug">
+                        <div className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug">
                           {!vpsSnapshot.reachableExternally
                             ? `Worker terpasang · Buka port ${vpsSnapshot.profile.agentPort}/tcp`
                             : isVpsRunningAuto
@@ -4969,7 +4969,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         </div>
                         {vpsSnapshot.status && vpsSnapshot.reachableExternally && (
                           <div className="mt-1.5 flex flex-wrap gap-1.5 text-[9.5px] font-mono-num">
-                            <span className="px-1.5 py-0.5 rounded fintech-subcard text-[#544d42] dark:text-[#d6cfc4]">
+                            <span className="px-1.5 py-0.5 rounded fintech-subcard text-[#525252] dark:text-[#e5e5e5]">
                               {vpsSnapshot.status.mtPlatform === 'mt4' ? 'MT4' : 'MT5'}:{' '}
                               <strong
                                 className={
@@ -4987,7 +4987,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                                     : 'Disconnected'}
                               </strong>
                             </span>
-                            <span className="px-1.5 py-0.5 rounded fintech-subcard text-[#544d42] dark:text-[#d6cfc4]">
+                            <span className="px-1.5 py-0.5 rounded fintech-subcard text-[#525252] dark:text-[#e5e5e5]">
                               Feed:{' '}
                               <strong
                                 className={
@@ -5005,7 +5005,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                                     : 'Offline'}
                               </strong>
                             </span>
-                            <span className="px-1.5 py-0.5 rounded fintech-subcard text-[#544d42] dark:text-[#d6cfc4]">
+                            <span className="px-1.5 py-0.5 rounded fintech-subcard text-[#525252] dark:text-[#e5e5e5]">
                               Scanner:{' '}
                               <strong
                                 className={
@@ -5058,10 +5058,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   </>
                 ) : (
                   <>
-                    <div className="text-[11.5px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] leading-tight">
+                    <div className="text-[11.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] leading-tight">
                       Server VPS 24/7 (Tanpa Internet HP)
                     </div>
-                    <div className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug">
+                    <div className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug">
                       Bot tetap berjalan 24/7 walau HP mati atau offline
                     </div>
                   </>
@@ -5077,7 +5077,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   className={`px-2 py-0.5 rounded-md border text-[9px] font-mono-num font-bold uppercase shrink-0 ${
                     isVpsRunningAuto
                       ? 'fintech-badge-green'
-                      : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                      : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                   }`}
                 >
                   {isVpsRunningAuto
@@ -5101,7 +5101,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     .syncToVps({ force: true })
                     .then(() => vpsAutoTradeService.syncSignalsFromVpsNow(true))
                 }
-                className={`h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer disabled:opacity-75 flex items-center justify-center gap-1.5 whitespace-nowrap ${vpsSnapshot.isSyncing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+                className={`h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer disabled:opacity-75 flex items-center justify-center gap-1.5 whitespace-nowrap ${vpsSnapshot.isSyncing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
               >
                 <RefreshCw className="w-3 h-3 shrink-0" />
                 <span>{vpsSnapshot.isSyncing ? 'Sinkron...' : 'Sinkron'}</span>
@@ -5161,17 +5161,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             );
             if (visibleVpsLogs.length === 0) return null;
             return (
-              <div className="pt-2 border-t border-[#e5ded1] dark:border-[#302b26] space-y-1.5">
+              <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-1.5">
                 {visibleVpsLogs.slice(0, 4).map((log, idx) => (
                   <div
                     key={`${log.ts}_${idx}`}
-                    className="flex items-start justify-between gap-2 text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91]"
+                    className="flex items-start justify-between gap-2 text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]"
                   >
                     <span
                       className={`leading-snug break-words min-w-0 flex-1 ${
                         log.level === 'error'
                           ? 'text-[#e11d48] dark:text-[#fb7185]'
-                          : 'text-[#544d42] dark:text-[#d6cfc4]'
+                          : 'text-[#525252] dark:text-[#e5e5e5]'
                       }`}
                     >
                       {log.message}
@@ -5194,10 +5194,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       >
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91] block">
+            <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a] block">
               ATURAN EKSEKUSI PER STRATEGI
             </span>
-            <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] block truncate">
+            <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] block truncate">
               Lot &amp; aturan auto-trade diatur masing-masing di menu Setting strategi
             </span>
           </div>
@@ -5211,7 +5211,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         </div>
 
         {botSignalSyncSummary.enabledStrategyDetails.length === 0 ? (
-          <div className="fintech-subcard rounded-xl p-3 text-[11px] font-mono-num text-[#716d66] dark:text-[#a69e91] leading-snug">
+          <div className="fintech-subcard rounded-xl p-3 text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug">
             Belum ada strategi yang diaktifkan. Buka menu{' '}
             <button
               type="button"
@@ -5231,17 +5231,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               >
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] font-mono-num font-extrabold text-[#121110] dark:text-[#f5f2eb]">
+                    <span className="text-[11px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5]">
                       {item.title}
                     </span>
                     <span className="px-1.5 py-[1px] rounded bg-[#ea580c]/12 text-[#c2410c] dark:bg-[#fb923c]/15 dark:text-[#fb923c] text-[9.5px] font-mono-num font-bold tabular-nums">
                       {item.botRules.lotSize.toFixed(2)} lot
                     </span>
                   </div>
-                  <div className="text-[10px] font-mono-num text-[#544d42] dark:text-[#d6cfc4] leading-snug">
+                  <div className="text-[10px] font-mono-num text-[#525252] dark:text-[#e5e5e5] leading-snug">
                     {item.symbolCode} · TF {item.tfText} · {item.slTpSummary}
                   </div>
-                  <div className="text-[9.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] leading-snug">
+                  <div className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug">
                     {item.botRules.slEnabled ? 'SL Bot On' : 'SL Bot Off'} ·{' '}
                     {item.botRules.autoCloseOnSignalEnd ? 'Auto-Close End' : 'Manual Close'} ·{' '}
                     {item.botRules.autoCloseOnOppositeSignal ? 'Close Lawan' : 'Keep Lawan'}
@@ -5273,7 +5273,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     setEditingIndicator(item.key);
                     setScreen('indicator_edit');
                   }}
-                  className="h-7 px-2.5 rounded-lg fintech-pill-inactive hover:border-[#ea580c] text-[10px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer shrink-0 transition-colors"
+                  className="h-7 px-2.5 rounded-lg fintech-pill-inactive hover:border-[#ea580c] text-[10px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer shrink-0 transition-colors"
                 >
                   Atur
                 </button>
@@ -5290,7 +5290,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           className="fintech-card rounded-2xl p-4 flex flex-col gap-2.5"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10.5px] font-mono-num font-bold uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+            <span className="text-[10.5px] font-mono-num font-bold uppercase tracking-[0.12em] text-[#737373] dark:text-[#8a8a8a]">
               RIWAYAT EKSEKUSI BOT ({combinedAutoRecords.length})
             </span>
             <button
@@ -5299,7 +5299,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 mtAutoTradeService.clearRecords();
                 void vpsAutoTradeService.clearVpsRecords();
               }}
-              className="text-[10.5px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] hover:underline cursor-pointer"
+              className="text-[10.5px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] hover:underline cursor-pointer"
             >
               Hapus Log
             </button>
@@ -5312,10 +5312,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 className="fintech-subcard rounded-lg px-2.5 py-2 flex items-start justify-between gap-2 text-[10.5px] font-mono-num"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="font-bold text-[#121110] dark:text-[#f5f2eb] leading-snug">
+                  <div className="font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug">
                     {rec.side} {rec.lots.toFixed(2)} {rec.brokerSymbol} ({rec.timeframeLabel})
                   </div>
-                  <div className="text-[10px] text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug break-words">
+                  <div className="text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
                     {String(rec.note || '')
                       .replace(/\((\d+\.\d{6,})\)/g, (_, raw) => {
                         const n = Number(raw);
@@ -5335,7 +5335,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         ? 'fintech-badge-red'
                         : rec.status === 'pending'
                           ? 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
-                          : 'fintech-pill-inactive text-[#544d42] dark:text-[#a69e91]'
+                          : 'fintech-pill-inactive text-[#525252] dark:text-[#8a8a8a]'
                   }`}
                 >
                   {rec.ticket ? `#${rec.ticket}` : rec.status === 'pending' ? 'Mengirim' : rec.status}
@@ -5381,10 +5381,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         <div className="flex flex-col gap-2.5">
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-              <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
+              <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5] truncate">
                 TF Analisa
               </span>
-              <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+              <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
                 Acuan tren &amp; area setup utama strategi.
               </span>
             </div>
@@ -5416,7 +5416,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   className={`h-9 px-2.5 rounded-xl border flex items-center justify-between gap-1 text-[11px] sm:text-[11.5px] font-mono-num cursor-pointer transition-all ${
                     isSelected
                       ? `${BTN_ACTIVE_FINTECH} font-extrabold`
-                      : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   <span className="font-bold">{tf.label}</span>
@@ -5432,13 +5432,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         </div>
 
         {/* B. Timeframe Entry */}
-        <div className="pt-3 border-t border-[#ebe3d4] dark:border-[#2a2520] flex flex-col gap-2.5">
+        <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex flex-col gap-2.5">
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-              <span className="text-[12px] font-sans font-bold text-[#18140f] dark:text-[#f5f2eb] truncate">
+              <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5] truncate">
                 TF Entry ({pairScopeLabel})
               </span>
-              <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+              <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
                 Timeframe pemicu sinyal &amp; eksekusi order.
               </span>
             </div>
@@ -5470,7 +5470,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   className={`h-9 px-2.5 rounded-xl border flex items-center justify-between gap-1 text-[11px] sm:text-[11.5px] font-mono-num cursor-pointer transition-all ${
                     isSelected
                       ? `${BTN_ACTIVE_FINTECH} font-extrabold`
-                      : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   <span className="font-bold">{tf.label}</span>
@@ -5529,7 +5529,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
               {renderSettingFieldLabel(
                 'BB Deviation',
                 'Lebar simpangan pita atas & bawah BB.'
@@ -5544,7 +5544,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
               {renderSettingFieldLabel(
                 'LWMA Cepat (5)',
                 'Garis MA cepat pendeteksi Extreme & titik entry.'
@@ -5559,7 +5559,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
               {renderSettingFieldLabel(
                 'LWMA Lambat (10)',
                 'Garis MA lambat batas area Reentry.'
@@ -5574,7 +5574,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#ebe3d4] dark:border-[#2a2520]">
+            <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
               {renderSettingFieldLabel(
                 'EMA Trend (50)',
                 'Garis penentu arah tren besar (filter Zero Loss).'
@@ -5591,7 +5591,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           </div>
 
           {/* Sub-group B: Setup */}
-          <div className="pt-3 border-t border-[#ebe3d4] dark:border-[#2a2520] flex flex-col">
+          <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex flex-col">
             <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c] mb-1">
               Setup
             </span>
@@ -5721,22 +5721,22 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     return (
       <div
         onClick={(e) => e.stopPropagation()}
-        className="mt-2.5 pt-2.5 border-t border-[#e5ded1] dark:border-[#2a2520] flex flex-col gap-2.5"
+        className="mt-2.5 pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] flex flex-col gap-2.5"
       >
         {/* Symmetrical 2-row Level Grid (Entry & SL top, TP1 / TP2 / TP3 bottom) */}
         <div className="fintech-subcard rounded-xl px-2 py-2.5 font-mono-num tabular-nums">
-          <div className="grid grid-cols-2 divide-x divide-[#121110]/10 dark:divide-[#f5f2eb]/10 pb-2.5 border-b border-[#121110]/10 dark:border-[#f5f2eb]/10">
+          <div className="grid grid-cols-2 divide-x divide-[#131722]/10 dark:divide-[#d4d4d4]/10 pb-2.5 border-b border-[#131722]/10 dark:border-[#d4d4d4]/10">
             <div className="px-2 text-center min-w-0">
-              <div className="h-3.5 flex items-center justify-center text-[9.5px] leading-none text-[#716d66] dark:text-[#a69e91] uppercase tracking-wide">
+              <div className="h-3.5 flex items-center justify-center text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 Entry
               </div>
-              <div className="text-[12.5px] font-extrabold leading-none text-[#121110] dark:text-[#f5f2eb] mt-1.5 truncate">
+              <div className="text-[12.5px] font-extrabold leading-none text-[#131722] dark:text-[#e5e5e5] mt-1.5 truncate">
                 {formatIndoNumber(detailMetrics.entryPrice, dDec)}
               </div>
             </div>
 
             <div className="px-2 text-center min-w-0">
-              <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#716d66] dark:text-[#a69e91] uppercase tracking-wide">
+              <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 <span>{detailMetrics.beTriggered && typeof detailMetrics.beLockPrice === 'number' ? 'SL (BE)' : 'SL'}</span>
                 <span className="text-[8.5px] opacity-80">
                   ({detailMetrics.beTriggered && typeof detailMetrics.beLockPrice === 'number'
@@ -5755,7 +5755,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   detailMetrics.beTriggered && typeof detailMetrics.beLockPrice === 'number'
                     ? 'text-[#059669] dark:text-[#34d399]'
                     : !detailMetrics.slEnabled
-                      ? 'text-[#716d66] dark:text-[#a69e91] line-through opacity-60'
+                      ? 'text-[#737373] dark:text-[#8a8a8a] line-through opacity-60'
                       : 'text-[#e11d48] dark:text-[#fb7185]'
                 }`}
               >
@@ -5768,9 +5768,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 divide-x divide-[#121110]/10 dark:divide-[#f5f2eb]/10 pt-2.5">
+          <div className="grid grid-cols-3 divide-x divide-[#131722]/10 dark:divide-[#d4d4d4]/10 pt-2.5">
             <div className="px-1.5 text-center min-w-0">
-              <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#716d66] dark:text-[#a69e91] uppercase tracking-wide">
+              <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 <span>TP1</span>
                 <span className="text-[8.5px] opacity-80">
                   {sig.tp1Enabled === false ? 'OFF' : sig.customTp1Pips ? `${formatIndoNumber(sig.customTp1Pips, 1)}p` : '1:1'}
@@ -5779,7 +5779,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <div
                 className={`text-[11.5px] font-extrabold leading-none mt-1.5 truncate ${
                   sig.tp1Enabled === false
-                    ? 'text-[#716d66] dark:text-[#a69e91] line-through opacity-60'
+                    ? 'text-[#737373] dark:text-[#8a8a8a] line-through opacity-60'
                     : 'text-[#059669] dark:text-[#34d399]'
                 }`}
               >
@@ -5788,7 +5788,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             </div>
 
             <div className="px-1.5 text-center min-w-0">
-              <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#716d66] dark:text-[#a69e91] uppercase tracking-wide">
+              <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 <span>TP2</span>
                 <span className="text-[8.5px] opacity-80">
                   {sig.tp2Enabled === false ? 'OFF' : sig.customTp2Pips ? `${formatIndoNumber(sig.customTp2Pips, 1)}p` : '1:2'}
@@ -5797,7 +5797,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <div
                 className={`text-[11.5px] font-extrabold leading-none mt-1.5 truncate ${
                   sig.tp2Enabled === false
-                    ? 'text-[#716d66] dark:text-[#a69e91] line-through opacity-60'
+                    ? 'text-[#737373] dark:text-[#8a8a8a] line-through opacity-60'
                     : 'text-[#059669] dark:text-[#34d399]'
                 }`}
               >
@@ -5806,7 +5806,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             </div>
 
             <div className="px-1.5 text-center min-w-0">
-              <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#716d66] dark:text-[#a69e91] uppercase tracking-wide">
+              <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 <span>TP3</span>
                 <span className="text-[8.5px] opacity-80">
                   {sig.tp3Enabled === false ? 'OFF' : sig.customTp3Pips ? `${formatIndoNumber(sig.customTp3Pips, 1)}p` : '1:3'}
@@ -5815,7 +5815,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <div
                 className={`text-[11.5px] font-extrabold leading-none mt-1.5 truncate ${
                   sig.tp3Enabled === false
-                    ? 'text-[#716d66] dark:text-[#a69e91] line-through opacity-60'
+                    ? 'text-[#737373] dark:text-[#8a8a8a] line-through opacity-60'
                     : 'text-[#059669] dark:text-[#34d399]'
                 }`}
               >
@@ -5826,10 +5826,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         </div>
 
         {/* Symmetrical Key-Value Metadata Rows */}
-        <div className="fintech-subcard rounded-xl px-3 py-1 divide-y divide-[#121110]/10 dark:divide-[#f5f2eb]/10 text-[10.5px] font-mono-num">
+        <div className="fintech-subcard rounded-xl px-3 py-1 divide-y divide-[#131722]/10 dark:divide-[#d4d4d4]/10 text-[10.5px] font-mono-num">
           <div className="flex items-center justify-between gap-3 py-1.5">
-            <span className="text-[#716d66] dark:text-[#a69e91] shrink-0">Strategi</span>
-            <span className="font-bold text-[#121110] dark:text-[#f5f2eb] text-right truncate">
+            <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">Strategi</span>
+            <span className="font-bold text-[#131722] dark:text-[#e5e5e5] text-right truncate">
               {indicatorBadges
                 .map((ind) => INDICATOR_LABELS[ind])
                 .filter(Boolean)
@@ -5837,21 +5837,21 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             </span>
           </div>
           <div className="flex items-center justify-between gap-3 py-1.5">
-            <span className="text-[#716d66] dark:text-[#a69e91] shrink-0">Zona</span>
-            <span className="font-bold tabular-nums text-[#121110] dark:text-[#f5f2eb] text-right truncate">
+            <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">Zona</span>
+            <span className="font-bold tabular-nums text-[#131722] dark:text-[#e5e5e5] text-right truncate">
               {formatIndoNumber(sig.zoneBottom, dDec)} –{' '}
               {formatIndoNumber(sig.zoneTop, dDec)}
             </span>
           </div>
           <div className="flex items-center justify-between gap-3 py-1.5">
-            <span className="text-[#716d66] dark:text-[#a69e91] shrink-0">Break Even</span>
+            <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">Break Even</span>
             <span
               className={`font-bold tabular-nums text-right truncate ${
                 detailMetrics.beTriggered
                   ? 'text-[#059669] dark:text-[#34d399]'
                   : sig.beEnabled
                     ? 'text-[#ea580c] dark:text-[#fb923c]'
-                    : 'text-[#716d66] dark:text-[#a69e91]'
+                    : 'text-[#737373] dark:text-[#8a8a8a]'
               }`}
             >
               {!sig.beEnabled
@@ -5873,7 +5873,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             {sig.reasons.map((r, idx) => (
               <li
                 key={idx}
-                className="flex items-start gap-2 text-[11px] font-sans text-[#544d42] dark:text-[#c7bfb2] leading-snug"
+                className="flex items-start gap-2 text-[11px] font-sans text-[#525252] dark:text-[#e5e5e5] leading-snug"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-[#ea580c] dark:bg-[#fb923c] mt-[5px] shrink-0" />
                 <span>{formatReasonDescription(r)}</span>
@@ -5908,7 +5908,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <>
               {showStatusCard && (
                 <div className="fintech-subcard rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[10px] font-mono-num">
-                  <span className="inline-flex items-center gap-1.5 font-bold text-[#121110] dark:text-[#f5f2eb] shrink-0">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#131722] dark:text-[#e5e5e5] shrink-0">
                     {botMatch && (
                       <MetaTraderIcon
                         className={`w-3.5 h-3.5 shrink-0 ${
@@ -5930,7 +5930,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           ? 'text-[#047857] dark:text-[#34d399]'
                           : scopedMtRec?.status === 'failed'
                             ? 'text-[#e11d48] dark:text-[#fb7185]'
-                            : 'text-[#716d66] dark:text-[#a69e91]'
+                            : 'text-[#737373] dark:text-[#8a8a8a]'
                     }`}
                   >
                     {botMatch
@@ -5949,7 +5949,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenSignalOnChart(sig)}
-                    className="w-full h-9 px-3 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer transition-colors whitespace-nowrap"
+                    className="w-full h-9 px-3 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer transition-colors whitespace-nowrap"
                   >
                     <BarChart2 className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                     <span>Lihat Chart</span>
@@ -5974,7 +5974,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         onClick={() => void handleManualMtOrder(sig)}
                         className={`w-full h-9 px-3 rounded-xl flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold cursor-pointer disabled:opacity-75 transition-colors whitespace-nowrap shrink-0 ${
                           !isMtConnected || isMtInvestor
-                            ? 'fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
+                            ? 'fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
                             : BTN_PRIMARY_FINTECH
                         } ${isMtBusy ? 'mfx-btn-skeleton' : ''}`}
                       >
@@ -5998,7 +5998,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   <button
                     type="button"
                     onClick={onCloseDrawer}
-                    className="w-full h-9 px-3 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1 text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer transition-colors"
+                    className="w-full h-9 px-3 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1 text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer transition-colors"
                   >
                     <span>Tutup Detail</span>
                   </button>
@@ -6043,7 +6043,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               setActionChoiceSignalId(sig.id);
             }
           }}
-          className={`relative fintech-card hover:border-[#b8ae99] dark:hover:border-[#4a4238] rounded-2xl p-3 sm:p-3.5 cursor-pointer transition-colors ${
+          className={`relative fintech-card hover:border-[#d4d4d4] dark:hover:border-[#404040] rounded-2xl p-3 sm:p-3.5 cursor-pointer transition-colors ${
             mtMatch ? 'fintech-card-mt-notch' : ''
           }`}
         >
@@ -6059,10 +6059,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 >
                   {sig.side}
                 </span>
-                <span className="text-[13px] font-mono-num font-black tracking-tight text-[#121110] dark:text-[#f5f2eb] truncate">
+                <span className="text-[13px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] truncate">
                   {sig.symbolCode}
                 </span>
-                <span className="text-[10.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] shrink-0">
+                <span className="text-[10.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] shrink-0">
                   {sig.timeframeLabel}
                 </span>
               </div>
@@ -6073,7 +6073,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   e.stopPropagation();
                   setActionChoiceSignalId(null);
                 }}
-                className="w-6 h-6 rounded-lg fintech-pill-inactive flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer shrink-0"
+                className="w-6 h-6 rounded-lg fintech-pill-inactive flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -6100,7 +6100,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   setActionChoiceSignalId(null);
                   setExpandedSignalId(sig.id);
                 }}
-                className="h-9 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 text-[11.5px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer transition-all active:scale-[0.98]"
+                className="h-9 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 text-[11.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer transition-all active:scale-[0.98]"
               >
                 <FileText className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                 <span>Detail</span>
@@ -6128,17 +6128,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center flex-wrap gap-1 min-w-0">
-                  <span className="text-[13.5px] sm:text-[14px] font-mono-num font-black tracking-tight text-[#121110] dark:text-[#f5f2eb] truncate">
+                  <span className="text-[13.5px] sm:text-[14px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] truncate">
                     {sig.symbolCode}
                   </span>
-                  <span className="text-[10.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] shrink-0">
+                  <span className="text-[10.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] shrink-0">
                     {sig.timeframeLabel}
                   </span>
                   {indicatorBadges.map((indKey) => (
                     <span
                       key={indKey}
                       title={INDICATOR_LABELS[indKey]}
-                      className="px-1.5 py-[1px] rounded-[5px] bg-[#efe9dc] dark:bg-[#201d19] border border-[#d6ccb8] dark:border-[#312c26] text-[#544d42] dark:text-[#d6cfc4] text-[8.5px] font-mono-num font-bold uppercase tracking-wider leading-tight shrink-0"
+                      className="px-1.5 py-[1px] rounded-[5px] bg-[#f0f0f0] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] text-[8.5px] font-mono-num font-bold uppercase tracking-wider leading-tight shrink-0"
                     >
                       {INDICATOR_SHORT_BADGES[indKey]}
                     </span>
@@ -6152,7 +6152,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 text-[10px] sm:text-[10.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5">
+                <div className="flex items-center gap-1.5 text-[10px] sm:text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5">
                   <span className="truncate">{formatShortIndoDateTime(sig.createdAtSec)}</span>
                 </div>
               </div>
@@ -6160,7 +6160,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
             {/* Right Side: Flush-right Entry Price + Status Box */}
             <div className="flex flex-col items-end gap-1 shrink-0">
-              <span className="text-[14px] font-mono-num font-black tabular-nums text-[#121110] dark:text-[#f5f2eb] leading-none">
+              <span className="text-[14px] font-mono-num font-black tabular-nums text-[#131722] dark:text-[#e5e5e5] leading-none">
                 {formatIndoNumber(cardMetrics.entryPrice, cardMetrics.decimals)}
               </span>
               <span
@@ -6191,7 +6191,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     <div
       ref={rootContainerRef}
       id="signals_view_root"
-      className="relative w-full h-full flex-1 min-h-0 flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] font-['Plus_Jakarta_Sans',sans-serif] overflow-clip select-none"
+      className="relative w-full h-full flex-1 min-h-0 flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif] overflow-clip select-none"
     >
       {/* Floating Split-Capsule Top Header */}
       {screen === 'main' ? (
@@ -6206,7 +6206,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
                   SMC INTELLIGENCE
                 </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                   ROBOT TRADING
                 </h1>
               </div>
@@ -6223,7 +6223,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 className={`relative w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
                   mtAutoEnabled || isVpsRunningAuto
                     ? 'bg-[#089981]/10 text-[#059669] dark:text-[#34d399]'
-                    : 'border border-transparent bg-transparent text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                    : 'border border-transparent bg-transparent text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                 }`}
               >
                 {(mtAutoEnabled || isVpsRunningAuto) && (
@@ -6238,7 +6238,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 onClick={handleManualScan}
                 disabled={isTargetSignalsLoading}
                 aria-label="Pindai Ulang"
-                className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer bg-transparent text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+                className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer bg-transparent text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
               >
                 <RefreshCw
                   className={`w-4 h-4 ${
@@ -6261,13 +6261,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 onClick={() => setScreen('main')}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
-                <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+                <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
               </button>
               <div className="min-w-0 text-left">
                 <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
                   ROBOT TRADING
                 </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                   RIWAYAT &amp; REKAP
                 </h1>
               </div>
@@ -6281,14 +6281,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 onClick={() => setScreen('history_settings')}
                 aria-label="Pengaturan Riwayat & Rekap"
                 title="Pengaturan Riwayat & Pengambilan Data"
-                className="relative w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] active:scale-95 transition-colors"
+                className="relative w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] active:scale-95 transition-colors"
               >
                 <Settings className="w-4 h-4" />
                 {isLoadingHistoryCoverage && (
                   <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#ea580c] animate-pulse" />
                 )}
               </button>
-              <span className="w-px h-5 bg-[#e5ded1] dark:bg-[#302b26]" />
+              <span className="w-px h-5 bg-[#e5e5e5] dark:bg-[#2a2e39]" />
               <button
                 type="button"
                 onClick={() => {
@@ -6298,7 +6298,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 }}
                 disabled={isTargetSignalsLoading || isLoadingHistoryCoverage}
                 aria-label="Pindai Ulang"
-                className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading || isLoadingHistoryCoverage ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+                className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading || isLoadingHistoryCoverage ? 'mfx-btn-skeleton !opacity-95' : ''}`}
               >
                 <RefreshCw
                   className={`w-4 h-4 ${
@@ -6323,13 +6323,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 onClick={() => setScreen('history')}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
-                <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+                <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
               </button>
               <div className="min-w-0 text-left">
                 <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
                   RIWAYAT &amp; REKAP
                 </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                   PENGATURAN REKAP
                 </h1>
               </div>
@@ -6345,7 +6345,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               }}
               disabled={isTargetSignalsLoading || isLoadingHistoryCoverage}
               aria-label="Sinkron Ulang Data"
-              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isTargetSignalsLoading || isLoadingHistoryCoverage ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isTargetSignalsLoading || isLoadingHistoryCoverage ? 'mfx-btn-skeleton !opacity-95' : ''}`}
             >
               <RefreshCw
                 className={`w-4 h-4 ${
@@ -6384,14 +6384,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     }}
                     className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
                   >
-                    <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+                    <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
                   </button>
 
                   <div className="min-w-0 text-left">
                     <span className="text-[8.5px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
                       {meta.badge}
                     </span>
-                    <h1 className="text-[11px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                    <h1 className="text-[11px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                       {meta.title}
                     </h1>
                   </div>
@@ -6440,7 +6440,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       triggerDebouncedIndicatorRescan(true);
                     }}
                     title={`Reset pengaturan ${meta.shortTitle} ke default`}
-                    className="w-[38px] h-[38px] rounded-full flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer active:scale-95"
+                    className="w-[38px] h-[38px] rounded-full flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer active:scale-95"
                   >
                     <RotateCcw
                       className={`w-4 h-4 transition-transform duration-500 ease-out ${
@@ -6465,13 +6465,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 onClick={() => setScreen(returnScreen)}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
-                <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+                <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
               </button>
               <div className="min-w-0 text-left">
                 <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
                   AUTO-TRADE &amp; VPS
                 </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                   PENGATURAN BOT
                 </h1>
               </div>
@@ -6482,7 +6482,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           <div
             role="tablist"
             aria-label="Navigasi Pengaturan Bot"
-            className="max-w-3xl lg:max-w-5xl mx-auto mt-2 flex items-center border-b border-[#ded6c5] dark:border-[#302b26]"
+            className="max-w-3xl lg:max-w-5xl mx-auto mt-2 flex items-center border-b border-[#e5e5e5] dark:border-[#2a2e39]"
           >
             <button
               type="button"
@@ -6501,7 +6501,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               href="https://my.vpshosting.id"
               target="_blank"
               rel="noopener noreferrer"
-              className="relative flex-1 py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]"
+              className="relative flex-1 py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]"
               title="Buka Portal my.vpshosting.id"
             >
               <Server className="w-3.5 h-3.5 shrink-0 text-current" />
@@ -6522,13 +6522,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 onClick={() => setScreen('bot_settings')}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
-                <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+                <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
               </button>
               <div className="min-w-0 text-left">
                 <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
                   AUTO-TRADE 24/7
                 </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                   {isVpsConnected ? 'KELOLA SERVER VPS' : 'HUBUNGKAN SERVER VPS'}
                 </h1>
               </div>
@@ -6541,7 +6541,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 disabled={vpsSnapshot.isSyncing}
                 onClick={() => void vpsAutoTradeService.refreshStatus(true)}
                 aria-label="Segarkan Status VPS"
-                className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${vpsSnapshot.isSyncing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+                className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${vpsSnapshot.isSyncing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
@@ -6560,13 +6560,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 onClick={() => setScreen(mtReturnScreen)}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
-                <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+                <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
               </button>
               <div className="min-w-0 text-left">
                 <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
                   AKUN TRADER LIVE
                 </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                   {isMtConnected ? 'KELOLA METATRADER' : 'HUBUNGKAN METATRADER'}
                 </h1>
               </div>
@@ -6596,13 +6596,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 }}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
-                <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+                <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
               </button>
               <div className="min-w-0 text-left">
                 <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
                   ROBOT TRADING
                 </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight truncate">
+                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                   STRATEGI ROBOT
                 </h1>
               </div>
@@ -6614,7 +6614,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 onClick={() => {
                   resetAllSettings();
                 }}
-                className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] px-4 flex items-center justify-center text-[11px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95 transition-colors shrink-0`}
+                className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] px-4 flex items-center justify-center text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95 transition-colors shrink-0`}
               >
                 Reset
               </button>
@@ -6712,7 +6712,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     setActionChoiceSignalId(null);
                     setHeroActionMode((prev) => (prev === 'idle' ? 'choices' : 'idle'));
                   }}
-                  className={`relative fintech-card hover:border-[#b8ae99] dark:hover:border-[#4a4238] rounded-2xl overflow-hidden cursor-pointer transition-colors ${
+                  className={`relative fintech-card hover:border-[#d4d4d4] dark:hover:border-[#404040] rounded-2xl overflow-hidden cursor-pointer transition-colors ${
                     heroMtMatch ? 'fintech-card-mt-notch' : ''
                   }`}
                 >
@@ -6940,7 +6940,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               ? 'text-[#be123c] dark:text-[#fb7185]'
                               : heroSignal.status === 'PENDING'
                                 ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                : 'text-[#544d42] dark:text-[#a69e91]'
+                                : 'text-[#525252] dark:text-[#8a8a8a]'
                           }`}
                         >
                           {heroSignal.status === 'RUNNING'
@@ -6976,10 +6976,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                     {/* Row 2: Big Symbol + subtle TF/TP/BE meta + Indicator Badges */}
                     <div className="mt-2.5 flex items-baseline flex-wrap gap-1.5">
-                      <span className="text-[26px] sm:text-[28px] font-mono-num font-black tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-none">
+                      <span className="text-[26px] sm:text-[28px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none">
                         {heroSignal.symbolCode}
                       </span>
-                      <span className="text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a]">
                         {heroSignal.timeframeLabel}
                         {heroSignal.beEnabled
                           ? ` · ${heroLiveData.effectiveBeTriggered ? 'BE AKTIF' : `BE ${heroSignal.beTriggerRuleLabel || 'Auto'}`}`
@@ -6989,7 +6989,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         <span
                           key={indKey}
                           title={INDICATOR_LABELS[indKey]}
-                          className="self-center px-1.5 py-[1px] rounded-[5px] bg-[#efe9dc] dark:bg-[#201d19] border border-[#d6ccb8] dark:border-[#312c26] text-[#544d42] dark:text-[#d6cfc4] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-tight shrink-0"
+                          className="self-center px-1.5 py-[1px] rounded-[5px] bg-[#f0f0f0] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-tight shrink-0"
                         >
                           {INDICATOR_SHORT_BADGES[indKey]}
                         </span>
@@ -7007,31 +7007,31 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       HARGA LIVE: {formatIndoNumber(heroLiveData.livePrice, heroLiveData.effectiveDecimals)}
                     </div>
 
-                    <div className="border-t border-[#e5decb] dark:border-[#2a2520] my-3" />
+                    <div className="border-t border-[#f0f0f0] dark:border-[#2a2e39] my-3" />
 
                     {/* Row 4: ENTRY | TP 1 | SL */}
                     <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#716d66] dark:text-[#a69e91]">
+                        <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
                           ENTRY
                         </div>
-                        <div className="text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] mt-0.5">
+                        <div className="text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] mt-0.5">
                           {formatIndoNumber(heroLiveData.effectiveEntryPrice, heroLiveData.effectiveDecimals)}
                         </div>
-                        <div className="text-[10.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5">
+                        <div className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5">
                           Harga Masuk
                         </div>
                       </div>
 
                       <div className="text-center">
-                        <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#716d66] dark:text-[#a69e91]">
+                        <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
                           {heroLiveData.primaryTpLabel}
                         </div>
                         <div
                           className={`text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums mt-0.5 ${
                             heroLiveData.primaryTpActive
                               ? 'text-[#059669] dark:text-[#34d399]'
-                              : 'text-[#716d66] dark:text-[#a69e91]'
+                              : 'text-[#737373] dark:text-[#8a8a8a]'
                           }`}
                         >
                           {heroLiveData.primaryTpActive
@@ -7042,7 +7042,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           className={`text-[10.5px] font-mono-num font-semibold mt-0.5 ${
                             heroLiveData.primaryTpActive
                               ? 'text-[#059669] dark:text-[#34d399]'
-                              : 'text-[#716d66] dark:text-[#a69e91]'
+                              : 'text-[#737373] dark:text-[#8a8a8a]'
                           }`}
                         >
                           {heroLiveData.primaryTpActive
@@ -7052,7 +7052,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       </div>
 
                       <div className="text-right">
-                        <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#716d66] dark:text-[#a69e91]">
+                        <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
                           {heroLiveData.effectiveBeTriggered && typeof heroLiveData.effectiveBeLockPrice === 'number'
                             ? 'SL (BE)'
                             : 'SL'}
@@ -7063,7 +7063,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               ? 'text-[#059669] dark:text-[#34d399]'
                               : heroLiveData.slEnabled
                                 ? 'text-[#e11d48] dark:text-[#fb7185]'
-                                : 'text-[#716d66] dark:text-[#a69e91]'
+                                : 'text-[#737373] dark:text-[#8a8a8a]'
                           }`}
                         >
                           {heroLiveData.effectiveBeTriggered && typeof heroLiveData.effectiveBeLockPrice === 'number'
@@ -7078,7 +7078,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               ? 'text-[#059669] dark:text-[#34d399]'
                               : heroLiveData.slEnabled
                                 ? 'text-[#e11d48] dark:text-[#fb7185]'
-                                : 'text-[#716d66] dark:text-[#a69e91]'
+                                : 'text-[#737373] dark:text-[#8a8a8a]'
                           }`}
                         >
                           {heroLiveData.effectiveBeTriggered && typeof heroLiveData.effectiveBeLockPrice === 'number'
@@ -7099,7 +7099,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   {heroActionMode === 'choices' && (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute inset-0 z-20 p-3.5 sm:p-4 bg-[#faf7ef]/95 dark:bg-[#171512]/95 backdrop-blur-md flex flex-col justify-between gap-3"
+                      className="absolute inset-0 z-20 p-3.5 sm:p-4 bg-white dark:bg-[#1e222d] flex flex-col justify-between gap-3"
                     >
                       <div className={`flex items-center justify-between gap-2 ${heroMtMatch ? 'pl-5' : ''}`}>
                         <div className="flex items-center gap-2 min-w-0">
@@ -7112,10 +7112,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           >
                             {heroSignal.side}
                           </span>
-                          <span className="text-[14px] font-mono-num font-black text-[#121110] dark:text-[#f5f2eb] truncate">
+                          <span className="text-[14px] font-mono-num font-black text-[#131722] dark:text-[#e5e5e5] truncate">
                             {heroSignal.symbolCode}
                           </span>
-                          <span className="text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] shrink-0">
+                          <span className="text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] shrink-0">
                             {heroSignal.timeframeLabel}
                           </span>
                         </div>
@@ -7123,17 +7123,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           type="button"
                           aria-label="Tutup Pilihan"
                           onClick={() => setHeroActionMode('idle')}
-                          className="w-7 h-7 rounded-lg fintech-pill-inactive flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer shrink-0"
+                          className="w-7 h-7 rounded-lg fintech-pill-inactive flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
                       <div className="flex flex-col items-center justify-center gap-1 text-center">
-                        <span className="text-[10.5px] font-mono-num font-bold uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]">
+                        <span className="text-[10.5px] font-mono-num font-bold uppercase tracking-[0.12em] text-[#737373] dark:text-[#8a8a8a]">
                           Pilih Aksi Robot
                         </span>
-                        <span className="text-[12px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb]">
+                        <span className="text-[12px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5]">
                           Entry {formatIndoNumber(heroLiveData.effectiveEntryPrice, heroLiveData.effectiveDecimals)}
                         </span>
                       </div>
@@ -7153,7 +7153,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setHeroActionMode('detail')}
-                          className="h-10 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 text-[12px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer transition-all active:scale-[0.98]"
+                          className="h-10 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 text-[12px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer transition-all active:scale-[0.98]"
                         >
                           <FileText className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                           <span>Detail</span>
@@ -7173,7 +7173,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       void handleManualScan();
                     }
                   }}
-                  className="relative fintech-card hover:border-[#b8ae99] dark:hover:border-[#4a4238] rounded-2xl overflow-hidden cursor-pointer transition-colors"
+                  className="relative fintech-card hover:border-[#d4d4d4] dark:hover:border-[#404040] rounded-2xl overflow-hidden cursor-pointer transition-colors"
                 >
                   {/* Top gradient accent bar */}
                   <div className="h-[2px] w-full bg-gradient-to-r from-[#ea580c]/20 via-[#ea580c] to-[#ea580c]/20" />
@@ -7235,14 +7235,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             <span
                               className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                                 activeStrategyCount === 0
-                                  ? 'bg-[#716d66]'
+                                  ? 'bg-[#737373]'
                                   : 'bg-[#ea580c] animate-pulse'
                               }`}
                             />
                             <span
                               className={`text-[11px] font-mono-num font-extrabold tracking-[0.08em] uppercase whitespace-nowrap ${
                                 activeStrategyCount === 0
-                                  ? 'text-[#716d66] dark:text-[#a69e91]'
+                                  ? 'text-[#737373] dark:text-[#8a8a8a]'
                                   : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
@@ -7258,7 +7258,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             <span
                               className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase ${
                                 activeStrategyCount === 0
-                                  ? 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91]'
+                                  ? 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
                                   : 'border border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
                               }`}
                             >
@@ -7269,7 +7269,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                                   : 'AUTO SCAN'}
                             </span>
 
-                            <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase tabular-nums fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]">
+                            <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase tabular-nums fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]">
                               {activeStrategyCount} STR
                             </span>
                           </div>
@@ -7277,12 +7277,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                         {/* Row 2: Big Symbol + TF/TP meta + Enabled Strategy Badges */}
                         <div className="mt-2.5 flex items-baseline flex-wrap gap-1.5">
-                          <span className="text-[26px] sm:text-[28px] font-mono-num font-black tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-none">
+                          <span className="text-[26px] sm:text-[28px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none">
                             {selectedTargetSymbols.length > 1
                               ? `${selectedTargetSymbols.length} PAIR`
                               : activeTargetSymbol.code}
                           </span>
-                          <span className="text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91]">
+                          <span className="text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a]">
                             {selectedTargetSymbols.length > 1
                               ? `${selectedTargetSymbols
                                   .slice(0, 2)
@@ -7298,7 +7298,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             <span
                               key={indKey}
                               title={INDICATOR_LABELS[indKey]}
-                              className="self-center px-1.5 py-[1px] rounded-[5px] bg-[#efe9dc] dark:bg-[#201d19] border border-[#d6ccb8] dark:border-[#312c26] text-[#544d42] dark:text-[#d6cfc4] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-tight shrink-0"
+                              className="self-center px-1.5 py-[1px] rounded-[5px] bg-[#f0f0f0] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-tight shrink-0"
                             >
                               {INDICATOR_SHORT_BADGES[indKey]}
                             </span>
@@ -7316,33 +7316,33 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                                 : 'MENUNGGU REAKSI ZONA & KONFIRMASI MOMENTUM'}
                         </div>
 
-                        <div className="border-t border-[#e5decb] dark:border-[#2a2520] my-3" />
+                        <div className="border-t border-[#f0f0f0] dark:border-[#2a2e39] my-3" />
 
                         {/* Row 4: TARGET | STRATEGI | STATUS */}
                         <div className="grid grid-cols-3 gap-2">
                           <div>
-                            <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#716d66] dark:text-[#a69e91]">
+                            <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
                               TARGET
                             </div>
-                            <div className="text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] mt-0.5 truncate">
+                            <div className="text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] mt-0.5 truncate">
                               {selectedTargetSymbols.length > 1
                                 ? `${selectedTargetSymbols.length} Pair`
                                 : activeTargetSymbol.code}
                             </div>
-                            <div className="text-[10.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5">
+                            <div className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5">
                               BUY &amp; SELL
                             </div>
                           </div>
 
                           <div className="text-center">
-                            <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#716d66] dark:text-[#a69e91]">
+                            <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
                               STRATEGI
                             </div>
                             <div
                               className={`text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums mt-0.5 ${
                                 activeStrategyCount > 0
                                   ? 'text-[#059669] dark:text-[#34d399]'
-                                  : 'text-[#716d66] dark:text-[#a69e91]'
+                                  : 'text-[#737373] dark:text-[#8a8a8a]'
                               }`}
                             >
                               {activeStrategyCount > 0 ? `${activeStrategyCount} Aktif` : 'OFF'}
@@ -7351,7 +7351,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               className={`text-[10.5px] font-mono-num font-semibold mt-0.5 ${
                                 activeStrategyCount > 0
                                   ? 'text-[#059669] dark:text-[#34d399]'
-                                  : 'text-[#716d66] dark:text-[#a69e91]'
+                                  : 'text-[#737373] dark:text-[#8a8a8a]'
                               }`}
                             >
                               {activeIndicatorCount > 0 ? 'Konfluensi SMC' : 'Nonaktif'}
@@ -7359,13 +7359,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           </div>
 
                           <div className="text-right">
-                            <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#716d66] dark:text-[#a69e91]">
+                            <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
                               STATUS
                             </div>
                             <div
                               className={`text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums mt-0.5 ${
                                 activeStrategyCount === 0
-                                  ? 'text-[#716d66] dark:text-[#a69e91]'
+                                  ? 'text-[#737373] dark:text-[#8a8a8a]'
                                   : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
@@ -7378,7 +7378,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             <div
                               className={`text-[10.5px] font-mono-num font-semibold mt-0.5 ${
                                 activeStrategyCount === 0
-                                  ? 'text-[#716d66] dark:text-[#a69e91]'
+                                  ? 'text-[#737373] dark:text-[#8a8a8a]'
                                   : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
@@ -7395,7 +7395,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               {/* ROBOT HARI INI Section Header */}
               <section aria-label="Robot Hari Ini" className="flex flex-col gap-2.5">
                 <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <h2 className="text-[11.5px] sm:text-[12px] font-extrabold tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                  <h2 className="text-[11.5px] sm:text-[12px] font-extrabold tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                     ROBOT HARI INI
                   </h2>
 
@@ -7430,7 +7430,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   <SignalsCardListSkeleton count={3} />
                 ) : orderedSignals.length === 0 ? (
                   <div className="fintech-card rounded-2xl p-5 text-center">
-                    <p className="text-[12px] font-semibold text-[#544d42] dark:text-[#a69e91]">
+                    <p className="text-[12px] font-semibold text-[#525252] dark:text-[#8a8a8a]">
                       Belum ada riwayat robot tercatat hari ini untuk{' '}
                       {selectedTargetSymbols.length > 1
                         ? selectedTargetSymbols.map((s) => s.code).join(', ')
@@ -7461,7 +7461,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             hasScrolledRef.current = true;
                             loadMoreBatch();
                           }}
-                          className="w-full py-2.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] cursor-pointer transition-colors"
+                          className="w-full py-2.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] cursor-pointer transition-colors"
                         >
                           Scroll ke bawah untuk muat +5 ({orderedSignals.length - visibleSignals.length} tersisa)
                         </button>
@@ -7510,7 +7510,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <section aria-label="Riwayat Robot" className="flex flex-col gap-2.5">
                 <div className="flex items-center justify-between gap-2 pt-0.5">
                   <div className="flex items-center gap-2 min-w-0">
-                    <h2 className="text-[12px] font-extrabold tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] truncate">
+                    <h2 className="text-[12px] font-extrabold tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] truncate">
                       RIWAYAT ROBOT
                     </h2>
                     {historyOutcomeFilter !== 'all' && (
@@ -7527,7 +7527,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   {orderedSignals.length === 0 && isTargetSignalsLoading ? (
                     <SkeletonLine className="h-3.5 w-16 shrink-0" />
                   ) : (
-                    <span className="text-[12px] font-mono-num text-[#716d66] dark:text-[#a69e91] tabular-nums shrink-0">
+                    <span className="text-[12px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums shrink-0">
                       {orderedSignals.length} robot
                     </span>
                   )}
@@ -7556,7 +7556,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             hasScrolledRef.current = true;
                             loadMoreBatch();
                           }}
-                          className="w-full py-2.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] cursor-pointer transition-colors"
+                          className="w-full py-2.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] cursor-pointer transition-colors"
                         >
                           Scroll ke bawah untuk muat +5 ({orderedSignals.length - visibleSignals.length} tersisa)
                         </button>
@@ -7599,7 +7599,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   : ''
               }`}
             >
-              <span className="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#f6f2e9] dark:bg-[#1c1916]">
+              <span className="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#ffffff] dark:bg-[#1e222d]">
                 <span className="relative block w-full h-full scale-[1.06] pointer-events-none select-none">
                   <img
                     src={masterfxRobotMascot}
@@ -7612,7 +7612,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 </span>
               </span>
               {activeStrategyCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ea580c] text-[#faf7ef] border border-[#faf7ef] dark:border-[#181614] text-[9.5px] font-mono-num font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute -top-0.5 -right-0.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] border border-[#ffffff] dark:border-[#1e222d] text-[9.5px] font-mono-num font-bold flex items-center justify-center tabular-nums">
                   {activeStrategyCount}
                 </span>
               )}

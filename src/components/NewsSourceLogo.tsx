@@ -149,14 +149,14 @@ const INTERNAL_SOURCES = new Set([
 ]);
 
 const MONOGRAM_PALETTE = [
-  'bg-[#ea580c] text-[#faf7ef]',
-  'bg-[#0f766e] text-[#faf7ef]',
-  'bg-[#1d4ed8] text-[#faf7ef]',
-  'bg-[#7c3aed] text-[#faf7ef]',
-  'bg-[#b45309] text-[#faf7ef]',
-  'bg-[#be123c] text-[#faf7ef]',
-  'bg-[#334155] text-[#faf7ef]',
-  'bg-[#15803d] text-[#faf7ef]',
+  'bg-[#ea580c] text-[#ffffff]',
+  'bg-[#0f766e] text-[#ffffff]',
+  'bg-[#1d4ed8] text-[#ffffff]',
+  'bg-[#7c3aed] text-[#ffffff]',
+  'bg-[#b45309] text-[#ffffff]',
+  'bg-[#be123c] text-[#ffffff]',
+  'bg-[#334155] text-[#ffffff]',
+  'bg-[#15803d] text-[#ffffff]',
 ];
 
 function extractDomain(raw?: string): string {
@@ -295,7 +295,7 @@ export const NewsSourceLogo: React.FC<NewsSourceLogoProps> = React.memo(({
           style={wrapperStyle}
           className={`${sz.box} pointer-events-none select-none inline-flex items-center justify-center transition-opacity duration-300 ${
             onAccent
-              ? 'text-[#faf7ef] opacity-[0.2]'
+              ? 'text-[#ffffff] opacity-[0.2]'
               : 'text-[#ea580c] dark:text-[#fb923c] opacity-[0.16] group-hover:opacity-[0.24]'
           } ${className}`}
         >
@@ -336,8 +336,8 @@ export const NewsSourceLogo: React.FC<NewsSourceLogoProps> = React.memo(({
         style={wrapperStyle}
         className={`${sz.box} ${sz.text} pointer-events-none select-none inline-flex items-center justify-center font-mono-num font-black leading-none tracking-tighter transition-opacity duration-300 ${
           onAccent
-            ? 'text-[#faf7ef] opacity-[0.22]'
-            : 'text-[#7c6f5b] dark:text-[#a69e91] opacity-[0.18] group-hover:opacity-[0.26]'
+            ? 'text-[#ffffff] opacity-[0.22]'
+            : 'text-[#7c6f5b] dark:text-[#868993] opacity-[0.18] group-hover:opacity-[0.26]'
         } ${className}`}
       >
         {getInitials(source)}

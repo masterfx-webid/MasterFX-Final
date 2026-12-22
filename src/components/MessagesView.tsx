@@ -2750,33 +2750,33 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
           : res.sl;
 
     return (
-      <div className="mt-1.5 rounded-xl fintech-card text-[#121110] dark:text-[#f5f2eb] overflow-hidden">
+      <div className="mt-1.5 rounded-xl fintech-card text-[#131722] dark:text-[#e5e5e5] overflow-hidden">
         <div
           className={`px-3 py-2 border-b flex items-center justify-between gap-2 ${
             isTp
               ? 'bg-[#e9efe2] border-[#c6d5be] dark:bg-[#1a241e] dark:border-[#2a3b30]'
-              : 'bg-[#f4e7e0] border-[#dfc3b8] dark:bg-[#261b18] dark:border-[#3e2924]'
+              : 'bg-[#f5f5f5] border-[#e5e5e5] dark:bg-[#2a2e39] dark:border-[#363a45]'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[11px] font-mono-num font-black uppercase tracking-tight text-[#121110] dark:text-[#f5f2eb] truncate">
+            <span className="text-[11px] font-mono-num font-black uppercase tracking-tight text-[#131722] dark:text-[#e5e5e5] truncate">
               HASIL SINYAL · {res.symbolCode} {res.side}
             </span>
           </div>
           <span
             className={`px-2 py-0.5 rounded-md border text-[10.5px] font-mono-num font-black uppercase shrink-0 ${
               isTp
-                ? 'bg-[#faf7ef] text-[#059669] border-[#c6d5be] dark:bg-[#141210] dark:text-[#34d399] dark:border-[#2a3b30]'
-                : 'bg-[#faf7ef] text-[#dc2626] border-[#dfc3b8] dark:bg-[#141210] dark:text-[#f87171] dark:border-[#3e2924]'
+                ? 'bg-[#ffffff] text-[#059669] border-[#c6d5be] dark:bg-[#131722] dark:text-[#34d399] dark:border-[#2a3b30]'
+                : 'bg-[#ffffff] text-[#dc2626] border-[#e5e5e5] dark:bg-[#131722] dark:text-[#f87171] dark:border-[#363a45]'
             }`}
           >
             {isTp ? `TP ✅ ${pipsText}` : `SL ❌ ${pipsText}`}
           </span>
         </div>
 
-        <div className="grid grid-cols-3 divide-x divide-[#121110]/10 dark:divide-[#f5f2eb]/10 bg-[#f4efe4]/70 dark:bg-[#f5f2eb]/[0.03]">
+        <div className="grid grid-cols-3 divide-x divide-[#131722]/10 dark:divide-[#d4d4d4]/10 bg-[#f0f0f0]/70 dark:bg-[#d4d4d4]/[0.03]">
           <div className="min-w-0 px-2.5 py-2">
-            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] truncate">
+            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] truncate">
               ENTRY
             </span>
             <span className="block mt-0.5 text-[12px] font-black font-mono-num truncate">
@@ -2784,7 +2784,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
             </span>
           </div>
           <div className="min-w-0 px-2.5 py-2">
-            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] truncate">
+            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] truncate">
               {isTp ? 'TAKE PROFIT' : 'STOP LOSS'}
             </span>
             <span
@@ -2796,7 +2796,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
             </span>
           </div>
           <div className="min-w-0 px-2.5 py-2">
-            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] truncate">
+            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] truncate">
               HASIL
             </span>
             <span
@@ -2836,11 +2836,11 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     const tpDisplay = formatPipsCount(computedTpPips, computedTpPips % 1 !== 0 ? 1 : 0);
 
     return (
-      <div className="mt-1.5 rounded-xl fintech-card text-[#121110] dark:text-[#f5f2eb] overflow-hidden">
+      <div className="mt-1.5 rounded-xl fintech-card text-[#131722] dark:text-[#e5e5e5] overflow-hidden">
         {/* Card Header: Pair + BUY/SELL + SL/TP pips */}
-        <div className="px-3 py-2.5 bg-[#f4efe4]/70 dark:bg-[#f5f2eb]/[0.04] border-b border-[#121110]/10 dark:border-[#f5f2eb]/10">
+        <div className="px-3 py-2.5 bg-[#f0f0f0]/70 dark:bg-[#d4d4d4]/[0.04] border-b border-[#131722]/10 dark:border-[#d4d4d4]/10">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[14px] font-mono-num font-black tracking-tight text-[#121110] dark:text-[#f5f2eb] uppercase">
+            <span className="text-[14px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase">
               {sig.symbolCode}
             </span>
             <span
@@ -2853,16 +2853,16 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               {sig.side}
             </span>
           </div>
-          <div className="mt-1 flex items-center justify-between flex-wrap gap-x-2 gap-y-0.5 text-[11px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+          <div className="mt-1 flex items-center justify-between flex-wrap gap-x-2 gap-y-0.5 text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
             <span>
               SL {slDisplay} {pipLabel} · TP {tpDisplay} {pipLabel}
             </span>
             {typeof liveMarketPrice === 'number' && liveMarketPrice > 0 && (
               <span className="inline-flex items-center gap-1 ml-auto">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                   Live:
                 </span>
-                <span className="font-bold text-[#121110] dark:text-[#f5f2eb]">
+                <span className="font-bold text-[#131722] dark:text-[#e5e5e5]">
                   {liveMarketPrice.toFixed(Math.max(0, Math.min(6, sig.decimals)))}
                 </span>
               </span>
@@ -2871,17 +2871,17 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         </div>
 
         {/* 3-Column Symmetrical Entry / Stop Loss / Take Profit Grid */}
-        <div className="grid grid-cols-3 divide-x divide-[#121110]/10 dark:divide-[#f5f2eb]/10 border-b border-[#121110]/10 dark:border-[#f5f2eb]/10 bg-[#f2ede2] dark:bg-black/20">
+        <div className="grid grid-cols-3 divide-x divide-[#131722]/10 dark:divide-[#d4d4d4]/10 border-b border-[#131722]/10 dark:border-[#d4d4d4]/10 bg-[#f0f0f0] dark:bg-black/20">
           <div className="min-w-0 px-2.5 py-2">
-            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] truncate">
+            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] truncate">
               ENTRY
             </span>
-            <span className="block mt-0.5 text-[12.5px] font-black font-mono-num text-[#121110] dark:text-[#f5f2eb] truncate">
+            <span className="block mt-0.5 text-[12.5px] font-black font-mono-num text-[#131722] dark:text-[#e5e5e5] truncate">
               {formatSignalPrice(sig.entry, sig.decimals)}
             </span>
           </div>
           <div className="min-w-0 px-2.5 py-2">
-            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] truncate">
+            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] truncate">
               STOP LOSS
             </span>
             <span className="block mt-0.5 text-[12.5px] font-black font-mono-num text-[#dc2626] dark:text-[#f87171] truncate">
@@ -2889,7 +2889,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
             </span>
           </div>
           <div className="min-w-0 px-2.5 py-2">
-            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] truncate">
+            <span className="block text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] truncate">
               TAKE PROFIT
             </span>
             <span className="block mt-0.5 text-[12.5px] font-black font-mono-num text-[#059669] dark:text-[#34d399] truncate">
@@ -2899,7 +2899,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         </div>
 
         {/* Live Status Footer */}
-        <div className="px-3 py-2 bg-[#f4efe4]/60 dark:bg-[#f5f2eb]/[0.03] flex items-center justify-between flex-wrap gap-2">
+        <div className="px-3 py-2 bg-[#f0f0f0]/60 dark:bg-[#d4d4d4]/[0.03] flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center flex-wrap gap-2">
             {tracked.status === 'pending' && (
               <span className="inline-flex items-center px-2 py-0.5 rounded-md fintech-badge-amber text-[11px] font-extrabold uppercase tracking-tight">
@@ -2909,10 +2909,10 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
             {tracked.status === 'running' && (
               <>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[#ded6c5] bg-[#faf7ef] text-[#ea580c] dark:bg-[#201d19] dark:border-[#312c26] dark:text-[#fb923c] text-[11px] font-extrabold uppercase tracking-tight">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[#e5e5e5] bg-[#ffffff] text-[#ea580c] dark:bg-[#1e222d] dark:border-[#2a2e39] dark:text-[#fb923c] text-[11px] font-extrabold uppercase tracking-tight">
                   Berjalan
                 </span>
-                <span className="text-[11px] font-mono-num font-medium text-[#716d66] dark:text-[#a69e91]">
+                <span className="text-[11px] font-mono-num font-medium text-[#737373] dark:text-[#8a8a8a]">
                   sejak {formatRelativeElapsed(tracked.activatedAt || msg.createdAt, nowTick + serverClockOffsetRef.current)}
                 </span>
               </>
@@ -2926,7 +2926,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     +{tpDisplay} {pipLabel}
                   </span>
                 </span>
-                <span className="text-[11px] font-mono-num font-medium text-[#716d66] dark:text-[#a69e91]">
+                <span className="text-[11px] font-mono-num font-medium text-[#737373] dark:text-[#8a8a8a]">
                   {formatRelativeElapsed(tracked.closedAt || msg.createdAt, nowTick + serverClockOffsetRef.current)}
                 </span>
               </>
@@ -2940,7 +2940,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     -{slDisplay} {pipLabel}
                   </span>
                 </span>
-                <span className="text-[11px] font-mono-num font-medium text-[#716d66] dark:text-[#a69e91]">
+                <span className="text-[11px] font-mono-num font-medium text-[#737373] dark:text-[#8a8a8a]">
                   {formatRelativeElapsed(tracked.closedAt || msg.createdAt, nowTick + serverClockOffsetRef.current)}
                 </span>
               </>
@@ -2955,7 +2955,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   : 'fintech-badge-red'
               }`}
             >
-              <span className="text-[#544d42] dark:text-[#d6cfc4] font-medium">Floating</span>
+              <span className="text-[#525252] dark:text-[#e5e5e5] font-medium">Floating</span>
               <span className="font-black font-mono-num">
                 {floatingPips >= 0 ? '+' : '-'}
                 {formatPipsCount(floatingPips, 1)} {pipLabel}
@@ -2984,9 +2984,8 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   ).pipLabel;
 
   return (
-    <div className="w-full h-full flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] relative overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]">
+    <div className="w-full h-full flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] relative overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]">
       {/* Subtle Institutional Ledger Texture */}
-      <div className="absolute inset-0 pointer-events-none opacity-15 editorial-ledger-lines z-0" />
 
       {/* Top Floating Split-Capsule Institutional Header */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
@@ -3000,7 +2999,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 <h1 className="text-[13px] sm:text-sm font-black tracking-tight uppercase truncate leading-tight">
                   Community
                 </h1>
-                <p className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] truncate leading-tight">
+                <p className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] truncate leading-tight">
                   {activeCommunityTab === 'announcements'
                     ? 'Pengumuman resmi Admin'
                     : roomConfig.mode === 'custom' && roomConfig.roomCode
@@ -3033,7 +3032,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               aria-label="Profil & Akses Community"
             >
               <span
-                className="w-6 h-6 rounded-full bg-[#e8e1d3] dark:bg-[#2a2520] border border-[#ded6c5] dark:border-[#38322b] flex items-center justify-center overflow-hidden shrink-0"
+                className="w-6 h-6 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center overflow-hidden shrink-0"
                 aria-hidden="true"
               >
                 <svg
@@ -3043,7 +3042,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   strokeWidth="1"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  className="w-4 h-4 text-[#716d66] dark:text-[#a69e91]"
+                  className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a]"
                 >
                   <circle cx="12" cy="8.5" r="3.2" />
                   <path d="M5.5 19.5c0-3.2 2.9-5.5 6.5-5.5s6.5 2.3 6.5 5.5" />
@@ -3059,7 +3058,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               type="button"
               onClick={() => void handleRefresh()}
               disabled={isRefreshing}
-              className={`w-[38px] h-[38px] rounded-full flex items-center justify-center hover:text-[#ea580c] dark:hover:text-[#fb923c] text-[#121110] dark:text-[#f5f2eb] cursor-pointer active:scale-95 transition-colors shrink-0 ${isRefreshing ? 'mfx-btn-skeleton opacity-90' : ''}`}
+              className={`w-[38px] h-[38px] rounded-full flex items-center justify-center hover:text-[#ea580c] dark:hover:text-[#fb923c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-colors shrink-0 ${isRefreshing ? 'mfx-btn-skeleton opacity-90' : ''}`}
               title="Segarkan Community"
               aria-label="Segarkan Community"
             >
@@ -3084,13 +3083,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
                 activeCommunityTab === 'public'
                   ? 'fintech-nav-pill-active font-extrabold'
-                  : 'border-transparent text-[#544d42] dark:text-[#b5ada0] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                  : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
               <Users className="w-3.5 h-3.5 shrink-0" />
               <span>Publik</span>
               {unreadSnapshot.publicUnreadCount > 0 && (
-                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#faf7ef] text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
+                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
                   {unreadSnapshot.publicUnreadCount > 99 ? '99+' : unreadSnapshot.publicUnreadCount}
                 </span>
               )}
@@ -3105,13 +3104,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
                 activeCommunityTab === 'announcements'
                   ? 'fintech-nav-pill-active font-extrabold'
-                  : 'border-transparent text-[#544d42] dark:text-[#b5ada0] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                  : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
               <Megaphone className="w-3.5 h-3.5 shrink-0" />
               <span>Pengumuman</span>
               {unreadSnapshot.announcementsUnreadCount > 0 && (
-                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#faf7ef] text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
+                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
                   {unreadSnapshot.announcementsUnreadCount > 99
                     ? '99+'
                     : unreadSnapshot.announcementsUnreadCount}
@@ -3182,7 +3181,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     ? 'Belum Ada Pengumuman'
                     : 'Community Siap Digunakan'}
                 </h2>
-                <p className="text-xs text-[#716d66] dark:text-[#a69e91] leading-relaxed">
+                <p className="text-xs text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
                   {activeCommunityTab === 'announcements'
                     ? 'Saluran resmi untuk pembaruan penting, info sistem, dan pengumuman dari Admin.'
                     : 'Kirim pesan, bagikan analisis, atau post signal trading pertama Anda bersama sesama trader secara langsung.'}
@@ -3194,7 +3193,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               if (entry.type === 'date') {
                 return (
                   <div key={entry.key} className="flex items-center justify-center my-2">
-                    <span className="px-3 py-0.5 rounded-md text-[10px] font-mono-num font-bold uppercase fintech-subcard text-[#716d66] dark:text-[#a69e91]">
+                    <span className="px-3 py-0.5 rounded-md text-[10px] font-mono-num font-bold uppercase fintech-subcard text-[#737373] dark:text-[#8a8a8a]">
                       {entry.label}
                     </span>
                   </div>
@@ -3234,7 +3233,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     } ${isHighlighted ? 'ring-2 ring-[#ea580c] dark:ring-[#fb923c]' : ''} ${
                       isMine
                         ? 'fintech-bubble-mine'
-                        : 'fintech-card text-[#121110] dark:text-[#f5f2eb]'
+                        : 'fintech-card text-[#131722] dark:text-[#e5e5e5]'
                     } ${msg.pending ? 'opacity-70' : ''}`}
                   >
                     {/* Sender Header */}
@@ -3249,7 +3248,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                         </span>
                         {msg.isAdmin && <TwitterVerifiedBadge className="w-3.5 h-3.5" />}
                       </span>
-                      <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] shrink-0">
+                      <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
                         {msg.pending
                           ? 'Mengirim...'
                           : msg.sendFailed
@@ -3263,7 +3262,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => handleJumpToMessage(msg.replyTo!.id)}
-                        className="w-full text-left mb-1.5 px-2.5 py-1.5 rounded-xl fintech-subcard flex items-stretch gap-2 text-[11px] cursor-pointer transition-opacity hover:opacity-90 text-[#544d42] dark:text-[#d6cfc4]"
+                        className="w-full text-left mb-1.5 px-2.5 py-1.5 rounded-xl fintech-subcard flex items-stretch gap-2 text-[11px] cursor-pointer transition-opacity hover:opacity-90 text-[#525252] dark:text-[#e5e5e5]"
                       >
                         <span className="w-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c] shrink-0" />
                         <div className="min-w-0 flex-1">
@@ -3291,8 +3290,8 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           hasRichCard ? 'mt-2' : ''
                         } ${msg.text ? 'mb-1.5' : ''} ${
                           isMine
-                            ? 'border-[#ded6c5] dark:border-[#312c26]'
-                            : 'border-[#ded6c5] dark:border-[#302b26]'
+                            ? 'border-[#e5e5e5] dark:border-[#2a2e39]'
+                            : 'border-[#e5e5e5] dark:border-[#2a2e39]'
                         }`}
                         title="Lihat gambar penuh"
                       >
@@ -3318,7 +3317,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                         <button
                           type="button"
                           onClick={() => handleDeleteMessage(msg)}
-                          className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer text-[#716d66] hover:text-[#dc2626] dark:text-[#a69e91]"
+                          className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a]"
                         >
                           <Trash2 className="w-3 h-3" />
                           <span>Hapus</span>
@@ -3341,14 +3340,14 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                               <button
                                 type="button"
                                 onClick={() => handleDeleteMessage(msg)}
-                                className="px-2 py-0.5 rounded-md bg-[#dc2626] text-[#faf7ef] cursor-pointer hover:opacity-90"
+                                className="px-2 py-0.5 rounded-md bg-[#dc2626] text-[#ffffff] cursor-pointer hover:opacity-90"
                               >
                                 Ya
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteMsgId(null)}
-                                className="px-2 py-0.5 rounded-md border border-[#ded6c5] dark:border-[#3a342e] text-[#716d66] dark:text-[#d6cfc4] cursor-pointer hover:opacity-80"
+                                className="px-2 py-0.5 rounded-md border border-[#e5e5e5] dark:border-[#363a45] text-[#737373] dark:text-[#e5e5e5] cursor-pointer hover:opacity-80"
                               >
                                 Batal
                               </button>
@@ -3357,7 +3356,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteMsgId(msg.clientMsgId || msgIdStr)}
-                              className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer transition-opacity opacity-80 hover:opacity-100 text-[#716d66] hover:text-[#dc2626] dark:text-[#a69e91] min-h-[28px]"
+                              className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer transition-opacity opacity-80 hover:opacity-100 text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a] min-h-[28px]"
                             >
                               <Trash2 className="w-3 h-3" />
                               <span>Hapus</span>
@@ -3371,7 +3370,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                             className={`inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer transition-colors min-h-[28px] ${
                               isThreadOpen
                                 ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                : 'text-[#716d66] hover:text-[#ea580c] dark:text-[#a69e91] dark:hover:text-[#fb923c]'
+                                : 'text-[#737373] hover:text-[#ea580c] dark:text-[#8a8a8a] dark:hover:text-[#fb923c]'
                             }`}
                           >
                             <Reply className="w-3 h-3" />
@@ -3388,7 +3387,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           <button
                             type="button"
                             onClick={() => handleReplyTo(msg)}
-                            className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer transition-opacity opacity-80 hover:opacity-100 text-[#716d66] hover:text-[#ea580c] dark:text-[#a69e91] dark:hover:text-[#fb923c] min-h-[28px]"
+                            className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer transition-opacity opacity-80 hover:opacity-100 text-[#737373] hover:text-[#ea580c] dark:text-[#8a8a8a] dark:hover:text-[#fb923c] min-h-[28px]"
                           >
                             <Reply className="w-3 h-3" />
                             <span>Balas</span>
@@ -3405,17 +3404,17 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       className="w-[90%] sm:w-[74%] max-w-md mt-1.5 rounded-2xl fintech-subcard overflow-hidden select-text"
                     >
                       {/* Dropdown Header */}
-                      <div className="px-3 py-1.5 border-b border-[#121110]/10 dark:border-[#f5f2eb]/10 flex items-center justify-between gap-2">
+                      <div className="px-3 py-1.5 border-b border-[#131722]/10 dark:border-[#d4d4d4]/10 flex items-center justify-between gap-2">
                         <div className="inline-flex items-center gap-1.5 min-w-0">
                           <MessageSquare className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                          <span className="text-[10px] font-mono-num font-black uppercase tracking-tight text-[#121110] dark:text-[#f5f2eb] truncate">
+                          <span className="text-[10px] font-mono-num font-black uppercase tracking-tight text-[#131722] dark:text-[#e5e5e5] truncate">
                             Komentar ({threadComments.length})
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => handleToggleAnnouncementThread(msg)}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-[9.5px] font-mono-num font-bold uppercase text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] cursor-pointer transition-colors"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-[9.5px] font-mono-num font-bold uppercase text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer transition-colors"
                         >
                           <span>Tutup</span>
                           <ChevronDown className="w-3 h-3 rotate-180" />
@@ -3423,9 +3422,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       </div>
 
                       {/* Comment Thread List (compact bounded internal scroll so feed doesn't stretch downward) */}
-                      <div className="max-h-[160px] overflow-x-hidden overflow-y-auto overscroll-contain divide-y divide-[#121110]/10 dark:divide-[#f5f2eb]/10">
+                      <div className="max-h-[160px] overflow-x-hidden overflow-y-auto overscroll-contain divide-y divide-[#131722]/10 dark:divide-[#d4d4d4]/10">
                         {threadComments.length === 0 ? (
-                          <div className="px-3 py-2.5 text-[11px] text-[#716d66] dark:text-[#a69e91]">
+                          <div className="px-3 py-2.5 text-[11px] text-[#737373] dark:text-[#8a8a8a]">
                             Belum ada komentar. Tulis balasan untuk pesan Admin di bawah.
                           </div>
                         ) : (
@@ -3458,7 +3457,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                     </span>
                                     {comment.isAdmin && <TwitterVerifiedBadge className="w-3 h-3" />}
                                   </span>
-                                  <span className="text-[9.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] shrink-0">
+                                  <span className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
                                     {comment.pending
                                       ? 'Mengirim...'
                                       : comment.sendFailed
@@ -3468,9 +3467,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                 </div>
 
                                 {isReplyingToSubComment && comment.replyTo && (
-                                  <div className="mb-1 text-[10.5px] text-[#716d66] dark:text-[#a69e91] truncate">
+                                  <div className="mb-1 text-[10.5px] text-[#737373] dark:text-[#8a8a8a] truncate">
                                     Membalas{' '}
-                                    <span className="font-bold text-[#121110] dark:text-[#f5f2eb]">
+                                    <span className="font-bold text-[#131722] dark:text-[#e5e5e5]">
                                       @{comment.replyTo.sender}
                                     </span>
                                     : {comment.replyTo.text}
@@ -3481,7 +3480,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                   <button
                                     type="button"
                                     onClick={() => setLightboxImage(comment.imageDataUrl || null)}
-                                    className="block w-full mb-1.5 rounded-xl overflow-hidden border border-[#ded6c5] dark:border-[#302b26] cursor-zoom-in"
+                                    className="block w-full mb-1.5 rounded-xl overflow-hidden border border-[#e5e5e5] dark:border-[#2a2e39] cursor-zoom-in"
                                   >
                                     <img
                                       src={comment.imageDataUrl}
@@ -3493,7 +3492,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                 )}
 
                                 {comment.text && (
-                                  <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[#121110] dark:text-[#f5f2eb]">
+                                  <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[#131722] dark:text-[#e5e5e5]">
                                     {comment.text}
                                   </p>
                                 )}
@@ -3503,7 +3502,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                     <button
                                       type="button"
                                       onClick={() => handleDeleteMessage(comment)}
-                                      className="inline-flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase cursor-pointer text-[#716d66] hover:text-[#dc2626] dark:text-[#a69e91]"
+                                      className="inline-flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase cursor-pointer text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a]"
                                     >
                                       <Trash2 className="w-3 h-3" />
                                       <span>Hapus</span>
@@ -3529,14 +3528,14 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                               setConfirmDeleteThreadCommentKey(null);
                                               handleDeleteMessage(comment);
                                             }}
-                                            className="px-1.5 py-0.5 rounded bg-[#dc2626] text-[#faf7ef] cursor-pointer"
+                                            className="px-1.5 py-0.5 rounded bg-[#dc2626] text-[#ffffff] cursor-pointer"
                                           >
                                             Ya
                                           </button>
                                           <button
                                             type="button"
                                             onClick={() => setConfirmDeleteThreadCommentKey(null)}
-                                            className="px-1.5 py-0.5 rounded border border-[#ded6c5] dark:border-[#3a342e] text-[#716d66] dark:text-[#d6cfc4] cursor-pointer"
+                                            className="px-1.5 py-0.5 rounded border border-[#e5e5e5] dark:border-[#363a45] text-[#737373] dark:text-[#e5e5e5] cursor-pointer"
                                           >
                                             Batal
                                           </button>
@@ -3545,7 +3544,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                         <button
                                           type="button"
                                           onClick={() => setConfirmDeleteThreadCommentKey(commentKey)}
-                                          className="inline-flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase cursor-pointer text-[#716d66] hover:text-[#dc2626] dark:text-[#a69e91] min-h-[24px]"
+                                          className="inline-flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase cursor-pointer text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a] min-h-[24px]"
                                         >
                                           <Trash2 className="w-3 h-3" />
                                           <span>Hapus</span>
@@ -3554,7 +3553,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                     <button
                                       type="button"
                                       onClick={() => handleOpenAnnouncementThread(msg, comment, true)}
-                                      className="inline-flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase cursor-pointer text-[#716d66] hover:text-[#ea580c] dark:text-[#a69e91] dark:hover:text-[#fb923c] min-h-[24px]"
+                                      className="inline-flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase cursor-pointer text-[#737373] hover:text-[#ea580c] dark:text-[#8a8a8a] dark:hover:text-[#fb923c] min-h-[24px]"
                                     >
                                       <Reply className="w-3 h-3" />
                                       <span>Balas</span>
@@ -3570,13 +3569,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       {/* Inline Reply Composer inside Dropdown */}
                       <form
                         onSubmit={(e) => handleSendAnnouncementComment(msg, e)}
-                        className="border-t border-[#121110]/10 dark:border-[#f5f2eb]/10 p-2 bg-[#faf7ef]/65 dark:bg-black/25 space-y-1.5"
+                        className="border-t border-[#131722]/10 dark:border-[#d4d4d4]/10 p-2 bg-[#ffffff]/65 dark:bg-black/25 space-y-1.5"
                       >
-                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
                           <span className="inline-flex items-center gap-1 truncate">
                             <span>
                               Membalas{' '}
-                              <strong className="text-[#121110] dark:text-[#f5f2eb]">
+                              <strong className="text-[#131722] dark:text-[#e5e5e5]">
                                 {threadReplyTarget ? threadReplyTarget.sender : 'Admin'}
                               </strong>
                             </span>
@@ -3622,7 +3621,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                               threadReplyTarget ? threadReplyTarget.sender : 'Admin'
                             }...`}
                             maxLength={1500}
-                            className="flex-1 min-w-0 min-h-[36px] max-h-[80px] px-3 py-1.5 rounded-xl fintech-input text-[12px] text-[#121110] dark:text-[#f5f2eb] placeholder-[#716d66] dark:placeholder-[#a69e91] focus:border-[#ea580c] dark:focus:border-[#fb923c] focus:outline-none resize-none leading-[18px]"
+                            className="flex-1 min-w-0 min-h-[36px] max-h-[80px] px-3 py-1.5 rounded-xl fintech-input text-[12px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] focus:border-[#ea580c] dark:focus:border-[#fb923c] focus:outline-none resize-none leading-[18px]"
                           />
                           <button
                             type="submit"
@@ -3667,12 +3666,12 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 exit={{ opacity: 0, scale: 0.85, y: 4 }}
                 type="button"
                 onClick={() => scrollToBottom(true)}
-                className="pointer-events-auto absolute -top-11 right-4 sm:right-6 z-30 w-9 h-9 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+                className="pointer-events-auto absolute -top-11 right-4 sm:right-6 z-30 w-9 h-9 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
                 title="Gulir ke pesan terbaru"
               >
                 <ArrowDown className="w-4 h-4" />
                 {activeTabUnread > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#faf7ef] text-[9px] font-mono-num font-black inline-flex items-center justify-center leading-none border border-[#faf7ef] dark:border-[#141210]">
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[9px] font-mono-num font-black inline-flex items-center justify-center leading-none border border-[#ffffff] dark:border-[#131722]">
                     {activeTabUnread > 99 ? '99+' : activeTabUnread}
                   </span>
                 )}
@@ -3682,7 +3681,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         </AnimatePresence>
 
         {!canPostInActiveChannel ? (
-          <div className="pointer-events-auto max-w-4xl lg:max-w-5xl mx-auto h-[50px] rounded-full fintech-capsule px-4 flex items-center justify-center gap-2 text-[#544d42] dark:text-[#b5ada0]">
+          <div className="pointer-events-auto max-w-4xl lg:max-w-5xl mx-auto h-[50px] rounded-full fintech-capsule px-4 flex items-center justify-center gap-2 text-[#525252] dark:text-[#a3a3a3]">
             <Lock className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
             <span className="text-[11px] sm:text-xs font-semibold truncate">
               Pengumuman dari Admin • Tekan Balas untuk komentar
@@ -3712,7 +3711,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   inputRef.current?.blur();
                   handleBlur();
                 }}
-                className="pointer-events-auto px-3 py-1 rounded-full fintech-chip text-[10.5px] font-semibold tracking-tight text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer select-none transition-colors"
+                className="pointer-events-auto px-3 py-1 rounded-full fintech-chip text-[10.5px] font-semibold tracking-tight text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer select-none transition-colors"
               >
                 Ketuk dimanapun untuk kembali
               </button>
@@ -3739,7 +3738,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     inputRef.current?.blur();
                     handleBlur();
                   }}
-                  className="w-full py-1.5 px-3 bg-[#f4efe4]/70 dark:bg-[#f5f2eb]/5 border-b border-[#121110]/10 dark:border-[#f5f2eb]/10 text-center text-[10.5px] font-semibold tracking-tight text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer select-none transition-colors"
+                  className="w-full py-1.5 px-3 bg-[#f0f0f0]/70 dark:bg-[#d4d4d4]/5 border-b border-[#131722]/10 dark:border-[#d4d4d4]/10 text-center text-[10.5px] font-semibold tracking-tight text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer select-none transition-colors"
                 >
                   Ketuk dimanapun untuk kembali
                 </div>
@@ -3761,24 +3760,24 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           <button
                             type="button"
                             onClick={() => setIsSignalPairListOpen((prev) => !prev)}
-                            className="flex-1 min-w-0 h-9 px-2.5 rounded-xl fintech-pill-inactive flex items-center justify-between gap-2 text-xs font-mono-num font-black text-[#121110] dark:text-[#f5f2eb] cursor-pointer transition-colors"
+                            className="flex-1 min-w-0 h-9 px-2.5 rounded-xl fintech-pill-inactive flex items-center justify-between gap-2 text-xs font-mono-num font-black text-[#131722] dark:text-[#e5e5e5] cursor-pointer transition-colors"
                           >
                             <span className="truncate">{signalSymbol.code}</span>
                             <ChevronDown
-                              className={`w-3.5 h-3.5 text-[#716d66] dark:text-[#a69e91] shrink-0 transition-transform ${
-                                isSignalPairListOpen ? 'rotate-180 text-[#121110] dark:text-[#f5f2eb]' : ''
+                              className={`w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a] shrink-0 transition-transform ${
+                                isSignalPairListOpen ? 'rotate-180 text-[#131722] dark:text-[#e5e5e5]' : ''
                               }`}
                             />
                           </button>
 
-                          <div className="grid grid-cols-2 w-[124px] h-9 rounded-xl fintech-subcard divide-x divide-[#121110]/10 dark:divide-[#f5f2eb]/10 overflow-hidden shrink-0">
+                          <div className="grid grid-cols-2 w-[124px] h-9 rounded-xl fintech-subcard divide-x divide-[#131722]/10 dark:divide-[#d4d4d4]/10 overflow-hidden shrink-0">
                             <button
                               type="button"
                               onClick={() => setSignalSide('BUY')}
                               className={`h-full text-[11px] font-mono-num font-black uppercase tracking-wider transition-colors cursor-pointer bg-transparent ${
                                 signalSide === 'BUY'
                                   ? 'text-[#059669] dark:text-[#34d399]'
-                                  : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                                  : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                               }`}
                             >
                               BUY
@@ -3789,7 +3788,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                               className={`h-full text-[11px] font-mono-num font-black uppercase tracking-wider transition-colors cursor-pointer bg-transparent ${
                                 signalSide === 'SELL'
                                   ? 'text-[#dc2626] dark:text-[#f87171]'
-                                  : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                                  : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                               }`}
                             >
                               SELL
@@ -3813,7 +3812,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                         {/* Row 2: Pair Search Input + Dropdown */}
                         <div className="relative">
                           <div className="flex items-center gap-2 h-9 px-2.5 rounded-xl fintech-input focus-within:border-[#ea580c]/55 dark:focus-within:border-[#fb923c]/55">
-                            <Search className="w-3.5 h-3.5 text-[#716d66] dark:text-[#a69e91] shrink-0" />
+                            <Search className="w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a] shrink-0" />
                             <input
                               type="text"
                               value={signalPairSearch}
@@ -3823,13 +3822,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                 setIsSignalPairListOpen(true);
                               }}
                               placeholder="Cari pair: XAUUSD, EURUSD, BTCUSDT..."
-                              className="w-full min-w-0 bg-transparent text-xs text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none"
+                              className="w-full min-w-0 bg-transparent text-xs text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none"
                             />
                             {signalPairSearch && (
                               <button
                                 type="button"
                                 onClick={() => setSignalPairSearch('')}
-                                className="text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] cursor-pointer shrink-0"
+                                className="text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -3837,9 +3836,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           </div>
 
                           {isSignalPairListOpen && (
-                            <div className="mt-1.5 max-h-36 overflow-y-auto rounded-xl fintech-popover divide-y divide-[#121110]/10 dark:divide-[#f5f2eb]/10">
+                            <div className="mt-1.5 max-h-36 overflow-y-auto rounded-xl fintech-popover divide-y divide-[#131722]/10 dark:divide-[#d4d4d4]/10">
                               {filteredSignalPairs.length === 0 ? (
-                                <div className="px-3 py-2 text-[11px] text-[#716d66] dark:text-[#a69e91]">
+                                <div className="px-3 py-2 text-[11px] text-[#737373] dark:text-[#8a8a8a]">
                                   Pair tidak ditemukan
                                 </div>
                               ) : (
@@ -3857,10 +3856,10 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                       sym.id === signalSymbol.id ? 'text-[#ea580c] dark:text-[#fb923c] font-bold' : ''
                                     }`}
                                   >
-                                    <span className={`font-mono-num font-bold ${sym.id === signalSymbol.id ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#121110] dark:text-[#f5f2eb]'}`}>
+                                    <span className={`font-mono-num font-bold ${sym.id === signalSymbol.id ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#131722] dark:text-[#e5e5e5]'}`}>
                                       {sym.code}
                                     </span>
-                                    <span className={`text-[11px] truncate ml-2 ${sym.id === signalSymbol.id ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                                    <span className={`text-[11px] truncate ml-2 ${sym.id === signalSymbol.id ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                                       {sym.name}
                                     </span>
                                   </button>
@@ -3874,7 +3873,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                         <div className="grid grid-cols-3 gap-2">
                           <div className="min-w-0 flex flex-col gap-1">
                             <div className="h-4 flex items-center justify-between gap-1">
-                              <label className="text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] truncate">
+                              <label className="text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] truncate">
                                 ENTRY
                               </label>
                             </div>
@@ -3891,7 +3890,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                   ? formatSignalPrice(selectedSignalLivePrice, signalSymbol.decimals)
                                   : '0.00'
                               }
-                              className="w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none focus:border-[#ea580c]/60"
+                              className="w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none focus:border-[#ea580c]/60"
                             />
                           </div>
                           <div className="min-w-0 flex flex-col gap-1">
@@ -3927,7 +3926,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                     : 'Pips'
                                   : 'SL'
                               }
-                              className={`w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none ${
+                              className={`w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none ${
                                 parsedSignalDraft.isError
                                   ? 'border-[#dc2626]'
                                   : 'focus:border-[#dc2626]'
@@ -3967,7 +3966,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                     : 'Pips'
                                   : 'TP'
                               }
-                              className={`w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none ${
+                              className={`w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none ${
                                 parsedSignalDraft.isError
                                   ? 'border-[#dc2626]'
                                   : 'focus:border-[#059669]'
@@ -3987,7 +3986,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                   formatSignalPrice(selectedSignalLivePrice, signalSymbol.decimals)
                                 );
                               }}
-                              className="h-9 px-2 rounded-xl fintech-pill-inactive text-[10.5px] font-mono-num font-black uppercase tracking-tight text-[#121110] dark:text-[#f5f2eb] cursor-pointer active:scale-[0.99] transition-all truncate"
+                              className="h-9 px-2 rounded-xl fintech-pill-inactive text-[10.5px] font-mono-num font-black uppercase tracking-tight text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-[0.99] transition-all truncate"
                             >
                               Pakai Live: {formatSignalPrice(selectedSignalLivePrice, signalSymbol.decimals)}
                             </button>
@@ -4018,11 +4017,11 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                         <div className="flex items-stretch gap-2 min-w-0">
                           <span className="w-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c] shrink-0" />
                           <div className="min-w-0">
-                            <div className="inline-flex items-center gap-1 text-[10px] font-mono-num font-black uppercase text-[#121110] dark:text-[#f5f2eb] max-w-full">
+                            <div className="inline-flex items-center gap-1 text-[10px] font-mono-num font-black uppercase text-[#131722] dark:text-[#e5e5e5] max-w-full">
                               <span className="truncate">Membalas {replyTarget.sender}</span>
                               {replyTarget.senderIsAdmin && <TwitterVerifiedBadge className="w-3 h-3" />}
                             </div>
-                            <div className="text-[11px] text-[#544d42] dark:text-[#d6cfc4] truncate">
+                            <div className="text-[11px] text-[#525252] dark:text-[#e5e5e5] truncate">
                               {replyTarget.text}
                             </div>
                           </div>
@@ -4031,7 +4030,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => setReplyTarget(null)}
-                          className="p-1 text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] cursor-pointer shrink-0"
+                          className="p-1 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
                           title="Batal balas"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -4054,16 +4053,16 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                             <img
                               src={pendingImage}
                               alt="Pratinjau gambar"
-                              className="w-11 h-11 rounded-lg object-cover border border-[#ded6c5] dark:border-[#3a342e] shrink-0 bg-black/5"
+                              className="w-11 h-11 rounded-lg object-cover border border-[#e5e5e5] dark:border-[#363a45] shrink-0 bg-black/5"
                             />
                           ) : (
                             <SkeletonBox className="w-11 h-11 rounded-lg shrink-0" accent />
                           )}
                           <div className="min-w-0">
-                            <div className="text-[10px] font-mono-num font-black uppercase text-[#121110] dark:text-[#f5f2eb] truncate">
+                            <div className="text-[10px] font-mono-num font-black uppercase text-[#131722] dark:text-[#e5e5e5] truncate">
                               {isProcessingImage ? 'Memproses gambar...' : 'Lampiran Gambar'}
                             </div>
-                            <div className="text-[11px] text-[#544d42] dark:text-[#d6cfc4] truncate">
+                            <div className="text-[11px] text-[#525252] dark:text-[#e5e5e5] truncate">
                               {isProcessingImage
                                 ? 'Mengoptimalkan ukuran gambar'
                                 : 'Tambahkan keterangan atau langsung kirim'}
@@ -4075,7 +4074,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                             type="button"
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={() => setPendingImage(null)}
-                            className="p-1 text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] cursor-pointer shrink-0"
+                            className="p-1 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
                             title="Hapus gambar"
                           >
                             <X className="w-3.5 h-3.5" />
@@ -4109,7 +4108,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   fileInputRef.current?.click();
                 }}
                 disabled={isProcessingImage}
-                className="h-[38px] w-[38px] rounded-full flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] hover:bg-[#f4f0e6] dark:hover:bg-[#24201c] cursor-pointer active:scale-95 transition-colors shrink-0 disabled:opacity-50"
+                className="h-[38px] w-[38px] rounded-full flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] cursor-pointer active:scale-95 transition-colors shrink-0 disabled:opacity-50"
                 title="Kirim Gambar"
                 aria-label="Kirim Gambar"
               >
@@ -4125,7 +4124,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 className={`h-[38px] w-[38px] sm:w-auto sm:px-3 rounded-full flex items-center justify-center sm:gap-1.5 border text-[11px] font-black uppercase cursor-pointer active:scale-95 transition-colors shrink-0 bg-transparent ${
                   isSignalComposerOpen
                     ? BTN_TAB_ACTIVE_FINTECH
-                    : 'border-transparent text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                    : 'border-transparent text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                 }`}
                 title="Post Signal Trading"
                 aria-label="Post Signal Trading"
@@ -4162,7 +4161,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                         : 'Tulis pesan...'
                 }
                 maxLength={2000}
-                className="flex-1 min-w-0 min-h-[38px] max-h-[110px] py-[9px] bg-transparent border-0 text-[13px] text-[#121110] dark:text-[#f5f2eb] placeholder-[#716d66] dark:placeholder-[#a69e91] focus:outline-none resize-none leading-[20px]"
+                className="flex-1 min-w-0 min-h-[38px] max-h-[110px] py-[9px] bg-transparent border-0 text-[13px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] focus:outline-none resize-none leading-[20px]"
               />
               <button
                 type="submit"
@@ -4199,12 +4198,12 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 onClick={() => setLightboxImage(null)}
-                className="fixed inset-0 z-[130] bg-[#121110]/92 flex items-center justify-center p-4 select-none"
+                className="fixed inset-0 z-[130] bg-[#131722]/92 flex items-center justify-center p-4 select-none"
               >
                 <button
                   type="button"
                   onClick={() => setLightboxImage(null)}
-                  className="absolute top-4 right-4 w-9 h-9 rounded-full flex items-center justify-center fintech-capsule text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ea580c] hover:text-[#faf7ef] cursor-pointer transition-colors"
+                  className="absolute top-4 right-4 w-9 h-9 rounded-full flex items-center justify-center fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:bg-[#ea580c] hover:text-[#ffffff] cursor-pointer transition-colors"
                   title="Tutup"
                   aria-label="Tutup"
                 >
@@ -4214,7 +4213,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   src={lightboxImage}
                   alt="Pratinjau gambar penuh"
                   onClick={(e) => e.stopPropagation()}
-                  className="max-w-full max-h-[88dvh] rounded-2xl object-contain border border-[#ded6c5]/30"
+                  className="max-w-full max-h-[88dvh] rounded-2xl object-contain border border-[#e5e5e5]/30"
                 />
               </motion.div>
             )}
@@ -4237,7 +4236,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.2 }}
                   onClick={() => setIsSettingsOpen(false)}
-                  className="fixed inset-0 bg-[#121110]/65 cursor-pointer"
+                  className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
                 />
                 <motion.div
                   initial={{ y: '100%' }}
@@ -4247,13 +4246,12 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   onClick={(e) => e.stopPropagation()}
                   className="relative w-full max-w-xl mx-auto fintech-sheet flex flex-col rounded-t-2xl sm:rounded-2xl sm:mb-4 overflow-hidden z-10 max-h-[88dvh]"
                 >
-                  <div className="absolute inset-0 pointer-events-none opacity-15 editorial-ledger-lines z-0" />
 
                   {/* Floating Split Capsule Header */}
                   <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
                     <div className="pointer-events-auto relative h-[50px] pl-2 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 min-w-0 text-left">
                       <span
-                        className="w-[34px] h-[34px] rounded-full bg-[#e8e1d3] dark:bg-[#2a2520] border border-[#ded6c5] dark:border-[#38322b] flex items-center justify-center overflow-hidden shrink-0"
+                        className="w-[34px] h-[34px] rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center overflow-hidden shrink-0"
                         aria-hidden="true"
                       >
                         <svg
@@ -4263,7 +4261,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           strokeWidth="1"
                           strokeLinecap="round"
                           strokeLinejoin="round"
-                          className="w-5 h-5 text-[#716d66] dark:text-[#a69e91]"
+                          className="w-5 h-5 text-[#737373] dark:text-[#8a8a8a]"
                         >
                           <circle cx="12" cy="8.5" r="3.2" />
                           <path d="M5.5 19.5c0-3.2 2.9-5.5 6.5-5.5s6.5 2.3 6.5 5.5" />
@@ -4282,7 +4280,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     <button
                       type="button"
                       onClick={() => setIsSettingsOpen(false)}
-                      className="pointer-events-auto relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+                      className="pointer-events-auto relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#737373] dark:text-[#8a8a8a] hover:text-[#ffffff] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
                       title="Tutup"
                       aria-label="Tutup"
                     >
@@ -4295,11 +4293,11 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     className="px-4 sm:px-5 pt-[70px] pb-6 sm:pb-7 space-y-4 overflow-y-auto relative z-10"
                   >
                     <div>
-                      <label className="block text-[11px] font-bold uppercase text-[#544d42] dark:text-[#d6cfc4] mb-1.5">
+                      <label className="block text-[11px] font-bold uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5">
                         Nama Tampilan Anda
                       </label>
                       {hasSpecialAccess ? (
-                        <div className="w-full px-3 py-2 rounded-xl text-xs fintech-subcard text-[#121110] dark:text-[#f5f2eb] flex items-center justify-between gap-2">
+                        <div className="w-full px-3 py-2 rounded-xl text-xs fintech-subcard text-[#131722] dark:text-[#e5e5e5] flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 font-bold">
                             <span>Admin</span>
                             <TwitterVerifiedBadge className="w-4 h-4" />
@@ -4315,13 +4313,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           onChange={(e) => setDraftName(e.target.value)}
                           maxLength={40}
                           placeholder="Nama trader..."
-                          className="w-full px-3 py-2 rounded-xl text-xs fintech-input text-[#121110] dark:text-[#f5f2eb] focus:border-[#ea580c] dark:focus:border-[#fb923c] outline-none"
+                          className="w-full px-3 py-2 rounded-xl text-xs fintech-input text-[#131722] dark:text-[#e5e5e5] focus:border-[#ea580c] dark:focus:border-[#fb923c] outline-none"
                         />
                       )}
                     </div>
 
                     <div className="space-y-2">
-                      <label className="block text-[11px] font-bold uppercase text-[#544d42] dark:text-[#d6cfc4]">
+                      <label className="block text-[11px] font-bold uppercase text-[#525252] dark:text-[#e5e5e5]">
                         Mode Ruang Community
                       </label>
                       <div className="grid grid-cols-2 gap-2">
@@ -4352,7 +4350,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           Kode Kustom / Privat
                         </button>
                       </div>
-                      <p className="text-[11px] text-[#716d66] dark:text-[#a69e91] leading-relaxed">
+                      <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
                         Gunakan Ruang Publik untuk diskusi &amp; berbagi sinyal sesama trader, atau buat kode ruang privat untuk komunitas Anda sendiri.
                       </p>
                     </div>
@@ -4360,7 +4358,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     {draftRoomMode === 'custom' ? (
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <label className="block text-[11px] font-bold uppercase text-[#544d42] dark:text-[#d6cfc4]">
+                          <label className="block text-[11px] font-bold uppercase text-[#525252] dark:text-[#e5e5e5]">
                             Kode Ruang Community
                           </label>
                           <div className="flex items-center gap-1.5">
@@ -4391,13 +4389,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           value={draftCustomRoomCode}
                           onChange={(e) => setDraftCustomRoomCode(e.target.value)}
                           placeholder="Contoh: mfx-gold-vip"
-                          className="w-full px-3 py-2 rounded-xl text-xs font-mono-num fintech-input text-[#121110] dark:text-[#f5f2eb] focus:border-[#ea580c] dark:focus:border-[#fb923c] outline-none"
+                          className="w-full px-3 py-2 rounded-xl text-xs font-mono-num fintech-input text-[#131722] dark:text-[#e5e5e5] focus:border-[#ea580c] dark:focus:border-[#fb923c] outline-none"
                         />
                       </div>
                     ) : (
                       <div className="p-3 rounded-xl fintech-subcard space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] font-mono-num font-bold uppercase text-[#716d66] dark:text-[#a69e91]">
+                          <span className="text-[10px] font-mono-num font-bold uppercase text-[#737373] dark:text-[#8a8a8a]">
                             Kanal Publik Aktif
                           </span>
                           <button
@@ -4421,8 +4419,8 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
                     {/* Kode Khusus (hanya muncul saat menekan teks kecil 'Kode khusus' di tab Kode Kustom) */}
                     {draftRoomMode === 'custom' && isSpecialCodeOpen && (
-                      <div className="space-y-1.5 pt-2 border-t border-[#121110]/10 dark:border-[#f5f2eb]/10">
-                        <label className="block text-[11px] font-bold uppercase text-[#544d42] dark:text-[#d6cfc4]">
+                      <div className="space-y-1.5 pt-2 border-t border-[#131722]/10 dark:border-[#d4d4d4]/10">
+                        <label className="block text-[11px] font-bold uppercase text-[#525252] dark:text-[#e5e5e5]">
                           Kode Khusus
                         </label>
                         {hasSpecialAccess ? (
@@ -4441,7 +4439,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                               </button>
                             </div>
                             {confirmClearAll ? (
-                              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#121110]/10 dark:border-[#f5f2eb]/10">
+                              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#131722]/10 dark:border-[#d4d4d4]/10">
                                 <span className="text-[11px] font-bold text-[#dc2626]">
                                   Hapus semua pesan di ruang ini?
                                 </span>
@@ -4449,7 +4447,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                   <button
                                     type="button"
                                     onClick={handleClearAllMessages}
-                                    className="px-2.5 py-1 rounded-md text-[10px] font-mono-num font-black uppercase bg-[#dc2626] text-[#faf7ef] cursor-pointer"
+                                    className="px-2.5 py-1 rounded-md text-[10px] font-mono-num font-black uppercase bg-[#dc2626] text-[#ffffff] cursor-pointer"
                                   >
                                     Ya
                                   </button>
@@ -4485,7 +4483,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                 }}
                                 autoComplete="off"
                                 placeholder="Masukkan kode khusus..."
-                                className={`flex-1 min-w-0 px-3 py-2 rounded-xl text-xs font-mono-num fintech-input text-[#121110] dark:text-[#f5f2eb] focus:border-[#ea580c] dark:focus:border-[#fb923c] outline-none ${
+                                className={`flex-1 min-w-0 px-3 py-2 rounded-xl text-xs font-mono-num fintech-input text-[#131722] dark:text-[#e5e5e5] focus:border-[#ea580c] dark:focus:border-[#fb923c] outline-none ${
                                   specialCodeError
                                     ? 'border-[#dc2626]'
                                     : ''
@@ -4520,7 +4518,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                             setIsSpecialCodeOpen((prev) => !prev);
                             setSpecialCodeError(null);
                           }}
-                          className="text-[10px] font-mono-num text-[#716d66]/60 dark:text-[#a69e91]/45 hover:text-[#716d66] dark:hover:text-[#a69e91] transition-colors cursor-pointer py-1 select-none"
+                          className="text-[10px] font-mono-num text-[#737373]/60 dark:text-[#8a8a8a]/45 hover:text-[#737373] dark:hover:text-[#8a8a8a] transition-colors cursor-pointer py-1 select-none"
                         >
                           Kode khusus
                         </button>

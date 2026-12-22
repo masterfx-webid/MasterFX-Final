@@ -111,7 +111,7 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-[115] flex items-end sm:items-center justify-center bg-[#0f0e0d]/65 backdrop-blur-[2px] text-[#121110] dark:text-[#f5f2eb] select-none font-['Plus_Jakarta_Sans',sans-serif] sm:p-4"
+          className="fixed inset-0 z-[115] flex items-end sm:items-center justify-center bg-[#131722]/65 text-[#131722] dark:text-[#e5e5e5] select-none font-['Plus_Jakarta_Sans',sans-serif] sm:p-4"
           onClick={onCancel}
           role="dialog"
           aria-modal="true"
@@ -125,7 +125,6 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="relative w-full max-w-lg max-h-[88dvh] flex flex-col rounded-t-[24px] sm:rounded-[24px] fintech-sheet overflow-hidden shadow-2xl"
           >
-            <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-5 editorial-ledger-lines z-0" />
 
             {/* Floating Split-Capsule Header */}
             <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 fintech-floating-header text-left select-none">
@@ -175,7 +174,7 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
                   onClick={onCancel}
                   title="Tutup"
                   aria-label="Tutup"
-                  className="pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] active:scale-95 shrink-0 text-[#716d66] dark:text-[#a69e91]"
+                  className="pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] active:scale-95 shrink-0 text-[#737373] dark:text-[#8a8a8a]"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -189,10 +188,10 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.22, delay: 0.03 }}
-                className="fintech-subcard rounded-2xl px-3.5 py-2.5 divide-y divide-[#e3dac9] dark:divide-[#2b2621]"
+                className="fintech-subcard rounded-2xl px-3.5 py-2.5 divide-y divide-[#e5e5e5] dark:divide-[#2a2e39]"
               >
                 <div className="py-1.5 flex items-start justify-between gap-4 text-[11px]">
-                  <span className="text-[#716d66] dark:text-[#a69e91] shrink-0">
+                  <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">
                     Akun Eksekusi
                   </span>
                   <div className="text-right min-w-0">
@@ -200,7 +199,7 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
                       {accountLabel}
                     </div>
                     {brokerLabel && (
-                      <div className="text-[10px] text-[#716d66] dark:text-[#a69e91] leading-tight mt-0.5 break-words">
+                      <div className="text-[10px] text-[#737373] dark:text-[#8a8a8a] leading-tight mt-0.5 break-words">
                         {brokerLabel}
                       </div>
                     )}
@@ -208,7 +207,7 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
                 </div>
 
                 <div className="py-1.5 flex items-center justify-between gap-4 text-[11px]">
-                  <span className="text-[#716d66] dark:text-[#a69e91] shrink-0">
+                  <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">
                     Volume &amp; Mode
                   </span>
                   <span className="font-mono-num font-bold tabular-nums text-right">
@@ -218,7 +217,7 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
                 </div>
 
                 <div className="py-1.5 flex items-start justify-between gap-4 text-[11px]">
-                  <span className="text-[#716d66] dark:text-[#a69e91] shrink-0">
+                  <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">
                     Strategi &amp; Pair
                   </span>
                   <span className="font-mono-num font-bold tabular-nums text-right break-words">
@@ -235,11 +234,11 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
 
               {/* Professional Algorithmic Risk Disclosures */}
               <div className="fintech-subcard rounded-2xl p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 pb-2 border-b border-dashed border-[#ded6c5] dark:border-[#302b26]">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-dashed border-[#e5e5e5] dark:border-[#2a2e39]">
                   <span className="text-[10px] font-mono-num font-extrabold uppercase tracking-[0.09em] text-[#ea580c] dark:text-[#fb923c]">
                     KETENTUAN &amp; RESIKO ROBOT OTOMATIS
                   </span>
-                  <span className="text-[9.5px] font-mono-num font-bold tabular-nums text-[#716d66] dark:text-[#a69e91] shrink-0">
+                  <span className="text-[9.5px] font-mono-num font-bold tabular-nums text-[#737373] dark:text-[#8a8a8a] shrink-0">
                     4 POIN
                   </span>
                 </div>
@@ -257,7 +256,7 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
                       }}
                       className={
                         idx > 0
-                          ? 'pt-2.5 border-t border-[#e5ded1] dark:border-[#2a2520]'
+                          ? 'pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39]'
                           : undefined
                       }
                     >
@@ -269,7 +268,7 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
                           <div className="text-[11.5px] font-bold tracking-tight leading-snug">
                             {item.title}
                           </div>
-                          <p className="text-[10.5px] leading-relaxed text-[#544d42] dark:text-[#a69e91]">
+                          <p className="text-[10.5px] leading-relaxed text-[#525252] dark:text-[#8a8a8a]">
                             {item.description}
                           </p>
                         </div>
@@ -290,7 +289,7 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
                   type="button"
                   id="btn_cancel_robot_risk"
                   onClick={onCancel}
-                  className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule hover:bg-[#eae3d5] dark:hover:bg-[#2a2621] hover:border-[#cbc1ae] dark:hover:border-[#423b34] text-[#544d42] dark:text-[#d6cfc4] hover:text-[#121110] dark:hover:text-[#f5f2eb] font-semibold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer rounded-full active:scale-[0.98] font-mono-num whitespace-nowrap shrink-0 flex items-center justify-center"
+                  className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule hover:bg-[#e6e6e6] dark:hover:bg-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040] text-[#525252] dark:text-[#e5e5e5] hover:text-[#131722] dark:hover:text-[#e5e5e5] font-semibold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer rounded-full active:scale-[0.98] font-mono-num whitespace-nowrap shrink-0 flex items-center justify-center"
                 >
                   Batal
                 </button>
@@ -305,8 +304,8 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
                   transition={{ duration: 0.28, ease: 'easeOut' }}
                   className={`pointer-events-auto relative overflow-hidden h-[48px] sm:h-[50px] px-5 sm:px-6 rounded-full text-[11px] sm:text-xs font-mono-num font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 tabular-nums ${
                     isReady
-                      ? 'bg-[#089981] hover:bg-[#059669] active:scale-[0.98] text-[#faf7ef] shadow-md shadow-[#089981]/25 cursor-pointer'
-                      : 'fintech-capsule text-[#716d66] dark:text-[#a69e91] cursor-not-allowed'
+                      ? 'bg-[#089981] hover:bg-[#059669] active:scale-[0.98] text-[#ffffff] shadow-md shadow-[#089981]/25 cursor-pointer'
+                      : 'fintech-capsule text-[#737373] dark:text-[#8a8a8a] cursor-not-allowed'
                   }`}
                 >
                   {!isReady && (

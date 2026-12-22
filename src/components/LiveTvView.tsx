@@ -904,7 +904,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
   }, []);
 
   return (
-    <div className="w-full h-full relative overflow-hidden bg-[#f6f2e9] dark:bg-[#0f0e0d] font-['Plus_Jakarta_Sans',sans-serif]">
+    <div className="w-full h-full relative overflow-hidden bg-[#ffffff] dark:bg-[#131722] font-['Plus_Jakarta_Sans',sans-serif]">
     <div
       id="live_tv_page_view"
       ref={scrollContainerRef}
@@ -927,7 +927,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                 <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                   STREAMING RESMI
                 </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+                <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                   SIARAN TV
                 </h1>
               </div>
@@ -968,7 +968,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                 {currentChannel.country} • {currentChannel.categoryLabel || currentChannel.category || 'Nasional'}
               </span>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm sm:text-base font-black text-[#121110] dark:text-[#f5f2eb] uppercase tracking-tight break-words leading-tight">
+                <h2 className="text-sm sm:text-base font-black text-[#131722] dark:text-[#e5e5e5] uppercase tracking-tight break-words leading-tight">
                   {currentChannel.name}
                 </h2>
                 {streamStatus === 'coming_soon' ? (
@@ -1007,24 +1007,24 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
         <div
           ref={playerContainerRef}
           id="tv_player_wrapper"
-          className="relative w-full bg-[#faf7ef] dark:bg-[#171513] border border-[#ded6c5] dark:border-[#302b26] rounded-2xl overflow-hidden flex flex-col group"
+          className="relative w-full bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-2xl overflow-hidden flex flex-col group"
         >
           {/* Responsive Aspect Stage */}
-          <div className={`relative w-full ${streamStatus === 'coming_soon' ? 'min-h-[250px] sm:min-h-[270px]' : 'aspect-video'} bg-[#f2ede2] dark:bg-[#0f0e0d] flex items-center justify-center overflow-hidden`}>
+          <div className={`relative w-full ${streamStatus === 'coming_soon' ? 'min-h-[250px] sm:min-h-[270px]' : 'aspect-video'} bg-[#f0f0f0] dark:bg-[#131722] flex items-center justify-center overflow-hidden`}>
             {/* COMING SOON DISPLAY */}
             {streamStatus === 'coming_soon' && (
-              <div className="w-full h-full min-h-[250px] sm:min-h-[270px] bg-[#faf7ef] dark:bg-[#171513] flex flex-col items-center justify-center p-4 sm:p-6 text-center relative z-20">
+              <div className="w-full h-full min-h-[250px] sm:min-h-[270px] bg-[#ffffff] dark:bg-[#1e222d] flex flex-col items-center justify-center p-4 sm:p-6 text-center relative z-20">
                 <div className="relative z-10 flex flex-col items-center max-w-md w-full my-auto">
                   <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md fintech-badge-amber text-[10.5px] font-mono-num font-black uppercase tracking-wider mb-2">
                     <Clock className="w-3.5 h-3.5" />
                     <span>COMING SOON</span>
                   </div>
 
-                  <h3 className="text-base sm:text-lg font-black font-sans text-[#121110] dark:text-[#f5f2eb] uppercase tracking-tight mb-1 text-center truncate max-w-full">
+                  <h3 className="text-base sm:text-lg font-black font-sans text-[#131722] dark:text-[#e5e5e5] uppercase tracking-tight mb-1 text-center truncate max-w-full">
                     {currentConfig.name}
                   </h3>
 
-                  <p className="text-xs text-[#544d42] dark:text-[#a69e91] font-medium leading-relaxed mb-3.5 text-center max-w-sm px-2">
+                  <p className="text-xs text-[#525252] dark:text-[#8a8a8a] font-medium leading-relaxed mb-3.5 text-center max-w-sm px-2">
                     Saluran siaran ini sedang tidak aktif. Segera hadir kembali. Silakan tonton siaran aktif lainnya.
                   </p>
 
@@ -1048,8 +1048,8 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                   </div>
 
                   {/* Rekomendasi Saluran Siaran Aktif */}
-                  <div className="w-full pt-2.5 border-t border-[#ded6c5] dark:border-[#302b26] flex flex-col items-center">
-                    <span className="text-[9.5px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] tracking-wider uppercase mb-1.5">
+                  <div className="w-full pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] flex flex-col items-center">
+                    <span className="text-[9.5px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] tracking-wider uppercase mb-1.5">
                       Saluran Siaran Aktif:
                     </span>
                     <div className="flex items-center justify-center gap-1.5 flex-wrap">
@@ -1077,9 +1077,9 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
             {streamStatus !== 'coming_soon' && currentConfig.type === 'hls' && (
               <>
                 {hlsError && (
-                  <div className="absolute inset-0 bg-[#faf7ef]/95 dark:bg-[#0f0e0d]/95 flex flex-col items-center justify-center gap-3 z-20 text-[#121110] dark:text-[#f5f2eb] p-4 text-center">
+                  <div className="absolute inset-0 bg-[#ffffff]/95 dark:bg-[#131722]/95 flex flex-col items-center justify-center gap-3 z-20 text-[#131722] dark:text-[#e5e5e5] p-4 text-center">
                     <AlertCircle className="w-8 h-8 text-[#dc2626]" />
-                    <p className="text-xs text-[#544d42] dark:text-[#d6cfc4] max-w-md">{hlsError}</p>
+                    <p className="text-xs text-[#525252] dark:text-[#e5e5e5] max-w-md">{hlsError}</p>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -1150,10 +1150,10 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                         video.play().then(() => setIsPlaying(true)).catch(() => {});
                       });
                     }}
-                    className="absolute inset-0 flex items-center justify-center bg-[#f2ede2]/45 dark:bg-black/30 z-10 cursor-pointer group/playbtn transition-colors hover:bg-[#f2ede2]/30 dark:hover:bg-black/20"
+                    className="absolute inset-0 flex items-center justify-center bg-[#f0f0f0]/45 dark:bg-black/30 z-10 cursor-pointer group/playbtn transition-colors hover:bg-[#f0f0f0]/30 dark:hover:bg-black/20"
                     title="Klik untuk Putar Siaran Langsung"
                   >
-                    <div className="w-14 h-14 rounded-2xl fintech-capsule text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] flex items-center justify-center transition-all group-hover/playbtn:scale-105">
+                    <div className="w-14 h-14 rounded-2xl fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] flex items-center justify-center transition-all group-hover/playbtn:scale-105">
                       <Play className="w-6 h-6 ml-0.5" />
                     </div>
                   </button>
@@ -1164,7 +1164,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                   <button
                     type="button"
                     onClick={handleToggleMute}
-                    className="absolute top-3 left-3 z-30 px-3 py-1.5 fintech-capsule hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] rounded-xl text-xs font-bold border border-[#ea580c]/60 flex items-center gap-2 transition-colors cursor-pointer"
+                    className="absolute top-3 left-3 z-30 px-3 py-1.5 fintech-capsule hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] rounded-xl text-xs font-bold border border-[#ea580c]/60 flex items-center gap-2 transition-colors cursor-pointer"
                   >
                     <VolumeX className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
                     <span>Klik untuk Bunyikan Suara</span>
@@ -1178,7 +1178,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                     <button
                       type="button"
                       onClick={handleTogglePlay}
-                      className="w-7 h-7 bg-transparent text-[#faf7ef] hover:text-[#fb923c] flex items-center justify-center rounded-lg transition-colors cursor-pointer"
+                      className="w-7 h-7 bg-transparent text-[#ffffff] hover:text-[#fb923c] flex items-center justify-center rounded-lg transition-colors cursor-pointer"
                       title={isPlaying ? 'Jeda' : 'Putar'}
                     >
                       {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
@@ -1188,7 +1188,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                     <button
                       type="button"
                       onClick={handleToggleMute}
-                      className="w-7 h-7 bg-transparent text-[#faf7ef] hover:text-[#fb923c] flex items-center justify-center rounded-lg transition-colors cursor-pointer"
+                      className="w-7 h-7 bg-transparent text-[#ffffff] hover:text-[#fb923c] flex items-center justify-center rounded-lg transition-colors cursor-pointer"
                       title={isMuted ? 'Nyalakan Suara' : 'Bisukan Suara'}
                     >
                       {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
@@ -1202,12 +1202,12 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                       step="0.05"
                       value={isMuted ? 0 : volume}
                       onChange={handleVolumeChange}
-                      className="w-16 sm:w-20 accent-[#ea580c] cursor-pointer h-1 bg-[#faf7ef]/30 rounded-lg hidden sm:block"
+                      className="w-16 sm:w-20 accent-[#ea580c] cursor-pointer h-1 bg-[#ffffff]/30 rounded-lg hidden sm:block"
                     />
 
                     {/* Live Indicator */}
-                    <div className="flex items-center gap-1.5 ml-1 px-2 py-0.5 rounded-md bg-[#dc2626] text-[#faf7ef] text-[9px] font-mono-num font-black uppercase">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#faf7ef]" />
+                    <div className="flex items-center gap-1.5 ml-1 px-2 py-0.5 rounded-md bg-[#dc2626] text-[#ffffff] text-[9px] font-mono-num font-black uppercase">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#ffffff]" />
                       LIVE
                     </div>
                   </div>
@@ -1219,7 +1219,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowQualityMenu((prev) => !prev)}
-                          className="h-7 px-2 bg-transparent text-[#faf7ef] hover:text-[#fb923c] flex items-center gap-1 text-[10px] font-mono-num font-bold rounded-lg transition-colors cursor-pointer"
+                          className="h-7 px-2 bg-transparent text-[#ffffff] hover:text-[#fb923c] flex items-center gap-1 text-[10px] font-mono-num font-bold rounded-lg transition-colors cursor-pointer"
                           title="Pilih Kualitas Video"
                         >
                           <Sliders className="w-3 h-3" />
@@ -1232,7 +1232,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                               type="button"
                               onClick={() => handleSelectQuality(-1)}
                               className={`px-2.5 py-1.5 text-[10px] font-mono-num flex items-center justify-between text-left cursor-pointer bg-transparent transition-colors ${
-                                currentLevel === -1 ? 'text-[#ea580c] dark:text-[#fb923c] font-bold' : 'text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                                currentLevel === -1 ? 'text-[#ea580c] dark:text-[#fb923c] font-bold' : 'text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                               }`}
                             >
                               <span>Auto (Adaptive)</span>
@@ -1244,7 +1244,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                                 type="button"
                                 onClick={() => handleSelectQuality(lvl.id)}
                                 className={`px-2.5 py-1.5 text-[10px] font-mono-num flex items-center justify-between text-left cursor-pointer bg-transparent transition-colors ${
-                                  currentLevel === lvl.id ? 'text-[#ea580c] dark:text-[#fb923c] font-bold' : 'text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                                  currentLevel === lvl.id ? 'text-[#ea580c] dark:text-[#fb923c] font-bold' : 'text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                                 }`}
                               >
                                 <span>{lvl.height}p HD</span>
@@ -1260,7 +1260,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                     <button
                       type="button"
                       onClick={handleTogglePiP}
-                      className="w-7 h-7 bg-transparent text-[#faf7ef] hover:text-[#fb923c] flex items-center justify-center rounded-lg transition-colors cursor-pointer hidden sm:flex"
+                      className="w-7 h-7 bg-transparent text-[#ffffff] hover:text-[#fb923c] flex items-center justify-center rounded-lg transition-colors cursor-pointer hidden sm:flex"
                       title="Picture-in-Picture"
                     >
                       <PictureInPicture className="w-3.5 h-3.5" />
@@ -1270,7 +1270,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                     <button
                       type="button"
                       onClick={handleToggleFullscreen}
-                      className="w-7 h-7 bg-transparent text-[#faf7ef] hover:text-[#fb923c] flex items-center justify-center rounded-lg transition-colors cursor-pointer"
+                      className="w-7 h-7 bg-transparent text-[#ffffff] hover:text-[#fb923c] flex items-center justify-center rounded-lg transition-colors cursor-pointer"
                       title={isFullscreen ? 'Keluar Fullscreen' : 'Layar Penuh'}
                     >
                       {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -1375,22 +1375,22 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
           return (
             <div className="fintech-card rounded-2xl p-3 sm:p-4 space-y-3.5">
               {/* Header & Symmetrical Dual Timezone Live Clock */}
-              <div className="flex flex-col gap-2.5 border-b border-[#ded6c5] dark:border-[#302b26] pb-3">
+              <div className="flex flex-col gap-2.5 border-b border-[#e5e5e5] dark:border-[#2a2e39] pb-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className={`w-8 h-8 flex items-center justify-center rounded-xl border shrink-0 ${BTN_ACTIVE_FINTECH}`}>
                       <Clock className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <h2 className="text-xs sm:text-sm font-black text-[#121110] dark:text-[#f5f2eb] uppercase tracking-tight break-words">
+                      <h2 className="text-xs sm:text-sm font-black text-[#131722] dark:text-[#e5e5e5] uppercase tracking-tight break-words">
                         Jadwal Siaran Resmi {currentConfig.name}
                       </h2>
-                      <div className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] font-medium flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-[#121110] dark:text-[#f5f2eb]">{timeState.dateStringWib}</span>
+                      <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] font-medium flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-[#131722] dark:text-[#e5e5e5]">{timeState.dateStringWib}</span>
                         {lastRefreshedAt && (
                           <>
-                            <span className="text-[#ded6c5] dark:text-[#3a342e]">•</span>
-                            <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                            <span className="text-[#e5e5e5] dark:text-[#363a45]">•</span>
+                            <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                               Sync: {lastRefreshedAt}
                             </span>
                           </>
@@ -1404,7 +1404,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                     type="button"
                     onClick={() => fetchSchedule(currentChannel, true)}
                     disabled={isRefreshing || isScheduleLoading}
-                    className={`p-1.5 sm:px-2.5 sm:py-1.5 fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb] rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${(isRefreshing || isScheduleLoading) ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+                    className={`p-1.5 sm:px-2.5 sm:py-1.5 fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5] rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${(isRefreshing || isScheduleLoading) ? 'mfx-btn-skeleton !opacity-95' : ''}`}
                     title="Perbarui Jadwal Realtime"
                   >
                     <RefreshCw className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
@@ -1415,13 +1415,13 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                 {/* Symmetrical Dual Clock Banner (Equal 2 Columns) */}
                 <div className="grid grid-cols-2 gap-2 w-full font-mono-num text-xs">
                   <div className="flex items-center justify-center gap-1.5 fintech-subcard rounded-xl px-3 py-1.5">
-                    <span className="text-[9.5px] font-bold text-[#716d66] dark:text-[#a69e91] uppercase">WIB (JKT):</span>
-                    <span className="font-black text-[#121110] dark:text-[#f5f2eb] text-xs sm:text-sm">
+                    <span className="text-[9.5px] font-bold text-[#737373] dark:text-[#8a8a8a] uppercase">WIB (JKT):</span>
+                    <span className="font-black text-[#131722] dark:text-[#e5e5e5] text-xs sm:text-sm">
                       {timeState.timeStringWib}
                     </span>
                   </div>
                   <div className="flex items-center justify-center gap-1.5 fintech-subcard rounded-xl px-3 py-1.5">
-                    <span className="text-[9.5px] font-bold text-[#716d66] dark:text-[#a69e91] uppercase">US ET (NY):</span>
+                    <span className="text-[9.5px] font-bold text-[#737373] dark:text-[#8a8a8a] uppercase">US ET (NY):</span>
                     <span className="font-bold text-[#ea580c] dark:text-[#fb923c] text-[11px] sm:text-xs">
                       {timeState.timeStringEt}
                     </span>
@@ -1446,16 +1446,16 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                         <span className={`text-[10px] font-mono-num font-black tracking-wider uppercase px-2 py-0.5 rounded-md ${BTN_BADGE_FINTECH}`}>
                           MASTERFX
                         </span>
-                        <span className="text-[11px] font-mono-num text-[#716d66] dark:text-[#a69e91] font-bold">
+                        <span className="text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] font-bold">
                           Sinkronisasi Siaran Resmi
                         </span>
                       </div>
-                      <p className="text-xs font-semibold text-[#121110] dark:text-[#f5f2eb] leading-relaxed">
+                      <p className="text-xs font-semibold text-[#131722] dark:text-[#e5e5e5] leading-relaxed">
                         {scheduleError.toLowerCase().includes('prexzy') || scheduleError.toLowerCase().includes('error:')
                           ? `Sistem Jadwal MasterFX sedang menyinkronkan data siaran resmi ${currentChannel.name}.`
                           : scheduleError}
                       </p>
-                      <p className="text-[11px] text-[#716d66] dark:text-[#a69e91] mt-0.5">
+                      <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] mt-0.5">
                         Jadwal siaran resmi diperbarui berkala sesuai timeline pemancar saluran.
                       </p>
                     </div>
@@ -1477,11 +1477,11 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                 <div className="p-3.5 sm:p-4 rounded-2xl transition-all fintech-subcard">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#faf7ef] dark:bg-[#181614] border border-[#ded6c5] dark:border-[#302b26] text-[#ea580c] dark:text-[#fb923c] text-[10px] font-black uppercase tracking-wider font-mono-num shrink-0">
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] text-[10px] font-black uppercase tracking-wider font-mono-num shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
                         ON AIR SEKARANG
                       </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#faf7ef] dark:bg-[#181614] border border-[#ded6c5] dark:border-[#302b26] text-[#544d42] dark:text-[#d6cfc4] uppercase shrink-0">
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] uppercase shrink-0">
                         {currentProgram.category}
                       </span>
                       {currentProgram.timeEt && (
@@ -1490,49 +1490,49 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="text-xs sm:text-sm font-mono-num font-bold px-2 py-0.5 rounded-md border bg-[#faf7ef] dark:bg-[#181614] border-[#ded6c5] dark:border-[#302b26] text-[#121110] dark:text-[#f5f2eb] shrink-0">
+                    <div className="text-xs sm:text-sm font-mono-num font-bold px-2 py-0.5 rounded-md border bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] shrink-0">
                       {currentProgram.timeWib}
                     </div>
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 mb-1.5">
-                    <h3 className="text-sm sm:text-base font-black tracking-tight text-[#121110] dark:text-[#f5f2eb] break-words">
+                    <h3 className="text-sm sm:text-base font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] break-words">
                       {currentProgram.title}
                     </h3>
                     {currentProgram.host && (
-                      <span className="text-xs font-semibold text-[#716d66] dark:text-[#a69e91] break-words">
+                      <span className="text-xs font-semibold text-[#737373] dark:text-[#8a8a8a] break-words">
                         Host: {currentProgram.host}
                       </span>
                     )}
                   </div>
 
-                  <p className="text-xs text-[#544d42] dark:text-[#d6cfc4] leading-relaxed mb-3 max-w-full break-words">
+                  <p className="text-xs text-[#525252] dark:text-[#e5e5e5] leading-relaxed mb-3 max-w-full break-words">
                     {currentProgram.desc}
                   </p>
 
                   {/* Program Progress Bar */}
                   <div className="fintech-card p-2.5 rounded-xl space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
-                      <span className="flex items-center gap-1.5 text-[#121110] dark:text-[#f5f2eb]">
+                    <div className="flex items-center justify-between text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
+                      <span className="flex items-center gap-1.5 text-[#131722] dark:text-[#e5e5e5]">
                         <Timer className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
-                        Berjalan: <strong className="text-[#121110] dark:text-[#f5f2eb] font-bold">{liveMatch.elapsedMinutes} menit</strong>
+                        Berjalan: <strong className="text-[#131722] dark:text-[#e5e5e5] font-bold">{liveMatch.elapsedMinutes} menit</strong>
                       </span>
                       <span>
-                        Sisa: <strong className="text-[#121110] dark:text-[#f5f2eb] font-bold">{liveMatch.remainingMinutes} menit lagi</strong> ({liveMatch.progressPercent}%)
+                        Sisa: <strong className="text-[#131722] dark:text-[#e5e5e5] font-bold">{liveMatch.remainingMinutes} menit lagi</strong> ({liveMatch.progressPercent}%)
                       </span>
                     </div>
 
-                    <div className="w-full bg-[#e5ded1] dark:bg-[#302b26] rounded-full h-2.5 overflow-hidden">
+                    <div className="w-full bg-[#e5e5e5] dark:bg-[#2a2e39] rounded-full h-2.5 overflow-hidden">
                       <div
-                        className="h-full transition-all duration-1000 bg-gradient-to-r from-[#ea580c] to-[#f97316] rounded-full"
+                        className="h-full transition-all duration-1000 bg-gradient-to-r from-[#ea580c] to-[#ea580c] rounded-full"
                         style={{ width: `${liveMatch.progressPercent}%` }}
                       />
                     </div>
 
                     {nextProgram && (
-                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px] text-[#716d66] dark:text-[#a69e91] pt-1.5 border-t border-[#ded6c5] dark:border-[#302b26]">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px] text-[#737373] dark:text-[#8a8a8a] pt-1.5 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                         <span className="min-w-0">
-                          Program Berikutnya: <strong className="text-[#121110] dark:text-[#f5f2eb]">{nextProgram.title}</strong>
+                          Program Berikutnya: <strong className="text-[#131722] dark:text-[#e5e5e5]">{nextProgram.title}</strong>
                         </span>
                         <span className="font-mono-num font-bold shrink-0 text-[#ea580c] dark:text-[#fb923c]">
                           Mulai dalam {liveMatch.startsInMinutes} mnt
@@ -1546,16 +1546,16 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
               {/* Jadwal Program Yang Akan Datang */}
               {!isScheduleLoading && isChannelMatch && displayedSchedule.length > 0 && (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-b border-[#ded6c5] dark:border-[#302b26] pb-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-b border-[#e5e5e5] dark:border-[#2a2e39] pb-2.5">
                     <div className="flex items-center gap-2">
                       <span className="w-2.5 h-2.5 rounded-full bg-[#ea580c] inline-block shrink-0" />
-                      <span className="text-xs sm:text-sm font-black text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase">
+                      <span className="text-xs sm:text-sm font-black text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase">
                         Jadwal Program Siaran Yang Akan Datang ({timeState.weekdayName})
                       </span>
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md fintech-subcard text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91]">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md fintech-subcard text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a]">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#ea580c]" />
                         {upcomingSchedule.length} Program Akan Datang
                       </span>
@@ -1564,8 +1564,8 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
 
                   {/* Program List (Hanya yang akan datang) */}
                   {upcomingSchedule.length === 0 ? (
-                    <div className="p-4 fintech-subcard rounded-xl text-center text-xs text-[#716d66] dark:text-[#a69e91]">
-                      <p className="font-bold text-[#121110] dark:text-[#f5f2eb] mb-1">
+                    <div className="p-4 fintech-subcard rounded-xl text-center text-xs text-[#737373] dark:text-[#8a8a8a]">
+                      <p className="font-bold text-[#131722] dark:text-[#e5e5e5] mb-1">
                         Semua program siaran hari ini telah selesai ditayangkan.
                       </p>
                       <p>Jadwal siaran baru untuk hari berikutnya akan diperbarui secara otomatis.</p>
@@ -1581,40 +1581,40 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                             key={prog.id}
                             className={`p-3 rounded-xl flex flex-col gap-1.5 transition-all ${
                               isNext
-                                ? 'fintech-subcard text-[#121110] dark:text-[#f5f2eb]'
-                                : 'fintech-subcard hover:border-[#a69e91] dark:hover:border-[#544d42]'
+                                ? 'fintech-subcard text-[#131722] dark:text-[#e5e5e5]'
+                                : 'fintech-subcard hover:border-[#8a8a8a] dark:hover:border-[#525252]'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-xs font-black tracking-tight text-[#121110] dark:text-[#f5f2eb] break-words">
+                                <span className="text-xs font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] break-words">
                                   {prog.title}
                                 </span>
                                 {activeChannel === 'bloomberg' ? (
-                                  <span className="px-1.5 py-0.5 rounded-md bg-[#faf7ef] dark:bg-[#181614] text-[#544d42] dark:text-[#d6cfc4] border border-[#ded6c5] dark:border-[#302b26] text-[9px] font-mono-num font-bold uppercase">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-[#ffffff] dark:bg-[#1e222d] text-[#525252] dark:text-[#e5e5e5] border border-[#e5e5e5] dark:border-[#2a2e39] text-[9px] font-mono-num font-bold uppercase">
                                     EPG Bloomberg
                                   </span>
                                 ) : activeChannel === 'aljazeera' ? (
-                                  <span className="px-1.5 py-0.5 rounded-md bg-[#faf7ef] dark:bg-[#181614] text-[#544d42] dark:text-[#d6cfc4] border border-[#ded6c5] dark:border-[#302b26] text-[9px] font-mono-num font-bold uppercase">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-[#ffffff] dark:bg-[#1e222d] text-[#525252] dark:text-[#e5e5e5] border border-[#e5e5e5] dark:border-[#2a2e39] text-[9px] font-mono-num font-bold uppercase">
                                     Resmi Al Jazeera
                                   </span>
                                 ) : (
-                                  <span className="px-1.5 py-0.5 rounded-md bg-[#faf7ef] dark:bg-[#181614] text-[#544d42] dark:text-[#d6cfc4] border border-[#ded6c5] dark:border-[#302b26] text-[9px] font-mono-num font-bold uppercase">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-[#ffffff] dark:bg-[#1e222d] text-[#525252] dark:text-[#e5e5e5] border border-[#e5e5e5] dark:border-[#2a2e39] text-[9px] font-mono-num font-bold uppercase">
                                     Resmi Siaran
                                   </span>
                                 )}
                                 {isNext ? (
-                                  <span className="px-1.5 py-0.5 rounded-md bg-[#faf7ef] dark:bg-[#181614] border border-[#ded6c5] dark:border-[#302b26] text-[#ea580c] dark:text-[#fb923c] text-[9.5px] font-mono-num font-black uppercase">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] text-[9.5px] font-mono-num font-black uppercase">
                                     BERIKUTNYA
                                   </span>
                                 ) : (
-                                  <span className="px-1.5 py-0.5 rounded-md bg-[#faf7ef] dark:bg-[#181614] border border-[#ded6c5] dark:border-[#302b26] text-[#716d66] dark:text-[#a69e91] text-[9.5px] font-mono-num font-bold uppercase">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] text-[9.5px] font-mono-num font-bold uppercase">
                                     AKAN DATANG
                                   </span>
                                 )}
                               </div>
                               <span
-                                className="text-[10.5px] font-mono-num font-bold px-1.5 py-0.5 rounded-md border shrink-0 bg-[#faf7ef] dark:bg-[#181614] border-[#ded6c5] dark:border-[#302b26] text-[#121110] dark:text-[#d6cfc4]"
+                                className="text-[10.5px] font-mono-num font-bold px-1.5 py-0.5 rounded-md border shrink-0 bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]"
                               >
                                 {prog.timeWib}
                               </span>
@@ -1622,32 +1622,32 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
 
                             <div className="flex items-center gap-2 text-[10.5px] flex-wrap">
                               <span
-                                className="px-1.5 py-0.5 rounded-md font-semibold border bg-[#faf7ef] dark:bg-[#181614] border-[#ded6c5] dark:border-[#302b26] text-[#544d42] dark:text-[#d6cfc4]"
+                                className="px-1.5 py-0.5 rounded-md font-semibold border bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5]"
                               >
                                 {prog.category}
                               </span>
                               {prog.timeEt && (
                                 <span
                                   className={`font-mono-num font-medium ${
-                                    isNext ? 'text-[#ea580c] dark:text-[#fb923c] font-bold' : 'text-[#716d66] dark:text-[#a69e91]'
+                                    isNext ? 'text-[#ea580c] dark:text-[#fb923c] font-bold' : 'text-[#737373] dark:text-[#8a8a8a]'
                                   }`}
                                 >
                                   {prog.timeEt}
                                 </span>
                               )}
                               {prog.host && (
-                                <span className="text-[#716d66] dark:text-[#a69e91]">
+                                <span className="text-[#737373] dark:text-[#8a8a8a]">
                                   Host: {prog.host}
                                 </span>
                               )}
-                              <span className={`font-mono-num font-bold text-[10.5px] ${isNext ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                              <span className={`font-mono-num font-bold text-[10.5px] ${isNext ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                                 • {countdownText}
                               </span>
                             </div>
 
                             <p
                               className={`text-[11px] leading-relaxed ${
-                                isNext ? 'text-[#544d42] dark:text-[#d6cfc4]' : 'text-[#716d66] dark:text-[#a69e91]'
+                                isNext ? 'text-[#525252] dark:text-[#e5e5e5]' : 'text-[#737373] dark:text-[#8a8a8a]'
                               }`}
                             >
                               {prog.desc}
@@ -1661,7 +1661,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
               )}
 
               {/* Broadcast info footer note */}
-              <div className="mt-3 pt-2.5 border-t border-[#ded6c5] dark:border-[#302b26] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
+              <div className="mt-3 pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[10.5px] text-[#737373] dark:text-[#8a8a8a]">
                 <div className="flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                   <span>

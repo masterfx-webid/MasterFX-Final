@@ -8,7 +8,7 @@ interface CountryFlagIconProps {
 
 /**
  * Crisp rectangular vector country flags (3:2 ratio) with high-contrast white
- * fields and subtle hairline rings so flags stay legible on both warm light
+ * fields and subtle hairline rings so flags stay legible on both light
  * cream and dark surfaces across Android WebView, iOS Safari, and Desktop.
  */
 export const CountryFlagIcon: React.FC<CountryFlagIconProps> = React.memo(({
@@ -190,7 +190,7 @@ export const CountryFlagIcon: React.FC<CountryFlagIconProps> = React.memo(({
       default:
         return (
           <svg viewBox="0 0 24 16" className="w-full h-full block" aria-hidden="true">
-            <rect width="24" height="16" fill="#e8e1d3" />
+            <rect width="24" height="16" fill="#e0e3eb" />
             <text
               x="12"
               y="10.8"

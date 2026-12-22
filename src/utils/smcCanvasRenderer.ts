@@ -97,7 +97,6 @@ function mixRgbHex(hexA: string, hexB: string, weightB: number): string {
 export interface ChartThemePalette {
   effectiveDark: boolean;
   canvasBg: string;
-  isWarmBg: boolean;
   isMonochrome: boolean;
   neutralInk: string;
   subtleInk: string;
@@ -128,9 +127,9 @@ const THEME_SYNC_DEFAULT_HEXES = new Set<string>([
   '#52796f',
   '#a85c60',
   '#475569',
-  '#78716c',
+  '#787b86',
   '#334155',
-  '#8c6d62',
+  '#787b86',
   '#94a3b8',
   '#52525b',
   '#178e61',
@@ -167,8 +166,8 @@ export function resolveChartThemePalette(
   const fallbackBg = themeIsDark
     ? chartSettings?.theme === 'black'
       ? '#000000'
-      : '#0f0e0d'
-    : '#f6f2e9';
+      : '#131722'
+    : '#ffffff';
   const canvasBg =
     chartSettings?.backgroundColor && chartSettings.backgroundColor.trim()
       ? chartSettings.backgroundColor.trim()
@@ -176,47 +175,16 @@ export function resolveChartThemePalette(
   const bgLum = getRelativeLuminance(canvasBg);
   const effectiveDark = bgLum < 0.42 || (!chartSettings?.backgroundColor && themeIsDark);
 
-  const [bgR, , bgB] = parseColorRgb(canvasBg);
-  const isWarmBg =
-    bgR > bgB + 6 ||
-    chartSettings?.theme === 'cream' ||
-    chartSettings?.theme === 'sand' ||
-    (effectiveDark && bgR > bgB && chartSettings?.theme !== 'black');
+  const neutralInk = effectiveDark ? '#d1d4dc' : '#131722';
+  const subtleInk = effectiveDark ? '#868993' : '#434651';
+  const mutedInk = '#787b86';
 
-  const neutralInk = effectiveDark
-    ? isWarmBg
-      ? '#e7e2d8'
-      : '#e2e8f0'
-    : isWarmBg
-      ? '#292524'
-      : '#1e293b';
-  const subtleInk = effectiveDark
-    ? isWarmBg
-      ? '#a8a29e'
-      : '#94a3b8'
-    : isWarmBg
-      ? '#57534e'
-      : '#475569';
-  const mutedInk = effectiveDark
-    ? isWarmBg
-      ? '#78716c'
-      : '#64748b'
-    : isWarmBg
-      ? '#78716c'
-      : '#64748b';
-
-  const rawBullBody =
-    chartSettings?.bullishBodyColor || (effectiveDark ? '#00e676' : '#089981');
+  const rawBullBody = chartSettings?.bullishBodyColor || '#089981';
   const rawBullFallback =
-    chartSettings?.bullishBorderColor ||
-    chartSettings?.bullishWickColor ||
-    (effectiveDark ? '#00e676' : '#089981');
-  const rawBearBody =
-    chartSettings?.bearishBodyColor || (effectiveDark ? '#ff1744' : '#f23645');
+    chartSettings?.bullishBorderColor || chartSettings?.bullishWickColor || '#089981';
+  const rawBearBody = chartSettings?.bearishBodyColor || '#f23645';
   const rawBearFallback =
-    chartSettings?.bearishBorderColor ||
-    chartSettings?.bearishWickColor ||
-    (effectiveDark ? '#ff1744' : '#f23645');
+    chartSettings?.bearishBorderColor || chartSettings?.bearishWickColor || '#f23645';
 
   const bullIsHollow =
     Math.abs(getRelativeLuminance(rawBullBody) - bgLum) < 0.08 &&
@@ -250,15 +218,15 @@ export function resolveChartThemePalette(
   let kzColors: [string, string, string, string];
 
   if (isMonochrome) {
-    bullInk = effectiveDark ? '#d6d3cd' : '#57534e';
-    bearInk = effectiveDark ? '#a8a29e' : '#1c1917';
-    bullSoftInk = effectiveDark ? '#cbd5e1' : '#57534e';
-    bearSoftInk = effectiveDark ? '#9ca3af' : '#292524';
-    bullTF2Ink = effectiveDark ? '#9ca3af' : '#78716c';
-    bearTF2Ink = effectiveDark ? '#78716c' : '#44403c';
-    bullTF3Ink = effectiveDark ? '#e7e2d8' : '#292524';
-    bearTF3Ink = effectiveDark ? '#a8a29e' : '#57534e';
-    invalidInk = effectiveDark ? '#d6d3cd' : '#292524';
+    bullInk = effectiveDark ? '#e0e3eb' : '#434651';
+    bearInk = effectiveDark ? '#868993' : '#1e222d';
+    bullSoftInk = effectiveDark ? '#cbd5e1' : '#434651';
+    bearSoftInk = effectiveDark ? '#9ca3af' : '#2a2e39';
+    bullTF2Ink = effectiveDark ? '#9ca3af' : '#787b86';
+    bearTF2Ink = effectiveDark ? '#787b86' : '#434651';
+    bullTF3Ink = effectiveDark ? '#f0f3fa' : '#2a2e39';
+    bearTF3Ink = effectiveDark ? '#868993' : '#434651';
+    invalidInk = effectiveDark ? '#e0e3eb' : '#2a2e39';
     amdAccInk = subtleInk;
     amdManipInk = neutralInk;
     kzColors = [subtleInk, neutralInk, bearInk, bullInk];
@@ -287,7 +255,6 @@ export function resolveChartThemePalette(
   return {
     effectiveDark,
     canvasBg,
-    isWarmBg,
     isMonochrome,
     neutralInk,
     subtleInk,
@@ -362,7 +329,7 @@ export function resolveThemeVolumeProfileColors(
   effectiveDark: boolean;
 } {
   const themePalette = resolveChartThemePalette(chartSettings, isDarkTheme);
-  const { effectiveDark, canvasBg, isWarmBg } = themePalette;
+  const { effectiveDark, canvasBg } = themePalette;
   const bgLum = getRelativeLuminance(canvasBg);
 
   if (settings?.vpSyncCandleTheme === false) {
@@ -421,7 +388,7 @@ export function resolveThemeVolumeProfileColors(
   // Keep Buyer distinct in a harmonized monochrome shade so stacked Buy/Sell bars & percentages remain clear.
   if (rgbColorDistance(buyColor, sellColor) < 38) {
     buyColor = effectiveDark
-      ? mixRgbHex(sellColor, '#0e1117', 0.42)
+      ? mixRgbHex(sellColor, '#131722', 0.42)
       : mixRgbHex(sellColor, canvasBg, 0.44);
   }
 
@@ -443,21 +410,15 @@ export function resolveThemeVolumeProfileColors(
 
   const boxBgColor = effectiveDark
     ? mixRgbHex(canvasBg, '#94a3b8', 0.45)
-    : isWarmBg
-      ? mixRgbHex(canvasBg, '#78716c', 0.52)
-      : mixRgbHex(canvasBg, '#64748b', 0.48);
+    : mixRgbHex(canvasBg, '#787b86', 0.42);
 
   const pocColor = effectiveDark
-    ? (isTF2 ? '#94a3b8' : '#f1f5f9')
-    : isWarmBg
-      ? (isTF2 ? '#57534e' : '#1f1d1a')
-      : (isTF2 ? '#475569' : '#121110');
+    ? (isTF2 ? '#868993' : '#d1d4dc')
+    : (isTF2 ? '#434651' : '#131722');
 
   const sepTextColor = effectiveDark
-    ? 'rgba(226, 232, 240, 0.68)'
-    : isWarmBg
-      ? 'rgba(87, 83, 78, 0.78)'
-      : 'rgba(100, 116, 139, 0.78)';
+    ? 'rgba(209, 212, 220, 0.65)'
+    : 'rgba(120, 123, 134, 0.78)';
 
   return {
     buyColor,
@@ -529,7 +490,7 @@ function resolveThemeKramatColors(
   // Monochrome theme safeguard (e.g. Monokrom Bersih where bull outline & bear body are identical)
   if (rgbColorDistance(upColor, dnColor) < 38) {
     upColor = effectiveDark
-      ? mixRgbHex(dnColor, '#0e1117', 0.42)
+      ? mixRgbHex(dnColor, '#131722', 0.42)
       : mixRgbHex(dnColor, canvasBg, 0.44);
   }
 
@@ -5024,7 +4985,7 @@ export function renderSmcOverlay(
         ctx.textAlign = 'center';
         ctx.fillStyle = effectiveDark
           ? mixRgbHex(baseColor, '#ffffff', 0.32)
-          : mixRgbHex(baseColor, '#121110', 0.12);
+          : mixRgbHex(baseColor, '#131722', 0.12);
         ctx.fillText(labelText, labelCenterX, labelCenterY);
       }
 
@@ -5790,7 +5751,7 @@ export function renderSmcOverlay(
               ctx.textAlign = 'center';
               ctx.fillStyle = effectiveDark
                 ? mixRgbHex(mkCol, '#ffffff', isPrimary ? 0.34 : 0.18)
-                : mixRgbHex(mkCol, '#121110', 0.14);
+                : mixRgbHex(mkCol, '#131722', 0.14);
               ctx.fillText(textStr, snapTextCoord(labelCX, activeDpr), snapTextCoord(labelCY, activeDpr));
             }
 

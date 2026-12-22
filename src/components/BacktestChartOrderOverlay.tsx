@@ -504,7 +504,7 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
         if (entryPnlTextRef.current) {
           if (isPending || isNewDraftOrderRef.current) {
             entryPnlTextRef.current.textContent = `${activeOrd.lots.toFixed(2)} lot`;
-            entryPnlTextRef.current.style.color = isDarkThemeRef.current ? '#f5f2eb' : '#121110';
+            entryPnlTextRef.current.style.color = isDarkThemeRef.current ? '#d4d4d4' : '#131722';
           } else {
             const floatingPnl = calculatePositionPnl(activeOrd, refPrice, cur);
             entryPnlTextRef.current.textContent = formatCurrencyCompact(floatingPnl, cur, { signed: true });
@@ -518,8 +518,8 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
                   ? '#f87171'
                   : '#b91c1c'
                 : isDarkThemeRef.current
-                ? '#f5f2eb'
-                : '#121110';
+                ? '#d4d4d4'
+                : '#131722';
           }
         }
 
@@ -789,8 +789,8 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
                     ? '#f87171'
                     : '#b91c1c'
                   : isDarkThemeRef.current
-                  ? '#f5f2eb'
-                  : '#121110';
+                  ? '#d4d4d4'
+                  : '#131722';
             }
           }
           if (typeof pOrd.takeProfit === 'number' && pOrd.takeProfit > 0) {
@@ -1319,10 +1319,10 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
   const isBuy = ord?.side === 'BUY';
   const isPending = ord?.status === 'pending';
   const entryColor = isPending ? '#ea580c' : isBuy ? '#089981' : '#dc2626';
-  const dividerBorderClass = isDarkTheme ? 'border-[#38322c]' : 'border-[#d9d0c0]';
+  const dividerBorderClass = isDarkTheme ? 'border-[#363a45]' : 'border-[#e5e5e5]';
   const closeBtnClass = isDarkTheme
-    ? 'text-[#a69e91] hover:bg-[#dc2626] hover:text-white'
-    : 'text-[#716d66] hover:bg-[#dc2626] hover:text-white';
+    ? 'text-[#8a8a8a] hover:bg-[#dc2626] hover:text-white'
+    : 'text-[#737373] hover:bg-[#dc2626] hover:text-white';
 
   const connectorRightOffset = priceScaleWidth + 14;
   const placeholderRightOffset = priceScaleWidth + 28;
@@ -1334,7 +1334,7 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
       style={{ bottom: `${overlayBottomInsetPx}px` }}
       className={`absolute inset-x-0 top-0 ${activeDrag ? 'z-40' : 'z-22'} pointer-events-none select-none overflow-hidden`}
     >
-      {/* Passive / Unselected Active Orders: Green/Red Tag + Warm Light Fintech-Chip PnL Above Thin Line */}
+      {/* Passive / Unselected Active Orders: Green/Red Tag + light Fintech-Chip PnL Above Thin Line */}
       {passiveOrders.map((pOrd) => {
         const pIsBuy = pOrd.side === 'BUY';
         const pIsPending = pOrd.status === 'pending';
@@ -1458,11 +1458,11 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
               right: `${connectorRightOffset}px`,
             }}
             className={`absolute w-[1px] -translate-x-1/2 pointer-events-none ${
-              isDarkTheme ? 'bg-[#ded6c5]/35' : 'bg-[#121110]/25'
+              isDarkTheme ? 'bg-[#e5e5e5]/35' : 'bg-[#131722]/25'
             }`}
           />
 
-          {/* 2. Entry Line, Hit Strip, Drag Dot & Green/Red Tag + Warm Light Label */}
+          {/* 2. Entry Line, Hit Strip, Drag Dot & Green/Red Tag + light Label */}
           <div
             ref={entryLineRef}
             style={{
@@ -1566,7 +1566,7 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
             )}
           </div>
 
-          {/* 3. TP Line, Drag Dot, Green Tag + Warm Light Label & +TP */}
+          {/* 3. TP Line, Drag Dot, Green Tag + light Label & +TP */}
           <div
             ref={tpLineRef}
             style={{
@@ -1589,7 +1589,7 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
             className="absolute w-7 h-7 translate-x-1/2 -translate-y-1/2 flex items-center justify-center pointer-events-auto touch-none cursor-ns-resize z-20"
           >
             <span
-              className={`w-3 h-3 rounded-full border-2 border-[#089981] bg-[#faf7ef] transition-transform ${
+              className={`w-3 h-3 rounded-full border-2 border-[#089981] bg-[#ffffff] transition-transform ${
                 activeDrag === 'tp' ? 'scale-125' : ''
               }`}
             />
@@ -1639,7 +1639,7 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
             onPointerDown={(e) => handleDragStart(e, ord, 'tp')}
             className="absolute w-7 h-7 translate-x-1/2 -translate-y-1/2 flex items-center justify-center pointer-events-auto touch-none cursor-ns-resize z-20"
           >
-            <span className="w-3 h-3 rounded-full border-2 border-[#089981] bg-[#faf7ef]" />
+            <span className="w-3 h-3 rounded-full border-2 border-[#089981] bg-[#ffffff]" />
           </div>
 
           <button
@@ -1658,7 +1658,7 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
             + TP
           </button>
 
-          {/* 4. SL Line, Drag Dot, Red Tag + Warm Light Label & +SL */}
+          {/* 4. SL Line, Drag Dot, Red Tag + light Label & +SL */}
           <div
             ref={slLineRef}
             style={{
@@ -1681,7 +1681,7 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
             className="absolute w-7 h-7 translate-x-1/2 -translate-y-1/2 flex items-center justify-center pointer-events-auto touch-none cursor-ns-resize z-20"
           >
             <span
-              className={`w-3 h-3 rounded-full border-2 border-[#dc2626] bg-[#faf7ef] transition-transform ${
+              className={`w-3 h-3 rounded-full border-2 border-[#dc2626] bg-[#ffffff] transition-transform ${
                 activeDrag === 'sl' ? 'scale-125' : ''
               }`}
             />
@@ -1731,7 +1731,7 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
             onPointerDown={(e) => handleDragStart(e, ord, 'sl')}
             className="absolute w-7 h-7 translate-x-1/2 -translate-y-1/2 flex items-center justify-center pointer-events-auto touch-none cursor-ns-resize z-20"
           >
-            <span className="w-3 h-3 rounded-full border-2 border-[#dc2626] bg-[#faf7ef]" />
+            <span className="w-3 h-3 rounded-full border-2 border-[#dc2626] bg-[#ffffff]" />
           </div>
 
           <button
@@ -1760,9 +1760,9 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
               width: `${priceScaleWidth}px`,
               backgroundColor: entryColor,
             }}
-            className={`absolute right-0 -translate-y-1/2 h-[19px] px-1.5 rounded-l-[5px] items-center justify-end pointer-events-none select-none font-mono-num text-[9.5px] font-extrabold tabular-nums tracking-tight text-[#faf7ef] whitespace-nowrap transition-shadow ${
+            className={`absolute right-0 -translate-y-1/2 h-[19px] px-1.5 rounded-l-[5px] items-center justify-end pointer-events-none select-none font-mono-num text-[9.5px] font-extrabold tabular-nums tracking-tight text-[#ffffff] whitespace-nowrap transition-shadow ${
               activeDrag === 'entry'
-                ? 'z-40 ring-1 ring-[#faf7ef]/90 shadow-md border-l-[3px] border-[#faf7ef]'
+                ? 'z-40 ring-1 ring-[#ffffff]/90 shadow-md border-l-[3px] border-[#ffffff]'
                 : 'z-30 shadow-xs'
             }`}
           >
@@ -1777,9 +1777,9 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
               top: '0px',
               width: `${priceScaleWidth}px`,
             }}
-            className={`absolute right-0 -translate-y-1/2 h-[19px] px-1.5 rounded-l-[5px] bg-[#089981] items-center justify-end pointer-events-none select-none font-mono-num text-[9.5px] font-extrabold tabular-nums tracking-tight text-[#faf7ef] whitespace-nowrap transition-shadow ${
+            className={`absolute right-0 -translate-y-1/2 h-[19px] px-1.5 rounded-l-[5px] bg-[#089981] items-center justify-end pointer-events-none select-none font-mono-num text-[9.5px] font-extrabold tabular-nums tracking-tight text-[#ffffff] whitespace-nowrap transition-shadow ${
               activeDrag === 'tp'
-                ? 'z-40 ring-1 ring-[#faf7ef]/90 shadow-md border-l-[3px] border-[#faf7ef]'
+                ? 'z-40 ring-1 ring-[#ffffff]/90 shadow-md border-l-[3px] border-[#ffffff]'
                 : 'z-30 shadow-xs'
             }`}
           >
@@ -1794,9 +1794,9 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
               top: '0px',
               width: `${priceScaleWidth}px`,
             }}
-            className={`absolute right-0 -translate-y-1/2 h-[19px] px-1.5 rounded-l-[5px] bg-[#f23645] items-center justify-end pointer-events-none select-none font-mono-num text-[9.5px] font-extrabold tabular-nums tracking-tight text-[#faf7ef] whitespace-nowrap transition-shadow ${
+            className={`absolute right-0 -translate-y-1/2 h-[19px] px-1.5 rounded-l-[5px] bg-[#f23645] items-center justify-end pointer-events-none select-none font-mono-num text-[9.5px] font-extrabold tabular-nums tracking-tight text-[#ffffff] whitespace-nowrap transition-shadow ${
               activeDrag === 'sl'
-                ? 'z-40 ring-1 ring-[#faf7ef]/90 shadow-md border-l-[3px] border-[#faf7ef]'
+                ? 'z-40 ring-1 ring-[#ffffff]/90 shadow-md border-l-[3px] border-[#ffffff]'
                 : 'z-30 shadow-xs'
             }`}
           >

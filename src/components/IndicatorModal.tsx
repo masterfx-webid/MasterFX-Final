@@ -601,10 +601,9 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
       animate={{ x: '0%', opacity: 1 }}
       exit={{ x: '100%', opacity: 0.95 }}
       transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-      className={`fixed inset-0 z-[95] bg-[#f6f2e9] dark:bg-[#0f0e0d] flex flex-col w-full h-full overflow-clip select-none will-change-transform font-['Plus_Jakarta_Sans',sans-serif] ${disableEscape ? 'pointer-events-none' : ''}`}
+      className={`fixed inset-0 z-[95] bg-[#ffffff] dark:bg-[#131722] flex flex-col w-full h-full overflow-clip select-none will-change-transform font-['Plus_Jakarta_Sans',sans-serif] ${disableEscape ? 'pointer-events-none' : ''}`}
     >
       {/* Subtle Institutional Micro-Grid */}
-      <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-ledger-lines z-0" />
 
       {/* Floating Split-Capsule Top App Bar */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header text-left select-none">
@@ -625,7 +624,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                     id="btn_close_indicator_modal"
                     type="button"
                     onClick={onClose}
-                    className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer rounded-full"
+                    className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer rounded-full"
                     title="Kembali ke Grafik"
                     aria-label="Kembali ke Grafik"
                   >
@@ -635,11 +634,11 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   <div className="min-w-0 text-left">
                     <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase block leading-none mb-0.5 truncate">
                       SMC CONCEPTS{' '}
-                      <span className="text-[#716d66] dark:text-[#a69e91] font-semibold">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] font-semibold">
                         · {activeCount} Aktif
                       </span>
                     </span>
-                    <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+                    <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                       INDIKATOR SMC
                     </h1>
                   </div>
@@ -652,7 +651,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   onClick={() => setIsSearchOpen(true)}
                   title="Cari Indikator & Strategi"
                   aria-label="Cari Indikator & Strategi"
-                  className="pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+                  className="pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
                 >
                   <Search className="w-4 h-4" />
                 </button>
@@ -674,7 +673,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cari indikator, OB, FVG, OTE, Sweep..."
                   aria-label="Cari indikator SMC"
-                  className="flex-1 min-w-0 bg-transparent text-[13px] font-medium text-[#121110] dark:text-[#f5f2eb] placeholder-[#8a8275] dark:placeholder-[#7d7569] focus:outline-none select-text"
+                  className="flex-1 min-w-0 bg-transparent text-[13px] font-medium text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#737373] focus:outline-none select-text"
                 />
                 {searchQuery && (
                   <button
@@ -683,7 +682,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                       setSearchQuery('');
                       searchInputRef.current?.focus();
                     }}
-                    className="px-2 py-1 text-[10px] font-mono-num font-bold uppercase text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer"
+                    className="px-2 py-1 text-[10px] font-mono-num font-bold uppercase text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
                   >
                     Hapus
                   </button>
@@ -696,7 +695,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   }}
                   title="Tutup Pencarian"
                   aria-label="Tutup Pencarian"
-                  className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer rounded-full"
+                  className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer rounded-full"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -709,7 +708,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
       {/* Scrollable Indicator Cards Grid - Each Card Has Its Own Animated Chart */}
       <div
         id="indicator_modal_container"
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-contain relative z-10 bg-[#f6f2e9] dark:bg-[#0f0e0d] pt-[calc(58px+max(10px,env(safe-area-inset-top,10px)))] px-3 sm:px-6"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-contain relative z-10 bg-[#ffffff] dark:bg-[#131722] pt-[calc(58px+max(10px,env(safe-area-inset-top,10px)))] px-3 sm:px-6"
         style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom, 24px))' }}
       >
         {/* Category Switcher Tabs: Zona & Trend */}
@@ -747,10 +746,10 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   role="tab"
                   aria-selected={isCurrent}
                   onClick={() => setActiveCategoryTab(tab.id)}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-xl flex items-center justify-center gap-2 text-[11.5px] sm:text-xs font-mono-num font-bold whitespace-nowrap transition-all cursor-pointer active:scale-[0.98] ${
+                  className={`min-h-[40px] px-3.5 py-1.5 rounded-full flex items-center justify-center gap-2 text-[11.5px] sm:text-xs font-mono-num font-bold whitespace-nowrap transition-all cursor-pointer active:scale-[0.96] ${
                     isCurrent
-                      ? 'bg-[#ea580c] text-[#faf7ef] shadow-sm'
-                      : 'text-[#544d42] dark:text-[#a69e91] hover:bg-[#efe9da]/70 dark:hover:bg-[#1e1b17] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      ? 'bg-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                      : 'text-[#525252] dark:text-[#8a8a8a] hover:bg-[#f0f0f0]/70 dark:hover:bg-[#1e222d] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -758,8 +757,8 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   <span
                     className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-mono-num font-bold tabular-nums leading-none ${
                       isCurrent
-                        ? 'bg-[#faf7ef]/20 text-[#faf7ef]'
-                        : 'bg-[#efe9dc] dark:bg-[#24201b] text-[#544d42] dark:text-[#d6cfc4]'
+                        ? 'bg-[#ffffff]/20 text-[#ffffff]'
+                        : 'bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#525252] dark:text-[#e5e5e5]'
                     }`}
                   >
                     {tab.active > 0 ? `${tab.active}/${tab.total}` : tab.total}
@@ -771,12 +770,12 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
         </div>
 
         {filteredIndicatorItems.length === 0 ? (
-          <div className="max-w-md mx-auto mt-10 rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#faf7ef] dark:bg-[#161412] p-6 text-center space-y-2.5">
+          <div className="max-w-md mx-auto mt-10 rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] p-6 text-center space-y-2.5">
             <Search className="w-6 h-6 text-[#ea580c] mx-auto" />
-            <p className="text-sm font-bold text-[#121110] dark:text-[#f5f2eb]">
+            <p className="text-sm font-bold text-[#131722] dark:text-[#e5e5e5]">
               Indikator tidak ditemukan di tab {activeCategoryTab === 'zona' ? 'Zona' : 'Trend'}
             </p>
-            <p className="text-xs text-[#716d66] dark:text-[#a69e91]">
+            <p className="text-xs text-[#737373] dark:text-[#8a8a8a]">
               {otherCategoryMatchCount > 0
                 ? `Ditemukan ${otherCategoryMatchCount} indikator yang cocok di tab ${otherCategoryTab === 'zona' ? 'Zona' : 'Trend'}.`
                 : `Tidak ada indikator yang cocok dengan kata kunci "${searchQuery}".`}
@@ -786,7 +785,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveCategoryTab(otherCategoryTab)}
-                  className="px-4 py-2 rounded-xl bg-[#ea580c] text-[#faf7ef] text-xs font-bold cursor-pointer hover:opacity-95 transition-opacity"
+                  className="px-4 py-2 rounded-xl bg-[#ea580c] text-[#ffffff] text-xs font-bold cursor-pointer hover:opacity-95 transition-opacity"
                 >
                   Lihat Tab {otherCategoryTab === 'zona' ? 'Zona' : 'Trend'} ({otherCategoryMatchCount})
                 </button>
@@ -794,7 +793,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="px-4 py-2 rounded-xl border border-[#d6ccb8] dark:border-[#37312a] bg-[#efe9dc] dark:bg-[#24201b] text-xs font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer hover:border-[#ea580c] transition-colors"
+                className="px-4 py-2 rounded-xl border border-[#e5e5e5] dark:border-[#363a45] bg-[#f0f0f0] dark:bg-[#2a2e39] text-xs font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer hover:border-[#ea580c] transition-colors"
               >
                 Reset Pencarian
               </button>
@@ -807,8 +806,8 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
               key={item.id}
               className={`rounded-2xl border transition-colors overflow-hidden flex flex-col ${
                 item.isActive
-                  ? 'bg-[#faf7ef] dark:bg-[#161412] border-[#cbbda3] dark:border-[#3e372f]'
-                  : 'bg-[#faf7ef] dark:bg-[#161412] border-[#ded6c5] dark:border-[#2c2823]'
+                  ? 'bg-[#ffffff] dark:bg-[#131722] border-[#d4d4d4] dark:border-[#363a45]'
+                  : 'bg-[#ffffff] dark:bg-[#131722] border-[#e5e5e5] dark:border-[#2a2e39]'
               }`}
             >
               {/* Card Header: Title, Subtitle, Gear & Switch */}
@@ -822,18 +821,18 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                       className={`text-[13px] sm:text-sm font-bold font-mono-num tracking-tight uppercase leading-none truncate ${
                         item.isActive
                           ? 'text-[#ea580c] dark:text-[#fb923c]'
-                          : 'text-[#121110] dark:text-[#f5f2eb]'
+                          : 'text-[#131722] dark:text-[#e5e5e5]'
                       }`}
                     >
                       {item.title}
                     </span>
                     {item.isActive && (
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono-num font-bold uppercase tracking-wider bg-[#efe9dc] dark:bg-[#24201b] border border-[#d6ccb8] dark:border-[#37312a] text-[#544d42] dark:text-[#d6cfc4] shrink-0">
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono-num font-bold uppercase tracking-wider bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] text-[#525252] dark:text-[#e5e5e5] shrink-0">
                         Aktif
                       </span>
                     )}
                   </div>
-                  <p className="text-[11.5px] sm:text-xs text-[#716d66] dark:text-[#a69e91] truncate font-sans leading-tight">
+                  <p className="text-[11.5px] sm:text-xs text-[#737373] dark:text-[#8a8a8a] truncate font-sans leading-tight">
                     {item.subtitle}
                   </p>
                 </div>
@@ -847,7 +846,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                     onClick={() => onOpenSmcModal?.(item.tab)}
                     title={`Atur detail indikator ${item.title}`}
                     aria-label={`Atur detail indikator ${item.title}`}
-                    className="w-10 h-10 rounded-xl flex items-center justify-center fintech-pill-inactive hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] transition-all cursor-pointer active:scale-95"
+                    className="w-10 h-10 rounded-xl flex items-center justify-center fintech-pill-inactive hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] transition-all cursor-pointer active:scale-95"
                   >
                     <Settings className="w-4 h-4" />
                   </button>
@@ -860,7 +859,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                     className={`relative w-13 h-7.5 p-1 rounded-full transition-colors cursor-pointer flex items-center border active:scale-95 ${
                       item.isActive
                         ? 'bg-[#ea580c] border-[#ea580c]'
-                        : 'bg-[#e4ddd0] dark:bg-[#2a2621] border-[#d0c7b7] dark:border-[#3a342e]'
+                        : 'bg-[#f0f0f0] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#363a45]'
                     }`}
                   >
                     <span
@@ -890,14 +889,14 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedStrategyId(item.id)}
-                className="w-full min-h-[44px] px-3.5 sm:px-4 py-2 border-t border-[#e5decb] dark:border-[#25211c] flex items-center justify-between gap-2 text-left hover:bg-[#f3ede0] dark:hover:bg-[#1c1916] transition-colors cursor-pointer group"
+                className="w-full min-h-[44px] px-3.5 sm:px-4 py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex items-center justify-between gap-2 text-left hover:bg-[#f5f5f5] dark:hover:bg-[#1e222d] transition-colors cursor-pointer group"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <BookOpen className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                  <span className="text-[11.5px] font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                  <span className="text-[11.5px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                     Tips &amp; Strategi ICT
                   </span>
-                  <span className="hidden sm:inline-block text-[10px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] truncate">
+                  <span className="hidden sm:inline-block text-[10px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] truncate">
                     · {INDICATOR_STRATEGY_GUIDES[item.id].ictTerm}
                   </span>
                 </div>
@@ -906,7 +905,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   <span className="text-[10px] font-mono-num font-bold text-[#089981] dark:text-[#34d399]">
                     R:R {INDICATOR_STRATEGY_GUIDES[item.id].rrEstimate}
                   </span>
-                  <ChevronRight className="w-4 h-4 text-[#716d66] dark:text-[#a69e91] group-hover:translate-x-0.5 group-hover:text-[#ea580c] transition-all" />
+                  <ChevronRight className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] group-hover:translate-x-0.5 group-hover:text-[#ea580c] transition-all" />
                 </div>
               </button>
             </article>

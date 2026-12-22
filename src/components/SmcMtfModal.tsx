@@ -1290,10 +1290,10 @@ function SessionTimeInput({
             (e.target as HTMLInputElement).blur();
           }
         }}
-        className="w-[44px] text-center bg-transparent border-none text-xs font-mono font-bold text-[#121110] dark:text-[#f5f2eb] focus:outline-none p-0 selection:bg-[#ea580c]/20"
+        className="w-[44px] text-center bg-transparent border-none text-xs font-mono font-bold text-[#131722] dark:text-[#e5e5e5] focus:outline-none p-0 selection:bg-[#ea580c]/20"
         placeholder={defaultStart}
       />
-      <span className="text-[#716d66] dark:text-[#a69e91] text-xs font-mono font-bold select-none">-</span>
+      <span className="text-[#737373] dark:text-[#8a8a8a] text-xs font-mono font-bold select-none">-</span>
       <input
         type="text"
         inputMode="numeric"
@@ -1311,7 +1311,7 @@ function SessionTimeInput({
             (e.target as HTMLInputElement).blur();
           }
         }}
-        className="w-[44px] text-center bg-transparent border-none text-xs font-mono font-bold text-[#121110] dark:text-[#f5f2eb] focus:outline-none p-0 selection:bg-[#ea580c]/20"
+        className="w-[44px] text-center bg-transparent border-none text-xs font-mono font-bold text-[#131722] dark:text-[#e5e5e5] focus:outline-none p-0 selection:bg-[#ea580c]/20"
         placeholder={defaultEnd}
       />
     </div>
@@ -1390,10 +1390,10 @@ function RallyModuleMtfSelector({
     <div className="rounded-xl fintech-subcard p-2.5 space-y-2">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <span className="text-[10px] font-black uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb] font-mono-num block truncate">
+          <span className="text-[10px] font-black uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] font-mono-num block truncate">
             {label}
           </span>
-          <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-mono-num block truncate mt-0.5">
+          <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-mono-num block truncate mt-0.5">
             {summaryText}
           </span>
         </div>
@@ -1404,7 +1404,7 @@ function RallyModuleMtfSelector({
             className={`h-7 px-2 rounded-lg border flex items-center gap-1 text-[10px] font-mono-num cursor-pointer whitespace-nowrap transition-all ${
               hasChart
                 ? `${BTN_ACTIVE_FINTECH} font-extrabold`
-                : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] font-bold'
+                : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] font-bold'
             }`}
           >
             <span>Chart</span>
@@ -1439,7 +1439,7 @@ function RallyModuleMtfSelector({
               className={`h-8 px-2.5 rounded-xl border flex items-center justify-between gap-1 text-[10.5px] font-mono-num cursor-pointer transition-all ${
                 isSelected
                   ? `${BTN_ACTIVE_FINTECH} font-extrabold`
-                  : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                  : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
               <span className="font-bold">{tf.label}</span>
@@ -1513,11 +1513,11 @@ function QuickPresetCard({
   return (
     <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
       <div className="min-w-0">
-        <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#121110] dark:text-[#f5f2eb]">
+        <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#131722] dark:text-[#e5e5e5]">
           {title}
         </h4>
         {subtitle && (
-          <p className="text-[10px] text-[#716d66] dark:text-[#a69e91] mt-0.5">
+          <p className="text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-0.5">
             {subtitle}
           </p>
         )}
@@ -1531,7 +1531,7 @@ function QuickPresetCard({
             className={`h-8 w-full min-w-0 px-2 md:px-2.5 rounded-xl border flex items-center justify-between gap-1 text-[10px] md:text-[10.5px] font-mono-num font-bold whitespace-nowrap cursor-pointer transition-all ${
               item.isActive
                 ? BTN_ACTIVE_FINTECH
-                : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
             }`}
           >
             <span className="truncate">{item.label}</span>
@@ -1605,10 +1605,10 @@ function ChartIndicatorMtfSection({
       <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <h3 className="text-[11px] font-black uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb] font-mono-num truncate">
+            <h3 className="text-[11px] font-black uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] font-mono-num truncate">
               {title}
             </h3>
-            <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-mono-num block truncate mt-0.5">
+            <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-mono-num block truncate mt-0.5">
               {selectedTfs.length > 0
                 ? `${selectedTfs.length} TF aktif: ${selectedTfs.map(formatChartTfShortLabel).join(', ')}`
                 : subtitle}
@@ -1621,7 +1621,7 @@ function ChartIndicatorMtfSection({
               className={`h-7 px-2 rounded-lg border flex items-center gap-1 text-[10px] font-mono-num cursor-pointer whitespace-nowrap transition-all ${
                 isDefaultSelected
                   ? `${BTN_ACTIVE_FINTECH} font-extrabold`
-                  : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] font-bold'
+                  : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] font-bold'
               }`}
             >
               <span>Bawaan</span>
@@ -1662,7 +1662,7 @@ function ChartIndicatorMtfSection({
               className={`h-8 px-2.5 rounded-xl border flex items-center justify-between gap-1 text-[10.5px] font-mono-num cursor-pointer transition-all ${
                 isSelected
                   ? `${BTN_ACTIVE_FINTECH} font-extrabold`
-                  : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                  : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
               <span className="font-bold">{tf.label}</span>
@@ -1709,10 +1709,10 @@ function ChartIndicatorMtfSection({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-[11px] text-[#121110] dark:text-[#f5f2eb]">
+                  <span className="font-bold text-[11px] text-[#131722] dark:text-[#e5e5e5]">
                     Gaya TF {tfLabel}
                   </span>
-                  <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-mono-num truncate">
+                  <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-mono-num truncate">
                     {tfHuman}
                   </span>
                 </div>
@@ -1720,9 +1720,9 @@ function ChartIndicatorMtfSection({
                 {rows.map((row) => (
                   <div
                     key={row.labelPrefix}
-                    className="flex items-center justify-between pt-1.5 border-t border-[#e5ded1] dark:border-[#302b26] gap-2"
+                    className="flex items-center justify-between pt-1.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] gap-2"
                   >
-                    <span className="text-[10px] font-medium text-[#716d66] dark:text-[#a69e91]">
+                    <span className="text-[10px] font-medium text-[#737373] dark:text-[#8a8a8a]">
                       {styleSpec.fixedColorSectionLabel || `${row.labelPrefix} ${tfLabel}`}
                     </span>
                     <div
@@ -1744,7 +1744,7 @@ function ChartIndicatorMtfSection({
                             className={`flex items-center ${c.compact ? 'gap-0.5' : 'gap-1'}`}
                             title={`${c.titlePrefix} ${tfLabel}`}
                           >
-                            <span className="text-[9px] text-[#716d66] dark:text-[#a69e91] font-mono-num font-bold">
+                            <span className="text-[9px] text-[#737373] dark:text-[#8a8a8a] font-mono-num font-bold">
                               {c.showHexLabel ? colVal.toUpperCase() : c.label}
                             </span>
                             <ColorPickerButton
@@ -1761,7 +1761,7 @@ function ChartIndicatorMtfSection({
                               modalTitle={`${c.modalTitlePrefix} ${tfLabel}`}
                               className={`${
                                 c.compact ? 'w-4 h-4' : 'w-5 h-5'
-                              } border border-[#ded6c5] dark:border-[#302b26] cursor-pointer rounded-md disabled:opacity-40`}
+                              } border border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer rounded-md disabled:opacity-40`}
                             />
                           </div>
                         );
@@ -1771,8 +1771,8 @@ function ChartIndicatorMtfSection({
                 ))}
 
                 {fontSchema && styleSpec.fontSizeLabel && (
-                  <div className="flex items-center justify-between pt-1.5 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="text-[10px] font-medium text-[#716d66] dark:text-[#a69e91]">
+                  <div className="flex items-center justify-between pt-1.5 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="text-[10px] font-medium text-[#737373] dark:text-[#8a8a8a]">
                       {styleSpec.fontSizeLabel} {tfLabel}
                     </span>
                     <NumberStepper
@@ -1875,10 +1875,9 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
       animate={{ x: '0%', opacity: 1 }}
       exit={{ x: '100%', opacity: 0.95 }}
       transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-[105] bg-[#f6f2e9] dark:bg-[#0f0e0d] flex flex-col w-full h-full overflow-hidden select-none will-change-transform font-['Plus_Jakarta_Sans',sans-serif]"
+      className="fixed inset-0 z-[105] bg-[#ffffff] dark:bg-[#131722] flex flex-col w-full h-full overflow-hidden select-none will-change-transform font-['Plus_Jakarta_Sans',sans-serif]"
     >
       {/* Background Ledger Lines Texture */}
-      <div className="absolute inset-0 pointer-events-none opacity-15 dark:opacity-5 editorial-ledger-lines z-0" />
 
       {/* Floating Split-Capsule Full-Screen Header */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
@@ -1888,7 +1887,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive rounded-full active:scale-95 flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer"
+              className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive rounded-full active:scale-95 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer"
               title="Kembali"
               aria-label="Kembali"
             >
@@ -1899,7 +1898,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                 {currentMeta.badge}
               </span>
-              <h2 className="text-[12.5px] sm:text-sm font-black font-sans tracking-tight uppercase truncate text-[#121110] dark:text-[#f5f2eb] leading-tight">
+              <h2 className="text-[12.5px] sm:text-sm font-black font-sans tracking-tight uppercase truncate text-[#131722] dark:text-[#e5e5e5] leading-tight">
                 {currentMeta.title.replace(/^PENGATURAN\s+/i, '')}
               </h2>
             </div>
@@ -1939,7 +1938,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
       {/* Full-Screen Body: Only renders the specific indicator's settings */}
       <div
         id="smc_mtf_modal_container"
-        className="flex-1 overflow-y-auto overscroll-contain relative z-10 bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] pt-[calc(62px+max(10px,env(safe-area-inset-top,10px)))] pb-[88px]"
+        className="flex-1 overflow-y-auto overscroll-contain relative z-10 bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] pt-[calc(62px+max(10px,env(safe-area-inset-top,10px)))] pb-[88px]"
       >
         <div className="max-w-4xl mx-auto w-full p-4 space-y-4 text-xs">
           {/* 1. ORDER BLOCK & BREAKER BLOCK */}
@@ -1973,7 +1972,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* OB & BB Settings */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     Deteksi & Logika
                   </h4>
 
@@ -2049,7 +2048,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     Tampilan & Batas Area
                   </h4>
 
@@ -2132,7 +2131,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     Filter & Mitigasi
                   </h4>
 
@@ -2192,7 +2191,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     <div className="flex items-center justify-between pl-4 border-l-2 border-[#ea580c]/35">
                       <div>
                         <span className="block font-medium">Custom Length</span>
-                        <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Periode lookback bar kustom</span>
+                        <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Periode lookback bar kustom</span>
                       </div>
                       <NumberStepper
                         min={3}
@@ -2215,14 +2214,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     Batas & Warna Level
                   </h4>
 
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="block font-medium">Maksimal Buy Liquidity (Bullish)</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Batas level likuiditas sisi beli</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Batas level likuiditas sisi beli</span>
                     </div>
                     <NumberStepper
                       min={1}
@@ -2235,7 +2234,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="block font-medium">Maksimal Sell Liquidity (Bearish)</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Batas level likuiditas sisi jual</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Batas level likuiditas sisi jual</span>
                     </div>
                     <NumberStepper
                       min={1}
@@ -2245,7 +2244,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <span>Gaya Garis Likuiditas</span>
                     <ProfessionalSelect
                       title="GAYA GARIS LEVEL LIKUIDITAS"
@@ -2293,7 +2292,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     Metode Break & Filter
                   </h4>
 
@@ -2362,7 +2361,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     Batas & Warna FVG
                   </h4>
 
@@ -2421,7 +2420,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* Column 1: Konfigurasi Sudut & Kanal */}
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     Konfigurasi Sudut & Kanal
                   </h4>
 
@@ -2450,7 +2449,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="block font-medium">Sudut Minimum (°)</span>
-                          <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Batas sudut kemiringan terendah</span>
+                          <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Batas sudut kemiringan terendah</span>
                         </div>
                         <NumberStepper
                           min={0}
@@ -2464,7 +2463,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="block font-medium">Sudut Maksimum (°)</span>
-                          <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Batas sudut kemiringan tertinggi</span>
+                          <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Batas sudut kemiringan tertinggi</span>
                         </div>
                         <NumberStepper
                           min={settings.anglATL || 0}
@@ -2480,7 +2479,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="block font-medium">Jarak Garis Paralel (%)</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Deviasi lebar garis kanal paralel</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Deviasi lebar garis kanal paralel</span>
                     </div>
                     <NumberStepper
                       min={0.05}
@@ -2505,14 +2504,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
                 {/* Column 2: Batasan & Tampilan Garis */}
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     Batasan & Tampilan Garis
                   </h4>
 
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="block font-medium">Maksimal Bullish Trendlines</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Maksimal garis tren naik</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Maksimal garis tren naik</span>
                     </div>
                     <NumberStepper
                       min={1}
@@ -2525,7 +2524,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="block font-medium">Maksimal Bearish Trendlines</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Maksimal garis tren turun</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Maksimal garis tren turun</span>
                     </div>
                     <NumberStepper
                       min={1}
@@ -2535,7 +2534,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <span>Gaya Garis Trendline</span>
                     <ProfessionalSelect
                       title="GAYA GARIS TRENDLINE"
@@ -2578,14 +2577,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     Pengaturan Swing & Filter
                   </h4>
 
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="block font-medium">Swing Detection Lookback</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Periode bar fractal swing anchor</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Periode bar fractal swing anchor</span>
                     </div>
                     <NumberStepper
                       min={3}
@@ -2609,7 +2608,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     <div className="flex items-center justify-between pl-4 border-l-2 border-[#ea580c]/35">
                       <div>
                         <span className="block font-medium">ATR Multiplier</span>
-                        <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Sensitivitas filter noise volatilitas</span>
+                        <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Sensitivitas filter noise volatilitas</span>
                       </div>
                       <NumberStepper
                         min={0.1}
@@ -2624,7 +2623,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="block font-medium">Perpanjang Garis (Bars)</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Panjang proyeksi horizontal ke depan</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Panjang proyeksi horizontal ke depan</span>
                     </div>
                     <NumberStepper
                       min={0}
@@ -2647,7 +2646,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     Level Fibonacci
                   </h4>
 
@@ -2682,7 +2681,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   </div>
 
                   <div className="flex items-center justify-between">
-                    <span className="text-[#121110] dark:text-[#f5f2eb] font-bold">0.705 (OTE Mid / Optimal Entry)</span>
+                    <span className="text-[#131722] dark:text-[#e5e5e5] font-bold">0.705 (OTE Mid / Optimal Entry)</span>
                     <input
                       type="checkbox"
                       checked={settings.showFib705Input !== false}
@@ -2711,7 +2710,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <span>Gaya Garis Fibonacci</span>
                     <ProfessionalSelect
                       title="GAYA GARIS LEVEL FIBONACCI"
@@ -2725,10 +2724,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
                       <span className="block font-medium">Ketebalan Garis</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Ketebalan garis level (1 = Halus & Rapi)</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Ketebalan garis level (1 = Halus & Rapi)</span>
                     </div>
                     <NumberStepper
                       min={1}
@@ -2777,8 +2776,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
                 {/* ZONA SESI KILLZONE */}
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <div className="flex items-center justify-between gap-2 flex-wrap border-b border-[#e5ded1] dark:border-[#302b26] pb-1.5">
-                    <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <div className="flex items-center justify-between gap-2 flex-wrap border-b border-[#e5e5e5] dark:border-[#2a2e39] pb-1.5">
+                    <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                       Zona Sesi (New York EST/EDT)
                     </h4>
                     <label className="font-bold text-[11px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0">
@@ -2845,14 +2844,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                                 value={(settings[kz.colKey] as string) || kz.defColor}
                                 onChange={(val) => updateSetting(kz.colKey, val)}
                                 modalTitle={`WARNA SESI ${(settings[kz.txtKey] as string) || kz.placeholder}`}
-                                className="w-5 h-5 border border-[#ded6c5] dark:border-[#302b26] cursor-pointer rounded-md shrink-0"
+                                className="w-5 h-5 border border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer rounded-md shrink-0"
                               />
                               <input
                                 type="text"
                                 value={(settings[kz.txtKey] as string) ?? kz.placeholder}
                                 onChange={(e) => updateSetting(kz.txtKey, e.target.value)}
                                 placeholder={kz.placeholder}
-                                className="flex-1 min-w-0 max-w-[195px] text-left text-[11px] font-mono font-bold fintech-input text-[#121110] dark:text-[#f5f2eb] rounded-md py-1 px-2 focus:outline-none focus:border-[#ea580c] truncate"
+                                className="flex-1 min-w-0 max-w-[195px] text-left text-[11px] font-mono font-bold fintech-input text-[#131722] dark:text-[#e5e5e5] rounded-md py-1 px-2 focus:outline-none focus:border-[#ea580c] truncate"
                               />
                             </div>
                             <SessionTimeInput
@@ -2863,7 +2862,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                               timezoneLabel={tzShortLabel}
                             />
                           </div>
-                          <div className="flex items-center justify-end text-[9.5px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
+                          <div className="flex items-center justify-end text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
                             <span>{secondaryLabel}</span>
                           </div>
                         </div>
@@ -2874,7 +2873,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
                 {/* TITIK PIVOT & TITIK TENGAH */}
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] border-b border-[#e5ded1] dark:border-[#302b26] pb-1.5">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] border-b border-[#e5e5e5] dark:border-[#2a2e39] pb-1.5">
                     Titik Pivot &amp; Titik Tengah
                   </h4>
 
@@ -2908,7 +2907,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <label className="font-bold text-[11px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
                       <input
                         type="checkbox"
@@ -2938,7 +2937,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <label className="font-bold text-[11px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
                       <input
                         type="checkbox"
@@ -2957,7 +2956,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="space-y-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="space-y-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] whitespace-nowrap">Perpanjang Garis</span>
                       <ProfessionalSelect
@@ -3017,7 +3016,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* 1. DETEKSI & ATURAN MSNR + 2. VISUALISASI & GAYA GARIS */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     1. Deteksi &amp; Aturan MSNR
                   </h4>
 
@@ -3040,7 +3039,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       <span className="block font-medium">
                         {settings.srMode !== 'pivot' ? 'Kedalaman Swing A / V' : 'Pivot Length (Swing)'}
                       </span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">
                         {settings.srMode !== 'pivot'
                           ? 'Jarak bar pembanding puncak A & lembah V'
                           : 'Panjang kiri/kanan pivot swing'}
@@ -3170,7 +3169,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     2. Visualisasi &amp; Gaya Garis
                   </h4>
 
@@ -3276,7 +3275,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       value={settings.srPoiTextColor || '#475569'}
                       onChange={(val) => updateSetting('srPoiTextColor', val)}
                       modalTitle="WARNA GARIS & LABEL POI"
-                      className="w-6 h-6 border border-[#ded6c5] dark:border-[#302b26] cursor-pointer rounded-md"
+                      className="w-6 h-6 border border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer rounded-md"
                     />
                   </div>
                 </div>
@@ -3316,14 +3315,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* 1. DETEKSI & VALIDASI MSNR OCL + 2. TAMPILAN VISUAL OCL */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     1. Deteksi &amp; Validasi MSNR OCL
                   </h4>
 
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="block font-medium">Minimal Candle Searah</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Jumlah candle sewarna pembentuk OCL (standar 2)</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Jumlah candle sewarna pembentuk OCL (standar 2)</span>
                     </div>
                     <NumberStepper
                       min={2}
@@ -3337,7 +3336,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="block font-medium">Min Kekuatan Body (× ATR)</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Filter body tipis/doji agar OCL valid</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Filter body tipis/doji agar OCL valid</span>
                     </div>
                     <NumberStepper
                       min={0}
@@ -3352,7 +3351,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="block font-medium">Maksimal Level per Sisi</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Batas Bullish &amp; Bearish OCL per TF</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Batas Bullish &amp; Bearish OCL per TF</span>
                     </div>
                     <NumberStepper
                       min={1}
@@ -3403,7 +3402,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     2. Tampilan Visual OCL
                   </h4>
 
@@ -3434,7 +3433,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="block font-medium">Ketebalan Zona (× ATR)</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Lebar kotak toleransi di sekitar seam OCL</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Lebar kotak toleransi di sekitar seam OCL</span>
                     </div>
                     <NumberStepper
                       min={0.05}
@@ -3529,7 +3528,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* 1. LOGIKA & PARAMETER DAILY BIAS + 2. TAMPILAN VISUAL */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     1. Metode &amp; Level Daily Bias
                   </h4>
 
@@ -3555,7 +3554,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="block font-medium">Histori Periode Ditampilkan</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Jumlah hari/periode terakhir di chart</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Jumlah hari/periode terakhir di chart</span>
                     </div>
                     <NumberStepper
                       min={1}
@@ -3607,8 +3606,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="pt-2 border-t border-[#ded6c5]/70 dark:border-[#302b26]/70 space-y-2.5">
-                    <span className="block font-bold text-[10.5px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <div className="pt-2 border-t border-[#e5e5e5]/70 dark:border-[#2a2e39]/70 space-y-2.5">
+                    <span className="block font-bold text-[10.5px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                       ICT Power of Three &amp; CRT Boxes
                     </span>
 
@@ -3648,7 +3647,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     2. Tampilan Visual Daily Bias
                   </h4>
 
@@ -3724,7 +3723,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       value={settings.dailyBiasNeutralColor || '#64748b'}
                       onChange={(val) => updateSetting('dailyBiasNeutralColor', val)}
                       modalTitle="WARNA NETRAL / 50% EQ"
-                      className="w-5 h-5 border border-[#ded6c5] dark:border-[#302b26] cursor-pointer rounded-md"
+                      className="w-5 h-5 border border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer rounded-md"
                     />
                   </div>
 
@@ -3734,7 +3733,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       value={settings.dailyBiasAccColor || '#64748b'}
                       onChange={(val) => updateSetting('dailyBiasAccColor', val)}
                       modalTitle="WARNA BOX AKUMULASI"
-                      className="w-5 h-5 border border-[#ded6c5] dark:border-[#302b26] cursor-pointer rounded-md"
+                      className="w-5 h-5 border border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer rounded-md"
                     />
                   </div>
 
@@ -3744,7 +3743,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       value={settings.dailyBiasManipColor || '#b07d4f'}
                       onChange={(val) => updateSetting('dailyBiasManipColor', val)}
                       modalTitle="WARNA BOX MANIPULASI"
-                      className="w-5 h-5 border border-[#ded6c5] dark:border-[#302b26] cursor-pointer rounded-md"
+                      className="w-5 h-5 border border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer rounded-md"
                     />
                   </div>
                 </div>
@@ -3788,12 +3787,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
               {/* PARAMETER ATR & SOURCE */}
               <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                   Parameter ATR &amp; Source
                 </h4>
 
                 <div className="flex items-center justify-between gap-2 py-0.5">
-                  <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">ATR Period</span>
+                  <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">ATR Period</span>
                   <NumberStepper
                     min={1}
                     max={100}
@@ -3804,8 +3803,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                  <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">ATR Multiplier</span>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">ATR Multiplier</span>
                   <NumberStepper
                     min={0.1}
                     max={10.0}
@@ -3817,8 +3816,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                  <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Source</span>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Source</span>
                   <ProfessionalSelect
                     title="SOURCE HARGA"
                     subtitle="Basis kalkulasi pita Up/Down Arus Trend"
@@ -3831,10 +3830,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                   <div>
-                    <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Change ATR Method?</span>
-                    <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Aktif: Wilder ATR (RMA) · Nonaktif: SMA(TR)</span>
+                    <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Change ATR Method?</span>
+                    <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Aktif: Wilder ATR (RMA) · Nonaktif: SMA(TR)</span>
                   </div>
                   <input
                     type="checkbox"
@@ -3844,10 +3843,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                   <div>
-                    <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Ikuti Warna Candle &amp; Tema</span>
-                    <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">
+                    <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Ikuti Warna Candle &amp; Tema</span>
+                    <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">
                       Otomatis menyesuaikan warna Up/Down sesuai candle &amp; tema chart
                     </span>
                   </div>
@@ -3918,14 +3917,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* 1. PARAMETER PROFIL + 2. TAMPILAN HISTOGRAM & POC */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     1. Parameter Profil &amp; Gelombang
                   </h4>
 
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="block">Pivot Zig-Zag Swing (Candles)</span>
-                      <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a]">
                         Panjang pivot Zig-Zag Swing High ↔ Swing Low pembentuk area
                       </span>
                     </div>
@@ -3941,7 +3940,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="block">Resolusi Baris Harga</span>
-                      <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a]">
                         Jumlah tingkat bar horizontal per area
                       </span>
                     </div>
@@ -3957,7 +3956,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="block">Maksimum Area / Timeframe</span>
-                      <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a]">
                         Jumlah area profil terbaru yang ditampilkan
                       </span>
                     </div>
@@ -3972,7 +3971,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     2. Tampilan Histogram &amp; POC
                   </h4>
 
@@ -4029,7 +4028,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="block">Ikuti Warna Candle &amp; Tema</span>
-                      <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a]">
                         Otomatis menyesuaikan warna Buy/Sell, POC &amp; kotak sesuai tema chart
                       </span>
                     </div>
@@ -4093,12 +4092,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* 1. PARAMETER ENGINE + 2. GAYA GARIS & SINYAL */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     1. Parameter Engine &amp; Smoothing
                   </h4>
 
                   <div className="flex items-center justify-between gap-2 py-0.5">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Smoothing Length</span>
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Smoothing Length</span>
                     <NumberStepper
                       min={1}
                       max={50}
@@ -4109,8 +4108,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Multiplier</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Multiplier</span>
                     <NumberStepper
                       min={1}
                       max={10}
@@ -4122,8 +4121,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Source</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Source</span>
                     <ProfessionalSelect
                       title="SOURCE HARGA"
                       subtitle="Sumber harga untuk perhitungan Overbought / Oversold Engine"
@@ -4136,10 +4135,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Repainting Smoothing</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Repainting Smoothing</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">
                         ON: kurva halus historis · OFF: fixed no-repaint
                       </span>
                     </div>
@@ -4153,12 +4152,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     2. Gaya Garis &amp; Sinyal
                   </h4>
 
                   <div className="flex items-center justify-between gap-2 py-0.5">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Master: Tampilkan Engine</span>
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Master: Tampilkan Engine</span>
                     <input
                       type="checkbox"
                       checked={Boolean(settings.showObOs)}
@@ -4167,8 +4166,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Line Width</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Line Width</span>
                     <NumberStepper
                       min={1}
                       max={7}
@@ -4180,10 +4179,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Sinyal Dot Crossover / Under</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Titik ekstrem di bawah low / di atas high</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Sinyal Dot Crossover / Under</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Titik ekstrem di bawah low / di atas high</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4193,10 +4192,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Label SELL / SIDEWAYS / BUY</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Label zona pada candle terakhir</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Label SELL / SIDEWAYS / BUY</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Label zona pada candle terakhir</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4263,14 +4262,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* 1. PARAMETER DETEKSI ZIGZAG + 2. GAYA VISUAL */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     1. Parameter Deteksi &amp; Kategori Motif
                   </h4>
 
                   <div className="flex items-center justify-between gap-2 py-0.5">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Depth</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Lebih kecil = lebih banyak motif pola</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Depth</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Lebih kecil = lebih banyak motif pola</span>
                     </div>
                     <NumberStepper
                       min={2}
@@ -4282,10 +4281,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Minimum Swing (%)</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Filter deviasi swing (0 = semua)</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Minimum Swing (%)</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Filter deviasi swing (0 = semua)</span>
                     </div>
                     <NumberStepper
                       min={0}
@@ -4298,10 +4297,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Toleransi Rasio Fib</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Default 12% sesuai kalibrasi 38 motif</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Toleransi Rasio Fib</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Default 12% sesuai kalibrasi 38 motif</span>
                     </div>
                     <NumberStepper
                       min={3}
@@ -4314,10 +4313,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Deteksi Pola Forming</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Tampilkan pola berjalan (garis putus) sebelum fix</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Deteksi Pola Forming</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Tampilkan pola berjalan (garis putus) sebelum fix</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4327,12 +4326,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="pt-2 border-t border-[#e5ded1] dark:border-[#302b26] space-y-2">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                  <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                       Aktifkan Kategori Motif
                     </span>
                     <label className="flex items-center justify-between gap-2 cursor-pointer">
-                      <span className="text-xs font-medium text-[#121110] dark:text-[#f5f2eb]">
+                      <span className="text-xs font-medium text-[#131722] dark:text-[#e5e5e5]">
                         Harmonic Patterns (22 motif)
                       </span>
                       <input
@@ -4343,7 +4342,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </label>
                     <label className="flex items-center justify-between gap-2 cursor-pointer">
-                      <span className="text-xs font-medium text-[#121110] dark:text-[#f5f2eb]">
+                      <span className="text-xs font-medium text-[#131722] dark:text-[#e5e5e5]">
                         Reversal Chart Patterns (10 motif)
                       </span>
                       <input
@@ -4354,7 +4353,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </label>
                     <label className="flex items-center justify-between gap-2 cursor-pointer">
-                      <span className="text-xs font-medium text-[#121110] dark:text-[#f5f2eb]">
+                      <span className="text-xs font-medium text-[#131722] dark:text-[#e5e5e5]">
                         Continuation Chart Patterns (6 motif)
                       </span>
                       <input
@@ -4368,12 +4367,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     2. Tampilan Visual &amp; Rasio
                   </h4>
 
                   <div className="flex items-center justify-between gap-2 py-0.5">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Master: Tampilkan Patterns</span>
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Master: Tampilkan Patterns</span>
                     <input
                       type="checkbox"
                       checked={Boolean(settings.showButterfly)}
@@ -4382,8 +4381,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Jumlah di Chart</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Jumlah di Chart</span>
                     <NumberStepper
                       min={1}
                       max={100}
@@ -4394,10 +4393,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Label Nama Motif Pola</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Badge nama motif (Bat, Gartley, Double Top, dll)</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Label Nama Motif Pola</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Badge nama motif (Bat, Gartley, Double Top, dll)</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4407,10 +4406,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Fill Sayap &amp; Area Pola</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Arsir sayap harmonik &amp; area envelope pola</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Fill Sayap &amp; Area Pola</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Arsir sayap harmonik &amp; area envelope pola</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4420,10 +4419,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Label Rasio Fibonacci</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Angka rasio XB, AC, BD &amp; XD pada sayap pola</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Label Rasio Fibonacci</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Angka rasio XB, AC, BD &amp; XD pada sayap pola</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4433,10 +4432,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Kotak Zona PRZ / Entry (POI)</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Area PRZ harmonik &amp; entry breakout chart pattern</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Kotak Zona PRZ / Entry (POI)</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Area PRZ harmonik &amp; entry breakout chart pattern</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4446,10 +4445,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Garis Invalid &amp; Label Merah</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Batas pembatalan pola (• Invalid / SL)</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Garis Invalid &amp; Label Merah</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Batas pembatalan pola (• Invalid / SL)</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4459,10 +4458,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Target TP (0.382/0.618 &amp; 1.0/1.618)</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Garis target TP1 &amp; TP2 dari titik entry</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Target TP (0.382/0.618 &amp; 1.0/1.618)</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Garis target TP1 &amp; TP2 dari titik entry</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4472,10 +4471,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Panah Reversal di Titik D</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Arah proyeksi Bullish / Bearish dari PRZ / Entry</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Panah Reversal di Titik D</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Arah proyeksi Bullish / Bearish dari PRZ / Entry</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4489,19 +4488,19 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
               {/* 3. FILTER DAFTAR 38 MOTIF POLA */}
               <div className="fintech-card p-3.5 rounded-xl space-y-3">
-                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                   <div>
-                    <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                    <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                       3. Filter Individual 38 Motif Pola
                     </h4>
-                    <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">
+                    <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">
                       Semua pola yang sudah terbentuk tetap permanen di chart (tidak hilang)
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => updateSetting('patternDisabledIds', [])}
-                    className="px-2.5 py-1 rounded-md text-[10px] font-bold font-mono-num bg-[#f0ebe0] dark:bg-[#23201c] text-[#121110] dark:text-[#f5f2eb] hover:bg-[#e5ded1] dark:hover:bg-[#302b26] cursor-pointer"
+                    className="px-2.5 py-1 rounded-md text-[10px] font-bold font-mono-num bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39] cursor-pointer"
                   >
                     Aktifkan Semua
                   </button>
@@ -4518,7 +4517,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   const disabledSet = new Set<number>(settings.patternDisabledIds ?? []);
                   return (
                     <div key={cat} className="space-y-1.5">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                         {catTitle}
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
@@ -4529,8 +4528,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                               key={pat.id}
                               className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[11px] cursor-pointer transition-colors ${
                                 enabled
-                                  ? 'bg-[#faf7ef] dark:bg-[#1e1b18] border-[#ded6c5] dark:border-[#302b26] text-[#121110] dark:text-[#f5f2eb]'
-                                  : 'bg-transparent border-[#e5ded1]/60 dark:border-[#302b26]/50 text-[#a89e8c] dark:text-[#716d66]'
+                                  ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
+                                  : 'bg-transparent border-[#e5e5e5]/60 dark:border-[#2a2e39]/50 text-[#8a8a8a] dark:text-[#737373]'
                               }`}
                             >
                               <input
@@ -4593,12 +4592,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
               {/* 1. TAMPILAN VISUAL SIMPLE */}
               <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                   1. Pengaturan Tampilan
                 </h4>
 
                 <div className="flex items-center justify-between gap-2 py-0.5">
-                  <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Filter Sinyal</span>
+                  <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Filter Sinyal</span>
                   <ProfessionalSelect
                     title="FILTER SINYAL POLA"
                     subtitle="Saring berdasarkan konfluensi zona SMC/ICT"
@@ -4613,8 +4612,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                  <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Jumlah Maks. per TF</span>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Jumlah Maks. per TF</span>
                   <NumberStepper
                     min={4}
                     max={80}
@@ -4625,8 +4624,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                  <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Format Label</span>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Format Label</span>
                   <div className="flex items-center gap-1">
                     {(['SHORT', 'FULL'] as const).map((m) => (
                       <button
@@ -4635,8 +4634,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                         onClick={() => updateSetting('candlePatternLabelMode', m)}
                         className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold font-mono-num cursor-pointer transition-colors ${
                           (settings.candlePatternLabelMode || 'SHORT') === m
-                            ? 'bg-[#121110] dark:bg-[#f0ebe0] text-[#f6f2e9] dark:text-[#121110]'
-                            : 'text-[#716d66] dark:text-[#a69e91] hover:bg-black/5 dark:hover:bg-white/10'
+                            ? 'bg-[#131722] dark:bg-[#f0f0f0] text-[#ffffff] dark:text-[#131722]'
+                            : 'text-[#737373] dark:text-[#8a8a8a] hover:bg-black/5 dark:hover:bg-white/10'
                         }`}
                       >
                         {m === 'SHORT' ? 'Kode' : 'Lengkap'}
@@ -4645,8 +4644,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   </div>
                 </div>
 
-                <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26] cursor-pointer">
-                  <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilkan Label Timeframe</span>
+                <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer">
+                  <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilkan Label Timeframe</span>
                   <input
                     type="checkbox"
                     checked={settings.candlePatternShowTimeframe !== false}
@@ -4655,8 +4654,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
                 </label>
 
-                <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26] cursor-pointer">
-                  <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Kotak Multi-Candle / Inside Bar</span>
+                <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer">
+                  <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Kotak Multi-Candle / Inside Bar</span>
                   <input
                     type="checkbox"
                     checked={Boolean(settings.candlePatternShowBoxes)}
@@ -4665,8 +4664,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
                 </label>
 
-                <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26] cursor-pointer">
-                  <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Garis 50% CE</span>
+                <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer">
+                  <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Garis 50% CE</span>
                   <input
                     type="checkbox"
                     checked={Boolean(settings.candlePatternShowCeLine)}
@@ -4678,19 +4677,19 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
               {/* 2. DAFTAR 10 POLA CANDLESTICK */}
               <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                     2. Pilih Pola ({CANDLE_PATTERN_REGISTRY.length - (settings.candlePatternDisabledIds?.length || 0)}/{CANDLE_PATTERN_REGISTRY.length})
                   </h4>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => updateSetting('candlePatternDisabledIds', [])}
-                      className="px-2 py-0.5 rounded text-[10px] font-bold text-[#121110] dark:text-[#f0ebe0] hover:text-[#ea580c] cursor-pointer"
+                      className="px-2 py-0.5 rounded text-[10px] font-bold text-[#131722] dark:text-[#f0f0f0] hover:text-[#ea580c] cursor-pointer"
                     >
                       Semua
                     </button>
-                    <span className="text-[#d2c9b8] dark:text-[#3d3730]">|</span>
+                    <span className="text-[#e5e5e5] dark:text-[#363a45]">|</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -4715,7 +4714,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                         key={pat.id}
                         className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border cursor-pointer transition-colors ${
                           isChecked
-                            ? 'border-[#e5ded1] dark:border-[#302b26] bg-[#f6f2e9]/60 dark:bg-[#11100e]/60'
+                            ? 'border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff]/60 dark:bg-[#11100e]/60'
                             : 'border-transparent opacity-50'
                         }`}
                       >
@@ -4730,10 +4729,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                           }}
                           className="w-3.5 h-3.5 accent-[#ea580c] shrink-0"
                         />
-                        <span className="text-[11px] font-medium text-[#121110] dark:text-[#f5f2eb] truncate flex-1">
+                        <span className="text-[11px] font-medium text-[#131722] dark:text-[#e5e5e5] truncate flex-1">
                           {pat.name}
                         </span>
-                        <span className="text-[9.5px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] shrink-0">
+                        <span className="text-[9.5px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] shrink-0">
                           {pat.shortCode}
                         </span>
                       </label>
@@ -4781,12 +4780,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* 1. PARAMETER STANDAR OMA ALLY + 2. KOMPONEN GARIS & TAMPILAN */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     1. Parameter Indikator BBMA (Standar Oma Ally)
                   </h4>
 
                   <div className="flex items-center justify-between gap-2 py-0.5">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Bollinger Bands Period</span>
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Bollinger Bands Period</span>
                     <NumberStepper
                       min={5}
                       max={100}
@@ -4797,8 +4796,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">BB Deviation</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">BB Deviation</span>
                     <NumberStepper
                       min={0.5}
                       max={5}
@@ -4809,8 +4808,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">LWMA Cepat (High &amp; Low)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">LWMA Cepat (High &amp; Low)</span>
                     <NumberStepper
                       min={2}
                       max={30}
@@ -4821,8 +4820,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">LWMA Lambat (High &amp; Low)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">LWMA Lambat (High &amp; Low)</span>
                     <NumberStepper
                       min={3}
                       max={60}
@@ -4833,8 +4832,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">EMA Trend Filter</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">EMA Trend Filter</span>
                     <NumberStepper
                       min={10}
                       max={200}
@@ -4845,8 +4844,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Ketebalan Garis</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Ketebalan Garis</span>
                     <NumberStepper
                       min={0.8}
                       max={4}
@@ -4860,12 +4859,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     2. Komponen Garis &amp; Panel MTF
                   </h4>
 
                   <div className="flex items-center justify-between gap-2 py-0.5">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Master: Tampilkan BBMA</span>
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Master: Tampilkan BBMA</span>
                     <input
                       type="checkbox"
                       checked={Boolean(settings.showBbma)}
@@ -4874,8 +4873,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Top / Mid / Low Bollinger Bands</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Top / Mid / Low Bollinger Bands</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowBands !== false}
@@ -4884,8 +4883,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Isian Channel BB &amp; Koridor MA 5/10</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Isian Channel BB &amp; Koridor MA 5/10</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowBbFill !== false}
@@ -4894,8 +4893,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">MA 5 High &amp; MA 10 High (LWMA)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 5 High &amp; MA 10 High (LWMA)</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowMaHigh !== false}
@@ -4904,8 +4903,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">MA 5 Low &amp; MA 10 Low (LWMA)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 5 Low &amp; MA 10 Low (LWMA)</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowMaLow !== false}
@@ -4914,8 +4913,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">EMA 50 (Tren Makro &amp; Zero Loss)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">EMA 50 (Tren Makro &amp; Zero Loss)</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowEma50 !== false}
@@ -4924,10 +4923,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Panel Ringkasan MTF SOP</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Kode REM/REE/RRE &amp; status tiap timeframe</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Panel Ringkasan MTF SOP</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Kode REM/REE/RRE &amp; status tiap timeframe</span>
                     </div>
                     <input
                       type="checkbox"
@@ -4942,12 +4941,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* 3. FILTER SETUP BBMA + 4. PALET WARNA GARIS MA/EMA */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     3. Filter Setup &amp; Sinyal BBMA Oma Ally
                   </h4>
 
                   <div className="flex items-center justify-between gap-2 py-0.5">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilkan Label Setup di Chart</span>
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilkan Label Setup di Chart</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowSignals !== false}
@@ -4956,8 +4955,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Extreme &amp; Extreme Magic (EXT / EXT★)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Extreme &amp; Extreme Magic (EXT / EXT★)</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowExtreme !== false}
@@ -4966,8 +4965,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">MHV (Market Hilang Volume)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MHV (Market Hilang Volume)</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowMhv !== false}
@@ -4976,8 +4975,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">CSK &amp; CSAK (Candlestick Arah Kukuh)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">CSK &amp; CSAK (Candlestick Arah Kukuh)</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowCsak !== false}
@@ -4986,8 +4985,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Momentum (CSM Close Luar BB)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Momentum (CSM Close Luar BB)</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowMomentum !== false}
@@ -4996,8 +4995,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Reentry (RE di MA 5/10)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Reentry (RE di MA 5/10)</span>
                     <input
                       type="checkbox"
                       checked={settings.bbmaShowReentry !== false}
@@ -5006,10 +5005,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
-                      <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Filter Zero Loss (Searah EMA 50)</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91]">Hanya tampilkan sinyal yang searah tren EMA 50</span>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Filter Zero Loss (Searah EMA 50)</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Hanya tampilkan sinyal yang searah tren EMA 50</span>
                     </div>
                     <input
                       type="checkbox"
@@ -5021,13 +5020,13 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     4. Palet Institusi (MA 5/10, Mid BB &amp; EMA 50)
                   </h4>
 
                   <div className="grid grid-cols-2 gap-2.5 pt-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">Mid BB (EQ 20)</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Mid BB (EQ 20)</span>
                       <ColorPickerButton
                         color={settings.bbmaBbMidColorTF1 || '#475569'}
                         onChange={(c) => updateSetting('bbmaBbMidColorTF1', c)}
@@ -5036,7 +5035,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">EMA 50</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">EMA 50</span>
                       <ColorPickerButton
                         color={settings.bbmaEma50Color || '#b07d4f'}
                         onChange={(c) => updateSetting('bbmaEma50Color', c)}
@@ -5045,7 +5044,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">MA 5 High</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 5 High</span>
                       <ColorPickerButton
                         color={settings.bbmaMa5HiColor || '#a85c60'}
                         onChange={(c) => updateSetting('bbmaMa5HiColor', c)}
@@ -5054,7 +5053,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">MA 10 High</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 10 High</span>
                       <ColorPickerButton
                         color={settings.bbmaMa10HiColor || '#b07d4f'}
                         onChange={(c) => updateSetting('bbmaMa10HiColor', c)}
@@ -5063,7 +5062,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">MA 5 Low</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 5 Low</span>
                       <ColorPickerButton
                         color={settings.bbmaMa5LoColor || '#52796f'}
                         onChange={(c) => updateSetting('bbmaMa5LoColor', c)}
@@ -5072,7 +5071,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#121110] dark:text-[#f5f2eb]">MA 10 Low</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 10 Low</span>
                       <ColorPickerButton
                         color={settings.bbmaMa10LoColor || '#475569'}
                         onChange={(c) => updateSetting('bbmaMa10LoColor', c)}
@@ -5168,12 +5167,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 />
 
                 <div className="fintech-card p-4 rounded-2xl space-y-3.5">
-                  <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div className="min-w-0">
-                      <h3 className="text-[13px] font-extrabold tracking-tight uppercase text-[#121110] dark:text-[#f5f2eb] font-mono-num leading-snug">
+                      <h3 className="text-[13px] font-extrabold tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] font-mono-num leading-snug">
                         Daftar Moving Average
                       </h3>
-                      <span className="text-[11px] text-[#716d66] dark:text-[#a69e91] font-mono-num tabular-nums block mt-0.5">
+                      <span className="text-[11px] text-[#737373] dark:text-[#8a8a8a] font-mono-num tabular-nums block mt-0.5">
                         {maList.length > 0
                           ? `${activeMaCount}/${maList.length} aktif · ${totalLineCount} garis MTF`
                           : 'Belum ada periode · Tekan Tambah'}
@@ -5193,7 +5192,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
                   {maList.length === 0 ? (
                     <div className="fintech-subcard p-4 rounded-xl flex flex-wrap items-center justify-between gap-3">
-                      <span className="text-[11.5px] text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[11.5px] text-[#737373] dark:text-[#8a8a8a]">
                         Belum ada periode Moving Average. Muat konfigurasi bawaan atau tambah periode baru.
                       </span>
                       <div className="flex items-center gap-2">
@@ -5244,7 +5243,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                               className="flex-1 min-w-0 text-left flex items-center gap-3 cursor-pointer"
                             >
                               {/* Left Symmetrical Color + Line Box */}
-                              <div className="w-11 h-11 rounded-xl border border-[#ded6c5] dark:border-[#36302a] bg-[#faf7ef] dark:bg-[#181614] flex flex-col items-center justify-center gap-1 shrink-0">
+                              <div className="w-11 h-11 rounded-xl border border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#1e222d] flex flex-col items-center justify-center gap-1 shrink-0">
                                 <span
                                   className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/20"
                                   style={{ backgroundColor: item.color }}
@@ -5261,13 +5260,13 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                               {/* Clean 2-Line Typographic Stack */}
                               <div className="min-w-0 flex-1 space-y-1">
                                 <div className="flex items-center gap-1.5 min-w-0">
-                                  <span className="font-mono-num font-black text-[13px] text-[#121110] dark:text-[#f5f2eb] tabular-nums shrink-0">
+                                  <span className="font-mono-num font-black text-[13px] text-[#131722] dark:text-[#e5e5e5] tabular-nums shrink-0">
                                     {shortType} {safePeriod}
                                   </span>
-                                  <span className="text-[#a69e91] shrink-0" aria-hidden="true">
+                                  <span className="text-[#8a8a8a] shrink-0" aria-hidden="true">
                                     ·
                                   </span>
-                                  <span className="text-[11px] font-mono-num tabular-nums uppercase text-[#716d66] dark:text-[#a69e91] truncate">
+                                  <span className="text-[11px] font-mono-num tabular-nums uppercase text-[#737373] dark:text-[#8a8a8a] truncate">
                                     {item.source} · {item.lineWidth}px
                                   </span>
                                 </div>
@@ -5284,10 +5283,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                                   >
                                     {tfSummary}
                                   </span>
-                                  <span className="text-[#a69e91] shrink-0" aria-hidden="true">
+                                  <span className="text-[#8a8a8a] shrink-0" aria-hidden="true">
                                     ·
                                   </span>
-                                  <span className="text-[#716d66] dark:text-[#a69e91] shrink-0">
+                                  <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">
                                     {itemShowLabel ? `Label ${itemFontSz}px` : 'Tanpa Label'}
                                   </span>
                                 </div>
@@ -5319,10 +5318,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                                 className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center ${
                                   isRowEnabled
                                     ? 'bg-[#ea580c] justify-end'
-                                    : 'bg-[#d5cbb8] dark:bg-[#3a342e] justify-start'
+                                    : 'bg-[#e5e5e5] dark:bg-[#363a45] justify-start'
                                 }`}
                               >
-                                <span className="w-5 h-5 rounded-full bg-[#faf7ef] shadow-sm block" />
+                                <span className="w-5 h-5 rounded-full bg-[#ffffff] shadow-sm block" />
                               </button>
                             </div>
                           </div>
@@ -5378,7 +5377,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* Group 1 & Group 3: Target & Liquidity + Clean Order Block */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     Target &amp; Liquidity (Rally Mode)
                   </h4>
 
@@ -5389,7 +5388,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
 
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilkan Magnet Target (Scalp &amp; Intraday)</span>
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilkan Magnet Target (Scalp &amp; Intraday)</span>
                     <input
                       type="checkbox"
                       checked={settings.rallyShowTargets !== false}
@@ -5398,8 +5397,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Sensitivitas Target Scalp (Dekat)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Sensitivitas Target Scalp (Dekat)</span>
                     <NumberStepper
                       min={2}
                       max={50}
@@ -5410,8 +5409,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Sensitivitas Target Intraday (Jauh)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Sensitivitas Target Intraday (Jauh)</span>
                     <NumberStepper
                       min={5}
                       max={120}
@@ -5422,8 +5421,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Ukuran Teks Target</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Ukuran Teks Target</span>
                     <ProfessionalSelect
                       value={settings.rallyTgtLblSize || 'Normal'}
                       onChange={(val) => updateSetting('rallyTgtLblSize', val as 'Tiny' | 'Small' | 'Normal' | 'Large')}
@@ -5439,7 +5438,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     Order Block (Clean Mode)
                   </h4>
 
@@ -5450,7 +5449,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
 
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilkan OB High Prob (Tanpa Noise)</span>
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilkan OB High Prob (Tanpa Noise)</span>
                     <input
                       type="checkbox"
                       checked={settings.rallyShowHighProbOb !== false}
@@ -5459,23 +5458,23 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Warna Sisi BUY OB</span>
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Warna Sisi BUY OB</span>
                     <ColorPickerButton
                       value={settings.rallyObBuyColor || '#22c55e'}
                       onChange={(c) => updateSetting('rallyObBuyColor', c)}
                       modalTitle="Warna Sisi BUY OB"
-                      className="w-6 h-6 border border-[#ded6c5] dark:border-[#302b26] rounded-md cursor-pointer shrink-0"
+                      className="w-6 h-6 border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md cursor-pointer shrink-0"
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Warna Sisi SELL OB</span>
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Warna Sisi SELL OB</span>
                     <ColorPickerButton
                       value={settings.rallyObSellColor || '#ef4444'}
                       onChange={(c) => updateSetting('rallyObSellColor', c)}
                       modalTitle="Warna Sisi SELL OB"
-                      className="w-6 h-6 border border-[#ded6c5] dark:border-[#302b26] rounded-md cursor-pointer shrink-0"
+                      className="w-6 h-6 border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md cursor-pointer shrink-0"
                     />
                   </div>
                 </div>
@@ -5484,7 +5483,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               {/* Group 4 & Group 2: Filter Tren (EMA) + Auto Fibonacci & OTE */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     Filter Tren (Moving Average)
                   </h4>
 
@@ -5542,12 +5541,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
                     return (
                       <div className="space-y-2.5 pt-1">
-                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                           <div className="min-w-0">
-                            <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb] font-mono-num block truncate">
+                            <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] font-mono-num block truncate">
                               Daftar Moving Average
                             </span>
-                            <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] font-mono-num tabular-nums block">
+                            <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] font-mono-num tabular-nums block">
                               {rallyMaList.length > 0
                                 ? `${activeRallyMaCount}/${rallyMaList.length} aktif · 17 tipe MA`
                                 : 'Belum ada garis MA · Tekan Tambah'}
@@ -5566,7 +5565,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
                         {rallyMaList.length === 0 ? (
                           <div className="fintech-subcard p-3 rounded-xl flex items-center justify-between gap-2">
-                            <span className="text-[10.5px] text-[#716d66] dark:text-[#a69e91]">
+                            <span className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a]">
                               Tambahkan minimal 1 garis MA untuk filter tren.
                             </span>
                             <button
@@ -5600,9 +5599,9 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                                         value={item.color}
                                         onChange={(c) => handleUpdateRallyMa(item.id, { color: c })}
                                         modalTitle={`Warna ${shortType} ${item.period}`}
-                                        className="w-5 h-5 border border-[#ded6c5] dark:border-[#302b26] rounded-md cursor-pointer shrink-0"
+                                        className="w-5 h-5 border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md cursor-pointer shrink-0"
                                       />
-                                      <span className="font-mono-num font-black text-[11px] text-[#121110] dark:text-[#f5f2eb] tabular-nums truncate">
+                                      <span className="font-mono-num font-black text-[11px] text-[#131722] dark:text-[#e5e5e5] tabular-nums truncate">
                                         {shortType} {item.period}
                                       </span>
                                     </div>
@@ -5612,7 +5611,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                                         aria-label={`Hapus ${shortType} ${item.period}`}
                                         title={`Hapus ${shortType} ${item.period}`}
                                         onClick={() => handleRemoveRallyMa(item.id)}
-                                        className="w-7 h-7 rounded-lg fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#dc2626] dark:hover:text-[#f87171] hover:border-[#dc2626]/40 flex items-center justify-center transition-colors cursor-pointer"
+                                        className="w-7 h-7 rounded-lg fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#dc2626] dark:hover:text-[#f87171] hover:border-[#dc2626]/40 flex items-center justify-center transition-colors cursor-pointer"
                                       >
                                         <Trash2 className="w-3.5 h-3.5 stroke-[1.5]" />
                                       </button>
@@ -5625,16 +5624,16 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                                         className={`w-9 h-5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center ${
                                           isRowEnabled
                                             ? 'bg-[#ea580c] justify-end'
-                                            : 'bg-[#d5cbb8] dark:bg-[#3a342e] justify-start'
+                                            : 'bg-[#e5e5e5] dark:bg-[#363a45] justify-start'
                                         }`}
                                       >
-                                        <span className="w-4 h-4 rounded-full bg-[#faf7ef] shadow-sm block" />
+                                        <span className="w-4 h-4 rounded-full bg-[#ffffff] shadow-sm block" />
                                       </button>
                                     </div>
                                   </div>
 
                                   <div className="space-y-1.5">
-                                    <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                                    <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                                       Jenis Moving Average
                                     </span>
                                     <ProfessionalSelect
@@ -5644,13 +5643,13 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                                       onChange={(val) =>
                                         handleUpdateRallyMa(item.id, { type: val as MovingAverageType })
                                       }
-                                      buttonClassName="!h-9 !text-[10.5px] !bg-[#faf7ef] dark:!bg-[#181614] !border-[#d6cbb6] dark:!border-[#36302a]"
+                                      buttonClassName="!h-9 !text-[10.5px] !bg-[#ffffff] dark:!bg-[#1e222d] !border-[#e5e5e5] dark:!border-[#363a45]"
                                     />
                                   </div>
 
                                   <div className="grid grid-cols-2 gap-2">
                                     <div className="space-y-1 min-w-0">
-                                      <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block truncate">
+                                      <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block truncate">
                                         Periode
                                       </span>
                                       <NumberStepper
@@ -5667,7 +5666,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                                       />
                                     </div>
                                     <div className="space-y-1 min-w-0">
-                                      <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block truncate">
+                                      <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block truncate">
                                         Sumber
                                       </span>
                                       <ProfessionalSelect
@@ -5677,7 +5676,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                                         onChange={(val) =>
                                           handleUpdateRallyMa(item.id, { source: val as MovingAverageSource })
                                         }
-                                        buttonClassName="!h-9 !text-[10.5px] !bg-[#faf7ef] dark:!bg-[#181614] !border-[#d6cbb6] dark:!border-[#36302a]"
+                                        buttonClassName="!h-9 !text-[10.5px] !bg-[#ffffff] dark:!bg-[#1e222d] !border-[#e5e5e5] dark:!border-[#363a45]"
                                       />
                                     </div>
                                   </div>
@@ -5688,7 +5687,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                         )}
 
                         {activeRallyMaCount > 0 && (
-                          <p className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] leading-relaxed">
+                          <p className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
                             {activeRallyMaCount >= 2
                               ? 'Arah tren & filter sinyal dihitung dari persilangan 2 MA aktif pertama.'
                               : 'Arah tren & filter sinyal dihitung dari posisi harga terhadap MA aktif.'}
@@ -5698,9 +5697,9 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     );
                   })()}
 
-                  <div className="pt-2 border-t border-[#e5ded1] dark:border-[#302b26] space-y-2.5">
+                  <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilkan Dashboard MTF</span>
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilkan Dashboard MTF</span>
                       <input
                         type="checkbox"
                         checked={settings.rallyShowDash !== false}
@@ -5709,7 +5708,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Ukuran Dashboard</span>
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Ukuran Dashboard</span>
                       <ProfessionalSelect
                         value={settings.rallyDashSize || 'Large'}
                         onChange={(val) => updateSetting('rallyDashSize', val as 'Small' | 'Normal' | 'Large')}
@@ -5725,7 +5724,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     Auto Fibonacci &amp; OTE (Dynamic Status)
                   </h4>
 
@@ -5736,7 +5735,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   />
 
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilkan Auto Fibonacci</span>
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilkan Auto Fibonacci</span>
                     <input
                       type="checkbox"
                       checked={settings.rallyShowFibo !== false}
@@ -5745,8 +5744,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Periode Analisa Fibo (Candle)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Periode Analisa Fibo (Candle)</span>
                     <NumberStepper
                       min={10}
                       max={300}
@@ -5757,8 +5756,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilkan Zona Reversal (0.0 - 0.236)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilkan Zona Reversal (0.0 - 0.236)</span>
                     <input
                       type="checkbox"
                       checked={settings.rallyShowRevBox !== false}
@@ -5767,8 +5766,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilan Price Tag Fibo</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilan Price Tag Fibo</span>
                     <input
                       type="checkbox"
                       checked={settings.rallyFiboTagStyle !== false}
@@ -5777,8 +5776,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilkan Teks Box OTE / Invalidasi</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilkan Teks Box OTE / Invalidasi</span>
                     <input
                       type="checkbox"
                       checked={settings.rallyShowOteTxt !== false}
@@ -5787,9 +5786,9 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div className="space-y-1">
-                      <span className="text-[10px] font-medium text-[#716d66] dark:text-[#a69e91] block">Ukuran Teks Fibo</span>
+                      <span className="text-[10px] font-medium text-[#737373] dark:text-[#8a8a8a] block">Ukuran Teks Fibo</span>
                       <ProfessionalSelect
                         value={settings.rallyFiboSize || 'Normal'}
                         onChange={(val) => updateSetting('rallyFiboSize', val as 'Tiny' | 'Small' | 'Normal' | 'Large')}
@@ -5803,7 +5802,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
                     <div className="space-y-1">
-                      <span className="text-[10px] font-medium text-[#716d66] dark:text-[#a69e91] block">Ukuran Teks OTE</span>
+                      <span className="text-[10px] font-medium text-[#737373] dark:text-[#8a8a8a] block">Ukuran Teks OTE</span>
                       <ProfessionalSelect
                         value={settings.rallyOteTxtSize || 'Normal'}
                         onChange={(val) => updateSetting('rallyOteTxtSize', val as 'Tiny' | 'Small' | 'Normal' | 'Large')}
@@ -5818,26 +5817,26 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Warna OTE / EQ / Ekstensi</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Warna OTE / EQ / Ekstensi</span>
                     <div className="flex items-center gap-2 shrink-0">
                       <ColorPickerButton
                         value={settings.rallyFiboColorOte || '#ff9800'}
                         onChange={(c) => updateSetting('rallyFiboColorOte', c)}
                         modalTitle="Warna OTE Fibo"
-                        className="w-6 h-6 border border-[#ded6c5] dark:border-[#302b26] rounded-md cursor-pointer"
+                        className="w-6 h-6 border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md cursor-pointer"
                       />
                       <ColorPickerButton
                         value={settings.rallyFiboColorEq || '#eab308'}
                         onChange={(c) => updateSetting('rallyFiboColorEq', c)}
                         modalTitle="Warna Equilibrium 0.5"
-                        className="w-6 h-6 border border-[#ded6c5] dark:border-[#302b26] rounded-md cursor-pointer"
+                        className="w-6 h-6 border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md cursor-pointer"
                       />
                       <ColorPickerButton
                         value={settings.rallyFiboColorExt || '#ef4444'}
                         onChange={(c) => updateSetting('rallyFiboColorExt', c)}
                         modalTitle="Warna Ekstensi Fibo"
-                        className="w-6 h-6 border border-[#ded6c5] dark:border-[#302b26] rounded-md cursor-pointer"
+                        className="w-6 h-6 border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md cursor-pointer"
                       />
                     </div>
                   </div>
@@ -5846,7 +5845,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
               {/* Group 5 & Group 6: Sinyal Entry & Stochastic MTF */}
               <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                   Sinyal Entry &amp; Stochastic (Multi-Timeframe)
                 </h4>
 
@@ -5859,7 +5858,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2 py-0.5">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilkan Sinyal BUY</span>
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilkan Sinyal BUY</span>
                       <input
                         type="checkbox"
                         checked={settings.rallyShowBuySig !== false}
@@ -5868,8 +5867,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Tampilkan Sinyal SELL</span>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Tampilkan Sinyal SELL</span>
                       <input
                         type="checkbox"
                         checked={settings.rallyShowSellSig !== false}
@@ -5878,10 +5877,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                       <div className="min-w-0 flex-1">
-                        <span className="block font-medium text-[#121110] dark:text-[#f5f2eb]">Filter Sinyal Sesuai Trend (EMA)</span>
-                        <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] block">Otomatis sinkron dengan Timeframe EMA yang dipilih</span>
+                        <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Filter Sinyal Sesuai Trend (EMA)</span>
+                        <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] block">Otomatis sinkron dengan Timeframe EMA yang dipilih</span>
                       </div>
                       <input
                         type="checkbox"
@@ -5891,8 +5890,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Batas Sinyal Terbaru / TF</span>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Batas Sinyal Terbaru / TF</span>
                       <NumberStepper
                         min={1}
                         max={15}
@@ -5905,8 +5904,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   </div>
 
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26] sm:pt-0.5 sm:border-t-0">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Stoch %K Length</span>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] sm:pt-0.5 sm:border-t-0">
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Stoch %K Length</span>
                       <NumberStepper
                         min={2}
                         max={50}
@@ -5917,8 +5916,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Stoch %D Smooth</span>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Stoch %D Smooth</span>
                       <NumberStepper
                         min={1}
                         max={20}
@@ -5929,8 +5928,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Stoch %K Smooth</span>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Stoch %K Smooth</span>
                       <NumberStepper
                         min={1}
                         max={20}
@@ -5941,8 +5940,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Batas Ekstrem Sell (Overbought)</span>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Batas Ekstrem Sell (Overbought)</span>
                       <NumberStepper
                         min={50}
                         max={99}
@@ -5954,8 +5953,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Batas Ekstrem Buy (Oversold)</span>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Batas Ekstrem Buy (Oversold)</span>
                       <NumberStepper
                         min={1}
                         max={50}
@@ -5967,8 +5966,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                      <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Ukuran Label Sinyal</span>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Ukuran Label Sinyal</span>
                       <ProfessionalSelect
                         value={settings.rallySigSize || 'Normal'}
                         onChange={(val) => updateSetting('rallySigSize', val as 'Tiny' | 'Small' | 'Normal' | 'Large')}
@@ -6023,12 +6022,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     Komponen Struktur
                   </h4>
 
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Struktur Break (BOS / CHoCH)</span>
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Struktur Break (BOS / CHoCH)</span>
                     <input
                       type="checkbox"
                       checked={settings.msShowBreaks !== false}
@@ -6037,8 +6036,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Label Pivot (HH / HL / LH / LL)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Label Pivot (HH / HL / LH / LL)</span>
                     <input
                       type="checkbox"
                       checked={settings.msShowLabels !== false}
@@ -6047,8 +6046,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Label Garis Break (BOS / CHoCH)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Label Garis Break (BOS / CHoCH)</span>
                     <input
                       type="checkbox"
                       checked={settings.msShowBosChoch !== false}
@@ -6057,8 +6056,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Strong / Weak High &amp; Low</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Strong / Weak High &amp; Low</span>
                     <input
                       type="checkbox"
                       checked={settings.msShowStrongWeak !== false}
@@ -6067,8 +6066,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Equal Highs / Lows (EQH / EQL)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Equal Highs / Lows (EQH / EQL)</span>
                     <input
                       type="checkbox"
                       checked={settings.msShowEqhEql !== false}
@@ -6077,8 +6076,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Inducement (IDM)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Inducement (IDM)</span>
                     <input
                       type="checkbox"
                       checked={settings.msShowInducement !== false}
@@ -6087,8 +6086,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Readout Tren (Kanan Atas)</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Readout Tren (Kanan Atas)</span>
                     <input
                       type="checkbox"
                       checked={settings.msShowTrendBadge === true}
@@ -6099,12 +6098,12 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 </div>
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
-                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
+                  <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     Parameter &amp; Tampilan
                   </h4>
 
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Konfirmasi Break</span>
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Konfirmasi Break</span>
                     <ProfessionalSelect
                       value={settings.msBreakMode || 'close'}
                       onChange={(val) => updateSetting('msBreakMode', val as 'close' | 'wick')}
@@ -6116,8 +6115,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Gaya Label Reversal</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Gaya Label Reversal</span>
                     <ProfessionalSelect
                       value={settings.msBreakLabelStyle || 'CHOCH'}
                       onChange={(val) => updateSetting('msBreakLabelStyle', val as 'CHOCH' | 'MSS')}
@@ -6129,8 +6128,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Panjang Pivot</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Panjang Pivot</span>
                     <NumberStepper
                       min={2}
                       max={40}
@@ -6141,8 +6140,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Proyeksi Bar Index</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Proyeksi Bar Index</span>
                     <NumberStepper
                       min={2}
                       max={40}
@@ -6154,8 +6153,8 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
-                    <span className="min-w-0 flex-1 font-medium text-[#121110] dark:text-[#f5f2eb]">Batas Garis Break</span>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <span className="min-w-0 flex-1 font-medium text-[#131722] dark:text-[#e5e5e5]">Batas Garis Break</span>
                     <NumberStepper
                       min={2}
                       max={40}
@@ -6180,14 +6179,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
         style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))' }}
       >
         <div className="pointer-events-none max-w-4xl mx-auto w-full flex items-center justify-between gap-2">
-          <div className="pointer-events-auto relative h-[50px] px-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 text-[11px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+          <div className="pointer-events-auto relative h-[50px] px-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 text-[11px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
             <span
               className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
-              style={{ backgroundColor: isCurrentActive ? '#059669' : '#a69e91' }}
+              style={{ backgroundColor: isCurrentActive ? '#059669' : '#8a8a8a' }}
             />
             <span className="whitespace-nowrap">
               Status:{' '}
-              <strong className={isCurrentActive ? 'text-[#059669] dark:text-[#34d399]' : 'text-[#716d66] dark:text-[#a69e91]'}>
+              <strong className={isCurrentActive ? 'text-[#059669] dark:text-[#34d399]' : 'text-[#737373] dark:text-[#8a8a8a]'}>
                 {isCurrentActive ? 'Aktif' : 'Nonaktif'}
               </strong>
             </span>
@@ -6265,10 +6264,9 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               animate={{ x: '0%', opacity: 1 }}
               exit={{ x: '100%', opacity: 0.96 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="fixed inset-0 z-40 bg-[#f6f2e9] dark:bg-[#0f0e0d] flex flex-col w-full h-full overflow-hidden select-none will-change-transform font-['Plus_Jakarta_Sans',sans-serif]"
+              className="fixed inset-0 z-40 bg-[#ffffff] dark:bg-[#131722] flex flex-col w-full h-full overflow-hidden select-none will-change-transform font-['Plus_Jakarta_Sans',sans-serif]"
             >
               {/* Background Ledger Lines Texture */}
-              <div className="absolute inset-0 pointer-events-none opacity-15 dark:opacity-5 editorial-ledger-lines z-0" />
 
               {/* Sub-Page Floating Split-Capsule Header */}
               <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
@@ -6277,7 +6275,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setEditingMaId(null)}
-                      className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive rounded-full active:scale-95 flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer"
+                      className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive rounded-full active:scale-95 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer"
                       title="Kembali ke Daftar Moving Average"
                       aria-label="Kembali ke Daftar Moving Average"
                     >
@@ -6288,7 +6286,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                         PENGATURAN PERIODE MA
                       </span>
-                      <h2 className="text-[12.5px] sm:text-sm font-black font-sans tracking-tight uppercase truncate text-[#121110] dark:text-[#f5f2eb] leading-tight">
+                      <h2 className="text-[12.5px] sm:text-sm font-black font-sans tracking-tight uppercase truncate text-[#131722] dark:text-[#e5e5e5] leading-tight">
                         {shortType} {safePeriod}
                       </h2>
                     </div>
@@ -6311,7 +6309,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       onClick={handleDeleteEditingItem}
                       title={`Hapus ${shortType} ${safePeriod}`}
                       aria-label={`Hapus ${shortType} ${safePeriod}`}
-                      className="w-[38px] h-[38px] rounded-full flex items-center justify-center fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#dc2626] dark:hover:text-[#f87171] hover:border-[#dc2626]/40 transition-all cursor-pointer active:scale-95"
+                      className="w-[38px] h-[38px] rounded-full flex items-center justify-center fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#dc2626] dark:hover:text-[#f87171] hover:border-[#dc2626]/40 transition-all cursor-pointer active:scale-95"
                     >
                       <Trash2 className="w-3.5 h-3.5 stroke-[1.7]" />
                     </button>
@@ -6320,7 +6318,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
               </header>
 
               {/* Sub-Page Body */}
-              <div className="flex-1 overflow-y-auto overscroll-contain relative z-10 bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] pt-[calc(62px+max(10px,env(safe-area-inset-top,10px)))] pb-[88px]">
+              <div className="flex-1 overflow-y-auto overscroll-contain relative z-10 bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] pt-[calc(62px+max(10px,env(safe-area-inset-top,10px)))] pb-[88px]">
                 <div className="max-w-4xl mx-auto w-full p-4 space-y-4 text-xs">
                   {/* Card 1: Pilihan Cepat Multi-Timeframe */}
                   <QuickPresetCard
@@ -6338,10 +6336,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                   <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <h3 className="text-[11px] font-black uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb] font-mono-num truncate">
+                        <h3 className="text-[11px] font-black uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] font-mono-num truncate">
                           Multi-Timeframe ({shortType} {safePeriod})
                         </h3>
-                        <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-mono-num block truncate mt-0.5">
+                        <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-mono-num block truncate mt-0.5">
                           {itemTfs.length > 0
                             ? `${itemTfs.length} TF aktif: ${itemTfs.map(formatChartTfShortLabel).join(', ')}`
                             : 'Pilih minimal 1 timeframe untuk garis ini'}
@@ -6359,7 +6357,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                             itemTfs.length === DEFAULT_INDICATOR_TIMEFRAMES.ma.length &&
                             DEFAULT_INDICATOR_TIMEFRAMES.ma.every((c) => itemTfs.includes(c))
                               ? `${BTN_ACTIVE_FINTECH} font-extrabold`
-                              : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] font-bold'
+                              : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] font-bold'
                           }`}
                         >
                           <span>Bawaan</span>
@@ -6401,7 +6399,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                             className={`h-8 px-2.5 rounded-xl border flex items-center justify-between gap-1 text-[10.5px] font-mono-num cursor-pointer transition-all ${
                               isSelected
                                 ? `${BTN_ACTIVE_FINTECH} font-extrabold`
-                                : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                                : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                             }`}
                           >
                             <span className="font-bold">{tf.label}</span>
@@ -6418,14 +6416,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
                   {/* Card 2: Parameter & Gaya Garis */}
                   <div className="fintech-card p-4 rounded-2xl space-y-3.5">
-                    <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] pb-2 border-b border-[#e5ded1] dark:border-[#302b26]">
+                    <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-2 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                       Parameter &amp; Gaya Garis
                     </h4>
 
                     <div className="space-y-3">
                       {/* Jenis MA (Full width to keep long names clean) */}
                       <div className="space-y-1.5">
-                        <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                        <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                           Jenis Moving Average (17 Tipe)
                         </span>
                         <ProfessionalSelect
@@ -6435,14 +6433,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                           onChange={(val) =>
                             commitEditingItem({ type: val as MovingAverageType })
                           }
-                          buttonClassName="!h-10 !text-[11.5px] !bg-[#faf7ef] dark:!bg-[#181614] !border-[#d6cbb6] dark:!border-[#36302a]"
+                          buttonClassName="!h-10 !text-[11.5px] !bg-[#ffffff] dark:!bg-[#1e222d] !border-[#e5e5e5] dark:!border-[#363a45]"
                         />
                       </div>
 
                       {/* Periode + Sumber Harga (Symmetrical 50/50 split) */}
                       <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5 min-w-0">
-                          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block truncate">
+                          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block truncate">
                             Periode
                           </span>
                           <NumberStepper
@@ -6460,7 +6458,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                         </div>
 
                         <div className="space-y-1.5 min-w-0">
-                          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block truncate">
+                          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block truncate">
                             Sumber Harga
                           </span>
                           <ProfessionalSelect
@@ -6470,14 +6468,14 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                             onChange={(val) =>
                               commitEditingItem({ source: val as MovingAverageSource })
                             }
-                            buttonClassName="!h-10 !text-[11.5px] !bg-[#faf7ef] dark:!bg-[#181614] !border-[#d6cbb6] dark:!border-[#36302a]"
+                            buttonClassName="!h-10 !text-[11.5px] !bg-[#ffffff] dark:!bg-[#1e222d] !border-[#e5e5e5] dark:!border-[#363a45]"
                           />
                         </div>
                       </div>
 
                       {/* Warna, Ketebalan, Gaya & Opasitas Garis */}
                       <div className="space-y-1.5">
-                        <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                        <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                           Warna, Gaya &amp; Opasitas Garis
                         </span>
                         <ColorPickerButton
@@ -6494,7 +6492,7 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                           showLineStyle
                           title={`Warna & Gaya ${shortType} ${safePeriod}`}
                           modalTitle={`GAYA ${shortType} ${safePeriod}`}
-                          className="w-full h-10 px-3 rounded-xl border border-[#d6cbb6] dark:border-[#36302a] bg-[#faf7ef] dark:bg-[#181614] flex items-center justify-between gap-2.5 cursor-pointer transition-colors hover:border-[#ea580c]/50"
+                          className="w-full h-10 px-3 rounded-xl border border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#1e222d] flex items-center justify-between gap-2.5 cursor-pointer transition-colors hover:border-[#ea580c]/50"
                           onCommit={(payload) =>
                             commitEditingItem({
                               color: payload.color,
@@ -6514,11 +6512,11 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
                   {/* Card 3: Tampilan Label (Per Periode) */}
                   <div className="fintech-card p-4 rounded-2xl space-y-3">
-                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#e5ded1] dark:border-[#302b26]">
-                      <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#716d66] dark:text-[#a69e91]">
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
                         Tampilan Label Chart
                       </h4>
-                      <span className="text-[10.5px] font-mono-num tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[10.5px] font-mono-num tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                         {itemShowLabel
                           ? `Preview: ${shortType} ${safePeriod}${itemLabelShowTf ? ` ${sampleTf}` : ''}`
                           : 'Label Disembunyikan'}
@@ -6528,10 +6526,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                     <div className="space-y-2.5">
                       <div className="fintech-subcard min-h-[54px] px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <span className="block font-semibold text-[#121110] dark:text-[#f5f2eb]">
+                          <span className="block font-semibold text-[#131722] dark:text-[#e5e5e5]">
                             Tampilkan Label Ujung Garis
                           </span>
-                          <span className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] block truncate">
+                          <span className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] block truncate">
                             Label nama &amp; periode khusus untuk {shortType} {safePeriod}
                           </span>
                         </div>
@@ -6544,10 +6542,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                           className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center ${
                             itemShowLabel
                               ? 'bg-[#ea580c] justify-end'
-                              : 'bg-[#d5cbb8] dark:bg-[#3a342e] justify-start'
+                              : 'bg-[#e5e5e5] dark:bg-[#363a45] justify-start'
                           }`}
                         >
-                          <span className="w-5 h-5 rounded-full bg-[#faf7ef] shadow-sm block" />
+                          <span className="w-5 h-5 rounded-full bg-[#ffffff] shadow-sm block" />
                         </button>
                       </div>
 
@@ -6558,10 +6556,10 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       >
                         <div className="fintech-subcard min-h-[54px] px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3">
                           <div className="min-w-0">
-                            <span className="block font-semibold text-[#121110] dark:text-[#f5f2eb] truncate">
+                            <span className="block font-semibold text-[#131722] dark:text-[#e5e5e5] truncate">
                               Sertakan Timeframe
                             </span>
-                            <span className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] block truncate">
+                            <span className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] block truncate">
                               Contoh: {shortType} {safePeriod} {sampleTf}
                             </span>
                           </div>
@@ -6576,15 +6574,15 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                             className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center ${
                               itemLabelShowTf
                                 ? 'bg-[#ea580c] justify-end'
-                                : 'bg-[#d5cbb8] dark:bg-[#3a342e] justify-start'
+                                : 'bg-[#e5e5e5] dark:bg-[#363a45] justify-start'
                             }`}
                           >
-                            <span className="w-5 h-5 rounded-full bg-[#faf7ef] shadow-sm block" />
+                            <span className="w-5 h-5 rounded-full bg-[#ffffff] shadow-sm block" />
                           </button>
                         </div>
 
                         <div className="fintech-subcard min-h-[54px] px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3">
-                          <span className="font-semibold text-[#121110] dark:text-[#f5f2eb] truncate">
+                          <span className="font-semibold text-[#131722] dark:text-[#e5e5e5] truncate">
                             Ukuran Font Label
                           </span>
                           <NumberStepper
@@ -6613,17 +6611,17 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                 style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))' }}
               >
                 <div className="pointer-events-none max-w-4xl mx-auto w-full flex items-center justify-between gap-2">
-                  <div className="pointer-events-auto relative h-[50px] px-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 text-[11px] text-[#716d66] dark:text-[#a69e91] font-mono-num min-w-0 max-w-[55%]">
+                  <div className="pointer-events-auto relative h-[50px] px-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 text-[11px] text-[#737373] dark:text-[#8a8a8a] font-mono-num min-w-0 max-w-[55%]">
                     <span
                       className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
                       style={{
                         backgroundColor:
-                          isRowEnabled && itemTfs.length > 0 ? '#059669' : '#a69e91',
+                          isRowEnabled && itemTfs.length > 0 ? '#059669' : '#8a8a8a',
                       }}
                     />
                     <span className="truncate">
                       TF:{' '}
-                      <strong className="text-[#121110] dark:text-[#f5f2eb]">
+                      <strong className="text-[#131722] dark:text-[#e5e5e5]">
                         {itemTfs.length > 0
                           ? itemTfs.map(formatChartTfShortLabel).join(', ')
                           : 'Kosong'}

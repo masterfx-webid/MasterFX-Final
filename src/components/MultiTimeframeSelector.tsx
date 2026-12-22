@@ -75,16 +75,16 @@ export const MultiTimeframeSelector: React.FC<MultiTimeframeSelectorProps> = ({
   return (
     <div className="flex flex-col gap-3 font-sans">
       {/* Header & Status Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-[#ded6c5] dark:border-[#302b26] pb-2">
+      <div className="flex items-center justify-between gap-2 border-b border-[#e5e5e5] dark:border-[#2a2e39] pb-2">
         <div className="flex flex-col text-left">
           <div className="flex items-center gap-2 text-left">
             <Clock className="w-3.5 h-3.5 text-[#ea580c]" />
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb]">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5]">
               {title}
             </span>
           </div>
           {subtitle && (
-            <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] mt-0.5 text-left">{subtitle}</span>
+            <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-0.5 text-left">{subtitle}</span>
           )}
         </div>
 
@@ -95,7 +95,7 @@ export const MultiTimeframeSelector: React.FC<MultiTimeframeSelectorProps> = ({
               SEMUA 9 TF RESMI
             </span>
           ) : isAutoActive ? (
-            <span className="px-2 py-0.5 fintech-badge text-[#121110] dark:text-[#f5f2eb] text-[10px] font-bold font-mono-num rounded-md">
+            <span className="px-2 py-0.5 fintech-badge text-[#131722] dark:text-[#e5e5e5] text-[10px] font-bold font-mono-num rounded-md">
               AUTO ({chartLabel})
             </span>
           ) : (
@@ -164,7 +164,7 @@ export const MultiTimeframeSelector: React.FC<MultiTimeframeSelectorProps> = ({
           className={`px-2.5 py-1 rounded-lg text-[10px] font-black font-mono-num border transition-all cursor-pointer flex items-center gap-1 ${
             isAllActive
               ? BTN_ACTIVE_FINTECH
-              : 'fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+              : 'fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
           }`}
           title="Aktifkan seluruh 9 timeframe resmi"
         >
@@ -187,7 +187,7 @@ export const MultiTimeframeSelector: React.FC<MultiTimeframeSelectorProps> = ({
         <div className="flex items-center gap-2.5">
           <div
             className={`w-4 h-4 rounded-md border flex items-center justify-center ${
-              isAutoActive ? BTN_ACTIVE_FINTECH : 'border-[#a69e91]'
+              isAutoActive ? BTN_ACTIVE_FINTECH : 'border-[#8a8a8a]'
             }`}
           >
             {isAutoActive && <Check className="w-3 h-3 stroke-[1]" />}
@@ -202,7 +202,7 @@ export const MultiTimeframeSelector: React.FC<MultiTimeframeSelectorProps> = ({
         </div>
         <span
           className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md ${
-            isAutoActive ? BTN_BADGE_FINTECH : 'bg-[#ede7db] dark:bg-[#302b26] text-[#716d66] dark:text-[#a69e91]'
+            isAutoActive ? BTN_BADGE_FINTECH : 'bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#737373] dark:text-[#8a8a8a]'
           }`}
         >
           Dynamic
@@ -214,11 +214,11 @@ export const MultiTimeframeSelector: React.FC<MultiTimeframeSelectorProps> = ({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <Clock className="w-3 h-3 text-[#ea580c]" />
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb]">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5]">
               Menit • Intraday (5 Timeframe)
             </span>
           </div>
-          <span className="text-[9px] text-[#716d66] dark:text-[#a69e91] font-mono-num">1m - 30m</span>
+          <span className="text-[9px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">1m - 30m</span>
         </div>
 
         <div className="grid grid-cols-5 gap-1.5">
@@ -242,7 +242,7 @@ export const MultiTimeframeSelector: React.FC<MultiTimeframeSelectorProps> = ({
                 </div>
                 <span
                   className={`text-[8.5px] font-mono-num ${
-                    isSelected ? 'opacity-80' : 'text-[#716d66] dark:text-[#a69e91]'
+                    isSelected ? 'opacity-80' : 'text-[#737373] dark:text-[#8a8a8a]'
                   }`}
                 >
                   {tf.description}
@@ -257,12 +257,12 @@ export const MultiTimeframeSelector: React.FC<MultiTimeframeSelectorProps> = ({
       <div className="flex flex-col gap-1.5 rounded-xl fintech-subcard p-2.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
-            <Calendar className="w-3 h-3 text-[#121110] dark:text-[#fb923c]" />
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb]">
+            <Calendar className="w-3 h-3 text-[#131722] dark:text-[#fb923c]" />
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5]">
               Jam, Hari & Minggu • Struktur Makro (4 Timeframe)
             </span>
           </div>
-          <span className="text-[9px] text-[#716d66] dark:text-[#a69e91] font-mono-num">1h - 1w</span>
+          <span className="text-[9px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">1h - 1w</span>
         </div>
 
         <div className="grid grid-cols-4 gap-1.5">
@@ -286,7 +286,7 @@ export const MultiTimeframeSelector: React.FC<MultiTimeframeSelectorProps> = ({
                 </div>
                 <span
                   className={`text-[8.5px] font-mono-num ${
-                    isSelected ? 'opacity-80' : 'text-[#716d66] dark:text-[#a69e91]'
+                    isSelected ? 'opacity-80' : 'text-[#737373] dark:text-[#8a8a8a]'
                   }`}
                 >
                   {tf.description}

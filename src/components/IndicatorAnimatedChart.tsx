@@ -514,13 +514,13 @@ const THEME_SYNC_DEFAULT_HEXES = new Set<string>([
   '#52796f',
   '#a85c60',
   '#475569',
-  '#78716c',
+  '#737373',
   '#334155',
-  '#8c6d62',
-  '#94a3b8',
+  '#737373',
+  '#a3a3a3',
   '#52525b',
   '#178e61',
-  '#1848cc',
+  '#9a3412',
   '#c82d39',
   '#7c3aed',
   '#b07d4f',
@@ -604,16 +604,16 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
     const canvasBg = isBlack
       ? '#000000'
       : themePalette.effectiveDark
-      ? cs.backgroundColor || '#0f0e0d'
-      : cs.backgroundColor && !['#000000', '#0f0e0d', '#0b0f17'].includes(cs.backgroundColor.toLowerCase())
+      ? cs.backgroundColor || '#131722'
+      : cs.backgroundColor && !['#000000', '#131722', '#131722'].includes(cs.backgroundColor.toLowerCase())
       ? cs.backgroundColor
-      : '#f6f2e9';
+      : '#ffffff';
 
     const gridColor = isBlack
-      ? '#1f1b18'
+      ? '#1e222d'
       : themePalette.effectiveDark
-      ? cs.gridColor || '#26221e'
-      : cs.gridColor || '#e5ded1';
+      ? cs.gridColor || '#2a2e39'
+      : cs.gridColor || '#e5e5e5';
 
     return {
       ...themePalette,
@@ -631,7 +631,7 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
       bearBorder: cs.bearishBorderColor || cs.bearishBodyColor || '#f23645',
       bullWick: cs.bullishWickColor || cs.bullishBodyColor || '#089981',
       bearWick: cs.bearishWickColor || cs.bearishBodyColor || '#f23645',
-      axisBg: isBlack ? 'rgba(10,10,10,0.9)' : themePalette.effectiveDark ? 'rgba(18,17,16,0.92)' : 'rgba(246,242,233,0.94)',
+      axisBg: isBlack ? 'rgba(10,10,10,0.9)' : themePalette.effectiveDark ? 'rgba(19,23,34,0.92)' : 'rgba(255,255,255,0.94)',
     };
   }, [chartSettings]);
 
@@ -1204,7 +1204,7 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
       if (spec.id === 'vp') {
         const buyCol = cfg.vpSyncCandleTheme === false ? pickLayerColor(cfg.vpBuyColorTF1, palette.bullInk) : palette.bullBody;
         const sellCol = cfg.vpSyncCandleTheme === false ? pickLayerColor(cfg.vpSellColorTF1, palette.bearInk) : palette.bearBody;
-        const pocCol = palette.effectiveDark ? '#f1f5f9' : '#1f1d1a';
+        const pocCol = palette.effectiveDark ? '#f0f0f0' : '#1e222d';
 
         const x1 = xForIndex(0) - slotW * 0.4;
         const x2 = xForIndex(lastIdx) + slotW * 0.4;
@@ -2439,7 +2439,7 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
       ctx.beginPath();
       ctx.roundRect(padLeft + plotW + 2, currentY - 7.5, axisWidth - 4, 15, 3.5);
       ctx.fill();
-      ctx.fillStyle = '#faf7ef';
+      ctx.fillStyle = '#ffffff';
       ctx.font = '700 8.5px "JetBrains Mono", ui-monospace, monospace';
       ctx.fillText(livePriceLabel, padLeft + plotW + 4.5, currentY + 0.5);
 
@@ -2472,7 +2472,7 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`relative w-full ${heightClassName} rounded-xl overflow-hidden border border-[#dcd3c1] dark:border-[#2c2721]`}
+      className={`relative w-full ${heightClassName} rounded-xl overflow-hidden border border-[#e5e5e5] dark:border-[#2a2e39]`}
     >
       <canvas ref={canvasRef} className="block w-full h-full" />
     </div>

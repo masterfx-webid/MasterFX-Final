@@ -910,7 +910,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             : rawLastCandle || activeCandles[activeCandles.length - 1];
           if (tailCandle && typeof tailCandle.close === 'number' && Number.isFinite(tailCandle.close) && tailCandle.close > 0) {
             const bullColor = currentSettings.bullishBodyColor || '#141312';
-            const bearColor = currentSettings.bearishBodyColor || '#eb440f';
+            const bearColor = currentSettings.bearishBodyColor || '#ea580c';
             const openVal =
               typeof tailCandle.open === 'number' && !isNaN(tailCandle.open)
                 ? tailCandle.open
@@ -1226,9 +1226,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const refBasePriceScaleW = isSameViewportPreset ? Math.max(74, livePriceScaleW) : 74;
 
           const isDark = currentSettings.theme === 'dark' || currentSettings.theme === 'black';
-          const textColor = isDark ? '#e2e0d8' : '#636056';
-          const borderColor = isDark ? 'rgba(222, 218, 203, 0.15)' : '#e2e0d8';
-          const gridColor = currentSettings.gridColor || (isDark ? 'rgba(245, 242, 235, 0.05)' : 'rgba(0, 0, 0, 0.04)');
+          const textColor = isDark ? '#e5e5e5' : '#737373';
+          const borderColor = isDark ? 'rgba(209, 212, 220, 0.15)' : '#e5e5e5';
+          const gridColor = currentSettings.gridColor || (isDark ? 'rgba(209, 212, 220, 0.05)' : 'rgba(0, 0, 0, 0.04)');
 
           offscreenChart = createChart(offscreenContainer, {
             autoSize: false,
@@ -1339,7 +1339,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               const prevCandle = activeCandles[activeCandles.length - 2];
               offscreenSeries.createPriceLine({
                 price: prevCandle ? prevCandle.close : lastCandle.open,
-                color: currentSettings.prevCloseLineColor || '#737067',
+                color: currentSettings.prevCloseLineColor || '#737373',
                 lineWidth: scaledThinLineWidth,
                 lineStyle: LineStyle.Dashed,
                 axisLabelVisible: true,
@@ -1879,7 +1879,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       if (badgeEl) {
         badgeEl.style.display = 'none';
         badgeEl.style.top = '0px';
-        badgeEl.style.backgroundColor = '#121110';
+        badgeEl.style.backgroundColor = '#131722';
       }
       if (countdownDomRef.current) {
         countdownDomRef.current.style.display = 'none';
@@ -2723,8 +2723,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const resolveInk = (col?: string): string => {
         const raw = col || '#64748b';
         const c = raw.toLowerCase();
-        if (isDarkChart && (c === '#121110' || c === '#131722')) return '#e5e0d5';
-        if (!isDarkChart && isColorLight(c)) return '#121110';
+        if (isDarkChart && (c === '#131722' || c === '#131722')) return '#d4d4d4';
+        if (!isDarkChart && isColorLight(c)) return '#131722';
         return raw;
       };
       type TextCutoutRect = { x: number; y: number; w: number; h: number };
@@ -3008,7 +3008,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const by = Math.max(2, Math.min(plotBottomY - bh - 2, crispY - bh / 2));
           ctx.fillStyle = tagCol;
           ctx.fillRect(bx, by, tw, bh);
-          ctx.fillStyle = isColorLight(tagCol) ? '#121110' : '#faf7ef';
+          ctx.fillStyle = isColorLight(tagCol) ? '#131722' : '#ffffff';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(pTxt, bx + tw / 2, by + bh / 2);
@@ -3027,7 +3027,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const by = Math.max(4, plotBottomY - bh);
           ctx.fillStyle = tagCol;
           ctx.fillRect(bx, by, tw, bh);
-          ctx.fillStyle = isColorLight(tagCol) ? '#121110' : '#faf7ef';
+          ctx.fillStyle = isColorLight(tagCol) ? '#131722' : '#ffffff';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(timeStr, bx + tw / 2, by + bh / 2);
@@ -3089,7 +3089,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         ctx.globalAlpha = activeLineAlpha;
         ctx.setLineDash(strokeDash);
-        ctx.strokeStyle = resolveInk(stroke.color || '#787b86');
+        ctx.strokeStyle = resolveInk(stroke.color || '#737373');
         ctx.lineWidth = strokeLw.width;
         ctx.beginPath();
         ctx.moveTo(geo.xLeft, geo.entryY);
@@ -3189,7 +3189,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.fill();
 
             ctx.globalAlpha = 1;
-            ctx.fillStyle = posCfg.textColor || '#faf7ef';
+            ctx.fillStyle = posCfg.textColor || '#ffffff';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             lines.forEach((ln, idx) => {
@@ -3448,7 +3448,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             const vwBx = Math.min(chartDrawWidth - tw - 2, lastCoord.x + 4);
             ctx.fillStyle = vwCfg.vwapColor;
             ctx.fillRect(vwBx, lastCoord.y - 8, tw, 16);
-            ctx.fillStyle = '#faf7ef';
+            ctx.fillStyle = '#ffffff';
             ctx.textBaseline = 'middle';
             ctx.fillText(txt, vwBx + 4, lastCoord.y);
           }
@@ -3695,7 +3695,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'pin') {
-          const pinCol = stroke.color || '#eb440f';
+          const pinCol = stroke.color || '#ea580c';
           ctx.save();
           ctx.fillStyle = pinCol;
           ctx.beginPath();
@@ -3705,7 +3705,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.closePath();
           ctx.fill();
 
-          ctx.fillStyle = '#faf7ef';
+          ctx.fillStyle = '#ffffff';
           ctx.beginPath();
           ctx.arc(cx, cy - 12, 2.5, 0, Math.PI * 2);
           ctx.fill();
@@ -3719,14 +3719,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             const bh = Math.max(20, fz + 8);
             const bx = cx - tw / 2;
             const by = cy - 22 - bh;
-            ctx.fillStyle = isDarkChart ? '#1e222d' : '#faf7ef';
+            ctx.fillStyle = isDarkChart ? '#1e222d' : '#ffffff';
             traceRoundedRect(bx, by, tw, bh, 2);
             ctx.fill();
-            ctx.strokeStyle = isSelected ? '#eb440f' : (isDarkChart ? '#363a45' : '#ded6c5');
+            ctx.strokeStyle = isSelected ? '#ea580c' : (isDarkChart ? '#363a45' : '#e5e5e5');
             ctx.lineWidth = 1;
             ctx.stroke();
 
-            ctx.fillStyle = rawPinTxt ? resolveInk(stroke.textColor || (isDarkChart ? '#f3f4f6' : '#121110')) : '#716d66';
+            ctx.fillStyle = rawPinTxt ? resolveInk(stroke.textColor || (isDarkChart ? '#f0f0f0' : '#131722')) : '#737373';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(lbl, cx, by + bh / 2);
@@ -3737,7 +3737,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'flag') {
-          const flagCol = stroke.color || '#eb440f';
+          const flagCol = stroke.color || '#ea580c';
           ctx.save();
           ctx.strokeStyle = flagCol;
           ctx.lineWidth = snapLineWidth(1, activeDpr).width;
@@ -3762,7 +3762,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'signpost') {
-          const postCol = stroke.color || '#121110';
+          const postCol = stroke.color || '#131722';
           const txt = `${annCfg.pinEmoji && annCfg.emoji ? `${annCfg.emoji} ` : ''}${stroke.labelText?.trim() || 'Tanda Petunjuk'}`;
           const fz = stroke.fontSize ?? 9.5;
           const timeAxisInset = bottomOverlayInsetRef.current > 0 ? bottomOverlayInsetRef.current + 26 : 26;
@@ -3788,11 +3788,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.fill();
           ctx.globalAlpha = 1;
           if (annCfg.textBorderEnabled || isSelected) {
-            ctx.strokeStyle = isSelected ? '#eb440f' : (annCfg.textBorderColor || '#ded6c5');
+            ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
             ctx.lineWidth = 1;
             ctx.stroke();
           }
-          ctx.fillStyle = stroke.textColor || (isColorLight(bgFill) ? '#121110' : '#faf7ef');
+          ctx.fillStyle = stroke.textColor || (isColorLight(bgFill) ? '#131722' : '#ffffff');
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(txt, cx, cy);
@@ -3832,16 +3832,16 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ? annCfg.textBgColor
             : isDarkChart
               ? '#1e222d'
-              : '#faf7ef';
+              : '#ffffff';
           ctx.globalAlpha = annCfg.textBgEnabled ? Math.max(0.15, annCfg.textBgOpacity) : 0.96;
           traceRoundedRect(bx, by, tw, bh, 2);
           ctx.fill();
           ctx.globalAlpha = 1;
-          ctx.strokeStyle = isSelected ? '#eb440f' : (annCfg.textBorderEnabled ? annCfg.textBorderColor : (isDarkChart ? '#363a45' : '#ded6c5'));
+          ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderEnabled ? annCfg.textBorderColor : (isDarkChart ? '#363a45' : '#e5e5e5'));
           ctx.lineWidth = isSelected ? 1.25 : 1;
           ctx.stroke();
 
-          ctx.fillStyle = rawTxt ? resolveInk(stroke.textColor || (isDarkChart ? '#f3f4f6' : '#121110')) : '#716d66';
+          ctx.fillStyle = rawTxt ? resolveInk(stroke.textColor || (isDarkChart ? '#f0f0f0' : '#131722')) : '#737373';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(txt, topX, by + bh / 2);
@@ -3852,7 +3852,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         if (toolId === 'price_note') {
           const lineCol = resolveInk(annCfg.lineColor || stroke.color || '#64748b');
-          const bgCol = annCfg.textBgColor || stroke.fillColor || '#121110';
+          const bgCol = annCfg.textBgColor || stroke.fillColor || '#131722';
           const hasSecond =
             screenPoints.length >= 2 &&
             Math.hypot(screenPoints[1].x - pt.x, screenPoints[1].y - pt.y) >= 3;
@@ -3888,11 +3888,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.fill();
           ctx.globalAlpha = 1;
           if (annCfg.textBorderEnabled || isSelected) {
-            ctx.strokeStyle = isSelected ? '#eb440f' : (annCfg.textBorderColor || '#ded6c5');
+            ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
             ctx.lineWidth = 1;
             ctx.stroke();
           }
-          ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#121110' : '#faf7ef');
+          ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff');
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(txt, topX, topY);
@@ -3903,7 +3903,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         if (toolId === 'price_label') {
           const lineCol = resolveInk(annCfg.textBorderColor || stroke.color || '#64748b');
-          const bgCol = annCfg.textBgColor || stroke.fillColor || '#121110';
+          const bgCol = annCfg.textBgColor || stroke.fillColor || '#131722';
           const txt = priceStr || stroke.labelText?.trim() || 'Harga';
           const fz = stroke.fontSize ?? 9.5;
           ctx.save();
@@ -3931,11 +3931,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.fill();
           ctx.globalAlpha = 1;
           if (annCfg.textBorderEnabled || isSelected) {
-            ctx.strokeStyle = isSelected ? '#eb440f' : (annCfg.textBorderColor || '#ded6c5');
+            ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
             ctx.lineWidth = 1;
             ctx.stroke();
           }
-          ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#121110' : '#faf7ef');
+          ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff');
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(txt, bx + tw / 2, cy);
@@ -3945,7 +3945,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'callout') {
-          const bgCol = annCfg.textBgColor || (isDarkChart ? '#1e222d' : '#faf7ef');
+          const bgCol = annCfg.textBgColor || (isDarkChart ? '#1e222d' : '#ffffff');
           const hasSecond =
             screenPoints.length >= 2 &&
             Math.hypot(screenPoints[1].x - pt.x, screenPoints[1].y - pt.y) >= 3;
@@ -4024,14 +4024,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.globalAlpha = Math.max(0.1, annCfg.textBgOpacity);
           ctx.fill();
           ctx.globalAlpha = 1;
-          ctx.strokeStyle = isSelected ? '#eb440f' : (annCfg.textBorderColor || (isDarkChart ? '#363a45' : '#ded6c5'));
+          ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || (isDarkChart ? '#363a45' : '#e5e5e5'));
           ctx.lineWidth = annCfg.textBorderWidth || 1;
           ctx.setLineDash(lineStyleToDash(annCfg.textBorderStyle, annCfg.textBorderWidth || 1));
           ctx.stroke();
 
           ctx.fillStyle = rawTxt
-            ? resolveInk(stroke.textColor || (isColorLight(bgCol) ? '#121110' : '#faf7ef'))
-            : '#716d66';
+            ? resolveInk(stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff'))
+            : '#737373';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           const startLineY = cyBox - ((lines.length - 1) * lineH) / 2;
@@ -4044,7 +4044,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'comment') {
-          const bgCol = annCfg.textBgColor || '#121110';
+          const bgCol = annCfg.textBgColor || '#131722';
           const rawTxt = stroke.labelText?.trim() || '';
           const txt = rawTxt || 'Komentar';
           const fz = stroke.fontSize ?? 10;
@@ -4074,11 +4074,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.fill();
           ctx.globalAlpha = 1;
           if (annCfg.textBorderEnabled || isSelected) {
-            ctx.strokeStyle = isSelected ? '#eb440f' : (annCfg.textBorderColor || '#ded6c5');
+            ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
             ctx.lineWidth = annCfg.textBorderWidth || 1;
             ctx.stroke();
           }
-          ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#121110' : '#faf7ef');
+          ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff');
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(txt, bx + tw / 2, by + bh / 2);
@@ -4097,12 +4097,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const fz = stroke.fontSize ?? 9.5;
 
           ctx.save();
-          ctx.fillStyle = annCfg.textBgColor || (isDarkChart ? '#1e222d' : '#faf7ef');
+          ctx.fillStyle = annCfg.textBgColor || (isDarkChart ? '#1e222d' : '#ffffff');
           ctx.globalAlpha = Math.max(0.15, annCfg.textBgOpacity || 0.94);
           ctx.fillRect(cx, cy, totalW, totalH);
           ctx.globalAlpha = 1;
 
-          ctx.strokeStyle = annCfg.textBorderColor || (isDarkChart ? '#363a45' : '#ded6c5');
+          ctx.strokeStyle = annCfg.textBorderColor || (isDarkChart ? '#363a45' : '#e5e5e5');
           ctx.lineWidth = snapLineWidth(1, activeDpr).width;
           ctx.setLineDash([]);
           ctx.strokeRect(cx, cy, totalW, totalH);
@@ -4122,13 +4122,13 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           }
 
           if (isSelected) {
-            ctx.strokeStyle = '#eb440f';
+            ctx.strokeStyle = '#ea580c';
             ctx.lineWidth = 1.4;
             ctx.strokeRect(cx + 0.5, cy + 0.5, cellW - 1, cellH - 1);
           }
 
           ctx.font = `${stroke.textItalic ? 'italic ' : ''}${stroke.textBold ? '700' : '500'} ${fz}px "Plus Jakarta Sans", sans-serif`;
-          ctx.fillStyle = resolveInk(stroke.textColor || (isDarkChart ? '#f3f4f6' : '#121110'));
+          ctx.fillStyle = resolveInk(stroke.textColor || (isDarkChart ? '#f0f0f0' : '#131722'));
           ctx.textBaseline = 'middle';
           for (let r = 0; r < rows; r++) {
             for (let c = 0; c < cols; c++) {
@@ -4243,7 +4243,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.drawImage(img, boxX, boxY, boxW, boxH);
             if (isSelected) {
               ctx.globalAlpha = 1;
-              ctx.strokeStyle = '#eb440f';
+              ctx.strokeStyle = '#ea580c';
               ctx.lineWidth = 1.25;
               ctx.strokeRect(boxX, boxY, boxW, boxH);
             }
@@ -4253,8 +4253,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           }
 
           ctx.save();
-          ctx.fillStyle = isDarkChart ? '#1e222d' : '#faf7ef';
-          ctx.strokeStyle = isSelected ? '#eb440f' : '#64748b';
+          ctx.fillStyle = isDarkChart ? '#1e222d' : '#ffffff';
+          ctx.strokeStyle = isSelected ? '#ea580c' : '#64748b';
           ctx.lineWidth = 1;
           ctx.setLineDash([4, 3]);
           traceRoundedRect(boxX, boxY, boxW, boxH, 2);
@@ -4296,7 +4296,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.globalAlpha = 1;
         }
         if (annCfg.textBorderEnabled || isSelected) {
-          ctx.strokeStyle = isSelected ? '#eb440f' : (annCfg.textBorderColor || '#ded6c5');
+          ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
           ctx.lineWidth = annCfg.textBorderEnabled ? (annCfg.textBorderWidth || 1) : 1;
           ctx.setLineDash(
             annCfg.textBorderEnabled
@@ -4308,7 +4308,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.setLineDash([]);
         }
 
-        ctx.fillStyle = rawTxt ? resolveInk(stroke.textColor || activeTextColor) : '#716d66';
+        ctx.fillStyle = rawTxt ? resolveInk(stroke.textColor || activeTextColor) : '#737373';
         ctx.textAlign = align;
         ctx.textBaseline = 'middle';
         const textAnchorX =
@@ -5927,7 +5927,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ctx.fillRect(bx, by, bw, bh);
             }
             ctx.globalAlpha = 1;
-            ctx.fillStyle = stroke.priceLabelColor || stroke.textColor || '#faf7ef';
+            ctx.fillStyle = stroke.priceLabelColor || stroke.textColor || '#ffffff';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'top';
             lines.forEach((line, idx) => {
@@ -5974,8 +5974,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           );
           const hasCustomPocColor = Boolean(
             rawVp?.pocColor &&
-              rawVp.pocColor.toLowerCase() !== '#1f1d1a' &&
-              rawVp.pocColor.toLowerCase() !== '#eb440f'
+              rawVp.pocColor.toLowerCase() !== '#1e222d' &&
+              rawVp.pocColor.toLowerCase() !== '#ea580c'
           );
 
           const buyColor = hasCustomUpColor ? vpCfg.upVolumeColor : vpTheme.buyColor;
@@ -6808,7 +6808,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const anchorLw = tlWidth < 1 ? snapHairlineWidth(tlWidth, activeDpr) : snapLineWidth(tlWidth, activeDpr);
           const tlDash = lineStyleToDash(cfg.trendLineStyle || 'DASHED', tlWidth);
           ctx.save();
-          ctx.strokeStyle = cfg.trendLineColor || '#787b86';
+          ctx.strokeStyle = cfg.trendLineColor || '#737373';
           ctx.lineWidth = anchorLw.width;
           ctx.globalAlpha = 0.85;
           ctx.setLineDash(tlDash);
@@ -7456,15 +7456,15 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const isDarkBg = isDarkThemeRef.current;
           ctx.beginPath();
           ctx.roundRect(cardX, cardY, cardW, cardH, 2);
-          ctx.fillStyle = isDarkBg ? 'rgba(30, 34, 45, 0.94)' : 'rgba(250, 247, 239, 0.95)';
+          ctx.fillStyle = isDarkBg ? 'rgba(30, 34, 45, 0.94)' : 'rgba(255, 255, 255, 0.95)';
           ctx.fill();
 
           ctx.lineWidth = 1;
-          ctx.strokeStyle = isDarkBg ? 'rgba(245, 242, 235, 0.12)' : '#ded6c5';
+          ctx.strokeStyle = isDarkBg ? 'rgba(209, 212, 220, 0.12)' : '#e5e5e5';
           ctx.stroke();
 
-          const fg = isDarkBg ? '#f3f4f6' : '#121110';
-          const iconColor = isDarkBg ? '#d1d5db' : '#525866';
+          const fg = isDarkBg ? '#f0f0f0' : '#131722';
+          const iconColor = isDarkBg ? '#d4d4d4' : '#525866';
 
           rows.forEach((r, idx) => {
             const ry = cardY + padY + idx * (rowHeight + rowGap);
@@ -7631,7 +7631,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               const by = py - bh / 2;
               ctx.fillStyle = stroke.color;
               ctx.fillRect(bx, by, tw, bh);
-              ctx.fillStyle = '#faf7ef';
+              ctx.fillStyle = '#ffffff';
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
               ctx.fillText(pTxt, bx + tw / 2, py);
@@ -8235,15 +8235,15 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 const isDarkBg = isDarkThemeRef.current;
                 ctx.beginPath();
                 ctx.roundRect(cardX, cardY, cardW, cardH, 2);
-                ctx.fillStyle = isDarkBg ? 'rgba(30, 34, 45, 0.94)' : 'rgba(250, 247, 239, 0.95)';
+                ctx.fillStyle = isDarkBg ? 'rgba(30, 34, 45, 0.94)' : 'rgba(255, 255, 255, 0.95)';
                 ctx.fill();
 
                 ctx.lineWidth = 1;
-                ctx.strokeStyle = isDarkBg ? 'rgba(245, 242, 235, 0.12)' : '#ded6c5';
+                ctx.strokeStyle = isDarkBg ? 'rgba(209, 212, 220, 0.12)' : '#e5e5e5';
                 ctx.stroke();
 
-                const fg = isDarkBg ? '#f3f4f6' : '#121110';
-                const iconColor = isDarkBg ? '#d1d5db' : '#525866';
+                const fg = isDarkBg ? '#f0f0f0' : '#131722';
+                const iconColor = isDarkBg ? '#d4d4d4' : '#525866';
 
                 rows.forEach((r, idx) => {
                   const ry = cardY + padY + idx * (rowHeight + rowGap);
@@ -8332,7 +8332,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             const by = py - bh / 2;
             ctx.fillStyle = tagCol;
             ctx.fillRect(bx, by, tw, bh);
-            ctx.fillStyle = isColorLight(tagCol) ? '#121110' : '#faf7ef';
+            ctx.fillStyle = isColorLight(tagCol) ? '#131722' : '#ffffff';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(pTxt, bx + tw / 2, py);
@@ -8514,7 +8514,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               const botPx = Math.max(0, Math.min(plotH, botY));
               pBand.style.top = `${Math.round(topPx)}px`;
               pBand.style.height = `${Math.max(2, Math.round(botPx - topPx))}px`;
-              pBand.style.backgroundColor = 'rgba(41, 98, 255, 0.14)';
+              pBand.style.backgroundColor = 'rgba(234, 88, 12, 0.14)';
               pBand.style.display = 'block';
             } else {
               pBand.style.display = 'none';
@@ -8532,7 +8532,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             if (pB1) {
               pB1.textContent = formatPrice(posGeo.entryPrice, dec);
               pB1.style.top = `${Math.round(clampAxisY(posGeo.entryY))}px`;
-              pB1.style.backgroundColor = selStroke.color || '#787b86';
+              pB1.style.backgroundColor = selStroke.color || '#737373';
               pB1.style.display = 'flex';
             }
             if (pB2) {
@@ -8738,7 +8738,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const plotH = Math.max(0, height - 26);
         const curSettings = chartSettingsRef.current;
         const isDarkCh = curSettings.theme === 'dark' || curSettings.theme === 'black';
-        const chColor = curSettings.crosshairColor || (isDarkCh ? '#ded6c5' : '#2b2926');
+        const chColor = curSettings.crosshairColor || (isDarkCh ? '#e5e5e5' : '#2a2e39');
         const chLw = snapHairlineWidth(1, metrics.dpr);
         const cx = snapStrokeCoord(ch.x, metrics.dpr, chLw.physicalPx);
         const cy = snapStrokeCoord(ch.y, metrics.dpr, chLw.physicalPx);
@@ -8772,8 +8772,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       if (snapIndicatorRef.current) {
         const ind = snapIndicatorRef.current;
         ctx.save();
-        ctx.strokeStyle = '#eb440f';
-        ctx.fillStyle = '#faf7ef';
+        ctx.strokeStyle = '#ea580c';
+        ctx.fillStyle = '#ffffff';
         ctx.lineWidth = snapHairlineWidth(1, metrics.dpr).width;
         ctx.setLineDash([]);
         ctx.beginPath();
@@ -8786,9 +8786,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const tw = ctx.measureText(ind.badge).width + 8;
           const bx = Math.min(chartDrawWidth - tw - 4, ind.x + 8);
           const by = Math.max(16, ind.y - 10);
-          ctx.fillStyle = '#121110';
+          ctx.fillStyle = '#131722';
           ctx.fillRect(bx, by - 10, tw, 14);
-          ctx.fillStyle = '#faf7ef';
+          ctx.fillStyle = '#ffffff';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
           ctx.fillText(ind.badge, bx + 4, by - 3);
@@ -9360,7 +9360,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         applyLastToolStyleToStroke(
           {
             id: existingId || `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            color: spec.isPositionTool ? '#787b86' : penColor,
+            color: spec.isPositionTool ? '#737373' : penColor,
             width: spec.isPositionTool ? 1 : penWidth,
             type: penDrawType,
             toolId: activeDrawingToolId,
@@ -9821,7 +9821,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         currentPenStrokeRef.current = applyLastToolStyleToStroke(
           {
             id: currentPenStrokeRef.current?.id || `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            color: spec.isPositionTool ? '#787b86' : penColor,
+            color: spec.isPositionTool ? '#737373' : penColor,
             width: spec.isPositionTool ? 1 : penWidth,
             type: penDrawType,
             toolId: activeDrawingToolId,
@@ -11643,7 +11643,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       }
 
       const bullColor = currentSettings.bullishBodyColor || '#141312';
-      const bearColor = currentSettings.bearishBodyColor || '#eb440f';
+      const bearColor = currentSettings.bearishBodyColor || '#ea580c';
       const openVal = typeof lastCandle.open === 'number' && !isNaN(lastCandle.open) ? lastCandle.open : lastCandle.close;
       const isBullish = lastCandle.close >= openVal;
       const badgeColor = isBullish ? bullColor : bearColor;
@@ -11657,10 +11657,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         if (y !== null && typeof y === 'number' && Number.isFinite(y) && y >= -4 && y <= containerHeight + 4) {
           const isLight = isColorLight(badgeColor);
-          const textColor = isLight ? '#121110' : '#faf7ef';
-          const countdownTextColor = isLight ? '#121110' : 'rgba(250, 247, 239, 0.92)';
-          const countdownBorderTop = isLight ? '1px solid rgba(18, 17, 16, 0.25)' : '1px solid rgba(250, 247, 239, 0.2)';
-          const badgeBorder = isLight ? '1px solid rgba(18, 17, 16, 0.45)' : '1px solid rgba(245, 242, 235, 0.15)';
+          const textColor = isLight ? '#131722' : '#ffffff';
+          const countdownTextColor = isLight ? '#131722' : 'rgba(255, 255, 255, 0.92)';
+          const countdownBorderTop = isLight ? '1px solid rgba(19, 23, 34, 0.25)' : '1px solid rgba(255, 255, 255, 0.2)';
+          const badgeBorder = isLight ? '1px solid rgba(19, 23, 34, 0.45)' : '1px solid rgba(209, 212, 220, 0.15)';
           const nextTop = `${Math.round(y)}px`;
 
           if (badgeEl.style.display !== 'flex') badgeEl.style.display = 'flex';
@@ -11761,7 +11761,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           : rawLastCandle;
 
         const bullColor = currentSettings.bullishBodyColor || '#141312';
-        const bearColor = currentSettings.bearishBodyColor || '#eb440f';
+        const bearColor = currentSettings.bearishBodyColor || '#ea580c';
         const openVal = typeof colorCandle.open === 'number' && !isNaN(colorCandle.open) ? colorCandle.open : colorCandle.close;
         const isBullish = colorCandle.close >= openVal;
         const badgeColor = isBullish ? bullColor : bearColor;
@@ -11777,8 +11777,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           if (countdownDomRef.current.style.display !== 'block') {
             countdownDomRef.current.style.display = 'block';
           }
-          countdownDomRef.current.style.color = isLight ? '#121110' : 'rgba(250, 247, 239, 0.92)';
-          countdownDomRef.current.style.borderTop = isLight ? '1px solid rgba(18, 17, 16, 0.25)' : '1px solid rgba(250, 247, 239, 0.2)';
+          countdownDomRef.current.style.color = isLight ? '#131722' : 'rgba(255, 255, 255, 0.92)';
+          countdownDomRef.current.style.borderTop = isLight ? '1px solid rgba(19, 23, 34, 0.25)' : '1px solid rgba(255, 255, 255, 0.2)';
           const isClosedLabel = formattedCountdown === 'TUTUP';
           countdownDomRef.current.style.letterSpacing = isClosedLabel ? '0.04em' : '';
           countdownDomRef.current.style.fontSize = isClosedLabel ? '9px' : '';
@@ -11801,10 +11801,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const currentSettings = chartSettingsRef.current;
 
       const isDark = currentSettings.theme === 'dark' || currentSettings.theme === 'black';
-      const bgSolid = isDark ? (currentSettings.theme === 'black' ? '#000000' : '#0e1117') : '#f6f2e9';
-      const textColor = isDark ? '#ded6c5' : '#716d66';
-      const borderColor = isDark ? 'rgba(222, 218, 203, 0.15)' : '#ded6c5';
-      const gridColor = currentSettings.gridColor || (isDark ? 'rgba(245, 242, 235, 0.05)' : 'rgba(18, 17, 16, 0.04)');
+      const bgSolid = isDark ? (currentSettings.theme === 'black' ? '#000000' : '#131722') : '#ffffff';
+      const textColor = isDark ? '#e5e5e5' : '#737373';
+      const borderColor = isDark ? 'rgba(209, 212, 220, 0.15)' : '#e5e5e5';
+      const gridColor = currentSettings.gridColor || (isDark ? 'rgba(209, 212, 220, 0.05)' : 'rgba(19, 23, 34, 0.04)');
 
       const initWidth = container.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024);
       const initMetrics = getResponsiveChartMetrics(initWidth);
@@ -11853,18 +11853,18 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         crosshair: {
           mode: CrosshairMode.Normal,
           vertLine: {
-            color: currentSettings.crosshairColor || (isDark ? '#ded6c5' : '#2b2926'),
+            color: currentSettings.crosshairColor || (isDark ? '#e5e5e5' : '#2a2e39'),
             width: 1,
             style: getLineStyle(currentSettings.crosshairStyle),
             visible: true,
-            labelBackgroundColor: '#121110',
+            labelBackgroundColor: '#131722',
           },
           horzLine: {
-            color: currentSettings.crosshairColor || (isDark ? '#ded6c5' : '#2b2926'),
+            color: currentSettings.crosshairColor || (isDark ? '#e5e5e5' : '#2a2e39'),
             width: 1,
             style: getLineStyle(currentSettings.crosshairStyle),
             visible: true,
-            labelBackgroundColor: '#121110',
+            labelBackgroundColor: '#131722',
           },
         },
         rightPriceScale: {
@@ -12531,7 +12531,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         try {
           prevClosePriceLineRef.current = series.createPriceLine({
             price: prevClosePrice,
-            color: settings.prevCloseLineColor || '#737067',
+            color: settings.prevCloseLineColor || '#737373',
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
@@ -12888,9 +12888,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const currentSettings = chartSettings;
 
       const isDark = currentSettings.theme === 'dark' || currentSettings.theme === 'black';
-      const textColor = isDark ? '#e2e0d8' : '#636056';
-      const borderColor = isDark ? 'rgba(222, 218, 203, 0.15)' : '#e2e0d8';
-      const gridColor = currentSettings.gridColor || (isDark ? 'rgba(245, 242, 235, 0.05)' : 'rgba(0, 0, 0, 0.04)');
+      const textColor = isDark ? '#e5e5e5' : '#737373';
+      const borderColor = isDark ? 'rgba(209, 212, 220, 0.15)' : '#e5e5e5';
+      const gridColor = currentSettings.gridColor || (isDark ? 'rgba(209, 212, 220, 0.05)' : 'rgba(0, 0, 0, 0.04)');
 
       chart.applyOptions({
         layout: {
@@ -12915,18 +12915,18 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         crosshair: {
           mode: isNativeCrosshairHiddenRef.current ? CrosshairMode.Hidden : CrosshairMode.Normal,
           vertLine: {
-            color: currentSettings.crosshairColor || (isDark ? '#ded6c5' : '#2b2926'),
+            color: currentSettings.crosshairColor || (isDark ? '#e5e5e5' : '#2a2e39'),
             width: 1,
             style: getLineStyle(currentSettings.crosshairStyle),
             visible: true,
-            labelBackgroundColor: '#121110',
+            labelBackgroundColor: '#131722',
           },
           horzLine: {
-            color: currentSettings.crosshairColor || (isDark ? '#ded6c5' : '#2b2926'),
+            color: currentSettings.crosshairColor || (isDark ? '#e5e5e5' : '#2a2e39'),
             width: 1,
             style: getLineStyle(currentSettings.crosshairStyle),
             visible: true,
-            labelBackgroundColor: '#121110',
+            labelBackgroundColor: '#131722',
           },
         },
         rightPriceScale: {
@@ -13013,7 +13013,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           series.applyOptions({
             highLineColor: bullColor,
             lowLineColor: bearColor,
-            closeLineColor: isDark ? '#f3f4f6' : '#121110',
+            closeLineColor: isDark ? '#f0f0f0' : '#131722',
             upperFillColor: `${bullColor}30`,
             lowerFillColor: `${bearColor}28`,
           });
@@ -13598,7 +13598,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 const isDark = currentSettings.theme === 'dark' || currentSettings.theme === 'black';
                 baselinePriceLineRef.current = mainSeriesRef.current.createPriceLine({
                   price: basePrice,
-                  color: isDark ? 'rgba(226, 224, 216, 0.35)' : 'rgba(18, 17, 16, 0.28)',
+                  color: isDark ? 'rgba(226, 224, 216, 0.35)' : 'rgba(19, 23, 34, 0.28)',
                   lineWidth: 1,
                   lineStyle: LineStyle.Dashed,
                   axisLabelVisible: false,
@@ -14901,19 +14901,18 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         ref={containerRef}
         id="chart_canvas_container"
         className={`w-full h-full relative overflow-hidden select-none touch-none ${
-          isDarkTheme ? (chartSettings.theme === 'black' ? 'bg-[#000000]' : 'bg-[#0e1117]') : 'bg-[#f6f2e9]'
+          isDarkTheme ? (chartSettings.theme === 'black' ? 'bg-[#000000]' : 'bg-[#131722]') : 'bg-[#ffffff]'
         } ${isCutMode ? 'cursor-crosshair' : 'cursor-default'}`}
         style={{
           backgroundColor: isDarkTheme
-            ? (chartSettings.backgroundColor || (chartSettings.theme === 'black' ? '#000000' : '#0e1117'))
+            ? (chartSettings.backgroundColor || (chartSettings.theme === 'black' ? '#000000' : '#131722'))
             : (!chartSettings.backgroundColor ||
-              ['#f8f8f6', '#f3f5f8', '#eef2f6'].includes(chartSettings.backgroundColor.toLowerCase())
-                ? '#f6f2e9'
+              ['#f5f5f5', '#f5f5f5', '#f0f0f0'].includes(chartSettings.backgroundColor.toLowerCase())
+                ? '#ffffff'
                 : chartSettings.backgroundColor),
         }}
       >
-        {/* Background Vintage Halftone Dot Matrix Pattern */}
-        <div className="absolute inset-0 pointer-events-none opacity-40 editorial-halftone z-0" />
+        {/* Background Flat chart surface */}
 
         {/* Editorial Banteng & Beruang (Bull & Bear) or Custom Uploaded Background Artwork */}
         {/* Besar dari sudut kiri bawah ke sudut kanan atas, skala harga kanan dieksklusikan */}
@@ -15002,23 +15001,23 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 }}
               >
                 {/* Vertical Dashed Cut Guideline */}
-                <div className="absolute top-0 bottom-0 left-0 w-px border-l border-dashed border-[#eb440f] opacity-95" />
+                <div className="absolute top-0 bottom-0 left-0 w-px border-l border-dashed border-[#ea580c] opacity-95" />
 
                 {/* Center Circular Scissors Handle */}
-                <div className="absolute top-1/2 -translate-y-1/2 -left-3.5 w-7 h-7 rounded-full bg-[#eb440f] text-[#faf7ef] border border-[#faf7ef]/80 flex items-center justify-center pointer-events-none active:scale-110 transition-transform">
-                  <Scissors className="w-3.5 h-3.5 text-[#faf7ef]" />
+                <div className="absolute top-1/2 -translate-y-1/2 -left-3.5 w-7 h-7 rounded-full bg-[#ea580c] text-[#ffffff] border border-[#ffffff]/80 flex items-center justify-center pointer-events-none active:scale-110 transition-transform">
+                  <Scissors className="w-3.5 h-3.5 text-[#ffffff]" />
                 </div>
 
                 {/* Floating Minimalist Cut Label - Never overflows price scale or top HUD */}
                 <div
                   style={{ top: `${Math.max(56, (topHudClearancePx || 0) + 8)}px` }}
-                  className={`absolute flex items-center gap-1.5 rounded-lg bg-[#eb440f] border border-[#c2360b] text-[#faf7ef] px-2.5 py-1 text-[10px] font-mono-num font-bold uppercase tracking-wider pointer-events-none whitespace-nowrap ${
+                  className={`absolute flex items-center gap-1.5 rounded-lg bg-[#ea580c] border border-[#c2410c] text-[#ffffff] px-2.5 py-1 text-[10px] font-mono-num font-bold uppercase tracking-wider pointer-events-none whitespace-nowrap ${
                     (containerRef.current ? containerRef.current.clientWidth - priceScaleWidth - cutGuideX < 140 : cutGuideX > 220)
                       ? 'right-full mr-2.5'
                       : 'left-3'
                   }`}
                 >
-                  <Scissors className="w-3 h-3 text-[#faf7ef] shrink-0" />
+                  <Scissors className="w-3 h-3 text-[#ffffff] shrink-0" />
                   <span>POTONG HISTORI</span>
                 </div>
               </div>
@@ -15048,50 +15047,50 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           />
         </div>
 
-        {/* Selected Drawing Axis Highlight Bands & Warm Light Badges */}
+        {/* Selected Drawing Axis Highlight Bands & light Badges */}
         <div
           ref={selectedPriceBandRef}
-          className="absolute right-0 z-25 pointer-events-none bg-[#eb440f]/12"
+          className="absolute right-0 z-25 pointer-events-none bg-[#ea580c]/12"
           style={{ display: 'none', top: '0px', height: '0px', width: `${priceScaleWidth}px` }}
         />
         <div
           ref={(el) => {
             selectedPriceBadgeRefs.current[0] = el;
           }}
-          className="absolute right-0 z-30 pointer-events-none -translate-y-1/2 items-center justify-end px-1.5 py-0.5 font-mono text-[9.5px] font-bold tracking-tight text-[#faf7ef] bg-[#eb440f] rounded-l-md select-none"
+          className="absolute right-0 z-30 pointer-events-none -translate-y-1/2 items-center justify-end px-1.5 py-0.5 font-mono text-[9.5px] font-bold tracking-tight text-[#ffffff] bg-[#ea580c] rounded-l-md select-none"
           style={{ display: 'none', top: '0px', width: `${priceScaleWidth}px` }}
         />
         <div
           ref={(el) => {
             selectedPriceBadgeRefs.current[1] = el;
           }}
-          className="absolute right-0 z-30 pointer-events-none -translate-y-1/2 items-center justify-end px-1.5 py-0.5 font-mono text-[9.5px] font-bold tracking-tight text-[#faf7ef] bg-[#eb440f] rounded-l-md select-none"
+          className="absolute right-0 z-30 pointer-events-none -translate-y-1/2 items-center justify-end px-1.5 py-0.5 font-mono text-[9.5px] font-bold tracking-tight text-[#ffffff] bg-[#ea580c] rounded-l-md select-none"
           style={{ display: 'none', top: '0px', width: `${priceScaleWidth}px` }}
         />
         <div
           ref={(el) => {
             selectedPriceBadgeRefs.current[2] = el;
           }}
-          className="absolute right-0 z-30 pointer-events-none -translate-y-1/2 items-center justify-end px-1.5 py-0.5 font-mono text-[9.5px] font-bold tracking-tight text-[#faf7ef] bg-[#eb440f] rounded-l-md select-none"
+          className="absolute right-0 z-30 pointer-events-none -translate-y-1/2 items-center justify-end px-1.5 py-0.5 font-mono text-[9.5px] font-bold tracking-tight text-[#ffffff] bg-[#ea580c] rounded-l-md select-none"
           style={{ display: 'none', top: '0px', width: `${priceScaleWidth}px` }}
         />
         <div
           ref={selectedTimeBandRef}
-          className="absolute z-[29] pointer-events-none bg-[#eb440f]/12 h-[26px]"
+          className="absolute z-[29] pointer-events-none bg-[#ea580c]/12 h-[26px]"
           style={{ display: 'none', left: '0px', width: '0px', bottom: `${bottomOverlayInset}px` }}
         />
         <div
           ref={(el) => {
             selectedTimeBadgeRefs.current[0] = el;
           }}
-          className="absolute z-30 pointer-events-none -translate-x-1/2 items-center justify-center px-2 h-[22px] font-mono text-[9.5px] font-bold tracking-tight text-[#faf7ef] bg-[#121110] rounded-md whitespace-nowrap select-none"
+          className="absolute z-30 pointer-events-none -translate-x-1/2 items-center justify-center px-2 h-[22px] font-mono text-[9.5px] font-bold tracking-tight text-[#ffffff] bg-[#131722] rounded-md whitespace-nowrap select-none"
           style={{ display: 'none', left: '0px', bottom: `${bottomOverlayInset > 0 ? bottomOverlayInset + 2 : 0}px` }}
         />
         <div
           ref={(el) => {
             selectedTimeBadgeRefs.current[1] = el;
           }}
-          className="absolute z-30 pointer-events-none -translate-x-1/2 items-center justify-center px-2 h-[22px] font-mono text-[9.5px] font-bold tracking-tight text-[#faf7ef] bg-[#121110] rounded-md whitespace-nowrap select-none"
+          className="absolute z-30 pointer-events-none -translate-x-1/2 items-center justify-center px-2 h-[22px] font-mono text-[9.5px] font-bold tracking-tight text-[#ffffff] bg-[#131722] rounded-md whitespace-nowrap select-none"
           style={{ display: 'none', left: '0px', bottom: `${bottomOverlayInset > 0 ? bottomOverlayInset + 2 : 0}px` }}
         />
 
@@ -15099,7 +15098,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         <div
           ref={crosshairPriceBadgeRef}
           id="drawing_crosshair_price_badge"
-          className="absolute right-0 z-40 pointer-events-none -translate-y-1/2 items-center justify-end px-1.5 py-0.5 font-mono text-[9.5px] font-bold tracking-tight text-[#faf7ef] bg-[#121110] rounded-l-md select-none"
+          className="absolute right-0 z-40 pointer-events-none -translate-y-1/2 items-center justify-end px-1.5 py-0.5 font-mono text-[9.5px] font-bold tracking-tight text-[#ffffff] bg-[#131722] rounded-l-md select-none"
           style={{
             display: 'none',
             top: '0px',
@@ -15109,7 +15108,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         <div
           ref={crosshairTimeBadgeRef}
           id="drawing_crosshair_time_badge"
-          className="absolute z-40 pointer-events-none -translate-x-1/2 items-center justify-center px-2 h-[22px] font-mono text-[9.5px] font-bold tracking-tight text-[#faf7ef] bg-[#121110] rounded-md whitespace-nowrap select-none"
+          className="absolute z-40 pointer-events-none -translate-x-1/2 items-center justify-center px-2 h-[22px] font-mono text-[9.5px] font-bold tracking-tight text-[#ffffff] bg-[#131722] rounded-md whitespace-nowrap select-none"
           style={{
             display: 'none',
             left: '0px',
@@ -15173,15 +15172,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
               style={{ top: 'max(8px, env(safe-area-inset-top, 8px))' }}
-              className="absolute left-2 right-2 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-[560px] z-[45] fintech-popover text-[#121110] dark:text-[#f5f2eb] border-b-2 border-b-[#eb440f] rounded-xl px-2 py-1.5 grid grid-cols-[minmax(76px,auto)_1fr_minmax(76px,auto)] items-center gap-2 pointer-events-auto select-none overflow-hidden"
+              className="absolute left-2 right-2 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-[560px] z-[45] fintech-popover text-[#131722] dark:text-[#e5e5e5] border-b-2 border-b-[#ea580c] rounded-xl px-2 py-1.5 grid grid-cols-[minmax(76px,auto)_1fr_minmax(76px,auto)] items-center gap-2 pointer-events-auto select-none overflow-hidden"
             >
-              <div className="absolute inset-0 pointer-events-none opacity-35 dark:opacity-10 editorial-halftone z-0" />
 
-              <span className="relative z-10 justify-self-start h-[30px] px-2.5 inline-flex items-center justify-center rounded-lg bg-[#f4efe4] dark:bg-[#201d1a] text-[#eb440f] text-[10.5px] font-mono-num font-bold tracking-tight whitespace-nowrap">
+              <span className="relative z-10 justify-self-start h-[30px] px-2.5 inline-flex items-center justify-center rounded-lg bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#ea580c] text-[10.5px] font-mono-num font-bold tracking-tight whitespace-nowrap">
                 {stepBadge}
               </span>
 
-              <span className="relative z-10 min-w-0 text-center text-[11.5px] sm:text-xs font-bold text-[#121110] dark:text-[#f5f2eb] tracking-tight truncate">
+              <span className="relative z-10 min-w-0 text-center text-[11.5px] sm:text-xs font-bold text-[#131722] dark:text-[#e5e5e5] tracking-tight truncate">
                 {instruction}
               </span>
 
@@ -15211,7 +15209,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                   }}
                   title="Hapus & Batalkan Gambar"
                   aria-label="Hapus gambar aktif"
-                  className="w-[30px] h-[30px] rounded-lg flex items-center justify-center bg-[#f4efe4] dark:bg-[#201d1a] text-[#716d66] dark:text-[#a69e91] hover:bg-[#f23645] hover:text-[#faf7ef] active:scale-95 transition-colors cursor-pointer shrink-0"
+                  className="w-[30px] h-[30px] rounded-lg flex items-center justify-center bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f23645] hover:text-[#ffffff] active:scale-95 transition-colors cursor-pointer shrink-0"
                 >
                   <Trash2 className="w-[15px] h-[15px] stroke-[1]" />
                 </button>
@@ -15396,12 +15394,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           )}
         </AnimatePresence>
 
-        {/* Inline Warm Light Annotation Text Input Prompt (No window.prompt) */}
+        {/* Inline light Annotation Text Input Prompt (No window.prompt) */}
         {pendingTextAnnotation && (
           <div
             onClick={() => setPendingTextAnnotation(null)}
             onPointerDown={(e) => e.stopPropagation()}
-            className="fixed inset-0 z-[110] flex items-center justify-center bg-[#121110]/55 px-4 select-none"
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-[#131722]/55 px-4 select-none"
           >
             <form
               onClick={(e) => e.stopPropagation()}
@@ -15435,17 +15433,17 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             >
               <div className="flex items-center justify-between">
                 <div>
-                  <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#eb440f] uppercase block">
+                  <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase block">
                     ANOTASI CHART
                   </span>
-                  <h3 className="text-sm font-black text-[#121110] dark:text-[#f5f2eb]">
+                  <h3 className="text-sm font-black text-[#131722] dark:text-[#e5e5e5]">
                     {getDrawingToolLabel(pendingTextAnnotation.stroke.toolId, pendingTextAnnotation.stroke.type)}
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setPendingTextAnnotation(null)}
-                  className="w-7 h-7 rounded-lg flex items-center justify-center bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] text-[#716d66] hover:text-[#eb440f] cursor-pointer"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] hover:text-[#ea580c] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -15458,13 +15456,13 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                   setPendingTextAnnotation((prev) => (prev ? { ...prev, text: e.target.value } : null))
                 }
                 placeholder={pendingTextAnnotation.placeholder}
-                className="w-full px-3 py-2 rounded-xl bg-[#fbf9f4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] focus:border-[#eb440f] text-xs font-medium text-[#121110] dark:text-[#f5f2eb] focus:outline-none"
+                className="w-full px-3 py-2 rounded-xl bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] focus:border-[#ea580c] text-xs font-medium text-[#131722] dark:text-[#e5e5e5] focus:outline-none"
               />
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setPendingTextAnnotation(null)}
-                  className="px-3 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#f4efe4] dark:bg-[#201d1a] text-xs font-bold text-[#716d66] dark:text-[#a69e91] cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f0f0f0] dark:bg-[#2a2e39] text-xs font-bold text-[#737373] dark:text-[#8a8a8a] cursor-pointer"
                 >
                   Batal
                 </button>
@@ -15558,8 +15556,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             }}
             className={`absolute left-2.5 z-35 max-w-[calc(100%-96px)] flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono-num select-none pointer-events-auto ${
               isDarkTheme
-                ? 'bg-[#171513]/95 border-[#302b26] text-[#f5f2eb]'
-                : 'bg-[#faf7ef]/95 border-[#ded6c5] text-[#121110]'
+                ? 'bg-[#1e222d]/95 border-[#2a2e39] text-[#e5e5e5]'
+                : 'bg-[#ffffff]/95 border-[#e5e5e5] text-[#131722]'
             }`}
           >
             <span
@@ -15571,7 +15569,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             >
               {focusedAutoSignal.side}
             </span>
-            <span className="text-[#716d66] dark:text-[#a69e91] truncate">
+            <span className="text-[#737373] dark:text-[#8a8a8a] truncate">
               {focusedAutoSignal.timeframeLabel} · TP 1:1–1:3 · {focusedAutoSignal.status}
             </span>
             {onClearFocusedAutoSignal && (
@@ -15583,7 +15581,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 }}
                 title="Tutup Overlay Sinyal"
                 aria-label="Tutup Overlay Sinyal"
-                className="p-0.5 rounded hover:bg-[#ede7db] dark:hover:bg-[#26221e] text-[#716d66] dark:text-[#a69e91] cursor-pointer shrink-0"
+                className="p-0.5 rounded hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -15598,10 +15596,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             width: `${priceScaleWidth}px`,
             bottom: `${bottomOverlayInset}px`,
             backgroundColor: isDarkTheme
-              ? (chartSettings.backgroundColor || (chartSettings.theme === 'black' ? '#000000' : '#0e1117'))
+              ? (chartSettings.backgroundColor || (chartSettings.theme === 'black' ? '#000000' : '#131722'))
               : (!chartSettings.backgroundColor ||
-                ['#f8f8f6', '#f3f5f8', '#eef2f6'].includes(chartSettings.backgroundColor.toLowerCase())
-                  ? '#f6f2e9'
+                ['#f5f5f5', '#f5f5f5', '#f0f0f0'].includes(chartSettings.backgroundColor.toLowerCase())
+                  ? '#ffffff'
                   : chartSettings.backgroundColor),
           }}
           className="absolute right-0 z-35 h-[26px] flex items-stretch p-[2px] gap-[2px] select-none pointer-events-auto"
@@ -15622,8 +15620,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               isAutoScale
                 ? BTN_ACTIVE_FINTECH
                 : isDarkTheme
-                ? 'border-transparent text-[#a69e91] hover:text-[#f5f2eb] hover:bg-[#24201c]/80'
-                : 'border-transparent text-[#544d42] hover:text-[#121110] hover:bg-[#ede7db]/80'
+                ? 'border-transparent text-[#8a8a8a] hover:text-[#e5e5e5] hover:bg-[#2a2e39]/80'
+                : 'border-transparent text-[#525252] hover:text-[#131722] hover:bg-[#f0f0f0]/80'
             }`}
           >
             A
@@ -15645,8 +15643,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               isLogScale
                 ? BTN_ACTIVE_FINTECH
                 : isDarkTheme
-                ? 'border-transparent text-[#a69e91] hover:text-[#f5f2eb] hover:bg-[#24201c]/80'
-                : 'border-transparent text-[#544d42] hover:text-[#121110] hover:bg-[#ede7db]/80'
+                ? 'border-transparent text-[#8a8a8a] hover:text-[#e5e5e5] hover:bg-[#2a2e39]/80'
+                : 'border-transparent text-[#525252] hover:text-[#131722] hover:bg-[#f0f0f0]/80'
             }`}
           >
             L

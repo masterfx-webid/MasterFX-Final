@@ -402,7 +402,7 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
         onClick={onClose}
-        className="fixed inset-0 bg-[#0f0e0d]/65 cursor-pointer"
+        className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
       />
 
       {/* Sliding Bottom Sheet Drawer */}
@@ -416,7 +416,6 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
         className="relative w-full max-w-xl sm:max-w-2xl mx-auto fintech-sheet border-t border-x sm:border-b sm:mb-4 flex flex-col rounded-t-2xl sm:rounded-2xl overflow-hidden z-10 h-[85vh] sm:h-[80vh] notranslate"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="absolute inset-0 pointer-events-none opacity-25 editorial-ledger-lines z-0" />
 
         {/* Floating Split Capsule Header Bar */}
         <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
@@ -428,7 +427,7 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                 {language === 'us' ? 'DAILY HIGHLIGHTS' : 'KABAR TERBARU'}
               </span>
-              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                 {language === 'us' ? "TODAY'S NEWS" : 'BERITA HARI INI'}
               </h1>
             </div>
@@ -454,11 +453,11 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
           <div className="py-2 px-3 rounded-xl fintech-subcard flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <Calendar className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-              <span className="font-sans font-bold text-[#121110] dark:text-[#f5f2eb] capitalize truncate">
+              <span className="font-sans font-bold text-[#131722] dark:text-[#e5e5e5] capitalize truncate">
                 {todayGroup?.dateFormatted || (language === 'us' ? 'Today' : 'Hari Ini')}
               </span>
             </div>
-            <span className="text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] shrink-0">
+            <span className="text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] shrink-0">
               {todayArticles.length === 0 && (isLoadingNews || newsPreloader.isLoadingHeadlines(currentSymbol.code) || !newsPreloader.hasLoadedHeadlines(currentSymbol.code)) ? (
                 <SkeletonLine className="h-3.5 w-16" />
               ) : (
@@ -476,11 +475,11 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
           />
 
           {/* Section Divider Header */}
-          <div className="flex items-center justify-between pt-1 pb-0.5 text-xs text-[#716d66] dark:text-[#a69e91]">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+          <div className="flex items-center justify-between pt-1 pb-0.5 text-xs text-[#737373] dark:text-[#8a8a8a]">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
               {language === 'us' ? "TODAY'S NEWS" : 'BERITA HARI INI'}
             </span>
-            <span className="text-[10.5px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91]">
+            <span className="text-[10.5px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a]">
               {todayArticles.length === 0 && (isLoadingNews || newsPreloader.isLoadingHeadlines(currentSymbol.code) || !newsPreloader.hasLoadedHeadlines(currentSymbol.code)) ? (
                 <SkeletonLine className="h-3.5 w-16" />
               ) : (
@@ -516,8 +515,8 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                   <span
                     className={`px-1.5 py-0.5 rounded text-[9px] font-bold leading-none tabular-nums shrink-0 ${
                       selectedSourceFilter === 'all'
-                        ? 'bg-[#c2410c] text-[#faf7ef]'
-                        : 'bg-[#e5ded1] dark:bg-[#2a2621] text-[#121110] dark:text-[#f5f2eb]'
+                        ? 'bg-white/20 text-[#ffffff]'
+                        : 'bg-[#e5e5e5] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
                     }`}
                   >
                     {baseTodayArticles.length}
@@ -553,8 +552,8 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                       <span
                         className={`relative z-10 px-1.5 py-0.5 rounded text-[9px] font-bold leading-none tabular-nums shrink-0 ${
                           isSelected
-                            ? 'bg-[#c2410c] text-[#faf7ef]'
-                            : 'bg-[#e5ded1] dark:bg-[#2a2621] text-[#121110] dark:text-[#f5f2eb]'
+                            ? 'bg-white/20 text-[#ffffff]'
+                            : 'bg-[#e5e5e5] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
                         }`}
                       >
                         {sourceItem.count}
@@ -598,11 +597,11 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                   />
                   <div className="relative z-10 flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
-                      <span className="inline-flex items-center font-bold text-[10px] uppercase font-mono-num text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap shrink-0">
+                      <span className="inline-flex items-center font-bold text-[10px] uppercase font-mono-num text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap shrink-0">
                         {art.source || 'MARKET INTEL'}
                       </span>
-                      <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e] shrink-0">·</span>
-                      <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-medium font-mono-num truncate">
+                      <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040] shrink-0">·</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-medium font-mono-num truncate">
                         {formatNewsTimeAgo(art.published, language)}
                       </span>
                     </div>
@@ -620,7 +619,7 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                         </span>
                       )}
                       {sentiment === 'neutral' && (
-                        <span className="inline-flex px-2 py-0.5 rounded-md bg-[#f2ede2] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] text-[#544d42] dark:text-[#a69e91] whitespace-nowrap">
+                        <span className="inline-flex px-2 py-0.5 rounded-md bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
                           {language === 'us' ? 'Neutral' : 'Netral'}
                         </span>
                       )}
@@ -628,16 +627,16 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
                   </div>
 
                   {/* Judul artikel */}
-                  <h3 translate="no" className="relative z-10 font-bold text-sm sm:text-base text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors leading-snug tracking-tight notranslate">
+                  <h3 translate="no" className="relative z-10 font-bold text-sm sm:text-base text-[#131722] dark:text-[#e5e5e5] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors leading-snug tracking-tight notranslate">
                     {title}
                   </h3>
 
                   {/* Ringkasan artikel */}
-                  <p translate="no" className="relative z-10 text-xs text-[#544d42] dark:text-[#a69e91] mt-1.5 leading-relaxed line-clamp-2 notranslate">
+                  <p translate="no" className="relative z-10 text-xs text-[#525252] dark:text-[#8a8a8a] mt-1.5 leading-relaxed line-clamp-2 notranslate">
                     {preview}
                   </p>
 
-                  <div className="relative z-10 flex items-center justify-between pt-3 mt-3 border-t border-[#e5ded1] dark:border-[#302b26] text-[11px] text-[#716d66] dark:text-[#a69e91]">
+                  <div className="relative z-10 flex items-center justify-between pt-3 mt-3 border-t border-[#e5e5e5] dark:border-[#2a2e39] text-[11px] text-[#737373] dark:text-[#8a8a8a]">
                     <span className="font-semibold font-mono-num">
                       ⏱ {(() => {
                         const cached = newsPreloader.getCachedArticle(art.storyPath);
@@ -660,14 +659,14 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
             <NewsFeedSkeleton count={3} />
           ) : (
             <div className="p-6 text-center space-y-3 fintech-subcard rounded-2xl my-4">
-              <div className="w-10 h-10 mx-auto rounded-xl bg-[#faf7ef] dark:bg-[#181614] border border-[#ded6c5] dark:border-[#302b26] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c]">
+              <div className="w-10 h-10 mx-auto rounded-xl bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c]">
                 <Calendar className="w-5 h-5 text-[#ea580c] dark:text-[#fb923c]" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-[#121110] dark:text-[#f5f2eb]">
+                <h3 className="text-sm font-bold text-[#131722] dark:text-[#e5e5e5]">
                   {language === 'us' ? 'No Articles Published Today' : 'Belum Ada Artikel Baru Hari Ini'}
                 </h3>
-                <p className="text-xs text-[#716d66] dark:text-[#a69e91] mt-1">
+                <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-1">
                   {language === 'us'
                     ? `No news releases published yet for ${currentSymbol.code} today.`
                     : `Belum ada rilis berita pasar terbit hari ini untuk ${currentSymbol.code}.`}
@@ -689,7 +688,7 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
             <button
               type="button"
               onClick={onClose}
-              className="w-full py-2.5 rounded-xl fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb] text-xs font-bold uppercase font-mono-num transition-colors flex items-center justify-center cursor-pointer"
+              className="w-full py-2.5 rounded-xl fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5] text-xs font-bold uppercase font-mono-num transition-colors flex items-center justify-center cursor-pointer"
             >
               {language === 'us' ? 'Close Window' : 'Tutup Jendela'}
             </button>

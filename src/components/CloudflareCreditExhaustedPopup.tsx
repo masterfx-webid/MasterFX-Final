@@ -87,7 +87,7 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
         aria-live="polite"
         aria-labelledby="cf_down_heading"
         translate="no"
-        className="fixed inset-0 z-[9990] min-h-[100dvh] h-[100dvh] w-full overflow-y-auto bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] font-sans select-none notranslate flex items-center justify-center pt-[max(24px,env(safe-area-inset-top))] pb-[max(24px,env(safe-area-inset-bottom))] pl-[max(20px,env(safe-area-inset-left))] pr-[max(20px,env(safe-area-inset-right))]"
+        className="fixed inset-0 z-[9990] min-h-[100dvh] h-[100dvh] w-full overflow-y-auto bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] font-sans select-none notranslate flex items-center justify-center pt-[max(24px,env(safe-area-inset-top))] pb-[max(24px,env(safe-area-inset-bottom))] pl-[max(20px,env(safe-area-inset-left))] pr-[max(20px,env(safe-area-inset-right))]"
       >
         <main className="w-full max-w-[420px] sm:max-w-[460px] mx-auto px-2 sm:px-6 py-6 sm:py-10 flex flex-col items-center text-center">
           {/* Minimal status rule */}
@@ -96,54 +96,54 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
           {/* Main Heading */}
           <h1
             id="cf_down_heading"
-            className="text-[clamp(2.75rem,10vw,4.25rem)] font-bold tracking-[-0.045em] leading-none text-[#121110] dark:text-[#f5f2eb]"
+            className="text-[clamp(2.75rem,10vw,4.25rem)] font-bold tracking-[-0.045em] leading-none text-[#131722] dark:text-[#e5e5e5]"
           >
             Down
           </h1>
 
           {/* Concise Professional Status Description */}
-          <p className="mt-3 sm:mt-4 max-w-[300px] sm:max-w-[340px] text-[13px] sm:text-[15px] leading-relaxed text-[#6b655c] dark:text-[#a69e91]">
+          <p className="mt-3 sm:mt-4 max-w-[300px] sm:max-w-[340px] text-[13px] sm:text-[15px] leading-relaxed text-[#737373] dark:text-[#8a8a8a]">
             Layanan sedang tidak tersedia sementara. Silakan coba kembali nanti atau pilih server lain.
           </p>
 
           {/* Symmetrical Countdown Timer */}
           <section
             aria-label="Hitung mundur pemulihan"
-            className="mt-8 sm:mt-10 pt-7 sm:pt-8 pb-7 sm:pb-8 w-full border-y border-[#e3dbcd] dark:border-[#262320]"
+            className="mt-8 sm:mt-10 pt-7 sm:pt-8 pb-7 sm:pb-8 w-full border-y border-[#e5e5e5] dark:border-[#2a2e39]"
           >
-            <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.14em] text-[#7a746a] dark:text-[#8d8579] mb-5 sm:mb-6">
+            <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.14em] text-[#737373] dark:text-[#737373] mb-5 sm:mb-6">
               Akan Kembali dalam
             </p>
 
             <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-start w-full max-w-[300px] sm:max-w-[348px] mx-auto">
               <div className="flex flex-col items-center">
-                <span className="font-mono-num tabular-nums text-[clamp(2.1rem,9vw,3.35rem)] font-semibold leading-none tracking-[-0.02em] text-[#121110] dark:text-[#f5f2eb]">
+                <span className="font-mono-num tabular-nums text-[clamp(2.1rem,9vw,3.35rem)] font-semibold leading-none tracking-[-0.02em] text-[#131722] dark:text-[#e5e5e5]">
                   {hours}
                 </span>
-                <span className="mt-2 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#8a8378] dark:text-[#78716c]">
+                <span className="mt-2 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#737373] dark:text-[#737373]">
                   Jam
                 </span>
               </div>
 
               <span
                 aria-hidden="true"
-                className="font-mono-num text-[clamp(1.75rem,7vw,2.75rem)] leading-none text-[#c8bfb0] dark:text-[#3a352f] px-1 sm:px-2 -mt-0.5"
+                className="font-mono-num text-[clamp(1.75rem,7vw,2.75rem)] leading-none text-[#e5e5e5] dark:text-[#363a45] px-1 sm:px-2 -mt-0.5"
               >
                 :
               </span>
 
               <div className="flex flex-col items-center">
-                <span className="font-mono-num tabular-nums text-[clamp(2.1rem,9vw,3.35rem)] font-semibold leading-none tracking-[-0.02em] text-[#121110] dark:text-[#f5f2eb]">
+                <span className="font-mono-num tabular-nums text-[clamp(2.1rem,9vw,3.35rem)] font-semibold leading-none tracking-[-0.02em] text-[#131722] dark:text-[#e5e5e5]">
                   {minutes}
                 </span>
-                <span className="mt-2 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#8a8378] dark:text-[#78716c]">
+                <span className="mt-2 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#737373] dark:text-[#737373]">
                   Menit
                 </span>
               </div>
 
               <span
                 aria-hidden="true"
-                className="font-mono-num text-[clamp(1.75rem,7vw,2.75rem)] leading-none text-[#c8bfb0] dark:text-[#3a352f] px-1 sm:px-2 -mt-0.5"
+                className="font-mono-num text-[clamp(1.75rem,7vw,2.75rem)] leading-none text-[#e5e5e5] dark:text-[#363a45] px-1 sm:px-2 -mt-0.5"
               >
                 :
               </span>
@@ -152,7 +152,7 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
                 <span className="font-mono-num tabular-nums text-[clamp(2.1rem,9vw,3.35rem)] font-semibold leading-none tracking-[-0.02em] text-[#c93622] dark:text-[#ef4444]">
                   {seconds}
                 </span>
-                <span className="mt-2 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#8a8378] dark:text-[#78716c]">
+                <span className="mt-2 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#737373] dark:text-[#737373]">
                   Detik
                 </span>
               </div>
@@ -167,7 +167,7 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
                 type="button"
                 onClick={onRefresh}
                 disabled={isRefreshing}
-                className="flex-1 min-w-[132px] inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl border border-[#d7cebe] dark:border-[#2f2b27] bg-[#faf7ef] hover:bg-[#efe9dc] active:scale-[0.98] dark:bg-[#191715] dark:hover:bg-[#23201d] text-xs font-semibold tracking-wide text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                className="flex-1 min-w-[132px] inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] hover:bg-[#f0f0f0] active:scale-[0.98] dark:bg-[#1e222d] dark:hover:bg-[#2a2e39] text-xs font-semibold tracking-wide text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                 <span>{isRefreshing ? 'Memeriksa...' : 'Cek Lagi'}</span>
@@ -178,7 +178,7 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
                   id="btn_cf_credit_switch_server"
                   type="button"
                   onClick={onSwitchServer}
-                  className="flex-1 min-w-[132px] inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-[#ea580c] hover:bg-[#dc4e07] active:scale-[0.98] text-xs font-semibold tracking-wide text-[#faf7ef] transition-all cursor-pointer"
+                  className="flex-1 min-w-[132px] inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-[#ea580c] hover:bg-[#dc4e07] active:scale-[0.98] text-xs font-semibold tracking-wide text-[#ffffff] transition-all cursor-pointer"
                 >
                   <Server className="w-3.5 h-3.5" />
                   <span>Pindah Server</span>

@@ -74,7 +74,7 @@ const CUSTOM_SWATCHES_STORAGE_KEY = 'masterfx_custom_swatches_v1';
 // TradingView-style 10x8 matrix (10 grayscale + 10 vivid primaries + 60 tints/shades)
 const TV_PALETTE_ROWS: string[][] = [
   // Row 1: 10 Grayscale
-  ['#faf7ef', '#e0e3eb', '#b2b5be', '#9598a1', '#787b86', '#5d606b', '#434651', '#2a2e39', '#131722', '#000000'],
+  ['#ffffff', '#e0e3eb', '#b2b5be', '#9598a1', '#787b86', '#5d606b', '#434651', '#2a2e39', '#131722', '#000000'],
   // Row 2: 10 Vivid Primaries
   ['#f23645', '#ff9800', '#fdd835', '#4caf50', '#089981', '#00bcd4', '#2962ff', '#673ab7', '#9c27b0', '#e91e63'],
   // Row 3: Tint 1 (Lightest)
@@ -92,14 +92,14 @@ const TV_PALETTE_ROWS: string[][] = [
 ];
 
 const DEFAULT_CUSTOM_SWATCHES: string[] = [
-  '#faf7ef', '#121110', '#ede7db', '#716d66', '#a69e91',
+  '#ffffff', '#131722', '#f0f0f0', '#737373', '#8a8a8a',
   '#9a3412', '#d97706', '#089981', '#ea580c', '#9c27b0',
 ];
 
 const THICKNESS_OPTIONS: number[] = [1, 2, 3, 4];
 const LINE_STYLE_OPTIONS: PenLineStyle[] = ['SOLID', 'DASHED', 'DOTTED'];
 
-export function normalizeHex(input: string, fallback = '#716d66'): string {
+export function normalizeHex(input: string, fallback = '#737373'): string {
   const clean = (input || '').trim().replace(/^#/, '');
   if (/^[0-9a-fA-F]{6}$/.test(clean)) {
     return `#${clean.toLowerCase()}`;
@@ -483,10 +483,10 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
           {/* Subtle click-outside backdrop */}
           <div
             onClick={onClose}
-            className="fixed inset-0 bg-[#121110]/20 cursor-default"
+            className="fixed inset-0 bg-[#131722]/20 cursor-default"
           />
 
-          {/* Compact Floating Color & Style Popover (Institutional Warm Light & Rounded) */}
+          {/* Compact Floating Color & Style Popover (Institutional light & Rounded) */}
           <motion.div
             ref={popoverRef}
             initial={{ opacity: 0, scale: 0.96 }}
@@ -516,10 +516,10 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                         onClick={() => handleSelectColor(hex)}
                         className={`aspect-square w-full rounded-[4px] transition-transform cursor-pointer ${
                           isSelected
-                            ? 'ring-[1.5px] ring-[#121110] dark:ring-[#f5f2eb] ring-offset-[1.5px] ring-offset-[#faf7ef] dark:ring-offset-[#171513] scale-[1.06] z-10'
-                            : hex === '#faf7ef'
-                              ? 'border border-[#ded6c5] dark:border-[#3a342e] hover:scale-105'
-                              : 'border border-black/10 dark:border-[#f5f2eb]/10 hover:scale-105'
+                            ? 'ring-[1.5px] ring-[#131722] dark:ring-[#d4d4d4] ring-offset-[1.5px] ring-offset-[#ffffff] dark:ring-offset-[#1e222d] scale-[1.06] z-10'
+                            : hex === '#ffffff'
+                              ? 'border border-[#e5e5e5] dark:border-[#363a45] hover:scale-105'
+                              : 'border border-black/10 dark:border-[#d4d4d4]/10 hover:scale-105'
                         }`}
                         style={{ backgroundColor: hex }}
                         title={hex.toUpperCase()}
@@ -531,7 +531,7 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
             </div>
 
             {/* 2. Divider + Saved Custom Swatches Grid + '+' Creator Toggle */}
-            <div className="pt-2 border-t border-[#ded6c5] dark:border-[#302b26]">
+            <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
               <div className="grid grid-cols-10 gap-[5px]">
                 {customSwatches.map((hex, idx) => {
                   const isSelected = hex.toLowerCase() === draftHex.toLowerCase();
@@ -542,8 +542,8 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                       onClick={() => handleSelectColor(hex)}
                       className={`aspect-square w-full rounded-[4px] transition-transform cursor-pointer ${
                         isSelected
-                          ? 'ring-[1.5px] ring-[#121110] dark:ring-[#f5f2eb] ring-offset-[1.5px] ring-offset-[#faf7ef] dark:ring-offset-[#171513] scale-[1.06] z-10'
-                          : 'border border-[#ded6c5] dark:border-[#302b26] hover:scale-105'
+                          ? 'ring-[1.5px] ring-[#131722] dark:ring-[#d4d4d4] ring-offset-[1.5px] ring-offset-[#ffffff] dark:ring-offset-[#1e222d] scale-[1.06] z-10'
+                          : 'border border-[#e5e5e5] dark:border-[#2a2e39] hover:scale-105'
                       }`}
                       style={{ backgroundColor: hex }}
                       title={hex.toUpperCase()}
@@ -558,7 +558,7 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                   className={`aspect-square w-full rounded-[4px] border flex items-center justify-center cursor-pointer transition-colors ${
                     showCustomCreator
                       ? BTN_ACTIVE_FINTECH
-                      : 'bg-[#f4efe4] dark:bg-[#201d1a] border-[#ded6c5] dark:border-[#302b26] text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#2a2622]'
+                      : 'bg-[#f0f0f0] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
                   }`}
                 >
                   <Plus className="w-3.5 h-3.5 stroke-[1]" />
@@ -568,7 +568,7 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
 
             {/* Compact Custom Color Creator */}
             {showCustomCreator && (
-              <div className="p-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg space-y-1.5">
+              <div className="p-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg space-y-1.5">
                 <div
                   ref={svPadRef}
                   onPointerDown={(e) => {
@@ -592,15 +592,15 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                   onPointerCancel={() => {
                     draggingSvRef.current = false;
                   }}
-                  className="relative w-full h-24 rounded-md border border-[#ded6c5] dark:border-[#302b26] cursor-crosshair touch-none overflow-hidden"
+                  className="relative w-full h-24 rounded-md border border-[#e5e5e5] dark:border-[#2a2e39] cursor-crosshair touch-none overflow-hidden"
                   style={{
                     backgroundColor: huePureColor,
                     backgroundImage:
-                      'linear-gradient(to top, #000000, transparent), linear-gradient(to right, #faf7ef, transparent)',
+                      'linear-gradient(to top, #000000, transparent), linear-gradient(to right, #ffffff, transparent)',
                   }}
                 >
                   <div
-                    className="absolute w-3 h-3 -ml-[6px] -mt-[6px] rounded-full border-2 border-[#faf7ef] ring-1 ring-black/60 pointer-events-none"
+                    className="absolute w-3 h-3 -ml-[6px] -mt-[6px] rounded-full border-2 border-[#ffffff] ring-1 ring-black/60 pointer-events-none"
                     style={{
                       left: `${hsv.s * 100}%`,
                       top: `${(1 - hsv.v) * 100}%`,
@@ -633,14 +633,14 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                   onPointerCancel={() => {
                     draggingHueRef.current = false;
                   }}
-                  className="relative w-full h-3 rounded-full border border-[#ded6c5] dark:border-[#302b26] cursor-ew-resize touch-none"
+                  className="relative w-full h-3 rounded-full border border-[#e5e5e5] dark:border-[#2a2e39] cursor-ew-resize touch-none"
                   style={{
                     background:
                       'linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)',
                   }}
                 >
                   <div
-                    className="absolute top-1/2 -translate-y-1/2 w-2.5 h-3.5 -ml-[5px] rounded-[4px] fintech-knob border border-[#121110] pointer-events-none"
+                    className="absolute top-1/2 -translate-y-1/2 w-2.5 h-3.5 -ml-[5px] rounded-[4px] fintech-knob border border-[#131722] pointer-events-none"
                     style={{ left: `${(hsv.h / 360) * 100}%` }}
                   />
                 </div>
@@ -648,7 +648,7 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                 {/* Hex Input + Save Swatch */}
                 <div className="flex items-center gap-1.5">
                   <span
-                    className="w-7 h-7 rounded-md border border-[#ded6c5] dark:border-[#f5f2eb]/15 shrink-0"
+                    className="w-7 h-7 rounded-md border border-[#e5e5e5] dark:border-[#d4d4d4]/15 shrink-0"
                     style={{ backgroundColor: draftHex }}
                   />
                   <input
@@ -658,7 +658,7 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                     onChange={(e) => handleHexInputChange(e.target.value)}
                     onBlur={() => setHexInput(draftHex.toUpperCase())}
                     aria-label="Kode Hex Warna"
-                    className="flex-1 min-w-0 h-7 px-2 rounded-lg bg-[#faf7ef] dark:bg-[#0f0e0d] border border-[#ded6c5] dark:border-[#302b26] focus:border-[#ea580c] focus:outline-none text-[11px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] uppercase"
+                    className="flex-1 min-w-0 h-7 px-2 rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#2a2e39] focus:border-[#ea580c] focus:outline-none text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] uppercase"
                   />
                   <button
                     type="button"
@@ -674,7 +674,7 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
             {/* 3. Opacity */}
             {showOpacity && (
               <div className="space-y-1 pt-0.5">
-                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                   Opacity
                 </span>
                 <div className="flex items-center gap-2">
@@ -701,9 +701,9 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                     onPointerCancel={() => {
                       draggingOpacityRef.current = false;
                     }}
-                    className="relative flex-1 h-2.5 rounded-full border border-[#ded6c5] dark:border-[#302b26] cursor-ew-resize touch-none"
+                    className="relative flex-1 h-2.5 rounded-full border border-[#e5e5e5] dark:border-[#2a2e39] cursor-ew-resize touch-none"
                     style={{
-                      backgroundImage: 'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+                      backgroundImage: 'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
                       backgroundSize: '6px 6px',
                     }}
                   >
@@ -714,11 +714,11 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                       }}
                     />
                     <div
-                      className="absolute top-1/2 -translate-y-1/2 -ml-[5px] w-2.5 h-3.5 rounded-[4px] fintech-knob border-[1.5px] border-[#121110] pointer-events-none"
+                      className="absolute top-1/2 -translate-y-1/2 -ml-[5px] w-2.5 h-3.5 rounded-[4px] fintech-knob border-[1.5px] border-[#131722] pointer-events-none"
                       style={{ left: `${Math.max(0, Math.min(100, opacityPct))}%` }}
                     />
                   </div>
-                  <label className="w-[54px] h-7 px-1.5 rounded-lg bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] focus-within:border-[#ea580c] flex items-center justify-end gap-0.5 text-[11px] font-mono-num font-semibold text-[#121110] dark:text-[#f5f2eb] shrink-0 cursor-text">
+                  <label className="w-[54px] h-7 px-1.5 rounded-lg bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] focus-within:border-[#ea580c] flex items-center justify-end gap-0.5 text-[11px] font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5] shrink-0 cursor-text">
                     <input
                       type="number"
                       min={Math.round(minOpacity * 100)}
@@ -746,10 +746,10 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
             {/* 4. Thickness */}
             {showWidth && (
               <div className="space-y-1 pt-0.5">
-                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                   Thickness
                 </span>
-                <div className="grid grid-cols-4 rounded-lg overflow-hidden border border-[#ded6c5] dark:border-[#302b26] divide-x divide-[#ded6c5] dark:divide-[#302b26]">
+                <div className="grid grid-cols-4 rounded-lg overflow-hidden border border-[#e5e5e5] dark:border-[#2a2e39] divide-x divide-[#e5e5e5] dark:divide-[#2a2e39]">
                   {THICKNESS_OPTIONS.map((w) => {
                     const active = Math.abs(draftWidth - w) < 0.35;
                     return (
@@ -765,7 +765,7 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                         className={`h-7 flex items-center justify-center cursor-pointer transition-colors ${
                           active
                             ? BTN_ACTIVE_FINTECH
-                            : 'bg-[#f4efe4] dark:bg-[#201d1a] text-[#544d42] dark:text-[#c7bfb2] hover:bg-[#ede7db] dark:hover:bg-[#2a2622]'
+                            : 'bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
                         }`}
                       >
                         <span
@@ -785,10 +785,10 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
             {/* 5. Line style */}
             {showLineStyle && (
               <div className="space-y-1 pt-0.5">
-                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                   Line style
                 </span>
-                <div className="grid grid-cols-3 rounded-lg overflow-hidden border border-[#ded6c5] dark:border-[#302b26] divide-x divide-[#ded6c5] dark:divide-[#302b26]">
+                <div className="grid grid-cols-3 rounded-lg overflow-hidden border border-[#e5e5e5] dark:border-[#2a2e39] divide-x divide-[#e5e5e5] dark:divide-[#2a2e39]">
                   {LINE_STYLE_OPTIONS.map((st) => {
                     const active = draftLineStyle === st;
                     const dash = st === 'DASHED' ? '6 4' : st === 'DOTTED' ? '2 3' : undefined;
@@ -805,7 +805,7 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                         className={`h-7 flex items-center justify-center cursor-pointer transition-colors ${
                           active
                             ? BTN_ACTIVE_FINTECH
-                            : 'bg-[#f4efe4] dark:bg-[#201d1a] text-[#544d42] dark:text-[#c7bfb2] hover:bg-[#ede7db] dark:hover:bg-[#2a2622]'
+                            : 'bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
                         }`}
                       >
                         <svg viewBox="0 0 42 12" className="w-7 h-3">
@@ -835,7 +835,7 @@ export const StylePickerSheet: React.FC<StylePickerSheetProps> = ({
                   onToggleMultiColor();
                   onClose();
                 }}
-                className="w-full h-7 flex items-center justify-center gap-1.5 rounded-lg bg-[#f4efe4] dark:bg-[#201d1a] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] text-[#121110] dark:text-[#f5f2eb] border border-[#ded6c5] dark:border-[#302b26] text-[10.5px] font-bold uppercase cursor-pointer transition-colors"
+                className="w-full h-7 flex items-center justify-center gap-1.5 rounded-lg bg-[#f0f0f0] dark:bg-[#2a2e39] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border border-[#e5e5e5] dark:border-[#2a2e39] text-[10.5px] font-bold uppercase cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Mode Multi-Warna</span>
@@ -914,13 +914,13 @@ export const ColorPickerButton: React.FC<ColorPickerButtonProps> = ({
           aria-label={title}
           className={
             className ||
-            `${fullWidth ? 'w-full justify-between px-1.5 sm:px-2.5 gap-1 sm:gap-2.5' : 'px-2.5 gap-2.5'} h-10 min-w-0 overflow-hidden rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] flex items-center cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed hover:border-[#a69e91] dark:hover:border-[#544d42]`
+            `${fullWidth ? 'w-full justify-between px-1.5 sm:px-2.5 gap-1 sm:gap-2.5' : 'px-2.5 gap-2.5'} h-10 min-w-0 overflow-hidden rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] flex items-center cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed hover:border-[#8a8a8a] dark:hover:border-[#525252]`
           }
         >
           <span
-            className="w-6 h-6 rounded-md border border-black/15 dark:border-[#f5f2eb]/15 shrink-0 relative overflow-hidden block"
+            className="w-6 h-6 rounded-md border border-black/15 dark:border-[#d4d4d4]/15 shrink-0 relative overflow-hidden block"
             style={{
-              backgroundImage: 'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+              backgroundImage: 'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
               backgroundSize: '6px 6px',
             }}
           >
@@ -940,7 +940,7 @@ export const ColorPickerButton: React.FC<ColorPickerButtonProps> = ({
             className={fullWidth ? 'flex-1 min-w-[14px] h-3' : 'w-9 h-3'}
           />
           {fullWidth && (
-            <span className="text-[11px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] shrink-0 tabular-nums">
+            <span className="text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] shrink-0 tabular-nums">
               {showWidth ? `${width}px` : safeValue.toUpperCase()}
             </span>
           )}
@@ -962,13 +962,13 @@ export const ColorPickerButton: React.FC<ColorPickerButtonProps> = ({
               fullWidth
                 ? 'w-full px-1.5 sm:px-2.5 justify-between gap-1.5 sm:gap-2.5'
                 : 'w-10 justify-center'
-            } h-10 min-w-0 overflow-hidden rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] flex items-center cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed hover:border-[#a69e91] dark:hover:border-[#544d42]`
+            } h-10 min-w-0 overflow-hidden rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] flex items-center cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed hover:border-[#8a8a8a] dark:hover:border-[#525252]`
           }
         >
           <span
-            className="w-6 h-6 rounded-md border border-black/15 dark:border-[#f5f2eb]/15 shrink-0 relative overflow-hidden block"
+            className="w-6 h-6 rounded-md border border-black/15 dark:border-[#d4d4d4]/15 shrink-0 relative overflow-hidden block"
             style={{
-              backgroundImage: 'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+              backgroundImage: 'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
               backgroundSize: '6px 6px',
             }}
           >
@@ -981,7 +981,7 @@ export const ColorPickerButton: React.FC<ColorPickerButtonProps> = ({
             />
           </span>
           {fullWidth && (
-            <span className="text-[12px] font-mono-num font-medium text-[#121110] dark:text-[#f5f2eb] tabular-nums shrink-0">
+            <span className="text-[12px] font-mono-num font-medium text-[#131722] dark:text-[#e5e5e5] tabular-nums shrink-0">
               {Math.round(Math.max(0, Math.min(1, opacity)) * 100)}%
             </span>
           )}
@@ -1003,19 +1003,19 @@ export const ColorPickerButton: React.FC<ColorPickerButtonProps> = ({
               fullWidth
                 ? 'w-full px-1.5 sm:px-2.5 justify-between gap-1.5 sm:gap-2.5'
                 : 'w-10 justify-center'
-            } h-10 min-w-0 overflow-hidden rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] flex items-center cursor-pointer transition-colors disabled:opacity-45 hover:border-[#a69e91] dark:hover:border-[#544d42]`
+            } h-10 min-w-0 overflow-hidden rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] flex items-center cursor-pointer transition-colors disabled:opacity-45 hover:border-[#8a8a8a] dark:hover:border-[#525252]`
           }
         >
           <span
-            className="w-6 h-6 rounded-md border border-black/15 dark:border-[#f5f2eb]/15 shrink-0 block"
+            className="w-6 h-6 rounded-md border border-black/15 dark:border-[#d4d4d4]/15 shrink-0 block"
             style={{
               background: isOneColorActive
                 ? safeValue
-                : 'linear-gradient(180deg, #9598a1 0%, #f23645 25%, #ff9800 50%, #4caf50 75%, #ea580c 100%)',
+                : 'linear-gradient(180deg, #a3a3a3 0%, #f23645 25%, #ff9800 50%, #4caf50 75%, #ea580c 100%)',
             }}
           />
           {fullWidth && (
-            <span className="text-[12px] font-mono-num font-medium text-[#121110] dark:text-[#f5f2eb] truncate">
+            <span className="text-[12px] font-mono-num font-medium text-[#131722] dark:text-[#e5e5e5] truncate">
               {isOneColorActive ? safeValue.toUpperCase() : 'Multi-warna'}
             </span>
           )}
@@ -1033,14 +1033,14 @@ export const ColorPickerButton: React.FC<ColorPickerButtonProps> = ({
           aria-label={title}
           className={
             className ||
-            'w-full h-10 min-w-0 overflow-hidden px-1.5 sm:px-2.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] flex items-center justify-between gap-1.5 sm:gap-2.5 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed hover:border-[#a69e91] dark:hover:border-[#544d42]'
+            'w-full h-10 min-w-0 overflow-hidden px-1.5 sm:px-2.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] flex items-center justify-between gap-1.5 sm:gap-2.5 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed hover:border-[#8a8a8a] dark:hover:border-[#525252]'
           }
         >
           <span
-            className="w-6 h-6 rounded-md border border-black/15 dark:border-[#f5f2eb]/15 shrink-0 block"
+            className="w-6 h-6 rounded-md border border-black/15 dark:border-[#d4d4d4]/15 shrink-0 block"
             style={{ backgroundColor: safeValue }}
           />
-          <span className="text-[12px] font-mono-num font-medium text-[#121110] dark:text-[#f5f2eb] truncate">
+          <span className="text-[12px] font-mono-num font-medium text-[#131722] dark:text-[#e5e5e5] truncate">
             {safeValue.toUpperCase()}
           </span>
         </button>
@@ -1056,7 +1056,7 @@ export const ColorPickerButton: React.FC<ColorPickerButtonProps> = ({
         aria-label={title}
         className={`inline-block shrink-0 transition-transform active:scale-95 disabled:cursor-not-allowed ${
           className ||
-          'w-6 h-6 border border-[#ded6c5] dark:border-[#302b26] cursor-pointer rounded-md disabled:opacity-40'
+          'w-6 h-6 border border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer rounded-md disabled:opacity-40'
         }`}
         style={{ backgroundColor: safeValue }}
       />

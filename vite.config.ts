@@ -29,8 +29,8 @@ export default defineConfig(() => {
           short_name: 'MasterFX',
           description:
             'MasterFX - Real-time interactive candlestick chart with high-performance Canvas rendering, live price tracking, Trendline, Supply & Demand, ICT, SMC, and AI price projection.',
-          theme_color: '#f6f2e9',
-          background_color: '#f6f2e9',
+          theme_color: '#ffffff',
+          background_color: '#ffffff',
           display: 'standalone',
           orientation: 'any',
           start_url: '/?source=pwa',

@@ -94,7 +94,7 @@ export const FloatingScrollButtons: React.FC<FloatingScrollButtonsProps> = React
             onClick={scrollToTop}
             aria-label="Gulir ke atas"
             title="Gulir ke atas"
-            className="pointer-events-auto w-9 h-9 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+            className="pointer-events-auto w-9 h-9 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
           >
             <ArrowUp className="w-4 h-4" />
           </motion.button>
@@ -110,7 +110,7 @@ export const FloatingScrollButtons: React.FC<FloatingScrollButtonsProps> = React
             onClick={scrollToBottom}
             aria-label="Gulir ke bawah"
             title="Gulir ke bawah"
-            className="pointer-events-auto w-9 h-9 rounded-full fintech-capsule text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+            className="pointer-events-auto w-9 h-9 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
           >
             <ArrowDown className="w-4 h-4" />
           </motion.button>

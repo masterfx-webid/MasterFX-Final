@@ -163,13 +163,13 @@
     <meta name="twitter:image:alt" content="MasterFX Market Intelligence Broadside" />
 
     <!-- PWA & Mobile Web Capabilities -->
-    <meta name="theme-color" content="#f6f2e9" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="MasterFX" />
     <meta name="application-name" content="MasterFX" />
-    <meta name="msapplication-TileColor" content="#f6f2e9" />
+    <meta name="msapplication-TileColor" content="#ffffff" />
     
     <!-- Icons & Manifest -->
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -280,8 +280,8 @@
     }
     </script>
   </head>
-  <body class="notranslate bg-[#f6f2e9] text-[#121110] antialiased overflow-hidden select-none font-['Plus_Jakarta_Sans',sans-serif] w-full h-full" translate="no">
-    <div id="root" class="w-full h-full overflow-hidden bg-[#f6f2e9]">
+  <body class="notranslate bg-white text-[#131722] antialiased overflow-hidden select-none font-['Plus_Jakarta_Sans',sans-serif] w-full h-full" translate="no">
+    <div id="root" class="w-full h-full overflow-hidden bg-white">
       <!-- Semantic Crawler Prerender Fallback (Indexable by Googlebot & Bingbot) -->
       <header class="sr-only">
         <h1>MasterFX – Platform Analisis Finansial, SMC Chart & Riset Pasar Real-Time</h1>
@@ -364,21 +364,21 @@
           if (!root || window.__mfxMounted || root.getAttribute('data-mfx-recovery') === '1') return;
           root.setAttribute('data-mfx-recovery', '1');
           var isDark = document.documentElement.classList.contains('dark');
-          var bg = isDark ? '#0f0e0d' : '#f6f2e9';
-          var cardBg = isDark ? '#191715' : '#fbf8f2';
-          var border = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(18,17,16,0.1)';
-          var fg = isDark ? '#f5f2eb' : '#121110';
-          var muted = isDark ? '#a69e91' : '#716d66';
+          var bg = isDark ? '#131722' : '#ffffff';
+          var cardBg = isDark ? '#1e222d' : '#f5f5f5';
+          var border = isDark ? '#2a2e39' : '#e5e5e5';
+          var fg = isDark ? '#e5e5e5' : '#131722';
+          var muted = isDark ? '#8a8a8a' : '#737373';
           var safeErr = lastBootErr.replace(/[<>&"]/g, function(c) {
             return ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c] || c;
           });
           root.innerHTML =
             '<div style="width:100%;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:' + bg + ';color:' + fg + ';font-family:Plus Jakarta Sans,system-ui,sans-serif;box-sizing:border-box;">' +
-              '<div style="width:100%;max-width:340px;background:' + cardBg + ';border:1px solid ' + border + ';border-radius:18px;padding:22px;text-align:center;">' +
+              '<div style="width:100%;max-width:340px;background:' + cardBg + ';border:1px solid ' + border + ';border-radius:16px;padding:22px;text-align:center;">' +
                 '<div style="font-size:15px;font-weight:700;margin-bottom:6px;">Memuat Ulang Aplikasi</div>' +
                 '<div style="font-size:12px;color:' + muted + ';line-height:1.5;margin-bottom:14px;">Versi baru terdeteksi atau cache belum sinkron. Tekan tombol di bawah untuk menyegarkan.</div>' +
                 (safeErr ? '<div style="font-size:10px;font-family:monospace;color:' + muted + ';background:' + bg + ';border:1px solid ' + border + ';border-radius:10px;padding:8px;margin-bottom:14px;word-break:break-all;text-align:left;max-height:72px;overflow:auto;">' + safeErr + '</div>' : '') +
-                '<button id="mfx-boot-reload" type="button" style="width:100%;padding:10px 14px;border:none;border-radius:12px;background:#ea580c;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">Segarkan Sekarang</button>' +
+                '<button id="mfx-boot-reload" type="button" style="width:100%;padding:10px 14px;border:none;border-radius:10px;background:#ea580c;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Segarkan Sekarang</button>' +
               '</div>' +
             '</div>';
           var btn = document.getElementById('mfx-boot-reload');

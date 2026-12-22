@@ -84,7 +84,7 @@ function toneClass(tone: 'green' | 'amber' | 'red' | 'muted'): string {
   if (tone === 'green') return 'text-[#059669] dark:text-[#34d399]';
   if (tone === 'amber') return 'text-[#c2410c] dark:text-[#fb923c]';
   if (tone === 'red') return 'text-[#dc2626] dark:text-[#f87171]';
-  return 'text-[#716d66] dark:text-[#a69e91]';
+  return 'text-[#737373] dark:text-[#8a8a8a]';
 }
 
 function formatLogTime(ms: number): string {
@@ -689,11 +689,11 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
-            <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91]">
+            <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a]">
               VPS TERSIMPAN ({vpsSnap.savedProfiles.length})
             </span>
           </div>
-          <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
+          <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
             1-tap sambungkan
           </span>
         </div>
@@ -727,17 +727,17 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black font-mono-num uppercase fintech-badge">
                         VPS
                       </span>
-                      <span className="text-[13px] font-black font-mono-num text-[#121110] dark:text-[#f5f2eb] break-all">
+                      <span className="text-[13px] font-black font-mono-num text-[#131722] dark:text-[#e5e5e5] break-all">
                         {saved.host}
                       </span>
                     </div>
                     {(saved.lastMtAccountNumber || remaining || hostSummary) && (
-                      <div className="text-[11.5px] font-bold font-mono-num text-[#121110] dark:text-[#f5f2eb] mt-1 tabular-nums flex items-center gap-2 flex-wrap">
+                      <div className="text-[11.5px] font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-1 tabular-nums flex items-center gap-2 flex-wrap">
                         {saved.lastMtAccountNumber && (
                           <span>MT #{saved.lastMtAccountNumber}</span>
                         )}
                         {saved.lastMtAccountNumber && remaining && (
-                          <span className="text-[#716d66] dark:text-[#a69e91]">•</span>
+                          <span className="text-[#737373] dark:text-[#8a8a8a]">•</span>
                         )}
                         {remaining && (
                           <span
@@ -754,7 +754,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                         )}
                       </div>
                     )}
-                    <p className="text-[10.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug break-words">
+                    <p className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
                       {saved.username}@{saved.host} • Agen {saved.agentPort} • SSH {saved.sshPort}
                       {hostSummary ? ` • ${hostSummary}` : ''}
                       {saved.reachableExternally === false && !isCurrent && (
@@ -778,7 +778,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     type="button"
                     disabled={isBusy}
                     onClick={() => handleRemoveSavedVps(saved)}
-                    className="w-full h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#716d66] hover:text-[#dc2626] dark:text-[#a69e91] dark:hover:text-[#f87171] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                    className="w-full h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a] dark:hover:text-[#f87171] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Hapus dari Daftar Tersimpan</span>
@@ -786,9 +786,9 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 ) : inlineSshSavedId === saved.id ? (
                   <form
                     onSubmit={(e) => void handleSubmitInlineSshReconnect(saved, e)}
-                    className="pt-2.5 border-t border-[#e5ded1] dark:border-[#302b26] space-y-2.5"
+                    className="pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2.5"
                   >
-                    <div className="p-2.5 rounded-xl bg-[#ea580c]/10 border border-[#ea580c]/30 text-[10.5px] text-[#544d42] dark:text-[#d6cfc4] leading-snug">
+                    <div className="p-2.5 rounded-xl bg-[#ea580c]/10 border border-[#ea580c]/30 text-[10.5px] text-[#525252] dark:text-[#e5e5e5] leading-snug">
                       <span className="font-bold text-[#c2410c] dark:text-[#fb923c] block mb-0.5">
                         Port Agen {saved.agentPort} tertutup firewall / NAT provider
                       </span>
@@ -807,7 +807,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <div className="sm:col-span-2">
-                        <label className="block text-[9.5px] font-mono-num font-bold uppercase text-[#716d66] dark:text-[#a69e91] mb-1">
+                        <label className="block text-[9.5px] font-mono-num font-bold uppercase text-[#737373] dark:text-[#8a8a8a] mb-1">
                           Password SSH ({saved.username})
                         </label>
                         <div className="relative">
@@ -818,12 +818,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                             value={inlineSshPassword}
                             onChange={(e) => setInlineSshPassword(e.target.value)}
                             placeholder={`Password SSH port ${saved.sshPort}`}
-                            className="w-full h-9 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3 pr-9 rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none select-text"
+                            className="w-full h-9 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3 pr-9 rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
                           />
                           <button
                             type="button"
                             onClick={() => setShowInlineSshPassword((prev) => !prev)}
-                            className="absolute right-2.5 top-2 text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] cursor-pointer p-0.5"
+                            className="absolute right-2.5 top-2 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer p-0.5"
                             aria-label={
                               showInlineSshPassword ? 'Sembunyikan password' : 'Tampilkan password'
                             }
@@ -838,7 +838,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </div>
 
                       <div>
-                        <label className="block text-[9.5px] font-mono-num font-bold uppercase text-[#716d66] dark:text-[#a69e91] mb-1">
+                        <label className="block text-[9.5px] font-mono-num font-bold uppercase text-[#737373] dark:text-[#8a8a8a] mb-1">
                           Port Agen
                         </label>
                         <input
@@ -849,7 +849,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                           value={inlineSshAgentPort}
                           onChange={(e) => setInlineSshAgentPort(e.target.value)}
                           placeholder="3847"
-                          className="w-full h-9 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-2.5 rounded-lg text-xs font-mono-num text-[#121110] dark:text-[#f5f2eb] outline-none select-text"
+                          className="w-full h-9 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-2.5 rounded-lg text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none select-text"
                         />
                       </div>
                     </div>
@@ -871,7 +871,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                           setInlineSshPassword('');
                           setInlineSshError(null);
                         }}
-                        className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] flex items-center justify-center cursor-pointer disabled:opacity-50"
+                        className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] flex items-center justify-center cursor-pointer disabled:opacity-50"
                       >
                         Batal
                       </button>
@@ -891,7 +891,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       type="button"
                       disabled={isBusy}
                       onClick={() => handleRemoveSavedVps(saved)}
-                      className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#716d66] hover:text-[#dc2626] dark:text-[#a69e91] dark:hover:text-[#f87171] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                      className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a] dark:hover:text-[#f87171] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Hapus</span>
@@ -919,7 +919,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
           className={`h-9 rounded-lg flex items-center justify-center gap-1.5 text-xs font-mono-num font-bold transition-all cursor-pointer whitespace-nowrap ${
             tab === 'ssh'
               ? BTN_ACTIVE_FINTECH
-              : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+              : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
           }`}
         >
           <Terminal className="w-3.5 h-3.5 shrink-0" />
@@ -934,7 +934,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
           className={`h-9 rounded-lg flex items-center justify-center gap-1.5 text-xs font-mono-num font-bold transition-all cursor-pointer whitespace-nowrap ${
             tab === 'token'
               ? BTN_ACTIVE_FINTECH
-              : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+              : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
           }`}
         >
           <KeyRound className="w-3.5 h-3.5 shrink-0" />
@@ -944,7 +944,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="sm:col-span-2">
-          <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] mb-1.5 tracking-wider">
+          <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
             IP Publik / Host VPS
           </label>
           <input
@@ -953,12 +953,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             value={host}
             onChange={(e) => setHost(e.target.value)}
             placeholder="Contoh: 191.222.39.237"
-            className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] font-mono-num placeholder-[#a69e91] outline-none select-text"
+            className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] font-mono-num placeholder-[#8a8a8a] outline-none select-text"
           />
         </div>
 
         <div>
-          <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] mb-1.5 tracking-wider">
+          <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
             {tab === 'ssh' ? 'Port SSH' : 'Port Agen'}
           </label>
           <input
@@ -971,7 +971,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               tab === 'ssh' ? setSshPort(e.target.value) : setAgentPort(e.target.value)
             }
             placeholder={tab === 'ssh' ? '22 / 20288' : '3847'}
-            className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] font-mono-num placeholder-[#a69e91] outline-none select-text"
+            className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] font-mono-num placeholder-[#8a8a8a] outline-none select-text"
           />
         </div>
       </div>
@@ -980,7 +980,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] mb-1.5 tracking-wider">
+              <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
                 Username SSH
               </label>
               <input
@@ -989,12 +989,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="root"
-                className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] font-mono-num placeholder-[#a69e91] outline-none select-text"
+                className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] font-mono-num placeholder-[#8a8a8a] outline-none select-text"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] mb-1.5 tracking-wider">
+              <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
                 Password SSH
               </label>
               <div className="relative">
@@ -1004,12 +1004,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                   value={sshPassword}
                   onChange={(e) => setSshPassword(e.target.value)}
                   placeholder="Password VPS Anda"
-                  className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 pr-10 rounded-xl text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none select-text"
+                  className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 pr-10 rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
                 />
                 <button
                   type="button"
                   onClick={() => setShowSshPassword(!showSshPassword)}
-                  className="absolute right-3 top-2.5 text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] cursor-pointer p-0.5"
+                  className="absolute right-3 top-2.5 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer p-0.5"
                   aria-label={showSshPassword ? 'Sembunyikan password' : 'Tampilkan password'}
                 >
                   {showSshPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1019,7 +1019,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] mb-1.5 tracking-wider">
+            <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
               Port Agen Worker (Default 3847)
             </label>
             <input
@@ -1029,13 +1029,13 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               value={agentPort}
               onChange={(e) => setAgentPort(e.target.value)}
               placeholder="3847"
-              className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2 rounded-xl text-xs font-mono-num text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none select-text"
+              className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2 rounded-xl text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
             />
           </div>
         </>
       ) : (
         <div>
-          <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] mb-1.5 tracking-wider">
+          <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
             Token Agen VPS
           </label>
           <input
@@ -1044,7 +1044,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
             placeholder="Tempel Token Agen dari VPS yang sudah terpasang"
-            className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 rounded-xl text-xs font-mono-num text-[#121110] dark:text-[#f5f2eb] placeholder-[#a69e91] outline-none select-text"
+            className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 rounded-xl text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
           />
         </div>
       )}
@@ -1052,10 +1052,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       {/* Optional VPS Remaining Rental Days */}
       <div>
         <div className="flex items-center justify-between gap-2 mb-1.5">
-          <label className="block text-[11px] font-mono-num font-black uppercase text-[#544d42] dark:text-[#d6cfc4] tracking-wider">
+          <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] tracking-wider">
             Sisa Masa Aktif VPS (Opsional)
           </label>
-          <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
+          <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
             {setupExpiryDays && Number(setupExpiryDays) > 0
               ? `${setupExpiryDays} hari`
               : 'Belum diisi'}
@@ -1074,7 +1074,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 className={`h-8 rounded-lg text-[10.5px] font-mono-num font-bold cursor-pointer transition-all ${
                   active
                     ? BTN_ACTIVE_FINTECH
-                    : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                    : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                 }`}
               >
                 {days === 365 ? '1 Thn' : `${days} Hr`}
@@ -1088,19 +1088,19 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             value={setupExpiryDays}
             onChange={(e) => setSetupExpiryDays(e.target.value)}
             placeholder="Hari"
-            className="h-8 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-2 rounded-lg text-[11px] text-center text-[#121110] dark:text-[#f5f2eb] font-mono-num placeholder-[#a69e91] outline-none select-text"
+            className="h-8 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-2 rounded-lg text-[11px] text-center text-[#131722] dark:text-[#e5e5e5] font-mono-num placeholder-[#8a8a8a] outline-none select-text"
           />
         </div>
       </div>
 
       {/* Security Note */}
-      <div className="p-3.5 fintech-subcard rounded-xl text-[11px] text-[#544d42] dark:text-[#a69e91] flex items-start gap-2.5">
+      <div className="p-3.5 fintech-subcard rounded-xl text-[11px] text-[#525252] dark:text-[#8a8a8a] flex items-start gap-2.5">
         <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
         <div>
-          <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mb-0.5">
+          <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mb-0.5">
             Keamanan &amp; Auto-Trade Tanpa Internet HP
           </span>
-          <p className="leading-relaxed text-[#716d66] dark:text-[#a69e91]">
+          <p className="leading-relaxed text-[#737373] dark:text-[#8a8a8a]">
             Password SSH hanya dipakai satu kali untuk memasang worker{' '}
             <strong>systemd</strong> (<code>masterfx-autotrade</code>) di Ubuntu/Linux VPS Anda dan{' '}
             <strong>tidak pernah disimpan di browser</strong>.
@@ -1140,7 +1140,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
           <AlertCircle className="w-4 h-4 text-[#dc2626] dark:text-[#f87171] shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0">
             <p className="font-bold text-[#dc2626] dark:text-[#f87171]">Status Koneksi VPS</p>
-            <p className="mt-0.5 text-[#544d42] dark:text-[#d6cfc4] break-words">{displayError}</p>
+            <p className="mt-0.5 text-[#525252] dark:text-[#e5e5e5] break-words">{displayError}</p>
           </div>
           <button
             type="button"
@@ -1164,14 +1164,14 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
           <div className="flex items-start gap-2.5 min-w-0">
             <MetaTraderIcon className="w-[18px] h-[18px] text-[#ea580c] dark:text-[#fb923c] shrink-0 mt-0.5" />
             <div className="min-w-0 text-xs">
-              <p className="font-bold text-[#121110] dark:text-[#f5f2eb]">
+              <p className="font-bold text-[#131722] dark:text-[#e5e5e5]">
                 {!isMtConnected
                   ? 'Akun MetaTrader Belum Terhubung'
                   : isMtInvestor
                     ? 'Akun MT Memakai Password Investor'
                     : 'Kredensial Trading MT Perlu Disinkronkan'}
               </p>
-              <p className="text-[11px] text-[#544d42] dark:text-[#d6cfc4] mt-0.5 leading-snug">
+              <p className="text-[11px] text-[#525252] dark:text-[#e5e5e5] mt-0.5 leading-snug">
                 Hubungkan akun MT4/MT5 dengan Trading Password agar VPS dapat langsung mengirim order dan memasang SL/TP otomatis.
               </p>
             </div>
@@ -1205,10 +1205,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                   <Server className="w-4.5 h-4.5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[12.5px] font-mono-num font-extrabold text-[#121110] dark:text-[#f5f2eb] leading-tight break-words">
+                  <div className="text-[12.5px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight break-words">
                     {vpsSnap.profile.label}
                   </div>
-                  <div className="text-[10.5px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug break-words">
+                  <div className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
                     Host {vpsSnap.profile.host} · Agen {vpsSnap.profile.agentPort} · SSH {vpsSnap.profile.sshPort}
                   </div>
                 </div>
@@ -1226,7 +1226,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       className={`px-2 py-0.5 rounded-lg border text-[10px] font-mono-num font-bold uppercase ${
                         vpsSnap.reachableExternally && vpsSnap.status?.vpsProcessRunning
                           ? 'fintech-badge-green'
-                          : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                          : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                       }`}
                     >
                       {vpsSnap.reachableExternally && vpsSnap.status?.vpsProcessRunning
@@ -1239,7 +1239,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       className={`px-2 py-0.5 rounded-lg border text-[9px] font-mono-num font-bold uppercase ${
                         vpsSnap.status?.autoTradeEnabled
                           ? 'fintech-badge-green'
-                          : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91]'
+                          : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
                       }`}
                     >
                       Auto Trade: {vpsSnap.status?.autoTradeEnabled ? 'Enabled' : 'Disabled'}
@@ -1254,7 +1254,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             )}
 
             {!vpsSnap.reachableExternally && !vpsSnap.isLoadingStatus && (
-              <div className="p-2.5 rounded-xl bg-[#ea580c]/10 border border-[#ea580c]/30 text-[11px] text-[#544d42] dark:text-[#d6cfc4] space-y-1">
+              <div className="p-2.5 rounded-xl bg-[#ea580c]/10 border border-[#ea580c]/30 text-[11px] text-[#525252] dark:text-[#e5e5e5] space-y-1">
                 <p className="font-bold text-[#c2410c] dark:text-[#fb923c]">
                   Port {vpsSnap.profile.agentPort} TCP belum terbuka di firewall provider VPS
                 </p>
@@ -1285,7 +1285,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 <div className="space-y-2.5">
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[10.5px] font-mono-num">
                     <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         VPS Process
                       </span>
                       <span className={`font-bold ${toneClass(vpsRunning ? 'green' : 'red')}`}>
@@ -1293,7 +1293,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </span>
                     </div>
                     <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Auto Trade
                       </span>
                       <span className={`font-bold ${toneClass(autoTradeOn ? 'green' : 'muted')}`}>
@@ -1301,15 +1301,15 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </span>
                     </div>
                     <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         VPS Uptime
                       </span>
-                      <span className="font-bold text-[#121110] dark:text-[#f5f2eb] tabular-nums">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
                         {formatUptime(st.uptimeSec)}
                       </span>
                     </div>
                     <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Broker Connection
                       </span>
                       <span className={`font-bold block break-words ${toneClass(brokerStatus.tone)}`}>
@@ -1317,7 +1317,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </span>
                     </div>
                     <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         {mtLabel}
                       </span>
                       <span className={`font-bold block break-words ${toneClass(mtStatus.tone)}`}>
@@ -1326,7 +1326,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </span>
                     </div>
                     <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Market Feed
                       </span>
                       <span className={`font-bold ${toneClass(feedState.tone)}`}>
@@ -1334,15 +1334,15 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </span>
                     </div>
                     <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Last Tick
                       </span>
-                      <span className="font-bold text-[#121110] dark:text-[#f5f2eb] tabular-nums">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
                         {formatTimeAgo(st.lastTickAtMs, 'Belum ada tick')}
                       </span>
                     </div>
                     <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Signal Scanner
                       </span>
                       <span className={`font-bold ${toneClass(scannerRunning ? 'green' : 'red')}`}>
@@ -1350,23 +1350,23 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </span>
                     </div>
                     <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Last Signal
                       </span>
-                      <span className="font-bold text-[#121110] dark:text-[#f5f2eb] tabular-nums">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
                         {formatTimeAgo(st.lastSignalAtMs ?? st.lastScanAtMs, 'Belum ada')}
                       </span>
                     </div>
                     <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Last Order
                       </span>
-                      <span className="font-bold text-[#121110] dark:text-[#f5f2eb] tabular-nums">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
                         {formatTimeAgo(st.lastOrderAtMs, 'Belum ada order')}
                       </span>
                     </div>
                     <div className="fintech-subcard rounded-xl p-2.5 col-span-2">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Sinkronisasi Konfigurasi VPS
                       </span>
                       <span
@@ -1394,7 +1394,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                         <span className="font-bold text-[#dc2626] dark:text-[#f87171] uppercase text-[9.5px] block">
                           Last Execution Error
                         </span>
-                        <span className="text-[#544d42] dark:text-[#d6cfc4] break-words">
+                        <span className="text-[#525252] dark:text-[#e5e5e5] break-words">
                           {st.lastExecutionError}
                         </span>
                       </div>
@@ -1418,7 +1418,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     ? 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
                     : expiryInfo.tone === 'expired'
                       ? 'fintech-badge-red text-[#dc2626] dark:text-[#f87171]'
-                      : 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91]';
+                      : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]';
               const valueColor =
                 expiryInfo.tone === 'ok'
                   ? 'text-[#059669] dark:text-[#34d399]'
@@ -1426,7 +1426,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     ? 'text-[#c2410c] dark:text-[#fb923c]'
                     : expiryInfo.tone === 'expired'
                       ? 'text-[#dc2626] dark:text-[#f87171]'
-                      : 'text-[#121110] dark:text-[#f5f2eb]';
+                      : 'text-[#131722] dark:text-[#e5e5e5]';
               const progressColor =
                 expiryInfo.tone === 'expired'
                   ? 'bg-[#dc2626] dark:bg-[#f87171]'
@@ -1445,8 +1445,8 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <Clock className="w-3 h-3 text-[#716d66] dark:text-[#a69e91] shrink-0" />
-                        <span className="text-[9.5px] uppercase text-[#716d66] dark:text-[#a69e91]">
+                        <Clock className="w-3 h-3 text-[#737373] dark:text-[#8a8a8a] shrink-0" />
+                        <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a]">
                           Sisa Waktu VPS
                         </span>
                         <span
@@ -1458,18 +1458,18 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       <div className={`text-[12.5px] font-extrabold tabular-nums mt-0.5 ${valueColor}`}>
                         {expiryInfo.label}
                       </div>
-                      <div className="text-[10px] text-[#716d66] dark:text-[#a69e91] mt-0.5 leading-snug">
+                      <div className="text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug">
                         {sublabelText}
                       </div>
                       {effectiveSchedule.remainingPct !== null && (
                         <div className="mt-2 flex items-center gap-2">
-                          <div className="flex-1 h-1.5 rounded-full bg-[#e5ded1] dark:bg-[#2a2520] overflow-hidden">
+                          <div className="flex-1 h-1.5 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
                             <div
                               className={`h-full rounded-full transition-all duration-500 ${progressColor}`}
                               style={{ width: `${Math.max(2, Math.min(100, effectiveSchedule.remainingPct))}%` }}
                             />
                           </div>
-                          <span className="text-[9.5px] font-bold tabular-nums text-[#716d66] dark:text-[#a69e91] shrink-0">
+                          <span className="text-[9.5px] font-bold tabular-nums text-[#737373] dark:text-[#8a8a8a] shrink-0">
                             {effectiveSchedule.remainingPct}%
                           </span>
                         </div>
@@ -1480,7 +1480,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       type="button"
                       id="btn_vps_expiry_toggle"
                       onClick={handleToggleExpiryEditor}
-                      className="h-8 px-2.5 rounded-lg fintech-pill-inactive flex items-center gap-1.5 text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer shrink-0 whitespace-nowrap"
+                      className="h-8 px-2.5 rounded-lg fintech-pill-inactive flex items-center gap-1.5 text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer shrink-0 whitespace-nowrap"
                     >
                       {showExpiryEditor ? (
                         <>
@@ -1497,9 +1497,9 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                   </div>
 
                   {showExpiryEditor && (
-                    <div className="pt-2.5 border-t border-[#e5ded1] dark:border-[#302b26] space-y-2.5">
+                    <div className="pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2.5">
                       <div>
-                        <span className="block text-[9.5px] uppercase text-[#716d66] dark:text-[#a69e91] mb-1.5">
+                        <span className="block text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a] mb-1.5">
                           Siklus / Preset Masa Aktif
                         </span>
                         <div className="grid grid-cols-4 gap-1.5">
@@ -1518,7 +1518,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                                   ? BTN_ACTIVE_FINTECH
                                   : selectedCycleDays === preset.days
                                     ? 'border border-[#ea580c]/40 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
-                                    : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                                    : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                               }`}
                             >
                               {preset.label}
@@ -1529,7 +1529,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label className="block text-[9.5px] uppercase text-[#716d66] dark:text-[#a69e91] mb-1">
+                          <label className="block text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a] mb-1">
                             Sisa Hari
                           </label>
                           <input
@@ -1539,18 +1539,18 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                             value={expiryDaysInput}
                             onChange={(e) => handleExpiryDaysChange(e.target.value)}
                             placeholder="30"
-                            className="w-full h-9 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-2.5 rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] font-mono-num outline-none select-text"
+                            className="w-full h-9 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-2.5 rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] font-mono-num outline-none select-text"
                           />
                         </div>
                         <div>
-                          <label className="block text-[9.5px] uppercase text-[#716d66] dark:text-[#a69e91] mb-1">
+                          <label className="block text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a] mb-1">
                             Tanggal Berakhir
                           </label>
                           <input
                             type="date"
                             value={expiryDateInput}
                             onChange={(e) => handleExpiryDateChange(e.target.value)}
-                            className="w-full h-9 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-2.5 rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] font-mono-num outline-none select-text"
+                            className="w-full h-9 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-2.5 rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] font-mono-num outline-none select-text"
                           />
                         </div>
                       </div>
@@ -1592,10 +1592,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             {/* Agent Token Copy Row */}
             <div className="fintech-subcard rounded-xl p-2.5 flex items-center justify-between gap-2 text-[10.5px] font-mono-num">
               <div className="min-w-0">
-                <span className="text-[9.5px] uppercase text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a] block">
                   Token Agen VPS (Untuk Perangkat Lain)
                 </span>
-                <span className="font-bold text-[#121110] dark:text-[#f5f2eb] truncate block">
+                <span className="font-bold text-[#131722] dark:text-[#e5e5e5] truncate block">
                   {vpsSnap.profile.agentToken.slice(0, 10)}••••••••
                   {vpsSnap.profile.agentToken.slice(-8)}
                 </span>
@@ -1603,7 +1603,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               <button
                 type="button"
                 onClick={handleCopyToken}
-                className="h-8 px-2.5 rounded-lg fintech-pill-inactive flex items-center gap-1.5 text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer shrink-0 whitespace-nowrap"
+                className="h-8 px-2.5 rounded-lg fintech-pill-inactive flex items-center gap-1.5 text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer shrink-0 whitespace-nowrap"
               >
                 {copiedToken ? (
                   <>
@@ -1625,7 +1625,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 type="button"
                 disabled={vpsSnap.isSyncing}
                 onClick={() => void vpsAutoTradeService.syncToVps({ force: true })}
-                className={`h-9 px-3 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer whitespace-nowrap ${vpsSnap.isSyncing ? 'mfx-btn-skeleton opacity-90' : ''}`}
+                className={`h-9 px-3 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer whitespace-nowrap ${vpsSnap.isSyncing ? 'mfx-btn-skeleton opacity-90' : ''}`}
               >
                 <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                 <span>{vpsSnap.isSyncing ? 'Sinkron...' : 'Sinkronkan'}</span>
@@ -1707,10 +1707,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       <HardDrive className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <div className="text-[12px] font-mono-num font-extrabold text-[#121110] dark:text-[#f5f2eb] leading-tight">
+                      <div className="text-[12px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight">
                         Sisa Kapasitas &amp; Data VPS
                       </div>
-                      <div className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5 truncate">
+                      <div className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
                         {telemetry?.osName ||
                           providerText ||
                           hostInfo?.ip ||
@@ -1738,7 +1738,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                         className={`px-2 py-0.5 rounded-lg border text-[9.5px] font-mono-num font-bold ${
                           workerVer < EXPECTED_VPS_WORKER_BUILD_VERSION
                             ? 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
-                            : 'fintech-pill-inactive text-[#544d42] dark:text-[#d6cfc4]'
+                            : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                         }`}
                       >
                         v{workerVer}
@@ -1756,23 +1756,23 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     {/* Sisa RAM */}
                     <div className="fintech-subcard rounded-xl p-2.5 flex flex-col gap-1.5">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-[9.5px] uppercase text-[#716d66] dark:text-[#a69e91]">
+                        <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a]">
                           Sisa RAM
                         </span>
                         <span className={`text-[10px] font-extrabold tabular-nums ${meterTextColor(telemetry.ramFreePct)}`}>
                           {telemetry.ramFreePct}% bebas
                         </span>
                       </div>
-                      <div className="text-[12.5px] font-black text-[#121110] dark:text-[#f5f2eb] tabular-nums">
+                      <div className="text-[12.5px] font-black text-[#131722] dark:text-[#e5e5e5] tabular-nums">
                         {formatBytes(telemetry.ramFreeBytes)}
                       </div>
-                      <div className="h-1.5 rounded-full bg-[#e5ded1] dark:bg-[#2a2520] overflow-hidden">
+                      <div className="h-1.5 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-500 ${meterToneColor(telemetry.ramFreePct)}`}
                           style={{ width: `${Math.max(3, Math.min(100, telemetry.ramFreePct))}%` }}
                         />
                       </div>
-                      <div className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] leading-snug tabular-nums">
+                      <div className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug tabular-nums">
                         Pakai {formatBytes(telemetry.ramUsedBytes)} / {formatBytes(telemetry.ramTotalBytes)} · Worker {formatBytes(telemetry.processRssBytes)}
                       </div>
                     </div>
@@ -1780,25 +1780,25 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     {/* Sisa Disk */}
                     <div className="fintech-subcard rounded-xl p-2.5 flex flex-col gap-1.5">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-[9.5px] uppercase text-[#716d66] dark:text-[#a69e91]">
+                        <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a]">
                           Sisa Disk
                         </span>
                         <span className={`text-[10px] font-extrabold tabular-nums ${meterTextColor(telemetry.diskFreePct)}`}>
                           {telemetry.diskFreePct !== null ? `${telemetry.diskFreePct}% bebas` : '-'}
                         </span>
                       </div>
-                      <div className="text-[12.5px] font-black text-[#121110] dark:text-[#f5f2eb] tabular-nums">
+                      <div className="text-[12.5px] font-black text-[#131722] dark:text-[#e5e5e5] tabular-nums">
                         {telemetry.diskFreeBytes !== null ? formatBytes(telemetry.diskFreeBytes) : 'Tidak terbaca'}
                       </div>
                       {telemetry.diskFreePct !== null && (
-                        <div className="h-1.5 rounded-full bg-[#e5ded1] dark:bg-[#2a2520] overflow-hidden">
+                        <div className="h-1.5 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all duration-500 ${meterToneColor(telemetry.diskFreePct)}`}
                             style={{ width: `${Math.max(3, Math.min(100, telemetry.diskFreePct))}%` }}
                           />
                         </div>
                       )}
-                      <div className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] leading-snug tabular-nums">
+                      <div className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug tabular-nums">
                         {telemetry.diskTotalBytes !== null
                           ? `Pakai ${formatBytes(telemetry.diskUsedBytes)} / ${formatBytes(telemetry.diskTotalBytes)}`
                           : 'Storage worker'}{' '}
@@ -1809,23 +1809,23 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     {/* Sisa CPU */}
                     <div className="fintech-subcard rounded-xl p-2.5 flex flex-col gap-1.5">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-[9.5px] uppercase text-[#716d66] dark:text-[#a69e91]">
+                        <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a]">
                           Sisa CPU
                         </span>
                         <span className={`text-[10px] font-extrabold tabular-nums ${meterTextColor(telemetry.cpuRemainingPct)}`}>
                           {telemetry.cpuCores} vCPU
                         </span>
                       </div>
-                      <div className="text-[12.5px] font-black text-[#121110] dark:text-[#f5f2eb] tabular-nums">
+                      <div className="text-[12.5px] font-black text-[#131722] dark:text-[#e5e5e5] tabular-nums">
                         {telemetry.cpuRemainingPct}% bebas
                       </div>
-                      <div className="h-1.5 rounded-full bg-[#e5ded1] dark:bg-[#2a2520] overflow-hidden">
+                      <div className="h-1.5 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-500 ${meterToneColor(telemetry.cpuRemainingPct)}`}
                           style={{ width: `${Math.max(3, Math.min(100, telemetry.cpuRemainingPct))}%` }}
                         />
                       </div>
-                      <div className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] leading-snug tabular-nums">
+                      <div className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug tabular-nums">
                         Beban {telemetry.cpuUsagePct}% · Load {telemetry.loadAvg1m.toFixed(2)} / {telemetry.loadAvg5m.toFixed(2)}
                       </div>
                     </div>
@@ -1837,48 +1837,48 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 {/* Connected VPS Network, OS, Cache & Account Metadata Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[10.5px] font-mono-num">
                   <div className="fintech-subcard rounded-xl p-2.5">
-                    <span className="text-[#716d66] dark:text-[#a69e91] flex items-center gap-1 text-[9.5px] uppercase">
+                    <span className="text-[#737373] dark:text-[#8a8a8a] flex items-center gap-1 text-[9.5px] uppercase">
                       <Globe className="w-3 h-3 shrink-0" />
                       Provider / ISP
                     </span>
                     {providerText || hostInfo?.reverseDns ? (
-                      <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mt-0.5 break-words">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 break-words">
                         {providerText || hostInfo?.reverseDns}
                       </span>
                     ) : vpsSnap.isLoadingStatus ? (
                       <SkeletonLine className="h-3.5 w-28 mt-1" />
                     ) : (
-                      <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mt-0.5 break-words">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 break-words">
                         {hostInfo?.ip || vpsSnap.profile.host}
                       </span>
                     )}
                     {hostInfo?.asn && (
-                      <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] block">
+                      <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] block">
                         {hostInfo.asn}
                       </span>
                     )}
                   </div>
 
                   <div className="fintech-subcard rounded-xl p-2.5">
-                    <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                    <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                       Lokasi &amp; Zona Server
                     </span>
                     {!locationText && !hostInfo && vpsSnap.isLoadingStatus ? (
                       <SkeletonLine className="h-3.5 w-28 mt-1" />
                     ) : (
-                      <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mt-0.5 break-words">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 break-words">
                         {locationText || hostInfo?.reverseDns || hostInfo?.ip || vpsSnap.profile.host}
                       </span>
                     )}
                     {hostInfo?.timezone && (
-                      <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] block">
+                      <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] block">
                         {hostInfo.timezone}
                       </span>
                     )}
                   </div>
 
                   <div className="fintech-subcard rounded-xl p-2.5">
-                    <span className="text-[#716d66] dark:text-[#a69e91] flex items-center gap-1 text-[9.5px] uppercase">
+                    <span className="text-[#737373] dark:text-[#8a8a8a] flex items-center gap-1 text-[9.5px] uppercase">
                       <Database className="w-3 h-3 shrink-0" />
                       Database &amp; Cache
                     </span>
@@ -1889,12 +1889,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </>
                     ) : (
                       <>
-                        <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mt-0.5 tabular-nums">
+                        <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 tabular-nums">
                           {cacheStats
                             ? `${cacheStats.cachedSeriesCount} pair · ${cacheStats.totalCachedBars.toLocaleString('id-ID')} bar`
                             : 'Aktif'}
                         </span>
-                        <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] block">
+                        <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] block">
                           {cacheStats?.dbEngine === 'sqlite' ? 'SQLite WAL' : 'JSON WAL'}
                           {telemetry ? ` · ${formatBytes(telemetry.dbFileSizeBytes)}` : ''}
                         </span>
@@ -1905,30 +1905,30 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                   {telemetry && (
                     <>
                       <div className="fintech-subcard rounded-xl p-2.5">
-                        <span className="text-[#716d66] dark:text-[#a69e91] flex items-center gap-1 text-[9.5px] uppercase">
+                        <span className="text-[#737373] dark:text-[#8a8a8a] flex items-center gap-1 text-[9.5px] uppercase">
                           <Gauge className="w-3 h-3 shrink-0" />
                           Uptime OS Server
                         </span>
-                        <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mt-0.5 tabular-nums">
+                        <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 tabular-nums">
                           {formatUptime(telemetry.osUptimeSec)}
                         </span>
-                        <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] block">
+                        <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] block">
                           Node {telemetry.nodeVersion} · {telemetry.arch}
                         </span>
                       </div>
 
                       <div className="fintech-subcard rounded-xl p-2.5">
-                        <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                        <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                           Awal Server / Worker
                         </span>
-                        <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mt-0.5 tabular-nums">
+                        <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 tabular-nums">
                           {telemetry.osInstalledAtMs
                             ? formatShortDate(telemetry.osInstalledAtMs)
                             : telemetry.workerFirstStartedAtMs
                               ? formatShortDate(telemetry.workerFirstStartedAtMs)
                               : formatShortDate(vpsSnap.profile.provisionedAtMs)}
                         </span>
-                        <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] block">
+                        <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] block">
                           {telemetry.virtualization || telemetry.hostname}
                         </span>
                       </div>
@@ -1936,7 +1936,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                   )}
 
                   <div className="fintech-subcard rounded-xl p-2.5">
-                    <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                    <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                       Feed &amp; Klien Aktif
                     </span>
                     {feedSymbols.length === 0 && !cacheStats && vpsSnap.isLoadingStatus ? (
@@ -1946,10 +1946,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </>
                     ) : (
                       <>
-                        <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mt-0.5 tabular-nums">
+                        <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 tabular-nums">
                           {feedSymbols.length > 0 ? `${feedSymbols.length} pair dipantau` : 'Siaga'}
                         </span>
-                        <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] block truncate">
+                        <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] block truncate">
                           {feedSymbols.length > 0
                             ? feedSymbols.slice(0, 3).join(', ')
                             : `${cacheStats?.connectedClients ?? 0} sesi WS aktif`}
@@ -1960,10 +1960,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
                   {(st?.mtBalance !== undefined || hostInfo?.reverseDns) && (
                     <div className="fintech-subcard rounded-xl p-2.5 col-span-2 sm:col-span-3">
-                      <span className="text-[#716d66] dark:text-[#a69e91] block text-[9.5px] uppercase">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         {st?.mtBalance !== undefined ? 'Ekuiti Broker di VPS & Reverse DNS' : 'Reverse DNS / Host'}
                       </span>
-                      <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mt-0.5 tabular-nums break-words">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 tabular-nums break-words">
                         {st?.mtBalance !== undefined
                           ? `Saldo ${st.mtBalance.toLocaleString('id-ID', { maximumFractionDigits: 2 })} ${st.mtCurrency || 'USD'} · Ekuiti ${(st.mtEquity ?? st.mtBalance).toLocaleString('id-ID', { maximumFractionDigits: 2 })} ${st.mtCurrency || 'USD'} · ${st.mtOpenTradesCount} posisi`
                           : ''}
@@ -2008,11 +2008,11 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             ];
 
             const badgeClassForStatus = (st?: string) => {
-              if (!isRemoteReachable) return 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91]';
+              if (!isRemoteReachable) return 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]';
               if (st === 'running') return 'fintech-badge-green';
               if (st === 'degraded') return 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]';
               if (st === 'stopped') return 'fintech-badge-red text-[#dc2626] dark:text-[#f87171]';
-              return 'fintech-pill-inactive text-[#716d66] dark:text-[#a69e91]';
+              return 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]';
             };
 
             const labelForStatus = (st?: string) => {
@@ -2040,10 +2040,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       <Cpu className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <div className="text-[12px] font-mono-num font-extrabold text-[#121110] dark:text-[#f5f2eb] leading-tight">
+                      <div className="text-[12px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight">
                         Engine VPS 24/7
                       </div>
-                      <div className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                      <div className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 flex items-center gap-1.5 flex-wrap">
                         <span className="inline-flex items-center gap-1">
                           <Wifi className="w-3 h-3" />
                           {isRemoteStreamActive
@@ -2063,7 +2063,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       if (!isRemoteStreamActive) vpsStreamService.reconnect();
                     }}
                     disabled={vpsSnap.isLoadingStatus}
-                    className={`h-8 px-2.5 rounded-lg fintech-pill-inactive flex items-center gap-1.5 text-[10.5px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer shrink-0 whitespace-nowrap ${vpsSnap.isLoadingStatus ? 'mfx-btn-skeleton opacity-90' : ''}`}
+                    className={`h-8 px-2.5 rounded-lg fintech-pill-inactive flex items-center gap-1.5 text-[10.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer shrink-0 whitespace-nowrap ${vpsSnap.isLoadingStatus ? 'mfx-btn-skeleton opacity-90' : ''}`}
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>Segarkan</span>
@@ -2093,11 +2093,11 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <Activity className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                            <span className="font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                            <span className="font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                               {eng.label}
                             </span>
                           </div>
-                          <p className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] truncate mt-0.5">
+                          <p className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] truncate mt-0.5">
                             {sanitizeEngineDetail(eng.data?.detail)}
                           </p>
                         </div>
@@ -2125,7 +2125,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             className="fintech-card rounded-2xl p-4 flex flex-col gap-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91]">
+              <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a]">
                 LOG AKTIVITAS VPS 24/7
               </span>
               <button
@@ -2150,12 +2150,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       className={`leading-snug break-words min-w-0 flex-1 ${
                         log.level === 'error'
                           ? 'text-[#e11d48] dark:text-[#fb7185]'
-                          : 'text-[#121110] dark:text-[#f5f2eb]'
+                          : 'text-[#131722] dark:text-[#e5e5e5]'
                       }`}
                     >
                       {log.message}
                     </span>
-                    <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] shrink-0 tabular-nums pt-0.5">
+                    <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] shrink-0 tabular-nums pt-0.5">
                       {formatLogTime(log.ts)}
                     </span>
                   </div>
@@ -2171,7 +2171,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="fintech-subcard rounded-xl p-3.5 text-center text-[11px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
+              <div className="fintech-subcard rounded-xl p-3.5 text-center text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
                 Belum ada catatan log aktivitas dari VPS.
               </div>
             )}
@@ -2187,7 +2187,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             aria-label="Hubungkan Server VPS Baru"
             className="fintech-card rounded-2xl p-4 flex flex-col gap-3"
           >
-            <div className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#716d66] dark:text-[#a69e91]">
+            <div className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a]">
               HUBUNGKAN SERVER VPS 24/7
             </div>
             {renderConnectionFormCard()}

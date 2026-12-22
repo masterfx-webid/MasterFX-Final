@@ -879,7 +879,7 @@ export function isColorLight(colorStr?: string): boolean {
   if (!colorStr) return false;
   const str = colorStr.trim().toLowerCase();
   if (str === 'transparent') return false;
-  if (str === '#faf7ef' || str === '#f6f2e9' || str === '#f4efe4') return true;
+  if (str === '#ffffff' || str === '#ffffff' || str === '#f0f3fa') return true;
   if (str === 'black' || str === '#000' || str === '#000000') return false;
 
   if (str.startsWith('rgba') || str.startsWith('rgb')) {

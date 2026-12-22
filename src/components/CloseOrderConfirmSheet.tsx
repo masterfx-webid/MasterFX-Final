@@ -59,10 +59,10 @@ export const CloseOrderConfirmSheet: React.FC<CloseOrderConfirmSheetProps> = ({
   const formatMoneySigned = (val: number) =>
     formatCurrencyWithCode(val, accountCurrency, { signed: true });
 
-  const textPrimary = isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]';
-  const textMuted = isDarkTheme ? 'text-[#a69e91]' : 'text-[#716d66]';
-  const subtleBg = isDarkTheme ? 'bg-[#1e1b18]' : 'bg-[#f4efe4]';
-  const borderCol = isDarkTheme ? 'border-[#302b26]' : 'border-[#ded6c5]';
+  const textPrimary = isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]';
+  const textMuted = isDarkTheme ? 'text-[#8a8a8a]' : 'text-[#737373]';
+  const subtleBg = isDarkTheme ? 'bg-[#1e222d]' : 'bg-[#f0f0f0]';
+  const borderCol = isDarkTheme ? 'border-[#2a2e39]' : 'border-[#e5e5e5]';
 
   const shouldShow = (() => {
     if (!payload) return false;
@@ -125,7 +125,7 @@ export const CloseOrderConfirmSheet: React.FC<CloseOrderConfirmSheetProps> = ({
         confirmLabel: 'Batalkan Order',
         body: (
           <div className={`rounded-2xl border p-3.5 space-y-2.5 ${subtleBg} ${borderCol}`}>
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-dashed border-[#ded6c5] dark:border-[#302b26]">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-dashed border-[#e5e5e5] dark:border-[#2a2e39]">
               <div className="flex items-center gap-2.5 min-w-0">
                 <PairIcon symbol={liveOrd.symbolCode} size="md" variant="dual" />
                 <div className="min-w-0">
@@ -183,7 +183,7 @@ export const CloseOrderConfirmSheet: React.FC<CloseOrderConfirmSheetProps> = ({
         confirmLabel: 'Tutup Order',
         body: (
           <div className={`rounded-2xl border p-3.5 space-y-2.5 ${subtleBg} ${borderCol}`}>
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-dashed border-[#ded6c5] dark:border-[#302b26]">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-dashed border-[#e5e5e5] dark:border-[#2a2e39]">
               <div className="flex items-center gap-2.5 min-w-0">
                 <PairIcon symbol={liveOrd.symbolCode} size="md" variant="dual" />
                 <div className="min-w-0">
@@ -236,7 +236,7 @@ export const CloseOrderConfirmSheet: React.FC<CloseOrderConfirmSheetProps> = ({
       confirmLabel: isPartial ? `Tutup ${payload.lots.toFixed(2)} Lot` : 'Tutup Order',
       body: (
         <div className={`rounded-2xl border p-3.5 space-y-2.5 ${subtleBg} ${borderCol}`}>
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-dashed border-[#ded6c5] dark:border-[#302b26]">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-dashed border-[#e5e5e5] dark:border-[#2a2e39]">
             <div className="flex items-center gap-2.5 min-w-0">
               <PairIcon symbol={liveOrd.symbolCode} size="md" variant="dual" />
               <div className="min-w-0">
@@ -302,7 +302,7 @@ export const CloseOrderConfirmSheet: React.FC<CloseOrderConfirmSheetProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className={`fixed inset-0 z-[115] flex items-end justify-center bg-[#0f0e0d]/65 ${textPrimary} select-none font-['Plus_Jakarta_Sans',sans-serif]`}
+          className={`fixed inset-0 z-[115] flex items-end justify-center bg-[#131722]/65 ${textPrimary} select-none font-['Plus_Jakarta_Sans',sans-serif]`}
           onClick={onCancel}
         >
           <motion.div
@@ -311,9 +311,8 @@ export const CloseOrderConfirmSheet: React.FC<CloseOrderConfirmSheetProps> = ({
             exit={{ y: '100%' }}
             transition={{ type: 'spring', damping: 32, stiffness: 360 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-2xl rounded-t-2xl fintech-sheet overflow-hidden"
+            className="relative w-full max-w-2xl rounded-t-[16px] fintech-sheet overflow-hidden"
           >
-            <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-5 editorial-ledger-lines z-0" />
 
             {/* Floating Split-Capsule Header */}
             <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 fintech-floating-header select-none">
@@ -334,7 +333,7 @@ export const CloseOrderConfirmSheet: React.FC<CloseOrderConfirmSheetProps> = ({
                   onClick={onCancel}
                   title="Tutup"
                   aria-label="Tutup"
-                  className={`pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] shrink-0 ${textMuted}`}
+                  className={`pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] shrink-0 ${textMuted}`}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -353,14 +352,14 @@ export const CloseOrderConfirmSheet: React.FC<CloseOrderConfirmSheetProps> = ({
                 <button
                   type="button"
                   onClick={onCancel}
-                  className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule hover:bg-[#eae3d5] dark:hover:bg-[#2a2621] hover:border-[#cbc1ae] dark:hover:border-[#423b34] text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] font-semibold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer rounded-full active:scale-[0.98] font-mono-num whitespace-nowrap shrink-0"
+                  className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule hover:bg-[#e6e6e6] dark:hover:bg-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040] text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] font-semibold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer rounded-full active:scale-[0.98] font-mono-num whitespace-nowrap shrink-0"
                 >
                   Batal
                 </button>
                 <button
                   type="button"
                   onClick={() => void onConfirm(payload)}
-                  className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 rounded-full bg-[#f23645] hover:bg-[#d92d3b] active:scale-[0.98] text-[#faf7ef] text-[11px] sm:text-xs font-mono-num font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0"
+                  className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 rounded-full bg-[#f23645] hover:bg-[#d92d3b] active:scale-[0.98] text-[#ffffff] text-[11px] sm:text-xs font-mono-num font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0"
                 >
                   <XCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>{viewData.confirmLabel}</span>

@@ -423,39 +423,37 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
       {/* Row 1: Pair & Timeframe Selector + MT5 Top One-Click Trade Bar (inline on md+, cleanly stacked on mobile) */}
       <div
         ref={row1Ref}
-        className="w-full flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-1.5 pointer-events-none shrink-0"
+        className="w-full flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-1 pointer-events-none shrink-0"
       >
         <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar max-w-full pointer-events-auto">
-          {/* Pair Selector Pill */}
-          <motion.button
+          {/* Pair Selector */}
+          <button
             type="button"
-            whileTap={{ scale: 0.97 }}
             onClick={onOpenSymbolPage}
             title="Pilih instrumen"
-            className="h-[28px] flex items-center gap-1.5 cursor-pointer fintech-chip hover:border-[#b5ada0] dark:hover:border-[#4a423a] text-[#121110] dark:text-[#f5f2eb] px-2.5 rounded-lg transition-all group shrink-0 whitespace-nowrap"
+            className="h-[28px] flex items-center gap-1.5 cursor-pointer fintech-capsule hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5] px-2.5 rounded-full transition-colors shrink-0 whitespace-nowrap active:scale-95"
           >
             <PairIcon symbol={currentSymbol} size="sm" variant="single" className="shrink-0" />
-            <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <span className={`text-[11px] sm:text-[11.5px] font-black text-[#121110] dark:text-[#f5f2eb] tracking-tight transition-colors leading-none ${currentSymbol.isBrokerLive ? '' : 'uppercase'} font-mono-num`}>
+            <div className="flex items-center gap-1 whitespace-nowrap">
+              <span className={`text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] tracking-tight leading-none ${currentSymbol.isBrokerLive ? '' : 'uppercase'} font-mono-num`}>
                 {currentSymbol.code}
               </span>
-              <span className={`text-[9.5px] text-[#716d66] dark:text-[#a69e91] font-medium hidden ${quickTradeSlot ? 'lg:inline' : 'md:inline'}`}>
+              <span className={`text-[9.5px] text-[#737373] font-normal hidden ${quickTradeSlot ? 'lg:inline' : 'md:inline'}`}>
                 · {currentSymbol.nameId || currentSymbol.name}
               </span>
             </div>
-          </motion.button>
+          </button>
 
-          {/* Timeframe Selector Pill */}
+          {/* Timeframe Selector */}
           {timeframeLabel && onOpenTimeframeModal && (
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.97 }}
               onClick={onOpenTimeframeModal}
               title="Pilih timeframe"
-              className="h-[28px] flex items-center justify-center px-2 sm:px-2.5 cursor-pointer fintech-chip hover:border-[#b5ada0] dark:hover:border-[#4a423a] text-[#121110] dark:text-[#f5f2eb] rounded-lg font-extrabold text-[11px] font-mono-num transition-all shrink-0 whitespace-nowrap"
+              className="h-[28px] flex items-center justify-center px-2.5 cursor-pointer fintech-capsule hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5] rounded-full font-semibold text-[11px] font-mono-num transition-colors shrink-0 whitespace-nowrap active:scale-95"
             >
               {timeframeLabel}
-            </motion.button>
+            </button>
           )}
 
           {/* Download APK Quick Action */}
@@ -471,7 +469,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                 whileTap={{ scale: 0.95 }}
                 onClick={onOpenPwaModal}
                 title="Pasang APK"
-                className={`h-[28px] flex items-center gap-1 px-2 sm:px-2.5 cursor-pointer active:scale-95 rounded-lg font-bold text-[10px] sm:text-[10.5px] font-mono-num transition-all shrink-0 whitespace-nowrap group ${BTN_PRIMARY_FINTECH}`}
+                className={`h-[28px] flex items-center gap-1 px-2.5 sm:px-3 cursor-pointer active:scale-95 rounded-full font-bold text-[10px] sm:text-[10.5px] font-mono-num transition-all shrink-0 whitespace-nowrap group ${BTN_PRIMARY_FINTECH}`}
               >
                 <Download className="w-3 h-3 shrink-0 group-hover:translate-y-0.5 transition-transform" />
                 <span className="font-mono-num uppercase tracking-tight">APK</span>
@@ -502,7 +500,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                 }}
                 disabled={isUpdating}
                 title="Pembaruan Aplikasi Tersedia"
-                className={`h-[28px] flex items-center gap-1 px-2 sm:px-2.5 cursor-pointer active:scale-95 disabled:opacity-90 rounded-lg font-bold text-[10px] sm:text-[10.5px] font-mono-num transition-all shrink-0 whitespace-nowrap group ${BTN_PRIMARY_FINTECH} ${isUpdating ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+                className={`h-[28px] flex items-center gap-1 px-2.5 sm:px-3 cursor-pointer active:scale-95 disabled:opacity-90 rounded-full font-bold text-[10px] sm:text-[10.5px] font-mono-num transition-all shrink-0 whitespace-nowrap group ${BTN_PRIMARY_FINTECH} ${isUpdating ? 'mfx-btn-skeleton !opacity-95' : ''}`}
               >
                 <RefreshCw className={`w-3 h-3 shrink-0 ${isUpdating ? '' : 'group-hover:rotate-180 transition-transform duration-500'}`} />
                 <span className="font-mono-num uppercase tracking-tight">{isUpdating ? 'UPDATING...' : 'UPDATE'}</span>
@@ -510,25 +508,10 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
             )}
           </AnimatePresence>
 
-          {/* Trakteer Donation Action Button */}
-          <motion.button
+          {/* Trakteer Donation Action Button (flat TradingView minimalist) */}
+          <button
             id="btn_header_trakteer_donasi"
             type="button"
-            animate={
-              prefersReduced
-                ? undefined
-                : {
-                    rotate: [0, -7, 7, -6, 6, -3, 3, 0],
-                    x: [0, -1.5, 1.5, -1.2, 1.2, -0.6, 0.6, 0],
-                  }
-            }
-            transition={{
-              duration: 0.65,
-              repeat: Infinity,
-              repeatDelay: 2,
-              ease: 'easeInOut',
-            }}
-            whileTap={{ scale: 0.95 }}
             onClick={() => {
               if (onOpenDonation) {
                 onOpenDonation();
@@ -538,14 +521,11 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
             }}
             title="Buka Halaman Donasi Komunitas MasterFX"
             aria-label="Buka Halaman Donasi Komunitas MasterFX"
-            className={`h-[28px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 cursor-pointer active:scale-95 rounded-lg font-bold text-[10px] sm:text-[10.5px] font-mono-num transition-colors shrink-0 whitespace-nowrap group select-none will-change-transform ${BTN_PRIMARY_FINTECH}`}
+            className={`h-[28px] flex items-center justify-center gap-1 px-2.5 cursor-pointer active:scale-95 rounded-full font-bold text-[10px] font-mono-num transition-all shrink-0 whitespace-nowrap select-none ${BTN_PRIMARY_FINTECH}`}
           >
-            <HandHeart
-              className="w-3.5 h-3.5 shrink-0 group-hover:scale-110 transition-transform"
-              aria-hidden="true"
-            />
-            <span className="font-mono-num uppercase tracking-tight font-extrabold text-[10px] sm:text-[10.5px]">DONASI</span>
-          </motion.button>
+            <HandHeart className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span className="font-mono-num uppercase tracking-tight">DONASI</span>
+          </button>
         </div>
 
         {/* MT5 One-Click Buy / Sell Quick Trade Bar at Top of Chart */}
@@ -560,7 +540,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
       {showOHLC && (
         <div
           ref={priceHudRef}
-          className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 w-fit max-w-full px-1 py-0.5 bg-transparent pointer-events-none [text-shadow:0_1px_2px_rgba(246,242,233,0.95)] dark:[text-shadow:0_1px_2px_rgba(15,14,13,0.95)]"
+          className="flex flex-wrap items-center gap-x-2 gap-y-0.5 w-fit max-w-full px-0.5 py-0.5 bg-transparent pointer-events-none"
         >
           {/* Main Price display */}
           {!isCrosshairActive && (livePrice === null || livePrice <= 0) ? (
@@ -571,10 +551,10 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
           ) : (
             <>
               <div className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-                <span className={`text-[12px] font-black font-mono-num tracking-tight ${changeColor}`}>
+                <span className={`text-[12px] font-bold font-mono-num tracking-tight ${changeColor}`}>
                   {formatPrice(cClose, activeDecimals)}
                 </span>
-                <span className={`text-[10px] font-bold font-mono-num ${changeColor}`}>
+                <span className={`text-[10px] font-semibold font-mono-num ${changeColor}`}>
                   {isPositive ? '+' : ''}
                   {(typeof priceChangePct === 'number' && !isNaN(priceChangePct) ? priceChangePct : 0).toFixed(2)}%
                 </span>
@@ -583,7 +563,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
               {(brokerSpread || brokerHmr) && (
                 <>
                   <span
-                    className="hidden sm:inline-block w-[1px] h-2.5 self-center bg-[#b8afa0]/70 dark:bg-[#4a423a]/80 shrink-0"
+                    className="hidden sm:inline-block w-[1px] h-2.5 self-center bg-[#e5e5e5] dark:bg-[#2a2e39] shrink-0"
                     aria-hidden="true"
                   />
                   <div className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 max-w-full">
@@ -593,17 +573,17 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                         title={`Broker ${brokerSpread.brokerSymbol} · Sell (Bid) ${formatPrice(brokerSpread.bid, brokerSpread.digits)} · Buy (Ask) ${formatPrice(brokerSpread.ask, brokerSpread.digits)} · Spread ${brokerSpread.spreadFormatted} (${brokerSpread.spreadPoints} pt)`}
                         className="inline-flex items-baseline gap-1 whitespace-nowrap font-mono-num"
                       >
-                        <span className="text-[9.5px] font-bold uppercase tracking-tight text-[#5c564e] dark:text-[#b5ada0]">
+                        <span className="text-[9.5px] font-medium uppercase tracking-tight text-[#737373]">
                           Spread
                         </span>
-                        <span className="text-[10.5px] font-extrabold text-[#ea580c] dark:text-[#fb923c] tabular-nums">
+                        <span className="text-[10.5px] font-semibold text-[#ea580c] tabular-nums">
                           {brokerSpread.spreadFormatted}
                         </span>
                       </span>
                     )}
                     {brokerSpread && brokerHmr && (
                       <span
-                        className="w-[1px] h-2.5 self-center bg-[#b8afa0]/70 dark:bg-[#4a423a]/80 shrink-0"
+                        className="w-[1px] h-2.5 self-center bg-[#d4d4d4]/70 dark:bg-[#404040]/80 shrink-0"
                         aria-hidden="true"
                       />
                     )}
@@ -681,10 +661,10 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                   }}
                   title={`${item.title}${item.isHidden ? ' (Disembunyikan)' : ''} — Tekan untuk pengaturan atau hapus`}
                   aria-expanded={isSelected}
-                  className={`py-[1px] px-1 text-[10.5px] sm:text-[11px] font-bold font-sans tracking-tight leading-tight cursor-pointer whitespace-nowrap text-left transition-colors inline-flex items-center gap-1 bg-transparent ${
+                  className={`py-[1px] px-0.5 text-[10.5px] sm:text-[11px] font-medium font-sans tracking-tight leading-tight cursor-pointer whitespace-nowrap text-left transition-colors inline-flex items-center gap-1 bg-transparent ${
                     isSelected
-                      ? 'text-[#ea580c] dark:text-[#fb923c]'
-                      : 'text-[#121110]/90 dark:text-[#f5f2eb]/90 hover:text-[#ea580c] dark:hover:text-[#fb923c] [text-shadow:0_1px_2px_rgba(246,242,233,0.95)] dark:[text-shadow:0_1px_2px_rgba(15,14,13,0.95)]'
+                      ? 'text-[#ea580c]'
+                      : 'text-[#131722]/85 dark:text-[#e5e5e5]/90 hover:text-[#ea580c]'
                   }`}
                 >
                   <span>{item.title}</span>
@@ -692,7 +672,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                 </button>
 
                 {isSelected && (
-                  <div className="flex items-center border-l border-[#ded6c5] dark:border-[#302b26]">
+                  <div className="flex items-center border-l border-[#e5e5e5] dark:border-[#2a2e39]">
                     {onUpdateSmcSettings && (
                       <button
                         type="button"
@@ -706,7 +686,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                         }}
                         title={item.isHidden ? `Tampilkan ${item.title}` : `Sembunyikan ${item.title}`}
                         aria-label={item.isHidden ? `Tampilkan ${item.title}` : `Sembunyikan ${item.title}`}
-                        className="w-[22px] h-[22px] flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                        className="w-[22px] h-[22px] flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                       >
                         {item.isHidden ? <EyeOff className="w-3 h-3 text-[#ea580c]" /> : <Eye className="w-3 h-3" />}
                       </button>
@@ -723,7 +703,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                         }}
                         title={`Pengaturan ${item.title}`}
                         aria-label={`Pengaturan ${item.title}`}
-                        className="w-[22px] h-[22px] flex items-center justify-center border-l border-[#ded6c5] dark:border-[#302b26] text-[#716d66] dark:text-[#a69e91] hover:bg-[#ea580c] hover:text-[#faf7ef] transition-colors cursor-pointer"
+                        className="w-[22px] h-[22px] flex items-center justify-center border-l border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] hover:bg-[#ea580c] hover:text-[#ffffff] transition-colors cursor-pointer"
                       >
                         <Settings className="w-3 h-3" />
                       </button>
@@ -739,7 +719,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                         }}
                         title={`Hapus ${item.title}`}
                         aria-label={`Hapus ${item.title}`}
-                        className="w-[22px] h-[22px] flex items-center justify-center border-l border-[#ded6c5] dark:border-[#302b26] text-[#716d66] dark:text-[#a69e91] hover:bg-[#dc2626] hover:text-[#faf7ef] transition-colors cursor-pointer"
+                        className="w-[22px] h-[22px] flex items-center justify-center border-l border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] hover:bg-[#dc2626] hover:text-[#ffffff] transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -779,10 +759,10 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                         }}
                         title={`${item.title}${item.isHidden ? ' (Disembunyikan)' : ''} — Tekan untuk pengaturan atau hapus`}
                         aria-expanded={isSelected}
-                        className={`py-[1px] px-1 text-[10.5px] sm:text-[11px] font-bold font-sans tracking-tight leading-tight cursor-pointer whitespace-nowrap text-left transition-colors inline-flex items-center gap-1 bg-transparent ${
+                        className={`py-[1px] px-0.5 text-[10.5px] sm:text-[11px] font-medium font-sans tracking-tight leading-tight cursor-pointer whitespace-nowrap text-left transition-colors inline-flex items-center gap-1 bg-transparent ${
                           isSelected
-                            ? 'text-[#ea580c] dark:text-[#fb923c]'
-                            : 'text-[#121110]/90 dark:text-[#f5f2eb]/90 hover:text-[#ea580c] dark:hover:text-[#fb923c] [text-shadow:0_1px_2px_rgba(246,242,233,0.95)] dark:[text-shadow:0_1px_2px_rgba(15,14,13,0.95)]'
+                            ? 'text-[#ea580c]'
+                            : 'text-[#131722]/85 dark:text-[#e5e5e5]/90 hover:text-[#ea580c]'
                         }`}
                       >
                         <span>{item.title}</span>
@@ -790,7 +770,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                       </button>
 
                       {isSelected && (
-                        <div className="flex items-center border-l border-[#ded6c5] dark:border-[#302b26]">
+                        <div className="flex items-center border-l border-[#e5e5e5] dark:border-[#2a2e39]">
                           {onUpdateSmcSettings && (
                             <button
                               type="button"
@@ -804,7 +784,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                               }}
                               title={item.isHidden ? `Tampilkan ${item.title}` : `Sembunyikan ${item.title}`}
                               aria-label={item.isHidden ? `Tampilkan ${item.title}` : `Sembunyikan ${item.title}`}
-                              className="w-[22px] h-[22px] flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                              className="w-[22px] h-[22px] flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                             >
                               {item.isHidden ? <EyeOff className="w-3 h-3 text-[#ea580c]" /> : <Eye className="w-3 h-3" />}
                             </button>
@@ -821,7 +801,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                               }}
                               title={`Pengaturan ${item.title}`}
                               aria-label={`Pengaturan ${item.title}`}
-                              className="w-[22px] h-[22px] flex items-center justify-center border-l border-[#ded6c5] dark:border-[#302b26] text-[#716d66] dark:text-[#a69e91] hover:bg-[#ea580c] hover:text-[#faf7ef] transition-colors cursor-pointer"
+                              className="w-[22px] h-[22px] flex items-center justify-center border-l border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] hover:bg-[#ea580c] hover:text-[#ffffff] transition-colors cursor-pointer"
                             >
                               <Settings className="w-3 h-3" />
                             </button>
@@ -837,7 +817,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                               }}
                               title={`Hapus ${item.title}`}
                               aria-label={`Hapus ${item.title}`}
-                              className="w-[22px] h-[22px] flex items-center justify-center border-l border-[#ded6c5] dark:border-[#302b26] text-[#716d66] dark:text-[#a69e91] hover:bg-[#dc2626] hover:text-[#faf7ef] transition-colors cursor-pointer"
+                              className="w-[22px] h-[22px] flex items-center justify-center border-l border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] hover:bg-[#dc2626] hover:text-[#ffffff] transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -881,10 +861,10 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
                     ? 'Tutup daftar indikator'
                     : `Lihat ${hiddenIndicators.length} indikator lainnya`
                 }
-                className={`px-1 py-[1px] inline-flex items-center gap-0.5 rounded-lg border border-transparent bg-transparent transition-colors cursor-pointer [text-shadow:0_1px_2px_rgba(246,242,233,0.95)] dark:[text-shadow:0_1px_2px_rgba(15,14,13,0.95)] ${
+                className={`px-0.5 py-[1px] inline-flex items-center gap-0.5 rounded-md border border-transparent bg-transparent transition-colors cursor-pointer ${
                   isIndicatorsExpanded
-                    ? 'text-[#ea580c] dark:text-[#fb923c]'
-                    : 'text-[#121110]/90 dark:text-[#f5f2eb]/90 hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                    ? 'text-[#ea580c]'
+                    : 'text-[#737373] hover:text-[#ea580c]'
                 }`}
               >
                 <ChevronDown

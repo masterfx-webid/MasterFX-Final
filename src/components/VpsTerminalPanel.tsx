@@ -451,7 +451,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
         blue: '#3b82f6',
         magenta: '#a855f7',
         cyan: '#06b6d4',
-        white: '#e5e7eb',
+        white: '#e5e5e5',
         brightBlack: '#6b7280',
         brightRed: '#f87171',
         brightGreen: '#4ade80',
@@ -1057,16 +1057,16 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
       aria-label="MasterFX VPS Terminal"
       className={
         isFullscreen
-          ? 'fixed inset-x-0 top-0 z-[120] bg-[#f6f2e9] dark:bg-[#141210] flex flex-col overflow-hidden'
-          : 'fixed inset-0 z-[120] bg-black/55 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4'
+          ? 'fixed inset-x-0 top-0 z-[120] bg-[#ffffff] dark:bg-[#131722] flex flex-col overflow-hidden'
+          : 'fixed inset-0 z-[120] bg-black/55 flex items-center justify-center p-2 sm:p-4'
       }
       style={outerPositionStyle}
     >
       <div
         className={
           isFullscreen
-            ? 'flex-1 w-full flex flex-col min-h-0 bg-[#f6f2e9] dark:bg-[#141210]'
-            : 'w-full max-w-4xl h-[min(86dvh,720px)] rounded-2xl sm:rounded-3xl border border-[#d6cfc4] dark:border-[#302b26] bg-[#f6f2e9] dark:bg-[#141210] shadow-2xl flex flex-col overflow-hidden'
+            ? 'flex-1 w-full flex flex-col min-h-0 bg-[#ffffff] dark:bg-[#131722]'
+            : 'w-full max-w-4xl h-[min(86dvh,720px)] rounded-2xl sm:rounded-3xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] shadow-2xl flex flex-col overflow-hidden'
         }
         style={
           !isFullscreen && viewportBox
@@ -1075,7 +1075,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
         }
       >
         {/* Clean Symmetrical Header */}
-        <header className="px-3 py-2 sm:px-4 sm:py-2.5 border-b border-[#e5ded1] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#1b1815] flex items-center justify-between gap-2 shrink-0">
+        <header className="px-3 py-2 sm:px-4 sm:py-2.5 border-b border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#1e222d] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <div
               className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
@@ -1091,7 +1091,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] sm:text-xs font-mono-num font-extrabold tracking-[0.05em] uppercase text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                <span className="text-[11px] sm:text-xs font-mono-num font-extrabold tracking-[0.05em] uppercase text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                   VPS TERMINAL
                 </span>
                 <span
@@ -1118,8 +1118,8 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
                 </span>
               </div>
 
-              <div className="text-[9.5px] sm:text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] truncate mt-0.5 tabular-nums">
-                <span className="font-bold text-[#121110] dark:text-[#f5f2eb]">
+              <div className="text-[9.5px] sm:text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] truncate mt-0.5 tabular-nums">
+                <span className="font-bold text-[#131722] dark:text-[#e5e5e5]">
                   {activeUsername}@{host || activeHostname}
                 </span>
                 {' · '}
@@ -1138,7 +1138,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
               className={`h-8 w-8 sm:w-auto sm:px-2.5 rounded-lg border flex items-center justify-center gap-1 text-[10.5px] font-mono-num font-bold cursor-pointer whitespace-nowrap ${
                 showHelpSheet
                   ? 'border-[#089981]/55 bg-[#089981]/15 text-[#059669] dark:text-[#34d399]'
-                  : 'fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
+                  : 'fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
               }`}
             >
               <HelpCircle className="w-3.5 h-3.5 shrink-0" />
@@ -1152,7 +1152,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
               disabled={isConnecting}
               title="Sambungkan ulang sesi terminal"
               aria-label="Reconnect terminal"
-              className={`h-8 w-8 sm:w-auto sm:px-2.5 rounded-lg fintech-pill-inactive flex items-center justify-center gap-1 text-[10.5px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer whitespace-nowrap ${isConnecting ? 'mfx-btn-skeleton opacity-90' : ''}`}
+              className={`h-8 w-8 sm:w-auto sm:px-2.5 rounded-lg fintech-pill-inactive flex items-center justify-center gap-1 text-[10.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer whitespace-nowrap ${isConnecting ? 'mfx-btn-skeleton opacity-90' : ''}`}
             >
               <RefreshCw className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Reconnect</span>
@@ -1165,7 +1165,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
                 onClick={() => setIsFullscreen((prev) => !prev)}
                 title={isFullscreen ? 'Keluar Fullscreen' : 'Fullscreen'}
                 aria-label={isFullscreen ? 'Keluar Fullscreen' : 'Fullscreen'}
-                className="h-8 px-2.5 rounded-lg fintech-pill-inactive flex items-center justify-center gap-1 text-[10.5px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer whitespace-nowrap"
+                className="h-8 px-2.5 rounded-lg fintech-pill-inactive flex items-center justify-center gap-1 text-[10.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer whitespace-nowrap"
               >
                 {isFullscreen ? (
                   <Minimize2 className="w-3.5 h-3.5" />
@@ -1190,7 +1190,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
         </header>
 
         {/* Simple Symmetrical Utility Bar (No unused quick-command chips) */}
-        <div className="px-2.5 py-1.5 bg-[#f0ebe0] dark:bg-[#191613] border-b border-[#e5ded1] dark:border-[#302b26] grid grid-cols-6 gap-1.5 shrink-0">
+        <div className="px-2.5 py-1.5 bg-[#f0f0f0] dark:bg-[#1e222d] border-b border-[#e5e5e5] dark:border-[#2a2e39] grid grid-cols-6 gap-1.5 shrink-0">
           <button
             type="button"
             onPointerDown={(e) => e.preventDefault()}
@@ -1198,7 +1198,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
             disabled={fontSize <= 8}
             aria-label="Perkecil font terminal"
             title="Perkecil huruf"
-            className="h-7 px-1 rounded-md border border-[#d6cfc4] dark:border-[#352f29] bg-[#faf7ef] dark:bg-[#231f1b] text-[#121110] dark:text-[#f5f2eb] flex items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-mono-num font-bold cursor-pointer disabled:opacity-40"
+            className="h-7 px-1 rounded-md border border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] flex items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-mono-num font-bold cursor-pointer disabled:opacity-40"
           >
             <ZoomOut className="w-3 h-3 shrink-0" />
             <span>A-</span>
@@ -1211,7 +1211,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
             disabled={fontSize >= 16}
             aria-label="Perbesar font terminal"
             title="Perbesar huruf"
-            className="h-7 px-1 rounded-md border border-[#d6cfc4] dark:border-[#352f29] bg-[#faf7ef] dark:bg-[#231f1b] text-[#121110] dark:text-[#f5f2eb] flex items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-mono-num font-bold cursor-pointer disabled:opacity-40"
+            className="h-7 px-1 rounded-md border border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] flex items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-mono-num font-bold cursor-pointer disabled:opacity-40"
           >
             <ZoomIn className="w-3 h-3 shrink-0" />
             <span>A+</span>
@@ -1223,7 +1223,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
             onPointerDown={(e) => e.preventDefault()}
             onClick={handleClear}
             title="Bersihkan layar terminal"
-            className="h-7 px-1 rounded-md border border-[#d6cfc4] dark:border-[#352f29] bg-[#faf7ef] dark:bg-[#231f1b] text-[#121110] dark:text-[#f5f2eb] flex items-center justify-center gap-1 text-[9.5px] sm:text-[10px] font-mono-num font-bold cursor-pointer"
+            className="h-7 px-1 rounded-md border border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] flex items-center justify-center gap-1 text-[9.5px] sm:text-[10px] font-mono-num font-bold cursor-pointer"
           >
             <Eraser className="w-3 h-3 shrink-0" />
             <span>Clear</span>
@@ -1237,7 +1237,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
             className={`h-7 px-1 rounded-md border text-[9.5px] sm:text-[10px] font-mono-num font-bold flex items-center justify-center gap-1 cursor-pointer ${
               copyFeedback || hasSelection
                 ? 'border-[#089981]/50 bg-[#089981]/15 text-[#059669] dark:text-[#34d399]'
-                : 'border-[#d6cfc4] dark:border-[#352f29] bg-[#faf7ef] dark:bg-[#231f1b] text-[#121110] dark:text-[#f5f2eb]'
+                : 'border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
             }`}
           >
             {copyFeedback ? <Check className="w-3 h-3 shrink-0" /> : <Copy className="w-3 h-3 shrink-0" />}
@@ -1250,7 +1250,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => void handlePaste()}
             title="Tempel teks ke terminal"
-            className="h-7 px-1 rounded-md border border-[#d6cfc4] dark:border-[#352f29] bg-[#faf7ef] dark:bg-[#231f1b] text-[#121110] dark:text-[#f5f2eb] text-[9.5px] sm:text-[10px] font-mono-num font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+            className="h-7 px-1 rounded-md border border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] text-[9.5px] sm:text-[10px] font-mono-num font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
           >
             <ClipboardPaste className="w-3 h-3 shrink-0" />
             <span>Paste</span>
@@ -1310,7 +1310,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
             <button
               type="button"
               onClick={() => setShowPasteFallback(false)}
-              className="h-8 px-2 rounded-lg bg-[#232830] text-[#d1d5db] text-[11px] font-mono-num cursor-pointer shrink-0"
+              className="h-8 px-2 rounded-lg bg-[#232830] text-[#d4d4d4] text-[11px] font-mono-num cursor-pointer shrink-0"
             >
               Batal
             </button>
@@ -1332,21 +1332,21 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
           {showHelpSheet && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute inset-2 sm:inset-3 z-40 rounded-xl border border-[#2d3543] bg-[#0f1318]/96 backdrop-blur-md flex flex-col overflow-hidden shadow-2xl"
+              className="absolute inset-2 sm:inset-3 z-40 rounded-xl border border-[#2d3543] bg-[#0f1318]/96 flex flex-col overflow-hidden shadow-2xl"
             >
               <div className="px-3 py-2 border-b border-[#252c37] flex items-center justify-between gap-2 shrink-0">
                 <div className="min-w-0">
                   <div className="text-[11px] font-mono-num font-extrabold uppercase tracking-wider text-[#34d399]">
                     Bantuan Kelola MasterFX VPS
                   </div>
-                  <div className="text-[10px] font-mono-num text-[#9ca3af] truncate">
+                  <div className="text-[10px] font-mono-num text-[#a3a3a3] truncate">
                     Service masterfx-autotrade · Port {agentPort} · /opt/masterfx-autotrade
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowHelpSheet(false)}
-                  className="h-7 px-2 rounded-md border border-[#374151] bg-[#1b212a] text-[#e5e7eb] text-[10px] font-mono-num font-bold cursor-pointer shrink-0"
+                  className="h-7 px-2 rounded-md border border-[#374151] bg-[#1b212a] text-[#e5e5e5] text-[10px] font-mono-num font-bold cursor-pointer shrink-0"
                 >
                   Tutup
                 </button>
@@ -1364,7 +1364,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
                         <code className="block text-[10.5px] sm:text-[11px] font-mono-num font-bold text-[#67e8f9] break-all">
                           {item.cmd}
                         </code>
-                        <span className="block text-[10px] text-[#9ca3af] mt-0.5 leading-snug">
+                        <span className="block text-[10px] text-[#a3a3a3] mt-0.5 leading-snug">
                           {item.desc}
                         </span>
                       </div>
@@ -1373,7 +1373,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
                           type="button"
                           onClick={() => void handleCopyCommand(item.cmd)}
                           title="Salin perintah"
-                          className="h-7 px-2 rounded-md border border-[#323a46] bg-[#1d232c] text-[#e5e7eb] text-[10px] font-mono-num font-bold flex items-center gap-1 cursor-pointer"
+                          className="h-7 px-2 rounded-md border border-[#323a46] bg-[#1d232c] text-[#e5e5e5] text-[10px] font-mono-num font-bold flex items-center gap-1 cursor-pointer"
                         >
                           {isCopied ? (
                             <Check className="w-3 h-3 text-[#34d399]" />
@@ -1410,11 +1410,11 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
                 handleScrollToBottom();
               }}
               aria-label="Gulir ke bagian paling bawah terminal"
-              className="absolute right-3 bottom-3 z-30 h-8 px-3 rounded-full border border-[#10b981]/55 bg-[#0f1720]/92 backdrop-blur-md text-[#6ee7b7] shadow-lg flex items-center gap-1.5 text-[10.5px] font-mono-num font-bold cursor-pointer active:scale-95 transition-transform"
+              className="absolute right-3 bottom-3 z-30 h-8 px-3 rounded-full border border-[#10b981]/55 bg-[#0f1720]/92 text-[#6ee7b7] shadow-lg flex items-center gap-1.5 text-[10.5px] font-mono-num font-bold cursor-pointer active:scale-95 transition-transform"
             >
               <ArrowDown className="w-3.5 h-3.5" />
               <span>Ke Bawah</span>
-              <span className="text-[#9ca3af] tabular-nums">+{scrolledLines}</span>
+              <span className="text-[#a3a3a3] tabular-nums">+{scrolledLines}</span>
             </button>
           )}
         </div>
@@ -1427,7 +1427,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
               disabled={!isConnected}
               onPointerDown={(e) => e.preventDefault()}
               onClick={() => handleExtraKey('esc')}
-              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e7eb] text-[10px] font-mono-num font-bold cursor-pointer disabled:opacity-40"
+              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e5e5] text-[10px] font-mono-num font-bold cursor-pointer disabled:opacity-40"
             >
               ESC
             </button>
@@ -1439,7 +1439,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
               className={`min-h-[38px] rounded-lg border text-[10px] font-mono-num font-bold cursor-pointer transition-colors ${
                 ctrlActive
                   ? 'bg-[#089981] border-[#10b981] text-white'
-                  : 'bg-[#1d2128] border-[#2e3440] text-[#e5e7eb]'
+                  : 'bg-[#1d2128] border-[#2e3440] text-[#e5e5e5]'
               }`}
             >
               CTRL
@@ -1450,7 +1450,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
               disabled={!isConnected}
               onPointerDown={(e) => e.preventDefault()}
               onClick={() => handleExtraKey('tab')}
-              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e7eb] text-[10px] font-mono-num font-bold cursor-pointer disabled:opacity-40"
+              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e5e5] text-[10px] font-mono-num font-bold cursor-pointer disabled:opacity-40"
             >
               TAB
             </button>
@@ -1472,7 +1472,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
               onPointerDown={(e) => e.preventDefault()}
               onClick={() => handleExtraKey('left')}
               aria-label="Panah Kiri"
-              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e7eb] text-xs font-mono-num font-bold cursor-pointer disabled:opacity-40"
+              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e5e5] text-xs font-mono-num font-bold cursor-pointer disabled:opacity-40"
             >
               ←
             </button>
@@ -1483,7 +1483,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
               onPointerDown={(e) => e.preventDefault()}
               onClick={() => handleExtraKey('up')}
               aria-label="Panah Atas"
-              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e7eb] text-xs font-mono-num font-bold cursor-pointer disabled:opacity-40"
+              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e5e5] text-xs font-mono-num font-bold cursor-pointer disabled:opacity-40"
             >
               ↑
             </button>
@@ -1494,7 +1494,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
               onPointerDown={(e) => e.preventDefault()}
               onClick={() => handleExtraKey('down')}
               aria-label="Panah Bawah"
-              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e7eb] text-xs font-mono-num font-bold cursor-pointer disabled:opacity-40"
+              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e5e5] text-xs font-mono-num font-bold cursor-pointer disabled:opacity-40"
             >
               ↓
             </button>
@@ -1505,7 +1505,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
               onPointerDown={(e) => e.preventDefault()}
               onClick={() => handleExtraKey('right')}
               aria-label="Panah Kanan"
-              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e7eb] text-xs font-mono-num font-bold cursor-pointer disabled:opacity-40"
+              className="min-h-[38px] rounded-lg border border-[#2e3440] bg-[#1d2128] active:bg-[#2a303b] text-[#e5e5e5] text-xs font-mono-num font-bold cursor-pointer disabled:opacity-40"
             >
               →
             </button>

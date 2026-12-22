@@ -64,10 +64,10 @@ export const SignalIndicatorDetailHub: React.FC<SignalIndicatorDetailHubProps> =
               id={`tab_indicator_${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
               aria-pressed={isCurrent}
-              className={`min-h-[38px] sm:min-h-[40px] px-2 sm:px-3 py-1.5 rounded-xl flex items-center justify-center gap-1 sm:gap-1.5 font-sans text-[11px] sm:text-xs font-bold tracking-tight whitespace-nowrap shrink-0 sm:shrink transition-all cursor-pointer active:scale-[0.98] ${
+              className={`min-h-[38px] sm:min-h-[40px] px-2 sm:px-3 py-1.5 rounded-xl bg-transparent flex items-center justify-center gap-1 sm:gap-1.5 font-sans text-[11px] sm:text-xs font-bold tracking-tight whitespace-nowrap shrink-0 sm:shrink transition-colors cursor-pointer active:opacity-75 ${
                 isCurrent
-                  ? 'bg-[#ea580c] text-[#faf7ef] shadow-sm'
-                  : 'text-[#544d42] dark:text-[#a69e91] hover:bg-[#efe9da]/70 dark:hover:bg-[#1e1b17] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                  ? 'text-[#ea580c] dark:text-[#fb923c]'
+                  : 'text-[#525252] dark:text-[#8a8a8a] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
               }`}
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />

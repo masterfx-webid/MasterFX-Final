@@ -21,7 +21,6 @@ import {
 } from 'lucide-react';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 import { PairIcon } from './PairIcon';
-import { BTN_TAB_ACTIVE_FINTECH } from '../utils/buttonStyles';
 import { notificationService, NotificationStateSnapshot } from '../services/notificationService';
 import {
   isRunningInHostBridgeIframe,
@@ -392,34 +391,31 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
   return (
     <>
       <div
-        className={`w-full px-2.5 sm:px-4 pt-1 shrink-0 z-40 bg-transparent pointer-events-none select-none ${
+        className={`pointer-events-none w-full shrink-0 z-40 px-2 sm:px-3 pt-1 bg-transparent select-none ${
           hasLowerDock
-            ? 'pb-[2px]'
+            ? 'pb-0'
             : isFullscreen
-            ? 'pb-[max(10px,calc(env(safe-area-inset-bottom,0px)+6px))]'
+            ? 'pb-[max(8px,env(safe-area-inset-bottom,8px))]'
             : inlineNavSlot
-            ? 'pb-[2px] lg:pb-[max(10px,calc(env(safe-area-inset-bottom,0px)+6px))]'
-            : 'pb-[2px]'
+            ? 'pb-0 lg:pb-[max(8px,env(safe-area-inset-bottom,8px))]'
+            : 'pb-0'
         }`}
       >
         <div
           id="app_bottom_bar"
-          className="pointer-events-none relative w-full max-w-[540px] sm:max-w-[560px] lg:max-w-6xl mx-auto flex items-center justify-between lg:justify-center gap-2 lg:gap-2.5"
+          className="pointer-events-auto relative w-full max-w-6xl mx-auto h-[46px] rounded-full fintech-capsule flex items-center justify-between lg:justify-center px-2 sm:px-3 gap-1 sm:gap-2"
         >
-          {/* Left Capsule: Symbol Token + Pair Wheel + Timeframe Wheel */}
-          <div className="pointer-events-auto relative h-[54px] shrink-0 rounded-full overflow-hidden fintech-capsule pl-2.5 pr-3.5 sm:pl-3 sm:pr-4 flex items-center gap-2 sm:gap-2.5">
-            {/* Subtle institutional micro-grid */}
-            <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-15 editorial-halftone z-0" />
-
+          {/* Left Compact Group: Symbol Wheel + Timeframe Wheel */}
+          <div className="relative h-full shrink-0 flex items-center gap-1.5 sm:gap-2 pr-1.5 sm:pr-2 border-r border-[#e5e5e5] dark:border-[#2a2e39]">
             {/* Symbol Circular Token */}
             <button
               type="button"
               onClick={handlePairContainerClick}
               title="Pilih instrumen pasar"
               aria-label="Pilih instrumen pasar"
-              className="relative z-10 shrink-0 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+              className="relative shrink-0 rounded-full flex items-center justify-center cursor-pointer active:opacity-70 transition-opacity"
             >
-              <PairIcon symbol={currentSymbol} customSize={30} variant="single" />
+              <PairIcon symbol={currentSymbol} customSize={22} variant="single" />
             </button>
 
             {/* Continuous Sliding Pair Reel */}
@@ -431,14 +427,11 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
               onTouchCancel={handlePairTouchEnd}
               onWheel={handlePairWheel}
               onClick={handlePairContainerClick}
-              className="relative z-10 h-[54px] min-w-[66px] sm:min-w-[74px] overflow-hidden flex items-center justify-start cursor-pointer select-none group"
+              className="relative h-[44px] min-w-[62px] sm:min-w-[70px] overflow-hidden flex items-center justify-start cursor-pointer select-none"
               title="Pilih instrumen pasar"
             >
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-2.5 bg-gradient-to-b from-[#f4efe4]/60 dark:from-[#1c1b19]/55 to-transparent z-10" />
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2.5 bg-gradient-to-t from-[#f4efe4]/60 dark:from-[#1c1b19]/55 to-transparent z-10" />
-
               <motion.div
-                animate={{ y: pairTrackY }}
+                animate={{ y: pairTrackY - 5 }}
                 transition={{
                   type: 'spring',
                   stiffness: 420,
@@ -448,19 +441,15 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                 className="absolute top-0 inset-x-0 flex flex-col items-start pointer-events-none"
               >
                 {activeSymbols.map((sym, idx) => {
-                  const distance = Math.abs(idx - safeSymbolIndex);
                   const isActive = idx === safeSymbolIndex;
-                  const isAdjacent = distance === 1;
 
                   return (
                     <div
                       key={sym.id}
                       style={{ height: ITEM_HEIGHT }}
-                      className={`flex items-center justify-start transition-all duration-200 select-none w-full ${
+                      className={`flex items-center justify-start select-none w-full ${
                         isActive
-                          ? 'text-[14.5px] sm:text-[15.5px] font-black text-[#121110] dark:text-[#f5f2eb] opacity-100 z-10'
-                          : isAdjacent
-                          ? 'text-[11px] sm:text-[11.5px] font-semibold text-[#716d66] dark:text-[#a69e91] opacity-55'
+                          ? 'text-[13px] sm:text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] opacity-100'
                           : 'opacity-0'
                       }`}
                     >
@@ -473,6 +462,8 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
               </motion.div>
             </div>
 
+            <div className="h-4 w-px bg-[#e5e5e5] dark:bg-[#2a2e39] shrink-0" />
+
             {/* Continuous Sliding Timeframe Reel */}
             <div
               id="wheel_timeframe_selector"
@@ -482,14 +473,11 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
               onTouchCancel={handleTfTouchEnd}
               onWheel={handleTfWheel}
               onClick={handleTfContainerClick}
-              className="relative z-10 h-[54px] min-w-[34px] sm:min-w-[42px] overflow-hidden flex items-center justify-center cursor-pointer select-none px-0.5 group"
+              className="relative h-[44px] min-w-[32px] sm:min-w-[38px] overflow-hidden flex items-center justify-center cursor-pointer select-none px-0.5"
               title="Pilih timeframe chart"
             >
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-2.5 bg-gradient-to-b from-[#f4efe4]/60 dark:from-[#1c1b19]/55 to-transparent z-10" />
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2.5 bg-gradient-to-t from-[#f4efe4]/60 dark:from-[#1c1b19]/55 to-transparent z-10" />
-
               <motion.div
-                animate={{ y: tfTrackY }}
+                animate={{ y: tfTrackY - 5 }}
                 transition={{
                   type: 'spring',
                   stiffness: 420,
@@ -499,19 +487,15 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                 className="absolute top-0 inset-x-0 flex flex-col items-center pointer-events-none"
               >
                 {TIMEFRAMES.map((tf, idx) => {
-                  const distance = Math.abs(idx - safeTfIndex);
                   const isActive = idx === safeTfIndex;
-                  const isAdjacent = distance === 1;
 
                   return (
                     <div
                       key={tf.value}
                       style={{ height: ITEM_HEIGHT }}
-                      className={`flex items-center justify-center transition-all duration-200 select-none w-full ${
+                      className={`flex items-center justify-center select-none w-full ${
                         isActive
-                          ? 'text-[14.5px] sm:text-[15.5px] font-black text-[#121110] dark:text-[#f5f2eb] opacity-100 z-10'
-                          : isAdjacent
-                          ? 'text-[11px] sm:text-[11.5px] font-semibold text-[#716d66] dark:text-[#a69e91] opacity-55'
+                          ? 'text-[13px] sm:text-[13.5px] font-semibold text-[#131722] dark:text-[#e5e5e5] opacity-100'
                           : 'opacity-0'
                       }`}
                     >
@@ -525,268 +509,233 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
             </div>
           </div>
 
-          {/* Center Capsule (lg+ Desktop): Unified Navigation Bar */}
+          {/* Center Slot (lg+ Desktop): Unified Navigation Bar */}
           {inlineNavSlot && (
-            <div className="hidden lg:flex items-center shrink-0 w-[380px] xl:w-[430px]">
+            <div className="hidden lg:flex items-center shrink-0 w-[380px] xl:w-[430px] border-r border-[#e5e5e5] dark:border-[#2a2e39] pr-2">
               {inlineNavSlot}
             </div>
           )}
 
-          {/* Right Capsule: Scrollable Icon Toolbar */}
-          <div className="pointer-events-auto relative h-[54px] min-w-0 flex-1 lg:flex-initial max-w-full rounded-full overflow-hidden fintech-capsule flex items-center">
-            {/* Subtle institutional micro-grid */}
-            <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-15 editorial-halftone z-0" />
-
-            <div
-              id="chart_bottom_tools_scroll"
-              className="relative z-10 w-full overflow-x-auto no-scrollbar flex items-center px-1.5 sm:px-2.5"
-            >
-              <div className="flex items-center gap-0.5 sm:gap-1 mx-auto shrink-0">
-                {/* 1. Drawings — Membuka alat gambar / coret */}
-                {onTogglePenMode && (
-                  <button
-                    id="btn_bottom_pen_tool"
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      triggerHaptic();
-                      onTogglePenMode();
-                    }}
-                    title={isPenMode ? 'Drawings — Atur / Tutup Alat Gambar' : 'Drawings — Membuka alat gambar'}
-                    aria-label="Drawings — Membuka alat gambar"
-                    aria-pressed={isPenMode}
-                    className={`h-[38px] w-[38px] sm:w-[40px] flex items-center justify-center rounded-full border cursor-pointer transition-colors active:scale-95 shrink-0 bg-transparent ${
-                      isPenMode
-                        ? BTN_TAB_ACTIVE_FINTECH
-                        : 'border-transparent text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
-                    }`}
-                  >
-                    <PenLine className="w-[19px] h-[19px] stroke-[1]" />
-                  </button>
-                )}
-
-                {/* 2. Analisa — Mentor Trading MasterFX (simbol MasterFX) */}
-                {onOpenAiAnalysis && (
-                  <button
-                    id="btn_bottom_analisa_ai"
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      triggerHaptic();
-                      onOpenAiAnalysis();
-                    }}
-                    title="Analisa — Mentor Trading MasterFX"
-                    aria-label="Analisa — Mentor Trading MasterFX"
-                    className="h-[38px] w-[38px] sm:w-[40px] flex items-center justify-center rounded-full bg-transparent text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer transition-colors active:scale-95 shrink-0"
-                  >
-                    <MasterFxBrandLogo
-                      size="sm"
-                      rounded="md"
-                    />
-                  </button>
-                )}
-
-                {/* 3. More — Menu tindakan tambahan */}
+          {/* Right Compact Icon Toolbar */}
+          <div
+            id="chart_bottom_tools_scroll"
+            className="relative min-w-0 flex-1 lg:flex-initial overflow-x-auto no-scrollbar flex items-center h-full"
+          >
+            <div className="flex items-center gap-0.5 sm:gap-1 ml-auto lg:mx-0 shrink-0">
+              {/* 1. Drawings */}
+              {onTogglePenMode && (
                 <button
-                  id="btn_bottom_more_actions"
+                  id="btn_bottom_pen_tool"
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     triggerHaptic();
-                    setIsMoreOpen((prev) => !prev);
+                    onTogglePenMode();
                   }}
-                  title="More — Menu tindakan tambahan"
-                  aria-label="More — Menu tindakan tambahan"
-                  aria-expanded={isMoreOpen}
-                  className={`relative h-[38px] w-[38px] sm:w-[40px] flex items-center justify-center rounded-full border cursor-pointer transition-colors active:scale-95 shrink-0 bg-transparent ${
-                    isMoreOpen
-                      ? BTN_TAB_ACTIVE_FINTECH
-                      : 'border-transparent text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                  title={isPenMode ? 'Drawings — Atur / Tutup Alat Gambar' : 'Drawings — Membuka alat gambar'}
+                  aria-label="Drawings — Membuka alat gambar"
+                  aria-pressed={isPenMode}
+                  className={`h-[36px] w-[36px] sm:w-[38px] flex items-center justify-center rounded-md bg-transparent cursor-pointer transition-colors active:opacity-70 shrink-0 ${
+                    isPenMode
+                      ? 'text-[#ea580c] dark:text-[#fb923c]'
+                      : 'text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                   }`}
                 >
-                  <MoreHorizontal className="w-[20px] h-[20px] stroke-[1]" />
-                  {activeIndicatorCount > 0 && (
-                    <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+                  <PenLine className="w-[18px] h-[18px]" />
+                </button>
+              )}
+
+              {/* 2. Analisa AI */}
+              {onOpenAiAnalysis && (
+                <button
+                  id="btn_bottom_analisa_ai"
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    triggerHaptic();
+                    onOpenAiAnalysis();
+                  }}
+                  title="Analisa — Mentor Trading MasterFX"
+                  aria-label="Analisa — Mentor Trading MasterFX"
+                  className="h-[36px] w-[36px] sm:w-[38px] flex items-center justify-center rounded-md bg-transparent cursor-pointer transition-colors active:opacity-70 shrink-0"
+                >
+                  <MasterFxBrandLogo size="xs" rounded="sm" showBg={false} />
+                </button>
+              )}
+
+              {/* 3. More */}
+              <button
+                id="btn_bottom_more_actions"
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  triggerHaptic();
+                  setIsMoreOpen((prev) => !prev);
+                }}
+                title="More — Menu tindakan tambahan"
+                aria-label="More — Menu tindakan tambahan"
+                aria-expanded={isMoreOpen}
+                className={`relative h-[36px] w-[36px] sm:w-[38px] flex items-center justify-center rounded-md bg-transparent cursor-pointer transition-colors active:opacity-70 shrink-0 ${
+                  isMoreOpen
+                    ? 'text-[#ea580c] dark:text-[#fb923c]'
+                    : 'text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                }`}
+              >
+                <MoreHorizontal className="w-[19px] h-[19px]" />
+                {activeIndicatorCount > 0 && (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ea580c]" />
+                )}
+              </button>
+
+              <div className="h-4 w-px bg-[#e5e5e5] dark:bg-[#2a2e39] mx-0.5 shrink-0" />
+
+              {/* 4. Undo */}
+              <button
+                id="btn_bottom_undo"
+                type="button"
+                disabled={!canUndo}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!canUndo) return;
+                  triggerHaptic();
+                  onUndo?.();
+                }}
+                title={canUndo ? (undoText ? `Undo ${undoText} (Ctrl+Z)` : 'Undo (Ctrl+Z)') : 'Tidak ada tindakan untuk di-undo'}
+                aria-label={canUndo ? (undoText ? `Undo ${undoText}` : 'Undo') : 'Tidak ada tindakan untuk di-undo'}
+                className={`h-[36px] w-[34px] sm:w-[36px] flex items-center justify-center rounded-md bg-transparent transition-colors shrink-0 ${
+                  canUndo
+                    ? 'text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:opacity-70'
+                    : 'text-[#a3a3a3] dark:text-[#404040] cursor-not-allowed'
+                }`}
+              >
+                <Undo2 className="w-[17px] h-[17px]" />
+              </button>
+
+              {/* 5. Redo */}
+              <button
+                id="btn_bottom_redo"
+                type="button"
+                disabled={!canRedo}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!canRedo) return;
+                  triggerHaptic();
+                  onRedo?.();
+                }}
+                title={canRedo ? (redoText ? `Redo ${redoText} (Ctrl+Y)` : 'Redo (Ctrl+Y)') : 'Tidak ada tindakan untuk di-redo'}
+                aria-label={canRedo ? (redoText ? `Redo ${redoText}` : 'Redo') : 'Tidak ada tindakan untuk di-redo'}
+                className={`h-[36px] w-[34px] sm:w-[36px] flex items-center justify-center rounded-md bg-transparent transition-colors shrink-0 ${
+                  canRedo
+                    ? 'text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:opacity-70'
+                    : 'text-[#a3a3a3] dark:text-[#404040] cursor-not-allowed'
+                }`}
+              >
+                <Redo2 className="w-[17px] h-[17px]" />
+              </button>
+
+              {/* 6. Fullscreen */}
+              {onToggleFullscreen && (
+                <button
+                  id="btn_bottom_fullscreen"
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    triggerHaptic();
+                    onToggleFullscreen();
+                  }}
+                  title={isFullscreen ? 'Keluar Fullscreen' : 'Fullscreen — Memperluas tampilan chart'}
+                  aria-label="Fullscreen — Memperluas tampilan chart"
+                  aria-pressed={isFullscreen}
+                  className={`h-[36px] w-[34px] sm:w-[36px] flex items-center justify-center rounded-md bg-transparent cursor-pointer transition-colors active:opacity-70 shrink-0 ${
+                    isFullscreen
+                      ? 'text-[#ea580c] dark:text-[#fb923c]'
+                      : 'text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                  }`}
+                >
+                  {isFullscreen ? (
+                    <Minimize className="w-[17px] h-[17px]" />
+                  ) : (
+                    <Maximize className="w-[17px] h-[17px]" />
                   )}
                 </button>
+              )}
 
-                {/* Hairline Divider */}
-                <div className="h-5 w-px bg-[#121110]/12 dark:bg-[#f5f2eb]/14 mx-0.5 shrink-0" />
-
-                {/* 5. Undo — Membatalkan tindakan terakhir pada chart (TradingView UndoRedoState) */}
+              {/* 7. Share / Snapshot */}
+              {onCaptureChart && (
                 <button
-                  id="btn_bottom_undo"
+                  id="btn_bottom_share_snapshot"
                   type="button"
-                  disabled={!canUndo}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!canUndo) return;
                     triggerHaptic();
-                    onUndo?.();
+                    onCaptureChart();
                   }}
-                  title={canUndo ? (undoText ? `Undo ${undoText} (Ctrl+Z)` : 'Undo (Ctrl+Z)') : 'Tidak ada tindakan untuk di-undo'}
-                  aria-label={canUndo ? (undoText ? `Undo ${undoText}` : 'Undo') : 'Tidak ada tindakan untuk di-undo'}
-                  className={`h-[38px] w-[38px] sm:w-[40px] flex items-center justify-center rounded-full bg-transparent transition-colors shrink-0 ${
-                    canUndo
-                      ? 'text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95'
-                      : 'text-[#c8c0b0] dark:text-[#544b42] cursor-not-allowed'
-                  }`}
+                  title="Share / Snapshot — Membagikan atau mengambil gambar chart"
+                  aria-label="Share / Snapshot — Membagikan atau mengambil gambar chart"
+                  className="h-[36px] w-[34px] sm:w-[36px] flex items-center justify-center rounded-md bg-transparent text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer transition-colors active:opacity-70 shrink-0"
                 >
-                  <Undo2 className="w-[19px] h-[19px] stroke-[1]" />
+                  <Share className="w-[17px] h-[17px]" />
                 </button>
-
-                {/* 6. Redo — Mengulangi tindakan yang sebelumnya dibatalkan (TradingView UndoRedoState) */}
-                <button
-                  id="btn_bottom_redo"
-                  type="button"
-                  disabled={!canRedo}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (!canRedo) return;
-                    triggerHaptic();
-                    onRedo?.();
-                  }}
-                  title={canRedo ? (redoText ? `Redo ${redoText} (Ctrl+Y)` : 'Redo (Ctrl+Y)') : 'Tidak ada tindakan untuk di-redo'}
-                  aria-label={canRedo ? (redoText ? `Redo ${redoText}` : 'Redo') : 'Tidak ada tindakan untuk di-redo'}
-                  className={`h-[38px] w-[38px] sm:w-[40px] flex items-center justify-center rounded-full bg-transparent transition-colors shrink-0 ${
-                    canRedo
-                      ? 'text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95'
-                      : 'text-[#c8c0b0] dark:text-[#544b42] cursor-not-allowed'
-                  }`}
-                >
-                  <Redo2 className="w-[19px] h-[19px] stroke-[1]" />
-                </button>
-
-                {/* 7. Fullscreen — Memperluas tampilan chart */}
-                {onToggleFullscreen && (
-                  <button
-                    id="btn_bottom_fullscreen"
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      triggerHaptic();
-                      onToggleFullscreen();
-                    }}
-                    title={isFullscreen ? 'Keluar Fullscreen' : 'Fullscreen — Memperluas tampilan chart'}
-                    aria-label="Fullscreen — Memperluas tampilan chart"
-                    aria-pressed={isFullscreen}
-                    className={`h-[38px] w-[38px] sm:w-[40px] flex items-center justify-center rounded-full border cursor-pointer transition-colors active:scale-95 shrink-0 bg-transparent ${
-                      isFullscreen
-                        ? BTN_TAB_ACTIVE_FINTECH
-                        : 'border-transparent text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
-                    }`}
-                  >
-                    {isFullscreen ? (
-                      <Minimize className="w-[19px] h-[19px] stroke-[1]" />
-                    ) : (
-                      <Maximize className="w-[19px] h-[19px] stroke-[1]" />
-                    )}
-                  </button>
-                )}
-
-                {/* Hairline Divider */}
-                <div className="h-5 w-px bg-[#121110]/12 dark:bg-[#f5f2eb]/14 mx-0.5 shrink-0" />
-
-                {/* 8. Share / Snapshot — Membagikan atau mengambil gambar chart */}
-                {onCaptureChart && (
-                  <button
-                    id="btn_bottom_share_snapshot"
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      triggerHaptic();
-                      onCaptureChart();
-                    }}
-                    title="Share / Snapshot — Membagikan atau mengambil gambar chart"
-                    aria-label="Share / Snapshot — Membagikan atau mengambil gambar chart"
-                    className="h-[38px] w-[38px] sm:w-[40px] flex items-center justify-center rounded-full bg-transparent text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer transition-colors active:scale-95 shrink-0"
-                  >
-                    <Share className="w-[19px] h-[19px] stroke-[1]" />
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* More Actions Slide-Up Bottom Sheet — Institutional ICT/SMC Desk */}
+      {/* More Actions — TradingView Mobile iOS Bottom Sheet */}
       <AnimatePresence>
         {isMoreOpen && (
           <div
             id="menu_bottom_more_wrapper"
-            className="pointer-events-auto fixed inset-0 z-[95] flex flex-col justify-end select-none font-['Plus_Jakarta_Sans',sans-serif]"
-            style={{ contain: 'layout style paint' }}
+            className="pointer-events-auto fixed inset-0 z-[95] flex flex-col justify-end select-none font-sans"
           >
-            {/* Backdrop */}
+            {/* Flat dimmed backdrop */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.14, ease: 'easeOut' }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
               onClick={() => setIsMoreOpen(false)}
-              className="pointer-events-auto fixed inset-0 bg-[#121110]/65 cursor-pointer"
+              className="pointer-events-auto fixed inset-0 bg-black/45 cursor-pointer"
             />
 
-            {/* Sliding Bottom Sheet Drawer */}
+            {/* iOS Slide-Up Sheet */}
             <motion.div
               id="menu_bottom_more_actions"
               initial={{ y: '100%' }}
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
-              transition={{ duration: 0.16, ease: 'easeOut' }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               onClick={(e) => e.stopPropagation()}
-              style={{ contain: 'layout style paint' }}
-              className="pointer-events-auto relative z-10 w-full max-w-xl md:max-w-2xl mx-auto max-h-[85dvh] fintech-sheet flex flex-col rounded-t-2xl sm:rounded-2xl sm:mb-4 overflow-hidden"
+              className="pointer-events-auto relative z-10 w-full max-w-xl mx-auto max-h-[85dvh] fintech-sheet rounded-t-[20px] sm:rounded-[20px] sm:mb-4 flex flex-col overflow-hidden"
             >
-              {/* Subtle Institutional Precision Grid */}
-              <div className="absolute inset-0 pointer-events-none opacity-35 dark:opacity-15 editorial-halftone z-0" />
-
-              {/* Floating Split-Capsule Header Bar */}
-              <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 fintech-floating-header text-left select-none">
-                <div className="pointer-events-none flex items-center justify-between gap-2">
-                  {/* Left Floating Capsule */}
-                  <div
-                    className="pointer-events-auto relative h-[50px] pl-2 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 min-w-0 text-left"
-                    style={{ backdropFilter: 'none', WebkitBackdropFilter: 'none' }}
-                  >
-                    <div className="w-[34px] h-[34px] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
-                      <Settings className="w-5 h-5" strokeWidth={1} />
-                    </div>
-                    <div className="min-w-0 text-left">
-                      <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase block leading-none mb-0.5 truncate">
-                        ALAT &amp; MENU CHART
-                      </span>
-                      <h2 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
-                        TINDAKAN LAINNYA
-                      </h2>
-                    </div>
-                  </div>
-
-                  {/* Right Floating Close Button */}
-                  <button
-                    id="btn_close_more_sheet"
-                    type="button"
-                    onClick={() => setIsMoreOpen(false)}
-                    style={{ backdropFilter: 'none', WebkitBackdropFilter: 'none' }}
-                    className="pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] rounded-full transition-colors cursor-pointer active:scale-95 shrink-0"
-                    title="Tutup Menu"
-                    aria-label="Tutup Menu"
-                  >
-                    <X className="w-4 h-4" strokeWidth={1} />
-                  </button>
+              {/* Floating Split-Capsule Sheet Header */}
+              <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
+                <div className="pointer-events-auto h-[44px] px-4 rounded-full fintech-capsule flex items-center min-w-0">
+                  <h2 className="text-[14px] font-semibold text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
+                    Tindakan lainnya
+                  </h2>
                 </div>
+                <button
+                  id="btn_close_more_sheet"
+                  type="button"
+                  onClick={() => setIsMoreOpen(false)}
+                  className="pointer-events-auto w-[44px] h-[44px] flex items-center justify-center rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-white transition-colors cursor-pointer active:scale-95 shrink-0"
+                  title="Tutup Menu"
+                  aria-label="Tutup Menu"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </header>
 
               <div
-                className="relative z-10 flex-1 overflow-y-auto overscroll-contain px-3.5 sm:px-4 pt-[70px] space-y-2 sm:space-y-2.5"
+                className="flex-1 overflow-y-auto overscroll-contain px-4 pt-[64px] space-y-3"
                 style={{
-                  contain: 'layout style',
-                  paddingBottom: 'max(20px, env(safe-area-inset-bottom, 20px))',
+                  paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
                 }}
               >
                 {/* Row 1 (2 Columns): Indikator & Putar Ulang Bar */}
-                <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     id="btn_more_indikator"
                     type="button"
@@ -795,18 +744,17 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                       setIsMoreOpen(false);
                       onOpenIndicators?.();
                     }}
-                    className="group relative h-[84px] rounded-xl fintech-subcard hover:border-[#ea580c] active:scale-[0.98] transition-colors flex flex-col items-center justify-center gap-2 px-2 cursor-pointer text-[#121110] dark:text-[#f5f2eb]"
+                    className="relative h-[76px] rounded-xl bg-[#f5f5f5] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#2a2e39] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] active:opacity-80 transition-colors flex flex-col items-center justify-center gap-1.5 px-2 cursor-pointer text-[#131722] dark:text-[#e5e5e5]"
                   >
                     <svg
-                      width="24"
-                      height="24"
+                      width="22"
+                      height="22"
                       viewBox="0 0 24 24"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1"
+                      strokeWidth="1.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      className="group-hover:text-[#ea580c] transition-colors"
                       aria-hidden="true"
                     >
                       <polyline points="4.5,11 9.5,6 14,9.5 19.5,4.5" />
@@ -814,9 +762,9 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                       <rect x="10.5" y="12.5" width="3" height="7" rx="0.5" />
                       <rect x="16" y="10.5" width="3" height="9" rx="0.5" />
                     </svg>
-                    <span className="text-[12.5px] font-bold leading-tight">Indikator</span>
+                    <span className="text-[12.5px] font-medium leading-tight">Indikator</span>
                     {activeIndicatorCount > 0 && (
-                      <span className="absolute top-2 right-2 min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#ea580c] text-[#faf7ef] text-[10px] font-mono-num font-black flex items-center justify-center leading-none">
+                      <span className="absolute top-2 right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ea580c] text-white text-[10px] font-mono-num font-semibold flex items-center justify-center leading-none">
                         {activeIndicatorCount}
                       </span>
                     )}
@@ -830,15 +778,15 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                       setIsMoreOpen(false);
                       onToggleReplay?.();
                     }}
-                    className="group h-[84px] rounded-xl fintech-subcard hover:border-[#ea580c] active:scale-[0.98] transition-colors flex flex-col items-center justify-center gap-2 px-2 cursor-pointer text-[#121110] dark:text-[#f5f2eb]"
+                    className="h-[76px] rounded-xl bg-[#f5f5f5] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#2a2e39] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] active:opacity-80 transition-colors flex flex-col items-center justify-center gap-1.5 px-2 cursor-pointer text-[#131722] dark:text-[#e5e5e5]"
                   >
-                    <Rewind className="w-[24px] h-[24px] stroke-[1] group-hover:text-[#ea580c] transition-colors" />
-                    <span className="text-[12.5px] font-bold leading-tight">Putar Ulang Bar</span>
+                    <Rewind className="w-[22px] h-[22px]" />
+                    <span className="text-[12.5px] font-medium leading-tight">Putar Ulang Bar</span>
                   </button>
                 </div>
 
                 {/* Row 2 (2 Columns): Tipe chart & Objek */}
-                <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     id="btn_more_tipe_chart"
                     type="button"
@@ -851,18 +799,17 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                         onOpenChartSettings?.();
                       }
                     }}
-                    className="group h-[84px] rounded-xl fintech-subcard hover:border-[#ea580c] active:scale-[0.98] transition-colors flex flex-col items-center justify-center gap-2 px-2 cursor-pointer text-[#121110] dark:text-[#f5f2eb]"
+                    className="h-[76px] rounded-xl bg-[#f5f5f5] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#2a2e39] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] active:opacity-80 transition-colors flex flex-col items-center justify-center gap-1.5 px-2 cursor-pointer text-[#131722] dark:text-[#e5e5e5]"
                   >
                     <svg
-                      width="24"
-                      height="24"
+                      width="22"
+                      height="22"
                       viewBox="0 0 24 24"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1"
+                      strokeWidth="1.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      className="group-hover:text-[#ea580c] transition-colors"
                       aria-hidden="true"
                     >
                       <line x1="8.5" y1="4" x2="8.5" y2="7.5" />
@@ -872,7 +819,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                       <rect x="13.5" y="8.5" width="4" height="8" rx="0.6" />
                       <line x1="15.5" y1="16.5" x2="15.5" y2="20" />
                     </svg>
-                    <span className="text-[12.5px] font-bold leading-tight text-center">
+                    <span className="text-[12.5px] font-medium leading-tight text-center">
                       Tipe chart
                     </span>
                   </button>
@@ -885,97 +832,94 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                       setIsMoreOpen(false);
                       onOpenObjectTree?.();
                     }}
-                    className="group h-[84px] rounded-xl fintech-subcard hover:border-[#ea580c] active:scale-[0.98] transition-colors flex flex-col items-center justify-center gap-2 px-2 cursor-pointer text-[#121110] dark:text-[#f5f2eb]"
+                    className="h-[76px] rounded-xl bg-[#f5f5f5] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#2a2e39] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] active:opacity-80 transition-colors flex flex-col items-center justify-center gap-1.5 px-2 cursor-pointer text-[#131722] dark:text-[#e5e5e5]"
                   >
-                    <Layers className="w-[24px] h-[24px] stroke-[1] group-hover:text-[#ea580c] transition-colors" />
-                    <span className="text-[12.5px] font-bold leading-tight text-center">
+                    <Layers className="w-[22px] h-[22px]" />
+                    <span className="text-[12.5px] font-medium leading-tight text-center">
                       Objek
                     </span>
                   </button>
                 </div>
 
-                {/* Compact Secondary Chart Utility Strip (Pengaturan & Push Notifikasi Background) */}
-                <div className="pt-2.5 border-t border-[#121110]/10 dark:border-[#f5f2eb]/10">
-                  <div className="flex items-center gap-2 sm:gap-2.5">
-                    {onOpenChartSettings && (
-                      <button
-                        id="btn_more_pengaturan"
-                        type="button"
-                        onClick={() => {
-                          triggerHaptic();
-                          setIsMoreOpen(false);
-                          onOpenChartSettings();
-                        }}
-                        className="flex-1 h-10 rounded-xl fintech-pill-inactive hover:border-[#ea580c] text-xs font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.98]"
-                      >
-                        <Settings className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
-                        <span>Pengaturan</span>
-                      </button>
-                    )}
-
-                    <div className="shrink-0 h-10 px-2.5 rounded-xl fintech-pill-inactive flex items-center gap-2.5">
-                      <button
-                        id="btn_more_activate_push"
-                        type="button"
-                        disabled={pushBusy}
-                        onClick={() => {
-                          triggerHaptic();
-                          void handleActivatePush();
-                        }}
-                        title="Aktifkan Push Notifikasi Background (Cloud VPS 24/7)"
-                        aria-label="Aktifkan Push Notifikasi Background"
-                        className="h-full px-0.5 flex items-center gap-1.5 text-xs font-bold text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer disabled:opacity-60 transition-colors whitespace-nowrap"
-                      >
-                        <Bell
-                          strokeWidth={1}
-                          className={`w-3.5 h-3.5 ${
-                            isBackgroundPushOn ? 'text-emerald-500' : 'text-[#ea580c]'
-                          }`}
-                        />
-                        <span>
-                          {pushBusy
-                            ? 'Proses...'
-                            : isBackgroundPushOn
-                              ? 'Push Aktif'
-                              : 'Aktifkan Push'}
-                        </span>
-                      </button>
-
-                      <button
-                        id="switch_more_push_background"
-                        type="button"
-                        role="switch"
-                        aria-checked={isBackgroundPushOn}
-                        aria-label="Switch Push Notifikasi Background"
-                        disabled={pushBusy}
-                        onClick={() => {
-                          triggerHaptic();
-                          void handleTogglePushSwitch();
-                        }}
-                        className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-60 ${
-                          isBackgroundPushOn
-                            ? 'bg-emerald-500 border-emerald-600'
-                            : 'bg-[#d8d1c5] dark:bg-[#2f2b27] border-[#c4bcb0] dark:border-[#3e3832]'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
-                            isBackgroundPushOn ? 'translate-x-[15px]' : 'translate-x-[1px]'
-                          }`}
-                        />
-                      </button>
-                    </div>
-                  </div>
-
-                  {pushErrorToast && (
-                    <div
-                      role="alert"
-                      className="mt-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] font-medium text-[#92400e] dark:text-amber-300 leading-snug"
+                {/* iOS Grouped Settings Rows */}
+                <div className="rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] divide-y divide-[#e5e5e5] dark:divide-[#2a2e39] overflow-hidden bg-[#f5f5f5] dark:bg-[#131722]">
+                  {onOpenChartSettings && (
+                    <button
+                      id="btn_more_pengaturan"
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic();
+                        setIsMoreOpen(false);
+                        onOpenChartSettings();
+                      }}
+                      className="w-full h-11 px-3.5 text-[13px] font-medium text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] flex items-center gap-2.5 cursor-pointer transition-colors text-left"
                     >
-                      {pushErrorToast}
-                    </div>
+                      <Settings className="w-4 h-4 text-[#737373]" />
+                      <span>Pengaturan chart</span>
+                    </button>
                   )}
+
+                  <div className="w-full h-11 px-3.5 flex items-center justify-between gap-2.5">
+                    <button
+                      id="btn_more_activate_push"
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => {
+                        triggerHaptic();
+                        void handleActivatePush();
+                      }}
+                      title="Aktifkan Push Notifikasi Background (Cloud VPS 24/7)"
+                      aria-label="Aktifkan Push Notifikasi Background"
+                      className="h-full flex items-center gap-2.5 text-[13px] font-medium text-[#131722] dark:text-[#e5e5e5] cursor-pointer disabled:opacity-60"
+                    >
+                      <Bell
+                        className={`w-4 h-4 ${
+                          isBackgroundPushOn ? 'text-[#089981]' : 'text-[#737373]'
+                        }`}
+                      />
+                      <span>
+                        {pushBusy
+                          ? 'Memproses...'
+                          : isBackgroundPushOn
+                            ? 'Push Notifikasi Aktif'
+                            : 'Push Notifikasi'}
+                      </span>
+                    </button>
+
+                    <button
+                      id="switch_more_push_background"
+                      type="button"
+                      role="switch"
+                      aria-checked={isBackgroundPushOn}
+                      aria-label="Switch Push Notifikasi Background"
+                      disabled={pushBusy}
+                      onClick={() => {
+                        triggerHaptic();
+                        void handleTogglePushSwitch();
+                      }}
+                      className={`relative inline-flex h-[24px] w-[42px] shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                        isBackgroundPushOn
+                          ? 'bg-[#089981]'
+                          : 'bg-[#d4d4d4] dark:bg-[#363a45]'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-[20px] w-[20px] rounded-full bg-white transition-transform ${
+                          isBackgroundPushOn ? 'translate-x-[20px]' : 'translate-x-[2px]'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
+
+                {pushErrorToast && (
+                  <div
+                    role="alert"
+                    className="px-3 py-2 rounded-xl bg-[#f23645]/10 border border-[#f23645]/25 text-[11.5px] font-medium text-[#f23645] leading-snug"
+                  >
+                    {pushErrorToast}
+                  </div>
+                )}
               </div>
             </motion.div>
           </div>

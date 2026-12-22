@@ -319,7 +319,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
     <div
       id="donation_full_view"
       translate="no"
-      className="w-full h-full flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] notranslate relative"
+      className="w-full h-full flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] notranslate relative"
     >
       {/* Floating Split-Capsule Header */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
@@ -336,13 +336,13 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
               title="Kembali ke Chart"
               className="w-[36px] h-[36px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
             >
-              <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+              <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
             </button>
             <div className="min-w-0 text-left">
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5">
                 KOMUNITAS
               </span>
-              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase leading-tight whitespace-nowrap">
+              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase leading-tight whitespace-nowrap">
                 DONASI
               </h1>
             </div>
@@ -381,7 +381,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                 >
                   Saldo Donasi Minggu Ini
                 </p>
-                <p className="text-xs font-semibold text-[#544d42] dark:text-[#b5ada0] mt-0.5 truncate">
+                <p className="text-xs font-semibold text-[#525252] dark:text-[#a3a3a3] mt-0.5 truncate">
                   {activePeriodLabel} · WIB
                 </p>
               </div>
@@ -420,7 +420,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
             {isLoadingSummary && !summary ? (
               <DonationMetricsSkeleton />
             ) : summaryError && !summary ? (
-              <div className="w-full flex items-center justify-between gap-3 py-4 border-y border-[#ded6c5] dark:border-[#302b26] text-xs text-[#716d66] dark:text-[#a69e91]">
+              <div className="w-full flex items-center justify-between gap-3 py-4 border-y border-[#e5e5e5] dark:border-[#2a2e39] text-xs text-[#737373] dark:text-[#8a8a8a]">
                 <span>{summaryError}</span>
                 <button
                   type="button"
@@ -435,12 +435,12 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                 {/* Huge Bank-Balance Typography */}
                 <div className="py-1 flex flex-col items-center text-center">
                   <div className="inline-flex items-baseline justify-center gap-2 max-w-full">
-                    <span className="text-lg sm:text-2xl font-extrabold font-mono-num text-[#716d66] dark:text-[#a69e91] shrink-0">
+                    <span className="text-lg sm:text-2xl font-extrabold font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
                       Rp
                     </span>
                     <span
                       id="donation_weekly_balance_amount"
-                      className="text-[42px] min-[390px]:text-[48px] sm:text-[56px] font-black font-mono-num tabular-nums tracking-tight leading-none text-[#121110] dark:text-[#f5f2eb] truncate"
+                      className="text-[42px] min-[390px]:text-[48px] sm:text-[56px] font-black font-mono-num tabular-nums tracking-tight leading-none text-[#131722] dark:text-[#e5e5e5] truncate"
                     >
                       {hideBalance ? '••••••' : formatNumericIdr(weeklyMetrics.totalAmountIdr)}
                     </span>
@@ -448,20 +448,20 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                 </div>
 
                 {/* Symmetrical 2-Column Bank Account Sub-Metrics */}
-                <div className="grid grid-cols-2 divide-x divide-[#ded6c5] dark:divide-[#302b26] border-y border-[#ded6c5] dark:border-[#302b26] py-3">
+                <div className="grid grid-cols-2 divide-x divide-[#e5e5e5] dark:divide-[#2a2e39] border-y border-[#e5e5e5] dark:border-[#2a2e39] py-3">
                   <div className="px-2 text-center min-w-0">
-                    <span className="block text-[10px] font-mono-num uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                    <span className="block text-[10px] font-mono-num uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                       Pendukung
                     </span>
-                    <span className="block text-base sm:text-lg font-black font-mono-num tabular-nums text-[#121110] dark:text-[#f5f2eb] mt-0.5">
+                    <span className="block text-base sm:text-lg font-black font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5] mt-0.5">
                       {summary ? `${weeklyMetrics.supporterCount} orang` : '0 orang'}
                     </span>
                   </div>
                   <div className="px-2 text-center min-w-0">
-                    <span className="block text-[10px] font-mono-num uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                    <span className="block text-[10px] font-mono-num uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                       Transaksi
                     </span>
-                    <span className="block text-base sm:text-lg font-black font-mono-num tabular-nums text-[#121110] dark:text-[#f5f2eb] mt-0.5">
+                    <span className="block text-base sm:text-lg font-black font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5] mt-0.5">
                       {summary ? `${weeklyMetrics.transactionCount} kali` : '0 kali'}
                     </span>
                   </div>
@@ -522,7 +522,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                 </button>
               </div>
 
-              <p className="text-[11px] leading-relaxed text-[#716d66] dark:text-[#a69e91] text-center">
+              <p className="text-[11px] leading-relaxed text-[#737373] dark:text-[#8a8a8a] text-center">
                 QRIS · GoPay · OVO · DANA · ShopeePay · Transfer Bank
               </p>
             </div>
@@ -536,7 +536,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
             <div className="flex items-baseline justify-between gap-2">
               <h2
                 id="donation-mutations-heading"
-                className="text-[10px] font-mono-num font-bold uppercase tracking-[0.12em] text-[#716d66] dark:text-[#a69e91]"
+                className="text-[10px] font-mono-num font-bold uppercase tracking-[0.12em] text-[#737373] dark:text-[#8a8a8a]"
               >
                 Mutasi Donasi Minggu Ini
               </h2>
@@ -546,7 +546,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
             </div>
 
             {isLoadingSummary && !summary ? (
-              <div aria-busy="true" aria-label="Memuat mutasi donasi" className="space-y-2.5 py-1 border-t border-[#ded6c5] dark:border-[#302b26] pt-3">
+              <div aria-busy="true" aria-label="Memuat mutasi donasi" className="space-y-2.5 py-1 border-t border-[#e5e5e5] dark:border-[#2a2e39] pt-3">
                 {[0, 1, 2].map((i) => (
                   <div key={i} className="fintech-subcard rounded-xl p-3 flex items-center justify-between gap-3">
                     <div className="space-y-1.5 min-w-0 flex-1">
@@ -558,22 +558,22 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                 ))}
               </div>
             ) : currentWeekSupports.length === 0 ? (
-              <p className="text-xs sm:text-[13px] text-[#716d66] dark:text-[#a69e91] py-3 border-t border-[#ded6c5] dark:border-[#302b26]">
+              <p className="text-xs sm:text-[13px] text-[#737373] dark:text-[#8a8a8a] py-3 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                 Belum ada donasi yang masuk pada minggu {activePeriodLabel}. Jadilah pendukung pertama
                 minggu ini.
               </p>
             ) : (
-              <div className="divide-y divide-[#ded6c5] dark:divide-[#302b26] border-t border-[#ded6c5] dark:border-[#302b26]">
+              <div className="divide-y divide-[#e5e5e5] dark:divide-[#2a2e39] border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                 {currentWeekSupports.map((item) => {
                   const formattedTime = formatWibDateTime(item.updatedAt);
                   return (
                     <div key={item.orderId} className="py-3 last:pb-0 space-y-1">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="text-[13.5px] sm:text-sm font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                          <p className="text-[13.5px] sm:text-sm font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                             {item.supporterName}
                           </p>
-                          <p className="text-[11px] font-mono-num text-[#716d66] dark:text-[#a69e91] mt-0.5">
+                          <p className="text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5">
                             {formattedTime}
                             {item.paymentMethod ? ` · ${item.paymentMethod}` : ''}
                           </p>
@@ -583,7 +583,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                         </span>
                       </div>
                       {item.supportMessage && (
-                        <p className="text-xs leading-relaxed text-[#544d42] dark:text-[#b5ada0] pt-0.5">
+                        <p className="text-xs leading-relaxed text-[#525252] dark:text-[#a3a3a3] pt-0.5">
                           “{item.supportMessage}”
                         </p>
                       )}
@@ -605,14 +605,14 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
               </p>
               <h2
                 id="donation-hero-heading"
-                className="text-base sm:text-lg font-black tracking-tight text-[#121110] dark:text-[#f5f2eb]"
+                className="text-base sm:text-lg font-black tracking-tight text-[#131722] dark:text-[#e5e5e5]"
               >
                 Dibiayai Komunitas untuk Menjaga Layanan Tetap Hidup
               </h2>
-              <p className="text-xs sm:text-[13px] leading-relaxed text-[#4f4a43] dark:text-[#c7bfb2]">
+              <p className="text-xs sm:text-[13px] leading-relaxed text-[#404040] dark:text-[#e5e5e5]">
                 Aplikasi ini dibuat oleh komunitas untuk komunitas dan seluruhnya dibiayai oleh donasi
                 sukarela guna menutup kebutuhan{' '}
-                <span className="font-semibold text-[#121110] dark:text-[#f5f2eb]">
+                <span className="font-semibold text-[#131722] dark:text-[#e5e5e5]">
                   hosting server, biaya operasional, dan pengembangan fitur
                 </span>
                 . Apabila dukungan donasi terhenti sehingga biaya infrastruktur tidak lagi terpenuhi,
@@ -620,17 +620,17 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
               </p>
             </div>
 
-            <div className="divide-y divide-[#ded6c5] dark:divide-[#302b26] border-t border-[#ded6c5] dark:border-[#302b26]">
+            <div className="divide-y divide-[#e5e5e5] dark:divide-[#2a2e39] border-t border-[#e5e5e5] dark:border-[#2a2e39]">
               {ALLOCATION_ITEMS.map((item) => (
                 <div key={item.num} className="py-2.5 last:pb-0 flex items-start gap-3">
                   <span className="font-mono-num text-xs font-extrabold text-[#ea580c] dark:text-[#fb923c] pt-0.5 shrink-0">
                     {item.num}
                   </span>
                   <div className="min-w-0">
-                    <h3 className="text-[13px] font-bold text-[#121110] dark:text-[#f5f2eb] leading-snug">
+                    <h3 className="text-[13px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug">
                       {item.title}
                     </h3>
-                    <p className="text-xs text-[#544d42] dark:text-[#a69e91] leading-relaxed mt-0.5">
+                    <p className="text-xs text-[#525252] dark:text-[#8a8a8a] leading-relaxed mt-0.5">
                       {item.description}
                     </p>
                   </div>

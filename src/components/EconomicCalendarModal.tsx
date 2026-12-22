@@ -60,7 +60,7 @@ const IMPACT_OPTIONS: Array<{
 }> = [
   { id: 'high', label: 'High', swatchClass: 'bg-[#dc2626]' },
   { id: 'medium', label: 'Medium', swatchClass: 'bg-[#d97706]' },
-  { id: 'low', label: 'Low', swatchClass: 'bg-[#716d66]' },
+  { id: 'low', label: 'Low', swatchClass: 'bg-[#737373]' },
   { id: 'all', label: 'Semua', swatchClass: 'bg-[#ea580c] dark:bg-[#fb923c]' },
 ];
 
@@ -87,14 +87,14 @@ export const EventCountdownBadge: React.FC<{ timestamp: number; nowSec: number }
       <span
         className={`text-[10px] font-mono-num font-bold px-2 py-0.5 border rounded-md whitespace-nowrap inline-flex items-center gap-1 leading-none shrink-0 ${
           cd.isPast
-            ? 'bg-[#f4efe4] dark:bg-[#201d1a] text-[#716d66] dark:text-[#a69e91] border-[#ded6c5] dark:border-[#302b26]'
+            ? 'bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] border-[#e5e5e5] dark:border-[#2a2e39]'
             : cd.isUrgent
             ? 'fintech-badge-red'
-            : 'bg-[#faf7ef] dark:bg-[#201d1a] text-[#121110] dark:text-[#f5f2eb] border-[#ded6c5] dark:border-[#302b26]'
+            : 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#2a2e39]'
         }`}
       >
         {cd.isPast ? (
-          <CheckCircle2 className="w-2.5 h-2.5 text-[#716d66] dark:text-[#a69e91] shrink-0" />
+          <CheckCircle2 className="w-2.5 h-2.5 text-[#737373] dark:text-[#8a8a8a] shrink-0" />
         ) : (
           <Clock className={`w-2.5 h-2.5 shrink-0 ${cd.isUrgent ? 'text-[#dc2626]' : 'text-[#ea580c]'}`} />
         )}
@@ -162,8 +162,8 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
     const hasActual = ev.actual !== null && ev.actual !== undefined && String(ev.actual).trim() !== '';
 
     let actualBoxClass =
-      'bg-[#f4efe4] dark:bg-[#201d1a] text-[#121110] dark:text-[#f5f2eb] border-[#e5ded1] dark:border-[#302b26]';
-    let actualValueClass = 'text-[#121110] dark:text-[#f5f2eb]';
+      'bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#2a2e39]';
+    let actualValueClass = 'text-[#131722] dark:text-[#e5e5e5]';
     let actualBadgeText = '';
 
     if (hasActual && impact) {
@@ -179,8 +179,8 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
         actualBadgeText = 'RENDAH';
       } else if (impact.status === 'in_line') {
         actualBoxClass =
-          'bg-[#f4efe4] dark:bg-[#201d1a] border-[#ded6c5] dark:border-[#302b26] text-[#121110] dark:text-[#f5f2eb]';
-        actualValueClass = 'text-[#121110] dark:text-[#f5f2eb] font-black';
+          'bg-[#f0f0f0] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]';
+        actualValueClass = 'text-[#131722] dark:text-[#e5e5e5] font-black';
         actualBadgeText = 'SESUAI';
       }
     }
@@ -221,20 +221,20 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
               </div>
               <div className="min-w-0 flex-1">
                 <h4
-                  className={`font-bold text-[12.5px] sm:text-[13.5px] text-[#121110] dark:text-[#f5f2eb] leading-snug tracking-tight font-mono-num ${
+                  className={`font-bold text-[12.5px] sm:text-[13.5px] text-[#131722] dark:text-[#e5e5e5] leading-snug tracking-tight font-mono-num ${
                     isExpanded ? '' : 'line-clamp-2'
                   }`}
                 >
                   {ev.title}
                 </h4>
-                <div className="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap truncate">
+                <div className="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap truncate">
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                       isTopImpact || impactBucket === 'high'
                         ? 'bg-[#dc2626]'
                         : impactBucket === 'medium'
                           ? 'bg-[#d97706]'
-                          : 'bg-[#716d66]'
+                          : 'bg-[#737373]'
                     }`}
                   />
                   <span className="tabular-nums">{wibInfo.timeStr} WIB</span>
@@ -243,7 +243,7 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
                   {hasActual && (
                     <>
                       <span className="opacity-50">·</span>
-                      <span className="font-bold text-[#121110] dark:text-[#f5f2eb] tabular-nums">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
                         {ev.actual}
                       </span>
                     </>
@@ -255,7 +255,7 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
             <div className="flex items-center gap-1.5 shrink-0">
               <EventCountdownBadge timestamp={ev.timestamp} nowSec={nowSec} />
               <ChevronDown
-                className={`w-3.5 h-3.5 text-[#716d66] dark:text-[#a69e91] shrink-0 transition-transform duration-150 ${
+                className={`w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a] shrink-0 transition-transform duration-150 ${
                   isExpanded ? 'rotate-180 text-[#ea580c] dark:text-[#fb923c]' : ''
                 }`}
               />
@@ -264,26 +264,26 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
 
           {/* Full Release Data & Analysis (Visible when card is clicked/expanded) */}
           {isExpanded && (
-            <div className="pt-2.5 border-t border-[#121110]/10 dark:border-[#f5f2eb]/10 flex flex-col gap-2.5">
+            <div className="pt-2.5 border-t border-[#131722]/10 dark:border-[#d4d4d4]/10 flex flex-col gap-2.5">
               {/* Meta Row: Currency + Dual Time (WIB · UTC) + Impact + Optional Pair Badge */}
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                  <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-md font-bold text-[10.5px] text-[#121110] dark:text-[#f5f2eb] font-mono-num uppercase shrink-0">
+                  <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md font-bold text-[10.5px] text-[#131722] dark:text-[#e5e5e5] font-mono-num uppercase shrink-0">
                     <span>{ev.currency || ev.country}</span>
                   </div>
 
-                  <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-md font-mono-num text-[11px] font-bold text-[#121110] dark:text-[#f5f2eb] shrink-0 whitespace-nowrap">
+                  <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md font-mono-num text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] shrink-0 whitespace-nowrap">
                     <span>{wibInfo.timeStr}</span>
-                    <span className="text-[9px] font-semibold text-[#716d66] dark:text-[#a69e91] uppercase">WIB</span>
-                    <span className="text-[#ded6c5] dark:text-[#544d42] mx-0.5">·</span>
+                    <span className="text-[9px] font-semibold text-[#737373] dark:text-[#8a8a8a] uppercase">WIB</span>
+                    <span className="text-[#e5e5e5] dark:text-[#525252] mx-0.5">·</span>
                     <span>{utcInfo.timeStr}</span>
-                    <span className="text-[9px] font-semibold text-[#716d66] dark:text-[#a69e91] uppercase">UTC</span>
+                    <span className="text-[9px] font-semibold text-[#737373] dark:text-[#8a8a8a] uppercase">UTC</span>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {isTopImpact ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9.5px] font-black font-mono-num bg-[#ea580c] text-[#faf7ef] uppercase shrink-0 leading-none">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9.5px] font-black font-mono-num bg-[#ea580c] text-[#ffffff] uppercase shrink-0 leading-none">
                       <Flame className="w-2.5 h-2.5" />
                       <span>TOP BULANAN</span>
                     </span>
@@ -296,7 +296,7 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
                       MEDIUM
                     </span>
                   ) : (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[9.5px] font-bold font-mono-num bg-[#f2ede2] dark:bg-[#201d1a] text-[#716d66] dark:text-[#a69e91] border border-[#ded6c5] dark:border-[#302b26] uppercase shrink-0 leading-none">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[9.5px] font-bold font-mono-num bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] border border-[#e5e5e5] dark:border-[#2a2e39] uppercase shrink-0 leading-none">
                       LOW
                     </span>
                   )}
@@ -313,7 +313,7 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
               {/* Symmetrical 3-Column Metrics Grid (Aktual | Konsensus | Sebelumnya) */}
               <div className="grid grid-cols-3 gap-1.5 text-center font-mono-num text-[11px]">
                 <div className={`p-2 border rounded-xl flex flex-col justify-center ${actualBoxClass}`}>
-                  <span className="block text-[9px] uppercase font-bold text-[#716d66] dark:text-[#a69e91] mb-0.5">
+                  <span className="block text-[9px] uppercase font-bold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
                     Aktual
                   </span>
                   <span className={`text-xs ${actualValueClass}`}>
@@ -326,8 +326,8 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
                   )}
                 </div>
 
-                <div className="p-2 fintech-subcard rounded-xl text-[#121110] dark:text-[#f5f2eb] flex flex-col justify-center">
-                  <span className="block text-[9px] uppercase font-bold text-[#716d66] dark:text-[#a69e91] mb-0.5">
+                <div className="p-2 fintech-subcard rounded-xl text-[#131722] dark:text-[#e5e5e5] flex flex-col justify-center">
+                  <span className="block text-[9px] uppercase font-bold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
                     Konsensus
                   </span>
                   <span className="font-extrabold text-xs">
@@ -337,8 +337,8 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
                   </span>
                 </div>
 
-                <div className="p-2 fintech-subcard rounded-xl text-[#121110] dark:text-[#f5f2eb] flex flex-col justify-center">
-                  <span className="block text-[9px] uppercase font-bold text-[#716d66] dark:text-[#a69e91] mb-0.5">
+                <div className="p-2 fintech-subcard rounded-xl text-[#131722] dark:text-[#e5e5e5] flex flex-col justify-center">
+                  <span className="block text-[9px] uppercase font-bold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
                     Sebelumnya
                   </span>
                   <span className="font-extrabold text-xs">
@@ -350,19 +350,19 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
               </div>
 
               {/* AI Macro Analysis & Country/Category Footer */}
-              <div className="text-xs text-[#716d66] dark:text-[#a69e91] space-y-2">
+              <div className="text-xs text-[#737373] dark:text-[#8a8a8a] space-y-2">
                 <div className="fintech-subcard rounded-xl p-2.5 flex items-stretch gap-2">
                   <span className="w-[3px] rounded-full bg-[#ea580c] shrink-0" />
-                  <p className="leading-relaxed text-[11.5px] text-[#121110] dark:text-[#e5ded1] font-sans">
+                  <p className="leading-relaxed text-[11.5px] text-[#131722] dark:text-[#e5e5e5] font-sans">
                     {cleanMacroDescription(aiAnalysis?.text || ev.comment) || 'Data rilis makroekonomi resmi.'}
                   </p>
                 </div>
-                <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] font-mono-num pt-0.5 text-[#716d66] dark:text-[#a69e91]">
+                <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] font-mono-num pt-0.5 text-[#737373] dark:text-[#8a8a8a]">
                   <span>
-                    Negara: <strong className="text-[#121110] dark:text-[#f5f2eb]">{getCountryName(ev.country)}</strong>
+                    Negara: <strong className="text-[#131722] dark:text-[#e5e5e5]">{getCountryName(ev.country)}</strong>
                   </span>
                   <span>
-                    Kategori: <strong className="text-[#121110] dark:text-[#f5f2eb]">{getCategoryLabel(ev.category)}</strong>
+                    Kategori: <strong className="text-[#131722] dark:text-[#e5e5e5]">{getCategoryLabel(ev.category)}</strong>
                   </span>
                 </div>
               </div>
@@ -663,12 +663,11 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
     <div
       className={
         isEmbeddedView
-          ? "w-full h-full relative overflow-hidden bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] font-['Plus_Jakarta_Sans',sans-serif]"
-          : "fixed inset-0 z-[85] w-full h-full relative overflow-hidden bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] font-['Plus_Jakarta_Sans',sans-serif]"
+          ? "w-full h-full relative overflow-hidden bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif]"
+          : "fixed inset-0 z-[85] w-full h-full relative overflow-hidden bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif]"
       }
     >
       {/* Background Institutional Ledger Lines Texture */}
-      <div className="absolute inset-0 pointer-events-none opacity-15 dark:opacity-5 editorial-ledger-lines z-0" />
 
       <div
         id="economic_calendar_page"
@@ -694,7 +693,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                 <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                   JADWAL RILIS MAKRO
                 </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+                <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                   KALENDER EKONOMI
                 </h1>
               </div>
@@ -704,7 +703,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="pointer-events-auto relative w-[50px] h-[50px] shrink-0 rounded-full fintech-capsule flex items-center justify-center hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#faf7ef] text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer active:scale-95"
+                className="pointer-events-auto relative w-[50px] h-[50px] shrink-0 rounded-full fintech-capsule flex items-center justify-center hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#ffffff] text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95"
                 title="Tutup Kalender"
                 aria-label="Tutup Kalender"
               >
@@ -724,28 +723,28 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
           {/* Row 1: Search Input + Impact Filter Dropdown Side-by-Side */}
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-stretch gap-2">
             <div className="relative min-w-0">
-              <Search className="w-4 h-4 text-[#716d66] dark:text-[#a69e91] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 id="input_calendar_search"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari rilis makro..."
-                className={`w-full h-10 fintech-input rounded-xl pl-9 ${searchQuery ? 'pr-9' : 'pr-3'} text-[13px] text-[#121110] dark:text-[#f5f2eb] placeholder-[#7c7468] dark:placeholder-[#a69e91] focus:outline-none focus:border-[#ea580c] transition-colors font-sans font-medium`}
+                className={`w-full h-10 fintech-input rounded-xl pl-9 ${searchQuery ? 'pr-9' : 'pr-3'} text-[13px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] focus:outline-none focus:border-[#ea580c] transition-colors font-sans font-medium`}
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Hapus pencarian"
-                  className="w-7 h-7 rounded-md flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                  className="w-7 h-7 rounded-md flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
 
-            {/* Impact Filter Selector matching NewsView warm light controls */}
+            {/* Impact Filter Selector matching NewsView light controls */}
             <div ref={impactDropdownRef} className="relative shrink-0">
               <button
                 id="btn_calendar_impact_filter"
@@ -755,8 +754,8 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                 onClick={() => setIsImpactDropdownOpen((prev) => !prev)}
                 className={`h-10 min-w-[98px] sm:min-w-[122px] px-2.5 sm:px-3 rounded-xl border flex items-center justify-between gap-1.5 sm:gap-2 text-xs font-sans font-semibold cursor-pointer transition-colors ${
                   isImpactDropdownOpen
-                    ? 'bg-[#faf7ef] dark:bg-[#2a2520] text-[#121110] dark:text-[#f5f2eb] border-[#ea580c]/60 shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
-                    : 'bg-[#efe9dc] dark:bg-[#1b1815] text-[#121110] dark:text-[#f5f2eb] border-[#e3dac9] dark:border-[#2e2923] hover:border-[#ea580c]/45'
+                    ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border-[#ea580c]/60 shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
+                    : 'bg-[#f0f0f0] dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/45'
                 }`}
               >
                 <span className="inline-flex items-center gap-1.5 sm:gap-2 min-w-0">
@@ -766,7 +765,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                 {isImpactDropdownOpen ? (
                   <ChevronUp className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
                 ) : (
-                  <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#716d66] dark:text-[#a69e91]" />
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#737373] dark:text-[#8a8a8a]" />
                 )}
               </button>
 
@@ -774,7 +773,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                 <div
                   role="listbox"
                   aria-label="Pilih tingkat dampak"
-                  className="absolute right-0 top-full mt-1.5 w-[178px] z-50 fintech-popover rounded-xl overflow-hidden divide-y divide-[#e5ded1] dark:divide-[#302b26]"
+                  className="absolute right-0 top-full mt-1.5 w-[178px] z-50 fintech-popover rounded-xl overflow-hidden divide-y divide-[#e5e5e5] dark:divide-[#2a2e39]"
                 >
                   {IMPACT_OPTIONS.map((opt) => {
                     const isSelected = impactFilter === opt.id;
@@ -789,8 +788,8 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                         onClick={() => handleSelectImpactFilter(opt.id)}
                         className={`w-full px-3 py-2.5 flex items-center justify-between gap-2 text-xs font-sans cursor-pointer transition-colors ${
                           isSelected
-                            ? 'bg-[#faf7ef] dark:bg-[#2a2520] text-[#ea580c] dark:text-[#fb923c] font-bold'
-                            : 'bg-transparent hover:bg-[#f4efe4] dark:hover:bg-[#1f1c18] text-[#121110] dark:text-[#f5f2eb] font-semibold'
+                            ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] font-bold'
+                            : 'bg-transparent hover:bg-[#f0f0f0] dark:hover:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] font-semibold'
                         }`}
                       >
                         <span className="inline-flex items-center gap-2">
@@ -801,7 +800,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                           className={`font-mono-num text-[11px] tabular-nums ${
                             isSelected
                               ? 'text-[#ea580c] dark:text-[#fb923c] font-bold'
-                              : 'text-[#716d66] dark:text-[#a69e91] font-medium'
+                              : 'text-[#737373] dark:text-[#8a8a8a] font-medium'
                           }`}
                         >
                           {isLoading && events.length === 0 ? (
@@ -819,7 +818,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
           </div>
 
           {/* Row 2: Symmetrical Non-Clipped Time Segmented Filter matching NewsView */}
-          <div className="grid grid-cols-6 sm:grid-cols-5 gap-1 p-1 rounded-xl bg-[#efe9dc] dark:bg-[#1b1815] border border-[#e3dac9] dark:border-[#2e2923]">
+          <div className="grid grid-cols-6 sm:grid-cols-5 gap-1 p-1 rounded-xl bg-[#f0f0f0] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39]">
             {(
               [
                 { id: 'hari_ini' as const, label: 'Hari Ini', shortLabel: 'Hari Ini', count: tabCounts.hari_ini, Icon: Calendar, layout: 'order-1 col-span-2 sm:order-none sm:col-span-1' },
@@ -837,10 +836,10 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                   id={`btn_calendar_tab_${tab.id}`}
                   type="button"
                   onClick={() => handleSelectTimeTab(tab.id)}
-                  className={`${tab.layout} h-8 px-1.5 md:px-2 rounded-lg text-[10.5px] md:text-[11px] font-sans font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1 min-w-0 ${
+                  className={`${tab.layout} h-8 px-1.5 md:px-2 rounded-full text-[10.5px] md:text-[11px] font-sans font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.96] flex items-center justify-center gap-1 min-w-0 ${
                     isSelected
-                      ? 'bg-[#ea580c] text-[#faf7ef] shadow-xs'
-                      : 'text-[#5c5448] dark:text-[#b4ab9d] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      ? 'bg-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                      : 'text-[#404040] dark:text-[#e5e5e5] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   <TabIcon className={`w-3 h-3 shrink-0 ${isSelected ? 'opacity-95' : 'opacity-75'}`} />
@@ -858,15 +857,15 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
             })}
           </div>
 
-          {/* Row 3: Total & Visible Count Summary on Left | Warm Light Pair Toggle on Right */}
-          <div className="pt-2.5 border-t border-[#e5ded1] dark:border-[#2e2923] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0 font-sans text-[11px] sm:text-xs font-medium text-[#716d66] dark:text-[#a69e91]">
+          {/* Row 3: Total & Visible Count Summary on Left | light Pair Toggle on Right */}
+          <div className="pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 font-sans text-[11px] sm:text-xs font-medium text-[#737373] dark:text-[#8a8a8a]">
               <span className={`w-1.5 h-1.5 rounded-full bg-[#ea580c] shrink-0 ${isLoading ? 'animate-pulse' : ''}`} />
               {isLoading && filteredEvents.length === 0 ? (
                 <SkeletonLine className="h-3.5 w-32" accent />
               ) : (
                 <span className="truncate">
-                  Total <strong className="font-mono-num text-[#121110] dark:text-[#f5f2eb] font-bold">{filteredEvents.length}</strong> rilis
+                  Total <strong className="font-mono-num text-[#131722] dark:text-[#e5e5e5] font-bold">{filteredEvents.length}</strong> rilis
                   <span className="mx-1.5 opacity-50">·</span>
                   Tampil <strong className="font-mono-num text-[#ea580c] dark:text-[#fb923c] font-bold">{visibleEvents.length}</strong>
                 </span>
@@ -884,8 +883,8 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
               }
               className={`h-8 px-2.5 text-[11px] font-sans font-semibold border rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
                 pairOnly
-                  ? 'bg-[#faf7ef] dark:bg-[#2a2520] text-[#121110] dark:text-[#f5f2eb] border-[#ddd3c2] dark:border-[#3e372f] shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
-                  : 'bg-[#efe9dc] dark:bg-[#1b1815] text-[#5c5448] dark:text-[#b4ab9d] border-[#e3dac9] dark:border-[#2e2923] hover:border-[#ea580c]/45 hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                  ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#363a45] shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
+                  : 'bg-[#f0f0f0] dark:bg-[#1e222d] text-[#404040] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/45 hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
               {pairOnly ? (
@@ -913,12 +912,12 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
         {isLoading && filteredEvents.length === 0 ? (
           <CalendarListSkeleton count={6} />
         ) : filteredEvents.length === 0 ? (
-          <div className="p-10 sm:p-12 text-center rounded-2xl fintech-card text-[#716d66] dark:text-[#a69e91]">
+          <div className="p-10 sm:p-12 text-center rounded-2xl fintech-card text-[#737373] dark:text-[#8a8a8a]">
             <Calendar className="w-8 h-8 mx-auto mb-2 text-[#ea580c] opacity-70" />
-            <p className="text-xs font-black uppercase font-mono-num text-[#121110] dark:text-[#f5f2eb] mb-1">
+            <p className="text-xs font-black uppercase font-mono-num text-[#131722] dark:text-[#e5e5e5] mb-1">
               Tidak ada rilis data untuk filter ini
             </p>
-            <p className="text-[11px] text-[#716d66] dark:text-[#a69e91] max-w-sm mx-auto">
+            <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] max-w-sm mx-auto">
               {pairOnly
                 ? `Coba matikan filter khusus pair ${currentSymbol.code} atau pilih tingkat dampak lainnya.`
                 : 'Ganti tab waktu, tingkat dampak, atau kata kunci pencarian Anda.'}
@@ -956,16 +955,16 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                 >
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     <Calendar className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
-                    <span className="capitalize text-[11px] sm:text-xs font-black font-mono-num text-[#121110] dark:text-[#f5f2eb] tracking-tight truncate">
+                    <span className="capitalize text-[11px] sm:text-xs font-black font-mono-num text-[#131722] dark:text-[#e5e5e5] tracking-tight truncate">
                       {group.dateFormatted}
                     </span>
                     {group.isToday && (
-                      <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black font-mono-num bg-[#ea580c] text-[#faf7ef] uppercase leading-none whitespace-nowrap shrink-0">
+                      <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black font-mono-num bg-[#ea580c] text-[#ffffff] uppercase leading-none whitespace-nowrap shrink-0">
                         HARI INI
                       </span>
                     )}
                   </div>
-                  <span className="text-[10px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap shrink-0 tabular-nums">
+                  <span className="text-[10px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap shrink-0 tabular-nums">
                     {group.events?.length || 0} RILIS
                   </span>
                 </div>

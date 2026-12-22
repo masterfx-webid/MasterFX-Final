@@ -1384,7 +1384,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
         onClick={onClose}
-        className="fixed inset-0 bg-[#121110]/65 cursor-pointer"
+        className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
       />
 
       <motion.div
@@ -1394,39 +1394,32 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
         exit={{ y: '100%' }}
         transition={{ type: 'spring', damping: 30, stiffness: 350, mass: 0.9 }}
         onClick={(e) => e.stopPropagation()}
-        className="relative z-10 w-full max-w-xl mx-auto max-h-[85dvh] flex flex-col fintech-sheet border-t border-x sm:border-b rounded-t-2xl sm:rounded-2xl sm:mb-4 overflow-hidden"
+        className="relative z-10 w-full max-w-xl mx-auto max-h-[85dvh] flex flex-col fintech-sheet border-t border-x sm:border-b rounded-t-[20px] sm:rounded-[20px] sm:mb-4 overflow-hidden"
       >
-        <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-5 editorial-ledger-lines z-0" />
-
-        {/* Floating Split Capsule Header */}
+        {/* Floating Split-Capsule Header */}
         <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
-          <div className="pointer-events-auto relative h-[50px] pl-2 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 min-w-0 text-left">
-            <div className="w-[34px] h-[34px] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
+          <div className="pointer-events-auto relative h-[46px] pl-3 pr-4 rounded-full fintech-capsule flex items-center gap-2 min-w-0 text-left">
+            <div className="w-6 h-6 flex items-center justify-center text-[#ea580c] shrink-0">
               {headerMeta[mode].icon}
             </div>
-            <div className="min-w-0 text-left">
-              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase block leading-none mb-0.5 truncate">
-                {headerMeta[mode].kicker}
-              </span>
-              <h2 className="text-[13px] sm:text-sm font-black text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
-                {headerMeta[mode].title}
-              </h2>
-            </div>
+            <h2 className="text-[14px] font-semibold text-[#131722] dark:text-[#e5e5e5] tracking-tight truncate leading-tight">
+              {headerMeta[mode].title}
+            </h2>
           </div>
 
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="pointer-events-auto relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+            className="pointer-events-auto relative w-[46px] h-[46px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#131722] dark:text-[#e5e5e5] hover:text-white hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
           >
-            <X className="w-4 h-4" strokeWidth={1} />
+            <X className="w-4 h-4" />
           </button>
         </header>
 
         <div
           ref={scrollContainerRef}
-          className={`relative z-10 flex-1 overscroll-contain px-3.5 sm:px-4 pt-[70px] space-y-2.5 ${
+          className={`relative z-10 flex-1 overscroll-contain px-4 pt-[66px] space-y-2.5 ${
             draggingDragKey ? 'overflow-hidden touch-none' : 'overflow-y-auto'
           }`}
           style={{
@@ -1493,7 +1486,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                       ? 'fintech-popover ring-2 ring-[#ea580c] z-20'
                       : isSelected
                       ? 'bg-[#ea580c]/[0.09] dark:bg-[#ea580c]/[0.14]'
-                      : 'hover:bg-[#ede7db]/50 dark:hover:bg-[#f5f2eb]/[0.03]'
+                      : 'hover:bg-[#f0f0f0]/50 dark:hover:bg-[#d4d4d4]/[0.03]'
                   } ${
                     isDropTarget
                       ? compareIdx < dragStartIdx
@@ -1511,10 +1504,10 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                           toggleCheckedItem(token);
                         }}
                         aria-label={`Pilih ${info.title}`}
-                        className={`w-6 h-7 rounded-md flex items-center justify-center border shrink-0 transition-colors cursor-pointer ${
+                        className={`w-6 h-7 rounded-md flex items-center justify-center border shrink-0 transition-all active:scale-95 cursor-pointer ${
                           isChecked
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
-                            : 'border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] text-transparent'
+                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                            : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] text-transparent'
                         }`}
                       >
                         <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -1525,7 +1518,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                         onPointerDown={(e) => handleHandlePointerDown(token, scopeArg, e)}
                         aria-label={`Geser lapisan ${info.title}`}
                         title="Seret untuk pindah lapisan"
-                        className="w-6 h-7 flex items-center justify-center text-[#a69e91] dark:text-[#716d66] hover:text-[#ea580c] touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
+                        className="w-6 h-7 flex items-center justify-center text-[#8a8a8a] dark:text-[#737373] hover:text-[#ea580c] touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
                       >
                         <GripVertical className="w-3.5 h-3.5" strokeWidth={1} />
                       </button>
@@ -1535,7 +1528,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                       className={`w-6 h-6 flex items-center justify-center shrink-0 ${
                         isSelected
                           ? 'text-[#ea580c] dark:text-[#fb923c]'
-                          : 'text-[#121110] dark:text-[#f5f2eb]'
+                          : 'text-[#131722] dark:text-[#e5e5e5]'
                       }`}
                     >
                       {renderStrokeIcon(stroke)}
@@ -1547,7 +1540,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                           className={`text-xs font-bold truncate ${
                             isSelected
                               ? 'text-[#ea580c] dark:text-[#fb923c]'
-                              : 'text-[#121110] dark:text-[#f5f2eb]'
+                              : 'text-[#131722] dark:text-[#e5e5e5]'
                           }`}
                         >
                           {info.title}
@@ -1557,7 +1550,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                         )}
                       </div>
                       {(info.subtitle || stroke.hidden) && (
-                        <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] block truncate">
+                        <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] block truncate">
                           {stroke.hidden ? 'Disembunyikan' : `@ ${info.subtitle}`}
                         </span>
                       )}
@@ -1575,7 +1568,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                         onClick={() => onTogglePenStrokeHidden(stroke.id)}
                         title={stroke.hidden ? `Tampilkan ${info.title}` : `Sembunyikan ${info.title}`}
                         aria-label={stroke.hidden ? `Tampilkan ${info.title}` : `Sembunyikan ${info.title}`}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                       >
                         {stroke.hidden ? (
                           <EyeOff className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
@@ -1590,7 +1583,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                         onClick={() => onTogglePenStrokeLock(stroke.id)}
                         title={stroke.locked ? `Buka kunci ${info.title}` : `Kunci ${info.title}`}
                         aria-label={stroke.locked ? `Buka kunci ${info.title}` : `Kunci ${info.title}`}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                       >
                         {stroke.locked ? (
                           <Lock className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
@@ -1605,7 +1598,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                         onClick={() => onOpenPenStrokeSettings(stroke.id)}
                         title={`Atur ${info.title}`}
                         aria-label={`Atur ${info.title}`}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                       >
                         <Settings className="w-3.5 h-3.5" strokeWidth={1} />
                       </button>
@@ -1615,7 +1608,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                       onClick={() => onRemovePenStroke(stroke.id)}
                       title={`Hapus ${info.title}`}
                       aria-label={`Hapus ${info.title}`}
-                      className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#dc2626] hover:text-[#faf7ef] transition-colors cursor-pointer"
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#dc2626] hover:text-[#ffffff] transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" strokeWidth={1} />
                     </button>
@@ -1644,7 +1637,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                           ? 'opacity-40 fintech-pill-inactive cursor-default'
                           : isMultiSelectMode
                           ? 'fintech-pill-active cursor-pointer'
-                          : 'fintech-pill-inactive hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb] cursor-pointer'
+                          : 'fintech-pill-inactive hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer'
                       }`}
                     >
                       <CheckSquare className="w-3.5 h-3.5" strokeWidth={1} />
@@ -1672,8 +1665,8 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                         title="Buat folder grup gambar dari objek terpilih"
                         className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold flex items-center gap-1.5 border transition-colors ${
                           (isMultiSelectMode ? checkedStrokeIds.length > 0 : Boolean(selectedStroke))
-                            ? 'fintech-pill-inactive hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb] cursor-pointer'
-                            : 'opacity-40 fintech-pill-inactive cursor-default text-[#716d66]'
+                            ? 'fintech-pill-inactive hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer'
+                            : 'opacity-40 fintech-pill-inactive cursor-default text-[#737373]'
                         }`}
                       >
                         <FolderPlus className="w-3.5 h-3.5" strokeWidth={1} />
@@ -1702,7 +1695,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                           ? 'opacity-40 fintech-pill-inactive cursor-default'
                           : allActiveLayersHidden
                           ? 'fintech-pill-active cursor-pointer'
-                          : 'fintech-pill-inactive hover:border-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer'
+                          : 'fintech-pill-inactive hover:border-[#ea580c] text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer'
                       }`}
                     >
                       {allActiveLayersHidden ? (
@@ -1775,7 +1768,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     className={`px-2.5 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                       selectedNodeId === 'series:main'
                         ? 'bg-[#ea580c]/[0.09] dark:bg-[#ea580c]/[0.14]'
-                        : 'bg-transparent hover:bg-[#ede7db]/40 dark:hover:bg-[#f5f2eb]/[0.02]'
+                        : 'bg-transparent hover:bg-[#f0f0f0]/40 dark:hover:bg-[#d4d4d4]/[0.02]'
                     } ${!showMainSeries ? 'opacity-65' : ''}`}
                   >
                     <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -1786,7 +1779,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                           setIsRootExpanded((prev) => !prev);
                         }}
                         aria-label={isRootExpanded ? 'Tutup cabang chart' : 'Buka cabang chart'}
-                        className="w-6 h-7 rounded-md flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#ea580c] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] transition-colors cursor-pointer shrink-0"
+                        className="w-6 h-7 rounded-md flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:text-[#ea580c] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer shrink-0"
                       >
                         {isRootExpanded ? (
                           <ChevronDown className="w-4 h-4" strokeWidth={1} />
@@ -1807,7 +1800,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                         className={`shrink-0 ${
                           selectedNodeId === 'series:main'
                             ? 'text-[#ea580c] dark:text-[#fb923c]'
-                            : 'text-[#121110] dark:text-[#f5f2eb]'
+                            : 'text-[#131722] dark:text-[#e5e5e5]'
                         }`}
                         aria-hidden="true"
                       >
@@ -1820,10 +1813,10 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                       </svg>
 
                       <div className="min-w-0 flex-1">
-                        <span className="text-xs sm:text-[13px] font-black font-mono-num text-[#121110] dark:text-[#f5f2eb] block truncate">
+                        <span className="text-xs sm:text-[13px] font-black font-mono-num text-[#131722] dark:text-[#e5e5e5] block truncate">
                           {currentSymbol.code} · MASTERFX, {tfLabel}
                         </span>
-                        <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] block truncate">
+                        <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] block truncate">
                           {!showMainSeries
                             ? 'Seri harga disembunyikan'
                             : `${activeChartTypeLabel} · ${totalObjects} objek`}
@@ -1857,7 +1850,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                               ? 'Sembunyikan seri harga utama'
                               : 'Tampilkan seri harga utama'
                           }
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                         >
                           {!showMainSeries ? (
                             <EyeOff className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
@@ -1872,7 +1865,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                           onClick={onOpenChartSettings}
                           title="Pengaturan simbol & tampilan seri harga"
                           aria-label="Pengaturan simbol"
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                         >
                           <Settings className="w-3.5 h-3.5" strokeWidth={1} />
                         </button>
@@ -1882,21 +1875,21 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
 
                   {/* Expanded Tree Children */}
                   {isRootExpanded && (
-                    <div className="border-t border-[#121110]/10 dark:border-[#f5f2eb]/10">
+                    <div className="border-t border-[#131722]/10 dark:border-[#d4d4d4]/10">
                       {totalObjects === 0 ? (
                         <div className="py-8 px-4 text-center">
-                          <p className="text-xs font-bold text-[#121110] dark:text-[#f5f2eb]">
+                          <p className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
                             Belum ada objek di dalam chart
                           </p>
-                          <p className="text-[11px] text-[#716d66] dark:text-[#a69e91] mt-1">
+                          <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] mt-1">
                             Alat gambar, grup, indikator SMC, atau order pada {currentSymbol.code} akan tampil berurutan di pohon objek ini.
                           </p>
                         </div>
                       ) : (
-                        <div className="pl-2.5 border-l-2 border-[#121110]/10 dark:border-[#f5f2eb]/10 ml-3 my-1 divide-y divide-[#121110]/8 dark:divide-[#f5f2eb]/8">
+                        <div className="pl-2.5 border-l-2 border-[#131722]/10 dark:border-[#d4d4d4]/10 ml-3 my-1 divide-y divide-[#131722]/8 dark:divide-[#d4d4d4]/8">
                           {/* Z-order hint */}
                           {treeNodes.length > 1 && (
-                            <div className="px-2.5 py-1.5 flex items-center justify-between text-[10px] text-[#716d66] dark:text-[#a69e91]">
+                            <div className="px-2.5 py-1.5 flex items-center justify-between text-[10px] text-[#737373] dark:text-[#8a8a8a]">
                               <span>
                                 {draggingDragKey
                                   ? 'Geser ke atas/bawah lalu lepas untuk memindah lapisan'
@@ -1957,7 +1950,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                         ? 'fintech-popover ring-2 ring-[#ea580c] z-20'
                                         : isSelected
                                         ? 'bg-[#ea580c]/[0.09] dark:bg-[#ea580c]/[0.14]'
-                                        : 'hover:bg-[#ede7db]/50 dark:hover:bg-[#f5f2eb]/[0.03]'
+                                        : 'hover:bg-[#f0f0f0]/50 dark:hover:bg-[#d4d4d4]/[0.03]'
                                     } ${
                                       isDropTarget
                                         ? topIdx < (activeDragRef.current?.startIndex ?? -1)
@@ -1974,10 +1967,10 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                             e.stopPropagation();
                                             toggleCheckedItem(node.nodeId);
                                           }}
-                                          className={`w-6 h-7 rounded-md flex items-center justify-center border shrink-0 transition-colors cursor-pointer ${
+                                          className={`w-6 h-7 rounded-md flex items-center justify-center border shrink-0 transition-all active:scale-95 cursor-pointer ${
                                             isChecked
-                                              ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
-                                              : 'border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] text-transparent'
+                                              ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                                              : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] text-transparent'
                                           }`}
                                         >
                                           <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -1990,7 +1983,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                           }
                                           aria-label={`Geser grup ${grp.name}`}
                                           title="Seret untuk pindah lapisan grup"
-                                          className="w-6 h-7 flex items-center justify-center text-[#a69e91] dark:text-[#716d66] hover:text-[#ea580c] touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
+                                          className="w-6 h-7 flex items-center justify-center text-[#8a8a8a] dark:text-[#737373] hover:text-[#ea580c] touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
                                         >
                                           <GripVertical className="w-3.5 h-3.5" strokeWidth={1} />
                                         </button>
@@ -2009,7 +2002,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                           );
                                         }}
                                         aria-label={grp.collapsed ? 'Buka grup' : 'Tutup grup'}
-                                        className="w-5 h-6 flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#ea580c] cursor-pointer shrink-0"
+                                        className="w-5 h-6 flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:text-[#ea580c] cursor-pointer shrink-0"
                                       >
                                         {grp.collapsed ? (
                                           <ChevronRight className="w-3.5 h-3.5" strokeWidth={1} />
@@ -2042,7 +2035,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                                 setEditingGroupName('');
                                               }
                                             }}
-                                            className="w-full px-1.5 py-0.5 text-xs font-bold rounded border border-[#ea580c] bg-[#faf7ef] dark:bg-[#201d1a] text-[#121110] dark:text-[#f5f2eb] outline-none"
+                                            className="w-full px-1.5 py-0.5 text-xs font-bold rounded border border-[#ea580c] bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] outline-none"
                                           />
                                         ) : (
                                           <>
@@ -2051,12 +2044,12 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                                 className={`text-xs font-bold truncate ${
                                                   isSelected
                                                     ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                                    : 'text-[#121110] dark:text-[#f5f2eb]'
+                                                    : 'text-[#131722] dark:text-[#e5e5e5]'
                                                 }`}
                                               >
                                                 {grp.name}
                                               </span>
-                                              <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] shrink-0">
+                                              <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
                                                 ({memberStrokes.length})
                                               </span>
                                               {allLocked && (
@@ -2066,7 +2059,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                                 />
                                               )}
                                             </div>
-                                            <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] block truncate">
+                                            <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] block truncate">
                                               {allHidden ? 'Grup disembunyikan' : 'Folder gambar'}
                                             </span>
                                           </>
@@ -2087,7 +2080,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                         }}
                                         title={`Ubah nama ${grp.name}`}
                                         aria-label={`Ubah nama ${grp.name}`}
-                                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                                       >
                                         <Pencil className="w-3.5 h-3.5" strokeWidth={1} />
                                       </button>
@@ -2102,7 +2095,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                               ? `Tampilkan semua di ${grp.name}`
                                               : `Sembunyikan semua di ${grp.name}`
                                           }
-                                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                                         >
                                           {allHidden ? (
                                             <EyeOff className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
@@ -2122,7 +2115,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                               ? `Buka kunci semua di ${grp.name}`
                                               : `Kunci semua di ${grp.name}`
                                           }
-                                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                                         >
                                           {allLocked ? (
                                             <Lock className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
@@ -2136,7 +2129,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                         onClick={() => handleUngroup(grp.id)}
                                         title={`Pisahkan grup ${grp.name}`}
                                         aria-label={`Pisahkan grup ${grp.name}`}
-                                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                                       >
                                         <FolderMinus className="w-3.5 h-3.5" strokeWidth={1} />
                                       </button>
@@ -2152,7 +2145,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                         }}
                                         title={`Hapus grup ${grp.name} beserta isinya`}
                                         aria-label={`Hapus grup ${grp.name}`}
-                                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#dc2626] hover:text-[#faf7ef] transition-colors cursor-pointer"
+                                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#dc2626] hover:text-[#ffffff] transition-colors cursor-pointer"
                                       >
                                         <Trash2 className="w-3.5 h-3.5" strokeWidth={1} />
                                       </button>
@@ -2160,7 +2153,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                   </div>
 
                                   {!grp.collapsed && (
-                                    <div className="border-l border-[#121110]/12 dark:border-[#f5f2eb]/12 ml-4 divide-y divide-[#121110]/6 dark:divide-[#f5f2eb]/6">
+                                    <div className="border-l border-[#131722]/12 dark:border-[#d4d4d4]/12 ml-4 divide-y divide-[#131722]/6 dark:divide-[#d4d4d4]/6">
                                       {memberStrokes.map((st, memberIdx) =>
                                         renderStrokeRow(st, toStrokeToken(st.id), {
                                           inGroup: {
@@ -2221,7 +2214,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                     ? 'fintech-popover ring-2 ring-[#ea580c] z-20'
                                     : isSelected
                                     ? 'bg-[#ea580c]/[0.09] dark:bg-[#ea580c]/[0.14]'
-                                    : 'hover:bg-[#ede7db]/50 dark:hover:bg-[#f5f2eb]/[0.03]'
+                                    : 'hover:bg-[#f0f0f0]/50 dark:hover:bg-[#d4d4d4]/[0.03]'
                                 } ${
                                   isDropTarget
                                     ? topIdx < (activeDragRef.current?.startIndex ?? -1)
@@ -2239,10 +2232,10 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                         toggleCheckedItem(node.nodeId);
                                       }}
                                       aria-label={`Pilih ${layer.name}`}
-                                      className={`w-6 h-7 rounded-md flex items-center justify-center border shrink-0 transition-colors cursor-pointer ${
+                                      className={`w-6 h-7 rounded-md flex items-center justify-center border shrink-0 transition-all active:scale-95 cursor-pointer ${
                                         isChecked
-                                          ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
-                                          : 'border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] text-transparent'
+                                          ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                                          : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] text-transparent'
                                       }`}
                                     >
                                       <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -2255,7 +2248,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                       }
                                       aria-label={`Geser lapisan ${layer.name}`}
                                       title="Seret untuk pindah lapisan"
-                                      className="w-6 h-7 flex items-center justify-center text-[#a69e91] dark:text-[#716d66] hover:text-[#ea580c] touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
+                                      className="w-6 h-7 flex items-center justify-center text-[#8a8a8a] dark:text-[#737373] hover:text-[#ea580c] touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
                                     >
                                       <GripVertical className="w-3.5 h-3.5" strokeWidth={1} />
                                     </button>
@@ -2268,12 +2261,12 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                       className={`text-xs font-bold block truncate ${
                                         isSelected
                                           ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                          : 'text-[#121110] dark:text-[#f5f2eb]'
+                                          : 'text-[#131722] dark:text-[#e5e5e5]'
                                       }`}
                                     >
                                       {layer.name}
                                     </span>
-                                    <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] block truncate">
+                                    <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] block truncate">
                                       {hideIndicators
                                         ? 'Disembunyikan (Global)'
                                         : isIndivHidden
@@ -2301,7 +2294,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                         ? `Tampilkan ${layer.name}`
                                         : `Sembunyikan ${layer.name}`
                                     }
-                                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                                   >
                                     {isEffectivelyHidden ? (
                                       <EyeOff className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
@@ -2314,7 +2307,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                     onClick={() => onOpenSmcModal(layer.tab)}
                                     title={`Atur ${layer.name}`}
                                     aria-label={`Atur ${layer.name}`}
-                                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                                   >
                                     <Settings className="w-3.5 h-3.5" strokeWidth={1} />
                                   </button>
@@ -2323,7 +2316,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                     onClick={layer.onRemove}
                                     title={`Hapus ${layer.name} dari chart`}
                                     aria-label={`Hapus ${layer.name}`}
-                                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#dc2626] hover:text-[#faf7ef] transition-colors cursor-pointer"
+                                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#dc2626] hover:text-[#ffffff] transition-colors cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" strokeWidth={1} />
                                   </button>
@@ -2335,18 +2328,18 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                           {/* Orders / Trading Objects Tree Branch */}
                           {symbolBacktestOrders.length > 0 && (
                             <div className="bg-transparent">
-                              <div className="px-2 py-2 flex items-center justify-between gap-2 bg-[#ede7db]/30 dark:bg-[#f5f2eb]/[0.02]">
+                              <div className="px-2 py-2 flex items-center justify-between gap-2 bg-[#f0f0f0]/30 dark:bg-[#d4d4d4]/[0.02]">
                                 <button
                                   type="button"
                                   onClick={() => setIsOrdersExpanded((prev) => !prev)}
                                   className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
                                 >
                                   {isOrdersExpanded ? (
-                                    <ChevronDown className="w-3.5 h-3.5 text-[#716d66] shrink-0" strokeWidth={1} />
+                                    <ChevronDown className="w-3.5 h-3.5 text-[#737373] shrink-0" strokeWidth={1} />
                                   ) : (
-                                    <ChevronRight className="w-3.5 h-3.5 text-[#716d66] shrink-0" strokeWidth={1} />
+                                    <ChevronRight className="w-3.5 h-3.5 text-[#737373] shrink-0" strokeWidth={1} />
                                   )}
-                                  <span className="text-[11px] font-black uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb] truncate">
+                                  <span className="text-[11px] font-black uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] truncate">
                                     Order & Posisi ({symbolBacktestOrders.length})
                                   </span>
                                 </button>
@@ -2370,7 +2363,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                           ? 'Tampilkan order & posisi di chart'
                                           : 'Sembunyikan order & posisi di chart'
                                       }
-                                      className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] cursor-pointer"
+                                      className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] cursor-pointer"
                                     >
                                       {hidePositionsAndOrders ? (
                                         <EyeOff className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
@@ -2386,7 +2379,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                       onOpenBacktest();
                                     }}
                                     title="Buka Panel Backtest / Order"
-                                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] cursor-pointer"
+                                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] cursor-pointer"
                                   >
                                     <Settings className="w-3.5 h-3.5" strokeWidth={1} />
                                   </button>
@@ -2394,7 +2387,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                               </div>
 
                               {isOrdersExpanded && (
-                                <div className="divide-y divide-[#121110]/6 dark:divide-[#f5f2eb]/6 border-l border-[#121110]/12 dark:border-[#f5f2eb]/12 ml-4">
+                                <div className="divide-y divide-[#131722]/6 dark:divide-[#d4d4d4]/6 border-l border-[#131722]/12 dark:border-[#d4d4d4]/12 ml-4">
                                   {symbolBacktestOrders.map((ord) => {
                                     const ordNodeId = `order:${ord.id}`;
                                     const isSelected = selectedNodeId === ordNodeId;
@@ -2412,7 +2405,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                         className={`px-2.5 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                                           isSelected
                                             ? 'bg-[#ea580c]/[0.09] dark:bg-[#ea580c]/[0.14]'
-                                            : 'hover:bg-[#ede7db]/50 dark:hover:bg-[#f5f2eb]/[0.03]'
+                                            : 'hover:bg-[#f0f0f0]/50 dark:hover:bg-[#d4d4d4]/[0.03]'
                                         } ${hidePositionsAndOrders ? 'opacity-55' : ''}`}
                                       >
                                         <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -2430,12 +2423,12 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                               className={`text-xs font-bold block truncate ${
                                                 isSelected
                                                   ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                                  : 'text-[#121110] dark:text-[#f5f2eb]'
+                                                  : 'text-[#131722] dark:text-[#e5e5e5]'
                                               }`}
                                             >
                                               {ord.lots} lot · {ord.status === 'pending' ? 'Pending' : 'Aktif'}
                                             </span>
-                                            <span className="text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] block tabular-nums truncate">
+                                            <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] block tabular-nums truncate">
                                               @ {ord.entryPrice.toFixed(currentSymbol.decimals)}
                                               {ord.stopLoss ? ` · SL ${ord.stopLoss.toFixed(currentSymbol.decimals)}` : ''}
                                               {ord.takeProfit ? ` · TP ${ord.takeProfit.toFixed(currentSymbol.decimals)}` : ''}
@@ -2458,7 +2451,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                             }}
                                             title="Pilih & edit SL/TP order di chart"
                                             aria-label="Edit order di chart"
-                                            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-colors cursor-pointer"
+                                            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-colors cursor-pointer"
                                           >
                                             <Settings className="w-3.5 h-3.5" strokeWidth={1} />
                                           </button>
@@ -2472,7 +2465,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                                                   : 'Tutup posisi ini'
                                               }
                                               aria-label="Tutup order"
-                                              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:bg-[#dc2626] hover:text-[#faf7ef] transition-colors cursor-pointer"
+                                              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:bg-[#dc2626] hover:text-[#ffffff] transition-colors cursor-pointer"
                                             >
                                               <Trash2 className="w-3.5 h-3.5" strokeWidth={1} />
                                             </button>
@@ -2502,7 +2495,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
             return (
               <div className="space-y-3">
                 <div className="px-3 py-2 rounded-xl fintech-subcard flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                     Tipe Aktif
                   </span>
                   <span className="text-[11px] font-black font-mono-num uppercase text-[#ea580c]">
@@ -2525,7 +2518,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                         className={`min-h-[82px] px-2 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1.5 border text-center transition-colors cursor-pointer fintech-subcard ${
                           isSelected
                             ? 'text-[#ea580c] dark:text-[#fb923c]'
-                            : 'hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb]'
+                            : 'hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5]'
                         }`}
                       >
                         {renderChartTypeIcon(item.iconType)}
@@ -2544,7 +2537,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
         {/* Sticky TradingView-Style Contextual / Bulk Footer Bar */}
         {hasStickyFooter && (
           <div
-            className="relative z-10 px-3 py-2.5 border-t border-[#ded6c5] dark:border-[#302b26] bg-[#f4efe4] dark:bg-[#171513] flex items-center justify-between gap-1.5 flex-wrap shrink-0"
+            className="relative z-10 px-3 py-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f0f0f0] dark:bg-[#1e222d] flex items-center justify-between gap-1.5 flex-wrap shrink-0"
             style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))' }}
           >
             {/* Multi-select bulk actions */}
@@ -2558,7 +2551,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleCreateGroupFromStrokeIds(checkedStrokeIds)}
-                      className="px-2 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] hover:border-[#ea580c] text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1 cursor-pointer"
+                      className="px-2 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] hover:border-[#ea580c] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer"
                     >
                       <FolderPlus className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
                       <span>Grup</span>
@@ -2571,7 +2564,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                         const anyVisible = checkedStrokeIds.some((id) => !strokeMap.get(id)?.hidden);
                         onSetPenStrokesHidden(checkedStrokeIds, anyVisible);
                       }}
-                      className="px-2 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] hover:border-[#ea580c] text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1 cursor-pointer"
+                      className="px-2 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] hover:border-[#ea580c] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer"
                     >
                       <EyeOff className="w-3.5 h-3.5" strokeWidth={1} />
                       <span>Tampil/Sembunyi</span>
@@ -2584,7 +2577,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                         const anyUnlocked = checkedStrokeIds.some((id) => !strokeMap.get(id)?.locked);
                         onSetPenStrokesLock(checkedStrokeIds, anyUnlocked);
                       }}
-                      className="px-2 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] hover:border-[#ea580c] text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1 cursor-pointer"
+                      className="px-2 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] hover:border-[#ea580c] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer"
                     >
                       <Lock className="w-3.5 h-3.5" strokeWidth={1} />
                       <span>Kunci</span>
@@ -2601,7 +2594,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                       setCheckedItemIds([]);
                       setIsMultiSelectMode(false);
                     }}
-                    className="px-2 py-1.5 rounded-lg border border-[#dc2626]/40 bg-[#faf7ef] dark:bg-[#201d1a] hover:bg-[#dc2626] hover:text-[#faf7ef] text-[10.5px] font-bold text-[#dc2626] flex items-center gap-1 cursor-pointer transition-colors"
+                    className="px-2 py-1.5 rounded-lg border border-[#dc2626]/40 bg-[#ffffff] dark:bg-[#2a2e39] hover:bg-[#dc2626] hover:text-[#ffffff] text-[10.5px] font-bold text-[#dc2626] flex items-center gap-1 cursor-pointer transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" strokeWidth={1} />
                     <span>Hapus</span>
@@ -2610,7 +2603,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
               </>
             ) : selectedNodeId === 'series:main' ? (
               <>
-                <span className="text-[11px] font-bold font-mono-num text-[#121110] dark:text-[#f5f2eb] px-1">
+                <span className="text-[11px] font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] px-1">
                   {currentSymbol.code} · {activeChartTypeLabel}
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -2618,7 +2611,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     <button
                       type="button"
                       onClick={onToggleMainSeriesVisibility}
-                      className="px-2.5 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] hover:border-[#ea580c] text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] hover:border-[#ea580c] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer"
                     >
                       {showMainSeries ? (
                         <EyeOff className="w-3.5 h-3.5" strokeWidth={1} />
@@ -2632,7 +2625,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     <button
                       type="button"
                       onClick={onOpenChartSettings}
-                      className="px-2.5 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] hover:border-[#ea580c] text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] hover:border-[#ea580c] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer"
                     >
                       <Settings className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
                       <span>Pengaturan Simbol</span>
@@ -2642,7 +2635,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
               </>
             ) : selectedOrder ? (
               <>
-                <span className="text-[11px] font-bold font-mono-num text-[#121110] dark:text-[#f5f2eb] px-1">
+                <span className="text-[11px] font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] px-1">
                   {selectedOrder.side} {selectedOrder.lots} lot @ {selectedOrder.entryPrice.toFixed(currentSymbol.decimals)}
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -2652,7 +2645,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                       onSelectChartOrder?.(selectedOrder);
                       onClose();
                     }}
-                    className="px-2.5 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] hover:border-[#ea580c] text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] hover:border-[#ea580c] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer"
                   >
                     <Settings className="w-3.5 h-3.5 text-[#ea580c]" strokeWidth={1} />
                     <span>Atur SL/TP di Chart</span>
@@ -2661,7 +2654,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     <button
                       type="button"
                       onClick={() => onCloseChartOrder(selectedOrder)}
-                      className="px-2.5 py-1.5 rounded-lg border border-[#dc2626]/40 bg-[#faf7ef] dark:bg-[#201d1a] hover:bg-[#dc2626] hover:text-[#faf7ef] text-[10.5px] font-bold text-[#dc2626] flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg border border-[#dc2626]/40 bg-[#ffffff] dark:bg-[#2a2e39] hover:bg-[#dc2626] hover:text-[#ffffff] text-[10.5px] font-bold text-[#dc2626] flex items-center gap-1 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" strokeWidth={1} />
                       <span>Tutup Order</span>
@@ -2678,8 +2671,8 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     onClick={() => handleMoveSelectedLayer('front')}
                     className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition-colors ${
                       canMoveUp
-                        ? 'bg-[#faf7ef] dark:bg-[#201d1a] border-[#ded6c5] dark:border-[#302b26] hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb] cursor-pointer'
-                        : 'opacity-40 bg-[#faf7ef] dark:bg-[#201d1a] border-[#ded6c5] dark:border-[#302b26] text-[#716d66] cursor-default'
+                        ? 'bg-[#ffffff] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer'
+                        : 'opacity-40 bg-[#ffffff] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] cursor-default'
                     }`}
                   >
                     <ArrowUpToLine className="w-3.5 h-3.5" strokeWidth={1} />
@@ -2691,8 +2684,8 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     onClick={() => handleMoveSelectedLayer('forward')}
                     className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition-colors ${
                       canMoveUp
-                        ? 'bg-[#faf7ef] dark:bg-[#201d1a] border-[#ded6c5] dark:border-[#302b26] hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb] cursor-pointer'
-                        : 'opacity-40 bg-[#faf7ef] dark:bg-[#201d1a] border-[#ded6c5] dark:border-[#302b26] text-[#716d66] cursor-default'
+                        ? 'bg-[#ffffff] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer'
+                        : 'opacity-40 bg-[#ffffff] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] cursor-default'
                     }`}
                   >
                     <ArrowUp className="w-3.5 h-3.5" strokeWidth={1} />
@@ -2704,8 +2697,8 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     onClick={() => handleMoveSelectedLayer('backward')}
                     className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition-colors ${
                       canMoveDown
-                        ? 'bg-[#faf7ef] dark:bg-[#201d1a] border-[#ded6c5] dark:border-[#302b26] hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb] cursor-pointer'
-                        : 'opacity-40 bg-[#faf7ef] dark:bg-[#201d1a] border-[#ded6c5] dark:border-[#302b26] text-[#716d66] cursor-default'
+                        ? 'bg-[#ffffff] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer'
+                        : 'opacity-40 bg-[#ffffff] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] cursor-default'
                     }`}
                   >
                     <ArrowDown className="w-3.5 h-3.5" strokeWidth={1} />
@@ -2717,8 +2710,8 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     onClick={() => handleMoveSelectedLayer('back')}
                     className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition-colors ${
                       canMoveDown
-                        ? 'bg-[#faf7ef] dark:bg-[#201d1a] border-[#ded6c5] dark:border-[#302b26] hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb] cursor-pointer'
-                        : 'opacity-40 bg-[#faf7ef] dark:bg-[#201d1a] border-[#ded6c5] dark:border-[#302b26] text-[#716d66] cursor-default'
+                        ? 'bg-[#ffffff] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer'
+                        : 'opacity-40 bg-[#ffffff] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] cursor-default'
                     }`}
                   >
                     <ArrowDownToLine className="w-3.5 h-3.5" strokeWidth={1} />
@@ -2732,7 +2725,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                       type="button"
                       onClick={() => onDuplicatePenStroke(selectedStroke.id)}
                       title="Duplikat objek gambar"
-                      className="px-2 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] hover:border-[#ea580c] text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1 cursor-pointer shrink-0"
+                      className="px-2 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] hover:border-[#ea580c] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer shrink-0"
                     >
                       <Copy className="w-3.5 h-3.5" strokeWidth={1} />
                       <span className="hidden sm:inline">Duplikat</span>
@@ -2744,7 +2737,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                       type="button"
                       onClick={() => onAssignPenStrokesGroup([selectedStroke.id], null)}
                       title="Keluarkan dari grup"
-                      className="px-2 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] hover:border-[#ea580c] text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1 cursor-pointer shrink-0"
+                      className="px-2 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] hover:border-[#ea580c] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer shrink-0"
                     >
                       <FolderMinus className="w-3.5 h-3.5" strokeWidth={1} />
                       <span>Lepas</span>
@@ -2755,7 +2748,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleUngroup(selectedGroupNode.group.id)}
-                      className="px-2 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] hover:border-[#ea580c] text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1 cursor-pointer shrink-0"
+                      className="px-2 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] hover:border-[#ea580c] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer shrink-0"
                     >
                       <FolderMinus className="w-3.5 h-3.5" strokeWidth={1} />
                       <span>Pisah Grup</span>
@@ -2766,7 +2759,7 @@ export const ChartToolsBottomModal: React.FC<ChartToolsBottomModalProps> = ({
                     <button
                       type="button"
                       onClick={() => onTogglePenStrokeLock(selectedStroke.id)}
-                      className="px-2 py-1.5 rounded-lg border border-[#ded6c5] dark:border-[#302b26] bg-[#faf7ef] dark:bg-[#201d1a] hover:border-[#ea580c] text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] flex items-center gap-1 cursor-pointer shrink-0"
+                      className="px-2 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#2a2e39] hover:border-[#ea580c] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer shrink-0"
                     >
                       {selectedStroke.locked ? (
                         <>

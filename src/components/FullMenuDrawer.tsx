@@ -133,7 +133,7 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.15 }}
             onClick={onClose}
-            className="fixed inset-0 bg-[#121110]/55 cursor-pointer"
+            className="fixed inset-0 bg-[#131722]/55 cursor-pointer"
           />
 
           {/* Quarter-Circle Radial Sector / Arc Fan Menu emerging directly from the bottom-right corner */}
@@ -157,7 +157,7 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                   type="button"
                   id="btn_close_radial_menu"
                   onClick={onClose}
-                  className="w-6 h-6 rounded-full flex items-center justify-center fintech-pill-inactive hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-90 shrink-0"
+                  className="w-6 h-6 rounded-full flex items-center justify-center fintech-pill-inactive hover:bg-[#ea580c] text-[#737373] dark:text-[#8a8a8a] hover:text-[#ffffff] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-90 shrink-0"
                   title="Tutup Menu"
                   aria-label="Tutup Menu"
                 >
@@ -186,7 +186,7 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                   >
                     <BarChart2 className="w-5 h-5" />
                   </div>
-                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'chart' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'chart' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                     Chart
                   </span>
                 </button>
@@ -207,7 +207,7 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                   >
                     <Calendar className="w-5 h-5" />
                   </div>
-                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'calendar' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'calendar' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                     Kalender
                   </span>
                 </button>
@@ -231,7 +231,7 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                   >
                     <Bot className="w-4 h-4 sm:w-5 sm:h-5" />
                   </div>
-                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'signals' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'signals' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                     Robot
                   </span>
                 </button>
@@ -252,7 +252,7 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                   >
                     <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" />
                   </div>
-                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'journal' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'journal' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                     Jurnal
                   </span>
                 </button>
@@ -273,7 +273,7 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                   >
                     <Newspaper className="w-4 h-4 sm:w-5 sm:h-5" />
                   </div>
-                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'news' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'news' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                     Berita
                   </span>
                 </button>
@@ -297,7 +297,7 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                   >
                     <Users className="w-5 h-5" />
                   </div>
-                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'messages' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'messages' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                     Community
                   </span>
                 </button>
@@ -318,7 +318,7 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                   >
                     <Tv className="w-5 h-5" />
                   </div>
-                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'tv' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'tv' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                     TV
                   </span>
                 </button>

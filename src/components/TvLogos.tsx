@@ -51,7 +51,7 @@ export const CnbcPeacockIcon: React.FC<{ className?: string }> = ({ className = 
         {/* Peacock Body & Head facing right */}
         <path
           d="M54 50C54 47.8 55.8 46 58 46C59.3 46 60.4 46.6 61.1 47.6L64 47.6L62.2 49.4C62 50.8 61 52 59.6 52.6L60.5 61L57.5 61L58.2 53.6C55.8 53.1 54 51.7 54 50Z"
-          fill="#1a1918"
+          fill="#131722"
         />
       </g>
     </svg>
@@ -97,7 +97,7 @@ export const CnbcOfficialLogo: React.FC<{ className?: string }> = ({ className =
         />
         <path
           d="M54 50C54 47.8 55.8 46 58 46C59.3 46 60.4 46.6 61.1 47.6L64 47.6L62.2 49.4C62 50.8 61 52 59.6 52.6L60.5 61L57.5 61L58.2 53.6C55.8 53.1 54 51.7 54 50Z"
-          fill="#1a1918"
+          fill="#131722"
         />
       </g>
       <text
@@ -141,7 +141,7 @@ export const BloombergIcon: React.FC<{ className?: string }> = ({ className = 'h
       <rect width="24" height="24" rx="3.5" fill="#ff4600" />
       <path
         d="M6.5 5H13.2C15.4 5 17 6.1 17 8C17 9.3 16.1 10.3 14.8 10.7C16.5 11.1 17.5 12.3 17.5 14C17.5 16.2 15.6 17.5 13.2 17.5H6.5V5ZM10 10H12.8C13.8 10 14.4 9.4 14.4 8.5C14.4 7.6 13.8 7 12.8 7H10V10ZM10 15.5H13C14.1 15.5 14.8 14.8 14.8 13.8C14.8 12.8 14.1 12.1 13 12.1H10V15.5Z"
-        fill="#FAF7EF"
+        fill="#ffffff"
       />
     </svg>
   );
@@ -162,7 +162,7 @@ export const BloombergOfficialLogo: React.FC<{ className?: string }> = ({ classN
       <rect x="0" y="2" width="24" height="24" rx="3" fill="#ff4600" />
       <path
         d="M6.5 7H13.2C15.4 7 17 8.1 17 10C17 11.3 16.1 12.3 14.8 12.7C16.5 13.1 17.5 14.3 17.5 16C17.5 18.2 15.6 19.5 13.2 19.5H6.5V7ZM10 12H12.8C13.8 12 14.4 11.4 14.4 10.5C14.4 9.6 13.8 9 12.8 9H10V12ZM10 17.5H13C14.1 17.5 14.8 16.8 14.8 15.8C14.8 14.8 14.1 14.1 13 14.1H10V17.5Z"
-        fill="#FAF7EF"
+        fill="#ffffff"
       />
       <text
         x="28"
@@ -179,7 +179,7 @@ export const BloombergOfficialLogo: React.FC<{ className?: string }> = ({ classN
       <text
         x="36"
         y="23.8"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
         fontWeight="900"
         fontSize="6.2"
@@ -191,7 +191,7 @@ export const BloombergOfficialLogo: React.FC<{ className?: string }> = ({ classN
       <text
         x="48"
         y="24"
-        fill="#737067"
+        fill="#787b86"
         fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
         fontWeight="700"
         fontSize="6"
@@ -219,7 +219,7 @@ export const AlJazeeraIcon: React.FC<{ className?: string }> = ({ className = 'h
       <g transform="translate(1, 0.5) scale(0.92)">
         <path
           d="M12 2C12 2 5.5 10 5.5 15.5C5.5 19.4 8.4 22 12 22C15.6 22 18.5 19.4 18.5 15.5C18.5 10 12 2 12 2Z"
-          fill="#FAF7EF"
+          fill="#ffffff"
         />
         <path
           d="M12 4.5C12 4.5 7.5 11.2 7.5 15.5C7.5 18.2 9.5 20.2 12 20.2C14.5 20.2 16.5 18.2 16.5 15.5C16.5 11.2 12 4.5 12 4.5Z"
@@ -227,7 +227,7 @@ export const AlJazeeraIcon: React.FC<{ className?: string }> = ({ className = 'h
         />
         <path
           d="M12 7C12 7 9.2 12 9.2 15.2C9.2 17 10.4 18.5 12 18.5C13.6 18.5 14.8 17 14.8 15.2C14.8 12 12 7 12 7Z"
-          fill="#FAF7EF"
+          fill="#ffffff"
         />
         <path
           d="M12 9.5C12 9.5 10.5 13 10.5 15C10.5 16 11.2 16.8 12 16.8C12.8 16.8 13.5 16 13.5 15C13.5 13 12 9.5 12 9.5Z"
@@ -254,7 +254,7 @@ export const AlJazeeraOfficialLogo: React.FC<{ className?: string }> = ({ classN
       <g transform="translate(1, 1.5) scale(0.92)">
         <path
           d="M12 2C12 2 5.5 10 5.5 15.5C5.5 19.4 8.4 22 12 22C15.6 22 18.5 19.4 18.5 15.5C18.5 10 12 2 12 2Z"
-          fill="#FAF7EF"
+          fill="#ffffff"
         />
         <path
           d="M12 4.5C12 4.5 7.5 11.2 7.5 15.5C7.5 18.2 9.5 20.2 12 20.2C14.5 20.2 16.5 18.2 16.5 15.5C16.5 11.2 12 4.5 12 4.5Z"
@@ -262,7 +262,7 @@ export const AlJazeeraOfficialLogo: React.FC<{ className?: string }> = ({ classN
         />
         <path
           d="M12 7C12 7 9.2 12 9.2 15.2C9.2 17 10.4 18.5 12 18.5C13.6 18.5 14.8 17 14.8 15.2C14.8 12 12 7 12 7Z"
-          fill="#FAF7EF"
+          fill="#ffffff"
         />
         <path
           d="M12 9.5C12 9.5 10.5 13 10.5 15C10.5 16 11.2 16.8 12 16.8C12.8 16.8 13.5 16 13.5 15C13.5 13 12 9.5 12 9.5Z"
@@ -284,7 +284,7 @@ export const AlJazeeraOfficialLogo: React.FC<{ className?: string }> = ({ classN
       <text
         x="45"
         y="23.8"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
         fontWeight="900"
         fontSize="6"
@@ -296,7 +296,7 @@ export const AlJazeeraOfficialLogo: React.FC<{ className?: string }> = ({ classN
       <text
         x="66"
         y="24"
-        fill="#737067"
+        fill="#787b86"
         fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
         fontWeight="700"
         fontSize="6"
@@ -326,12 +326,12 @@ export const TvriOfficialLogo: React.FC<{ className?: string; region?: string }>
     >
       {/* TVRI Circular Badge */}
       <circle cx="14" cy="14" r="12" fill="#003882" />
-      <circle cx="14" cy="14" r="10" stroke="#FAF7EF" strokeWidth="1.5" fill="none" opacity="0.4" />
+      <circle cx="14" cy="14" r="10" stroke="#ffffff" strokeWidth="1.5" fill="none" opacity="0.4" />
       {/* TVRI Monogram inside circle */}
       <text
         x="14"
         y="18.5"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="12.5"
@@ -360,7 +360,7 @@ export const TvriOfficialLogo: React.FC<{ className?: string; region?: string }>
       <text
         x="55"
         y="23.8"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="6"
@@ -388,9 +388,9 @@ export const TvriWorldOfficialLogo: React.FC<{ className?: string }> = ({ classN
       {/* Cyan Globe Disc */}
       <circle cx="14" cy="14" r="12" fill="#0284c7" />
       {/* Globe Longitude/Latitude lines */}
-      <ellipse cx="14" cy="14" rx="5" ry="10" stroke="#FAF7EF" strokeWidth="1" fill="none" opacity="0.8" />
-      <line x1="2" y1="14" x2="26" y2="14" stroke="#FAF7EF" strokeWidth="1" opacity="0.8" />
-      <circle cx="14" cy="14" r="10" stroke="#FAF7EF" strokeWidth="1" fill="none" opacity="0.5" />
+      <ellipse cx="14" cy="14" rx="5" ry="10" stroke="#ffffff" strokeWidth="1" fill="none" opacity="0.8" />
+      <line x1="2" y1="14" x2="26" y2="14" stroke="#ffffff" strokeWidth="1" opacity="0.8" />
+      <circle cx="14" cy="14" r="10" stroke="#ffffff" strokeWidth="1" fill="none" opacity="0.5" />
 
       {/* TVRI Wordmark */}
       <text
@@ -410,7 +410,7 @@ export const TvriWorldOfficialLogo: React.FC<{ className?: string }> = ({ classN
       <text
         x="53"
         y="23.8"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="6"
@@ -477,7 +477,7 @@ export const MetroTvOfficialLogo: React.FC<{ className?: string }> = ({ classNam
       <text
         x="29"
         y="24"
-        fill="#737067"
+        fill="#787b86"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="700"
         fontSize="5.8"
@@ -509,7 +509,7 @@ export const KompasTvOfficialLogo: React.FC<{ className?: string }> = ({ classNa
       <polygon points="12,20 15,12 12,13 9,12" fill="#06b6d4" />
       <polygon points="4,12 12,9 11,12 12,15" fill="#94a3b8" />
       <polygon points="20,12 12,9 13,12 12,15" fill="#94a3b8" />
-      <circle cx="12" cy="12" r="1.5" fill="#FAF7EF" />
+      <circle cx="12" cy="12" r="1.5" fill="#ffffff" />
 
       {/* KOMPAS Wordmark */}
       <text
@@ -529,7 +529,7 @@ export const KompasTvOfficialLogo: React.FC<{ className?: string }> = ({ classNa
       <text
         x="88"
         y="14"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="7.5"
@@ -541,7 +541,7 @@ export const KompasTvOfficialLogo: React.FC<{ className?: string }> = ({ classNa
       <text
         x="29"
         y="24"
-        fill="#737067"
+        fill="#787b86"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="700"
         fontSize="5.8"
@@ -568,7 +568,7 @@ export const AktvOfficialLogo: React.FC<{ className?: string }> = ({ className =
       <rect x="0" y="2" width="24" height="24" rx="3" fill="#059669" />
       <path
         d="M6 19L12 6L18 19M8 15H16"
-        stroke="#FAF7EF"
+        stroke="#ffffff"
         strokeWidth="2.2"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -591,7 +591,7 @@ export const AktvOfficialLogo: React.FC<{ className?: string }> = ({ className =
       <text
         x="45"
         y="24"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="800"
         fontSize="5.5"
@@ -620,7 +620,7 @@ export const AhsanTvOfficialLogo: React.FC<{ className?: string }> = ({ classNam
       {/* Crescent Moon & Star */}
       <path
         d="M15 8C11 9 9 13 10 17C11 19 13 20 15 20C12 21 8 18 8 14C8 9.5 11.5 7.5 15 8Z"
-        fill="#FAF7EF"
+        fill="#ffffff"
       />
       <circle cx="15.5" cy="11" r="1.2" fill="#f59e0b" />
 
@@ -640,7 +640,7 @@ export const AhsanTvOfficialLogo: React.FC<{ className?: string }> = ({ classNam
       <text
         x="78"
         y="14"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="7.5"
@@ -652,7 +652,7 @@ export const AhsanTvOfficialLogo: React.FC<{ className?: string }> = ({ classNam
       <text
         x="29"
         y="24"
-        fill="#737067"
+        fill="#787b86"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="700"
         fontSize="5.8"
@@ -677,8 +677,8 @@ export const BantenTvOfficialLogo: React.FC<{ className?: string }> = ({ classNa
       aria-label="Banten TV Logo"
     >
       <rect x="0" y="2" width="24" height="24" rx="3" fill="#1d4ed8" />
-      <polygon points="6,20 12,6 18,20 15,20 12,12 9,20" fill="#f97316" />
-      <circle cx="12" cy="7" r="2" fill="#FAF7EF" />
+      <polygon points="6,20 12,6 18,20 15,20 12,12 9,20" fill="#ea580c" />
+      <circle cx="12" cy="7" r="2" fill="#ffffff" />
 
       <text
         x="28"
@@ -695,7 +695,7 @@ export const BantenTvOfficialLogo: React.FC<{ className?: string }> = ({ classNa
       <text
         x="82"
         y="14"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="7.5"
@@ -707,7 +707,7 @@ export const BantenTvOfficialLogo: React.FC<{ className?: string }> = ({ classNa
       <text
         x="29"
         y="24"
-        fill="#737067"
+        fill="#787b86"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="700"
         fontSize="5.8"
@@ -735,7 +735,7 @@ export const DaaiTvOfficialLogo: React.FC<{ className?: string }> = ({ className
       {/* Lotus Petal Motif */}
       <path
         d="M12 6C13.5 10 16 13 18 16C16 17 14 17 12 18C10 17 8 17 6 16C8 13 10.5 10 12 6Z"
-        fill="#FAF7EF"
+        fill="#ffffff"
       />
       <circle cx="12" cy="14" r="2" fill="#f59e0b" />
 
@@ -755,7 +755,7 @@ export const DaaiTvOfficialLogo: React.FC<{ className?: string }> = ({ className
       <text
         x="76"
         y="14"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="7.5"
@@ -767,7 +767,7 @@ export const DaaiTvOfficialLogo: React.FC<{ className?: string }> = ({ className
       <text
         x="29"
         y="24"
-        fill="#737067"
+        fill="#787b86"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="700"
         fontSize="5.8"
@@ -795,7 +795,7 @@ export const BtvOfficialLogo: React.FC<{ className?: string }> = ({ className = 
       <text
         x="12"
         y="19"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="16"
@@ -820,7 +820,7 @@ export const BtvOfficialLogo: React.FC<{ className?: string }> = ({ className = 
       <text
         x="73"
         y="14"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="6"
@@ -849,7 +849,7 @@ export const DwOfficialLogo: React.FC<{ className?: string }> = ({ className = '
       <text
         x="12"
         y="18.5"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="12"
@@ -875,7 +875,7 @@ export const DwOfficialLogo: React.FC<{ className?: string }> = ({ className = '
       <text
         x="47"
         y="23.8"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="6"
@@ -901,7 +901,7 @@ export const France24OfficialLogo: React.FC<{ className?: string }> = ({ classNa
       aria-label="France 24 Logo"
     >
       <rect x="0" y="2" width="24" height="24" rx="3" fill="#002395" />
-      <circle cx="12" cy="14" r="8" fill="#FAF7EF" />
+      <circle cx="12" cy="14" r="8" fill="#ffffff" />
       <text
         x="12"
         y="18"
@@ -930,7 +930,7 @@ export const France24OfficialLogo: React.FC<{ className?: string }> = ({ classNa
       <text
         x="50"
         y="23.8"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="6"
@@ -956,7 +956,7 @@ export const NhkWorldOfficialLogo: React.FC<{ className?: string }> = ({ classNa
       aria-label="NHK World Logo"
     >
       <rect x="0" y="2" width="24" height="24" rx="3" fill="#dc2626" />
-      <circle cx="12" cy="14" r="6" fill="#FAF7EF" />
+      <circle cx="12" cy="14" r="6" fill="#ffffff" />
       <circle cx="12" cy="14" r="4" fill="#dc2626" />
 
       <text
@@ -975,7 +975,7 @@ export const NhkWorldOfficialLogo: React.FC<{ className?: string }> = ({ classNa
       <text
         x="45"
         y="23.8"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="6"
@@ -1008,13 +1008,13 @@ export const GenericChannelBadgeLogo: React.FC<{
 
   // Deterministic palette based on station name hash
   const colors = [
-    { bg: '#003366', text: '#FAF7EF', border: '#004c99' },
-    { bg: '#8b1e0f', text: '#FAF7EF', border: '#a82c1a' },
-    { bg: '#065f46', text: '#FAF7EF', border: '#047857' },
-    { bg: '#3730a3', text: '#FAF7EF', border: '#4338ca' },
-    { bg: '#831843', text: '#FAF7EF', border: '#9d174d' },
-    { bg: '#1e293b', text: '#FAF7EF', border: '#334155' },
-    { bg: '#7c2d12', text: '#FAF7EF', border: '#9a3412' },
+    { bg: '#003366', text: '#ffffff', border: '#004c99' },
+    { bg: '#8b1e0f', text: '#ffffff', border: '#a82c1a' },
+    { bg: '#065f46', text: '#ffffff', border: '#047857' },
+    { bg: '#3730a3', text: '#ffffff', border: '#4338ca' },
+    { bg: '#831843', text: '#ffffff', border: '#9d174d' },
+    { bg: '#1e293b', text: '#ffffff', border: '#334155' },
+    { bg: '#7c2d12', text: '#ffffff', border: '#9a3412' },
   ];
   let hash = 0;
   for (let i = 0; i < name.length; i++) {
@@ -1064,7 +1064,7 @@ export const GenericChannelBadgeLogo: React.FC<{
       <text
         x="39"
         y="23.8"
-        fill="#FAF7EF"
+        fill="#ffffff"
         fontFamily="system-ui, -apple-system, sans-serif"
         fontWeight="900"
         fontSize="6"

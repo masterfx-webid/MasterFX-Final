@@ -241,7 +241,6 @@ export const FavoriteDrawingToolsBar: React.FC<FavoriteDrawingToolsBarProps> = (
         isVertical ? 'flex-col' : 'flex-row'
       }`}
     >
-      <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-halftone z-0" />
 
       {/* Drag Grip Handle */}
       <div
@@ -294,11 +293,11 @@ export const FavoriteDrawingToolsBar: React.FC<FavoriteDrawingToolsBarProps> = (
                 {
                   '--tool-bg': isSelected
                     ? isDarkTheme
-                      ? '#181614'
-                      : '#faf7ef'
+                      ? '#1e222d'
+                      : '#ffffff'
                     : isDarkTheme
-                    ? '#201d1a'
-                    : '#f4efe4',
+                    ? '#2a2e39'
+                    : '#f0f0f0',
                 } as React.CSSProperties
               }
               className={`h-[34px] w-[34px] shrink-0 rounded-lg border flex items-center justify-center cursor-pointer transition-colors active:scale-95 ${

@@ -40,7 +40,7 @@ export const NewsHeaderPill: React.FC<NewsHeaderPillProps> = ({
           ? `Berita: ${latestArticle.titleId || latestArticle.title}`
           : `Buka Berita Pasar ${currentSymbol.nameId || currentSymbol.name}`
       }
-      className="pointer-events-auto shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-black transition-all cursor-pointer rounded-lg select-none h-[28px] fintech-chip text-[#121110] dark:text-[#f5f2eb] uppercase font-mono-num"
+      className="pointer-events-auto shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-black transition-all cursor-pointer rounded-lg select-none h-[28px] fintech-chip text-[#131722] dark:text-[#e5e5e5] uppercase font-mono-num"
     >
       <div className="relative flex items-center justify-center">
         <Newspaper className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c]" />
@@ -57,7 +57,7 @@ export const NewsHeaderPill: React.FC<NewsHeaderPillProps> = ({
               ? 'bg-[#059669]'
               : sentiment === 'bearish'
               ? 'bg-[#dc2626]'
-              : 'bg-[#716d66] dark:bg-[#a69e91]'
+              : 'bg-[#737373] dark:bg-[#8a8a8a]'
           }`}
           title={`Sentimen: ${sentiment}`}
         />

@@ -40,7 +40,7 @@ const TemplateStyleSwatch: React.FC<{
     return (
       <span
         className={`w-[22px] h-[16px] rounded-[4px] border overflow-hidden flex flex-col shrink-0 ${
-          isDarkTheme ? 'border-[#3a342e]' : 'border-[#ded6c5]'
+          isDarkTheme ? 'border-[#363a45]' : 'border-[#e5e5e5]'
         }`}
         aria-hidden="true"
       >
@@ -77,13 +77,13 @@ const TemplateStyleSwatch: React.FC<{
   return (
     <span
       className={`w-[22px] h-[16px] rounded-[4px] border flex items-center justify-center shrink-0 overflow-hidden ${
-        isDarkTheme ? 'border-[#3a342e] bg-[#171513]' : 'border-[#ded6c5] bg-[#faf7ef]'
+        isDarkTheme ? 'border-[#363a45] bg-[#1e222d]' : 'border-[#e5e5e5] bg-[#ffffff]'
       }`}
       style={
         hasFill
           ? {
               backgroundColor: style.fillColor,
-              borderColor: style.color || (isDarkTheme ? '#3a342e' : '#ded6c5'),
+              borderColor: style.color || (isDarkTheme ? '#363a45' : '#e5e5e5'),
             }
           : undefined
       }
@@ -129,16 +129,16 @@ export const DrawingTemplateMenuContent: React.FC<DrawingTemplateMenuContentProp
   inSheet = false,
 }) => {
   const isAtDefault = isStrokeStyleAtDefault(stroke);
-  const dividerCls = isDarkTheme ? 'border-[#302b26]' : 'border-[#ded6c5]';
-  const rowHoverCls = isDarkTheme ? 'hover:bg-[#201d1a]' : 'hover:bg-[#ede7db]';
-  const mutedTextCls = isDarkTheme ? 'text-[#a69e91]' : 'text-[#716d66]';
+  const dividerCls = isDarkTheme ? 'border-[#2a2e39]' : 'border-[#e5e5e5]';
+  const rowHoverCls = isDarkTheme ? 'hover:bg-[#2a2e39]' : 'hover:bg-[#f0f0f0]';
+  const mutedTextCls = isDarkTheme ? 'text-[#8a8a8a]' : 'text-[#737373]';
 
   return (
     <div className="text-[13px] font-medium select-none">
       {/* Scope Header */}
       <div
         className={`px-3.5 py-2 border-b ${dividerCls} flex items-center justify-between gap-2 ${
-          isDarkTheme ? 'bg-[#201d1a]' : 'bg-[#f4efe4]'
+          isDarkTheme ? 'bg-[#2a2e39]' : 'bg-[#f0f0f0]'
         }`}
       >
         <span className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${mutedTextCls}`}>
@@ -186,7 +186,7 @@ export const DrawingTemplateMenuContent: React.FC<DrawingTemplateMenuContentProp
           </div>
           <div
             className={`${inSheet ? 'max-h-[42vh]' : 'max-h-48'} overflow-y-auto divide-y ${
-              isDarkTheme ? 'divide-[#302b26]/70' : 'divide-[#ded6c5]/70'
+              isDarkTheme ? 'divide-[#2a2e39]/70' : 'divide-[#e5e5e5]/70'
             }`}
           >
             {templates.map((tpl) => {
@@ -300,14 +300,14 @@ export const SaveDrawingTemplateModal: React.FC<SaveDrawingTemplateModalProps> =
   };
 
   const surfaceCls = isDarkTheme
-    ? 'bg-[#171513] border-[#302b26] text-[#f5f2eb]'
-    : 'bg-[#faf7ef] border-[#ded6c5] text-[#121110]';
-  const dividerCls = isDarkTheme ? 'border-[#302b26]' : 'border-[#ded6c5]';
-  const mutedCls = isDarkTheme ? 'text-[#a69e91]' : 'text-[#716d66]';
+    ? 'bg-[#1e222d] border-[#2a2e39] text-[#e5e5e5]'
+    : 'bg-[#ffffff] border-[#e5e5e5] text-[#131722]';
+  const dividerCls = isDarkTheme ? 'border-[#2a2e39]' : 'border-[#e5e5e5]';
+  const mutedCls = isDarkTheme ? 'text-[#8a8a8a]' : 'text-[#737373]';
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[260] flex items-center justify-center p-4 bg-[#121110]/60 pointer-events-auto select-none font-['Plus_Jakarta_Sans',sans-serif]"
+      className="fixed inset-0 z-[260] flex items-center justify-center p-4 bg-[#131722]/60 pointer-events-auto select-none font-['Plus_Jakarta_Sans',sans-serif]"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={onClose}
     >
@@ -318,7 +318,7 @@ export const SaveDrawingTemplateModal: React.FC<SaveDrawingTemplateModalProps> =
       >
         <div
           className={`px-4 py-3 border-b ${dividerCls} flex items-center justify-between gap-2 ${
-            isDarkTheme ? 'bg-[#201d1a]' : 'bg-[#f4efe4]'
+            isDarkTheme ? 'bg-[#2a2e39]' : 'bg-[#f0f0f0]'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -335,8 +335,8 @@ export const SaveDrawingTemplateModal: React.FC<SaveDrawingTemplateModalProps> =
             aria-label="Tutup dialog simpan template"
             className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
               isDarkTheme
-                ? 'text-[#a69e91] hover:bg-[#2a2521] hover:text-[#f5f2eb]'
-                : 'text-[#716d66] hover:bg-[#e5decb] hover:text-[#121110]'
+                ? 'text-[#8a8a8a] hover:bg-[#2a2e39] hover:text-[#e5e5e5]'
+                : 'text-[#737373] hover:bg-[#f0f0f0] hover:text-[#131722]'
             }`}
           >
             <X className="w-4 h-4" strokeWidth={1} />
@@ -366,8 +366,8 @@ export const SaveDrawingTemplateModal: React.FC<SaveDrawingTemplateModalProps> =
             placeholder="Mis. BSL, Support H4, TP 1..."
             className={`w-full h-10 px-3 rounded-xl border text-[13px] font-medium focus:border-[#ea580c] focus:outline-none transition-colors ${
               isDarkTheme
-                ? 'bg-[#201d1a] border-[#3a342e] text-[#f5f2eb] placeholder:text-[#716d66]'
-                : 'bg-[#f4efe4] border-[#ded6c5] text-[#121110] placeholder:text-[#716d66]'
+                ? 'bg-[#2a2e39] border-[#363a45] text-[#e5e5e5] placeholder:text-[#737373]'
+                : 'bg-[#f0f0f0] border-[#e5e5e5] text-[#131722] placeholder:text-[#737373]'
             }`}
           />
 
@@ -397,8 +397,8 @@ export const SaveDrawingTemplateModal: React.FC<SaveDrawingTemplateModalProps> =
                         selected
                           ? 'border-[#ea580c] bg-[#ea580c]/15 text-[#ea580c] dark:text-[#fb923c]'
                           : isDarkTheme
-                            ? 'border-[#3a342e] bg-[#201d1a] text-[#d6cfc2] hover:border-[#716d66]'
-                            : 'border-[#ded6c5] bg-[#f4efe4] text-[#121110] hover:border-[#716d66]'
+                            ? 'border-[#363a45] bg-[#2a2e39] text-[#e5e5e5] hover:border-[#737373]'
+                            : 'border-[#e5e5e5] bg-[#f0f0f0] text-[#131722] hover:border-[#737373]'
                       }`}
                     >
                       {tpl.name}
@@ -416,8 +416,8 @@ export const SaveDrawingTemplateModal: React.FC<SaveDrawingTemplateModalProps> =
             onClick={onClose}
             className={`h-9 px-4 rounded-xl border text-[12.5px] font-semibold cursor-pointer transition-colors ${
               isDarkTheme
-                ? 'border-[#3a342e] bg-[#201d1a] text-[#f5f2eb] hover:bg-[#2a2521]'
-                : 'border-[#ded6c5] bg-[#f4efe4] text-[#121110] hover:bg-[#ede7db]'
+                ? 'border-[#363a45] bg-[#2a2e39] text-[#e5e5e5] hover:bg-[#2a2e39]'
+                : 'border-[#e5e5e5] bg-[#f0f0f0] text-[#131722] hover:bg-[#f0f0f0]'
             }`}
           >
             Batal

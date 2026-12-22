@@ -129,7 +129,7 @@ export const TvChannelDrawerModal: React.FC<TvChannelDrawerModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#0f0e0d]/65 font-['Plus_Jakarta_Sans',sans-serif]">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#131722]/65 font-['Plus_Jakarta_Sans',sans-serif]">
       {/* Modal Card */}
       <div
         className="w-full max-w-3xl h-[92vh] sm:h-[86vh] fintech-sheet rounded-t-2xl sm:rounded-2xl flex flex-col overflow-hidden relative"
@@ -145,7 +145,7 @@ export const TvChannelDrawerModal: React.FC<TvChannelDrawerModalProps> = ({
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                 SIARAN RESMI 24 JAM
               </span>
-              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                 SALURAN TV
               </h1>
             </div>
@@ -155,7 +155,7 @@ export const TvChannelDrawerModal: React.FC<TvChannelDrawerModalProps> = ({
             id="btn_close_tv_channel_modal"
             type="button"
             onClick={onClose}
-            className="pointer-events-auto relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+            className="pointer-events-auto relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#737373] dark:text-[#8a8a8a] hover:text-[#ffffff] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
             title="Tutup Menu Saluran TV"
             aria-label="Tutup Menu Saluran TV"
           >
@@ -169,20 +169,20 @@ export const TvChannelDrawerModal: React.FC<TvChannelDrawerModalProps> = ({
           <div className="flex flex-col gap-2.5">
             {/* Search Input Bar */}
             <div className="relative w-full">
-              <Search className="w-4 h-4 text-[#716d66] dark:text-[#a69e91] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari saluran TV (contoh: TVRI, Kompas, Metro, Bloomberg, DW, CNBC)..."
-                className="w-full h-10 pl-9 pr-8 fintech-input rounded-xl text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] placeholder-[#716d66] dark:placeholder-[#a69e91] focus:outline-none focus:border-[#ea580c] transition-colors font-sans"
+                className="w-full h-10 pl-9 pr-8 fintech-input rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] focus:outline-none focus:border-[#ea580c] transition-colors font-sans"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -205,8 +205,8 @@ export const TvChannelDrawerModal: React.FC<TvChannelDrawerModalProps> = ({
                     }`}
                   >
                     <span
-                      className={`text-[9.5px] font-mono-num font-black px-1.5 py-0.2 rounded-full uppercase tracking-wider bg-[#e5ded1] dark:bg-[#2a2621] ${
-                        isActive ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'
+                      className={`text-[9.5px] font-mono-num font-black px-1.5 py-0.2 rounded-full uppercase tracking-wider bg-[#e5e5e5] dark:bg-[#2a2e39] ${
+                        isActive ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'
                       }`}
                     >
                       {cat.code}
@@ -223,10 +223,10 @@ export const TvChannelDrawerModal: React.FC<TvChannelDrawerModalProps> = ({
                 <TvChannelGridSkeleton count={6} />
               </div>
             ) : (
-            <div className="h-64 flex flex-col items-center justify-center text-center p-6 text-[#716d66] dark:text-[#a69e91] space-y-2">
-              <Tv className="w-10 h-10 text-[#ded6c5] dark:text-[#3a342e]" />
-              <p className="text-sm font-bold text-[#121110] dark:text-[#f5f2eb]">Tidak ada saluran yang cocok</p>
-              <p className="text-xs text-[#716d66] dark:text-[#a69e91] max-w-sm">
+            <div className="h-64 flex flex-col items-center justify-center text-center p-6 text-[#737373] dark:text-[#8a8a8a] space-y-2">
+              <Tv className="w-10 h-10 text-[#e5e5e5] dark:text-[#363a45]" />
+              <p className="text-sm font-bold text-[#131722] dark:text-[#e5e5e5]">Tidak ada saluran yang cocok</p>
+              <p className="text-xs text-[#737373] dark:text-[#8a8a8a] max-w-sm">
                 Coba kata kunci pencarian lain atau pilih kategori &quot;Semua Saluran&quot;.
               </p>
               <button
@@ -256,8 +256,8 @@ export const TvChannelDrawerModal: React.FC<TvChannelDrawerModalProps> = ({
                       }}
                       className={`flex items-center justify-between p-2.5 sm:p-3 rounded-xl text-left transition-all cursor-pointer border ${
                         isPlaying
-                          ? 'fintech-card border-[#ea580c] dark:border-[#fb923c] text-[#121110] dark:text-[#f5f2eb]'
-                          : 'fintech-subcard hover:border-[#cfc6b5] dark:hover:border-[#423b34] text-[#121110] dark:text-[#f5f2eb]'
+                          ? 'fintech-card border-[#ea580c] dark:border-[#fb923c] text-[#131722] dark:text-[#e5e5e5]'
+                          : 'fintech-subcard hover:border-[#e5e5e5] dark:hover:border-[#404040] text-[#131722] dark:text-[#e5e5e5]'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0 pr-2">
@@ -267,7 +267,7 @@ export const TvChannelDrawerModal: React.FC<TvChannelDrawerModalProps> = ({
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-xs sm:text-sm font-black text-[#121110] dark:text-[#f5f2eb] truncate block leading-snug">
+                            <span className="text-xs sm:text-sm font-black text-[#131722] dark:text-[#e5e5e5] truncate block leading-snug">
                               {channel.name}
                             </span>
                           </div>
@@ -275,8 +275,8 @@ export const TvChannelDrawerModal: React.FC<TvChannelDrawerModalProps> = ({
                             <span
                               className={`text-[9.5px] font-mono-num font-bold uppercase px-1.5 py-0.2 rounded-md border whitespace-nowrap ${
                                 isPlaying
-                                  ? 'bg-[#121110]/8 dark:bg-[#f5f2eb]/14 text-[#121110] dark:text-[#f5f2eb] border-[#121110]/14 dark:border-[#f5f2eb]/20'
-                                  : 'fintech-badge text-[#716d66] dark:text-[#a69e91]'
+                                  ? 'bg-[#131722]/8 dark:bg-[#d4d4d4]/14 text-[#131722] dark:text-[#e5e5e5] border-[#131722]/14 dark:border-[#d4d4d4]/20'
+                                  : 'fintech-badge text-[#737373] dark:text-[#8a8a8a]'
                               }`}
                             >
                               {channel.categoryLabel || channel.category}
@@ -296,7 +296,7 @@ export const TvChannelDrawerModal: React.FC<TvChannelDrawerModalProps> = ({
                             PLAYING
                           </span>
                         ) : (
-                          <div className="w-7 h-7 flex items-center justify-center rounded-lg fintech-pill-inactive hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] transition-colors">
+                          <div className="w-7 h-7 flex items-center justify-center rounded-lg fintech-pill-inactive hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] transition-colors">
                             <Play className="w-3.5 h-3.5 ml-0.5" />
                           </div>
                         )}

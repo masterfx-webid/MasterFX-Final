@@ -67,7 +67,7 @@ export interface ChartCaptureOptions {
   granularity?: number;
   livePrice?: number | null;
   openPrice?: number | null;
-  theme?: 'dark' | 'light' | 'black' | 'cream' | 'sand' | 'warm_light' | string;
+  theme?: 'dark' | 'light' | 'black' | string;
   backgroundColor?: string;
   preset?: 'mobile' | 'desktop';
   targetWidth?: number;
@@ -212,14 +212,14 @@ export function captureChartComposite(
 
   const isDark = theme === 'dark' || theme === 'black';
   const normalizedLightBg =
-    backgroundColor && !['#f8f8f6', '#f3f5f8', '#eef2f6'].includes(backgroundColor.toLowerCase()) && backgroundColor.toLowerCase() !== '#faf7ef'
-      ? (backgroundColor.toLowerCase() === '#f4efe4' ? '#f4efe4' : '#f6f2e9')
-      : '#f6f2e9';
+    backgroundColor && !['#f5f5f5', '#f5f5f5', '#f0f0f0'].includes(backgroundColor.toLowerCase()) && backgroundColor.toLowerCase() !== '#ffffff'
+      ? (backgroundColor.toLowerCase() === '#f0f0f0' ? '#f0f0f0' : '#ffffff')
+      : '#ffffff';
   const bgColor = isDark
-    ? (backgroundColor || (theme === 'black' ? '#000000' : '#0e1117'))
+    ? (backgroundColor || (theme === 'black' ? '#000000' : '#131722'))
     : normalizedLightBg;
-  const textColor = isDark ? '#fbfaf6' : '#121110';
-  const subTextColor = isDark ? '#cbd5e1' : '#57534e';
+  const textColor = isDark ? '#f5f5f5' : '#131722';
+  const subTextColor = isDark ? '#d4d4d4' : '#404040';
   const resolvedPriceScaleW =
     typeof priceScaleWidthPx === 'number' && priceScaleWidthPx > 0
       ? Math.round(priceScaleWidthPx)
@@ -451,8 +451,8 @@ export function captureChartComposite(
       ctx.fillStyle = marker.isCluster
         ? '#ea580c'
         : isDark
-        ? '#f5f2eb'
-        : '#121110';
+        ? '#d4d4d4'
+        : '#131722';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(marker.label, mx, chipY + chipH / 2 + 0.5 * scale);
@@ -498,7 +498,7 @@ export function captureChartComposite(
           const cBot = Math.min(plotH, Math.max(...anchorYs) * scale);
           if (cBot - cTop > 2) {
             ctx.save();
-            ctx.strokeStyle = isDark ? 'rgba(222, 214, 197, 0.4)' : 'rgba(18, 17, 16, 0.28)';
+            ctx.strokeStyle = isDark ? 'rgba(224, 227, 235, 0.4)' : 'rgba(19, 23, 34, 0.28)';
             ctx.lineWidth = Math.max(1, 1 * scale);
             ctx.setLineDash([]);
             ctx.beginPath();
@@ -548,7 +548,7 @@ export function captureChartComposite(
 
         if (ord.isSelected) {
           ctx.save();
-          ctx.fillStyle = '#faf7ef';
+          ctx.fillStyle = '#ffffff';
           ctx.strokeStyle = '#089981';
           ctx.lineWidth = Math.max(1.5, 2 * scale);
           ctx.beginPath();
@@ -574,7 +574,7 @@ export function captureChartComposite(
 
         if (ord.isSelected) {
           ctx.save();
-          ctx.fillStyle = '#faf7ef';
+          ctx.fillStyle = '#ffffff';
           ctx.strokeStyle = '#dc2626';
           ctx.lineWidth = Math.max(1.5, 2 * scale);
           ctx.beginPath();
@@ -676,8 +676,8 @@ export function captureChartComposite(
     );
 
     const chipBorderCol = isDark ? 'rgba(56, 50, 44, 0.95)' : 'rgba(217, 208, 192, 0.95)';
-    const chipDividerCol = isDark ? '#38322c' : '#d9d0c0';
-    const neutralInk = isDark ? '#f5f2eb' : '#121110';
+    const chipDividerCol = isDark ? '#363a45' : '#e5e5e5';
+    const neutralInk = isDark ? '#d4d4d4' : '#131722';
     const profitInk = isDark ? '#34d399' : '#047857';
     const lossInk = isDark ? '#f87171' : '#c81e1e';
 
@@ -711,9 +711,9 @@ export function captureChartComposite(
         Math.round(anchorY - 3 * scale - badgeH)
       );
 
-      // Warm Light / Dark fintech-chip base + soft shadow
+      // light / Dark fintech-chip base + soft shadow
       ctx.save();
-      ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(18, 17, 16, 0.11)';
+      ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(19, 23, 34, 0.11)';
       ctx.shadowBlur = Math.round(8 * scale);
       ctx.shadowOffsetY = Math.round(2 * scale);
       if (typeof ctx.createLinearGradient === 'function') {
@@ -730,7 +730,7 @@ export function captureChartComposite(
         }
         ctx.fillStyle = grad;
       } else {
-        ctx.fillStyle = isDark ? 'rgba(29, 25, 22, 0.94)' : 'rgba(250, 247, 239, 0.95)';
+        ctx.fillStyle = isDark ? 'rgba(29, 25, 22, 0.94)' : 'rgba(255, 255, 255, 0.95)';
       }
       traceRoundedRect(bx, by, totalBadgeW, badgeH, [radius, radius, radius, radius]);
       ctx.fill();
@@ -749,7 +749,7 @@ export function captureChartComposite(
       ctx.fill();
       ctx.restore();
 
-      // Subtle 1px divider & Warm Light outer border
+      // Subtle 1px divider & light outer border
       if (hasRight && totalBadgeW > leftSegW) {
         ctx.save();
         ctx.strokeStyle = chipDividerCol;
@@ -777,7 +777,7 @@ export function captureChartComposite(
       ctx.fillText(badge.leftText, bx + leftPadX, by + badgeH / 2 + 0.5 * scale);
       ctx.restore();
 
-      // Crisp tabular PnL on Warm Light fintech-chip background
+      // Crisp tabular PnL on light fintech-chip background
       if (hasRight && badge.rightText && totalBadgeW > leftSegW) {
         ctx.save();
         ctx.font = `${isEntry ? 800 : 700} ${rightFontPx}px "JetBrains Mono", monospace`;
@@ -805,10 +805,10 @@ export function captureChartComposite(
     if (rawY >= -4 && rawY <= refPlotH + 4) {
       const badgeColor = livePriceBadge.badgeColor || '#089981';
       const isLightBg = isColorLight(badgeColor);
-      const priceTextCol = isLightBg ? '#121110' : '#faf7ef';
-      const cdTextCol = isLightBg ? '#121110' : 'rgba(250, 247, 239, 0.94)';
-      const borderCol = isLightBg ? 'rgba(18, 17, 16, 0.45)' : 'rgba(245, 242, 235, 0.2)';
-      const dividerCol = isLightBg ? 'rgba(18, 17, 16, 0.25)' : 'rgba(250, 247, 239, 0.22)';
+      const priceTextCol = isLightBg ? '#131722' : '#ffffff';
+      const cdTextCol = isLightBg ? '#131722' : 'rgba(255, 255, 255, 0.94)';
+      const borderCol = isLightBg ? 'rgba(19, 23, 34, 0.45)' : 'rgba(209, 212, 220, 0.2)';
+      const dividerCol = isLightBg ? 'rgba(19, 23, 34, 0.25)' : 'rgba(255, 255, 255, 0.22)';
 
       const hasCountdown = Boolean(livePriceBadge.countdownText && livePriceBadge.countdownText.trim().length > 0);
       const row1H = Math.round(18 * scale);
@@ -883,7 +883,7 @@ export function captureChartComposite(
       traceRoundedRect(plotW, ty, resolvedPriceScaleW, axisTagH, [axisTagR, 0, 0, axisTagR]);
       ctx.fill();
 
-      ctx.fillStyle = '#faf7ef';
+      ctx.fillStyle = '#ffffff';
       ctx.font = `800 ${Math.round(9.5 * scale)}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
@@ -911,8 +911,8 @@ export function captureChartComposite(
     const stripW = Math.min(plotW - padX * 2, Math.ceil(innerPad * 2 + sideW + gapW + detailW));
     const r = Math.round(7 * scale);
 
-    ctx.fillStyle = isDark ? 'rgba(23, 21, 19, 0.95)' : 'rgba(250, 247, 239, 0.95)';
-    ctx.strokeStyle = isDark ? '#302b26' : '#ded6c5';
+    ctx.fillStyle = isDark ? 'rgba(23, 21, 19, 0.95)' : 'rgba(255, 255, 255, 0.95)';
+    ctx.strokeStyle = isDark ? '#2a2e39' : '#e5e5e5';
     ctx.lineWidth = Math.max(1, 1 * scale);
     traceRoundedRect(padX, stripY, stripW, stripH, [r, r, r, r]);
     ctx.fill();
@@ -925,7 +925,7 @@ export function captureChartComposite(
     ctx.fillText(sideText, padX + innerPad, stripY + stripH / 2);
 
     ctx.font = `600 ${fontPx}px "JetBrains Mono", monospace`;
-    ctx.fillStyle = isDark ? '#a69e91' : '#716d66';
+    ctx.fillStyle = isDark ? '#8a8a8a' : '#737373';
     ctx.fillText(detailText, padX + innerPad + sideW + gapW, stripY + stripH / 2);
     ctx.restore();
   }
@@ -982,7 +982,7 @@ export function captureChartComposite(
 
     // 2. Timeframe (plain text accent, no box)
     ctx.font = `800 ${Math.round(11 * scale)}px 'Plus Jakarta Sans', system-ui, sans-serif`;
-    drawCleanText(tfLabel, curX, row1Y, '#eb440f');
+    drawCleanText(tfLabel, curX, row1Y, '#ea580c');
     curX += ctx.measureText(tfLabel).width;
 
     // 3. Live Price & % Change (if fits cleanly within chart plot area before price scale)
@@ -1066,8 +1066,8 @@ export function captureChartComposite(
 
     ctx.save();
     ctx.globalAlpha = 0.85;
-    const inkColor = isDark ? '#f6f2e9' : '#0a0a0a';
-    const accentColor = '#eb440f';
+    const inkColor = isDark ? '#ffffff' : '#0a0a0a';
+    const accentColor = '#ea580c';
 
     // 1. M Left Vertical Stem
     ctx.fillStyle = inkColor;

@@ -184,7 +184,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
 
     if (isLoading && !model.hasData) {
       return (
-        <div aria-busy="true" aria-label="Memuat grafik indikator" className="h-[78px] w-full rounded-lg border border-dashed border-[#ded6c5] dark:border-[#302b26] bg-[#f4efe4]/60 dark:bg-[#191613]/60 flex items-center justify-center px-3 pointer-events-none">
+        <div aria-busy="true" aria-label="Memuat grafik indikator" className="h-[78px] w-full rounded-lg border border-dashed border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f0f0f0]/60 dark:bg-[#1e222d]/60 flex items-center justify-center px-3 pointer-events-none">
           <div className="w-full space-y-1.5">
             <div className="h-2 mfx-skeleton rounded-full w-3/4 mx-auto" />
             <div className="h-8 mfx-skeleton mfx-skeleton-accent rounded-lg w-full" />
@@ -195,7 +195,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
 
     if (!model.hasData) {
       return (
-        <div className="relative h-[78px] w-full rounded-lg overflow-hidden border border-dashed border-[#ded6c5] dark:border-[#302b26] bg-[#f4efe4]/55 dark:bg-[#191613]/55 flex items-center justify-center px-4 text-center pointer-events-none">
+        <div className="relative h-[78px] w-full rounded-lg overflow-hidden border border-dashed border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f0f0f0]/55 dark:bg-[#1e222d]/55 flex items-center justify-center px-4 text-center pointer-events-none">
           <svg
             viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
             className="absolute inset-0 w-full h-full opacity-45"
@@ -209,7 +209,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
               stroke="currentColor"
               strokeWidth="0.6"
               strokeDasharray="2 4"
-              className="text-[#c8bfa9] dark:text-[#352f29]"
+              className="text-[#e5e5e5] dark:text-[#363a45]"
             />
             <line
               x1={PAD_L}
@@ -219,7 +219,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
               stroke="currentColor"
               strokeWidth="0.9"
               strokeDasharray="3 3"
-              className="text-[#b8ae96] dark:text-[#453e37]"
+              className="text-[#e5e5e5] dark:text-[#404040]"
             />
             <line
               x1={PAD_L}
@@ -229,10 +229,10 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
               stroke="currentColor"
               strokeWidth="0.6"
               strokeDasharray="2 4"
-              className="text-[#c8bfa9] dark:text-[#352f29]"
+              className="text-[#e5e5e5] dark:text-[#363a45]"
             />
           </svg>
-          <span className="relative z-10 text-[10px] font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91]">
+          <span className="relative z-10 text-[10px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
             {emptyLabel}
           </span>
         </div>
@@ -321,7 +321,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
                 stroke="currentColor"
                 strokeWidth="0.6"
                 strokeDasharray="2 4"
-                className="text-[#ded6c5] dark:text-[#2e2924]"
+                className="text-[#e5e5e5] dark:text-[#2a2e39]"
               />
             );
           })}
@@ -339,7 +339,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
                 stroke="currentColor"
                 strokeWidth="0.5"
                 strokeDasharray="2 4"
-                className="text-[#e7e0d2] dark:text-[#26221e]"
+                className="text-[#f0f0f0] dark:text-[#2a2e39]"
               />
             );
           })}
@@ -353,7 +353,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
             stroke="currentColor"
             strokeWidth="0.9"
             strokeDasharray="3 3"
-            className="text-[#b8ae96] dark:text-[#4e463e]"
+            className="text-[#e5e5e5] dark:text-[#404040]"
           />
 
           {/* Area under equity curve */}
@@ -379,7 +379,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
                 cy={peakCoord.y}
                 r="2.6"
                 fill="#ea580c"
-                stroke="#faf7ef"
+                stroke="#ffffff"
                 strokeWidth="1"
               />
             </g>
@@ -394,7 +394,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
                 cy={lastCoord.y}
                 r="3.2"
                 fill={isPositive ? '#10b981' : '#f43f5e'}
-                stroke="#faf7ef"
+                stroke="#ffffff"
                 strokeWidth="1.2"
               />
             </g>
@@ -404,14 +404,14 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
           <text
             x={PAD_L + PLOT_W + 6}
             y={PAD_T + 7}
-            className="fill-[#716d66] dark:fill-[#9c9487] text-[8.5px] font-mono-num"
+            className="fill-[#737373] dark:fill-[#8a8a8a] text-[8.5px] font-mono-num"
           >
             {formatCompactAxisPips(model.maxPips)}
           </text>
           <text
             x={PAD_L + PLOT_W + 6}
             y={Math.min(PAD_T + PLOT_H - 1, Math.max(PAD_T + 15, model.zeroY + 3))}
-            className="fill-[#8c8478] dark:fill-[#7c7469] text-[8.5px] font-mono-num"
+            className="fill-[#737373] dark:fill-[#737373] text-[8.5px] font-mono-num"
           >
             0p
           </text>
@@ -429,7 +429,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
           <text
             x={PAD_L}
             y={VIEW_H - 3}
-            className="fill-[#8c8478] dark:fill-[#8e8679] text-[8.5px] font-mono-num"
+            className="fill-[#737373] dark:fill-[#737373] text-[8.5px] font-mono-num"
           >
             {model.startLabel}
           </text>
@@ -437,7 +437,7 @@ export const IndicatorCardEquityGraph: React.FC<IndicatorCardEquityGraphProps> =
             x={PAD_L + PLOT_W}
             y={VIEW_H - 3}
             textAnchor="end"
-            className="fill-[#8c8478] dark:fill-[#8e8679] text-[8.5px] font-mono-num"
+            className="fill-[#737373] dark:fill-[#737373] text-[8.5px] font-mono-num"
           >
             {model.endLabel}
           </text>

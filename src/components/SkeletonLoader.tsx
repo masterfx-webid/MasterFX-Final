@@ -84,7 +84,7 @@ export const SignalsCardListSkeleton: React.FC<{ count?: number; compact?: boole
 
         {/* Footer strip */}
         {!compact && (
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
             <div className="flex items-center gap-1.5">
               <SkeletonBox className="h-5 w-14 rounded-md" />
               <SkeletonBox className="h-5 w-12 rounded-md" />
@@ -151,7 +151,7 @@ export const NewsFeedSkeleton: React.FC<{ count?: number }> = ({ count = 5 }) =>
           <SkeletonLine className="h-3 w-full" />
           <SkeletonLine className="h-3 w-5/6" />
         </div>
-        <div className="flex items-center justify-between pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+        <div className="flex items-center justify-between pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
           <SkeletonLine className="h-2.5 w-24" />
           <SkeletonLine className="h-3 w-20" accent />
         </div>
@@ -162,7 +162,7 @@ export const NewsFeedSkeleton: React.FC<{ count?: number }> = ({ count = 5 }) =>
 
 export const ArticleDetailSkeleton: React.FC = () => (
   <div aria-busy="true" aria-label="Memuat isi berita" className="space-y-4 py-1">
-    <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#e5ded1] dark:border-[#302b26]">
+    <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
       <div className="flex items-center gap-2">
         <SkeletonLine className="h-3.5 w-20" />
         <SkeletonLine className="h-3.5 w-14" />
@@ -178,7 +178,7 @@ export const ArticleDetailSkeleton: React.FC = () => (
         <SkeletonBox className="h-8 w-28 rounded-xl" />
         <SkeletonBox className="h-8 w-32 rounded-xl" />
       </div>
-      <div className="flex items-center justify-between pt-2 border-t border-[#e5ded1] dark:border-[#302b26]">
+      <div className="flex items-center justify-between pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
         <SkeletonLine className="h-3 w-28" />
         <SkeletonLine className="h-3 w-24" />
       </div>
@@ -362,7 +362,7 @@ export const LiveTvPlayerSkeleton: React.FC = () => (
   <div
     aria-busy="true"
     aria-label="Memuat siaran langsung"
-    className="w-full h-full flex flex-col justify-between p-4 bg-[#141210]"
+    className="w-full h-full flex flex-col justify-between p-4 bg-[#131722]"
   >
     <div className="flex items-center justify-between">
       <div className="flex items-center gap-2">
@@ -495,7 +495,7 @@ export const BrokerSearchSkeleton: React.FC<{ count?: number }> = ({ count = 4 }
 export const DonationMetricsSkeleton: React.FC = () => (
   <div aria-busy="true" aria-label="Memuat ringkasan donasi" className="space-y-3.5">
     <SkeletonBox className="h-11 w-52 mx-auto rounded-xl" />
-    <div className="grid grid-cols-2 gap-3 border-y border-[#ded6c5] dark:border-[#302b26] py-3">
+    <div className="grid grid-cols-2 gap-3 border-y border-[#e5e5e5] dark:border-[#2a2e39] py-3">
       {[0, 1].map((i) => (
         <div key={i} className="space-y-1.5 flex flex-col items-center">
           <SkeletonLine className="h-2.5 w-24" />
@@ -531,7 +531,7 @@ export const ChartCanvasSkeleton: React.FC<{
         paddingBottom: dynamicBottomPadding,
         ...(dynamicTopPadding ? { paddingTop: dynamicTopPadding } : {}),
       }}
-      className="w-full h-full flex flex-col justify-between px-4 sm:px-6 pt-[calc(118px+env(safe-area-inset-top,0px))] sm:pt-[calc(126px+env(safe-area-inset-top,0px))] bg-[#f6f2e9] dark:bg-[#0f0e0d] select-none"
+      className="w-full h-full flex flex-col justify-between px-4 sm:px-6 pt-[calc(118px+env(safe-area-inset-top,0px))] sm:pt-[calc(126px+env(safe-area-inset-top,0px))] bg-[#ffffff] dark:bg-[#131722] select-none"
     >
       {/* Simulated Candlestick Field + Price Axis */}
       <div className="flex-1 flex items-end gap-3 py-2 sm:py-4 min-h-0">
@@ -568,7 +568,7 @@ export const ChartCanvasSkeleton: React.FC<{
         </div>
 
         {/* Simulated Right Price Axis */}
-        <div className="w-14 sm:w-16 h-full flex flex-col justify-between py-2 border-l border-[#ded6c5]/70 dark:border-[#302b26]/70 pl-2">
+        <div className="w-14 sm:w-16 h-full flex flex-col justify-between py-2 border-l border-[#e5e5e5]/70 dark:border-[#2a2e39]/70 pl-2">
           {Array.from({ length: 6 }).map((_, idx) => (
             <SkeletonLine
               key={idx}
@@ -583,7 +583,7 @@ export const ChartCanvasSkeleton: React.FC<{
       <div className="flex items-center justify-center pt-2 shrink-0">
         <div className="fintech-capsule rounded-full px-3.5 py-1.5 sm:px-4 sm:py-2 flex items-center gap-2 max-w-full">
           <span className="w-2 h-2 rounded-full bg-[#ea580c] dark:bg-[#fb923c] animate-pulse shrink-0" />
-          <span className="text-[10px] sm:text-[11px] font-mono-num font-bold uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+          <span className="text-[10px] sm:text-[11px] font-mono-num font-bold uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
             Memuat Data Chart Live...
           </span>
         </div>

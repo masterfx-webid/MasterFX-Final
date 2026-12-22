@@ -129,10 +129,10 @@ export const ReplayBar: React.FC<ReplayBarProps> = React.memo(({
               className={`w-9 h-9 rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 active:scale-95 border ${
                 isCutMode
                   ? BTN_ACTIVE_FINTECH
-                  : 'bg-[#f4efe4] dark:bg-[#221f1b] hover:bg-[#ede7db] dark:hover:bg-[#2c2722] text-[#121110] dark:text-[#f5f2eb] border-[#ded6c5] dark:border-[#36312b]'
+                  : 'bg-[#f0f0f0] dark:bg-[#2a2e39] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#363a45]'
               }`}
             >
-              <Scissors className={`w-3.5 h-3.5 ${isCutMode ? 'text-[#faf7ef]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />
+              <Scissors className={`w-3.5 h-3.5 ${isCutMode ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />
             </button>
 
             {/* 2. Speed Pill Selector */}
@@ -147,7 +147,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = React.memo(({
                 className={`w-9 h-9 rounded-full text-[10.5px] font-mono-num font-black uppercase transition-all cursor-pointer flex items-center justify-center active:scale-95 border ${
                   isSpeedOpen
                     ? BTN_ACTIVE_FINTECH
-                    : 'bg-[#f4efe4] dark:bg-[#221f1b] hover:bg-[#ede7db] dark:hover:bg-[#2c2722] text-[#121110] dark:text-[#f5f2eb] border-[#ded6c5] dark:border-[#36312b]'
+                    : 'bg-[#f0f0f0] dark:bg-[#2a2e39] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#363a45]'
                 }`}
               >
                 <span>{currentSpeedOption.label}</span>
@@ -162,7 +162,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = React.memo(({
               disabled={isAtStart}
               title="Mundur 1 Bar / Candle"
               aria-label="Mundur 1 Bar"
-              className="w-9 h-9 rounded-full transition-colors cursor-pointer flex items-center justify-center shrink-0 hover:bg-[#ede7db] dark:hover:bg-[#2c2722] active:scale-95 border border-[#ded6c5] dark:border-[#36312b] bg-[#faf7ef] dark:bg-[#221f1b] text-[#121110] dark:text-[#f5f2eb] disabled:opacity-30 disabled:pointer-events-none"
+              className="w-9 h-9 rounded-full transition-colors cursor-pointer flex items-center justify-center shrink-0 hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] active:scale-95 border border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] disabled:opacity-30 disabled:pointer-events-none"
             >
               <StepBack className="w-3.5 h-3.5" />
             </button>
@@ -204,7 +204,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = React.memo(({
               disabled={isAtEnd}
               title="Maju 1 Bar / Candle"
               aria-label="Maju 1 Bar"
-              className="w-9 h-9 rounded-full transition-colors cursor-pointer flex items-center justify-center shrink-0 hover:bg-[#ede7db] dark:hover:bg-[#2c2722] active:scale-95 border border-[#ded6c5] dark:border-[#36312b] bg-[#faf7ef] dark:bg-[#221f1b] text-[#121110] dark:text-[#f5f2eb] disabled:opacity-30 disabled:pointer-events-none"
+              className="w-9 h-9 rounded-full transition-colors cursor-pointer flex items-center justify-center shrink-0 hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] active:scale-95 border border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] disabled:opacity-30 disabled:pointer-events-none"
             >
               <StepForward className="w-3.5 h-3.5" />
             </button>
@@ -216,7 +216,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = React.memo(({
               onClick={onJumpToRealtime}
               title="Lompat ke Data Terkini (Real-time)"
               aria-label="Lompat ke Data Terkini"
-              className="w-9 h-9 rounded-full shrink-0 flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors cursor-pointer hover:bg-[#ede7db] dark:hover:bg-[#2c2722] active:scale-95 border border-[#ded6c5] dark:border-[#36312b] bg-[#faf7ef] dark:bg-[#221f1b]"
+              className="w-9 h-9 rounded-full shrink-0 flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors cursor-pointer hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] active:scale-95 border border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#2a2e39]"
             >
               <FastForward className="w-3.5 h-3.5" />
             </button>
@@ -228,7 +228,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = React.memo(({
               onClick={onCloseReplay}
               title="Tutup Mode Bar Replay"
               aria-label="Tutup Mode Bar Replay"
-              className="w-9 h-9 rounded-full shrink-0 fintech-pill-primary hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] active:scale-95 flex items-center justify-center transition-all cursor-pointer"
+              className="w-9 h-9 rounded-full shrink-0 fintech-pill-primary hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] active:scale-95 flex items-center justify-center transition-all cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -252,7 +252,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = React.memo(({
             }}
             className="pointer-events-auto z-50 fintech-popover rounded-2xl p-1.5 w-[188px] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]"
           >
-            <div className="px-3 py-1.5 mb-0.5 text-[10px] font-mono-num font-black uppercase tracking-wide text-[#716d66] dark:text-[#a69e91] border-b border-[#ded6c5] dark:border-[#302b26]">
+            <div className="px-3 py-1.5 mb-0.5 text-[10px] font-mono-num font-black uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] border-b border-[#e5e5e5] dark:border-[#2a2e39]">
               KECEPATAN REPLAY
             </div>
             {SPEED_OPTIONS.map((opt) => {
@@ -268,11 +268,11 @@ export const ReplayBar: React.FC<ReplayBarProps> = React.memo(({
                   className={`w-full text-left px-3 py-1.5 rounded-xl text-xs font-mono-num font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer bg-transparent ${
                     isSelected
                       ? BTN_TAB_ACTIVE_FINTECH
-                      : 'text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ede7db]/60 dark:hover:bg-[#26221e] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                      : 'text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0]/60 dark:hover:bg-[#2a2e39] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                   }`}
                 >
                   <span>{opt.label}</span>
-                  <span className={`text-[10px] whitespace-nowrap ${isSelected ? 'opacity-85' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                  <span className={`text-[10px] whitespace-nowrap ${isSelected ? 'opacity-85' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                     {opt.desc}
                   </span>
                 </button>

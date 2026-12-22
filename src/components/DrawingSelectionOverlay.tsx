@@ -878,18 +878,18 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
 
   const lineBarColor =
     isTableTool && annCfg
-      ? annCfg.textBorderColor || '#716d66'
-      : selectedStroke.color || '#716d66';
+      ? annCfg.textBorderColor || '#737373'
+      : selectedStroke.color || '#737373';
 
   const activeFillBarColor = (() => {
     if (isAnnotationTool && annCfg) {
-      if (toolId === 'flag' || toolId === 'signpost') return selectedStroke.color || '#716d66';
-      return annCfg.textBgColor || selectedStroke.fillColor || '#121110';
+      if (toolId === 'flag' || toolId === 'signpost') return selectedStroke.color || '#737373';
+      return annCfg.textBgColor || selectedStroke.fillColor || '#131722';
     }
     if (toolId === 'parallel_channel' && channelCfg) {
-      return channelCfg.backgroundColor || selectedStroke.fillColor || selectedStroke.color || '#716d66';
+      return channelCfg.backgroundColor || selectedStroke.fillColor || selectedStroke.color || '#737373';
     }
-    return selectedStroke.fillColor || selectedStroke.color || '#716d66';
+    return selectedStroke.fillColor || selectedStroke.color || '#737373';
   })();
 
   const activeFillOpacity = (() => {
@@ -900,7 +900,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
 
   const textBarColor =
     selectedStroke.textColor ||
-    (toolId === 'comment' || toolId === 'price_label' || toolId === 'price_note' ? '#faf7ef' : selectedStroke.color || '#121110');
+    (toolId === 'comment' || toolId === 'price_label' || toolId === 'price_note' ? '#ffffff' : selectedStroke.color || '#131722');
 
   const currentFontSize =
     selectedStroke.fontSize ??
@@ -1059,7 +1059,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
           >
             <span
               className={`w-3.5 h-3.5 ${shapeCls} border-[2px] transition-transform active:scale-125 ${
-                isDarkTheme ? 'bg-[#171513]' : 'bg-[#faf7ef]'
+                isDarkTheme ? 'bg-[#1e222d]' : 'bg-[#ffffff]'
               }`}
               style={{ borderColor: ringColor }}
             />
@@ -1075,7 +1075,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         className={`absolute top-0 left-0 will-change-transform rounded-xl transition-opacity duration-150 ease-out max-w-[calc(100%-16px)] fintech-capsule ${
-          isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]'
+          isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]'
         } ${
           isToolbarVisible
             ? 'opacity-100 pointer-events-auto'
@@ -1094,7 +1094,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
             title="Geser toolbar"
             aria-label="Geser toolbar"
             onPointerDown={handleToolbarGripPointerDown}
-            className="px-2 flex items-center justify-center text-[#716d66] dark:text-[#a69e91] cursor-grab active:cursor-grabbing touch-none shrink-0"
+            className="px-2 flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] cursor-grab active:cursor-grabbing touch-none shrink-0"
           >
             <GripVertical className="w-3.5 h-3.5" />
           </button>
@@ -1139,8 +1139,8 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
               >
                 <Type className="w-3.5 h-3.5" />
                 <span
-                  className="w-4 h-[3px] rounded-full border border-black/15 dark:border-[#f5f2eb]/15"
-                  style={{ backgroundColor: positionCfg.textColor || '#faf7ef' }}
+                  className="w-4 h-[3px] rounded-full border border-black/15 dark:border-[#d4d4d4]/15"
+                  style={{ backgroundColor: positionCfg.textColor || '#ffffff' }}
                 />
               </button>
 
@@ -1247,7 +1247,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                   isPitchforkTool && pitchforkCfg && !pitchforkCfg.useOneColor
                     ? {
                         background:
-                          'linear-gradient(90deg, #121110 0%, #716d66 25%, #059669 50%, #ea580c 75%, #fb923c 100%)',
+                          'linear-gradient(90deg, #131722 0%, #737373 25%, #059669 50%, #ea580c 75%, #fb923c 100%)',
                       }
                     : { backgroundColor: lineBarColor }
                 }
@@ -1273,7 +1273,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
             >
               <Type className="w-3.5 h-3.5" />
               <span
-                className="w-4 h-[3px] rounded-full border border-black/15 dark:border-[#f5f2eb]/15"
+                className="w-4 h-[3px] rounded-full border border-black/15 dark:border-[#d4d4d4]/15"
                 style={{ backgroundColor: textBarColor }}
               />
             </button>
@@ -1307,7 +1307,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                 title="Tambah Kolom"
                 aria-label="Tambah Kolom"
                 onClick={handleAddTableColumn}
-                className="px-2.5 flex items-center justify-center hover:bg-[#ede7db] dark:hover:bg-[#201d1a] cursor-pointer shrink-0 transition-colors"
+                className="px-2.5 flex items-center justify-center hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] cursor-pointer shrink-0 transition-colors"
               >
                 <AddColIcon className="w-4 h-4" />
               </button>
@@ -1316,7 +1316,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                 title="Tambah Baris"
                 aria-label="Tambah Baris"
                 onClick={handleAddTableRow}
-                className="px-2.5 flex items-center justify-center hover:bg-[#ede7db] dark:hover:bg-[#201d1a] cursor-pointer shrink-0 transition-colors"
+                className="px-2.5 flex items-center justify-center hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] cursor-pointer shrink-0 transition-colors"
               >
                 <AddRowIcon className="w-4 h-4" />
               </button>
@@ -1395,7 +1395,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                 setActivePopover('none');
                 onOpenSettings('style');
               }}
-              className="px-2 flex items-center justify-center hover:bg-[#ede7db] dark:hover:bg-[#201d1a] hover:text-[#ea580c] cursor-pointer shrink-0 transition-colors"
+              className="px-2 flex items-center justify-center hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#ea580c] cursor-pointer shrink-0 transition-colors"
             >
               <Settings className="w-3.5 h-3.5" />
             </button>
@@ -1407,7 +1407,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
             title="Hapus Gambar"
             aria-label="Hapus Gambar"
             onClick={() => onDeleteStroke(selectedStroke.id)}
-            className="px-2.5 flex items-center justify-center text-[#716d66] dark:text-[#a69e91] hover:text-[#dc2626] bg-transparent cursor-pointer transition-colors shrink-0"
+            className="px-2.5 flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] hover:text-[#dc2626] bg-transparent cursor-pointer transition-colors shrink-0"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -1481,7 +1481,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                   className={`px-2.5 py-1 text-[11px] font-mono-num font-bold border rounded-lg cursor-pointer transition-colors ${
                     active
                       ? BTN_ACTIVE_FINTECH
-                      : 'fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
+                      : 'fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
                   }`}
                 >
                   {sz}
@@ -1516,7 +1516,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                   className={`px-2.5 py-1 text-[11px] font-mono-num font-bold border rounded-lg cursor-pointer transition-colors ${
                     active
                       ? BTN_ACTIVE_FINTECH
-                      : 'fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
+                      : 'fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
                   }`}
                 >
                   {w}px
@@ -1547,7 +1547,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                   className={`px-2.5 py-1 text-[11px] font-bold border rounded-lg cursor-pointer transition-colors flex items-center gap-1.5 ${
                     active
                       ? BTN_ACTIVE_FINTECH
-                      : 'fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
+                      : 'fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
                   }`}
                 >
                   <LineStyleIcon styleType={st.id} className="w-3.5 h-3.5 shrink-0" />
@@ -1566,7 +1566,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
           >
             <div className="space-y-1">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                   Teks Label
                 </span>
                 <button
@@ -1600,14 +1600,14 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                 placeholder="Tambahkan teks..."
                 className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-medium focus:border-[#ea580c] focus:outline-none ${
                   isDarkTheme
-                    ? 'border-[#3a342e] bg-[#201d1a] text-[#f5f2eb]'
-                    : 'border-[#ded6c5] bg-[#f4efe4] text-[#121110]'
+                    ? 'border-[#363a45] bg-[#2a2e39] text-[#e5e5e5]'
+                    : 'border-[#e5e5e5] bg-[#f0f0f0] text-[#131722]'
                 }`}
               />
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-0.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                 Warna Teks
               </span>
               <button
@@ -1620,12 +1620,12 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                 }}
                 className={`h-8 px-2.5 rounded-lg border flex items-center gap-2 text-xs font-semibold cursor-pointer ${
                   isDarkTheme
-                    ? 'border-[#3a342e] bg-[#201d1a] text-[#f5f2eb]'
-                    : 'border-[#ded6c5] bg-[#f4efe4] text-[#121110]'
+                    ? 'border-[#363a45] bg-[#2a2e39] text-[#e5e5e5]'
+                    : 'border-[#e5e5e5] bg-[#f0f0f0] text-[#131722]'
                 }`}
               >
                 <span
-                  className="w-4 h-4 rounded-[4px] border border-black/15 dark:border-[#f5f2eb]/15 shrink-0"
+                  className="w-4 h-4 rounded-[4px] border border-black/15 dark:border-[#d4d4d4]/15 shrink-0"
                   style={{ backgroundColor: textBarColor }}
                 />
                 <span>Ubah Warna</span>
@@ -1810,17 +1810,16 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[200] flex flex-col justify-end bg-[#121110]/65 pointer-events-auto select-none font-['Plus_Jakarta_Sans',sans-serif]"
+            className="fixed inset-0 z-[200] flex flex-col justify-end bg-[#131722]/65 pointer-events-auto select-none font-['Plus_Jakarta_Sans',sans-serif]"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => setShowMoreSheet(false)}
           >
             <div
               onClick={(e) => e.stopPropagation()}
               className={`relative w-full max-w-xl mx-auto rounded-t-2xl sm:rounded-2xl sm:mb-4 border-b-0 sm:border-b fintech-sheet flex flex-col max-h-[85dvh] overflow-hidden ${
-                isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]'
+                isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]'
               }`}
             >
-              <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-10 editorial-ledger-lines z-0" />
 
               {/* Floating Split Capsule Header */}
               <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
@@ -1840,7 +1839,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                       type="button"
                       onClick={() => setMoreSubView('main')}
                       aria-label="Kembali"
-                      className="w-[38px] h-[38px] rounded-full fintech-pill-inactive text-[#ea580c] dark:text-[#fb923c] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#faf7ef] flex items-center justify-center transition-colors cursor-pointer active:scale-95 shrink-0"
+                      className="w-[38px] h-[38px] rounded-full fintech-pill-inactive text-[#ea580c] dark:text-[#fb923c] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#ffffff] flex items-center justify-center transition-colors cursor-pointer active:scale-95 shrink-0"
                     >
                       <ArrowLeft className="w-4 h-4" />
                     </button>
@@ -1867,7 +1866,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                   onClick={() => setShowMoreSheet(false)}
                   aria-label="Tutup menu opsi gambar"
                   title="Tutup"
-                  className="pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule text-[#716d66] dark:text-[#a69e91] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#faf7ef] flex items-center justify-center transition-colors cursor-pointer active:scale-95 shrink-0"
+                  className="pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule text-[#737373] dark:text-[#8a8a8a] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#ffffff] flex items-center justify-center transition-colors cursor-pointer active:scale-95 shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1878,7 +1877,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                 style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))' }}
               >
                 {moreSubView === 'main' && (
-                  <div className="divide-y divide-[#ded6c5] dark:divide-[#302b26] text-[13.5px] font-medium">
+                  <div className="divide-y divide-[#e5e5e5] dark:divide-[#2a2e39] text-[13.5px] font-medium">
                     {/* Group 1: Template, Urutan visual, Visibilitas interval, Pohon Objek */}
                     <div className="py-1.5 px-2 space-y-0.5">
                       <button
@@ -1886,29 +1885,29 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                         onClick={() => {
                           setMoreSubView('template');
                         }}
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-3 min-w-0">
-                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                             <TemplateGridPlusIcon className="w-4 h-4" />
                           </span>
                           <span className="truncate">Template</span>
                         </span>
-                        <ChevronRight className="w-4 h-4 shrink-0 text-[#716d66] dark:text-[#a69e91]" />
+                        <ChevronRight className="w-4 h-4 shrink-0 text-[#737373] dark:text-[#8a8a8a]" />
                       </button>
 
                       <button
                         type="button"
                         onClick={() => setMoreSubView('visual_order')}
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-3 min-w-0">
-                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                             <Layers className="w-4 h-4" />
                           </span>
                           <span className="truncate">Urutan visual</span>
                         </span>
-                        <ChevronRight className="w-4 h-4 shrink-0 text-[#716d66] dark:text-[#a69e91]" />
+                        <ChevronRight className="w-4 h-4 shrink-0 text-[#737373] dark:text-[#8a8a8a]" />
                       </button>
 
                       <button
@@ -1917,15 +1916,15 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                           setShowMoreSheet(false);
                           onOpenSettings('visibility');
                         }}
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-3 min-w-0">
-                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                             <Clock className="w-4 h-4" />
                           </span>
                           <span className="truncate">Visibilitas interval</span>
                         </span>
-                        <ChevronRight className="w-4 h-4 shrink-0 text-[#716d66] dark:text-[#a69e91]" />
+                        <ChevronRight className="w-4 h-4 shrink-0 text-[#737373] dark:text-[#8a8a8a]" />
                       </button>
 
                       {onOpenObjectTree && (
@@ -1935,15 +1934,15 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                             setShowMoreSheet(false);
                             onOpenObjectTree();
                           }}
-                          className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                          className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                         >
                           <span className="flex items-center gap-3 min-w-0">
-                            <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                            <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                               <ListTree className="w-4 h-4" />
                             </span>
                             <span className="truncate">Objek...</span>
                           </span>
-                          <ChevronRight className="w-4 h-4 shrink-0 text-[#716d66] dark:text-[#a69e91]" />
+                          <ChevronRight className="w-4 h-4 shrink-0 text-[#737373] dark:text-[#8a8a8a]" />
                         </button>
                       )}
                     </div>
@@ -1956,10 +1955,10 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                           setShowMoreSheet(false);
                           onDuplicateStroke(selectedStroke);
                         }}
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-3 min-w-0">
-                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                             <Copy className="w-4 h-4" />
                           </span>
                           <span className="truncate">Duplikat</span>
@@ -1969,10 +1968,10 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                       <button
                         type="button"
                         onClick={onCycleMagnetMode}
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-3 min-w-0">
-                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                             <Magnet className="w-4 h-4" />
                           </span>
                           <span className="truncate">Magnet OHLC</span>
@@ -1980,8 +1979,8 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                         <span
                           className={`text-[11px] font-mono-num font-bold uppercase tracking-wider shrink-0 px-2 py-0.5 rounded-md ${
                             magnetMode !== 'off'
-                              ? 'bg-[#ebe3d3]/92 dark:bg-[#f5f2eb]/16 text-[#ea580c] dark:text-[#fb923c] border border-[#c8beaa] dark:border-[#f5f2eb]/20'
-                              : 'text-[#716d66] dark:text-[#a69e91]'
+                              ? 'bg-[#f0f0f0]/92 dark:bg-[#d4d4d4]/16 text-[#ea580c] dark:text-[#fb923c] border border-[#d4d4d4] dark:border-[#d4d4d4]/20'
+                              : 'text-[#737373] dark:text-[#8a8a8a]'
                           }`}
                         >
                           {magnetLabel}
@@ -1997,14 +1996,14 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                           onUpdateStroke({ ...selectedStroke, locked: !selectedStroke.locked });
                           setShowMoreSheet(false);
                         }}
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-3 min-w-0">
                           <span
                             className={`w-5 h-5 flex items-center justify-center shrink-0 ${
                               selectedStroke.locked
                                 ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                : 'text-[#716d66] dark:text-[#a69e91]'
+                                : 'text-[#737373] dark:text-[#8a8a8a]'
                             }`}
                           >
                             {selectedStroke.locked ? (
@@ -2025,10 +2024,10 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                           onUpdateStroke({ ...selectedStroke, hidden: true });
                           setShowMoreSheet(false);
                         }}
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-3 min-w-0">
-                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                             <EyeOff className="w-4 h-4" />
                           </span>
                           <span className="truncate">Sembunyikan</span>
@@ -2060,15 +2059,15 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                           setShowMoreSheet(false);
                           onOpenSettings('style');
                         }}
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer font-semibold"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer font-semibold"
                       >
                         <span className="flex items-center gap-3 min-w-0">
-                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                             <Settings className="w-4 h-4" />
                           </span>
                           <span className="truncate">Pengaturan...</span>
                         </span>
-                        <ChevronRight className="w-4 h-4 shrink-0 text-[#716d66] dark:text-[#a69e91]" />
+                        <ChevronRight className="w-4 h-4 shrink-0 text-[#737373] dark:text-[#8a8a8a]" />
                       </button>
                     </div>
                   </div>
@@ -2109,10 +2108,10 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                         onBringToFront(selectedStroke.id);
                         setShowMoreSheet(false);
                       }}
-                      className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                      className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                     >
                       <span className="flex items-center gap-3 min-w-0">
-                        <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                        <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                           <ArrowUpToLine className="w-4 h-4" />
                         </span>
                         <span className="truncate">Bawa ke Depan</span>
@@ -2125,10 +2124,10 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                           onBringForward(selectedStroke.id);
                           setShowMoreSheet(false);
                         }}
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-3 min-w-0">
-                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                             <ArrowUp className="w-4 h-4" />
                           </span>
                           <span className="truncate">Naikkan Selapis</span>
@@ -2142,10 +2141,10 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                           onSendBackward(selectedStroke.id);
                           setShowMoreSheet(false);
                         }}
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-3 min-w-0">
-                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                          <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                             <ArrowDown className="w-4 h-4" />
                           </span>
                           <span className="truncate">Turunkan Selapis</span>
@@ -2158,10 +2157,10 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
                         onSendToBack(selectedStroke.id);
                         setShowMoreSheet(false);
                       }}
-                      className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#ede7db] dark:hover:bg-[#201d1a] transition-colors cursor-pointer"
+                      className="w-full px-3 py-2.5 min-h-[44px] rounded-lg flex items-center justify-between gap-3 text-left hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer"
                     >
                       <span className="flex items-center gap-3 min-w-0">
-                        <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#716d66] dark:text-[#a69e91]">
+                        <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#737373] dark:text-[#8a8a8a]">
                           <ArrowDownToLine className="w-4 h-4" />
                         </span>
                         <span className="truncate">Kirim ke Belakang</span>

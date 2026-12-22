@@ -503,21 +503,20 @@ export const BacktestChartOrderSheet: React.FC<BacktestChartOrderSheetProps> = (
     []
   );
 
-  const textPrimary = isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]';
-  const cardBg = isDarkTheme ? 'bg-[#171513]' : 'bg-[#faf7ef]';
+  const textPrimary = isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]';
+  const cardBg = isDarkTheme ? 'bg-[#1e222d]' : 'bg-[#ffffff]';
   const subtleBg = isDarkTheme
-    ? 'bg-[#201d1a] hover:bg-[#2a2622] text-[#f5f2eb]'
-    : 'bg-[#ede7db] hover:bg-[#e3dac9] text-[#121110]';
-  const borderCol = isDarkTheme ? 'border-[#302b26]' : 'border-[#ded6c5]';
-  const textMuted = isDarkTheme ? 'text-[#a69e91]' : 'text-[#716d66]';
+    ? 'bg-[#2a2e39] hover:bg-[#2a2e39] text-[#e5e5e5]'
+    : 'bg-[#f0f0f0] hover:bg-[#e5e5e5] text-[#131722]';
+  const borderCol = isDarkTheme ? 'border-[#2a2e39]' : 'border-[#e5e5e5]';
+  const textMuted = isDarkTheme ? 'text-[#8a8a8a]' : 'text-[#737373]';
 
   return (
     <div
       id="backtest_chart_order_sheet"
-      className={`relative w-full max-w-2xl lg:max-w-3xl mx-auto rounded-t-2xl border-t border-x border-b-0 fintech-sheet select-none transition-colors overflow-hidden ${textPrimary}`}
+      className={`relative w-full max-w-2xl lg:max-w-3xl mx-auto rounded-t-[16px] border-t border-x border-b-0 fintech-sheet select-none transition-colors overflow-hidden ${textPrimary}`}
     >
       {/* Subtle Institutional Micro-Grid */}
-      <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-5 editorial-ledger-lines z-0" />
 
       {/* Top Floating Drag Handle + Split-Capsule Header */}
       <div className="relative z-20 px-3 sm:px-4 pt-1.5 pb-2">
@@ -549,8 +548,8 @@ export const BacktestChartOrderSheet: React.FC<BacktestChartOrderSheetProps> = (
           <span
             className={`w-10 h-1 rounded-full transition-colors ${
               isDarkTheme
-                ? 'bg-[#3a342e] group-hover:bg-[#ea580c]'
-                : 'bg-[#d5cbb8] group-hover:bg-[#ea580c]'
+                ? 'bg-[#363a45] group-hover:bg-[#ea580c]'
+                : 'bg-[#e5e5e5] group-hover:bg-[#ea580c]'
             }`}
           />
           <span className={`mt-1 flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase tracking-wider ${textMuted}`}>
@@ -589,7 +588,7 @@ export const BacktestChartOrderSheet: React.FC<BacktestChartOrderSheetProps> = (
             onClick={() => {
               void onCloseOrder();
             }}
-            className="pointer-events-auto relative h-[46px] sm:h-[48px] px-3.5 rounded-full fintech-capsule text-[10.5px] sm:text-[11px] font-mono-num font-bold uppercase tracking-wide flex items-center gap-1.5 cursor-pointer transition-colors text-[#f23645] hover:bg-[#f23645] hover:text-[#faf7ef] hover:border-[#f23645] active:scale-95 shrink-0"
+            className="pointer-events-auto relative h-[46px] sm:h-[48px] px-3.5 rounded-full fintech-capsule text-[10.5px] sm:text-[11px] font-mono-num font-bold uppercase tracking-wide flex items-center gap-1.5 cursor-pointer transition-colors text-[#f23645] hover:bg-[#f23645] hover:text-[#ffffff] hover:border-[#f23645] active:scale-95 shrink-0"
           >
             <XCircle className="w-3.5 h-3.5 shrink-0" />
             <span>{isPending ? 'Batalkan Order' : 'Tutup Order'}</span>
@@ -669,7 +668,7 @@ export const BacktestChartOrderSheet: React.FC<BacktestChartOrderSheetProps> = (
           {!isExpanded && (
             <div
               className={`mt-2 pt-2 border-t border-dashed flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono-num tabular-nums ${
-                isDarkTheme ? 'border-[#302b26]' : 'border-[#ded6c5]'
+                isDarkTheme ? 'border-[#2a2e39]' : 'border-[#e5e5e5]'
               }`}
             >
               <span>
@@ -908,7 +907,7 @@ export const BacktestChartOrderSheet: React.FC<BacktestChartOrderSheetProps> = (
           <button
             type="button"
             onClick={onCancel}
-            className="pointer-events-auto relative h-[46px] sm:h-[48px] px-5 fintech-capsule hover:bg-[#eae3d5] dark:hover:bg-[#2a2621] hover:border-[#cbc1ae] dark:hover:border-[#423b34] text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] font-semibold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer rounded-full active:scale-[0.98] font-mono-num whitespace-nowrap shrink-0"
+            className="pointer-events-auto relative h-[46px] sm:h-[48px] px-5 fintech-capsule hover:bg-[#e6e6e6] dark:hover:bg-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040] text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] font-semibold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer rounded-full active:scale-[0.98] font-mono-num whitespace-nowrap shrink-0"
           >
             Batal
           </button>

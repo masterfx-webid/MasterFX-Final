@@ -642,7 +642,7 @@ export function createSeriesForChartType(
       series = chart.addCustomSeries(new HlcAreaCustomSeries(), {
         highLineColor: bullColor,
         lowLineColor: bearColor,
-        closeLineColor: isDark ? '#f3f4f6' : '#121110',
+        closeLineColor: isDark ? '#f3f4f6' : '#131722',
         upperFillColor: `${bullColor}30`,
         lowerFillColor: `${bearColor}28`,
         lineWidth: mainLineW,

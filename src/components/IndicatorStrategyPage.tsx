@@ -679,9 +679,9 @@ export const StrategyBlueprintSvg: React.FC<{
   };
 
   return (
-    <div className="relative rounded-xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#f6f2e9] dark:bg-[#0f0e0d] px-3 py-2.5 overflow-hidden">
+    <div className="relative rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] px-3 py-2.5 overflow-hidden">
       <div className="flex items-center justify-between mb-1.5 px-0.5">
-        <span className="text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#9c9487]">
+        <span className="text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
           BLUEPRINT STEP {String(activeStep + 1).padStart(2, '0')} / 04
         </span>
         <span className="text-[9.5px] font-mono-num font-semibold text-[#ea580c] dark:text-[#fb923c]">
@@ -690,7 +690,7 @@ export const StrategyBlueprintSvg: React.FC<{
       </div>
       <svg
         viewBox="0 0 300 100"
-        className="w-full h-[112px] sm:h-[132px] text-[#121110] dark:text-[#f5f2eb] overflow-visible"
+        className="w-full h-[112px] sm:h-[132px] text-[#131722] dark:text-[#e5e5e5] overflow-visible"
         aria-hidden="true"
       >
         <defs>
@@ -752,7 +752,7 @@ export const StrategyBlueprintSvg: React.FC<{
         <motion.circle
           r="4.2"
           fill={cursor.color}
-          stroke="#faf7ef"
+          stroke="#ffffff"
           strokeWidth="1.5"
           animate={{ cx: cursor.x, cy: cursor.y }}
           transition={
@@ -837,10 +837,9 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
       animate={prefersReducedMotion ? { opacity: 1 } : { x: '0%', opacity: 1 }}
       exit={prefersReducedMotion ? { opacity: 0 } : { x: '100%', opacity: 0.96 }}
       transition={{ duration: prefersReducedMotion ? 0.12 : 0.24, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-[110] bg-[#f6f2e9] dark:bg-[#0f0e0d] flex flex-col w-full h-full overflow-hidden select-none will-change-transform font-['Plus_Jakarta_Sans',sans-serif]"
+      className="fixed inset-0 z-[110] bg-[#ffffff] dark:bg-[#131722] flex flex-col w-full h-full overflow-hidden select-none will-change-transform font-['Plus_Jakarta_Sans',sans-serif]"
     >
       {/* Subtle Institutional Micro-Grid */}
-      <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-10 editorial-ledger-lines z-0" />
 
       {/* Floating Split-Capsule Top App Bar */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header text-left select-none">
@@ -850,7 +849,7 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer rounded-full"
+              className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer rounded-full"
               title="Kembali ke Daftar Indikator"
               aria-label="Kembali ke Daftar Indikator"
             >
@@ -861,7 +860,7 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase block leading-none mb-0.5 truncate">
                 {guide.ictTerm}
               </span>
-              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                 {item.title}
               </h1>
             </div>
@@ -874,7 +873,7 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
               onClick={item.onOpenSettings}
               title={`Atur parameter ${item.title}`}
               aria-label={`Atur parameter ${item.title}`}
-              className="w-9 h-9 rounded-full flex items-center justify-center fintech-pill-inactive hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] transition-all cursor-pointer active:scale-95"
+              className="w-9 h-9 rounded-full flex items-center justify-center fintech-pill-inactive hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] transition-all cursor-pointer active:scale-95"
             >
               <Settings className="w-4 h-4" />
             </button>
@@ -887,7 +886,7 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
               className={`relative w-12 h-7 p-1 rounded-full transition-colors cursor-pointer flex items-center border active:scale-95 ${
                 item.isActive
                   ? 'bg-[#ea580c] border-[#ea580c]'
-                  : 'bg-[#e4ddd0] dark:bg-[#2a2621] border-[#d0c7b7] dark:border-[#3a342e]'
+                  : 'bg-[#f0f0f0] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#363a45]'
               }`}
             >
               <span
@@ -913,10 +912,10 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
             initial={{ opacity: 0, y: prefersReducedMotion ? 0 : 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#faf7ef] dark:bg-[#161412] overflow-hidden"
+            className="rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] overflow-hidden"
           >
             <div className="px-4 pt-3.5 pb-2.5 flex items-start justify-between gap-3">
-              <h2 className="text-sm sm:text-base font-bold text-[#121110] dark:text-[#f5f2eb] leading-snug text-left text-balance">
+              <h2 className="text-sm sm:text-base font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug text-left text-balance">
                 {guide.conceptHeadline}
               </h2>
               <span className="text-[11px] font-mono-num font-bold text-[#089981] dark:text-[#34d399] shrink-0 whitespace-nowrap pt-0.5">
@@ -934,10 +933,10 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
             </div>
 
             <div className="px-4 pb-3.5 pt-1 text-left space-y-1.5">
-              <p className="text-[12.5px] sm:text-[13px] text-[#544d42] dark:text-[#c7bfb2] leading-relaxed">
+              <p className="text-[12.5px] sm:text-[13px] text-[#525252] dark:text-[#e5e5e5] leading-relaxed">
                 {guide.conceptSummary}
               </p>
-              <p className="text-[11px] text-[#716d66] dark:text-[#9c9487] leading-snug">
+              <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-snug">
                 {guide.origin.creator} <span aria-hidden="true">·</span> {guide.origin.year}
               </p>
             </div>
@@ -947,7 +946,7 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
           <div
             role="tablist"
             aria-label="Bagian Panduan Indikator"
-            className="grid grid-cols-4 gap-1 p-1 rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#ede6d6] dark:bg-[#191613]"
+            className="grid grid-cols-4 gap-1 p-1 rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f0f0f0] dark:bg-[#1e222d]"
           >
             {STRATEGY_TABS.map((tab) => {
               const isSelected = activeTab === tab.id;
@@ -960,15 +959,15 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                   onClick={() => setActiveTab(tab.id)}
                   className={`relative min-h-[42px] px-2 py-2 rounded-xl text-[11.5px] sm:text-[12px] font-bold whitespace-nowrap shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
                     isSelected
-                      ? 'text-[#121110] dark:text-[#f5f2eb]'
-                      : 'text-[#6e675c] dark:text-[#9c9487] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      ? 'text-[#131722] dark:text-[#e5e5e5]'
+                      : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   {isSelected && (
                     <motion.span
                       layoutId="strategy-main-tab-bg"
                       transition={{ type: 'spring', stiffness: 440, damping: 36 }}
-                      className="absolute inset-0 rounded-xl bg-[#faf7ef] dark:bg-[#24201b] border border-[#dcd2bf] dark:border-[#342e27] shadow-xs"
+                      className="absolute inset-0 rounded-xl bg-[#ffffff] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] shadow-xs"
                     />
                   )}
                   <span className="relative z-10 flex items-center gap-1.5">
@@ -976,7 +975,7 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                     {tab.id === 'jenis' && (
                       <span
                         className={`text-[10px] font-mono-num font-bold ${
-                          isSelected ? 'text-[#ea580c]' : 'text-[#8a8274] dark:text-[#7c7468]'
+                          isSelected ? 'text-[#ea580c]' : 'text-[#737373] dark:text-[#737373]'
                         }`}
                       >
                         {guide.variantCatalog.length}
@@ -1001,9 +1000,9 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                 className="space-y-3 text-left"
               >
                 {/* Profil & Kondisi Ideal */}
-                <div className="rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#faf7ef] dark:bg-[#161412] divide-y divide-[#ece4d4] dark:divide-[#26221d]">
+                <div className="rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] divide-y divide-[#f0f0f0] dark:divide-[#2a2e39]">
                   <div className="px-4 py-3 flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-[12px] font-bold text-[#121110] dark:text-[#f5f2eb]">
+                    <span className="flex items-center gap-2 text-[12px] font-bold text-[#131722] dark:text-[#e5e5e5]">
                       <Compass className="w-4 h-4 text-[#ea580c] shrink-0" />
                       Profil &amp; Metodologi
                     </span>
@@ -1018,34 +1017,34 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
 
                   <div className="px-4 py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
                     <div>
-                      <span className="block text-[10.5px] font-semibold text-[#716d66] dark:text-[#9c9487]">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         Pencipta &amp; Pelopor
                       </span>
-                      <p className="text-[12px] font-semibold text-[#121110] dark:text-[#f5f2eb] leading-snug mt-0.5">
+                      <p className="text-[12px] font-semibold text-[#131722] dark:text-[#e5e5e5] leading-snug mt-0.5">
                         {guide.origin.creator}
                       </p>
                     </div>
                     <div>
-                      <span className="block text-[10.5px] font-semibold text-[#716d66] dark:text-[#9c9487]">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         Tahun / Era Diperkenalkan
                       </span>
-                      <p className="text-[12px] font-mono-num font-semibold text-[#121110] dark:text-[#f5f2eb] leading-snug mt-0.5">
+                      <p className="text-[12px] font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5] leading-snug mt-0.5">
                         {guide.origin.year}
                       </p>
                     </div>
                     <div>
-                      <span className="block text-[10.5px] font-semibold text-[#716d66] dark:text-[#9c9487]">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         Metodologi Inti
                       </span>
-                      <p className="text-[12px] text-[#544d42] dark:text-[#c7bfb2] leading-snug mt-0.5">
+                      <p className="text-[12px] text-[#525252] dark:text-[#e5e5e5] leading-snug mt-0.5">
                         {guide.origin.methodology}
                       </p>
                     </div>
                     <div>
-                      <span className="block text-[10.5px] font-semibold text-[#716d66] dark:text-[#9c9487]">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         Kondisi Pasar Ideal
                       </span>
-                      <p className="text-[12px] text-[#544d42] dark:text-[#c7bfb2] leading-snug mt-0.5">
+                      <p className="text-[12px] text-[#525252] dark:text-[#e5e5e5] leading-snug mt-0.5">
                         {guide.origin.bestConditions}
                       </p>
                     </div>
@@ -1053,31 +1052,31 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                 </div>
 
                 {/* Rencana Trade Ringkas (Entry / TP / SL / Invalidasi / Konfluensi) */}
-                <div className="rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#faf7ef] dark:bg-[#161412] divide-y divide-[#ece4d4] dark:divide-[#26221d]">
+                <div className="rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] divide-y divide-[#f0f0f0] dark:divide-[#2a2e39]">
                   <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-6">
                     <div className="space-y-1.5">
                       <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#089981]">
                         <Target className="w-3.5 h-3.5 shrink-0" />
                         Aturan Entry &amp; Target
                       </span>
-                      <p className="text-[12px] text-[#121110] dark:text-[#f5f2eb] leading-relaxed">
+                      <p className="text-[12px] text-[#131722] dark:text-[#e5e5e5] leading-relaxed">
                         <strong className="font-bold">Entry:</strong> {guide.entryRule}
                       </p>
-                      <p className="text-[12px] text-[#544d42] dark:text-[#c7bfb2] leading-relaxed">
-                        <strong className="font-bold text-[#121110] dark:text-[#f5f2eb]">Target TP:</strong> {guide.tpRule}
+                      <p className="text-[12px] text-[#525252] dark:text-[#e5e5e5] leading-relaxed">
+                        <strong className="font-bold text-[#131722] dark:text-[#e5e5e5]">Target TP:</strong> {guide.tpRule}
                       </p>
                     </div>
 
-                    <div className="space-y-1.5 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-[#ece4d4] dark:border-[#26221d]">
+                    <div className="space-y-1.5 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-[#f0f0f0] dark:border-[#2a2e39]">
                       <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#e11d48]">
                         <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                         Stop Loss &amp; Invalidasi
                       </span>
-                      <p className="text-[12px] text-[#121110] dark:text-[#f5f2eb] leading-relaxed">
+                      <p className="text-[12px] text-[#131722] dark:text-[#e5e5e5] leading-relaxed">
                         <strong className="font-bold">Stop Loss:</strong> {guide.slRule}
                       </p>
-                      <p className="text-[12px] text-[#544d42] dark:text-[#c7bfb2] leading-relaxed">
-                        <strong className="font-bold text-[#121110] dark:text-[#f5f2eb]">Batal jika:</strong> {guide.invalidationRule}
+                      <p className="text-[12px] text-[#525252] dark:text-[#e5e5e5] leading-relaxed">
+                        <strong className="font-bold text-[#131722] dark:text-[#e5e5e5]">Batal jika:</strong> {guide.invalidationRule}
                       </p>
                     </div>
                   </div>
@@ -1085,10 +1084,10 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                   <div className="px-4 py-3 flex items-start gap-2.5">
                     <Layers className="w-4 h-4 text-[#ea580c] shrink-0 mt-0.5" />
                     <div className="min-w-0">
-                      <span className="block text-[10.5px] font-semibold text-[#716d66] dark:text-[#9c9487]">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         Konfluensi Terbaik (Setup A+)
                       </span>
-                      <span className="text-[12.5px] font-bold text-[#121110] dark:text-[#f5f2eb] leading-snug">
+                      <span className="text-[12.5px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug">
                         {guide.confluenceCombo}
                       </span>
                     </div>
@@ -1105,21 +1104,21 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: prefersReducedMotion ? 0 : -4 }}
                 transition={{ duration: prefersReducedMotion ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] }}
-                className="rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#faf7ef] dark:bg-[#161412] overflow-hidden text-left"
+                className="rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] overflow-hidden text-left"
               >
-                <div className="px-4 py-3 border-b border-[#ece4d4] dark:border-[#26221d] flex items-center justify-between gap-2">
+                <div className="px-4 py-3 border-b border-[#f0f0f0] dark:border-[#2a2e39] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <Layers className="w-4 h-4 text-[#ea580c] shrink-0" />
-                    <h3 className="text-[12px] sm:text-[12.5px] font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                    <h3 className="text-[12px] sm:text-[12.5px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                       {guide.variantCatalogTitle}
                     </h3>
                   </div>
-                  <span className="text-[11px] font-mono-num font-bold text-[#716d66] dark:text-[#9c9487] shrink-0">
+                  <span className="text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] shrink-0">
                     {guide.variantCatalog.length} Item
                   </span>
                 </div>
 
-                <div className="divide-y divide-[#ece4d4] dark:divide-[#26221d]">
+                <div className="divide-y divide-[#f0f0f0] dark:divide-[#2a2e39]">
                   {guide.variantCatalog.map((v, idx) => (
                     <div
                       key={`${item.id}-var-${v.code}`}
@@ -1127,16 +1126,16 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                     >
                       <div className="flex items-baseline justify-between gap-2">
                         <div className="flex items-baseline gap-1.5 min-w-0">
-                          <span className="text-[10.5px] font-mono-num font-bold text-[#8a8274] dark:text-[#7c7468] shrink-0">
+                          <span className="text-[10.5px] font-mono-num font-bold text-[#737373] dark:text-[#737373] shrink-0">
                             {String(idx + 1).padStart(2, '0')}.
                           </span>
                           <span className="text-[11px] font-mono-num font-extrabold text-[#ea580c] shrink-0">
                             {v.code}
                           </span>
-                          <span className="text-[#b8ae9c] dark:text-[#575046] shrink-0" aria-hidden="true">
+                          <span className="text-[#e5e5e5] dark:text-[#404040] shrink-0" aria-hidden="true">
                             ·
                           </span>
-                          <span className="text-[12.5px] font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                          <span className="text-[12.5px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                             {v.name}
                           </span>
                         </div>
@@ -1145,11 +1144,11 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                         </span>
                       </div>
 
-                      <p className="text-[12px] text-[#544d42] dark:text-[#c7bfb2] leading-relaxed pl-6">
+                      <p className="text-[12px] text-[#525252] dark:text-[#e5e5e5] leading-relaxed pl-6">
                         {v.role}
                       </p>
 
-                      <p className="text-[10.5px] text-[#716d66] dark:text-[#9c9487] pl-6">
+                      <p className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] pl-6">
                         Pelopor: {v.creator}
                       </p>
                     </div>
@@ -1166,12 +1165,12 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: prefersReducedMotion ? 0 : -4 }}
                 transition={{ duration: prefersReducedMotion ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] }}
-                className="rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#faf7ef] dark:bg-[#161412] p-3.5 sm:p-4 space-y-3"
+                className="rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] p-3.5 sm:p-4 space-y-3"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <TrendingUp className="w-4 h-4 text-[#089981] shrink-0" />
-                    <span className="text-[12px] font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                    <span className="text-[12px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                       Simulasi Alur Eksekusi 4 Langkah
                     </span>
                   </div>
@@ -1179,7 +1178,7 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsAutoPlaying((prev) => !prev)}
-                    className="h-8 px-3 shrink-0 rounded-lg border border-[#ded6c5] dark:border-[#2c2823] bg-[#f6f2e9] dark:bg-[#1e1b17] text-[11px] font-semibold text-[#544d42] dark:text-[#d6cfc4] flex items-center gap-1.5 cursor-pointer hover:border-[#ea580c] transition-colors active:scale-95"
+                    className="h-8 px-3 shrink-0 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#1e222d] text-[11px] font-semibold text-[#525252] dark:text-[#e5e5e5] flex items-center gap-1.5 cursor-pointer hover:border-[#ea580c] transition-colors active:scale-95"
                   >
                     {isAutoPlaying ? (
                       <>
@@ -1215,8 +1214,8 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                         }}
                         className={`relative min-h-[48px] px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer overflow-hidden active:scale-[0.98] ${
                           isCur
-                            ? 'border-[#ea580c] dark:border-[#fb923c] bg-[#efe6d6] dark:bg-[#241f19]'
-                            : 'border-[#e2dac8] dark:border-[#2a2520] bg-[#f6f2e9] dark:bg-[#12100e] hover:border-[#cbbda3]'
+                            ? 'border-[#ea580c] dark:border-[#fb923c] bg-[#f0f0f0] dark:bg-[#2a2e39]'
+                            : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] hover:border-[#d4d4d4]'
                         }`}
                       >
                         {isCur && (
@@ -1228,12 +1227,12 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                         )}
                         <span
                           className={`block text-[10px] font-mono-num font-bold leading-none mb-1 ${
-                            isCur ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#9c9487]'
+                            isCur ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'
                           }`}
                         >
                           {st.phase}
                         </span>
-                        <span className="block text-[10.5px] font-bold text-[#121110] dark:text-[#f5f2eb] leading-tight">
+                        <span className="block text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-tight">
                           {st.badge}
                         </span>
                       </button>
@@ -1249,12 +1248,12 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: prefersReducedMotion ? 0 : -6 }}
                     transition={{ duration: prefersReducedMotion ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] }}
-                    className="pt-2.5 border-t border-[#ece4d4] dark:border-[#26221d] text-left"
+                    className="pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] text-left"
                   >
-                    <span className="block text-[12.5px] font-bold text-[#121110] dark:text-[#f5f2eb] mb-0.5">
+                    <span className="block text-[12.5px] font-bold text-[#131722] dark:text-[#e5e5e5] mb-0.5">
                       Langkah {currentStep.phase}: {currentStep.title}
                     </span>
-                    <p className="text-[12px] text-[#544d42] dark:text-[#c7bfb2] leading-relaxed">
+                    <p className="text-[12px] text-[#525252] dark:text-[#e5e5e5] leading-relaxed">
                       {currentStep.detail}
                     </p>
                   </motion.div>
@@ -1270,10 +1269,10 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: prefersReducedMotion ? 0 : -4 }}
                 transition={{ duration: prefersReducedMotion ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] }}
-                className="rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#faf7ef] dark:bg-[#161412] overflow-hidden text-left"
+                className="rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] overflow-hidden text-left"
               >
-                <div className="px-4 py-3 border-b border-[#ece4d4] dark:border-[#26221d] flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-bold text-[#121110] dark:text-[#f5f2eb]">
+                <div className="px-4 py-3 border-b border-[#f0f0f0] dark:border-[#2a2e39] flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-bold text-[#131722] dark:text-[#e5e5e5]">
                     Tips Praktis &amp; Hal yang Dihindari
                   </span>
                   <span className="text-[11px] font-mono-num font-bold text-[#ea580c]">
@@ -1281,23 +1280,23 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                   </span>
                 </div>
 
-                <div className="divide-y divide-[#ece4d4] dark:divide-[#26221d]">
+                <div className="divide-y divide-[#f0f0f0] dark:divide-[#2a2e39]">
                   {guide.proTips.map((tip, i) => (
                     <div key={`${item.id}-tip-${i}`} className="px-4 py-3.5 space-y-1.5">
                       <div className="flex items-baseline gap-2">
                         <span className="text-[11px] font-mono-num font-bold text-[#ea580c] shrink-0">
                           {String(i + 1).padStart(2, '0')}
                         </span>
-                        <span className="text-[10.5px] font-mono-num font-semibold text-[#716d66] dark:text-[#9c9487] shrink-0">
+                        <span className="text-[10.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] shrink-0">
                           {tip.tag}
                         </span>
                       </div>
 
-                      <h3 className="text-[13px] font-bold text-[#121110] dark:text-[#f5f2eb] leading-snug">
+                      <h3 className="text-[13px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug">
                         {tip.title}
                       </h3>
 
-                      <p className="text-[12px] text-[#544d42] dark:text-[#c7bfb2] leading-relaxed">
+                      <p className="text-[12px] text-[#525252] dark:text-[#e5e5e5] leading-relaxed">
                         {tip.detail}
                       </p>
 
@@ -1319,14 +1318,14 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
             <button
               type="button"
               onClick={() => onSelectIndicator(prevItem.id)}
-              className="min-h-[48px] px-3 py-2 rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#faf7ef] dark:bg-[#161412] hover:border-[#ea580c] transition-colors flex items-center gap-2 text-left cursor-pointer active:scale-[0.99]"
+              className="min-h-[48px] px-3 py-2 rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] hover:border-[#ea580c] transition-colors flex items-center gap-2 text-left cursor-pointer active:scale-[0.99]"
             >
               <ArrowLeft className="w-4 h-4 text-[#ea580c] shrink-0" />
               <div className="min-w-0">
-                <span className="block text-[9.5px] font-mono-num uppercase text-[#716d66] dark:text-[#9c9487]">
+                <span className="block text-[9.5px] font-mono-num uppercase text-[#737373] dark:text-[#8a8a8a]">
                   Sebelumnya
                 </span>
-                <span className="block text-[11.5px] font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                <span className="block text-[11.5px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                   {prevItem.title}
                 </span>
               </div>
@@ -1335,13 +1334,13 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
             <button
               type="button"
               onClick={() => onSelectIndicator(nextItem.id)}
-              className="min-h-[48px] px-3 py-2 rounded-2xl border border-[#ded6c5] dark:border-[#2c2823] bg-[#faf7ef] dark:bg-[#161412] hover:border-[#ea580c] transition-colors flex items-center justify-end gap-2 text-right cursor-pointer active:scale-[0.99]"
+              className="min-h-[48px] px-3 py-2 rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] hover:border-[#ea580c] transition-colors flex items-center justify-end gap-2 text-right cursor-pointer active:scale-[0.99]"
             >
               <div className="min-w-0">
-                <span className="block text-[9.5px] font-mono-num uppercase text-[#716d66] dark:text-[#9c9487]">
+                <span className="block text-[9.5px] font-mono-num uppercase text-[#737373] dark:text-[#8a8a8a]">
                   Berikutnya
                 </span>
-                <span className="block text-[11.5px] font-bold text-[#121110] dark:text-[#f5f2eb] truncate">
+                <span className="block text-[11.5px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                   {nextItem.title}
                 </span>
               </div>

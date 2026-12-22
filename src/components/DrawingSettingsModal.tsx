@@ -166,11 +166,11 @@ const TvCheckbox: React.FC<{
       className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
         checked
           ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
           : isDarkTheme
-            ? 'bg-transparent border-[#3a342e] hover:border-[#a69e91]'
-            : 'bg-transparent border-[#ded6c5] hover:border-[#716d66]'
+            ? 'bg-transparent border-[#363a45] hover:border-[#8a8a8a]'
+            : 'bg-transparent border-[#e5e5e5] hover:border-[#737373]'
       }`}
     >
       {checked && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -226,13 +226,13 @@ const ThemedDropdown: React.FC<{
         }}
         className={`w-full h-10 px-2 sm:px-3 rounded-lg border flex items-center justify-between gap-1 sm:gap-2 text-[13.5px] sm:text-[14px] font-normal cursor-pointer transition-colors ${
           isDarkTheme
-            ? 'bg-[#201d1a] border-[#3a342e] text-[#f5f2eb] hover:border-[#716d66]'
-            : 'bg-[#faf7ef] border-[#ded6c5] text-[#121110] hover:border-[#716d66]'
-        } ${open ? (isDarkTheme ? 'border-[#f97316]' : 'border-[#ea580c]') : ''}`}
+            ? 'bg-[#2a2e39] border-[#363a45] text-[#e5e5e5] hover:border-[#737373]'
+            : 'bg-[#ffffff] border-[#e5e5e5] text-[#131722] hover:border-[#737373]'
+        } ${open ? (isDarkTheme ? 'border-[#ea580c]' : 'border-[#ea580c]') : ''}`}
       >
         <span className="truncate">{currentLabel}</span>
         <ChevronDown
-          className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-[#716d66] dark:text-[#a69e91] transition-transform ${
+          className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-[#737373] dark:text-[#8a8a8a] transition-transform ${
             open ? 'rotate-180' : ''
           }`}
         />
@@ -244,8 +244,8 @@ const ThemedDropdown: React.FC<{
             align === 'right' ? 'right-0' : 'left-0'
           } min-w-full w-max max-w-[270px] z-[230] rounded-xl fintech-popover max-h-60 overflow-y-auto p-1 ${
             isDarkTheme
-              ? 'text-[#f5f2eb]'
-              : 'text-[#121110]'
+              ? 'text-[#e5e5e5]'
+              : 'text-[#131722]'
           }`}
         >
           {options.map((opt) => {
@@ -261,11 +261,11 @@ const ThemedDropdown: React.FC<{
                 className={`w-full px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-[14px] text-left cursor-pointer transition-colors whitespace-nowrap ${
                   active
                     ? isDarkTheme
-                      ? 'bg-[#f5f2eb]/16 text-[#fb923c] font-semibold'
-                      : 'bg-[#ebe3d3]/92 text-[#ea580c] font-semibold'
+                      ? 'bg-[#d4d4d4]/16 text-[#fb923c] font-semibold'
+                      : 'bg-[#f0f0f0]/92 text-[#ea580c] font-semibold'
                     : isDarkTheme
-                      ? 'hover:bg-[#201d1a]'
-                      : 'hover:bg-[#ede7db]'
+                      ? 'hover:bg-[#2a2e39]'
+                      : 'hover:bg-[#f0f0f0]'
                 }`}
               >
                 <span>{opt.label}</span>
@@ -991,14 +991,14 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
   };
 
   const controlBorderCls = isDarkTheme
-    ? 'bg-[#201d1a] border-[#3a342e] text-[#f5f2eb] hover:border-[#716d66]'
-    : 'bg-[#faf7ef] border-[#ded6c5] text-[#121110] hover:border-[#716d66]';
+    ? 'bg-[#2a2e39] border-[#363a45] text-[#e5e5e5] hover:border-[#737373]'
+    : 'bg-[#ffffff] border-[#e5e5e5] text-[#131722] hover:border-[#737373]';
 
   const popoverPanelCls = isDarkTheme
-    ? 'bg-[#201d1a] border-[#302b26]'
-    : 'bg-[#f4efe4] border-[#ded6c5]';
+    ? 'bg-[#2a2e39] border-[#2a2e39]'
+    : 'bg-[#f0f0f0] border-[#e5e5e5]';
 
-  const rowDividerCls = isDarkTheme ? 'border-[#302b26]' : 'border-[#ded6c5]';
+  const rowDividerCls = isDarkTheme ? 'border-[#2a2e39]' : 'border-[#e5e5e5]';
   const RIGHT_COL_CLS = 'w-[176px] sm:w-[212px] shrink-0';
 
   const visibilityRangeRows: Array<{
@@ -1023,11 +1023,10 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       className={`fixed inset-0 z-[210] w-full h-full flex flex-col overflow-hidden select-none font-['Plus_Jakarta_Sans',sans-serif] ${
-        isDarkTheme ? 'bg-[#0f0e0d] text-[#f5f2eb]' : 'bg-[#f6f2e9] text-[#121110]'
+        isDarkTheme ? 'bg-[#131722] text-[#e5e5e5]' : 'bg-[#ffffff] text-[#131722]'
       }`}
     >
       {/* Subtle Institutional Ledger Grid */}
-      <div className="absolute inset-0 pointer-events-none opacity-15 dark:opacity-10 editorial-ledger-lines z-0" />
 
       {/* Floating Split-Capsule Header Bar */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 fintech-floating-header select-none">
@@ -1072,8 +1071,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 }}
                 className={`w-[38px] h-[38px] rounded-full border flex items-center justify-center cursor-pointer transition-colors active:scale-95 shrink-0 ${
                   isDarkTheme
-                    ? 'bg-[#24201c]/90 border-[#3a342e] text-[#a69e91] hover:text-[#fb923c] hover:border-[#f97316]'
-                    : 'bg-[#faf7ef]/85 border-[#ded6c5] text-[#716d66] hover:text-[#ea580c] hover:border-[#ea580c]'
+                    ? 'bg-[#2a2e39]/90 border-[#363a45] text-[#8a8a8a] hover:text-[#fb923c] hover:border-[#ea580c]'
+                    : 'bg-[#ffffff]/85 border-[#e5e5e5] text-[#737373] hover:text-[#ea580c] hover:border-[#ea580c]'
                 }`}
               >
                 <Pencil className="w-3.5 h-3.5" />
@@ -1086,8 +1085,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 title="Tutup"
                 className={`w-[38px] h-[38px] rounded-full border flex items-center justify-center transition-colors cursor-pointer active:scale-95 shrink-0 ${
                   isDarkTheme
-                    ? 'bg-[#24201c]/90 border-[#3a342e] text-[#a69e91] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#faf7ef]'
-                    : 'bg-[#faf7ef]/85 border-[#ded6c5] text-[#716d66] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#faf7ef]'
+                    ? 'bg-[#2a2e39]/90 border-[#363a45] text-[#8a8a8a] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#ffffff]'
+                    : 'bg-[#ffffff]/85 border-[#e5e5e5] text-[#737373] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#ffffff]'
                 }`}
               >
                 <X className="w-4 h-4" />
@@ -1101,8 +1100,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               title="Tutup"
               className={`pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center transition-colors cursor-pointer active:scale-95 shrink-0 ${
                 isDarkTheme
-                  ? 'text-[#a69e91] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#faf7ef]'
-                  : 'text-[#716d66] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#faf7ef]'
+                  ? 'text-[#8a8a8a] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#ffffff]'
+                  : 'text-[#737373] hover:bg-[#ea580c] hover:border-[#ea580c] hover:text-[#ffffff]'
               }`}
             >
               <X className="w-4 h-4" />
@@ -1137,8 +1136,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       active
                         ? 'text-[#ea580c] dark:text-[#fb923c]'
                         : isDarkTheme
-                          ? 'text-[#a69e91] hover:text-[#f5f2eb]'
-                          : 'text-[#716d66] hover:text-[#121110]'
+                          ? 'text-[#8a8a8a] hover:text-[#e5e5e5]'
+                          : 'text-[#737373] hover:text-[#131722]'
                     }`}
                   >
                     <span className="truncate">{tab.label}</span>
@@ -1219,8 +1218,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 onClick={() => imageFileInputRef.current?.click()}
                 className={`w-full min-h-[175px] rounded-xl border-[1.5px] border-dashed flex flex-col items-center justify-center p-5 text-center cursor-pointer transition-colors ${
                   isDarkTheme
-                    ? 'border-[#3a342e] hover:border-[#f97316] bg-[#201d1a]/50'
-                    : 'border-[#ded6c5] hover:border-[#ea580c] bg-[#faf7ef]'
+                    ? 'border-[#363a45] hover:border-[#ea580c] bg-[#2a2e39]/50'
+                    : 'border-[#e5e5e5] hover:border-[#ea580c] bg-[#ffffff]'
                 }`}
               >
                 {annCfg.imageDataUrl ? (
@@ -1262,8 +1261,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 ) : (
                   <>
                     <span className="text-[16px] font-medium mb-2.5">Pilih gambar</span>
-                    <span className="text-[13.5px] text-[#716d66]">JPG, PNG atau WEBP</span>
-                    <span className="text-[13.5px] text-[#716d66] mt-0.5">Ukuran maks 2MB</span>
+                    <span className="text-[13.5px] text-[#737373]">JPG, PNG atau WEBP</span>
+                    <span className="text-[13.5px] text-[#737373] mt-0.5">Ukuran maks 2MB</span>
                   </>
                 )}
               </div>
@@ -1286,7 +1285,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     }
                     className="flex-1 accent-[#ea580c] cursor-pointer"
                   />
-                  <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                  <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                     {Math.round(annCfg.imageOpacity * 100)}%
                   </span>
                 </div>
@@ -1444,7 +1443,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 </div>
 
                 <div className={`pt-3 border-t ${rowDividerCls} space-y-3.5`}>
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                     LEVEL PROFIT
                   </span>
                   <div className="flex items-center justify-between gap-3">
@@ -1482,7 +1481,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 </div>
 
                 <div className={`pt-3 border-t ${rowDividerCls} space-y-3.5`}>
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                     LEVEL STOP
                   </span>
                   <div className="flex items-center justify-between gap-3">
@@ -1559,7 +1558,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
           {/* TAB 0d: INPUT (VWAP TERJANGKAR) */}
           {activeTab === 'inputs' && supportsInputsTab && isAnchoredVwapTool && (
             <div className="space-y-4">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                 PENGATURAN PITA
               </span>
 
@@ -1752,7 +1751,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         showWidth
                         showLineStyle
                         disabled={fibCfg.trendLineEnabled === false}
-                        value={fibCfg.trendLineColor || '#787b86'}
+                        value={fibCfg.trendLineColor || '#737373'}
                         width={fibCfg.trendLineWidth ?? 1}
                         lineStyle={fibCfg.trendLineStyle || 'DASHED'}
                         title="Garis tren Fib"
@@ -1828,7 +1827,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               {/* 4. Level Fibonacci */}
               <div className={`pt-4 border-t ${rowDividerCls} space-y-3`}>
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                     LEVEL FIBONACCI
                   </span>
                   <button
@@ -1863,11 +1862,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer ${
                             lvl.enabled
                               ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                               : isDarkTheme
-                                ? 'bg-transparent border-[#3a342e]'
-                                : 'bg-transparent border-[#ded6c5]'
+                                ? 'bg-transparent border-[#363a45]'
+                                : 'bg-transparent border-[#e5e5e5]'
                           }`}
                         >
                           {lvl.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -1947,19 +1946,19 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   >
                     <div className="relative flex-1 h-4 flex items-center">
                       <div
-                        className="w-full h-2.5 rounded-full border border-[#ded6c5] dark:border-[#3a342e] overflow-hidden relative pointer-events-none"
+                        className="w-full h-2.5 rounded-full border border-[#e5e5e5] dark:border-[#363a45] overflow-hidden relative pointer-events-none"
                         style={{
                           backgroundImage:
-                            'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+                            'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
                           backgroundSize: '8px 8px',
                         }}
                       >
                         <div
                           className="absolute inset-0 rounded-full"
                           style={{
-                            background: `linear-gradient(90deg, rgba(18, 17, 16, 0.12) 0%, #716d66 ${Math.round(
+                            background: `linear-gradient(90deg, rgba(19, 23, 34, 0.12) 0%, #737373 ${Math.round(
                               (fibCfg.backgroundOpacity ?? 0.08) * 100
-                            )}%, #0f0e0d 100%)`,
+                            )}%, #131722 100%)`,
                             opacity: Math.max(0.25, fibCfg.backgroundOpacity ?? 0.08),
                           }}
                         />
@@ -1984,7 +1983,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         }}
                       />
                     </div>
-                    <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                    <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                       {Math.round((fibCfg.backgroundOpacity ?? 0.2) * 100)}%
                     </span>
                   </div>
@@ -2179,11 +2178,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                             lvl.enabled
                               ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                               : isDarkTheme
-                                ? 'bg-transparent border-[#3a342e]'
-                                : 'bg-transparent border-[#ded6c5]'
+                                ? 'bg-transparent border-[#363a45]'
+                                : 'bg-transparent border-[#e5e5e5]'
                           }`}
                         >
                           {lvl.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -2208,8 +2207,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           isActive
                             ? controlBorderCls
                             : isDarkTheme
-                              ? 'bg-[#171513] border-[#302b26] text-[#716d66]'
-                              : 'bg-[#ede7db] border-[#ded6c5] text-[#716d66]'
+                              ? 'bg-[#1e222d] border-[#2a2e39] text-[#737373]'
+                              : 'bg-[#f0f0f0] border-[#e5e5e5] text-[#737373]'
                         }`}
                       />
                     </div>
@@ -2342,8 +2341,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     className={`w-9 sm:w-10 h-10 shrink-0 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
                       isLeftArrowActive
                         ? isDarkTheme
-                          ? 'border-[#f5f2eb]/28 bg-[#f5f2eb]/18 text-[#fb923c]'
-                          : 'border-[#c8beaa] bg-[#ebe3d3]/92 text-[#ea580c]'
+                          ? 'border-[#d4d4d4]/28 bg-[#d4d4d4]/18 text-[#fb923c]'
+                          : 'border-[#d4d4d4] bg-[#f0f0f0]/92 text-[#ea580c]'
                         : controlBorderCls
                     }`}
                   >
@@ -2363,8 +2362,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     className={`w-9 sm:w-10 h-10 shrink-0 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
                       isRightArrowActive
                         ? isDarkTheme
-                          ? 'border-[#f5f2eb]/28 bg-[#f5f2eb]/18 text-[#fb923c]'
-                          : 'border-[#c8beaa] bg-[#ebe3d3]/92 text-[#ea580c]'
+                          ? 'border-[#d4d4d4]/28 bg-[#d4d4d4]/18 text-[#fb923c]'
+                          : 'border-[#d4d4d4] bg-[#f0f0f0]/92 text-[#ea580c]'
                         : controlBorderCls
                     }`}
                   >
@@ -2672,11 +2671,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                         lvl.enabled
                           ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                           : isDarkTheme
-                            ? 'bg-transparent border-[#3a342e]'
-                            : 'bg-transparent border-[#ded6c5]'
+                            ? 'bg-transparent border-[#363a45]'
+                            : 'bg-transparent border-[#e5e5e5]'
                       }`}
                     >
                       {lvl.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -2700,8 +2699,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         lvl.enabled
                           ? controlBorderCls
                           : isDarkTheme
-                            ? 'bg-[#171513] border-[#302b26] text-[#716d66]'
-                            : 'bg-[#ede7db] border-[#ded6c5] text-[#716d66]'
+                            ? 'bg-[#1e222d] border-[#2a2e39] text-[#737373]'
+                            : 'bg-[#f0f0f0] border-[#e5e5e5] text-[#737373]'
                       }`}
                     />
                   </div>
@@ -2774,19 +2773,19 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 >
                   <div className="relative flex-1 h-4 flex items-center">
                     <div
-                      className="w-full h-2.5 rounded-full border border-[#ded6c5] dark:border-[#3a342e] overflow-hidden relative pointer-events-none"
+                      className="w-full h-2.5 rounded-full border border-[#e5e5e5] dark:border-[#363a45] overflow-hidden relative pointer-events-none"
                       style={{
                         backgroundImage:
-                          'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+                          'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
                         backgroundSize: '8px 8px',
                       }}
                     >
                       <div
                         className="absolute inset-0 rounded-full"
                         style={{
-                          background: `linear-gradient(90deg, rgba(18, 17, 16, 0.12) 0%, #716d66 ${Math.round(
+                          background: `linear-gradient(90deg, rgba(19, 23, 34, 0.12) 0%, #737373 ${Math.round(
                             (pitchforkCfg.backgroundOpacity ?? 0.08) * 100
-                          )}%, #0f0e0d 100%)`,
+                          )}%, #131722 100%)`,
                           opacity: Math.max(0.25, pitchforkCfg.backgroundOpacity ?? 0.08),
                         }}
                       />
@@ -2811,7 +2810,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       }}
                     />
                   </div>
-                  <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                  <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                     {Math.round((pitchforkCfg.backgroundOpacity ?? 0.16) * 100)}%
                   </span>
                 </div>
@@ -2893,11 +2892,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer ${
                           lvl.enabled
                             ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                             : isDarkTheme
-                              ? 'bg-transparent border-[#3a342e]'
-                              : 'bg-transparent border-[#ded6c5]'
+                              ? 'bg-transparent border-[#363a45]'
+                              : 'bg-transparent border-[#e5e5e5]'
                         }`}
                       >
                         {lvl.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -2920,8 +2919,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           lvl.enabled
                             ? controlBorderCls
                             : isDarkTheme
-                              ? 'bg-[#171513] border-[#302b26] text-[#716d66]'
-                              : 'bg-[#ede7db] border-[#ded6c5] text-[#716d66]'
+                              ? 'bg-[#1e222d] border-[#2a2e39] text-[#737373]'
+                              : 'bg-[#f0f0f0] border-[#e5e5e5] text-[#737373]'
                         }`}
                       />
                     </div>
@@ -2986,16 +2985,16 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   <div className={`${RIGHT_COL_CLS} flex items-center gap-2.5 h-10 ${!fibTimeCfg.showBackground ? 'opacity-40' : ''}`}>
                     <div className="relative flex-1 h-4 flex items-center">
                       <div
-                        className="w-full h-2.5 rounded-full border border-[#ded6c5] dark:border-[#3a342e] overflow-hidden relative pointer-events-none"
+                        className="w-full h-2.5 rounded-full border border-[#e5e5e5] dark:border-[#363a45] overflow-hidden relative pointer-events-none"
                         style={{
-                          backgroundImage: 'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+                          backgroundImage: 'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
                           backgroundSize: '8px 8px',
                         }}
                       >
                         <div
                           className="absolute inset-0 rounded-full"
                           style={{
-                            background: `linear-gradient(90deg, rgba(18, 17, 16, 0.12) 0%, #716d66 ${Math.round(fibTimeCfg.backgroundOpacity * 100)}%, #0f0e0d 100%)`,
+                            background: `linear-gradient(90deg, rgba(19, 23, 34, 0.12) 0%, #737373 ${Math.round(fibTimeCfg.backgroundOpacity * 100)}%, #131722 100%)`,
                             opacity: Math.max(0.25, fibTimeCfg.backgroundOpacity),
                           }}
                         />
@@ -3015,7 +3014,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         style={{ left: `${Math.round(fibTimeCfg.backgroundOpacity * 100)}%` }}
                       />
                     </div>
-                    <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                    <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                       {Math.round(fibTimeCfg.backgroundOpacity * 100)}%
                     </span>
                   </div>
@@ -3061,7 +3060,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
           {activeTab === 'style' && isFibSpeedFanTool && (
             <div className="space-y-5">
               <div className="space-y-3.5">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                   LEVEL HARGA
                 </span>
                 {fibSpeedFanCfg.priceLevels.map((lvl: SimpleColorLevel, idx: number) => (
@@ -3081,11 +3080,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer ${
                           lvl.enabled
                             ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                             : isDarkTheme
-                              ? 'bg-transparent border-[#3a342e]'
-                              : 'bg-transparent border-[#ded6c5]'
+                              ? 'bg-transparent border-[#363a45]'
+                              : 'bg-transparent border-[#e5e5e5]'
                         }`}
                       >
                         {lvl.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -3146,7 +3145,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               </div>
 
               <div className={`pt-4 border-t ${rowDividerCls} space-y-3.5`}>
-                <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                   LEVEL WAKTU
                 </span>
                 {fibSpeedFanCfg.timeLevels.map((lvl: SimpleColorLevel, idx: number) => (
@@ -3166,11 +3165,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer ${
                           lvl.enabled
                             ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                             : isDarkTheme
-                              ? 'bg-transparent border-[#3a342e]'
-                              : 'bg-transparent border-[#ded6c5]'
+                              ? 'bg-transparent border-[#363a45]'
+                              : 'bg-transparent border-[#e5e5e5]'
                         }`}
                       >
                         {lvl.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -3260,16 +3259,16 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   <div className={`${RIGHT_COL_CLS} flex items-center gap-2.5 h-10 ${!fibSpeedFanCfg.showBackground ? 'opacity-40' : ''}`}>
                     <div className="relative flex-1 h-4 flex items-center">
                       <div
-                        className="w-full h-2.5 rounded-full border border-[#ded6c5] dark:border-[#3a342e] overflow-hidden relative pointer-events-none"
+                        className="w-full h-2.5 rounded-full border border-[#e5e5e5] dark:border-[#363a45] overflow-hidden relative pointer-events-none"
                         style={{
-                          backgroundImage: 'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+                          backgroundImage: 'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
                           backgroundSize: '8px 8px',
                         }}
                       >
                         <div
                           className="absolute inset-0 rounded-full"
                           style={{
-                            background: `linear-gradient(90deg, rgba(18, 17, 16, 0.12) 0%, #716d66 ${Math.round(fibSpeedFanCfg.backgroundOpacity * 100)}%, #0f0e0d 100%)`,
+                            background: `linear-gradient(90deg, rgba(19, 23, 34, 0.12) 0%, #737373 ${Math.round(fibSpeedFanCfg.backgroundOpacity * 100)}%, #131722 100%)`,
                             opacity: Math.max(0.25, fibSpeedFanCfg.backgroundOpacity),
                           }}
                         />
@@ -3289,7 +3288,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         style={{ left: `${Math.round(fibSpeedFanCfg.backgroundOpacity * 100)}%` }}
                       />
                     </div>
-                    <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                    <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                       {Math.round(fibSpeedFanCfg.backgroundOpacity * 100)}%
                     </span>
                   </div>
@@ -3393,11 +3392,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer ${
                         lvl.enabled
                           ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                           : isDarkTheme
-                            ? 'bg-transparent border-[#3a342e]'
-                            : 'bg-transparent border-[#ded6c5]'
+                            ? 'bg-transparent border-[#363a45]'
+                            : 'bg-transparent border-[#e5e5e5]'
                       }`}
                     >
                       {lvl.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -3482,16 +3481,16 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 <div className={`${RIGHT_COL_CLS} flex items-center gap-2.5 h-10 ${!fibGeoShapeCfg.showBackground ? 'opacity-40' : ''}`}>
                   <div className="relative flex-1 h-4 flex items-center">
                     <div
-                      className="w-full h-2.5 rounded-full border border-[#ded6c5] dark:border-[#3a342e] overflow-hidden relative pointer-events-none"
+                      className="w-full h-2.5 rounded-full border border-[#e5e5e5] dark:border-[#363a45] overflow-hidden relative pointer-events-none"
                       style={{
-                        backgroundImage: 'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+                        backgroundImage: 'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
                         backgroundSize: '8px 8px',
                       }}
                     >
                       <div
                         className="absolute inset-0 rounded-full"
                         style={{
-                          background: `linear-gradient(90deg, rgba(18, 17, 16, 0.12) 0%, #716d66 ${Math.round(fibGeoShapeCfg.backgroundOpacity * 100)}%, #0f0e0d 100%)`,
+                          background: `linear-gradient(90deg, rgba(19, 23, 34, 0.12) 0%, #737373 ${Math.round(fibGeoShapeCfg.backgroundOpacity * 100)}%, #131722 100%)`,
                           opacity: Math.max(0.25, fibGeoShapeCfg.backgroundOpacity),
                         }}
                       />
@@ -3511,7 +3510,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       style={{ left: `${Math.round(fibGeoShapeCfg.backgroundOpacity * 100)}%` }}
                     />
                   </div>
-                  <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                  <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                     {Math.round(fibGeoShapeCfg.backgroundOpacity * 100)}%
                   </span>
                 </div>
@@ -3597,7 +3596,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
           {activeTab === 'style' && isGannBoxTool && (
             <div className="space-y-5">
               <div className="space-y-3.5">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                   LEVEL HARGA
                 </span>
                 {gannBoxCfg.priceLevels.map((lvl: SimpleColorLevel, idx: number) => (
@@ -3617,11 +3616,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer ${
                           lvl.enabled
                             ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                             : isDarkTheme
-                              ? 'bg-transparent border-[#3a342e]'
-                              : 'bg-transparent border-[#ded6c5]'
+                              ? 'bg-transparent border-[#363a45]'
+                              : 'bg-transparent border-[#e5e5e5]'
                         }`}
                       >
                         {lvl.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -3682,7 +3681,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               </div>
 
               <div className={`pt-4 border-t ${rowDividerCls} space-y-3.5`}>
-                <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                   LEVEL WAKTU
                 </span>
                 {gannBoxCfg.timeLevels.map((lvl: SimpleColorLevel, idx: number) => (
@@ -3702,11 +3701,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer ${
                           lvl.enabled
                             ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                             : isDarkTheme
-                              ? 'bg-transparent border-[#3a342e]'
-                              : 'bg-transparent border-[#ded6c5]'
+                              ? 'bg-transparent border-[#363a45]'
+                              : 'bg-transparent border-[#e5e5e5]'
                         }`}
                       >
                         {lvl.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -3778,16 +3777,16 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   <div className={`${RIGHT_COL_CLS} flex items-center gap-2.5 h-10 ${!gannBoxCfg.showBackground ? 'opacity-40' : ''}`}>
                     <div className="relative flex-1 h-4 flex items-center">
                       <div
-                        className="w-full h-2.5 rounded-full border border-[#ded6c5] dark:border-[#3a342e] overflow-hidden relative pointer-events-none"
+                        className="w-full h-2.5 rounded-full border border-[#e5e5e5] dark:border-[#363a45] overflow-hidden relative pointer-events-none"
                         style={{
-                          backgroundImage: 'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+                          backgroundImage: 'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
                           backgroundSize: '8px 8px',
                         }}
                       >
                         <div
                           className="absolute inset-0 rounded-full"
                           style={{
-                            background: `linear-gradient(90deg, rgba(18, 17, 16, 0.12) 0%, #716d66 ${Math.round(gannBoxCfg.backgroundOpacity * 100)}%, #0f0e0d 100%)`,
+                            background: `linear-gradient(90deg, rgba(19, 23, 34, 0.12) 0%, #737373 ${Math.round(gannBoxCfg.backgroundOpacity * 100)}%, #131722 100%)`,
                             opacity: Math.max(0.25, gannBoxCfg.backgroundOpacity),
                           }}
                         />
@@ -3807,7 +3806,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         style={{ left: `${Math.round(gannBoxCfg.backgroundOpacity * 100)}%` }}
                       />
                     </div>
-                    <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                    <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                       {Math.round(gannBoxCfg.backgroundOpacity * 100)}%
                     </span>
                   </div>
@@ -3872,7 +3871,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               items: StyledRatioLevel[]
             ) => (
               <div className="space-y-3.5">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                   {title}
                 </span>
                 {items.map((item, idx) => {
@@ -3892,11 +3891,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer ${
                             item.enabled
                               ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                               : isDarkTheme
-                                ? 'bg-transparent border-[#3a342e]'
-                                : 'bg-transparent border-[#ded6c5]'
+                                ? 'bg-transparent border-[#363a45]'
+                                : 'bg-transparent border-[#e5e5e5]'
                           }`}
                         >
                           {item.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -3986,16 +3985,16 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     <div className={`${RIGHT_COL_CLS} flex items-center gap-2.5 h-10 ${!gannSquareCfg.showBackground ? 'opacity-40' : ''}`}>
                       <div className="relative flex-1 h-4 flex items-center">
                         <div
-                          className="w-full h-2.5 rounded-full border border-[#ded6c5] dark:border-[#3a342e] overflow-hidden relative pointer-events-none"
+                          className="w-full h-2.5 rounded-full border border-[#e5e5e5] dark:border-[#363a45] overflow-hidden relative pointer-events-none"
                           style={{
-                            backgroundImage: 'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+                            backgroundImage: 'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
                             backgroundSize: '8px 8px',
                           }}
                         >
                           <div
                             className="absolute inset-0 rounded-full"
                             style={{
-                              background: `linear-gradient(90deg, rgba(18, 17, 16, 0.12) 0%, #716d66 ${Math.round(gannSquareCfg.backgroundOpacity * 100)}%, #0f0e0d 100%)`,
+                              background: `linear-gradient(90deg, rgba(19, 23, 34, 0.12) 0%, #737373 ${Math.round(gannSquareCfg.backgroundOpacity * 100)}%, #131722 100%)`,
                               opacity: Math.max(0.25, gannSquareCfg.backgroundOpacity),
                             }}
                           />
@@ -4015,7 +4014,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           style={{ left: `${Math.round(gannSquareCfg.backgroundOpacity * 100)}%` }}
                         />
                       </div>
-                      <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                         {Math.round(gannSquareCfg.backgroundOpacity * 100)}%
                       </span>
                     </div>
@@ -4106,11 +4105,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         className={`w-[18px] h-[18px] rounded-md border-[1.5px] flex items-center justify-center shrink-0 cursor-pointer ${
                           ang.enabled
                             ? isDarkTheme
-            ? 'bg-[#f5f2eb]/18 border-[#f5f2eb]/28 text-[#fb923c]'
-            : 'bg-[#ebe3d3]/92 border-[#c8beaa] text-[#ea580c]'
+            ? 'bg-[#d4d4d4]/18 border-[#d4d4d4]/28 text-[#fb923c]'
+            : 'bg-[#f0f0f0]/92 border-[#d4d4d4] text-[#ea580c]'
                             : isDarkTheme
-                              ? 'bg-transparent border-[#3a342e]'
-                              : 'bg-transparent border-[#ded6c5]'
+                              ? 'bg-transparent border-[#363a45]'
+                              : 'bg-transparent border-[#e5e5e5]'
                         }`}
                       >
                         {ang.enabled && <Check className="w-3.5 h-3.5 stroke-[1]" />}
@@ -4174,16 +4173,16 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 <div className={`${RIGHT_COL_CLS} flex items-center gap-2.5 h-10 ${!gannFanCfg.showBackground ? 'opacity-40' : ''}`}>
                   <div className="relative flex-1 h-4 flex items-center">
                     <div
-                      className="w-full h-2.5 rounded-full border border-[#ded6c5] dark:border-[#3a342e] overflow-hidden relative pointer-events-none"
+                      className="w-full h-2.5 rounded-full border border-[#e5e5e5] dark:border-[#363a45] overflow-hidden relative pointer-events-none"
                       style={{
-                        backgroundImage: 'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+                        backgroundImage: 'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
                         backgroundSize: '8px 8px',
                       }}
                     >
                       <div
                         className="absolute inset-0 rounded-full"
                         style={{
-                          background: `linear-gradient(90deg, rgba(18, 17, 16, 0.12) 0%, #716d66 ${Math.round(gannFanCfg.backgroundOpacity * 100)}%, #0f0e0d 100%)`,
+                          background: `linear-gradient(90deg, rgba(19, 23, 34, 0.12) 0%, #737373 ${Math.round(gannFanCfg.backgroundOpacity * 100)}%, #131722 100%)`,
                           opacity: Math.max(0.25, gannFanCfg.backgroundOpacity),
                         }}
                       />
@@ -4203,7 +4202,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       style={{ left: `${Math.round(gannFanCfg.backgroundOpacity * 100)}%` }}
                     />
                   </div>
-                  <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                  <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                     {Math.round(gannFanCfg.backgroundOpacity * 100)}%
                   </span>
                 </div>
@@ -4234,7 +4233,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       onChange={(labelColor) => updatePatternConfig({ labelColor })}
                       title="Warna label"
                       modalTitle="WARNA LABEL"
-                      className="w-6 h-6 rounded-md cursor-pointer border border-black/20 dark:border-[#f5f2eb]/25"
+                      className="w-6 h-6 rounded-md cursor-pointer border border-black/20 dark:border-[#d4d4d4]/25"
                     />
                   </div>
                   <ThemedDropdown
@@ -4666,7 +4665,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
 
               {/* INFO Section */}
               <div className={`pt-3 border-t ${rowDividerCls} space-y-3.5`}>
-                <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                   INFO
                 </span>
 
@@ -4678,7 +4677,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     className={`${RIGHT_COL_CLS} h-10 px-3 rounded-lg border flex items-center justify-between gap-2 text-[14px] font-normal cursor-pointer transition-colors ${controlBorderCls}`}
                   >
                     <span className="truncate">{posStatsSummaryLabel}</span>
-                    <ChevronDown className="w-4 h-4 shrink-0 text-[#716d66] dark:text-[#a69e91]" />
+                    <ChevronDown className="w-4 h-4 shrink-0 text-[#737373] dark:text-[#8a8a8a]" />
                   </button>
                 </div>
 
@@ -5010,16 +5009,16 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 <div className={`${RIGHT_COL_CLS} flex items-center gap-2.5 h-10`}>
                   <div className="relative flex-1 h-4 flex items-center">
                     <div
-                      className="w-full h-2.5 rounded-full border border-[#ded6c5] dark:border-[#3a342e] overflow-hidden relative pointer-events-none"
+                      className="w-full h-2.5 rounded-full border border-[#e5e5e5] dark:border-[#363a45] overflow-hidden relative pointer-events-none"
                       style={{
-                        backgroundImage: 'repeating-conic-gradient(#ded6c5 0% 25%, #faf7ef 0% 50%)',
+                        backgroundImage: 'repeating-conic-gradient(#e5e5e5 0% 25%, #ffffff 0% 50%)',
                         backgroundSize: '8px 8px',
                       }}
                     >
                       <div
                         className="absolute inset-0 rounded-full"
                         style={{
-                          background: `linear-gradient(90deg, rgba(18, 17, 16, 0.12) 0%, #716d66 ${Math.round(ghostFeedCfg.transparency * 100)}%, #0f0e0d 100%)`,
+                          background: `linear-gradient(90deg, rgba(19, 23, 34, 0.12) 0%, #737373 ${Math.round(ghostFeedCfg.transparency * 100)}%, #131722 100%)`,
                           opacity: Math.max(0.25, ghostFeedCfg.transparency),
                         }}
                       />
@@ -5041,7 +5040,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       style={{ left: `${Math.round(ghostFeedCfg.transparency * 100)}%` }}
                     />
                   </div>
-                  <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#716d66] dark:text-[#a69e91]">
+                  <span className="text-[12px] font-mono-num w-9 text-right shrink-0 tabular-nums text-[#737373] dark:text-[#8a8a8a]">
                     {Math.round(ghostFeedCfg.transparency * 100)}%
                   </span>
                 </div>
@@ -5745,7 +5744,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
 
               {/* INFO Section */}
               <div className={`pt-4 border-t ${rowDividerCls} space-y-4`}>
-                <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                   INFO
                 </span>
 
@@ -5755,12 +5754,12 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     type="button"
                     onClick={() => setShowStatsSheet((p) => !p)}
                     className={`${RIGHT_COL_CLS} h-10 px-3 rounded-lg border flex items-center justify-between gap-2 text-[14px] font-normal cursor-pointer transition-colors ${controlBorderCls} ${
-                      showStatsSheet ? (isDarkTheme ? '!border-[#f97316]' : '!border-[#ea580c]') : ''
+                      showStatsSheet ? (isDarkTheme ? '!border-[#ea580c]' : '!border-[#ea580c]') : ''
                     }`}
                   >
                     <span className="truncate">{statsSummaryLabel}</span>
                     <ChevronDown
-                      className={`w-4 h-4 shrink-0 text-[#716d66] dark:text-[#a69e91] transition-transform ${
+                      className={`w-4 h-4 shrink-0 text-[#737373] dark:text-[#8a8a8a] transition-transform ${
                         showStatsSheet ? 'rotate-180' : ''
                       }`}
                     />
@@ -5773,7 +5772,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     <div className="flex-1 min-w-0">
                       <ColorPickerButton
                         fullWidth
-                        value={draft.priceLabelColor || (isDarkTheme ? '#f3f4f6' : '#131722')}
+                        value={draft.priceLabelColor || (isDarkTheme ? '#f0f0f0' : '#131722')}
                         onChange={(priceLabelColor) => commitDraft({ ...draft, priceLabelColor })}
                         title="Warna label"
                         modalTitle="WARNA LABEL"
@@ -5889,7 +5888,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     <div className={`${RIGHT_COL_CLS} flex items-center gap-1 sm:gap-1.5`}>
                       <div className={`w-8 sm:w-10 h-10 p-1 shrink-0 rounded-lg border flex items-center justify-center ${controlBorderCls}`}>
                         <ColorPickerButton
-                          value={draft.textColor || '#faf7ef'}
+                          value={draft.textColor || '#ffffff'}
                           onChange={(textColor) => commitDraft({ ...draft, textColor })}
                           title="Warna teks label"
                           modalTitle="WARNA TEKS LABEL"
@@ -5974,7 +5973,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       <div className="flex-1 min-w-0">
                         <ColorPickerButton
                           fullWidth
-                          value={draft.textColor || '#faf7ef'}
+                          value={draft.textColor || '#ffffff'}
                           onChange={(textColor) => commitDraft({ ...draft, textColor })}
                           title="Warna teks"
                           modalTitle="WARNA TEKS"
@@ -6098,11 +6097,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                             className={`h-9 rounded-lg flex items-center justify-center text-lg cursor-pointer transition-colors ${
                               annCfg.emoji === em
                                 ? isDarkTheme
-                                  ? 'bg-[#f5f2eb]/18 text-[#fb923c]'
-                                  : 'bg-[#ebe3d3]/92 text-[#ea580c]'
+                                  ? 'bg-[#d4d4d4]/18 text-[#fb923c]'
+                                  : 'bg-[#f0f0f0]/92 text-[#ea580c]'
                                 : isDarkTheme
-                                  ? 'hover:bg-[#302b26]'
-                                  : 'hover:bg-[#ede7db]'
+                                  ? 'hover:bg-[#2a2e39]'
+                                  : 'hover:bg-[#f0f0f0]'
                             }`}
                           >
                             {em}
@@ -6189,7 +6188,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   {/* Compact Editable Table Cells */}
                   <div className={`pt-4 border-t ${rowDividerCls} space-y-3`}>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                      <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                         ISI TABEL ({annCfg.tableRows}×{annCfg.tableCols})
                       </span>
                       <div className="flex items-center gap-2 text-[12px]">
@@ -6617,8 +6616,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                                 className={`w-9 sm:w-10 h-10 shrink-0 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
                                   isLeftArrowActive
                                     ? isDarkTheme
-                                      ? 'border-[#f5f2eb]/28 bg-[#f5f2eb]/18 text-[#fb923c]'
-                                      : 'border-[#c8beaa] bg-[#ebe3d3]/92 text-[#ea580c]'
+                                      ? 'border-[#d4d4d4]/28 bg-[#d4d4d4]/18 text-[#fb923c]'
+                                      : 'border-[#d4d4d4] bg-[#f0f0f0]/92 text-[#ea580c]'
                                     : controlBorderCls
                                 }`}
                               >
@@ -6638,8 +6637,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                                 className={`w-9 sm:w-10 h-10 shrink-0 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
                                   isRightArrowActive
                                     ? isDarkTheme
-                                      ? 'border-[#f5f2eb]/28 bg-[#f5f2eb]/18 text-[#fb923c]'
-                                      : 'border-[#c8beaa] bg-[#ebe3d3]/92 text-[#ea580c]'
+                                      ? 'border-[#d4d4d4]/28 bg-[#d4d4d4]/18 text-[#fb923c]'
+                                      : 'border-[#d4d4d4] bg-[#f0f0f0]/92 text-[#ea580c]'
                                     : controlBorderCls
                                 }`}
                               >
@@ -6755,7 +6754,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   {/* Section: INFO */}
                   {spec.supportsLabelStats && spec.minPoints >= 2 && (
                     <div className={`pt-4 border-t ${rowDividerCls} space-y-4`}>
-                      <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block">
+                      <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
                         INFO
                       </span>
 
@@ -6765,12 +6764,12 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           type="button"
                           onClick={() => setShowStatsSheet((p) => !p)}
                           className={`${RIGHT_COL_CLS} h-10 px-3 rounded-lg border flex items-center justify-between gap-2 text-[14px] font-normal cursor-pointer transition-colors ${controlBorderCls} ${
-                            showStatsSheet ? (isDarkTheme ? '!border-[#f97316]' : '!border-[#ea580c]') : ''
+                            showStatsSheet ? (isDarkTheme ? '!border-[#ea580c]' : '!border-[#ea580c]') : ''
                           }`}
                         >
                           <span className="truncate">{statsSummaryLabel}</span>
                           <ChevronDown
-                            className={`w-4 h-4 shrink-0 text-[#716d66] dark:text-[#a69e91] transition-transform ${
+                            className={`w-4 h-4 shrink-0 text-[#737373] dark:text-[#8a8a8a] transition-transform ${
                               showStatsSheet ? 'rotate-180' : ''
                             }`}
                           />
@@ -6828,7 +6827,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     <div className="flex-1 min-w-0">
                       <ColorPickerButton
                         fullWidth
-                        value={draft.textColor || '#faf7ef'}
+                        value={draft.textColor || '#ffffff'}
                         onChange={(textColor) => commitDraft({ ...draft, textColor })}
                         title="Warna teks"
                         modalTitle="WARNA TEKS"
@@ -7051,10 +7050,10 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               {isPosition && (
                 <div className={`p-3.5 border rounded-xl space-y-3 ${popoverPanelCls}`}>
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                       TARGET & STOP LOSS
                     </span>
-                    <span className="text-[12px] font-mono-num font-semibold px-2.5 py-0.5 rounded-md bg-[#ede6d6]/92 text-[#121110] border border-[#cfc5b1] dark:bg-[#f5f2eb]/14 dark:text-[#f5f2eb] dark:border-[#f5f2eb]/20">
+                    <span className="text-[12px] font-mono-num font-semibold px-2.5 py-0.5 rounded-md bg-[#f0f0f0]/92 text-[#131722] border border-[#e5e5e5] dark:bg-[#d4d4d4]/14 dark:text-[#e5e5e5] dark:border-[#d4d4d4]/20">
                       R:R 1:{rrRatio}
                     </span>
                   </div>
@@ -7116,15 +7115,15 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   <div className="space-y-3">
                     {pointEntries.length > 0 && (
                       <div className={`flex items-center justify-between gap-3 pb-1 border-b ${rowDividerCls}`}>
-                        <span className="text-[10.5px] font-mono-num font-semibold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] shrink-0 w-[108px] sm:w-[126px]">
+                        <span className="text-[10.5px] font-mono-num font-semibold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] shrink-0 w-[108px] sm:w-[126px]">
                           Titik
                         </span>
                         <div className={`grid ${isHorizontalOnly ? 'grid-cols-1' : 'grid-cols-2'} gap-2 flex-1 min-w-0`}>
-                          <span className="text-[10.5px] font-mono-num font-semibold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                          <span className="text-[10.5px] font-mono-num font-semibold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                             Harga
                           </span>
                           {!isHorizontalOnly && (
-                            <span className="text-[10.5px] font-mono-num font-semibold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                            <span className="text-[10.5px] font-mono-num font-semibold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                               {candles.length > 0 ? 'Bar' : 'Waktu'}
                             </span>
                           )}
@@ -7226,7 +7225,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         }}
                         className={`flex-1 min-w-0 h-10 px-2 text-center rounded-lg border font-mono-num text-[13.5px] focus:outline-none ${controlBorderCls}`}
                       />
-                      <span className="text-[#716d66] dark:text-[#a69e91] font-medium select-none shrink-0">—</span>
+                      <span className="text-[#737373] dark:text-[#8a8a8a] font-medium select-none shrink-0">—</span>
                       <input
                         type="number"
                         min={row.absMin}
@@ -7264,8 +7263,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   className={`h-10 px-3 rounded-lg border flex items-center justify-center gap-2 text-[13px] font-medium cursor-pointer transition-colors ${
                     draft.locked
                       ? isDarkTheme
-                        ? 'border-[#f5f2eb]/28 bg-[#f5f2eb]/18 text-[#fb923c]'
-                        : 'border-[#c8beaa] bg-[#ebe3d3]/92 text-[#ea580c]'
+                        ? 'border-[#d4d4d4]/28 bg-[#d4d4d4]/18 text-[#fb923c]'
+                        : 'border-[#d4d4d4] bg-[#f0f0f0]/92 text-[#ea580c]'
                       : controlBorderCls
                   }`}
                 >
@@ -7278,8 +7277,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   className={`h-10 px-3 rounded-lg border flex items-center justify-center gap-2 text-[13px] font-medium cursor-pointer transition-colors ${
                     draft.hidden
                       ? isDarkTheme
-                        ? 'border-[#f5f2eb]/28 bg-[#f5f2eb]/18 text-[#fb923c]'
-                        : 'border-[#c8beaa] bg-[#ebe3d3]/92 text-[#ea580c]'
+                        ? 'border-[#d4d4d4]/28 bg-[#d4d4d4]/18 text-[#fb923c]'
+                        : 'border-[#d4d4d4] bg-[#f0f0f0]/92 text-[#ea580c]'
                       : controlBorderCls
                   }`}
                 >
@@ -7310,7 +7309,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
           {!isImageTool && showTemplatePopover && (
             <div
               className={`pointer-events-auto absolute left-0 bottom-full mb-2.5 w-[276px] sm:w-[292px] max-w-[calc(100vw-24px)] rounded-2xl fintech-popover overflow-hidden z-30 ${
-                isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]'
+                isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]'
               }`}
             >
               <DrawingTemplateMenuContent
@@ -7349,8 +7348,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 showTemplatePopover
                   ? 'border-[#ea580c] dark:border-[#fb923c] text-[#ea580c] dark:text-[#fb923c]'
                   : isDarkTheme
-                    ? 'text-[#f5f2eb] hover:border-[#f97316]'
-                    : 'text-[#121110] hover:border-[#ea580c]'
+                    ? 'text-[#e5e5e5] hover:border-[#ea580c]'
+                    : 'text-[#131722] hover:border-[#ea580c]'
               }`}
             >
               <TemplateGridPlusIcon className="w-4 h-4 shrink-0" />
@@ -7371,8 +7370,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               onClick={handleCancel}
               className={`h-[38px] min-w-[74px] px-4 rounded-full border text-[13px] font-medium cursor-pointer transition-colors ${
                 isDarkTheme
-                  ? 'bg-[#24201c]/90 border-[#3a342e] text-[#f5f2eb] hover:bg-[#2e2924]'
-                  : 'bg-[#faf7ef]/85 border-[#ded6c5] text-[#121110] hover:bg-[#ede7db]'
+                  ? 'bg-[#2a2e39]/90 border-[#363a45] text-[#e5e5e5] hover:bg-[#2a2e39]'
+                  : 'bg-[#ffffff]/85 border-[#e5e5e5] text-[#131722] hover:bg-[#f0f0f0]'
               }`}
             >
               Batal
@@ -7391,7 +7390,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
       {/* Multi-select Statistik Bottom Sheet */}
       {showStatsSheet && (
         <div
-          className="fixed inset-0 z-[240] flex flex-col justify-end bg-[#0f0e0d]/65"
+          className="fixed inset-0 z-[240] flex flex-col justify-end bg-[#131722]/65"
           onClick={() => setShowStatsSheet(false)}
         >
           <div className="flex-1" />
@@ -7399,8 +7398,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             onClick={(e) => e.stopPropagation()}
             className={`w-full max-w-2xl mx-auto max-h-[78vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl sm:mb-4 fintech-sheet px-4 sm:px-5 pt-5 pb-7 ${
               isDarkTheme
-                ? 'text-[#f5f2eb]'
-                : 'text-[#121110]'
+                ? 'text-[#e5e5e5]'
+                : 'text-[#131722]'
             }`}
           >
             <div className="space-y-3">

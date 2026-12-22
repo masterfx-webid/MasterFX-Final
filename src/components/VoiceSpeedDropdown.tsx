@@ -80,16 +80,16 @@ export const VoiceSpeedDropdown: React.FC<VoiceSpeedDropdownProps> = ({
         aria-expanded={isOpen}
         className={`flex items-center justify-center gap-1 font-mono-num font-bold uppercase transition-all cursor-pointer active:scale-95 ${
           variant === 'article'
-            ? 'h-8 px-2.5 rounded-xl text-xs border fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
+            ? 'h-8 px-2.5 rounded-xl text-xs border fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
             : variant === 'compact'
-            ? 'h-6 px-1.5 rounded-xl text-[9.5px] border fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
-            : 'h-7 sm:h-8 px-1.5 sm:px-2.5 rounded-full text-[9.5px] sm:text-[10px] border border-[#d1c6b2] dark:border-[#36312b] bg-[#efe9dc] dark:bg-[#221f1b] hover:bg-[#e6decb] dark:hover:bg-[#2c2722] text-[#121110] dark:text-[#f5f2eb]'
+            ? 'h-6 px-1.5 rounded-xl text-[9.5px] border fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
+            : 'h-7 sm:h-8 px-1.5 sm:px-2.5 rounded-full text-[9.5px] sm:text-[10px] border border-[#d4d4d4] dark:border-[#363a45] bg-[#f0f0f0] dark:bg-[#2a2e39] hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
         } ${isOpen ? BTN_ACTIVE_FINTECH : ''}`}
       >
         <span className="font-mono-num tracking-tight">{displayLabel}</span>
         <ChevronDown
           className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
-            isOpen ? 'rotate-180 text-[#faf7ef]' : 'text-[#5c5448] dark:text-[#b4ab9d]'
+            isOpen ? 'rotate-180 text-[#ffffff]' : 'text-[#404040] dark:text-[#e5e5e5]'
           }`}
         />
       </button>
@@ -118,9 +118,9 @@ export const VoiceSpeedDropdown: React.FC<VoiceSpeedDropdownProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header label */}
-            <div className="flex items-center gap-1.5 px-2 py-1 mb-1 border-b border-[#ded6c5] dark:border-[#302b26]">
+            <div className="flex items-center gap-1.5 px-2 py-1 mb-1 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
               <Gauge className="w-3 h-3 text-[#ea580c] shrink-0" />
-              <span className="text-[9px] font-mono-num font-black uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+              <span className="text-[9px] font-mono-num font-black uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                 KECEPATAN SUARA
               </span>
             </div>
@@ -139,7 +139,7 @@ export const VoiceSpeedDropdown: React.FC<VoiceSpeedDropdownProps> = ({
                     className={`w-full px-2 py-1.5 rounded-lg border text-left flex items-center justify-between transition-colors cursor-pointer active:scale-[0.98] bg-transparent ${
                       isSelected
                         ? `${BTN_TAB_ACTIVE_FINTECH} font-bold`
-                        : 'border-transparent text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                        : 'border-transparent text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                     }`}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -148,7 +148,7 @@ export const VoiceSpeedDropdown: React.FC<VoiceSpeedDropdownProps> = ({
                       </span>
                       <span
                         className={`text-[9px] font-sans truncate ${
-                          isSelected ? 'opacity-80' : 'text-[#716d66] dark:text-[#a69e91]'
+                          isSelected ? 'opacity-80' : 'text-[#737373] dark:text-[#8a8a8a]'
                         }`}
                       >
                         {opt.desc}

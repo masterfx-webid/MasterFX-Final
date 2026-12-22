@@ -130,7 +130,7 @@ export const BacktestQuickTradeBar: React.FC<BacktestQuickTradeBarProps> = React
         isTopPlacement
           ? 'h-[36px] sm:h-[32px] rounded-xl fintech-capsule px-1.5 max-w-full'
           : 'w-full max-w-4xl mx-auto h-[42px] sm:h-[38px] rounded-[18px] fintech-capsule justify-between px-2.5 sm:px-3.5'
-      } ${isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]'}`}
+      } ${isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]'}`}
     >
       {/* MT5 One-Click Execution Cluster: SELL (Bid) · LOT · BUY (Ask) */}
       <div
@@ -156,7 +156,7 @@ export const BacktestQuickTradeBar: React.FC<BacktestQuickTradeBarProps> = React
           title={`${tradingMode === 'metatrader' ? 'Order MT Jual (SELL · Bid)' : 'Simulasi Jual (SELL · Bid)'} ${lots.toFixed(2)} lot @ ${formattedSellPrice}${spreadSummary}`}
           className={`${
             isTopPlacement ? 'h-[28px] sm:h-[24px] px-1.5 sm:px-2.5 rounded-lg' : 'h-[32px] sm:h-[27px] px-2 rounded-lg'
-          } flex-1 basis-0 sm:flex-initial bg-[#dc2626] hover:bg-[#b91c1c] active:scale-[0.98] disabled:opacity-60 text-[#faf7ef] flex flex-col sm:flex-row items-center justify-center gap-[1px] sm:gap-1 leading-none cursor-pointer transition-all min-w-0 whitespace-nowrap`}
+          } flex-1 basis-0 sm:flex-initial bg-[#dc2626] hover:bg-[#b91c1c] active:scale-[0.98] disabled:opacity-60 text-[#ffffff] flex flex-col sm:flex-row items-center justify-center gap-[1px] sm:gap-1 leading-none cursor-pointer transition-all min-w-0 whitespace-nowrap`}
         >
           <span className="inline-flex items-center gap-0.5 text-[8.5px] sm:text-[10px] font-mono-num font-black uppercase tracking-tight leading-none">
             <ArrowDownRight className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
@@ -177,8 +177,8 @@ export const BacktestQuickTradeBar: React.FC<BacktestQuickTradeBarProps> = React
             isTopPlacement ? 'h-[28px] sm:h-[24px] rounded-lg' : 'h-[32px] sm:h-[27px] rounded-lg'
           } flex items-center border overflow-hidden shrink-0 focus-within:border-[#ea580c] transition-colors ${
             isDarkTheme
-              ? 'bg-[#201d1a] border-[#302b26] text-[#f5f2eb]'
-              : 'bg-[#f4efe4] border-[#ded6c5] text-[#121110]'
+              ? 'bg-[#2a2e39] border-[#2a2e39] text-[#e5e5e5]'
+              : 'bg-[#f0f0f0] border-[#e5e5e5] text-[#131722]'
           }`}
         >
           <button
@@ -195,7 +195,7 @@ export const BacktestQuickTradeBar: React.FC<BacktestQuickTradeBarProps> = React
             title="Kurangi Lot"
             aria-label="Kurangi Lot"
             className={`h-full w-[20px] sm:w-[22px] flex items-center justify-center cursor-pointer transition-colors ${
-              isDarkTheme ? 'hover:bg-[#302b26]' : 'hover:bg-[#ede7db]'
+              isDarkTheme ? 'hover:bg-[#2a2e39]' : 'hover:bg-[#f0f0f0]'
             }`}
           >
             <Minus className="w-2.5 h-2.5" />
@@ -269,7 +269,7 @@ export const BacktestQuickTradeBar: React.FC<BacktestQuickTradeBarProps> = React
             title="Tambah Lot"
             aria-label="Tambah Lot"
             className={`h-full w-[20px] sm:w-[22px] flex items-center justify-center cursor-pointer transition-colors ${
-              isDarkTheme ? 'hover:bg-[#302b26]' : 'hover:bg-[#ede7db]'
+              isDarkTheme ? 'hover:bg-[#2a2e39]' : 'hover:bg-[#f0f0f0]'
             }`}
           >
             <Plus className="w-2.5 h-2.5" />
@@ -294,7 +294,7 @@ export const BacktestQuickTradeBar: React.FC<BacktestQuickTradeBarProps> = React
           title={`${tradingMode === 'metatrader' ? 'Order MT Beli (BUY · Ask)' : 'Simulasi Beli (BUY · Ask)'} ${lots.toFixed(2)} lot @ ${formattedBuyPrice}${spreadSummary}`}
           className={`${
             isTopPlacement ? 'h-[28px] sm:h-[24px] px-1.5 sm:px-2.5 rounded-lg' : 'h-[32px] sm:h-[27px] px-2 rounded-lg'
-          } flex-1 basis-0 sm:flex-initial bg-[#059669] hover:bg-[#047857] active:scale-[0.98] disabled:opacity-60 text-[#faf7ef] flex flex-col sm:flex-row items-center justify-center gap-[1px] sm:gap-1 leading-none cursor-pointer transition-all min-w-0 whitespace-nowrap`}
+          } flex-1 basis-0 sm:flex-initial bg-[#059669] hover:bg-[#047857] active:scale-[0.98] disabled:opacity-60 text-[#ffffff] flex flex-col sm:flex-row items-center justify-center gap-[1px] sm:gap-1 leading-none cursor-pointer transition-all min-w-0 whitespace-nowrap`}
         >
           <span className="inline-flex items-center gap-0.5 text-[8.5px] sm:text-[10px] font-mono-num font-black uppercase tracking-tight leading-none">
             <ArrowUpRight className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
@@ -341,8 +341,8 @@ export const BacktestQuickTradeBar: React.FC<BacktestQuickTradeBarProps> = React
                   Math.abs(lots - preset) < 0.001
                     ? BTN_TAB_ACTIVE_FINTECH
                     : isDarkTheme
-                    ? 'border-transparent text-[#f5f2eb] hover:text-[#fb923c]'
-                    : 'border-transparent text-[#121110] hover:text-[#ea580c]'
+                    ? 'border-transparent text-[#e5e5e5] hover:text-[#fb923c]'
+                    : 'border-transparent text-[#131722] hover:text-[#ea580c]'
                 }`}
               >
                 {preset.toFixed(2)}
@@ -365,11 +365,11 @@ export const BacktestQuickTradeBar: React.FC<BacktestQuickTradeBarProps> = React
             isTopPlacement ? 'hidden min-[520px]:flex h-[24px] px-2' : 'hidden sm:flex h-[26px] px-2.5'
           } items-center gap-1 border rounded-lg text-[9.5px] font-mono-num font-bold tabular-nums cursor-pointer shrink-0 transition-colors whitespace-nowrap ${
             isDarkTheme
-              ? 'bg-[#201d1a] hover:bg-[#302b26] border-[#302b26]'
-              : 'bg-[#f4efe4] hover:bg-[#ede7db] border-[#ded6c5]'
+              ? 'bg-[#2a2e39] hover:bg-[#2a2e39] border-[#2a2e39]'
+              : 'bg-[#f0f0f0] hover:bg-[#f0f0f0] border-[#e5e5e5]'
           }`}
         >
-          <span className={isDarkTheme ? 'text-[#a69e91]' : 'text-[#716d66]'}>
+          <span className={isDarkTheme ? 'text-[#8a8a8a]' : 'text-[#737373]'}>
             {symbolOpenCount} Pos
           </span>
           <span

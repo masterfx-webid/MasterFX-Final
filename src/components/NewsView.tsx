@@ -597,9 +597,8 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     <div
       id="market_news_intelligence_view"
       translate="no"
-      className="w-full h-full flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] font-['Plus_Jakarta_Sans',sans-serif] notranslate relative overflow-hidden"
+      className="w-full h-full flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif] notranslate relative overflow-hidden"
     >
-      <div className="absolute inset-0 pointer-events-none opacity-25 editorial-ledger-lines z-0" />
 
       {/* Top Floating Split-Capsule Header Bar */}
       {!hideHeader && (
@@ -614,7 +613,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                 <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                   {language === 'us' ? 'MARKET NEWS' : 'BERITA PASAR'}
                 </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+                <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                   {language === 'us' ? 'MARKET NEWS & SENTIMENT' : 'BERITA PASAR GLOBAL'}
                 </h1>
               </div>
@@ -624,12 +623,12 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
             <button
               type="button"
               onClick={onOpenSymbolPage}
-              className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule px-3.5 sm:px-4 flex items-center gap-1.5 hover:bg-[#f4f0e6] dark:hover:bg-[#24201c] active:scale-95 text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer text-xs font-bold uppercase font-mono-num"
+              className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule px-3.5 sm:px-4 flex items-center gap-1.5 hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] active:scale-95 text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer text-xs font-bold uppercase font-mono-num"
               title="Ganti Pasangan Pasar"
             >
               <PairIcon symbol={currentSymbol} size="sm" variant="single" className="shrink-0" />
               <span className="text-[#ea580c] dark:text-[#fb923c] font-black">{currentSymbol.code}</span>
-              <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] hidden sm:inline">({currentSymbol.nameId || currentSymbol.name})</span>
+              <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] hidden sm:inline">({currentSymbol.nameId || currentSymbol.name})</span>
             </button>
           </div>
         </header>
@@ -650,20 +649,20 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
         {/* Search & Filter Bar */}
         <div className="p-3.5 sm:p-4 fintech-card rounded-2xl space-y-3">
           <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#716d66] dark:text-[#a69e91] pointer-events-none" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#737373] dark:text-[#8a8a8a] pointer-events-none" />
             <input
               type="text"
               value={newsSearchQuery}
               onChange={(e) => setNewsSearchQuery(e.target.value)}
               placeholder={language === 'us' ? 'Search news, symbols, topics...' : 'Cari berita, pair, atau topik...'}
-              className="w-full h-10 pl-9 pr-9 text-[13px] fintech-input rounded-xl text-[#121110] dark:text-[#f5f2eb] placeholder-[#7c7468] dark:placeholder-[#a69e91] focus:outline-none focus:border-[#ea580c] font-sans font-medium transition-colors"
+              className="w-full h-10 pl-9 pr-9 text-[13px] fintech-input rounded-xl text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] focus:outline-none focus:border-[#ea580c] font-sans font-medium transition-colors"
             />
             {newsSearchQuery && (
               <button
                 type="button"
                 aria-label="Hapus pencarian"
                 onClick={() => setNewsSearchQuery('')}
-                className="w-7 h-7 absolute right-1.5 top-1/2 -translate-y-1/2 text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] flex items-center justify-center cursor-pointer rounded-md"
+                className="w-7 h-7 absolute right-1.5 top-1/2 -translate-y-1/2 text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] flex items-center justify-center cursor-pointer rounded-md"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -674,7 +673,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
           <div
             role="tablist"
             aria-label={language === 'us' ? 'News Region' : 'Wilayah Berita'}
-            className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#efe9dc] dark:bg-[#1b1815] border border-[#e3dac9] dark:border-[#2e2923]"
+            className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39]"
           >
             {(
               [
@@ -704,16 +703,16 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                   aria-selected={isSelected}
                   type="button"
                   onClick={() => handleRegionChange(opt.id)}
-                  className={`h-8 px-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 min-w-0 border ${
+                  className={`h-8 px-2 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.96] flex items-center justify-center gap-1.5 min-w-0 border ${
                     isSelected
-                      ? 'bg-[#faf7ef] dark:bg-[#2a2520] text-[#121110] dark:text-[#f5f2eb] border-[#ddd3c2] dark:border-[#3e372f] shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
-                      : 'border-transparent text-[#5c5448] dark:text-[#b4ab9d] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                      : 'border-transparent bg-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   {opt.id === 'all' ? (
                     <Globe
                       className={`w-3.5 h-3.5 shrink-0 ${
-                        isSelected ? 'text-[#ea580c] dark:text-[#fb923c]' : 'opacity-80'
+                        isSelected ? 'text-[#ffffff]' : 'opacity-80'
                       }`}
                     />
                   ) : (
@@ -727,7 +726,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
           </div>
 
           {/* Clean 4-Column Sentiment Segmented Filter with Symbols & Live Counts */}
-          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#efe9dc] dark:bg-[#1b1815] border border-[#e3dac9] dark:border-[#2e2923]">
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39]">
             {(['all', 'bullish', 'bearish', 'neutral'] as const).map((sent) => {
               const isSelected = selectedSentimentFilter === sent;
               const label = language === 'us'
@@ -736,12 +735,12 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
               const count = sentimentCounts[sent];
               const activeClass =
                 sent === 'bullish'
-                  ? 'bg-[#2f6b43] text-[#faf7ef] shadow-xs'
+                  ? 'bg-[#089981] text-[#ffffff] shadow-[0_3px_10px_rgba(8,153,129,0.28)]'
                   : sent === 'bearish'
-                  ? 'bg-[#b04b36] text-[#faf7ef] shadow-xs'
+                  ? 'bg-[#f23645] text-[#ffffff] shadow-[0_3px_10px_rgba(242,54,69,0.28)]'
                   : sent === 'neutral'
-                  ? 'bg-[#6d6458] text-[#faf7ef] shadow-xs'
-                  : 'bg-[#ea580c] text-[#faf7ef] shadow-xs';
+                  ? 'bg-[#131722] dark:bg-[#e5e5e5] text-[#ffffff] dark:text-[#131722] shadow-[0_3px_10px_rgba(0,0,0,0.2)]'
+                  : 'bg-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]';
               const SentimentIcon =
                 sent === 'bullish'
                   ? TrendingUp
@@ -757,7 +756,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                 : sent === 'bearish'
                 ? 'text-[#b04b36] dark:text-[#eb8c76]'
                 : sent === 'neutral'
-                ? 'text-[#7c7468] dark:text-[#9c9488]'
+                ? 'text-[#737373] dark:text-[#8a8a8a]'
                 : 'text-[#ea580c] dark:text-[#fb923c]';
               return (
                 <button
@@ -765,10 +764,10 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                   type="button"
                   id={`btn_news_sentiment_${sent}`}
                   onClick={() => setSelectedSentimentFilter(sent)}
-                  className={`h-8 px-0.5 sm:px-2 rounded-lg text-[10px] sm:text-xs font-semibold tracking-[-0.01em] sm:tracking-normal whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-0.5 sm:gap-1 min-w-0 ${
+                  className={`h-8 px-0.5 sm:px-2 rounded-full text-[10px] sm:text-xs font-bold tracking-[-0.01em] sm:tracking-normal whitespace-nowrap cursor-pointer transition-all active:scale-[0.96] flex items-center justify-center gap-0.5 sm:gap-1 min-w-0 ${
                     isSelected
                       ? activeClass
-                      : 'text-[#5c5448] dark:text-[#b4ab9d] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'text-[#404040] dark:text-[#e5e5e5] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   <SentimentIcon className={`w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 ${iconTone}`} />
@@ -801,18 +800,18 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
             const hiddenCount = availableSources.length - COLLAPSED_COUNT;
 
             return (
-              <div className="pt-2.5 border-t border-[#e5ded1] dark:border-[#2e2923] space-y-2 select-none">
+              <div className="pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2 select-none">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                     {language === 'us' ? `Sources (${availableSources.length})` : `Sumber (${availableSources.length})`}
                   </span>
                   <button
                     type="button"
                     onClick={() => setSelectedSourceFilter('all')}
-                    className={`h-6 px-2.5 rounded-md border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center gap-1.5 ${
+                    className={`h-6 px-2.5 rounded-full border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.96] flex items-center gap-1.5 ${
                       selectedSourceFilter === 'all'
-                        ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
-                        : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                        ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff] shadow-[0_2px_8px_rgba(234,88,12,0.28)]'
+                        : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] hover:border-[#d4d4d4] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                     }`}
                   >
                     <span>{language === 'us' ? 'All' : 'Semua'}</span>
@@ -830,10 +829,10 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                         key={sourceItem.name}
                         type="button"
                         onClick={() => setSelectedSourceFilter(sourceItem.name)}
-                        className={`group relative overflow-hidden h-9 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors flex items-center justify-between gap-2 min-w-0 last:odd:col-span-2 sm:last:odd:col-span-1 ${
+                        className={`group relative overflow-hidden h-9 px-2.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-all active:scale-[0.97] flex items-center justify-between gap-2 min-w-0 last:odd:col-span-2 sm:last:odd:col-span-1 ${
                           isSelected
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#faf7ef]'
-                            : 'bg-[#f2ece0] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2f2a24] text-[#4c453b] dark:text-[#c7bfb2] hover:border-[#ea580c]/45'
+                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.26)]'
+                            : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] shadow-[0_1px_4px_rgba(0,0,0,0.03)] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
                         }`}
                       >
                         <NewsSourceLogo
@@ -859,7 +858,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => setShowAllSources((prev) => !prev)}
-                    className="w-full pt-0.5 flex items-center justify-center gap-1 text-[11px] font-semibold text-[#716d66] dark:text-[#a69e91] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors cursor-pointer"
+                    className="w-full pt-0.5 flex items-center justify-center gap-1 text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors cursor-pointer"
                   >
                     <span>
                       {isExpanded
@@ -886,12 +885,12 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
             }
             if (filteredArticles.length === 0) {
               return (
-            <div className="p-12 text-center rounded-2xl fintech-card text-[#716d66] dark:text-[#a69e91]">
+            <div className="p-12 text-center rounded-2xl fintech-card text-[#737373] dark:text-[#8a8a8a]">
               <Newspaper className="w-8 h-8 mx-auto mb-2 text-[#ea580c] dark:text-[#fb923c] opacity-80" />
-              <p className="text-xs font-bold uppercase text-[#121110] dark:text-[#f5f2eb] mb-1 font-sans">
+              <p className="text-xs font-bold uppercase text-[#131722] dark:text-[#e5e5e5] mb-1 font-sans">
                 {language === 'us' ? 'No matching news articles found' : 'Tidak ada artikel berita yang cocok'}
               </p>
-              <p className="text-[11px] text-[#716d66] dark:text-[#a69e91] max-w-sm mx-auto mb-3 font-sans">
+              <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] max-w-sm mx-auto mb-3 font-sans">
                 {selectedSentimentFilter !== 'all' || selectedSourceFilter !== 'all' || newsSearchQuery
                   ? (language === 'us' ? 'Try changing news region, sentiment filter, source tab, or clearing search keywords.' : 'Coba ganti wilayah berita, filter sentimen, tab sumber berita, atau bersihkan kata kunci pencarian.')
                   : newsRegion !== 'all'
@@ -914,7 +913,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                 {newsRegion !== 'all' && (
                   <button
                     onClick={() => handleRegionChange('all')}
-                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase cursor-pointer transition-all border border-[#e3dac9] dark:border-[#302b26] bg-[#efe9dc] dark:bg-[#1e1b17] text-[#121110] dark:text-[#f5f2eb] hover:border-[#ea580c]/50"
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase cursor-pointer transition-all border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f0f0f0] dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50"
                   >
                     {language === 'us' ? 'Show All Regions' : 'Tampilkan Semua Wilayah'}
                   </button>
@@ -950,14 +949,14 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                       />
                       <div className="relative z-10 space-y-1">
                         <div className="flex items-center justify-between gap-2 text-[11px]">
-                          <div className="flex items-center gap-1.5 min-w-0 text-[#716d66] dark:text-[#a69e91]">
-                            <span className="font-bold text-[#121110] dark:text-[#e7e2d8] truncate">
+                          <div className="flex items-center gap-1.5 min-w-0 text-[#737373] dark:text-[#8a8a8a]">
+                            <span className="font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                               {art.source || 'Warta Pasar'}
                             </span>
                             {newsRegion === 'all' && art.region && (
                               <>
-                                <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e] shrink-0">·</span>
-                                <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-semibold uppercase tracking-wide shrink-0 text-[#5c5448] dark:text-[#b4ab9d]">
+                                <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040] shrink-0">·</span>
+                                <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-semibold uppercase tracking-wide shrink-0 text-[#404040] dark:text-[#e5e5e5]">
                                   <CountryFlagIcon country={art.region.toUpperCase()} size={9} />
                                   {art.region.toUpperCase()}
                                 </span>
@@ -968,7 +967,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                             Menerjemahkan...
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-[10.5px] text-[#7c7468] dark:text-[#9c9488] leading-tight">
+                        <div className="flex items-center gap-1.5 text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight">
                           <span className="font-mono-num">
                             {formatNewsTimeAgo(art.published, language)}
                           </span>
@@ -981,7 +980,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                         <SkeletonLine className="h-3 w-full mt-1" />
                       </div>
 
-                      <div className="flex items-center justify-between pt-2.5 border-t border-[#e5ded1] dark:border-[#302b26]">
+                      <div className="flex items-center justify-between pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                         <SkeletonLine className="h-3 w-20" />
                         <SkeletonLine className="h-3 w-24" accent />
                       </div>
@@ -1022,14 +1021,14 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                     {/* Clean Two-Row Editorial Metadata Header (zero truncation on mobile) */}
                     <div className="relative z-10 space-y-1">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <div className="flex items-center gap-1.5 min-w-0 text-[#716d66] dark:text-[#a69e91]">
-                          <span className="font-bold text-[#121110] dark:text-[#e7e2d8] truncate">
+                        <div className="flex items-center gap-1.5 min-w-0 text-[#737373] dark:text-[#8a8a8a]">
+                          <span className="font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                             {art.source || 'Warta Pasar'}
                           </span>
                           {newsRegion === 'all' && art.region && (
                             <>
-                              <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e] shrink-0">·</span>
-                              <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-semibold uppercase tracking-wide shrink-0 text-[#5c5448] dark:text-[#b4ab9d]">
+                              <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040] shrink-0">·</span>
+                              <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-semibold uppercase tracking-wide shrink-0 text-[#404040] dark:text-[#e5e5e5]">
                                 <CountryFlagIcon country={art.region.toUpperCase()} size={9} />
                                 {art.region.toUpperCase()}
                               </span>
@@ -1044,7 +1043,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                               ? 'text-[#2f6b43] dark:text-[#6ec089]'
                               : sentiment === 'bearish'
                               ? 'text-[#b04b36] dark:text-[#eb8c76]'
-                              : 'text-[#7c7468] dark:text-[#9c9488]'
+                              : 'text-[#737373] dark:text-[#8a8a8a]'
                           }`}
                         >
                           {sentiment === 'bullish' ? (
@@ -1066,11 +1065,11 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-[#7c7468] dark:text-[#9c9488] leading-tight">
+                      <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight">
                         {categoryLabel && (
                           <>
-                            <span className="font-medium text-[#5c5448] dark:text-[#b4ab9d]">{categoryLabel}</span>
-                            <span aria-hidden="true" className="text-[#c0b6a5] dark:text-[#4e473e]">·</span>
+                            <span className="font-medium text-[#404040] dark:text-[#e5e5e5]">{categoryLabel}</span>
+                            <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
                           </>
                         )}
                         <span className="font-mono-num">
@@ -1083,14 +1082,14 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                     <div className="relative z-10 space-y-1.5">
                       <h3
                         translate="no"
-                        className="font-bold text-[15px] sm:text-[16.5px] text-[#121110] dark:text-[#f5f2eb] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors leading-snug tracking-tight font-sans notranslate"
+                        className="font-bold text-[15px] sm:text-[16.5px] text-[#131722] dark:text-[#e5e5e5] group-hover:text-[#ea580c] dark:group-hover:text-[#fb923c] transition-colors leading-snug tracking-tight font-sans notranslate"
                       >
                         {title}
                       </h3>
                       {showPreview && (
                         <p
                           translate="no"
-                          className="text-xs sm:text-[13px] text-[#5c5448] dark:text-[#a69e91] leading-relaxed line-clamp-2 font-sans notranslate"
+                          className="text-xs sm:text-[13px] text-[#404040] dark:text-[#8a8a8a] leading-relaxed line-clamp-2 font-sans notranslate"
                         >
                           {preview}
                         </p>
@@ -1098,7 +1097,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                     </div>
 
                     {/* Footer: Reading Time & Read More */}
-                    <div className="relative z-10 flex items-center justify-between pt-2.5 border-t border-[#e5ded1] dark:border-[#302b26] text-[11.5px] text-[#7c7468] dark:text-[#9c9488]">
+                    <div className="relative z-10 flex items-center justify-between pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] text-[11.5px] text-[#737373] dark:text-[#8a8a8a]">
                       <span className="font-medium font-mono-num">
                         {(() => {
                           const cached = newsPreloader.getCachedArticle(art.storyPath);

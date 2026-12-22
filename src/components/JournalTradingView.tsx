@@ -709,9 +709,8 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]">
+    <div className="relative w-full h-full flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]">
       {/* Subtle Institutional Ledger Grid Texture */}
-      <div className="fixed inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-ledger-lines z-0" />
 
       {/* FLOATING SPLIT-CAPSULE HEADER BAR */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header text-left select-none">
@@ -725,7 +724,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                 INSTITUTIONAL LEDGER &amp; ANALYTICS
               </span>
-              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                 JURNAL TRADING
               </h1>
             </div>
@@ -750,14 +749,14 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
             return (
               <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-0 md:p-[5px] flex items-center md:gap-1.5">
                 {/* Account Identity Tag */}
-                <div className="hidden md:flex items-center gap-2 h-[38px] bg-[#faf7ef]/75 dark:bg-[#24201c]/80 border border-[#ded6c5] dark:border-[#302b26] px-3 text-xs rounded-full">
-                  <span className="font-black uppercase text-[#121110] dark:text-[#f5f2eb] max-w-[150px] truncate">
+                <div className="hidden md:flex items-center gap-2 h-[38px] bg-[#ffffff]/75 dark:bg-[#2a2e39]/80 border border-[#e5e5e5] dark:border-[#2a2e39] px-3 text-xs rounded-full">
+                  <span className="font-black uppercase text-[#131722] dark:text-[#e5e5e5] max-w-[150px] truncate">
                     {hdrAccountName}
                   </span>
-                  <span className="font-mono-num text-[#716d66] dark:text-[#a69e91] font-semibold">
+                  <span className="font-mono-num text-[#737373] dark:text-[#8a8a8a] font-semibold">
                     #{session.accountNumber}
                   </span>
-                  <span className="text-[9.5px] px-1.5 py-0.5 bg-[#f4efe4] dark:bg-[#171513] text-[#544d42] dark:text-[#d6cfc4] font-black border border-[#ded6c5] dark:border-[#302b26] rounded-md font-mono-num uppercase leading-none">
+                  <span className="text-[9.5px] px-1.5 py-0.5 bg-[#f0f0f0] dark:bg-[#1e222d] text-[#525252] dark:text-[#e5e5e5] font-black border border-[#e5e5e5] dark:border-[#2a2e39] rounded-md font-mono-num uppercase leading-none">
                     {session.platform.toUpperCase()}
                   </span>
                   <span className={`text-[9.5px] px-1.5 py-0.5 font-extrabold border rounded-md font-mono-num uppercase leading-none ${hdrModeBadgeClass}`}>
@@ -769,7 +768,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowDisconnectModal(true)}
-                  className="h-[50px] w-[50px] sm:w-auto sm:px-4 md:h-[38px] md:px-3 rounded-full hover:bg-black/5 dark:hover:bg-[#f5f2eb]/10 text-[#121110] dark:text-[#f5f2eb] text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
+                  className="h-[50px] w-[50px] sm:w-auto sm:px-4 md:h-[38px] md:px-3 rounded-full hover:bg-black/5 dark:hover:bg-[#d4d4d4]/10 text-[#131722] dark:text-[#e5e5e5] text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
                   title="Ganti atau putuskan akun"
                 >
                   <LogOut className="w-3.5 h-3.5 text-[#dc2626]" />
@@ -789,7 +788,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
             <AlertCircle className="w-4 h-4 text-[#dc2626] dark:text-[#f87171] shrink-0 mt-0.5" />
             <div className="flex-1">
               <p className="font-bold text-[#dc2626] dark:text-[#f87171]">Status Koneksi Broker:</p>
-              <p className="mt-0.5 text-[#544d42] dark:text-[#d6cfc4]">{connectionError}</p>
+              <p className="mt-0.5 text-[#525252] dark:text-[#e5e5e5]">{connectionError}</p>
             </div>
             <button
               onClick={() => setConnectionError(null)}
@@ -816,10 +815,10 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                 <span className="text-[10px] font-black uppercase tracking-[0.14em] text-[#ea580c] dark:text-[#fb923c] block">
                   JURNAL TRADING METATRADER
                 </span>
-                <h2 className="text-lg sm:text-xl font-black text-[#121110] dark:text-[#f5f2eb] tracking-tight">
+                <h2 className="text-lg sm:text-xl font-black text-[#131722] dark:text-[#e5e5e5] tracking-tight">
                   Belum Ada Akun Terhubung
                 </h2>
-                <p className="text-xs text-[#716d66] dark:text-[#a69e91] leading-relaxed">
+                <p className="text-xs text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
                   Hubungkan akun MT4 atau MT5 Anda untuk menyinkronkan saldo, kalender profit, riwayat transaksi, dan analitik performa secara otomatis.
                 </p>
               </div>
@@ -881,7 +880,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                 <div className="fintech-card rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="flex flex-wrap items-center gap-x-6 gap-y-3.5 min-w-0">
                     <div className="min-w-0">
-                      <span className="text-[11px] font-bold uppercase text-[#716d66] dark:text-[#a69e91] tracking-wider block">
+                      <span className="text-[11px] font-bold uppercase text-[#737373] dark:text-[#8a8a8a] tracking-wider block">
                         {accountSummary ? `Saldo Akun (${accountSummary.currency || 'USD'})` : 'Saldo Akun'}
                       </span>
                       {showSummarySpinner ? (
@@ -890,17 +889,17 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                         </div>
                       ) : (
                         <span
-                          className={`${getAdaptiveHeroSizeClass(balanceText)} font-black font-mono-num tracking-tight tabular-nums text-[#121110] dark:text-[#f5f2eb] block whitespace-nowrap`}
+                          className={`${getAdaptiveHeroSizeClass(balanceText)} font-black font-mono-num tracking-tight tabular-nums text-[#131722] dark:text-[#e5e5e5] block whitespace-nowrap`}
                         >
                           {balanceText}
                         </span>
                       )}
                     </div>
 
-                    <div className="hidden sm:block h-8 w-px bg-[#e5ded1] dark:bg-[#302b26]" />
+                    <div className="hidden sm:block h-8 w-px bg-[#e5e5e5] dark:bg-[#2a2e39]" />
 
                     <div className="min-w-0">
-                      <span className="text-[11px] font-bold uppercase text-[#716d66] dark:text-[#a69e91] tracking-wider block">
+                      <span className="text-[11px] font-bold uppercase text-[#737373] dark:text-[#8a8a8a] tracking-wider block">
                         Ekuitas (Equity)
                       </span>
                       {showSummarySpinner ? (
@@ -909,17 +908,17 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                         </div>
                       ) : (
                         <span
-                          className={`${getAdaptiveHeroSizeClass(equityText)} font-black font-mono-num tracking-tight tabular-nums text-[#121110] dark:text-[#f5f2eb] block whitespace-nowrap`}
+                          className={`${getAdaptiveHeroSizeClass(equityText)} font-black font-mono-num tracking-tight tabular-nums text-[#131722] dark:text-[#e5e5e5] block whitespace-nowrap`}
                         >
                           {equityText}
                         </span>
                       )}
                     </div>
 
-                    <div className="hidden sm:block h-8 w-px bg-[#e5ded1] dark:bg-[#302b26]" />
+                    <div className="hidden sm:block h-8 w-px bg-[#e5e5e5] dark:bg-[#2a2e39]" />
 
                     <div className="min-w-0">
-                      <span className="text-[11px] font-bold uppercase text-[#716d66] dark:text-[#a69e91] tracking-wider block">
+                      <span className="text-[11px] font-bold uppercase text-[#737373] dark:text-[#8a8a8a] tracking-wider block">
                         Floating P/L
                       </span>
                       {showSummarySpinner ? (
@@ -939,14 +938,14 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                   </div>
 
                   {/* Account Identity, Server, Leverage & Free Margin */}
-                  <div className="border-t md:border-t-0 md:border-l border-[#e5ded1] dark:border-[#302b26] pt-3.5 md:pt-0 md:pl-5 min-w-0 md:max-w-[360px]">
+                  <div className="border-t md:border-t-0 md:border-l border-[#e5e5e5] dark:border-[#2a2e39] pt-3.5 md:pt-0 md:pl-5 min-w-0 md:max-w-[360px]">
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-col gap-1.5">
-                        <span className="text-xs sm:text-sm font-black uppercase tracking-tight text-[#121110] dark:text-[#f5f2eb] leading-snug break-words">
+                        <span className="text-xs sm:text-sm font-black uppercase tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-snug break-words">
                           {resolvedAccountName}
                         </span>
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-[10px] px-1.5 py-0.5 fintech-badge text-[#544d42] dark:text-[#d6cfc4] font-black rounded-md font-mono-num uppercase leading-none">
+                          <span className="text-[10px] px-1.5 py-0.5 fintech-badge text-[#525252] dark:text-[#e5e5e5] font-black rounded-md font-mono-num uppercase leading-none">
                             {session.platform.toUpperCase()}
                           </span>
                           <span
@@ -966,25 +965,25 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
-                        <span className="font-bold text-[#121110] dark:text-[#f5f2eb]">#{session.accountNumber}</span>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
+                        <span className="font-bold text-[#131722] dark:text-[#e5e5e5]">#{session.accountNumber}</span>
                         <span>•</span>
                         <span className="break-words">
                           {session.serverName || session.host}
                         </span>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
                         <span>
                           Lev{' '}
-                          <strong className="font-bold text-[#121110] dark:text-[#f5f2eb] inline-block align-middle">
+                          <strong className="font-bold text-[#131722] dark:text-[#e5e5e5] inline-block align-middle">
                             {showSummarySpinner ? <SkeletonLine className="h-3 w-10 inline-block align-middle" /> : leverageDisplay}
                           </strong>
                         </span>
-                        <span className="text-[#a69e91]">•</span>
+                        <span className="text-[#8a8a8a]">•</span>
                         <span>
                           Free Margin:{' '}
-                          <strong className="font-bold text-[#121110] dark:text-[#f5f2eb] tabular-nums inline-block align-middle">
+                          <strong className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums inline-block align-middle">
                             {showSummarySpinner ? <SkeletonLine className="h-3.5 w-16 inline-block align-middle" /> : freeMarginText}
                           </strong>
                         </span>
@@ -1020,7 +1019,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                     : 'HMR AMAN';
                           return (
                             <>
-                              <span className="text-[#a69e91]">•</span>
+                              <span className="text-[#8a8a8a]">•</span>
                               <button
                                 type="button"
                                 onClick={() => onOpenHmrModal?.()}
@@ -1044,7 +1043,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
             {/* SUB-TABS NAVIGATION & FILTERS BAR */}
             <div className="space-y-3">
               {/* Menu-Akun Style Underline Sub-Tabs */}
-              <div className="flex items-center border-b border-[#ded6c5] dark:border-[#302b26]">
+              <div className="flex items-center border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                 <button
                   type="button"
                   onClick={() => {
@@ -1054,7 +1053,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                   className={`relative flex-1 py-2.5 px-1 text-[11px] sm:text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 ${
                     activeSubTab === 'dashboard'
                       ? 'text-[#ea580c] dark:text-[#fb923c]'
-                      : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                   title="Dashboard Statistik"
                 >
@@ -1074,7 +1073,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                   className={`relative flex-1 py-2.5 px-1 text-[11px] sm:text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 ${
                     activeSubTab === 'calendar'
                       ? 'text-[#ea580c] dark:text-[#fb923c]'
-                      : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                   title="Kalender MasterFX"
                 >
@@ -1094,7 +1093,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                   className={`relative flex-1 py-2.5 px-1 text-[11px] sm:text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 ${
                     activeSubTab === 'trades'
                       ? 'text-[#ea580c] dark:text-[#fb923c]'
-                      : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                   title="Riwayat Transaksi"
                 >
@@ -1107,8 +1106,8 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                       <span
                         className={`text-[10px] font-mono-num px-1.5 py-0.5 rounded-full hidden sm:inline-block ${
                           activeSubTab === 'trades'
-                            ? 'bg-transparent text-[#ea580c] dark:text-[#fb923c]'
-                            : 'bg-[#f2ede2] dark:bg-[#211e1a] text-[#716d66] dark:text-[#a69e91]'
+                            ? 'bg-[#ea580c]/10 border border-[#ea580c]/25 text-[#ea580c] dark:text-[#fb923c]'
+                            : 'bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#737373] dark:text-[#8a8a8a]'
                         }`}
                       >
                         {closedTrades.length}
@@ -1129,7 +1128,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                   className={`relative flex-1 py-2.5 px-1 text-[11px] sm:text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 ${
                     activeSubTab === 'open_positions'
                       ? 'text-[#ea580c] dark:text-[#fb923c]'
-                      : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                   title="Posisi Terbuka"
                 >
@@ -1142,8 +1141,8 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                       <span
                         className={`text-[10px] font-mono-num px-1.5 py-0.5 rounded-full leading-none shrink-0 ${
                           activeSubTab === 'open_positions'
-                            ? 'bg-transparent text-[#ea580c] dark:text-[#fb923c]'
-                            : 'bg-[#f2ede2] dark:bg-[#211e1a] text-[#716d66] dark:text-[#a69e91]'
+                            ? 'bg-[#ea580c]/10 border border-[#ea580c]/25 text-[#ea580c] dark:text-[#fb923c]'
+                            : 'bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#737373] dark:text-[#8a8a8a]'
                         }`}
                       >
                         {openTrades.length}
@@ -1159,7 +1158,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
               {/* Period Quick Filter (Hari Ini, Minggu, Bulan, Semua) */}
               {(activeSubTab === 'dashboard' || activeSubTab === 'trades') && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] sm:text-[11px] font-bold uppercase text-[#716d66] dark:text-[#a69e91] tracking-wider whitespace-nowrap shrink-0">
+                  <span className="text-[10px] sm:text-[11px] font-bold uppercase text-[#737373] dark:text-[#8a8a8a] tracking-wider whitespace-nowrap shrink-0">
                     Filter Periode:
                   </span>
                   <div className="grid grid-cols-4 items-center fintech-subcard p-0.5 rounded-xl text-xs flex-1 max-w-[236px] sm:max-w-[300px]">
@@ -1178,7 +1177,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           className={`px-1.5 sm:px-2.5 py-1 text-center rounded-lg text-[10px] sm:text-[11px] font-bold border transition-all cursor-pointer whitespace-nowrap bg-transparent ${
                             periodFilter === p
                               ? BTN_TAB_ACTIVE_FINTECH
-                              : 'border-transparent text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                              : 'border-transparent text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                           }`}
                         >
                           {labels[p]}
@@ -1205,7 +1204,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                       {/* Total Net P/L */}
                       <div className="fintech-card rounded-2xl p-3.5 min-w-0 overflow-hidden flex flex-col justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block truncate">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block truncate">
                           Total Net P/L
                         </span>
                         {isOrdersLoading ? (
@@ -1221,14 +1220,14 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                             {netPlText}
                           </span>
                         )}
-                        <span className="text-[10px] text-[#544d42] dark:text-[#a69e91] font-medium block mt-1">
+                        <span className="text-[10px] text-[#525252] dark:text-[#8a8a8a] font-medium block mt-1">
                           {isOrdersLoading ? <SkeletonLine className="h-2.5 w-20" /> : stats.netProfit >= 0 ? 'Surplus Bersih' : 'Defisit Bersih'}
                         </span>
                       </div>
 
                       {/* Win Rate */}
                       <div className="fintech-card rounded-2xl p-3.5 min-w-0 overflow-hidden flex flex-col justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block truncate">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block truncate">
                           Win Rate
                         </span>
                         {isOrdersLoading ? (
@@ -1236,11 +1235,11 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                             <SkeletonLine className="h-5 w-16" />
                           </div>
                         ) : (
-                          <span className="text-lg sm:text-xl leading-7 font-black font-mono-num tabular-nums text-[#121110] dark:text-[#f5f2eb] block mt-1 whitespace-nowrap">
+                          <span className="text-lg sm:text-xl leading-7 font-black font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5] block mt-1 whitespace-nowrap">
                             {fmtPercent(stats.winRate)}
                           </span>
                         )}
-                        <div className="w-full bg-[#e5ded1] dark:bg-[#201d1a] h-1.5 rounded-full mt-2 overflow-hidden">
+                        <div className="w-full bg-[#e5e5e5] dark:bg-[#2a2e39] h-1.5 rounded-full mt-2 overflow-hidden">
                           {isOrdersLoading ? (
                             <SkeletonBox className="h-full w-full rounded-full" />
                           ) : (
@@ -1254,7 +1253,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
 
                       {/* Total Trades */}
                       <div className="fintech-card rounded-2xl p-3.5 min-w-0 overflow-hidden flex flex-col justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block truncate">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block truncate">
                           Total Transaksi
                         </span>
                         {isOrdersLoading ? (
@@ -1263,7 +1262,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           </div>
                         ) : (
                           <span
-                            className={`${getAdaptiveKpiSizeClass(totalTradesText)} leading-7 font-black font-mono-num tabular-nums text-[#121110] dark:text-[#f5f2eb] block mt-1 whitespace-nowrap`}
+                            className={`${getAdaptiveKpiSizeClass(totalTradesText)} leading-7 font-black font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5] block mt-1 whitespace-nowrap`}
                           >
                             {totalTradesText}
                           </span>
@@ -1274,7 +1273,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           ) : (
                             <>
                               <span className="text-[#059669] dark:text-[#34d399] font-bold">{stats.winCount} W</span>
-                              <span className="text-[#716d66] dark:text-[#a69e91]">/</span>
+                              <span className="text-[#737373] dark:text-[#8a8a8a]">/</span>
                               <span className="text-[#dc2626] dark:text-[#f87171] font-bold">{stats.lossCount} L</span>
                             </>
                           )}
@@ -1283,7 +1282,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
 
                       {/* Profit Factor */}
                       <div className="fintech-card rounded-2xl p-3.5 min-w-0 overflow-hidden flex flex-col justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block truncate">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block truncate">
                           Profit Factor
                         </span>
                         {isOrdersLoading ? (
@@ -1292,19 +1291,19 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           </div>
                         ) : (
                           <span
-                            className={`${getAdaptiveKpiSizeClass(profitFactorText)} leading-7 font-black font-mono-num tabular-nums text-[#121110] dark:text-[#f5f2eb] block mt-1 whitespace-nowrap`}
+                            className={`${getAdaptiveKpiSizeClass(profitFactorText)} leading-7 font-black font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5] block mt-1 whitespace-nowrap`}
                           >
                             {profitFactorText}
                           </span>
                         )}
-                        <span className="text-[10px] text-[#544d42] dark:text-[#a69e91] block mt-1">
+                        <span className="text-[10px] text-[#525252] dark:text-[#8a8a8a] block mt-1">
                           Rasio Untung / Rugi
                         </span>
                       </div>
 
                       {/* Average Win */}
                       <div className="fintech-card rounded-2xl p-3.5 min-w-0 overflow-hidden flex flex-col justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block truncate">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block truncate">
                           Rata-Rata Profit
                         </span>
                         {isOrdersLoading ? (
@@ -1318,12 +1317,12 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                             {avgProfitText}
                           </span>
                         )}
-                        <span className="text-[10px] text-[#544d42] dark:text-[#a69e91] block mt-1">Per trade menang</span>
+                        <span className="text-[10px] text-[#525252] dark:text-[#8a8a8a] block mt-1">Per trade menang</span>
                       </div>
 
                       {/* Average Loss */}
                       <div className="fintech-card rounded-2xl p-3.5 min-w-0 overflow-hidden flex flex-col justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] block truncate">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block truncate">
                           Rata-Rata Loss
                         </span>
                         {isOrdersLoading ? (
@@ -1337,7 +1336,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                             {avgLossText}
                           </span>
                         )}
-                        <span className="text-[10px] text-[#544d42] dark:text-[#a69e91] block mt-1">Per trade kalah</span>
+                        <span className="text-[10px] text-[#525252] dark:text-[#8a8a8a] block mt-1">Per trade kalah</span>
                       </div>
                     </div>
                   );
@@ -1349,10 +1348,10 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                   <div className="lg:col-span-2 fintech-card rounded-2xl p-4 sm:p-5 min-w-0">
                     <div className="flex items-start justify-between gap-2 mb-4">
                       <div className="min-w-0">
-                        <h3 className="font-bold text-sm sm:text-base text-[#121110] dark:text-[#f5f2eb] tracking-tight">
+                        <h3 className="font-bold text-sm sm:text-base text-[#131722] dark:text-[#e5e5e5] tracking-tight">
                           Kurva Pertumbuhan Profit & Ekuitas
                         </h3>
-                        <p className="text-[11px] text-[#544d42] dark:text-[#a69e91] mt-0.5">
+                        <p className="text-[11px] text-[#525252] dark:text-[#8a8a8a] mt-0.5">
                           {isOrdersLoading ? (
                             <SkeletonLine className="h-3 w-48 mt-1" />
                           ) : (
@@ -1416,7 +1415,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                   y1={zeroY}
                                   x2="500"
                                   y2={zeroY}
-                                  className="stroke-[#ded6c5] dark:stroke-[#3a342e]"
+                                  className="stroke-[#e5e5e5] dark:stroke-[#363a45]"
                                   strokeWidth="1.5"
                                   strokeDasharray="4 4"
                                 />
@@ -1434,7 +1433,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           })()}
                         </svg>
                       ) : (
-                        <div className="text-center text-xs text-[#716d66] dark:text-[#a69e91]">
+                        <div className="text-center text-xs text-[#737373] dark:text-[#8a8a8a]">
                           Belum ada riwayat transaksi yang cukup untuk menampilkan kurva pertumbuhan.
                         </div>
                       )}
@@ -1444,13 +1443,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                   {/* Performance Details & Highlights */}
                   <div className="fintech-card rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
                     <div>
-                      <h3 className="font-bold text-base text-[#121110] dark:text-[#f5f2eb] mb-3 tracking-tight">
+                      <h3 className="font-bold text-base text-[#131722] dark:text-[#e5e5e5] mb-3 tracking-tight">
                         Evaluasi & Rasio Trading
                       </h3>
 
                       <div className="space-y-3 text-xs">
-                        <div className="flex items-center justify-between py-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
-                          <span className="text-[#544d42] dark:text-[#a69e91]">Trade Terbaik (Best):</span>
+                        <div className="flex items-center justify-between py-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                          <span className="text-[#525252] dark:text-[#8a8a8a]">Trade Terbaik (Best):</span>
                           {isOrdersLoading ? (
                             <SkeletonLine className="h-3.5 w-20" />
                           ) : (
@@ -1460,8 +1459,8 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between py-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
-                          <span className="text-[#544d42] dark:text-[#a69e91]">Trade Terburuk (Worst):</span>
+                        <div className="flex items-center justify-between py-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                          <span className="text-[#525252] dark:text-[#8a8a8a]">Trade Terburuk (Worst):</span>
                           {isOrdersLoading ? (
                             <SkeletonLine className="h-3.5 w-20" />
                           ) : (
@@ -1471,19 +1470,19 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between py-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
-                          <span className="text-[#544d42] dark:text-[#a69e91]">Beruntun Menang (Max Win):</span>
+                        <div className="flex items-center justify-between py-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                          <span className="text-[#525252] dark:text-[#8a8a8a]">Beruntun Menang (Max Win):</span>
                           {isOrdersLoading ? (
                             <SkeletonLine className="h-3.5 w-24" />
                           ) : (
-                            <span className="font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb]">
+                            <span className="font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5]">
                               {stats.maxConsecutiveWins} trade beruntun
                             </span>
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between py-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
-                          <span className="text-[#544d42] dark:text-[#a69e91]">Beruntun Kalah (Max Loss):</span>
+                        <div className="flex items-center justify-between py-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                          <span className="text-[#525252] dark:text-[#8a8a8a]">Beruntun Kalah (Max Loss):</span>
                           {isOrdersLoading ? (
                             <SkeletonLine className="h-3.5 w-24" />
                           ) : (
@@ -1493,12 +1492,12 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between py-1.5 border-b border-[#e5ded1] dark:border-[#302b26]">
-                          <span className="text-[#544d42] dark:text-[#a69e91]">Total Komisi Broker:</span>
+                        <div className="flex items-center justify-between py-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                          <span className="text-[#525252] dark:text-[#8a8a8a]">Total Komisi Broker:</span>
                           {isOrdersLoading ? (
                             <SkeletonLine className="h-3.5 w-16" />
                           ) : (
-                            <span className="font-mono-num font-bold text-[#544d42] dark:text-[#d6cfc4]">
+                            <span className="font-mono-num font-bold text-[#525252] dark:text-[#e5e5e5]">
                               {fmtMoney(
                                 filteredClosedTrades.reduce((acc, t) => acc + (t.commission || 0), 0)
                               )}
@@ -1507,11 +1506,11 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                         </div>
 
                         <div className="flex items-center justify-between py-1.5">
-                          <span className="text-[#544d42] dark:text-[#a69e91]">Total Swap / Roll-Over:</span>
+                          <span className="text-[#525252] dark:text-[#8a8a8a]">Total Swap / Roll-Over:</span>
                           {isOrdersLoading ? (
                             <SkeletonLine className="h-3.5 w-16" />
                           ) : (
-                            <span className="font-mono-num font-bold text-[#544d42] dark:text-[#d6cfc4]">
+                            <span className="font-mono-num font-bold text-[#525252] dark:text-[#e5e5e5]">
                               {fmtMoney(
                                 filteredClosedTrades.reduce((acc, t) => acc + (t.swap || 0), 0)
                               )}
@@ -1521,8 +1520,8 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="mt-4 p-3 fintech-subcard rounded-xl text-[11px] text-[#544d42] dark:text-[#a69e91]">
-                      <span className="font-bold text-[#121110] dark:text-[#f5f2eb] block mb-0.5">Catatan Psikologi Trading:</span>
+                    <div className="mt-4 p-3 fintech-subcard rounded-xl text-[11px] text-[#525252] dark:text-[#8a8a8a]">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mb-0.5">Catatan Psikologi Trading:</span>
                       Pertahankan kedisiplinan eksekusi lot dan batas kerugian harian sesuai kaidah institusional MasterFX.
                     </div>
                   </div>
@@ -1543,10 +1542,10 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                       className="p-1.5 rounded-xl fintech-pill-inactive cursor-pointer transition-colors"
                       title="Bulan sebelumnya"
                     >
-                      <ChevronLeft className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+                      <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
                     </button>
 
-                    <h2 className="text-base sm:text-lg font-black uppercase tracking-tight text-[#121110] dark:text-[#f5f2eb]">
+                    <h2 className="text-base sm:text-lg font-black uppercase tracking-tight text-[#131722] dark:text-[#e5e5e5]">
                       {calendarDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}
                     </h2>
 
@@ -1557,7 +1556,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                       className="p-1.5 rounded-xl fintech-pill-inactive cursor-pointer transition-colors"
                       title="Bulan berikutnya"
                     >
-                      <ChevronRight className="w-4 h-4 text-[#121110] dark:text-[#f5f2eb]" />
+                      <ChevronRight className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
                     </button>
                   </div>
 
@@ -1569,7 +1568,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                     ) : (
                       currentMonthStats.totalTrades > 0 && (
                         <div className="hidden xs:flex items-center gap-1.5 px-2.5 py-1 rounded-xl fintech-subcard text-xs font-mono-num">
-                          <span className="text-[#544d42] dark:text-[#a69e91]">Bulan Ini:</span>
+                          <span className="text-[#525252] dark:text-[#8a8a8a]">Bulan Ini:</span>
                           <span
                             className={`font-black ${
                               currentMonthStats.totalPnl >= 0 ? 'text-[#059669] dark:text-[#34d399]' : 'text-[#dc2626] dark:text-[#f87171]'
@@ -1577,14 +1576,14 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           >
                             {fmtMoney(currentMonthStats.totalPnl)}
                           </span>
-                          <span className="text-[#716d66] dark:text-[#a69e91]">({currentMonthStats.totalTrades}T)</span>
+                          <span className="text-[#737373] dark:text-[#8a8a8a]">({currentMonthStats.totalTrades}T)</span>
                         </div>
                       )
                     )}
 
                     <button
                       onClick={() => setCalendarDate(new Date())}
-                      className="px-3 py-1.5 text-xs font-bold fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb] rounded-xl transition-all cursor-pointer"
+                      className="px-3 py-1.5 text-xs font-bold fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5] rounded-xl transition-all cursor-pointer"
                     >
                       Bulan Ini
                     </button>
@@ -1600,14 +1599,14 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                   ) : (
                     <>
                   {/* Day of Week Headers */}
-                  <div className="grid grid-cols-7 bg-[#f2ede2] dark:bg-[#f5f2eb]/[0.04] border-b border-[#121110]/10 dark:border-[#f5f2eb]/10 text-center text-xs font-black uppercase py-2.5 text-[#544d42] dark:text-[#d6cfc4] tracking-wider">
+                  <div className="grid grid-cols-7 bg-[#f0f0f0] dark:bg-[#d4d4d4]/[0.04] border-b border-[#131722]/10 dark:border-[#d4d4d4]/10 text-center text-xs font-black uppercase py-2.5 text-[#525252] dark:text-[#e5e5e5] tracking-wider">
                     <div>Sen</div>
                     <div>Sel</div>
                     <div>Rab</div>
                     <div>Kam</div>
                     <div>Jum</div>
-                    <div className="text-[#716d66] dark:text-[#a69e91]">Sab</div>
-                    <div className="text-[#716d66] dark:text-[#a69e91]">Min</div>
+                    <div className="text-[#737373] dark:text-[#8a8a8a]">Sab</div>
+                    <div className="text-[#737373] dark:text-[#8a8a8a]">Min</div>
                   </div>
 
                   {/* Calendar Days Grid */}
@@ -1617,7 +1616,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                         return (
                           <div
                             key={`empty-${index}`}
-                            className="h-[62px] sm:h-[76px] bg-black/[0.025] dark:bg-black/25 border-r border-b border-[#121110]/8 dark:border-[#f5f2eb]/8"
+                            className="h-[62px] sm:h-[76px] bg-black/[0.025] dark:bg-black/25 border-r border-b border-[#131722]/8 dark:border-[#d4d4d4]/8"
                           />
                         );
                       }
@@ -1640,12 +1639,12 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                               });
                             }
                           }}
-                          className={`h-[62px] sm:h-[76px] p-1 sm:p-1.5 flex flex-col justify-between transition-colors relative select-none border-r border-b border-[#121110]/8 dark:border-[#f5f2eb]/8 ${
+                          className={`h-[62px] sm:h-[76px] p-1 sm:p-1.5 flex flex-col justify-between transition-colors relative select-none border-r border-b border-[#131722]/8 dark:border-[#d4d4d4]/8 ${
                             isToday
-                              ? 'bg-[#f2ede2]/90 dark:bg-[#201d1a] ring-1 ring-inset ring-[#ea580c]/60 dark:ring-[#fb923c]/60 z-10'
+                              ? 'bg-[#f0f0f0]/90 dark:bg-[#2a2e39] ring-1 ring-inset ring-[#ea580c]/60 dark:ring-[#fb923c]/60 z-10'
                               : hasData
-                              ? 'bg-[#faf7ef]/45 dark:bg-[#f5f2eb]/[0.03] hover:bg-[#faf7ef]/75 dark:hover:bg-[#f5f2eb]/[0.07] cursor-pointer'
-                              : 'bg-[#faf7ef]/20 dark:bg-transparent'
+                              ? 'bg-[#ffffff]/45 dark:bg-[#d4d4d4]/[0.03] hover:bg-[#ffffff]/75 dark:hover:bg-[#d4d4d4]/[0.07] cursor-pointer'
+                              : 'bg-[#ffffff]/20 dark:bg-transparent'
                           }`}
                         >
                           {/* Day Header: Date Number & Trade Count */}
@@ -1654,7 +1653,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                               className={`font-black font-mono-num ${
                                 isToday
                                   ? `w-4.5 h-4.5 sm:w-5 sm:h-5 flex items-center justify-center rounded-md ${BTN_BADGE_FINTECH} text-[10px] sm:text-[11px]`
-                                  : 'text-[11px] sm:text-xs text-[#121110] dark:text-[#f5f2eb]'
+                                  : 'text-[11px] sm:text-xs text-[#131722] dark:text-[#e5e5e5]'
                               }`}
                             >
                               {cd.dayNumber}
@@ -1662,7 +1661,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
 
                             {hasData && cd.data ? (
                               <span
-                                className="text-[9px] sm:text-[9.5px] font-bold font-mono-num text-[#716d66] dark:text-[#a69e91] leading-none"
+                                className="text-[9px] sm:text-[9.5px] font-bold font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-none"
                                 title={`${cd.data.trades.length} transaksi`}
                               >
                                 {cd.data.trades.length}T
@@ -1680,7 +1679,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                     ? 'text-[#059669] dark:text-[#34d399]'
                                     : isLoss
                                     ? 'text-[#dc2626] dark:text-[#f87171]'
-                                    : 'text-[#544d42] dark:text-[#a69e91]'
+                                    : 'text-[#525252] dark:text-[#8a8a8a]'
                                 }`}
                               >
                                 {fmtCompactMoney(cd.data.netPnl)}
@@ -1693,7 +1692,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                             {hasData && cd.data ? (
                               <div className="flex items-center justify-center gap-1 font-mono-num text-[8px] sm:text-[9px] font-bold leading-none">
                                 <span className="text-[#059669] dark:text-[#34d399]">{cd.data.winCount}W</span>
-                                <span className="text-[#a69e91]">·</span>
+                                <span className="text-[#8a8a8a]">·</span>
                                 <span className="text-[#dc2626] dark:text-[#f87171]">{cd.data.lossCount}L</span>
                               </div>
                             ) : null}
@@ -1715,12 +1714,12 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                       exit={{ opacity: 0, y: 15 }}
                       className="fintech-card rounded-2xl p-4 sm:p-5 relative"
                     >
-                      <div className="flex items-start sm:items-center justify-between gap-2 border-b border-[#e5ded1] dark:border-[#302b26] pb-3 mb-3">
+                      <div className="flex items-start sm:items-center justify-between gap-2 border-b border-[#e5e5e5] dark:border-[#2a2e39] pb-3 mb-3">
                         <div className="min-w-0 flex-1">
-                          <span className="text-[11px] font-bold uppercase text-[#716d66] dark:text-[#a69e91] tracking-wider block">
+                          <span className="text-[11px] font-bold uppercase text-[#737373] dark:text-[#8a8a8a] tracking-wider block">
                             Detail Transaksi Harian MasterFX
                           </span>
-                          <h3 className="text-base sm:text-lg font-black text-[#121110] dark:text-[#f5f2eb] tracking-tight">
+                          <h3 className="text-base sm:text-lg font-black text-[#131722] dark:text-[#e5e5e5] tracking-tight">
                             {new Date(selectedCalendarDayTrades.dateStr).toLocaleDateString('id-ID', {
                               weekday: 'long',
                               day: 'numeric',
@@ -1732,7 +1731,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
 
                         <div className="flex items-center gap-3 shrink-0">
                           <div className="text-right">
-                            <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-bold block uppercase whitespace-nowrap">
+                            <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-bold block uppercase whitespace-nowrap">
                               Net Profit/Loss
                             </span>
                             <span
@@ -1746,7 +1745,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
 
                           <button
                             onClick={() => setSelectedCalendarDayTrades(null)}
-                            className="p-1.5 rounded-xl text-[#716d66] hover:text-[#121110] dark:hover:text-[#f5f2eb] hover:bg-[#ede7db] dark:hover:bg-[#201d1a] cursor-pointer transition-colors"
+                            className="p-1.5 rounded-xl text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] cursor-pointer transition-colors"
                             aria-label="Tutup detail transaksi"
                           >
                             <X className="w-3.5 h-3.5" />
@@ -1758,7 +1757,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                       <div className="overflow-x-auto w-full">
                         <table className="w-full text-left text-xs">
                           <thead>
-                            <tr className="border-b border-[#e5ded1] dark:border-[#302b26] text-[10px] font-black uppercase text-[#716d66] dark:text-[#a69e91] font-mono-num whitespace-nowrap">
+                            <tr className="border-b border-[#e5e5e5] dark:border-[#2a2e39] text-[10px] font-black uppercase text-[#737373] dark:text-[#8a8a8a] font-mono-num whitespace-nowrap">
                               <th className="py-2 px-2">Tiket</th>
                               <th className="py-2 px-2">Simbol</th>
                               <th className="py-2 px-2">Aksi</th>
@@ -1771,13 +1770,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                               <th className="py-2 px-2 text-right">Net Profit</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-[#e5ded1]/60 dark:divide-[#302b26]/60">
+                          <tbody className="divide-y divide-[#e5e5e5]/60 dark:divide-[#2a2e39]/60">
                             {selectedCalendarDayTrades.trades.map((t, idx) => (
-                              <tr key={`${t.ticket}-${idx}`} className="hover:bg-[#f4efe4] dark:hover:bg-[#201d1a] transition-colors">
-                                <td className="py-2.5 px-2 font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                              <tr key={`${t.ticket}-${idx}`} className="hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors">
+                                <td className="py-2.5 px-2 font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                                   #{t.ticket}
                                 </td>
-                                <td className="py-2.5 px-2 font-mono-num font-black uppercase text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                                <td className="py-2.5 px-2 font-mono-num font-black uppercase text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                                   {t.symbol}
                                 </td>
                                 <td className="py-2.5 px-2 whitespace-nowrap">
@@ -1791,22 +1790,22 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                     {t.type}
                                   </span>
                                 </td>
-                                <td className="py-2.5 px-2 text-right font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                                <td className="py-2.5 px-2 text-right font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                                   {t.lots.toFixed(2)}
                                 </td>
-                                <td className="py-2.5 px-2 text-right font-mono-num text-[#544d42] dark:text-[#d6cfc4] whitespace-nowrap">
+                                <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
                                   {t.openPrice.toFixed(4)}
                                 </td>
-                                <td className="py-2.5 px-2 text-right font-mono-num text-[#544d42] dark:text-[#d6cfc4] whitespace-nowrap">
+                                <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
                                   {t.closePrice.toFixed(4)}
                                 </td>
-                                <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#544d42] dark:text-[#a69e91] whitespace-nowrap">
+                                <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
                                   {t.closeTime ? new Date(t.closeTime).toLocaleTimeString() : '-'}
                                 </td>
-                                <td className="py-2.5 px-2 text-right font-mono-num text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                                <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                                   {fmtMoney(t.commission)}
                                 </td>
-                                <td className="py-2.5 px-2 text-right font-mono-num text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                                <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                                   {fmtMoney(t.swap)}
                                 </td>
                                 <td
@@ -1831,7 +1830,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
             {activeSubTab === 'trades' && (
               <div className="fintech-card rounded-2xl p-4 sm:p-5 space-y-4">
                 {/* Filters Row */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#e5ded1] dark:border-[#302b26] pb-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#e5e5e5] dark:border-[#2a2e39] pb-3">
                   <div className="flex flex-wrap items-center gap-2">
                     {/* Custom Symbol Dropdown */}
                     <div className="relative" ref={symbolDropdownRef}>
@@ -1841,7 +1840,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           setIsSymbolDropdownOpen((prev) => !prev);
                           setSymbolFilterSearch('');
                         }}
-                        className={`h-8 sm:h-8.5 px-3 fintech-pill-inactive text-xs font-bold text-[#121110] dark:text-[#f5f2eb] font-mono-num flex items-center justify-between gap-2.5 transition-colors cursor-pointer select-none rounded-xl ${
+                        className={`h-8 sm:h-8.5 px-3 fintech-pill-inactive text-xs font-bold text-[#131722] dark:text-[#e5e5e5] font-mono-num flex items-center justify-between gap-2.5 transition-colors cursor-pointer select-none rounded-xl ${
                           isSymbolDropdownOpen ? 'ring-2 ring-[#ea580c]/20 border-[#ea580c] dark:border-[#fb923c]' : ''
                         }`}
                         title="Pilih simbol instrumen"
@@ -1854,7 +1853,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           </span>
                         </div>
                         <ChevronDown
-                          className={`w-3.5 h-3.5 text-[#716d66] dark:text-[#a69e91] transition-transform duration-200 shrink-0 ${
+                          className={`w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a] transition-transform duration-200 shrink-0 ${
                             isSymbolDropdownOpen ? 'rotate-180 text-[#ea580c] dark:text-[#fb923c]' : ''
                           }`}
                         />
@@ -1865,22 +1864,22 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                         <div className="absolute top-full left-0 mt-1.5 w-60 max-w-[calc(100vw-2rem)] fintech-popover rounded-xl z-50 overflow-hidden flex flex-col">
                           {/* Search bar inside dropdown if symbols count > 4 */}
                           {availableSymbols.length > 4 && (
-                            <div className="p-2 border-b border-[#121110]/10 dark:border-[#f5f2eb]/10">
+                            <div className="p-2 border-b border-[#131722]/10 dark:border-[#d4d4d4]/10">
                               <div className="relative flex items-center">
-                                <Search className="w-3.5 h-3.5 text-[#716d66] dark:text-[#a69e91] absolute left-2.5 pointer-events-none" />
+                                <Search className="w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a] absolute left-2.5 pointer-events-none" />
                                 <input
                                   type="text"
                                   value={symbolFilterSearch}
                                   onChange={(e) => setSymbolFilterSearch(e.target.value)}
                                   placeholder="Cari simbol..."
-                                  className="w-full pl-8 pr-7 py-1.5 fintech-input text-xs text-[#121110] dark:text-[#f5f2eb] placeholder:text-[#716d66] dark:placeholder:text-[#a69e91] outline-none font-mono-num focus:border-[#ea580c] dark:focus:border-[#fb923c] rounded-xl"
+                                  className="w-full pl-8 pr-7 py-1.5 fintech-input text-xs text-[#131722] dark:text-[#e5e5e5] placeholder:text-[#737373] dark:placeholder:text-[#8a8a8a] outline-none font-mono-num focus:border-[#ea580c] dark:focus:border-[#fb923c] rounded-xl"
                                   autoFocus
                                 />
                                 {symbolFilterSearch && (
                                   <button
                                     type="button"
                                     onClick={() => setSymbolFilterSearch('')}
-                                    className="absolute right-2 text-[#716d66] hover:text-[#121110] dark:text-[#a69e91] dark:hover:text-[#f5f2eb] p-0.5 cursor-pointer"
+                                    className="absolute right-2 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] p-0.5 cursor-pointer"
                                   >
                                     <X className="w-3 h-3" />
                                   </button>
@@ -1902,12 +1901,12 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                               className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between transition-colors cursor-pointer rounded-lg bg-transparent ${
                                 symbolFilter === 'all'
                                   ? 'font-black text-[#ea580c] dark:text-[#fb923c]'
-                                  : 'text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                                  : 'text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                               }`}
                             >
                               <span className="font-medium">Semua Simbol</span>
                               <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+                                <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
                                   {closedTrades.length}T
                                 </span>
                                 {symbolFilter === 'all' && (
@@ -1932,14 +1931,14 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                   className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between transition-colors cursor-pointer rounded-lg bg-transparent ${
                                     isSelected
                                       ? 'font-black text-[#ea580c] dark:text-[#fb923c]'
-                                      : 'text-[#121110] dark:text-[#f5f2eb] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                                      : 'text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                                   }`}
                                 >
                                   <span className="font-mono-num font-bold tracking-tight">
                                     {sym}
                                   </span>
                                   <div className="flex items-center gap-1.5">
-                                    <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+                                    <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
                                       {count}T
                                     </span>
                                     {isSelected && (
@@ -1951,7 +1950,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                             })}
 
                             {filteredSymbolsList.length === 0 && (
-                              <div className="py-3 px-3 text-center text-[11px] text-[#716d66] dark:text-[#a69e91]">
+                              <div className="py-3 px-3 text-center text-[11px] text-[#737373] dark:text-[#8a8a8a]">
                                 Simbol "{symbolFilterSearch}" tidak ditemukan
                               </div>
                             )}
@@ -1968,7 +1967,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                         className={`h-full px-2.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer flex items-center bg-transparent ${
                           resultFilter === 'all'
                             ? BTN_TAB_ACTIVE_FINTECH
-                            : 'border-transparent text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                            : 'border-transparent text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                         }`}
                       >
                         Semua Hasil
@@ -1979,7 +1978,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                         className={`h-full px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center bg-transparent ${
                           resultFilter === 'win'
                             ? 'text-[#059669] dark:text-[#34d399]'
-                            : 'text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                            : 'text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                         }`}
                       >
                         Win Saja
@@ -1990,7 +1989,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                         className={`h-full px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center bg-transparent ${
                           resultFilter === 'loss'
                             ? 'text-[#dc2626] dark:text-[#f87171]'
-                            : 'text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                            : 'text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                         }`}
                       >
                         Loss Saja
@@ -2011,13 +2010,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                     )}
                   </div>
 
-                  <span className="text-xs text-[#544d42] dark:text-[#a69e91] font-mono-num font-semibold flex items-center gap-1.5">
+                  <span className="text-xs text-[#525252] dark:text-[#8a8a8a] font-mono-num font-semibold flex items-center gap-1.5">
                     {isOrdersLoading ? (
                       <SkeletonLine className="h-3.5 w-36" />
                     ) : (
                       <>
-                        Menampilkan <strong className="text-[#121110] dark:text-[#f5f2eb]">{displayedClosedTrades.length}</strong> dari{' '}
-                        <strong className="text-[#121110] dark:text-[#f5f2eb]">{filteredClosedTrades.length}</strong> transaksi
+                        Menampilkan <strong className="text-[#131722] dark:text-[#e5e5e5]">{displayedClosedTrades.length}</strong> dari{' '}
+                        <strong className="text-[#131722] dark:text-[#e5e5e5]">{filteredClosedTrades.length}</strong> transaksi
                         {filteredClosedTrades.length < closedTrades.length && ` (total ${closedTrades.length})`}
                       </>
                     )}
@@ -2034,7 +2033,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                     <div className="overflow-x-auto w-full">
                       <table className="w-full text-left text-xs">
                         <thead>
-                          <tr className="border-b border-[#e5ded1] dark:border-[#302b26] text-[10px] font-black uppercase text-[#716d66] dark:text-[#a69e91] font-mono-num whitespace-nowrap">
+                          <tr className="border-b border-[#e5e5e5] dark:border-[#2a2e39] text-[10px] font-black uppercase text-[#737373] dark:text-[#8a8a8a] font-mono-num whitespace-nowrap">
                             <th className="py-2.5 px-2">Tiket</th>
                             <th className="py-2.5 px-2">Simbol</th>
                             <th className="py-2.5 px-2">Aksi</th>
@@ -2048,13 +2047,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                             <th className="py-2.5 px-2 text-right">Net Profit</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#e5ded1]/60 dark:divide-[#302b26]/60">
+                        <tbody className="divide-y divide-[#e5e5e5]/60 dark:divide-[#2a2e39]/60">
                           {displayedClosedTrades.map((t, idx) => (
-                            <tr key={`${t.ticket}-${idx}`} className="hover:bg-[#f4efe4] dark:hover:bg-[#201d1a] transition-colors">
-                              <td className="py-2.5 px-2 font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                            <tr key={`${t.ticket}-${idx}`} className="hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors">
+                              <td className="py-2.5 px-2 font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                                 #{t.ticket}
                               </td>
-                              <td className="py-2.5 px-2 font-mono-num font-black uppercase text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                              <td className="py-2.5 px-2 font-mono-num font-black uppercase text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                                 {t.symbol}
                               </td>
                               <td className="py-2.5 px-2 whitespace-nowrap">
@@ -2068,25 +2067,25 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                   {t.type}
                                 </span>
                               </td>
-                              <td className="py-2.5 px-2 text-right font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                              <td className="py-2.5 px-2 text-right font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                                 {t.lots.toFixed(2)}
                               </td>
-                              <td className="py-2.5 px-2 text-right font-mono-num text-[#544d42] dark:text-[#d6cfc4] whitespace-nowrap">
+                              <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
                                 {t.openPrice.toFixed(4)}
                               </td>
-                              <td className="py-2.5 px-2 text-right font-mono-num text-[#544d42] dark:text-[#d6cfc4] whitespace-nowrap">
+                              <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
                                 {t.closePrice.toFixed(4)}
                               </td>
-                              <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#544d42] dark:text-[#a69e91] whitespace-nowrap">
+                              <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
                                 {t.openTime ? new Date(t.openTime).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'}
                               </td>
-                              <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#544d42] dark:text-[#a69e91] whitespace-nowrap">
+                              <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
                                 {t.closeTime ? new Date(t.closeTime).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'}
                               </td>
-                              <td className="py-2.5 px-2 text-right font-mono-num text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                              <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                                 {fmtMoney(t.commission)}
                               </td>
-                              <td className="py-2.5 px-2 text-right font-mono-num text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                              <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                                 {fmtMoney(t.swap)}
                               </td>
                               <td
@@ -2104,16 +2103,16 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
 
                     {/* Progressive loading controls & sentinel */}
                     {filteredClosedTrades.length > 5 && (
-                      <div className="pt-3 pb-1 border-t border-[#e5ded1] dark:border-[#302b26] space-y-2">
+                      <div className="pt-3 pb-1 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2">
                         {/* Sentinel target for automatic scroll loading */}
                         {visibleTradesLimit < filteredClosedTrades.length && (
                           <div ref={loadMoreSentinelRef} className="h-4 w-full" />
                         )}
 
                         <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
-                          <span className="text-[11px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
-                            Menampilkan <strong className="text-[#121110] dark:text-[#f5f2eb]">{displayedClosedTrades.length}</strong> dari{' '}
-                            <strong className="text-[#121110] dark:text-[#f5f2eb]">{filteredClosedTrades.length}</strong> transaksi
+                          <span className="text-[11px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
+                            Menampilkan <strong className="text-[#131722] dark:text-[#e5e5e5]">{displayedClosedTrades.length}</strong> dari{' '}
+                            <strong className="text-[#131722] dark:text-[#e5e5e5]">{filteredClosedTrades.length}</strong> transaksi
                             {filteredClosedTrades.length < closedTrades.length && ` (total ${closedTrades.length})`}
                           </span>
 
@@ -2127,17 +2126,17 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                       Math.min(prev + 10, filteredClosedTrades.length)
                                     )
                                   }
-                                  className="px-3 py-1.5 text-xs font-bold rounded-xl fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer flex items-center gap-1.5"
+                                  className="px-3 py-1.5 text-xs font-bold rounded-xl fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer flex items-center gap-1.5"
                                 >
                                   <span>Muat 10 Lagi</span>
-                                  <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-mono-num">
+                                  <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-mono-num">
                                     (sisa {filteredClosedTrades.length - displayedClosedTrades.length})
                                   </span>
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setVisibleTradesLimit(filteredClosedTrades.length)}
-                                  className="px-2.5 py-1.5 text-xs font-bold rounded-xl fintech-pill-inactive text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] transition-all cursor-pointer"
+                                  className="px-2.5 py-1.5 text-xs font-bold rounded-xl fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] transition-all cursor-pointer"
                                 >
                                   Tampilkan Semua
                                 </button>
@@ -2165,7 +2164,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                     )}
                   </>
                 ) : (
-                  <div className="text-center py-8 text-xs text-[#716d66] dark:text-[#a69e91]">
+                  <div className="text-center py-8 text-xs text-[#737373] dark:text-[#8a8a8a]">
                     Tidak ada transaksi yang cocok dengan filter yang dipilih.
                   </div>
                 )}
@@ -2175,12 +2174,12 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
             {/* TAB 4: POSISI TERBUKA (LIVE OPEN TRADES) */}
             {activeSubTab === 'open_positions' && (
               <div className="fintech-card rounded-2xl p-4 sm:p-5 space-y-4">
-                <div className="flex items-center justify-between border-b border-[#e5ded1] dark:border-[#302b26] pb-3">
+                <div className="flex items-center justify-between border-b border-[#e5e5e5] dark:border-[#2a2e39] pb-3">
                   <div>
-                    <h3 className="font-bold text-base text-[#121110] dark:text-[#f5f2eb] tracking-tight">
+                    <h3 className="font-bold text-base text-[#131722] dark:text-[#e5e5e5] tracking-tight">
                       Posisi Berjalan (Open Orders)
                     </h3>
-                    <p className="text-[11px] text-[#544d42] dark:text-[#a69e91]">
+                    <p className="text-[11px] text-[#525252] dark:text-[#8a8a8a]">
                       Posisi transaksi yang sedang aktif di terminal MetaTrader saat ini
                     </p>
                   </div>
@@ -2194,7 +2193,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                   <div className="overflow-x-auto w-full">
                     <table className="w-full text-left text-xs">
                       <thead>
-                        <tr className="border-b border-[#e5ded1] dark:border-[#302b26] text-[10px] font-black uppercase text-[#716d66] dark:text-[#a69e91] font-mono-num whitespace-nowrap">
+                        <tr className="border-b border-[#e5e5e5] dark:border-[#2a2e39] text-[10px] font-black uppercase text-[#737373] dark:text-[#8a8a8a] font-mono-num whitespace-nowrap">
                           <th className="py-2 px-2">Tiket</th>
                           <th className="py-2 px-2">Simbol</th>
                           <th className="py-2 px-2">Aksi</th>
@@ -2205,13 +2204,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                           <th className="py-2 px-2 text-right">Floating P/L</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#e5ded1]/60 dark:divide-[#302b26]/60">
+                      <tbody className="divide-y divide-[#e5e5e5]/60 dark:divide-[#2a2e39]/60">
                         {openTrades.map((t, idx) => (
-                          <tr key={`${t.ticket}-${idx}`} className="hover:bg-[#f4efe4] dark:hover:bg-[#201d1a] transition-colors">
-                            <td className="py-2.5 px-2 font-mono-num font-semibold text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                          <tr key={`${t.ticket}-${idx}`} className="hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors">
+                            <td className="py-2.5 px-2 font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                               #{t.ticket}
                             </td>
-                            <td className="py-2.5 px-2 font-mono-num font-black uppercase text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                            <td className="py-2.5 px-2 font-mono-num font-black uppercase text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                               {t.symbol}
                             </td>
                             <td className="py-2.5 px-2 whitespace-nowrap">
@@ -2225,16 +2224,16 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                 {t.type}
                               </span>
                             </td>
-                            <td className="py-2.5 px-2 text-right font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] whitespace-nowrap">
+                            <td className="py-2.5 px-2 text-right font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                               {t.lots.toFixed(2)}
                             </td>
-                            <td className="py-2.5 px-2 text-right font-mono-num text-[#544d42] dark:text-[#d6cfc4] whitespace-nowrap">
+                            <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
                               {t.openPrice.toFixed(4)}
                             </td>
-                            <td className="py-2.5 px-2 text-right font-mono-num text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                            <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                               {t.stopLoss ? t.stopLoss.toFixed(4) : '-'}
                             </td>
-                            <td className="py-2.5 px-2 text-right font-mono-num text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+                            <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                               {t.takeProfit ? t.takeProfit.toFixed(4) : '-'}
                             </td>
                             <td
@@ -2250,7 +2249,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                     </table>
                   </div>
                 ) : (
-                  <div className="text-center py-8 text-xs text-[#716d66] dark:text-[#a69e91]">
+                  <div className="text-center py-8 text-xs text-[#737373] dark:text-[#8a8a8a]">
                     Tidak ada posisi yang sedang berjalan saat ini di akun MetaTrader Anda.
                   </div>
                 )}
@@ -2266,7 +2265,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
       {/* DISCONNECT CONFIRMATION MODAL */}
       <AnimatePresence>
         {showDisconnectModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#121110]/65">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#131722]/65">
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -2277,10 +2276,10 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                 <div className="w-12 h-12 rounded-xl fintech-badge-red flex items-center justify-center mx-auto mb-2.5">
                   <LogOut className="w-6 h-6" />
                 </div>
-                <h3 className="font-bold text-lg text-[#121110] dark:text-[#f5f2eb] tracking-tight">
+                <h3 className="font-bold text-lg text-[#131722] dark:text-[#e5e5e5] tracking-tight">
                   Putuskan Koneksi Akun?
                 </h3>
-                <p className="text-xs text-[#544d42] dark:text-[#a69e91] mt-1">
+                <p className="text-xs text-[#525252] dark:text-[#8a8a8a] mt-1">
                   Sesi Terhubung {session?.platform.toUpperCase()} LIVE akan ditutup. Anda dapat menghubungkan kembali akun kapan saja.
                 </p>
               </div>
@@ -2288,13 +2287,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
               <div className="grid grid-cols-2 gap-3 pt-2">
                 <button
                   onClick={() => setShowDisconnectModal(false)}
-                  className="py-2 rounded-xl fintech-pill-inactive text-xs font-bold text-[#121110] dark:text-[#f5f2eb] cursor-pointer transition-colors"
+                  className="py-2 rounded-xl fintech-pill-inactive text-xs font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   onClick={handleDisconnect}
-                  className="py-2 rounded-xl bg-[#dc2626] hover:bg-[#b91c1c] text-[#faf7ef] text-xs font-bold cursor-pointer transition-colors"
+                  className="py-2 rounded-xl bg-[#dc2626] hover:bg-[#b91c1c] text-[#ffffff] text-xs font-bold cursor-pointer transition-colors"
                 >
                   Ya, Putuskan
                 </button>

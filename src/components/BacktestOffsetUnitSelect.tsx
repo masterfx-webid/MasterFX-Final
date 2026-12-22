@@ -110,9 +110,9 @@ export const BacktestOffsetUnitSelect: React.FC<BacktestOffsetUnitSelectProps> =
     };
   }, [isOpen]);
 
-  const textCol = isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]';
-  const mutedCol = isDarkTheme ? 'text-[#a69e91]' : 'text-[#716d66]';
-  const rowDivider = isDarkTheme ? 'border-[#201d1a]' : 'border-[#e5ded1]';
+  const textCol = isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]';
+  const mutedCol = isDarkTheme ? 'text-[#8a8a8a]' : 'text-[#737373]';
+  const rowDivider = isDarkTheme ? 'border-[#2a2e39]' : 'border-[#e5e5e5]';
   const rowHover = isDarkTheme ? 'hover:text-[#fb923c]' : 'hover:text-[#ea580c]';
 
   return (

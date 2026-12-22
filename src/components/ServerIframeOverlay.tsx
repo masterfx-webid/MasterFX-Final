@@ -469,7 +469,7 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
   // - Background/preloading frame sits at z-[9998] (if sibling active) or z-[110]
   //   with opacity-0 pointer-events-none so the browser renders and paints it before reveal
   const containerClassName = visible
-    ? "fixed inset-0 z-[9999] flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] font-['Plus_Jakarta_Sans',sans-serif] select-none opacity-100 transition-opacity duration-200"
+    ? "fixed inset-0 z-[9999] flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif] select-none opacity-100 transition-opacity duration-200"
     : hasActiveSibling
       ? 'fixed inset-0 z-[9998] flex flex-col opacity-0 pointer-events-none select-none transition-opacity duration-200'
       : 'fixed inset-0 z-[110] flex flex-col opacity-0 pointer-events-none select-none transition-opacity duration-200';
@@ -501,7 +501,7 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
           registerContentWindow?.(server.id, iframeRef.current?.contentWindow ?? null);
         }}
         allow="clipboard-read; clipboard-write; fullscreen; autoplay; geolocation"
-        className="w-full h-full flex-1 border-0 block bg-[#f6f2e9] dark:bg-[#0f0e0d]"
+        className="w-full h-full flex-1 border-0 block bg-[#ffffff] dark:bg-[#131722]"
       />
 
       {/* Initial Connecting Overlay (shown only if user forced entry before background render finished) */}
@@ -513,14 +513,14 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.18 }}
-              className="absolute inset-0 z-20 flex items-center justify-center p-5 bg-[#f6f2e9] dark:bg-[#0f0e0d]"
+              className="absolute inset-0 z-20 flex items-center justify-center p-5 bg-[#ffffff] dark:bg-[#131722]"
             >
               <div className="w-full max-w-sm rounded-3xl fintech-card p-5 text-center space-y-4">
                 <div className="flex flex-col items-center gap-2.5">
                   <div className="relative w-14 h-14 rounded-2xl fintech-subcard flex items-center justify-center">
                     <MasterFxBrandLogo size="md" rounded="none" showBg={false} tight />
                     {!loadTimedOut && (
-                      <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#ea580c] text-[#faf7ef] flex items-center justify-center shadow">
+                      <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center shadow">
                         <Loader2 className="w-3 h-3 animate-spin" />
                       </span>
                     )}
@@ -530,13 +530,13 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
                     <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c] block">
                       {loadTimedOut ? 'KONEKSI SERVER LAMBAT' : 'MEMUAT SERVER'}
                     </span>
-                    <h2 className="text-base font-black tracking-tight text-[#121110] dark:text-[#f5f2eb] mt-0.5">
+                    <h2 className="text-base font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] mt-0.5">
                       {server.label}
                     </h2>
                   </div>
                 </div>
 
-                <div className="rounded-2xl fintech-subcard px-3.5 py-2.5 text-[11px] text-[#6e675c] dark:text-[#a69e91] leading-relaxed flex items-center justify-center gap-2">
+                <div className="rounded-2xl fintech-subcard px-3.5 py-2.5 text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed flex items-center justify-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span>
                     {loadTimedOut
@@ -1033,10 +1033,10 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
           />
           <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${statusDotColorClass}`} />
         </span>
-        <Server className="w-3.5 h-3.5 text-[#121110] dark:text-[#f5f2eb]" strokeWidth={1.5} />
+        <Server className="w-3.5 h-3.5 text-[#131722] dark:text-[#e5e5e5]" strokeWidth={1.5} />
       </button>
 
-      {/* Quick Server Switcher Bottom Sheet — Exact Warm Light Design */}
+      {/* Quick Server Switcher Bottom Sheet — Exact light Design */}
       <AnimatePresence>
         {isPanelOpen && (
           <div
@@ -1056,7 +1056,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                 setIsPanelOpen(false);
                 handleCancelPendingSwitch();
               }}
-              className="fixed inset-0 bg-[#121110]/55 cursor-pointer"
+              className="fixed inset-0 bg-[#131722]/55 cursor-pointer"
             />
 
             {/* Sliding Bottom Sheet Drawer */}
@@ -1070,7 +1070,6 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
               className="relative w-full max-w-xl md:max-w-2xl mx-auto fintech-sheet border-t border-x sm:border-b flex flex-col rounded-t-3xl sm:rounded-3xl sm:mb-4 overflow-hidden z-10"
             >
               {/* Subtle Institutional Micro-Grid */}
-              <div className="absolute inset-0 pointer-events-none opacity-35 dark:opacity-15 editorial-halftone z-0" />
 
               {/* Floating Split-Capsule Header Bar */}
               <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
@@ -1087,7 +1086,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                     </span>
                     <h3
                       id="server_iframe_drawer_title"
-                      className="text-[14px] sm:text-[15px] font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight"
+                      className="text-[14px] sm:text-[15px] font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight"
                     >
                       {activeLabel}
                     </h3>
@@ -1101,7 +1100,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                     style={NO_BLUR_STYLE}
                     aria-label="Muat ulang server"
                     title="Muat Ulang Server"
-                    className="relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:border-[#ea580c] text-[#4e463b] dark:text-[#c7bfb2] hover:text-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+                    className="relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:border-[#ea580c] text-[#404040] dark:text-[#e5e5e5] hover:text-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
                   >
                     <RefreshCw className="w-4 h-4" strokeWidth={1.4} />
                   </button>
@@ -1115,7 +1114,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                     style={NO_BLUR_STYLE}
                     aria-label="Tutup panel server"
                     title="Tutup Panel Server"
-                    className="relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+                    className="relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#737373] dark:text-[#8a8a8a] hover:text-[#ffffff] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
                   >
                     <X className="w-4 h-4" strokeWidth={1.4} />
                   </button>
@@ -1138,7 +1137,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                         strokeWidth={1.75}
                       />
                     )}
-                    <span className="font-semibold text-[#121110] dark:text-[#f5f2eb] truncate">
+                    <span className="font-semibold text-[#131722] dark:text-[#e5e5e5] truncate">
                       {pendingTargetLabel
                         ? `Menyiapkan ${pendingTargetLabel} di latar belakang...`
                         : activeServer
@@ -1146,7 +1145,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                           : 'Server Utama Aktif'}
                     </span>
                   </div>
-                  <span className="font-mono-num text-[11.5px] font-medium text-[#6e675c] dark:text-[#a69e91] shrink-0">
+                  <span className="font-mono-num text-[11.5px] font-medium text-[#737373] dark:text-[#8a8a8a] shrink-0">
                     {activeServer ? `${activeSyncedKeysCount} data` : 'Siap'}
                   </span>
                 </div>
@@ -1176,7 +1175,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                             ? 'fintech-pill-active shadow-[0_8px_18px_-6px_rgba(234,88,12,0.4)]'
                             : isPreparing
                               ? 'bg-[#ea580c]/10 border-[#ea580c] text-[#ea580c] dark:text-[#fb923c]'
-                              : 'fintech-subcard hover:border-[#ea580c] text-[#121110] dark:text-[#f5f2eb]'
+                              : 'fintech-subcard hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5]'
                         }`}
                       >
                         {isPreparing && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
@@ -1198,7 +1197,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                   <button
                     type="button"
                     onClick={handleReloadCurrent}
-                    className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule hover:bg-[#eae3d5] dark:hover:bg-[#2a2621] hover:border-[#cbc1ae] dark:hover:border-[#423b34] text-[#544d42] dark:text-[#d6cfc4] hover:text-[#121110] dark:hover:text-[#f5f2eb] font-semibold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer rounded-full active:scale-[0.98] font-mono-num whitespace-nowrap shrink-0 flex items-center justify-center gap-2"
+                    className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 fintech-capsule hover:bg-[#e6e6e6] dark:hover:bg-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040] text-[#525252] dark:text-[#e5e5e5] hover:text-[#131722] dark:hover:text-[#e5e5e5] font-semibold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer rounded-full active:scale-[0.98] font-mono-num whitespace-nowrap shrink-0 flex items-center justify-center gap-2"
                   >
                     <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span>Muat Ulang</span>
@@ -1207,7 +1206,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                   <button
                     type="button"
                     onClick={activeServer ? handleExitToHost : () => setIsPanelOpen(false)}
-                    className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 sm:px-6 rounded-full bg-[#121110] dark:bg-[#faf7ef] border border-[#121110] dark:border-[#faf7ef] text-[#faf7ef] dark:text-[#121110] font-bold text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all font-mono-num whitespace-nowrap shrink-0 shadow-[0_10px_24px_-6px_rgba(18,17,16,0.35)]"
+                    className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 sm:px-6 rounded-full bg-[#131722] dark:bg-[#ffffff] border border-[#131722] dark:border-[#ffffff] text-[#ffffff] dark:text-[#131722] font-bold text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all font-mono-num whitespace-nowrap shrink-0 shadow-[0_10px_24px_-6px_rgba(18,17,16,0.35)]"
                   >
                     <Home className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span>Home</span>

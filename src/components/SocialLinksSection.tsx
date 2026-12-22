@@ -240,7 +240,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
               KOMUNITAS & MEDIA SOSIAL
             </span>
           </div>
-          <h3 className="text-xs sm:text-sm font-bold text-[#121110] dark:text-[#f5f2eb] tracking-tight">
+          <h3 className="text-xs sm:text-sm font-bold text-[#131722] dark:text-[#e5e5e5] tracking-tight">
             Media Sosial Resmi MasterFX
           </h3>
         </div>
@@ -261,7 +261,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
               type="button"
               onClick={handleResetDefaults}
               disabled={isProcessing}
-              className={`h-7 px-2 fintech-pill-inactive hover:text-[#121110] dark:hover:text-[#f5f2eb] rounded-lg text-[10px] font-sans font-bold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-75 ${isProcessing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+              className={`h-7 px-2 fintech-pill-inactive hover:text-[#131722] dark:hover:text-[#e5e5e5] rounded-lg text-[10px] font-sans font-bold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-75 ${isProcessing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
               title="Reset ke pengaturan default"
             >
               <RefreshCw className="w-3 h-3" />
@@ -272,7 +272,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
 
       {/* Admin Quick Instructions Banner */}
       {isAdmin && (
-        <div className="px-3 py-1.5 rounded-xl fintech-subcard text-[10px] font-sans text-[#544d42] dark:text-[#d6cfc4] flex items-center justify-between gap-2">
+        <div className="px-3 py-1.5 rounded-xl fintech-subcard text-[10px] font-sans text-[#525252] dark:text-[#e5e5e5] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 truncate">
             <span className="w-2 h-2 rounded-full bg-[#ea580c] shrink-0" />
             <span className="font-bold">MODE ADMIN:</span>
@@ -291,14 +291,14 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
           className="p-3.5 fintech-card rounded-2xl space-y-2.5 text-xs"
         >
           <div className="flex items-center justify-between">
-            <span className="font-bold text-[#121110] dark:text-[#f5f2eb] font-sans uppercase flex items-center gap-1">
+            <span className="font-bold text-[#131722] dark:text-[#e5e5e5] font-sans uppercase flex items-center gap-1">
               <Sparkles className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
               <span>Tambah Media Sosial Baru</span>
             </span>
             <button
               type="button"
               onClick={() => setIsAddingNew(false)}
-              className="text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer"
+              className="text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -306,13 +306,13 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label className="block text-[9.5px] font-sans font-bold text-[#716d66] dark:text-[#a69e91] uppercase mb-0.5">
+              <label className="block text-[9.5px] font-sans font-bold text-[#737373] dark:text-[#8a8a8a] uppercase mb-0.5">
                 Platform
               </label>
               <select
                 value={newPlatform}
                 onChange={(e) => setNewPlatform(e.target.value as SocialPlatform)}
-                className="w-full h-8 px-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] font-sans outline-none focus:border-[#ea580c]"
+                className="w-full h-8 px-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] font-sans outline-none focus:border-[#ea580c]"
               >
                 {PLATFORM_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -323,7 +323,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
             </div>
 
             <div>
-              <label className="block text-[9.5px] font-sans font-bold text-[#716d66] dark:text-[#a69e91] uppercase mb-0.5">
+              <label className="block text-[9.5px] font-sans font-bold text-[#737373] dark:text-[#8a8a8a] uppercase mb-0.5">
                 Badge Tag
               </label>
               <input
@@ -331,13 +331,13 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                 value={newBadge}
                 onChange={(e) => setNewBadge(e.target.value)}
                 placeholder="RESMI, VIP, KONTEN"
-                className="w-full h-8 px-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] font-sans uppercase outline-none focus:border-[#ea580c]"
+                className="w-full h-8 px-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] font-sans uppercase outline-none focus:border-[#ea580c]"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-[9.5px] font-sans font-bold text-[#716d66] dark:text-[#a69e91] uppercase mb-0.5">
+            <label className="block text-[9.5px] font-sans font-bold text-[#737373] dark:text-[#8a8a8a] uppercase mb-0.5">
               Judul Kanal / Akun
             </label>
             <input
@@ -346,12 +346,12 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               placeholder="Contoh: Telegram Channel VIP MasterFX"
-              className="w-full h-8 px-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] outline-none focus:border-[#ea580c]"
+              className="w-full h-8 px-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] outline-none focus:border-[#ea580c]"
             />
           </div>
 
           <div>
-            <label className="block text-[9.5px] font-sans font-bold text-[#716d66] dark:text-[#a69e91] uppercase mb-0.5">
+            <label className="block text-[9.5px] font-sans font-bold text-[#737373] dark:text-[#8a8a8a] uppercase mb-0.5">
               URL Link (Contoh: https://t.me/...)
             </label>
             <input
@@ -360,12 +360,12 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
               value={newUrl}
               onChange={(e) => setNewUrl(e.target.value)}
               placeholder="https://..."
-              className="w-full h-8 px-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] font-sans outline-none focus:border-[#ea580c]"
+              className="w-full h-8 px-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] font-sans outline-none focus:border-[#ea580c]"
             />
           </div>
 
           <div>
-            <label className="block text-[9.5px] font-sans font-bold text-[#716d66] dark:text-[#a69e91] uppercase mb-0.5">
+            <label className="block text-[9.5px] font-sans font-bold text-[#737373] dark:text-[#8a8a8a] uppercase mb-0.5">
               Keterangan Singkat
             </label>
             <input
@@ -373,7 +373,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
               placeholder="Contoh: Analisis Harian, Diskusi & Signal Real-Time"
-              className="w-full h-8 px-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] outline-none focus:border-[#ea580c]"
+              className="w-full h-8 px-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] outline-none focus:border-[#ea580c]"
             />
           </div>
 
@@ -385,7 +385,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                 onChange={(e) => setNewIsEnabled(e.target.checked)}
                 className="accent-[#ea580c] w-3.5 h-3.5 cursor-pointer"
               />
-              <span className="text-[11px] font-bold text-[#121110] dark:text-[#f5f2eb]">
+              <span className="text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5]">
                 Langsung Aktifkan
               </span>
             </label>
@@ -420,7 +420,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
             ))}
           </div>
         ) : displayLinks.length === 0 ? (
-          <div className="p-4 bg-[#faf7ef] dark:bg-[#171513] border border-[#ded6c5] dark:border-[#302b26] rounded-xl text-center text-xs text-[#716d66] dark:text-[#a69e91] font-sans">
+          <div className="p-4 bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-xl text-center text-xs text-[#737373] dark:text-[#8a8a8a] font-sans">
             Tidak ada media sosial yang aktif saat ini.
           </div>
         ) : (
@@ -437,13 +437,13 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                 <div className="flex items-center justify-between gap-2.5">
                   {/* Left: Platform Icon & Info */}
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-8 h-8 sm:w-9 sm:h-9 fintech-subcard rounded-lg flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] shrink-0">
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 fintech-subcard rounded-lg flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] shrink-0">
                       <SocialBrandIcon platform={link.platform} size="md" />
                     </div>
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-bold text-xs text-[#121110] dark:text-[#f5f2eb] leading-tight break-words">
+                        <span className="font-bold text-xs text-[#131722] dark:text-[#e5e5e5] leading-tight break-words">
                           {link.title}
                         </span>
                         {link.badge && (
@@ -452,14 +452,14 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                           </span>
                         )}
                         {isAdmin && !link.isEnabled && (
-                          <span className="px-1.5 py-0.2 rounded-md text-[8px] font-sans font-bold bg-[#f4efe4] dark:bg-[#201d1a] text-[#716d66] dark:text-[#a69e91] border border-[#ded6c5] dark:border-[#302b26] uppercase shrink-0">
+                          <span className="px-1.5 py-0.2 rounded-md text-[8px] font-sans font-bold bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] border border-[#e5e5e5] dark:border-[#2a2e39] uppercase shrink-0">
                             NONAKTIF
                           </span>
                         )}
                       </div>
 
                       {link.description && (
-                        <p className="text-[10.5px] text-[#716d66] dark:text-[#a69e91] truncate mt-0.5">
+                        <p className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] truncate mt-0.5">
                           {link.description}
                         </p>
                       )}
@@ -488,7 +488,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                           </>
                         ) : (
                           <>
-                            <ToggleLeft className="w-3.5 h-3.5 text-[#716d66] dark:text-[#a69e91]" />
+                            <ToggleLeft className="w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a]" />
                             <span>Mati</span>
                           </>
                         )}
@@ -547,7 +547,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => setDeleteConfirmId(null)}
-                        className="h-6 px-2.5 rounded-md bg-[#faf7ef] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] text-[#716d66] dark:text-[#a69e91] font-sans text-[10px] cursor-pointer"
+                        className="h-6 px-2.5 rounded-md bg-[#ffffff] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] font-sans text-[10px] cursor-pointer"
                       >
                         Batal
                       </button>
@@ -555,7 +555,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                         type="button"
                         disabled={isProcessing}
                         onClick={(e) => handleDelete(link.id, e)}
-                        className={`h-6 px-2.5 rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-[#faf7ef] font-sans font-bold text-[10px] cursor-pointer disabled:opacity-75 ${isProcessing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+                        className={`h-6 px-2.5 rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-[#ffffff] font-sans font-bold text-[10px] cursor-pointer disabled:opacity-75 ${isProcessing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
                       >
                         Hapus
                       </button>
@@ -571,15 +571,15 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
       {/* Quick Edit Modal (Ganti Link) */}
       {quickEditItem && (
         <div className="p-3.5 fintech-card border-2 border-[#ea580c] rounded-2xl space-y-2.5 text-xs mt-2">
-          <div className="flex items-center justify-between border-b border-[#ded6c5] dark:border-[#302b26] pb-1.5">
-            <span className="font-bold font-sans text-[#121110] dark:text-[#f5f2eb] uppercase flex items-center gap-1.5">
+          <div className="flex items-center justify-between border-b border-[#e5e5e5] dark:border-[#2a2e39] pb-1.5">
+            <span className="font-bold font-sans text-[#131722] dark:text-[#e5e5e5] uppercase flex items-center gap-1.5">
               <Edit3 className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
               <span>Ganti Link: {quickEditItem.title}</span>
             </span>
             <button
               type="button"
               onClick={() => setQuickEditItem(null)}
-              className="text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer"
+              className="text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -588,13 +588,13 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
           <form onSubmit={handleSaveQuickEdit} className="space-y-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
-                <label className="block text-[9.5px] font-sans font-bold text-[#716d66] dark:text-[#a69e91] uppercase mb-0.5">
+                <label className="block text-[9.5px] font-sans font-bold text-[#737373] dark:text-[#8a8a8a] uppercase mb-0.5">
                   Platform
                 </label>
                 <select
                   value={editPlatformInput}
                   onChange={(e) => setEditPlatformInput(e.target.value as SocialPlatform)}
-                  className="w-full h-8 px-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] font-sans outline-none focus:border-[#ea580c]"
+                  className="w-full h-8 px-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] font-sans outline-none focus:border-[#ea580c]"
                 >
                   {PLATFORM_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -605,7 +605,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
               </div>
 
               <div>
-                <label className="block text-[9.5px] font-sans font-bold text-[#716d66] dark:text-[#a69e91] uppercase mb-0.5">
+                <label className="block text-[9.5px] font-sans font-bold text-[#737373] dark:text-[#8a8a8a] uppercase mb-0.5">
                   Badge Tag
                 </label>
                 <input
@@ -613,13 +613,13 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                   value={editBadgeInput}
                   onChange={(e) => setEditBadgeInput(e.target.value)}
                   placeholder="RESMI, VIP, dsb"
-                  className="w-full h-8 px-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] font-sans uppercase outline-none focus:border-[#ea580c]"
+                  className="w-full h-8 px-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] font-sans uppercase outline-none focus:border-[#ea580c]"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[9.5px] font-sans font-bold text-[#716d66] dark:text-[#a69e91] uppercase mb-0.5">
+              <label className="block text-[9.5px] font-sans font-bold text-[#737373] dark:text-[#8a8a8a] uppercase mb-0.5">
                 URL / Link Tujuan Baru (Ganti Link)
               </label>
               <div className="flex items-center gap-1.5">
@@ -629,13 +629,13 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                   value={editUrlInput}
                   onChange={(e) => setEditUrlInput(e.target.value)}
                   placeholder="https://..."
-                  className="flex-1 h-8 px-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] font-sans outline-none focus:border-[#ea580c]"
+                  className="flex-1 h-8 px-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] font-sans outline-none focus:border-[#ea580c]"
                 />
                 <a
                   href={editUrlInput}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="h-8 px-2.5 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-[#121110] dark:text-[#f5f2eb] flex items-center justify-center text-[10px] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] shrink-0 transition-colors"
+                  className="h-8 px-2.5 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-[#131722] dark:text-[#e5e5e5] flex items-center justify-center text-[10px] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] shrink-0 transition-colors"
                   title="Tes link di tab baru"
                 >
                   <ExternalLink className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
@@ -645,7 +645,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
-                <label className="block text-[9.5px] font-sans font-bold text-[#716d66] dark:text-[#a69e91] uppercase mb-0.5">
+                <label className="block text-[9.5px] font-sans font-bold text-[#737373] dark:text-[#8a8a8a] uppercase mb-0.5">
                   Nama / Judul Kanal
                 </label>
                 <input
@@ -653,19 +653,19 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                   required
                   value={editTitleInput}
                   onChange={(e) => setEditTitleInput(e.target.value)}
-                  className="w-full h-8 px-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] outline-none focus:border-[#ea580c]"
+                  className="w-full h-8 px-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] outline-none focus:border-[#ea580c]"
                 />
               </div>
 
               <div>
-                <label className="block text-[9.5px] font-sans font-bold text-[#716d66] dark:text-[#a69e91] uppercase mb-0.5">
+                <label className="block text-[9.5px] font-sans font-bold text-[#737373] dark:text-[#8a8a8a] uppercase mb-0.5">
                   Keterangan Singkat
                 </label>
                 <input
                   type="text"
                   value={editDescInput}
                   onChange={(e) => setEditDescInput(e.target.value)}
-                  className="w-full h-8 px-2 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] rounded-lg text-xs text-[#121110] dark:text-[#f5f2eb] outline-none focus:border-[#ea580c]"
+                  className="w-full h-8 px-2 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] outline-none focus:border-[#ea580c]"
                 />
               </div>
             </div>
@@ -674,7 +674,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setQuickEditItem(null)}
-                className="h-7 px-3 bg-[#f4efe4] dark:bg-[#201d1a] border border-[#ded6c5] dark:border-[#302b26] text-[#716d66] dark:text-[#a69e91] hover:bg-[#ede7db] dark:hover:bg-[#2a2622] rounded-lg font-sans font-bold text-[10.5px] cursor-pointer transition-colors"
+                className="h-7 px-3 bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] rounded-lg font-sans font-bold text-[10.5px] cursor-pointer transition-colors"
               >
                 Batal
               </button>

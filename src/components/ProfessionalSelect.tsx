@@ -216,7 +216,7 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
       {label && (
         <label
           htmlFor={id}
-          className="block text-[10px] font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] mb-1"
+          className="block text-[10px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] mb-1"
         >
           {label}
         </label>
@@ -239,18 +239,18 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
         } ${buttonClassName}`}
       >
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
-          <span className="truncate font-semibold text-[#121110] dark:text-[#f5f2eb]">
+          <span className="truncate font-semibold text-[#131722] dark:text-[#e5e5e5]">
             {selectedOption?.label || value}
           </span>
           {selectedOption?.badge && (
-            <span className="shrink-0 px-1.5 py-0.5 text-[9.5px] font-mono-num font-bold bg-[#efe9dc] dark:bg-[#231f1b] text-[#ea580c] dark:text-[#fb923c] border border-[#d6cbb6] dark:border-[#36302a] rounded-md tracking-tight">
+            <span className="shrink-0 px-1.5 py-0.5 text-[9.5px] font-mono-num font-bold bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] border border-[#e5e5e5] dark:border-[#363a45] rounded-md tracking-tight">
               {selectedOption.badge}
             </span>
           )}
         </div>
 
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#716d66] dark:text-[#a69e91] shrink-0 transition-transform duration-150 ${
+          className={`w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a] shrink-0 transition-transform duration-150 ${
             isOpen ? 'rotate-180 text-[#ea580c]' : ''
           }`}
         />
@@ -280,23 +280,23 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
                 className="z-[240] rounded-xl fintech-popover flex flex-col overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]"
               >
                 {searchable && options.length > 6 && (
-                  <div className="p-2 border-b border-[#ded6c5] dark:border-[#302b26] bg-[#f2ede2]/90 dark:bg-[#1a1714]/90 shrink-0">
-                    <div className="h-8 px-2.5 rounded-lg bg-[#faf7ef] dark:bg-[#12100e] border border-[#d6cbb6] dark:border-[#342e28] focus-within:border-[#ea580c] flex items-center gap-1.5">
-                      <Search className="w-3.5 h-3.5 text-[#716d66] dark:text-[#a69e91] shrink-0" />
+                  <div className="p-2 border-b border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f0f0f0]/90 dark:bg-[#1e222d]/90 shrink-0">
+                    <div className="h-8 px-2.5 rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#363a45] focus-within:border-[#ea580c] flex items-center gap-1.5">
+                      <Search className="w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a] shrink-0" />
                       <input
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Cari jenis MA..."
                         aria-label="Cari jenis Moving Average"
-                        className="w-full min-w-0 bg-transparent text-[11px] font-mono-num text-[#121110] dark:text-[#f5f2eb] placeholder-[#8a8275] dark:placeholder-[#7d7569] focus:outline-none select-text"
+                        className="w-full min-w-0 bg-transparent text-[11px] font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#737373] focus:outline-none select-text"
                       />
                       {searchQuery && (
                         <button
                           type="button"
                           onClick={() => setSearchQuery('')}
                           aria-label="Hapus pencarian"
-                          className="text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] cursor-pointer shrink-0"
+                          className="text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -307,7 +307,7 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
 
                 <div className="overflow-y-auto overscroll-contain flex-1">
                   {filteredOptions.length === 0 ? (
-                    <div className="px-3 py-4 text-center text-[11px] font-mono-num text-[#716d66] dark:text-[#a69e91]">
+                    <div className="px-3 py-4 text-center text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
                       Tidak ada pilihan yang cocok
                     </div>
                   ) : (
@@ -322,10 +322,10 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
                             e.stopPropagation();
                             handleSelect(opt.value);
                           }}
-                          className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-xs font-mono-num text-left transition-colors cursor-pointer border-b border-[#e5decb] dark:border-[#2c2722] last:border-b-0 select-none ${
+                          className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-xs font-mono-num text-left transition-colors cursor-pointer border-b border-[#f0f0f0] dark:border-[#2a2e39] last:border-b-0 select-none ${
                             isSelected
                               ? 'bg-[#ea580c]/10 dark:bg-[#fb923c]/14 text-[#c2410c] dark:text-[#fb923c] font-bold'
-                              : 'bg-transparent text-[#121110] dark:text-[#f5f2eb] hover:bg-[#ebe4d4] dark:hover:bg-[#26221d] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                              : 'bg-transparent text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -335,7 +335,7 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
                                 className={`shrink-0 text-[9.5px] font-mono-num px-1.5 py-0.5 rounded-md border ${
                                   isSelected
                                     ? 'bg-[#ea580c]/12 dark:bg-[#fb923c]/15 text-[#c2410c] dark:text-[#fb923c] border-[#ea580c]/25 font-bold'
-                                    : 'fintech-badge text-[#716d66] dark:text-[#a69e91] font-medium'
+                                    : 'fintech-badge text-[#737373] dark:text-[#8a8a8a] font-medium'
                                 }`}
                               >
                                 {opt.badge}

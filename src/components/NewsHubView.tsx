@@ -94,7 +94,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
     <div
       role="tablist"
       aria-label="Kategori News"
-      className="flex items-center border-b border-[#ded6c5] dark:border-[#302b26]"
+      className="flex items-center border-b border-[#e5e5e5] dark:border-[#2a2e39]"
     >
       {SUB_TABS.map((tab) => {
         const Icon = tab.icon;
@@ -114,7 +114,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
             className={`relative flex-1 py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 min-w-0 ${
               isSelected
                 ? 'text-[#ea580c] dark:text-[#fb923c]'
-                : 'text-[#716d66] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
             }`}
           >
             <Icon className="w-3.5 h-3.5 shrink-0 text-current" />
@@ -140,7 +140,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
     <div
       id="news_hub_view"
       translate="no"
-      className="w-full h-full flex flex-col bg-[#f6f2e9] dark:bg-[#0f0e0d] text-[#121110] dark:text-[#f5f2eb] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] notranslate relative"
+      className="w-full h-full flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] notranslate relative"
     >
       {/* Floating Split-Capsule Header (only top bar stays fixed; tabs scroll with content) */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
@@ -160,7 +160,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                 {activeMeta.eyebrow}
               </span>
-              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+              <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                 {activeMeta.heading}
               </h1>
             </div>
@@ -171,14 +171,14 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
             <button
               type="button"
               onClick={onOpenSymbolPage}
-              className="relative h-[50px] shrink-0 rounded-full fintech-capsule px-3.5 sm:px-4 flex items-center gap-1.5 active:scale-95 text-[#121110] dark:text-[#f5f2eb] transition-colors cursor-pointer text-xs font-bold uppercase font-mono-num"
+              className="relative h-[50px] shrink-0 rounded-full fintech-capsule px-3.5 sm:px-4 flex items-center gap-1.5 active:scale-95 text-[#131722] dark:text-[#e5e5e5] transition-colors cursor-pointer text-xs font-bold uppercase font-mono-num"
               title="Ganti Pasangan Pasar"
             >
               <PairIcon symbol={currentSymbol} size="sm" variant="single" className="shrink-0" />
               <span className="text-[#ea580c] dark:text-[#fb923c] font-black">
                 {currentSymbol.code}
               </span>
-              <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] hidden sm:inline">
+              <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] hidden sm:inline">
                 ({currentSymbol.nameId || currentSymbol.name})
               </span>
             </button>

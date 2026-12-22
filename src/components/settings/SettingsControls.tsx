@@ -12,11 +12,11 @@ export const TRADING_COLOR_PRESETS = [
   '#dc2626', // Bearish Crimson
   '#ef4444', // Bright Red
   '#ea580c', // Signal Orange
-  '#f97316', // Warm Amber Orange
+  '#ea580c', // Warm Amber Orange
   '#8b5cf6', // Violet
   '#d97706', // Killzone Amber
-  '#716d66', // Warm Slate
-  '#121110', // Obsidian Ink
+  '#737373', // Warm Slate
+  '#131722', // Obsidian Ink
 ];
 
 /* -------------------------------------------------------------------------- */
@@ -35,7 +35,7 @@ export const SettingsColorItem: React.FC<SettingsColorItemProps> = ({
   label,
   value = '#059669',
   onChange,
-  presets = ['#059669', '#10b981', '#dc2626', '#ef4444', '#ea580c', '#f97316', '#8b5cf6'],
+  presets = ['#059669', '#10b981', '#dc2626', '#ef4444', '#ea580c', '#ea580c', '#8b5cf6'],
   subLabel,
   id,
 }) => {
@@ -44,21 +44,21 @@ export const SettingsColorItem: React.FC<SettingsColorItemProps> = ({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 min-w-0">
           <span
-            className="w-3.5 h-3.5 rounded-md inline-block border border-[#faf7ef]/60 dark:border-[#f5f2eb]/25 shrink-0"
+            className="w-3.5 h-3.5 rounded-md inline-block border border-[#ffffff]/60 dark:border-[#d4d4d4]/25 shrink-0"
             style={{ backgroundColor: value }}
           />
           <div>
-            <span className="font-sans font-bold text-[#121110] dark:text-[#f5f2eb] text-[11px] block truncate leading-none">
+            <span className="font-sans font-bold text-[#131722] dark:text-[#e5e5e5] text-[11px] block truncate leading-none">
               {label}
             </span>
             {subLabel && (
-              <span className="text-[9.5px] text-[#716d66] dark:text-[#a69e91] font-sans block mt-0.5 leading-none">
+              <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] font-sans block mt-0.5 leading-none">
                 {subLabel}
               </span>
             )}
           </div>
         </div>
-        <span className="font-mono-num font-bold text-[10px] text-[#716d66] dark:text-[#a69e91] uppercase">
+        <span className="font-mono-num font-bold text-[10px] text-[#737373] dark:text-[#8a8a8a] uppercase">
           {value}
         </span>
       </div>
@@ -69,7 +69,7 @@ export const SettingsColorItem: React.FC<SettingsColorItemProps> = ({
           onChange={onChange}
           title={`Pilih warna ${label}`}
           modalTitle={`WARNA ${label.toUpperCase()}`}
-          className="w-7 h-7 rounded-lg border border-[#ded6c5] dark:border-[#302b26] hover:border-[#ea580c] cursor-pointer shrink-0"
+          className="w-7 h-7 rounded-lg border border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c] cursor-pointer shrink-0"
         />
 
         {/* Quick Color Swatches */}
@@ -83,13 +83,13 @@ export const SettingsColorItem: React.FC<SettingsColorItemProps> = ({
                 onClick={() => onChange(presetColor)}
                 className={`flex-1 min-w-[22px] h-6 rounded-md border transition-all cursor-pointer flex items-center justify-center ${
                   isSelected
-                    ? 'border-[#121110] dark:border-[#f5f2eb] ring-1 ring-[#121110] dark:ring-[#f5f2eb] scale-105 z-10'
-                    : 'border-[#ded6c5] dark:border-[#302b26] hover:border-[#716d66] hover:scale-105'
+                    ? 'border-[#131722] dark:border-[#d4d4d4] ring-1 ring-[#131722] dark:ring-[#d4d4d4] scale-105 z-10'
+                    : 'border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#737373] hover:scale-105'
                 }`}
                 style={{ backgroundColor: presetColor }}
                 title={presetColor}
               >
-                {isSelected && <Check className="w-3 h-3 text-[#faf7ef]" />}
+                {isSelected && <Check className="w-3 h-3 text-[#ffffff]" />}
               </button>
             );
           })}
@@ -124,7 +124,7 @@ export const SettingsLineStyle: React.FC<SettingsLineStyleProps> = ({
   return (
     <div id={id} className="p-2.5 rounded-xl fintech-subcard space-y-1.5 select-none">
       <div className="flex items-center justify-between">
-        <span className="font-sans font-bold text-[#121110] dark:text-[#f5f2eb] text-[11px]">{label}</span>
+        <span className="font-sans font-bold text-[#131722] dark:text-[#e5e5e5] text-[11px]">{label}</span>
         <span className="font-mono-num font-black text-[#ea580c] uppercase text-[10px]">
           {value}
         </span>
@@ -145,7 +145,7 @@ export const SettingsLineStyle: React.FC<SettingsLineStyleProps> = ({
             >
               <div
                 className={`w-full h-0 ${item.preview} ${
-                  isActive ? 'border-[#faf7ef]' : 'border-[#716d66] dark:border-[#a69e91]'
+                  isActive ? 'border-[#ffffff]' : 'border-[#737373] dark:border-[#8a8a8a]'
                 }`}
               />
               <span className="text-[10px] font-sans">{item.label}</span>
@@ -179,7 +179,7 @@ export const SettingsLineWidth: React.FC<SettingsLineWidthProps> = ({
   return (
     <div id={id} className="p-2.5 rounded-xl fintech-subcard space-y-1.5 select-none">
       <div className="flex items-center justify-between">
-        <span className="font-sans font-bold text-[#121110] dark:text-[#f5f2eb] text-[11px]">{label}</span>
+        <span className="font-sans font-bold text-[#131722] dark:text-[#e5e5e5] text-[11px]">{label}</span>
         <span className="font-mono-num font-black text-[#ea580c] text-[10px]">{value}px</span>
       </div>
       <div
@@ -196,7 +196,7 @@ export const SettingsLineWidth: React.FC<SettingsLineWidthProps> = ({
               className={`py-1.5 rounded-lg text-[11px] border font-bold cursor-pointer transition-all text-center ${
                 isActive
                   ? BTN_ACTIVE_FINTECH
-                  : 'fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
+                  : 'fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
               }`}
             >
               {w}
@@ -230,7 +230,7 @@ export const SettingsTextSize: React.FC<SettingsTextSizeProps> = ({
   return (
     <div id={id} className="p-2.5 rounded-xl fintech-subcard space-y-1.5 select-none">
       <div className="flex items-center justify-between">
-        <span className="font-sans font-bold text-[#121110] dark:text-[#f5f2eb] text-[11px]">{label}</span>
+        <span className="font-sans font-bold text-[#131722] dark:text-[#e5e5e5] text-[11px]">{label}</span>
         <span className="font-mono-num font-black text-[#ea580c] text-[10px]">{value}px</span>
       </div>
       <div
@@ -247,7 +247,7 @@ export const SettingsTextSize: React.FC<SettingsTextSizeProps> = ({
               className={`py-1.5 rounded-lg text-[11px] border font-bold cursor-pointer transition-all text-center ${
                 isActive
                   ? BTN_ACTIVE_FINTECH
-                  : 'fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
+                  : 'fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
               }`}
             >
               {sz}
@@ -288,22 +288,22 @@ export const SettingsToggle: React.FC<SettingsToggleProps> = ({
       onClick={() => onChange(!checked)}
       className={`p-2.5 rounded-xl border flex items-center justify-between cursor-pointer transition-all select-none text-left w-full fintech-subcard ${
         checked
-          ? 'text-[#121110] dark:text-[#f5f2eb]'
-          : 'hover:border-[#b5ada0] dark:hover:border-[#4a423a] text-[#716d66] dark:text-[#a69e91]'
+          ? 'text-[#131722] dark:text-[#e5e5e5]'
+          : 'hover:border-[#a3a3a3] dark:hover:border-[#404040] text-[#737373] dark:text-[#8a8a8a]'
       }`}
     >
       <div className="min-w-0 pr-2">
-        <span className={`font-sans font-bold text-xs block ${checked ? 'text-[#121110] dark:text-[#f5f2eb]' : 'text-[#544d42] dark:text-[#c7bfb2]'}`}>
+        <span className={`font-sans font-bold text-xs block ${checked ? 'text-[#131722] dark:text-[#e5e5e5]' : 'text-[#525252] dark:text-[#e5e5e5]'}`}>
           {label}
         </span>
         {subLabel && (
-          <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] block mt-0.5 truncate">{subLabel}</span>
+          <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] block mt-0.5 truncate">{subLabel}</span>
         )}
       </div>
 
       <span
-        className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-md font-mono-num shrink-0 transition-colors bg-[#e5ded1] dark:bg-[#302b26] ${
-          checked ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#544d42] dark:text-[#c7bfb2]'
+        className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-md font-mono-num shrink-0 transition-colors bg-[#e5e5e5] dark:bg-[#2a2e39] ${
+          checked ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#525252] dark:text-[#e5e5e5]'
         }`}
       >
         {checked ? activeLabel : inactiveLabel}
@@ -343,7 +343,7 @@ export function SettingsSegmentedPicker<T extends string | number>({
     <div id={id} className="p-2.5 rounded-xl fintech-subcard space-y-1.5 select-none">
       {label && (
         <div className="flex items-center justify-between">
-          <span className="font-sans font-bold text-[#121110] dark:text-[#f5f2eb] text-[11px]">{label}</span>
+          <span className="font-sans font-bold text-[#131722] dark:text-[#e5e5e5] text-[11px]">{label}</span>
           <span className="font-mono-num font-black text-[#ea580c] text-[10px]">
             {String(value)}
             {unit}
@@ -367,7 +367,7 @@ export function SettingsSegmentedPicker<T extends string | number>({
               className={`py-1.5 rounded-lg text-[11px] border font-bold cursor-pointer transition-all text-center truncate ${
                 isActive
                   ? BTN_ACTIVE_FINTECH
-                  : 'fintech-pill-inactive text-[#121110] dark:text-[#f5f2eb]'
+                  : 'fintech-pill-inactive text-[#131722] dark:text-[#e5e5e5]'
               }`}
             >
               {optLabel}
@@ -401,13 +401,13 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
 }) => {
   return (
     <div id={id} className="p-3.5 sm:p-4 rounded-2xl fintech-card space-y-3 select-none">
-      <div className="flex items-center justify-between border-b border-black/8 dark:border-[#f5f2eb]/10 pb-2.5">
-        <div className="flex items-center gap-2 font-sans font-bold text-xs uppercase text-[#121110] dark:text-[#f5f2eb]">
+      <div className="flex items-center justify-between border-b border-black/8 dark:border-[#d4d4d4]/10 pb-2.5">
+        <div className="flex items-center gap-2 font-sans font-bold text-xs uppercase text-[#131722] dark:text-[#e5e5e5]">
           {icon && <span className="text-[#ea580c]">{icon}</span>}
           <div>
             <span className="block">{title}</span>
             {description && (
-              <span className="text-[10px] text-[#716d66] dark:text-[#a69e91] font-normal normal-case block">
+              <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-normal normal-case block">
                 {description}
               </span>
             )}
@@ -520,7 +520,7 @@ export const NumberStepper: React.FC<NumberStepperProps> = ({
 
   return (
     <div
-      className={`inline-flex items-stretch h-8 rounded-lg overflow-hidden border border-[#d6cbb6] dark:border-[#36302a] bg-[#faf7ef] dark:bg-[#181614] select-none ${
+      className={`inline-flex items-stretch h-8 rounded-lg overflow-hidden border border-[#e5e5e5] dark:border-[#363a45] bg-[#ffffff] dark:bg-[#1e222d] select-none ${
         disabled ? 'opacity-40 pointer-events-none' : ''
       } ${className}`}
     >
@@ -529,12 +529,12 @@ export const NumberStepper: React.FC<NumberStepperProps> = ({
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleDecrement}
         disabled={disabled || (min !== undefined && value <= min)}
-        className="w-8 shrink-0 flex items-center justify-center bg-[#efe9dc] dark:bg-[#201d1a] hover:bg-[#e6decb] dark:hover:bg-[#302b26] active:bg-[#ded6c5] disabled:opacity-30 disabled:pointer-events-none text-[#121110] dark:text-[#f5f2eb] font-black text-sm border-r border-[#d6cbb6] dark:border-[#36302a] transition-colors cursor-pointer"
+        className="w-8 shrink-0 flex items-center justify-center bg-[#f0f0f0] dark:bg-[#2a2e39] hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39] active:bg-[#e5e5e5] disabled:opacity-30 disabled:pointer-events-none text-[#131722] dark:text-[#e5e5e5] font-black text-sm border-r border-[#e5e5e5] dark:border-[#363a45] transition-colors cursor-pointer"
         title="Kurangi nilai"
       >
         −
       </button>
-      <div className="flex-1 min-w-[2.75rem] flex items-center justify-center bg-[#faf7ef] dark:bg-[#171513] px-1.5">
+      <div className="flex-1 min-w-[2.75rem] flex items-center justify-center bg-[#ffffff] dark:bg-[#1e222d] px-1.5">
         <input
           type="text"
           inputMode="decimal"
@@ -590,10 +590,10 @@ export const NumberStepper: React.FC<NumberStepperProps> = ({
               e.currentTarget.blur();
             }
           }}
-          className="w-full h-full text-center font-mono-num font-bold text-xs text-[#121110] dark:text-[#f5f2eb] bg-transparent focus:outline-none select-text"
+          className="w-full h-full text-center font-mono-num font-bold text-xs text-[#131722] dark:text-[#e5e5e5] bg-transparent focus:outline-none select-text"
         />
         {unit && (
-          <span className="shrink-0 text-[10px] text-[#716d66] dark:text-[#a69e91] font-mono-num ml-0.5 select-none">
+          <span className="shrink-0 text-[10px] text-[#737373] dark:text-[#8a8a8a] font-mono-num ml-0.5 select-none">
             {unit}
           </span>
         )}
@@ -603,7 +603,7 @@ export const NumberStepper: React.FC<NumberStepperProps> = ({
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleIncrement}
         disabled={disabled || (max !== undefined && value >= max)}
-        className="w-8 h-8 shrink-0 flex items-center justify-center bg-[#f4efe4] dark:bg-[#201d1a] hover:bg-[#ede7db] dark:hover:bg-[#302b26] active:bg-[#ded6c5] disabled:opacity-30 disabled:pointer-events-none text-[#121110] dark:text-[#f5f2eb] font-black text-sm border-l border-[#ded6c5] dark:border-[#302b26] transition-colors cursor-pointer"
+        className="w-8 h-8 shrink-0 flex items-center justify-center bg-[#f0f0f0] dark:bg-[#2a2e39] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] active:bg-[#e5e5e5] disabled:opacity-30 disabled:pointer-events-none text-[#131722] dark:text-[#e5e5e5] font-black text-sm border-l border-[#e5e5e5] dark:border-[#2a2e39] transition-colors cursor-pointer"
         title="Tambah nilai"
       >
         +

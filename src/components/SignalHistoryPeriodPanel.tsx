@@ -151,7 +151,7 @@ function getLocalDateInputValue(offsetDays = 0): string {
   return toIsoDate(d);
 }
 
-interface WarmDateRangeModalProps {
+interface DateRangeModalProps {
   isOpen: boolean;
   initialFocus: 'start' | 'end';
   startDate: string;
@@ -161,7 +161,7 @@ interface WarmDateRangeModalProps {
   onApply: (startIso: string, endIso: string) => void;
 }
 
-const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
+const DateRangeModal: React.FC<DateRangeModalProps> = ({
   isOpen,
   initialFocus,
   startDate,
@@ -292,7 +292,7 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
             onClick={onClose}
-            className="fixed inset-0 bg-[#121110]/65 cursor-pointer"
+            className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
           />
 
           {/* Slide-Up Bottom Sheet matching TimeframeModal */}
@@ -306,7 +306,6 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
             className="relative z-10 w-full max-w-xl md:max-w-2xl mx-auto max-h-[90dvh] fintech-sheet border-t border-x sm:border-b flex flex-col rounded-t-2xl sm:rounded-2xl sm:mb-4 overflow-hidden"
           >
             {/* Subtle Institutional Micro-Grid */}
-            <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-5 editorial-ledger-lines z-0" />
 
             {/* Floating Split Capsule Header */}
             <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
@@ -318,7 +317,7 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                   <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] uppercase block leading-none mb-0.5 truncate">
                     RIWAYAT &amp; REKAP
                   </span>
-                  <h3 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+                  <h3 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                     RENTANG TANGGAL
                   </h3>
                 </div>
@@ -330,7 +329,7 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                 onClick={onClose}
                 title="Tutup Rentang Tanggal"
                 aria-label="Tutup Rentang Tanggal"
-                className="pointer-events-auto relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#716d66] dark:text-[#a69e91] hover:text-[#faf7ef] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+                className="pointer-events-auto relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#737373] dark:text-[#8a8a8a] hover:text-[#ffffff] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -350,14 +349,14 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                   }}
                   className={`px-3 py-2.5 rounded-xl border text-left cursor-pointer transition-colors ${
                     activeField === 'start'
-                      ? 'bg-[#ea580c]/10 dark:bg-[#ea580c]/15 border-[#ea580c] text-[#121110] dark:text-[#f5f2eb]'
-                      : 'fintech-subcard text-[#5c5448] dark:text-[#b4ab9d] hover:border-[#ea580c]/40'
+                      ? 'bg-[#ea580c]/10 dark:bg-[#ea580c]/15 border-[#ea580c] text-[#131722] dark:text-[#e5e5e5]'
+                      : 'fintech-subcard text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/40'
                   }`}
                 >
-                  <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] leading-none">
+                  <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] leading-none">
                     Dari Tanggal
                   </span>
-                  <span className="block mt-1 text-[12.5px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] leading-none truncate">
+                  <span className="block mt-1 text-[12.5px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] leading-none truncate">
                     {formatIsoDisplayId(draftStart)}
                   </span>
                 </button>
@@ -372,14 +371,14 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                   }}
                   className={`px-3 py-2.5 rounded-xl border text-left cursor-pointer transition-colors ${
                     activeField === 'end'
-                      ? 'bg-[#ea580c]/10 dark:bg-[#ea580c]/15 border-[#ea580c] text-[#121110] dark:text-[#f5f2eb]'
-                      : 'fintech-subcard text-[#5c5448] dark:text-[#b4ab9d] hover:border-[#ea580c]/40'
+                      ? 'bg-[#ea580c]/10 dark:bg-[#ea580c]/15 border-[#ea580c] text-[#131722] dark:text-[#e5e5e5]'
+                      : 'fintech-subcard text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/40'
                   }`}
                 >
-                  <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] leading-none">
+                  <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] leading-none">
                     Sampai Tanggal
                   </span>
-                  <span className="block mt-1 text-[12.5px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] leading-none truncate">
+                  <span className="block mt-1 text-[12.5px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] leading-none truncate">
                     {formatIsoDisplayId(draftEnd)}
                   </span>
                 </button>
@@ -393,11 +392,11 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                     type="button"
                     onClick={handlePrevMonth}
                     aria-label="Bulan sebelumnya"
-                    className="w-9 h-9 rounded-full bg-[#faf7ef] dark:bg-[#231f1b] border border-[#e3dac9] dark:border-[#332d27] flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] hover:border-[#ea580c]/60 hover:text-[#ea580c] cursor-pointer active:scale-95 transition-colors"
+                    className="w-9 h-9 rounded-full bg-[#ffffff] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/60 hover:text-[#ea580c] cursor-pointer active:scale-95 transition-colors"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
-                  <span className="text-center text-[13.5px] font-extrabold text-[#121110] dark:text-[#f5f2eb] tracking-tight">
+                  <span className="text-center text-[13.5px] font-extrabold text-[#131722] dark:text-[#e5e5e5] tracking-tight">
                     {FULL_MONTHS_ID[viewMonth]} {viewYear}
                   </span>
                   <button
@@ -405,7 +404,7 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                     onClick={handleNextMonth}
                     disabled={!canGoNextMonth}
                     aria-label="Bulan berikutnya"
-                    className="w-9 h-9 rounded-full bg-[#faf7ef] dark:bg-[#231f1b] border border-[#e3dac9] dark:border-[#332d27] flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] hover:border-[#ea580c]/60 hover:text-[#ea580c] cursor-pointer active:scale-95 transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
+                    className="w-9 h-9 rounded-full bg-[#ffffff] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/60 hover:text-[#ea580c] cursor-pointer active:scale-95 transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -416,7 +415,7 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                   {WEEKDAYS_ID.map((dayName) => (
                     <div
                       key={dayName}
-                      className="py-1 text-[10px] font-mono-num font-bold uppercase tracking-wide text-[#7c7468] dark:text-[#9c9488]"
+                      className="py-1 text-[10px] font-mono-num font-bold uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]"
                     >
                       {dayName}
                     </div>
@@ -459,16 +458,16 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                           onClick={() => handlePickDay(cell.iso)}
                           className={`relative z-10 w-8 h-8 rounded-full text-[12px] font-mono-num tabular-nums flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed ${
                             isStart || isEnd
-                              ? 'bg-[#ea580c] text-[#faf7ef] font-extrabold shadow-[0_2px_8px_rgba(234,88,12,0.35)]'
+                              ? 'bg-[#ea580c] text-[#ffffff] font-extrabold shadow-[0_2px_8px_rgba(234,88,12,0.35)]'
                               : isDisabled
-                                ? 'text-[#b9b0a1] dark:text-[#4e473e]'
+                                ? 'text-[#e5e5e5] dark:text-[#404040]'
                                 : !cell.inMonth
-                                  ? 'text-[#a39a8b] dark:text-[#5d554a] hover:bg-[#e9e1d2] dark:hover:bg-[#2a2520]'
+                                  ? 'text-[#8a8a8a] dark:text-[#404040] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
                                   : isToday
                                     ? 'border border-[#ea580c] text-[#ea580c] dark:text-[#fb923c] font-extrabold hover:bg-[#ea580c]/10'
                                     : isInRange
-                                      ? 'text-[#121110] dark:text-[#f5f2eb] font-bold hover:bg-[#ea580c]/18'
-                                      : 'text-[#121110] dark:text-[#f5f2eb] font-semibold hover:bg-[#e9e1d2] dark:hover:bg-[#2a2520]'
+                                      ? 'text-[#131722] dark:text-[#e5e5e5] font-bold hover:bg-[#ea580c]/18'
+                                      : 'text-[#131722] dark:text-[#e5e5e5] font-semibold hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]'
                           }`}
                         >
                           {cell.day}
@@ -497,7 +496,7 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                       className={`h-8 rounded-full text-[11px] font-mono-num font-bold border cursor-pointer transition-colors active:scale-95 whitespace-nowrap ${
                         isActive
                           ? 'bg-[#ea580c]/12 border-[#ea580c] text-[#ea580c] dark:text-[#fb923c]'
-                          : 'fintech-subcard text-[#5c5448] dark:text-[#b4ab9d] hover:border-[#ea580c]/45 hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                          : 'fintech-subcard text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45 hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                       }`}
                     >
                       {label}
@@ -516,7 +515,7 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="pointer-events-auto relative flex-1 h-[46px] sm:h-[48px] px-5 rounded-full fintech-capsule hover:bg-[#eae3d5] dark:hover:bg-[#2a2621] text-[#544d42] dark:text-[#a69e91] hover:text-[#121110] dark:hover:text-[#f5f2eb] font-mono-num font-bold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer active:scale-[0.98] whitespace-nowrap"
+                  className="pointer-events-auto relative flex-1 h-[46px] sm:h-[48px] px-5 rounded-full fintech-capsule hover:bg-[#e6e6e6] dark:hover:bg-[#2a2e39] text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] font-mono-num font-bold text-[11px] sm:text-xs tracking-wider uppercase transition-colors cursor-pointer active:scale-[0.98] whitespace-nowrap"
                 >
                   Batal
                 </button>
@@ -526,7 +525,7 @@ const WarmDateRangeModal: React.FC<WarmDateRangeModalProps> = ({
                     onApply(draftStart, draftEnd);
                     onClose();
                   }}
-                  className="pointer-events-auto relative flex-1 h-[46px] sm:h-[48px] px-5 rounded-full bg-[#ea580c] hover:bg-[#d94d07] active:scale-[0.98] text-[#faf7ef] font-mono-num font-black text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 shadow-[0_8px_20px_-6px_rgba(234,88,12,0.55)] cursor-pointer transition-all whitespace-nowrap"
+                  className="pointer-events-auto relative flex-1 h-[46px] sm:h-[48px] px-5 rounded-full bg-[#ea580c] hover:bg-[#d94d07] active:scale-[0.98] text-[#ffffff] font-mono-num font-black text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 shadow-[0_8px_20px_-6px_rgba(234,88,12,0.55)] cursor-pointer transition-all whitespace-nowrap"
                 >
                   <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
                   <span>Terapkan</span>
@@ -597,7 +596,7 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
           <div
             role="tablist"
             aria-label="Pilih periode riwayat dan rekap"
-            className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#efe9dc] dark:bg-[#1b1815] border border-[#e3dac9] dark:border-[#2e2923]"
+            className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39]"
           >
             {tabs.map((tab) => {
               const isSelected = periodMode === tab.id;
@@ -610,10 +609,10 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
                   aria-selected={isSelected}
                   type="button"
                   onClick={() => onChangePeriodMode(tab.id)}
-                  className={`h-8 px-1 sm:px-2.5 rounded-lg text-[10px] sm:text-xs font-sans font-semibold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 ${
+                  className={`h-8 px-1 sm:px-2.5 rounded-full text-[10px] sm:text-xs font-sans font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.96] flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 ${
                     isSelected
-                      ? 'bg-[#ea580c] text-[#faf7ef] shadow-xs'
-                      : 'text-[#5c5448] dark:text-[#b4ab9d] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                      ? 'bg-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                      : 'text-[#404040] dark:text-[#e5e5e5] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
                   <TabIcon
@@ -635,8 +634,8 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
           </div>
 
           {periodMode === 'custom' && (
-            <div className="pt-2 border-t border-[#e5ded1] dark:border-[#2e2923] space-y-2">
-              {/* Symmetrical 2-Column Date Triggers (uses MasterFX warm-light calendar modal) */}
+            <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2">
+              {/* Symmetrical 2-Column Date Triggers */}
               <div className="grid grid-cols-2 gap-2">
                 <button
                   id="input_history_custom_start"
@@ -648,10 +647,10 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
                   className="w-full h-11 px-3 rounded-xl fintech-input hover:border-[#ea580c]/55 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors min-w-0"
                 >
                   <span className="min-w-0">
-                    <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] leading-none">
+                    <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] leading-none">
                       Dari Tanggal
                     </span>
-                    <span className="block mt-1 text-[12px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] tabular-nums leading-none truncate">
+                    <span className="block mt-1 text-[12px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums leading-none truncate">
                       {formatIsoDisplayId(customStartDate)}
                     </span>
                   </span>
@@ -668,10 +667,10 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
                   className="w-full h-11 px-3 rounded-xl fintech-input hover:border-[#ea580c]/55 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors min-w-0"
                 >
                   <span className="min-w-0">
-                    <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] leading-none">
+                    <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] leading-none">
                       Sampai Tanggal
                     </span>
-                    <span className="block mt-1 text-[12px] font-mono-num font-bold text-[#121110] dark:text-[#f5f2eb] tabular-nums leading-none truncate">
+                    <span className="block mt-1 text-[12px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums leading-none truncate">
                       {formatIsoDisplayId(customEndDate)}
                     </span>
                   </span>
@@ -695,8 +694,8 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
                       onClick={() => onApplyPresetDays(days)}
                       className={`h-7 rounded-lg text-[10.5px] font-mono-num font-bold border cursor-pointer transition-colors whitespace-nowrap ${
                         isActive
-                          ? 'bg-[#faf7ef] dark:bg-[#2a2520] text-[#ea580c] dark:text-[#fb923c] border-[#ea580c]/60 shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
-                          : 'bg-[#efe9dc] dark:bg-[#1b1815] text-[#5c5448] dark:text-[#b4ab9d] border-[#e3dac9] dark:border-[#2e2923] hover:text-[#121110] dark:hover:text-[#f5f2eb]'
+                          ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] border-[#ea580c]/60 shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
+                          : 'bg-[#f0f0f0] dark:bg-[#1e222d] text-[#404040] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                       }`}
                     >
                       {label}
@@ -708,7 +707,7 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
           )}
         </section>
 
-        <WarmDateRangeModal
+        <DateRangeModal
           isOpen={pickerOpen}
           initialFocus={pickerFocus}
           startDate={customStartDate}
@@ -933,8 +932,8 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
           : {
               text: 'Menunggu Data',
               wrapClass:
-                'bg-[#efe9dc] dark:bg-[#1e1b17] border-[#e3dac9] dark:border-[#2e2923] text-[#716d66] dark:text-[#a69e91]',
-              dotClass: 'bg-[#716d66]',
+                'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a]',
+              dotClass: 'bg-[#737373]',
             };
 
     const showMetricSkeleton = isLoadingCoverage && summary.totalCandles === 0;
@@ -947,14 +946,14 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
         {/* Header */}
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-[#efe9dc] dark:bg-[#1f1c18] border border-[#e3dac9] dark:border-[#302b26] flex items-center justify-center shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-[#f0f0f0] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-center shrink-0">
               <Database className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-[11px] font-mono-num font-extrabold tracking-[0.09em] uppercase text-[#121110] dark:text-[#f5f2eb] leading-tight">
+              <h3 className="text-[11px] font-mono-num font-extrabold tracking-[0.09em] uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight">
                 PENGAMBILAN DATA
               </h3>
-              <p className="text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] leading-tight">
+              <p className="text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-tight">
                 Sampel candle 1m – 1w
               </p>
             </div>
@@ -975,11 +974,11 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
               <span className="text-[#ea580c] dark:text-[#fb923c] font-bold truncate">
                 {activeLoadLabel || 'Menyinkronkan candle 1m – 1w...'}
               </span>
-              <span className="text-[#716d66] dark:text-[#a69e91] tabular-nums shrink-0">
+              <span className="text-[#737373] dark:text-[#8a8a8a] tabular-nums shrink-0">
                 {progressPct}%
               </span>
             </div>
-            <div className="h-1.5 w-full rounded-full bg-[#e9e1d2] dark:bg-[#26221d] overflow-hidden">
+            <div className="h-1.5 w-full rounded-full bg-[#f0f0f0] dark:bg-[#2a2e39] overflow-hidden">
               <div
                 className="h-full rounded-full bg-[#ea580c] transition-all duration-300"
                 style={{ width: `${Math.max(8, progressPct)}%` }}
@@ -991,20 +990,20 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
         {/* 2x2 Symmetrical Sampling Telemetry Grid */}
         <div className="grid grid-cols-2 gap-2">
           <div className="fintech-subcard rounded-xl px-3 py-2.5 min-w-0">
-            <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+            <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
               Interval Data
             </span>
             {showMetricSkeleton ? (
               <div className="mt-1.5 space-y-1.5 animate-pulse">
-                <div className="h-3.5 w-20 rounded bg-[#dfd5c4] dark:bg-[#2c2721]" />
-                <div className="h-2.5 w-24 rounded bg-[#e8dfd0] dark:bg-[#24201b]" />
+                <div className="h-3.5 w-20 rounded bg-[#e5e5e5] dark:bg-[#2a2e39]" />
+                <div className="h-2.5 w-24 rounded bg-[#f0f0f0] dark:bg-[#2a2e39]" />
               </div>
             ) : (
               <>
-                <span className="mt-1 block text-[12.5px] font-mono-num font-extrabold text-[#121110] dark:text-[#f5f2eb] leading-snug truncate">
+                <span className="mt-1 block text-[12.5px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-snug truncate">
                   {summary.uniqueTfsLoaded > 0 ? '1m – 1w' : '-'}
                 </span>
-                <span className="mt-0.5 block text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] truncate">
+                <span className="mt-0.5 block text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] truncate">
                   {summary.uniqueTfsLoaded > 0
                     ? `${summary.uniqueTfsLoaded} dari 9 timeframe`
                     : 'Belum ada interval'}
@@ -1014,22 +1013,22 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
           </div>
 
           <div className="fintech-subcard rounded-xl px-3 py-2.5 min-w-0">
-            <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91]">
+            <span className="block text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
               Total Candle
             </span>
             {showMetricSkeleton ? (
               <div className="mt-1.5 space-y-1.5 animate-pulse">
-                <div className="h-3.5 w-24 rounded bg-[#dfd5c4] dark:bg-[#2c2721]" />
-                <div className="h-2.5 w-20 rounded bg-[#e8dfd0] dark:bg-[#24201b]" />
+                <div className="h-3.5 w-24 rounded bg-[#e5e5e5] dark:bg-[#2a2e39]" />
+                <div className="h-2.5 w-20 rounded bg-[#f0f0f0] dark:bg-[#2a2e39]" />
               </div>
             ) : (
               <>
-                <span className="mt-1 block text-[12.5px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] leading-snug truncate">
+                <span className="mt-1 block text-[12.5px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] leading-snug truncate">
                   {summary.totalCandles > 0
                     ? `${formatIndoInteger(summary.totalCandles)} candle`
                     : '0 candle'}
                 </span>
-                <span className="mt-0.5 block text-[10px] font-sans text-[#716d66] dark:text-[#a69e91] truncate">
+                <span className="mt-0.5 block text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] truncate">
                   {summary.uniqueSymbolsCount > 0 && summary.totalCandles > 0
                     ? `${summary.uniqueSymbolsCount} pair tersampel`
                     : 'Belum tersinkron'}
@@ -1040,7 +1039,7 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
 
           <div className="fintech-subcard rounded-xl px-3 py-2.5 min-w-0 col-span-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#716d66] dark:text-[#a69e91] whitespace-nowrap">
+              <span className="text-[9px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                 Rentang Waktu Candle
               </span>
               {!showMetricSkeleton && summary.spanText && (
@@ -1050,15 +1049,15 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
               )}
             </div>
             {showMetricSkeleton ? (
-              <div className="mt-1.5 h-3.5 w-48 rounded bg-[#dfd5c4] dark:bg-[#2c2721] animate-pulse" />
+              <div className="mt-1.5 h-3.5 w-48 rounded bg-[#e5e5e5] dark:bg-[#2a2e39] animate-pulse" />
             ) : (
               <div className="mt-1 flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[11.5px] sm:text-[12px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb] leading-snug">
+                <span className="text-[11.5px] sm:text-[12px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] leading-snug">
                   {summary.earliestSec > 0 && summary.latestSec > 0
                     ? formatDateRangeShort(summary.earliestSec, summary.latestSec)
                     : 'Menunggu pengambilan sampel candle'}
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center gap-1 text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap shrink-0">
                   <Clock className="w-3 h-3 shrink-0" />
                   <span>
                     {summary.latestFetchedMs > 0
@@ -1072,18 +1071,18 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
         </div>
 
         {/* Active Filter Window Summary */}
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5ded1] dark:border-[#2e2923] text-[10.5px] font-sans text-[#5c5448] dark:text-[#b4ab9d] flex-wrap">
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] text-[10.5px] font-sans text-[#404040] dark:text-[#e5e5e5] flex-wrap">
           <span>
-            Filter <strong className="text-[#121110] dark:text-[#f5f2eb]">{periodLabel}</strong>
+            Filter <strong className="text-[#131722] dark:text-[#e5e5e5]">{periodLabel}</strong>
           </span>
-          <span className="font-mono-num font-semibold text-[#121110] dark:text-[#e7e2d8] tabular-nums">
+          <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
             {formatDateTimeShort(periodBoundsSec.startSec)} – {formatDateTimeShort(periodBoundsSec.endSec)}
           </span>
         </div>
 
         {/* Per-Timeframe Breakdown (All 1m - 1w slots with real coverage status) */}
         {summary.displayRows.length > 0 && (
-          <div className="pt-2 border-t border-[#e5ded1] dark:border-[#2e2923] space-y-1.5">
+          <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-1.5">
             {visibleRows.map((row) => {
               const pairCode = symbolLabelsById[row.symbolId];
               const badge =
@@ -1105,7 +1104,7 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
                       : row.coverageState === 'partial'
                         ? {
                             text: 'Sebagian',
-                            cls: 'text-[#7c7468] dark:text-[#a69e91]',
+                            cls: 'text-[#737373] dark:text-[#8a8a8a]',
                           }
                         : row.coverageState === 'error'
                           ? {
@@ -1114,32 +1113,32 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
                             }
                           : {
                               text: 'Kosong',
-                              cls: 'text-[#9c9488] dark:text-[#6e665a]',
+                              cls: 'text-[#8a8a8a] dark:text-[#737373]',
                             };
 
               return (
                 <div
                   key={row.key}
-                  className="px-2.5 py-2 rounded-xl bg-[#f4efe4]/80 dark:bg-[#1a1714] border border-[#e5ded1] dark:border-[#2c2721] flex items-center justify-between gap-2 min-w-0"
+                  className="px-2.5 py-2 rounded-xl bg-[#f0f0f0]/80 dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-between gap-2 min-w-0"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] font-mono-num font-extrabold text-[#121110] dark:text-[#f5f2eb]">
+                      <span className="text-[11px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5]">
                         {formatTimeframeFullId(row.timeframeSec, row.timeframeLabel)}
                       </span>
                       <span className="text-[10px] font-mono-num font-semibold text-[#ea580c] dark:text-[#fb923c]">
                         ({row.timeframeLabel})
                       </span>
                       {pairCode && summary.uniqueSymbolsCount > 1 && (
-                        <span className="text-[10px] font-mono-num font-bold text-[#716d66] dark:text-[#a69e91]">
+                        <span className="text-[10px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a]">
                           · {pairCode}
                         </span>
                       )}
                     </div>
                     {row.coverageState === 'loading' && row.candleCount === 0 ? (
-                      <div className="mt-1 h-2.5 w-32 rounded bg-[#dfd5c4] dark:bg-[#2c2721] animate-pulse" />
+                      <div className="mt-1 h-2.5 w-32 rounded bg-[#e5e5e5] dark:bg-[#2a2e39] animate-pulse" />
                     ) : (
-                      <div className="mt-0.5 text-[10px] font-mono-num text-[#716d66] dark:text-[#a69e91] tabular-nums">
+                      <div className="mt-0.5 text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums">
                         {row.candleCount > 0
                           ? formatDateRangeShort(row.firstCandleSec, row.lastCandleSec)
                           : 'Belum ada candle tersimpan'}
@@ -1148,9 +1147,9 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
                   </div>
                   <div className="text-right shrink-0">
                     {row.coverageState === 'loading' && row.candleCount === 0 ? (
-                      <div className="h-3 w-16 rounded bg-[#dfd5c4] dark:bg-[#2c2721] animate-pulse ml-auto" />
+                      <div className="h-3 w-16 rounded bg-[#e5e5e5] dark:bg-[#2a2e39] animate-pulse ml-auto" />
                     ) : (
-                      <div className="text-[11px] font-mono-num font-extrabold tabular-nums text-[#121110] dark:text-[#f5f2eb]">
+                      <div className="text-[11px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5]">
                         {formatIndoInteger(row.candleCount)} candle
                       </div>
                     )}
@@ -1166,7 +1165,7 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
               <button
                 type="button"
                 onClick={() => setShowAllRows((prev) => !prev)}
-                className="w-full pt-1 flex items-center justify-center gap-1 text-[11px] font-sans font-semibold text-[#716d66] dark:text-[#a69e91] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer transition-colors"
+                className="w-full pt-1 flex items-center justify-center gap-1 text-[11px] font-sans font-semibold text-[#737373] dark:text-[#8a8a8a] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer transition-colors"
               >
                 <span>
                   {showAllRows
@@ -1181,8 +1180,8 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
 
         {/* Sync Action Footer */}
         {onRefreshScan && (
-          <div className="pt-2 border-t border-[#e5ded1] dark:border-[#2e2923] flex items-center justify-between gap-2">
-            <span className="text-[10.5px] font-sans text-[#716d66] dark:text-[#a69e91] leading-snug">
+          <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
               {isBusy
                 ? 'Menambah & menyinkronkan riwayat semua timeframe...'
                 : exhaustedKeys.length > 0
@@ -1193,7 +1192,7 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
               type="button"
               onClick={onRefreshScan}
               disabled={isBusy}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#efe9dc] dark:bg-[#1e1b17] border border-[#e3dac9] dark:border-[#2f2a24] text-[11px] font-sans font-semibold text-[#121110] dark:text-[#f5f2eb] hover:border-[#ea580c]/50 cursor-pointer shrink-0 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#f0f0f0] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[11px] font-sans font-semibold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 cursor-pointer shrink-0 disabled:opacity-60"
             >
               <RefreshCw className={`w-3 h-3 ${isBusy ? 'animate-spin text-[#ea580c]' : ''}`} />
               <span>Ambil Data</span>

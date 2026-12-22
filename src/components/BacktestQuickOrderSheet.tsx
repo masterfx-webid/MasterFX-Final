@@ -338,13 +338,13 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
     [symbolInfo.decimals, onUpdateDraft]
   );
 
-  // Theme tokens (Warm Light & Orange / Warm Obsidian Dark)
-  const surfaceBg = isDarkTheme ? 'bg-[#0f0e0d]' : 'bg-[#f6f2e9]';
-  const cardBg = isDarkTheme ? 'bg-[#171513]' : 'bg-[#faf7ef]';
-  const subtleBg = isDarkTheme ? 'bg-[#201d1a]' : 'bg-[#ede7db]';
-  const borderCol = isDarkTheme ? 'border-[#302b26]' : 'border-[#ded6c5]';
-  const textPrimary = isDarkTheme ? 'text-[#f5f2eb]' : 'text-[#121110]';
-  const textMuted = isDarkTheme ? 'text-[#a69e91]' : 'text-[#716d66]';
+  // Theme tokens (light & Orange / Warm Obsidian Dark)
+  const surfaceBg = isDarkTheme ? 'bg-[#131722]' : 'bg-[#ffffff]';
+  const cardBg = isDarkTheme ? 'bg-[#1e222d]' : 'bg-[#ffffff]';
+  const subtleBg = isDarkTheme ? 'bg-[#2a2e39]' : 'bg-[#f0f0f0]';
+  const borderCol = isDarkTheme ? 'border-[#2a2e39]' : 'border-[#e5e5e5]';
+  const textPrimary = isDarkTheme ? 'text-[#e5e5e5]' : 'text-[#131722]';
+  const textMuted = isDarkTheme ? 'text-[#8a8a8a]' : 'text-[#737373]';
 
   const parsedLots = parseFloat(lotsInput.replace(',', '.'));
   const previewLots = Math.max(
@@ -408,15 +408,14 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
   return (
     <div
       id="backtest_quick_order_sheet"
-      className={`relative w-full max-w-2xl lg:max-w-3xl mx-auto rounded-t-2xl border-t border-x fintech-sheet flex flex-col select-none transition-[height,max-height] duration-200 ease-out overflow-hidden ${heightClass} ${textPrimary}`}
+      className={`relative w-full max-w-2xl lg:max-w-3xl mx-auto rounded-t-[16px] border-t border-x fintech-sheet flex flex-col select-none transition-[height,max-height] duration-200 ease-out overflow-hidden ${heightClass} ${textPrimary}`}
     >
       {/* Subtle Institutional Micro-Grid */}
-      <div className="absolute inset-0 pointer-events-none opacity-20 dark:opacity-5 editorial-ledger-lines z-0" />
 
       {/* Top Header Zone: Swipe Handle + Split-Capsule Header (non-overlapping flex header) */}
       <div
         className={`shrink-0 relative z-20 pb-2.5 border-b select-none ${
-          isDarkTheme ? 'border-[#302b26]/70 bg-[#0f0e0d]' : 'border-[#ded6c5]/70 bg-[#f6f2e9]'
+          isDarkTheme ? 'border-[#2a2e39]/70 bg-[#131722]' : 'border-[#e5e5e5]/70 bg-[#ffffff]'
         }`}
       >
         {/* Top Swipe Handle */}
@@ -441,8 +440,8 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
           <span
             className={`w-10 h-1 rounded-full transition-colors ${
               isDarkTheme
-                ? 'bg-[#3a342e] group-hover:bg-[#ea580c]'
-                : 'bg-[#d5cbb8] group-hover:bg-[#ea580c]'
+                ? 'bg-[#363a45] group-hover:bg-[#ea580c]'
+                : 'bg-[#e5e5e5] group-hover:bg-[#ea580c]'
             }`}
           />
           <span
@@ -496,7 +495,7 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
               onClick={onClose}
               title="Tutup"
               aria-label="Tutup"
-              className={`w-[38px] h-[38px] rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#faf7ef] hover:border-[#ea580c] shrink-0 ${subtleBg} ${borderCol} ${textMuted}`}
+              className={`w-[38px] h-[38px] rounded-full border flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] shrink-0 ${subtleBg} ${borderCol} ${textMuted}`}
             >
               <X className="w-4 h-4" />
             </button>
@@ -612,8 +611,8 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
                     className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
                       draft.pendingType === pt.id
                         ? pt.isBuy
-                          ? 'bg-[#089981] text-[#faf7ef] border-[#089981]'
-                          : 'bg-[#f23645] text-[#faf7ef] border-[#f23645]'
+                          ? 'bg-[#089981] text-[#ffffff] border-[#089981]'
+                          : 'bg-[#f23645] text-[#ffffff] border-[#f23645]'
                         : `${cardBg} ${borderCol} ${textPrimary}`
                     }`}
                   >
@@ -633,7 +632,7 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
                       const next = Math.max(spec.pipSize, cur - spec.pipSize * 10);
                       commitTrigger(next.toFixed(symbolInfo.decimals));
                     }}
-                    className="w-10 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f4f0e6] dark:hover:bg-[#24201c] transition-colors"
+                    className="w-10 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors"
                   >
                     <Minus className="w-4 h-4" />
                   </button>
@@ -660,7 +659,7 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
                       const next = cur + spec.pipSize * 10;
                       commitTrigger(next.toFixed(symbolInfo.decimals));
                     }}
-                    className="w-10 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f4f0e6] dark:hover:bg-[#24201c] transition-colors"
+                    className="w-10 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors"
                   >
                     <Plus className="w-4 h-4" />
                   </button>
@@ -682,7 +681,7 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
                   const step = draft.lots <= 0.1 ? 0.01 : 0.05;
                   commitLots(Math.max(0.01, draft.lots - step));
                 }}
-                className="w-11 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f4f0e6] dark:hover:bg-[#24201c] transition-colors"
+                className="w-11 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors"
               >
                 <Minus className="w-4 h-4" />
               </button>
@@ -716,7 +715,7 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
                   const step = draft.lots < 0.1 ? 0.01 : 0.05;
                   commitLots(Math.min(100, draft.lots + step));
                 }}
-                className="w-11 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f4f0e6] dark:hover:bg-[#24201c] transition-colors"
+                className="w-11 h-10 flex items-center justify-center cursor-pointer hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -822,7 +821,7 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
       <footer
         onPointerDown={(e) => startSwipeGesture(e, { ignoreInteractive: true })}
         className={`shrink-0 relative z-20 px-3 sm:px-4 pt-2.5 border-t select-none touch-none ${
-          isDarkTheme ? 'border-[#302b26]/80 bg-[#0f0e0d]' : 'border-[#ded6c5]/80 bg-[#f6f2e9]'
+          isDarkTheme ? 'border-[#2a2e39]/80 bg-[#131722]' : 'border-[#e5e5e5]/80 bg-[#ffffff]'
         }`}
         style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))' }}
       >
@@ -879,7 +878,7 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
                   const ok = await onPlaceMarketOrder(symbolInfo, 'SELL', previewLots, sl, tp);
                   if (ok) onClose();
                 }}
-                className="pointer-events-auto h-[46px] sm:h-[48px] px-3 rounded-full bg-[#f23645] hover:bg-[#d92d3b] active:scale-[0.98] text-[#faf7ef] font-mono-num font-black text-xs uppercase tracking-wider tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-all"
+                className="pointer-events-auto h-[46px] sm:h-[48px] px-3 rounded-full bg-[#f23645] hover:bg-[#d92d3b] active:scale-[0.98] text-[#ffffff] font-mono-num font-black text-xs uppercase tracking-wider tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-all"
               >
                 <span>SELL</span>
                 <span>{formatPrice(sellMarketPrice, symbolInfo.decimals)}</span>
@@ -891,7 +890,7 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
                   const ok = await onPlaceMarketOrder(symbolInfo, 'BUY', previewLots, sl, tp);
                   if (ok) onClose();
                 }}
-                className="pointer-events-auto h-[46px] sm:h-[48px] px-3 rounded-full bg-[#089981] hover:bg-[#07826e] active:scale-[0.98] text-[#faf7ef] font-mono-num font-black text-xs uppercase tracking-wider tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-all"
+                className="pointer-events-auto h-[46px] sm:h-[48px] px-3 rounded-full bg-[#089981] hover:bg-[#07826e] active:scale-[0.98] text-[#ffffff] font-mono-num font-black text-xs uppercase tracking-wider tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-all"
               >
                 <span>BUY</span>
                 <span>{formatPrice(buyMarketPrice, symbolInfo.decimals)}</span>

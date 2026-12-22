@@ -200,10 +200,9 @@ export const PairPage: React.FC<PairPageProps> = ({
       animate={{ x: '0%', opacity: 1 }}
       exit={{ x: '100%', opacity: 0.95 }}
       transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-[80] bg-[#f6f2e9] dark:bg-[#0f0e0d] flex flex-col w-full h-full overflow-hidden select-none will-change-transform font-['Plus_Jakarta_Sans',sans-serif]"
+      className="fixed inset-0 z-[80] bg-[#ffffff] dark:bg-[#131722] flex flex-col w-full h-full overflow-hidden select-none will-change-transform font-['Plus_Jakarta_Sans',sans-serif]"
     >
       {/* Subtle Institutional Micro-Grid */}
-      <div className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-10 editorial-ledger-lines z-0" />
 
       {/* Floating Split-Capsule Top App Bar */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
@@ -226,7 +225,7 @@ export const PairPage: React.FC<PairPageProps> = ({
                     }
                   }}
                   placeholder="Cari instrumen (Gold, XAU, BTC, EUR)..."
-                  className="flex-1 min-w-0 bg-transparent border-0 text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] placeholder-[#716d66] dark:placeholder-[#a69e91] focus:outline-none font-medium font-sans"
+                  className="flex-1 min-w-0 bg-transparent border-0 text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] focus:outline-none font-medium font-sans"
                 />
                 {searchQuery && (
                   <button
@@ -235,7 +234,7 @@ export const PairPage: React.FC<PairPageProps> = ({
                       setSearchQuery('');
                       searchInputRef.current?.focus();
                     }}
-                    className="px-2 py-1 rounded-full text-[10px] font-mono-num font-bold uppercase text-[#716d66] dark:text-[#a69e91] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer shrink-0 transition-colors"
+                    className="px-2 py-1 rounded-full text-[10px] font-mono-num font-bold uppercase text-[#737373] dark:text-[#8a8a8a] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer shrink-0 transition-colors"
                   >
                     Hapus
                   </button>
@@ -247,7 +246,7 @@ export const PairPage: React.FC<PairPageProps> = ({
                 type="button"
                 id="btn_close_pair_search"
                 onClick={handleCloseSearch}
-                className="pointer-events-auto relative w-[50px] h-[50px] shrink-0 rounded-full fintech-capsule hover:bg-[#ea580c] hover:border-[#ea580c] flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] hover:text-[#faf7ef] transition-colors cursor-pointer active:scale-95"
+                className="pointer-events-auto relative w-[50px] h-[50px] shrink-0 rounded-full fintech-capsule hover:bg-[#ea580c] hover:border-[#ea580c] flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-[#ffffff] transition-colors cursor-pointer active:scale-95"
                 title="Tutup Pencarian"
                 aria-label="Tutup Pencarian"
               >
@@ -262,7 +261,7 @@ export const PairPage: React.FC<PairPageProps> = ({
                   type="button"
                   id="btn_back_to_chart"
                   onClick={handleClose}
-                  className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] transition-all cursor-pointer rounded-full"
+                  className="w-[38px] h-[38px] shrink-0 fintech-pill-inactive active:scale-95 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer rounded-full"
                   title="Kembali ke Grafik"
                   aria-label="Kembali ke Grafik"
                 >
@@ -318,7 +317,7 @@ export const PairPage: React.FC<PairPageProps> = ({
                       ) : `${shortSource} · ${filteredSymbols.length} PAIR`;
                     })()}
                   </span>
-                  <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#121110] dark:text-[#f5f2eb] tracking-tight uppercase truncate leading-tight">
+                  <h1 className="text-[13px] sm:text-sm font-black font-sans text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
                     INSTRUMEN PASAR
                   </h1>
                 </div>
@@ -329,7 +328,7 @@ export const PairPage: React.FC<PairPageProps> = ({
                 type="button"
                 id="btn_open_pair_search"
                 onClick={handleOpenSearch}
-                className="pointer-events-auto relative w-[50px] h-[50px] shrink-0 rounded-full fintech-capsule hover:bg-[#ea580c] hover:border-[#ea580c] flex items-center justify-center text-[#121110] dark:text-[#f5f2eb] hover:text-[#faf7ef] transition-colors cursor-pointer active:scale-95"
+                className="pointer-events-auto relative w-[50px] h-[50px] shrink-0 rounded-full fintech-capsule hover:bg-[#ea580c] hover:border-[#ea580c] flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-[#ffffff] transition-colors cursor-pointer active:scale-95"
                 title="Cari Instrumen"
                 aria-label="Cari Instrumen"
               >
@@ -377,16 +376,16 @@ export const PairPage: React.FC<PairPageProps> = ({
             <PairListSkeleton count={8} />
           </div>
         ) : filteredSymbols.length === 0 ? (
-          <div className="py-16 text-center text-[#716d66] dark:text-[#a69e91] rounded-2xl fintech-card p-6 m-1">
+          <div className="py-16 text-center text-[#737373] dark:text-[#8a8a8a] rounded-2xl fintech-card p-6 m-1">
             <TrendingUp className="w-8 h-8 mx-auto mb-2 text-[#ea580c] opacity-60" />
-            <p className="text-xs font-bold uppercase tracking-wider text-[#121110] dark:text-[#f5f2eb] font-sans">Instrumen Tidak Ditemukan</p>
-            <p className="text-xs text-[#716d66] dark:text-[#a69e91] mt-1 font-sans">Coba kata kunci lain atau pilih kategori Semua</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] font-sans">Instrumen Tidak Ditemukan</p>
+            <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-1 font-sans">Coba kata kunci lain atau pilih kategori Semua</p>
             {onRefreshSymbols && (
               <button
                 type="button"
                 disabled={isLoadingSymbols}
                 onClick={onRefreshSymbols}
-                className={`mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#ea580c] text-[#faf7ef] cursor-pointer active:scale-95 transition-transform ${isLoadingSymbols ? 'mfx-btn-skeleton opacity-90' : ''}`}
+                className={`mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#ea580c] text-[#ffffff] cursor-pointer active:scale-95 transition-transform ${isLoadingSymbols ? 'mfx-btn-skeleton opacity-90' : ''}`}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>{isLoadingSymbols ? 'Menyelaraskan Pair...' : 'Muat Ulang Pair Broker'}</span>
@@ -444,16 +443,16 @@ export const PairPage: React.FC<PairPageProps> = ({
 
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0 flex-nowrap">
-                              <span className={`font-bold text-xs sm:text-sm truncate ${sym.isBrokerLive ? '' : 'uppercase'} font-mono-num leading-tight ${isSelected ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#121110] dark:text-[#f5f2eb]'}`}>
+                              <span className={`font-bold text-xs sm:text-sm truncate ${sym.isBrokerLive ? '' : 'uppercase'} font-mono-num leading-tight ${isSelected ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#131722] dark:text-[#e5e5e5]'}`}>
                                 {sym.code}
                               </span>
-                              <span className={`text-[10px] font-medium truncate hidden sm:inline font-sans leading-tight ${isSelected ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#716d66] dark:text-[#a69e91]'}`}>
+                              <span className={`text-[10px] font-medium truncate hidden sm:inline font-sans leading-tight ${isSelected ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                                 · {sym.nameId || sym.name}
                               </span>
                             </div>
 
                             <div className="flex items-center gap-1 mt-1 flex-nowrap overflow-hidden">
-                              <span className="text-[8.5px] sm:text-[9px] px-1.5 py-0.5 rounded-md fintech-subcard text-[#716d66] dark:text-[#a69e91] font-semibold font-mono-num leading-none shrink-0 whitespace-nowrap">
+                              <span className="text-[8.5px] sm:text-[9px] px-1.5 py-0.5 rounded-md fintech-subcard text-[#737373] dark:text-[#8a8a8a] font-semibold font-mono-num leading-none shrink-0 whitespace-nowrap">
                                 {categoryLabel}
                               </span>
 
@@ -472,7 +471,7 @@ export const PairPage: React.FC<PairPageProps> = ({
                                     ? `1 Pt = ${pipSizeDisplay}`
                                     : `1 Pip = ${pipSizeDisplay}`;
                                 return (
-                                  <span className="text-[8.5px] sm:text-[9px] px-1.5 py-0.5 rounded-md fintech-subcard text-[#716d66] dark:text-[#a69e91] font-mono-num font-medium leading-none tabular-nums shrink-0 whitespace-nowrap">
+                                  <span className="text-[8.5px] sm:text-[9px] px-1.5 py-0.5 rounded-md fintech-subcard text-[#737373] dark:text-[#8a8a8a] font-mono-num font-medium leading-none tabular-nums shrink-0 whitespace-nowrap">
                                     {pipStr}
                                   </span>
                                 );
@@ -481,8 +480,8 @@ export const PairPage: React.FC<PairPageProps> = ({
                               <span
                                 className={`text-[8.5px] sm:text-[9px] px-1.5 py-0.5 rounded-md font-bold uppercase tracking-normal sm:tracking-wider border font-mono-num leading-none shrink-0 whitespace-nowrap ${
                                   isBullish
-                                    ? 'bg-[#059669] text-[#faf7ef] border-[#059669]'
-                                    : 'bg-[#dc2626] text-[#faf7ef] border-[#dc2626]'
+                                    ? 'bg-[#059669] text-[#ffffff] border-[#059669]'
+                                    : 'bg-[#dc2626] text-[#ffffff] border-[#dc2626]'
                                 }`}
                               >
                                 {displaySignal}
@@ -495,7 +494,7 @@ export const PairPage: React.FC<PairPageProps> = ({
                         <div className="text-right shrink-0 flex flex-col items-end justify-center">
                           {price > 0 ? (
                             <>
-                              <div className="font-bold text-xs sm:text-sm text-[#121110] dark:text-[#f5f2eb] font-mono-num leading-tight tabular-nums">
+                              <div className="font-bold text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] font-mono-num leading-tight tabular-nums">
                                 {formatPrice(price, sym.decimals)}
                               </div>
 
