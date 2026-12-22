@@ -288,6 +288,31 @@ const TOPIC_POOLS: TopicRecommendationPool[] = [
       },
     ],
   },
+  {
+    key: 'robot_setup',
+    keywords: /\b(robot|bot|bbma|vps|ssh|terminal|metatrader|mt4|mt5|filter\s*hmr|filter\s*sideways|filter\s*spread|filter\s*news|break\s*even|auto[\s-]*trade|setting\s*aplikasi|pengaturan\s*bot)\b/i,
+    baseWeight: 6.2,
+    recommendations: (sym) => [
+      {
+        key: 'rec-bot-safe',
+        label: 'Setting aman Robot BBMA',
+        query: `Rekomendasikan setting aman Robot BBMA Oma Ally untuk ${sym} (lot, SL/TP, Break Even, dan filter)`,
+        priority: 'high',
+      },
+      {
+        key: 'rec-bot-filter',
+        label: 'Atur 4 Filter Proteksi',
+        query: 'Bagaimana cara mengatur Filter News, Filter HMR Broker, Filter Spread, dan Filter Sideways di menu Robot?',
+        priority: 'normal',
+      },
+      {
+        key: 'rec-bot-vps',
+        label: 'Panduan VPS 24/7',
+        query: 'Bagaimana cara menghubungkan Cloud VPS 24/7 di pengaturan Robot MasterFX?',
+        priority: 'low',
+      },
+    ],
+  },
 ];
 
 const CHIT_CHAT_REGEX =

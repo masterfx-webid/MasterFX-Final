@@ -19,6 +19,7 @@ import {
 import { TIMEFRAMES } from '../constants/symbols';
 import { newsPreloader } from './newsPreloader';
 import { articleDetailsCache, getInitialNews, headlinesCache, sanitizeArticleSummary } from './newsService';
+import { getRelevantAppMenuGuide, isAppMenuHelpQuery } from '../data/appMenuGuide';
 import {
   getInitialEconomicEvents,
   getBaselineEconomicEvents,
@@ -167,6 +168,8 @@ export interface ChatMessage {
   timestamp: Date;
   service?: string;
   model?: string;
+  imageUrl?: string;
+  imageName?: string;
 }
 
 export interface JournalMarketContextData {
@@ -652,10 +655,14 @@ export class PrexzyAiService {
 
     const activeTabKey = activeTab || 'chart';
     let activeMenuDescription = 'Menu Utama Grafik & Chart Trading (Trader sedang memantau chart teknikal)';
-    if (activeTabKey === 'calendar') {
+    if (activeTabKey === 'signals' || activeTabKey === 'robot') {
+      activeMenuDescription = 'Menu Robot Trading & Auto Signal (Trader sedang berada di halaman Bot Auto-Trade BBMA Oma Ally, sinyal otomatis, riwayat robot, dan pengaturan VPS/Proteksi Institusi)';
+    } else if (activeTabKey === 'account' || activeTabKey === 'akun') {
+      activeMenuDescription = 'Menu Akun Trading & Simulasi Backtest (Trader sedang membuka ringkasan akun Demo/Backtest atau koneksi MetaTrader MT4/MT5)';
+    } else if (activeTabKey === 'calendar') {
       activeMenuDescription = 'Menu Kalender Ekonomi Makro (Trader sedang membuka dan melihat jadwal rilis data ekonomi)';
     } else if (activeTabKey === 'news') {
-      activeMenuDescription = 'Menu Warta Berita Pasar Global (Trader sedang melihat feed artikel berita)';
+      activeMenuDescription = 'Menu Warta Berita Pasar Global (Trader sedang melihat feed artikel berita, kalender ekonomi, atau Live TV)';
     } else if (activeTabKey === 'tv') {
       activeMenuDescription = 'Menu Live TV Finansial (Trader sedang memantau siaran langsung Bloomberg TV & CNBC)';
     } else if (activeTabKey === 'journal' || activeTabKey === 'jurnal') {
@@ -1565,21 +1572,28 @@ export class PrexzyAiService {
     const decisiveLean = totalBuyScore >= totalSellScore ? 'BUY' : 'SELL';
 
     const userMsgLower = String(userMessage || '').toLowerCase();
+    const isAppHelpRequest = isAppMenuHelpQuery(userMessage);
+    const appMenuGuideSection = getRelevantAppMenuGuide(userMessage, activeTabKey);
+
     const isSignalRequest =
+      !isAppHelpRequest &&
       /\b(sinyal|signal|entry|scalp|scalping|buy\s+atau\s+sell|sell\s+atau\s+buy|open\s*posisi|eksekusi|setup\s+entry|rekomendasi\s+(?:entry|buy|sell)|tp\b|sl\b|stop\s*loss|take\s*profit|update\s+sinyal|arah\s+entry)\b/i.test(
         userMsgLower
       );
     const isStructureRequest =
+      !isAppHelpRequest &&
       !isSignalRequest &&
       /\b(choch|bos|mss|struktur|structure|swing|order\s*block|\bob\b|fvg|likuiditas|liquidity|sweep|support|resistance|snr)\b/i.test(
         userMsgLower
       );
     const isNewsRequest =
+      !isAppHelpRequest &&
       !isSignalRequest &&
       /\b(news|berita|kalender|nfp|cpi|fomc|powell|ekonomi|fundamental|rilis|jadwal|dxy|suku\s*bunga)\b/i.test(
         userMsgLower
       );
     const isRiskOrJournalRequest =
+      !isAppHelpRequest &&
       !isSignalRequest &&
       /\b(risk|risiko|lot|money\s*management|drawdown|jurnal|journal|winrate|evaluasi|performa|disiplin|overtrade|batas\s+rugi)\b/i.test(
         userMsgLower
@@ -1661,19 +1675,23 @@ ${statsStr}`;
       ? `- VARIASI WAJIB: Jawaban sebelumnya diawali dengan "${lastAssistantOpening}...". DILARANG mengulang kalimat pembuka, struktur paragraf, atau gaya penjelasan yang sama! Mulai langsung ke inti pertanyaan baru dengan susunan kalimat yang segar.`
       : `- VARIASI GAYA: Susun jawaban secara natural dan langsung ke inti pertanyaan tanpa format kaku yang diulang-ulang.`;
 
-    const intentRule = isSignalRequest
-      ? `- FOKUS SINYAL: Trader meminta sinyal/eksekusi. Berikan 1 keputusan tegas **[BUY]** atau **[SELL]** + Area Entry, Stop Loss (Invalidasi), Target TP, dan catatan waktu eksekusi berdasarkan data live.`
-      : isStructureRequest
-        ? `- FOKUS STRUKTUR: Jawab langsung kondisi struktur pasar (BOS/CHoCH, swing high/low, area kunci/invalidasi). JANGAN memaksakan label [BUY]/[SELL] di awal kalimat jika tidak diminta.`
-        : isNewsRequest
-          ? `- FOKUS BERITA & MAKRO: Bahas jadwal rilis ekonomi, sentimen berita terbaru, serta dampaknya ke volatilitas ${symCode}. Hindari mengulang laporan teknikal generik.`
-          : isRiskOrJournalRequest
-            ? `- FOKUS RISIKO & JURNAL: Berikan panduan praktis lot, manajemen risiko, evaluasi statistik/disiplin sesuai data jurnal yang tersedia.`
-            : `- FOKUS KONTEKS: Jawab langsung pertanyaan spesifik trader secara relevan, segar, dan ringkas tanpa template berulang.`;
+    const intentRule = isAppHelpRequest
+      ? `- FOKUS PANDUAN MENU & SETTING APLIKASI: Trader sedang meminta bantuan pengaturan/navigasi fitur MasterFX (misal setting Robot, VPS, MT4/MT5, Chart, AI, dll.). Jelaskan langkah-langkah praktis dan rekomendasi setting secara akurat sesuai bagian "PETA MENU & PANDUAN APLIKASI MASTERFX" di bawah ini. JANGAN mengarang tombol/menu yang tidak tertulis di panduan dan JANGAN memaksakan sinyal [BUY]/[SELL]!`
+      : isSignalRequest
+        ? `- FOKUS SINYAL: Trader meminta sinyal/eksekusi. Berikan 1 keputusan tegas **[BUY]** atau **[SELL]** + Area Entry, Stop Loss (Invalidasi), Target TP, dan catatan waktu eksekusi berdasarkan data live.`
+        : isStructureRequest
+          ? `- FOKUS STRUKTUR: Jawab langsung kondisi struktur pasar (BOS/CHoCH, swing high/low, area kunci/invalidasi). JANGAN memaksakan label [BUY]/[SELL] di awal kalimat jika tidak diminta.`
+          : isNewsRequest
+            ? `- FOKUS BERITA & MAKRO: Bahas jadwal rilis ekonomi, sentimen berita terbaru, serta dampaknya ke volatilitas ${symCode}. Hindari mengulang laporan teknikal generik.`
+            : isRiskOrJournalRequest
+              ? `- FOKUS RISIKO & JURNAL: Berikan panduan praktis lot, manajemen risiko, evaluasi statistik/disiplin sesuai data jurnal yang tersedia.`
+              : `- FOKUS KONTEKS: Jawab langsung pertanyaan spesifik trader secara relevan, segar, dan ringkas tanpa template berulang.`;
 
-    const closingReminder = isSignalRequest
-      ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.`
-      : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.`;
+    const closingReminder = isAppHelpRequest
+      ? `INGAT: Jawab panduan "${userMessage}" secara runtut, praktis, dan 100% sesuai nama menu asli MasterFX di bagian Panduan Aplikasi (misal tab Robot, BBMA Oma Ally, Lot, Break Even, Filter News/HMR/Spread/Sideways, VPS, dll.).`
+      : isSignalRequest
+        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.`
+        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.`;
 
     const pipInfo = getSymbolPipInfo(dec, currentSymbol.id || currentSymbol.code, currentSymbol.category, effectiveLivePrice);
     const pipUnit = pipInfo.pipLabel === 'pts' ? 'Pt' : 'Pip';
@@ -1729,18 +1747,29 @@ ${journalSection}
 ${historySection}
 ${closingReminder}`;
 
-    const combined = `${corePrompt}\n${secondarySections}`;
+    const appGuideBlock = `
+==================================================
+8. PETA MENU & PANDUAN APLIKASI MASTERFX
+==================================================
+${appMenuGuideSection}`;
+
+    // When the user asks about app menus/settings (e.g. setting Robot/VPS/MT4/MT5),
+    // place the app guide right inside corePrompt so it never gets trimmed by the 7,500-char limit!
+    const corePromptWithGuide = isAppHelpRequest ? `${corePrompt}\n${appGuideBlock}` : corePrompt;
+    const secondaryWithGuide = isAppHelpRequest ? secondarySections : `${secondarySections}\n${appGuideBlock}`;
+
+    const combined = `${corePromptWithGuide}\n${secondaryWithGuide}`;
     // Keep total prompt comfortably under 7,500 chars so every MasterFX model (including 8,000-char endpoints) succeeds cleanly
     if (combined.length <= 7500) {
       return combined;
     }
 
-    const compactCore = corePrompt.length > 5200 ? `${corePrompt.slice(0, 5150)}\n` : corePrompt;
-    const budgetForSecondary = Math.max(800, 7450 - compactCore.length);
+    const compactCore = corePromptWithGuide.length > 5600 ? `${corePromptWithGuide.slice(0, 5550)}\n` : corePromptWithGuide;
+    const budgetForSecondary = Math.max(700, 7450 - compactCore.length);
     const trimmedSecondary =
-      secondarySections.length > budgetForSecondary
-        ? `${secondarySections.slice(0, budgetForSecondary - 220)}\n\n${closingReminder}`
-        : secondarySections;
+      secondaryWithGuide.length > budgetForSecondary
+        ? `${secondaryWithGuide.slice(0, budgetForSecondary - 220)}\n\n${closingReminder}`
+        : secondaryWithGuide;
 
     return `${compactCore}\n${trimmedSecondary}`;
   }

@@ -16,6 +16,9 @@ import {
   ArrowUp,
   ArrowDown,
   Settings,
+  Plus,
+  ChevronDown,
+  Square,
 } from 'lucide-react';
 import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings } from '../types';
 import { prexzyAiService, ChatMessage, AppMarketContext } from '../services/prexzyAiService';
@@ -189,8 +192,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   // View mode in the center: 'anime' for anime visualizer, 'history' for discussion transcript in center
   const [centerMode, setCenterMode] = useState<'anime' | 'history'>('anime');
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
-  const [isMicMuted, setIsMicMuted] = useState<boolean>(false);
+  const [isMicMuted, setIsMicMuted] = useState<boolean>(true);
   const [inputMessage, setInputMessage] = useState<string>('');
+  const [attachedImage, setAttachedImage] = useState<{ dataUrl: string; name: string } | null>(null);
+  const [isModelMenuOpen, setIsModelMenuOpen] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [mindMapUpdateNonce, setMindMapUpdateNonce] = useState<number>(0);
   const isLoadingRef = useRef<boolean>(false);
@@ -202,11 +207,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isSpeakingActive, setIsSpeakingActive] = useState<boolean>(() => speechService.isSpeaking());
 
-  // Voice Assistant states - initialized to listening when open or speaking from speechService
+  // Voice Assistant states - microphone stays OFF until user explicitly taps it
   const [voiceState, setVoiceState] = useState<VoiceState>(() => {
     if (speechService.isSpeaking()) return 'speaking';
-    if (isOpen) return 'listening';
-    return 'listening';
+    return 'idle';
   });
   const [transcribedText, setTranscribedText] = useState<string>('');
   const [currentAiSentence, setCurrentAiSentence] = useState<string>(() => speechService.getCurrentSentence());
@@ -220,6 +224,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     canDown: false,
   });
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
   const activeAbortCtrl = useRef<AbortController | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const lastScrollTime = useRef<number>(0);
@@ -231,13 +237,34 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    const nextH = Math.min(Math.max(el.scrollHeight, 36), 120);
+    const nextH = Math.min(Math.max(el.scrollHeight, 26), 116);
     el.style.height = `${nextH}px`;
   }, [inputMessage]);
 
   useEffect(() => {
     isMicMutedRef.current = isMicMuted;
   }, [isMicMuted]);
+
+  // Close inline AI model popover on outside click or Escape
+  useEffect(() => {
+    if (!isModelMenuOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setIsModelMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsModelMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isModelMenuOpen]);
 
   // Subscribe to speech synthesis state & live subtitle captions
   useEffect(() => {
@@ -254,18 +281,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       } else {
         voiceRecognitionService.setAiSpokenReference('');
         if (voiceStateRef.current === 'speaking' || voiceStateRef.current === 'thinking') {
-          // When speech finishes, smoothly return to listening hands-free if modal is open and not muted
-          if (isOpen && !isMicMutedRef.current && isMountedRef.current) {
-            setTranscribedText('');
-            setVoiceState('listening');
-            setCurrentAiSentence('');
-            // Resume microphone cleanly after acoustic dissipation buffer
-            voiceRecognitionService.resumeAfterAiSpeaking();
-            startVoiceListeningRef.current();
-          } else {
-            setVoiceState('idle');
-            setCurrentAiSentence('');
-          }
+          setVoiceState('idle');
+          setCurrentAiSentence('');
+          setTranscribedText('');
         }
       }
     });
@@ -507,34 +525,70 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     if (speechService.isSpeaking()) {
       speechService.stop();
       setIsSpeakingActive(false);
-      if (isOpen && !isMicMutedRef.current) {
-        setTranscribedText('');
-        setVoiceState('listening');
-        setCurrentAiSentence('');
-        voiceRecognitionService.resumeAfterAiSpeaking();
-        startVoiceListeningRef.current();
-      } else {
-        setVoiceState('idle');
-        setCurrentAiSentence('');
-      }
+      setVoiceState('idle');
+      setCurrentAiSentence('');
       return;
     }
+    isMicMutedRef.current = true;
+    setIsMicMuted(true);
     voiceRecognitionService.pauseForAiSpeaking();
     setVoiceState('speaking');
     setIsSpeakingActive(true);
     speechService.speak(text, 'auto', () => {
-      if (isOpen && !isMicMutedRef.current) {
-        setTranscribedText('');
-        setVoiceState('listening');
-        setCurrentAiSentence('');
-        voiceRecognitionService.resumeAfterAiSpeaking();
-        startVoiceListeningRef.current();
-      } else {
-        setVoiceState('idle');
-        setCurrentAiSentence('');
-      }
+      setVoiceState('idle');
+      setCurrentAiSentence('');
     });
-  }, [isOpen]);
+  }, []);
+
+  // Image attachment picker (resized cleanly for lightweight preview & storage)
+  const handleImageFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorNotice('File harus berupa gambar (JPG, PNG, atau WebP).');
+      setVoiceState('error');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorNotice('Ukuran foto maksimal 5 MB.');
+      setVoiceState('error');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 720;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const compressed = canvas.toDataURL('image/jpeg', 0.78);
+            setAttachedImage({ dataUrl: compressed, name: file.name || 'foto-chart.jpg' });
+          } else {
+            setAttachedImage({ dataUrl: rawUrl, name: file.name || 'foto-chart.jpg' });
+          }
+        } catch {
+          setAttachedImage({ dataUrl: rawUrl, name: file.name || 'foto-chart.jpg' });
+        }
+        setErrorNotice(null);
+        if (voiceStateRef.current === 'error') setVoiceState('idle');
+      };
+      img.onerror = () => {
+        setAttachedImage({ dataUrl: rawUrl, name: file.name || 'foto-chart.jpg' });
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  }, []);
 
   // Immediate send message with INSTANT ChatGPT-style replacement & auto speech
   const handleSendMessage = useCallback(
@@ -547,11 +601,25 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         animFrameRef.current = null;
       }
 
-      const query = (textToSend !== undefined ? textToSend : inputMessage).trim();
-      if (!query) return;
+      const rawText = (textToSend !== undefined ? textToSend : inputMessage).trim();
+      const pendingImage = textToSend === undefined ? attachedImage : null;
+      if (!rawText && !pendingImage) return;
+
+      const query =
+        rawText ||
+        `Saya melampirkan foto "${pendingImage?.name || 'screenshot chart'}" pada pair ${currentSymbol.code}. Bantu analisa kondisi saat ini.`;
+      const apiPrompt = pendingImage
+        ? `${query}\n\n[Catatan sistem: Pengguna melampirkan file gambar "${pendingImage.name}". Jika model saat ini belum mendukung pembacaan piksel gambar langsung, sampaikan singkat secara jujur bahwa gambar telah diterima namun detail visual perlu dikonfirmasi (mis. timeframe/harga kunci), lalu tetap berikan analisa berdasarkan data live chart ${currentSymbol.code} saat ini.]`
+        : query;
 
       recordAiMindMapCommand(query, currentSymbol.code);
       setMindMapUpdateNonce((n) => n + 1);
+
+      // Turn mic off cleanly once user sends a message
+      isMicMutedRef.current = true;
+      setIsMicMuted(true);
+      voiceRecognitionService.stopListening();
+      setAudioLevel(0);
 
       // Prime audio playback synchronously on user gesture so subsequent speech is never blocked by mobile browser
       speechService.prime();
@@ -567,6 +635,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         role: 'user',
         content: query,
         timestamp: new Date(),
+        ...(pendingImage
+          ? { imageUrl: pendingImage.dataUrl, imageName: pendingImage.name }
+          : {}),
       };
 
       const placeholderId = `assistant-${Date.now()}`;
@@ -593,6 +664,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       });
 
       setInputMessage('');
+      if (pendingImage) setAttachedImage(null);
+      setIsModelMenuOpen(false);
       setIsLoading(true);
       setErrorNotice(null);
       setVoiceState('thinking');
@@ -632,7 +705,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
       try {
         const response = await prexzyAiService.sendChatMessage(
-          query,
+          apiPrompt,
           context,
           messages,
           reqSignal
@@ -666,16 +739,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         }
 
         const onSpeechFinish = () => {
-          if (isOpen && !isMicMutedRef.current && isMountedRef.current) {
-            setTranscribedText('');
-            setVoiceState('listening');
-            setCurrentAiSentence('');
-            voiceRecognitionService.resumeAfterAiSpeaking();
-            startVoiceListeningRef.current();
-          } else {
-            setVoiceState('idle');
-            setCurrentAiSentence('');
-          }
+          setVoiceState('idle');
+          setCurrentAiSentence('');
+          setTranscribedText('');
         };
 
         if (animFrameRef.current) {
@@ -730,18 +796,16 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         setIsLoading(false);
         setVoiceState('error');
         setTimeout(() => {
-          if (isOpen && !isMicMutedRef.current && isMountedRef.current) {
-            setTranscribedText('');
-            setVoiceState('listening');
+          if (isMountedRef.current && voiceStateRef.current === 'error') {
+            setVoiceState('idle');
             setErrorNotice(null);
-            voiceRecognitionService.resumeAfterAiSpeaking();
-            startVoiceListeningRef.current();
           }
-        }, 1500);
+        }, 2500);
       }
     },
     [
       inputMessage,
+      attachedImage,
       livePrice,
       currentSymbol,
       dayOpenPrice,
@@ -753,7 +817,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       upcomingEvents,
       activeTab,
       messages,
-      isOpen,
+      activeMasterfxModelName,
       setMessages,
       traderName,
       onApplyAiExecutionPlan,
@@ -768,19 +832,23 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     voiceStateRef.current = voiceState;
   }, [voiceState]);
 
-  // Start continuous, hands-free voice listening
+  // Tap-to-speak single-utterance voice dictation (never stays hot automatically)
   const startVoiceListening = useCallback(async () => {
     if (isMicMutedRef.current) return;
     if (voiceRecognitionService.isListening()) return;
 
     speechService.prime();
     setErrorNotice(null);
-    if (!speechService.isSpeaking()) {
-      setVoiceState('listening');
+    if (speechService.isSpeaking()) {
+      speechService.stop();
+      setIsSpeakingActive(false);
+      setCurrentAiSentence('');
     }
+    setTranscribedText('');
+    setVoiceState('listening');
 
     const started = await voiceRecognitionService.startListening({
-      continuous: true,
+      continuous: false,
       lang: 'id-ID',
       onStart: () => {
         if (!speechService.isSpeaking() && voiceStateRef.current !== 'thinking') {
@@ -788,7 +856,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         }
       },
       onUserBeganSpeaking: () => {
-        // Instant Barge-In: The moment user speaks a new command, stop previous speech immediately!
         if (speechService.isSpeaking()) {
           speechService.stop();
           if (animFrameRef.current) {
@@ -805,19 +872,33 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         }
       },
       onFinalResult: (transcript) => {
-        if (transcript.trim()) {
-          setTranscribedText(transcript.trim());
-          handleSendMessageRef.current(transcript.trim());
+        const cleaned = transcript.trim();
+        // Immediately deactivate microphone after capturing one spoken request
+        isMicMutedRef.current = true;
+        setIsMicMuted(true);
+        voiceRecognitionService.stopListening();
+        setAudioLevel(0);
+        if (cleaned) {
+          setTranscribedText(cleaned);
+          handleSendMessageRef.current(cleaned);
+        } else {
+          setVoiceState('idle');
         }
       },
       onError: (errMsg) => {
-        if (errMsg.includes('Izin mikrofon')) {
-          setVoiceState('error');
-          setErrorNotice(errMsg);
-        }
+        isMicMutedRef.current = true;
+        setIsMicMuted(true);
+        setAudioLevel(0);
+        setVoiceState('error');
+        setErrorNotice(errMsg);
       },
       onEnd: () => {
-        // Continuous listening auto-rearms within service
+        isMicMutedRef.current = true;
+        setIsMicMuted(true);
+        setAudioLevel(0);
+        if (voiceStateRef.current === 'listening') {
+          setVoiceState('idle');
+        }
       },
       onAudioLevel: (lvl) => {
         setAudioLevel(lvl);
@@ -825,12 +906,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     });
 
     if (!started && !voiceRecognitionService.isListening()) {
-      // Auto-retry once smoothly in case browser speech engine was transitioning
-      setTimeout(() => {
-        if (isMountedRef.current && !isMicMutedRef.current && !voiceRecognitionService.isListening()) {
-          startVoiceListeningRef.current();
-        }
-      }, 200);
+      isMicMutedRef.current = true;
+      setIsMicMuted(true);
+      setAudioLevel(0);
+      if (voiceStateRef.current === 'listening') {
+        setVoiceState('idle');
+      }
     }
   }, []);
 
@@ -838,28 +919,27 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     startVoiceListeningRef.current = startVoiceListening;
   }, [startVoiceListening]);
 
-  // Immediately start voice listening hands-free when modal opens
+  // Do NOT auto-activate microphone on open; only sync speaking state and stop mic on close
   useEffect(() => {
     if (isOpen) {
       speechService.prime();
-      // Ensure microphone detects voice immediately without requiring any button press to start
-      if (isMountedRef.current && !isMicMutedRef.current) {
-        if (!speechService.isSpeaking()) {
-          setVoiceState('listening');
-          startVoiceListening();
-        } else {
-          setVoiceState('speaking');
-          setCurrentAiSentence(speechService.getCurrentSentence());
-        }
+      if (speechService.isSpeaking()) {
+        setVoiceState('speaking');
+        setCurrentAiSentence(speechService.getCurrentSentence());
+      } else if (voiceStateRef.current === 'listening') {
+        setVoiceState('idle');
       }
     } else {
-      // Cease microphone listening when leaving menu so it doesn't capture background noise
+      isMicMutedRef.current = true;
+      setIsMicMuted(true);
+      setIsModelMenuOpen(false);
       voiceRecognitionService.abortListening();
       setAudioLevel(0);
-      // Do NOT abort in-flight responses or overwrite voiceState/currentAiSentence/centerMode.
-      // This guarantees that when returning to the menu, the AI is in the exact same position and still working!
+      if (voiceStateRef.current === 'listening') {
+        setVoiceState('idle');
+      }
     }
-  }, [isOpen, startVoiceListening]);
+  }, [isOpen]);
 
   // Verify active AI model when modal opens; auto-discover and switch to an Online model if Offline
   useEffect(() => {
@@ -903,24 +983,50 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     };
   }, [isOpen]);
 
-  // Toggle microphone mute manually
+  // Stop active AI generation and/or speech output cleanly
+  const handleStopAiOutput = useCallback(() => {
+    if (activeAbortCtrl.current) {
+      activeAbortCtrl.current.abort();
+      activeAbortCtrl.current = null;
+    }
+    if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
+    speechService.stop();
+    setIsSpeakingActive(false);
+    setIsLoading(false);
+    setCurrentAiSentence('');
+    setVoiceState('idle');
+    setMessages((prev) =>
+      prev.map((m) => (m.isTyping ? { ...m, isTyping: false } : m)).filter((m) => !(m.role === 'assistant' && !m.content && !m.displayedContent))
+    );
+  }, [setMessages]);
+
+  // Toggle microphone manually (push-to-talk / tap-only)
   const toggleMicMute = useCallback(() => {
-    if (isMicMuted) {
+    if (isMicMuted || !voiceRecognitionService.isListening()) {
+      isMicMutedRef.current = false;
       setIsMicMuted(false);
       startVoiceListening();
     } else {
+      isMicMutedRef.current = true;
       setIsMicMuted(true);
       voiceRecognitionService.stopListening();
+      setAudioLevel(0);
       setVoiceState('idle');
     }
   }, [isMicMuted, startVoiceListening]);
 
-  // Hologram Orb Click: Interrupt or toggle
+  // Hologram Orb Click: Interrupt or toggle mic explicitly
   const handleOrbClick = useCallback(() => {
     speechService.prime();
 
     if (voiceState === 'listening') {
+      isMicMutedRef.current = true;
+      setIsMicMuted(true);
       voiceRecognitionService.stopListening();
+      setAudioLevel(0);
       if (transcribedText.trim()) {
         handleSendMessage(transcribedText.trim());
       } else {
@@ -928,26 +1034,17 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       }
     } else if (voiceState === 'speaking') {
       speechService.stop();
-      if (isOpen && !isMicMutedRef.current) {
-        setTranscribedText('');
-        setVoiceState('listening');
-        setCurrentAiSentence('');
-        voiceRecognitionService.resumeAfterAiSpeaking();
-        startVoiceListeningRef.current();
-      } else {
-        setVoiceState('idle');
-        setCurrentAiSentence('');
-      }
-    } else if (voiceState === 'thinking') {
-      if (activeAbortCtrl.current) {
-        activeAbortCtrl.current.abort();
-      }
-      setIsLoading(false);
+      setIsSpeakingActive(false);
       setVoiceState('idle');
+      setCurrentAiSentence('');
+    } else if (voiceState === 'thinking') {
+      handleStopAiOutput();
     } else {
+      isMicMutedRef.current = false;
+      setIsMicMuted(false);
       startVoiceListening();
     }
-  }, [voiceState, transcribedText, handleSendMessage, startVoiceListening]);
+  }, [voiceState, transcribedText, handleSendMessage, handleStopAiOutput, startVoiceListening]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -1236,10 +1333,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         />
                       )}
                       {voiceState === 'idle' && (
-                        <p className="text-[11px] sm:text-xs text-[#737373] dark:text-[#8a8a8a] font-mono leading-relaxed max-w-md">
-                          {isMicMuted
-                            ? 'Mikrofon dijeda. Ketuk ikon mic di samping tombol kirim untuk menyalakan.'
-                            : `Silakan bicara langsung tentang ${symDisplay} atau pilih rekomendasi di sekeliling asisten.`}
+                        <p className="text-[11px] sm:text-xs text-[#737373] dark:text-[#8a8a8a] font-sans leading-relaxed max-w-md">
+                          Ketuk ikon mikrofon untuk bicara, tombol + untuk upload foto, atau pilih rekomendasi di sekeliling asisten.
                         </p>
                       )}
                       {voiceState === 'error' && (
@@ -1350,7 +1445,14 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                             </div>
 
                             {/* User message box - dynamically adjusts to length of text */}
-                            <div className="w-fit max-w-[85%] sm:max-w-[78%] bg-[#ea580c] text-[#ffffff] border border-[#fdba74]/35 rounded-2xl rounded-tr-md px-3.5 py-2 sm:px-4 sm:py-2.5 relative">
+                            <div className="w-fit max-w-[85%] sm:max-w-[78%] bg-[#ea580c] text-[#ffffff] border border-[#fdba74]/35 rounded-2xl rounded-tr-md px-3.5 py-2 sm:px-4 sm:py-2.5 relative space-y-2">
+                              {msg.imageUrl && (
+                                <img
+                                  src={msg.imageUrl}
+                                  alt={msg.imageName || 'Foto lampiran'}
+                                  className="max-h-44 w-auto rounded-xl object-cover border border-white/25"
+                                />
+                              )}
                               <p className="text-xs sm:text-[13px] font-sans font-medium leading-relaxed break-words whitespace-pre-wrap select-text">
                                 {textToDisplay}
                               </p>
@@ -1498,18 +1600,52 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           </AnimatePresence>
         </div>
 
-        {/* ================= DOCKED CHAT INPUT CAPSULE ================= */}
+        {/* ================= DOCKED CHAT INPUT COMPOSER ================= */}
         <div
           className="relative z-30 shrink-0 px-3 sm:px-4 pt-1.5 select-none"
           style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))' }}
         >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleImageFileChange}
+            className="hidden"
+            aria-label="Upload foto untuk dianalisa AI"
+          />
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleSendMessage();
             }}
-            className="pointer-events-auto w-full min-h-[48px] max-h-[140px] relative flex items-end gap-2 pl-4 pr-1.5 py-1.5 rounded-[24px] fintech-capsule transition-all"
+            className="pointer-events-auto w-full relative flex flex-col gap-1.5 px-3.5 sm:px-4 pt-3 pb-2.5 rounded-[24px] fintech-capsule transition-all"
           >
+            {/* Optional Attached Photo Preview */}
+            {attachedImage && (
+              <div className="flex items-center gap-2 pb-1">
+                <div className="relative group inline-flex items-center gap-2 p-1 pr-2.5 rounded-xl bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] max-w-full">
+                  <img
+                    src={attachedImage.dataUrl}
+                    alt={attachedImage.name}
+                    className="w-10 h-10 rounded-lg object-cover shrink-0 border border-[#e5e5e5] dark:border-[#363a45]"
+                  />
+                  <span className="text-[11px] font-medium text-[#131722] dark:text-[#e5e5e5] truncate max-w-[170px] sm:max-w-[240px]">
+                    {attachedImage.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachedImage(null)}
+                    aria-label="Hapus foto lampiran"
+                    title="Hapus foto"
+                    className="w-5 h-5 rounded-full bg-[#18181b]/80 dark:bg-[#e5e5e5] text-white dark:text-[#18181b] flex items-center justify-center cursor-pointer shrink-0 hover:opacity-90 active:scale-95 transition-all"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Row 1: Text Input */}
             <textarea
               ref={inputRef}
               rows={1}
@@ -1517,74 +1653,169 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               onChange={(e) => setInputMessage(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Tulis pertanyaan..."
-              className="flex-1 bg-transparent py-[7px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] text-xs sm:text-[13px] outline-none font-medium leading-[22px] resize-none overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words min-h-[36px] max-h-[120px]"
+              className="w-full bg-transparent px-0.5 text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] text-[13px] sm:text-[13.5px] outline-none font-medium leading-[22px] resize-none overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words min-h-[26px] max-h-[116px]"
             />
 
-            <div className="h-[36px] flex items-center gap-1.5 shrink-0">
-              {/* If AI is speaking, allow immediate stop */}
-              {(isSpeakingActive || voiceState === 'speaking') && (
-                <button
-                  type="button"
-                  id="btn_stop_ai_speech"
-                  onClick={() => {
-                    speechService.stop();
-                    if (isOpen && !isMicMutedRef.current) {
-                      setTranscribedText('');
-                      setVoiceState('listening');
-                      setCurrentAiSentence('');
-                      voiceRecognitionService.resumeAfterAiSpeaking();
-                      startVoiceListeningRef.current();
-                    } else {
-                      setVoiceState('idle');
-                      setCurrentAiSentence('');
-                    }
-                  }}
-                  title="Hentikan Suara"
-                  className="w-[36px] h-[36px] flex items-center justify-center rounded-full fintech-pill-inactive text-[#ea580c] dark:text-[#fb923c] cursor-pointer active:scale-95 transition-all"
-                >
-                  <VolumeX className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
-                </button>
-              )}
-
-              {/* Toggle Mic Mute / Pause beside Send */}
+            {/* Row 2: Clean Toolbar (+ Upload Foto | Model ▾ | Mic | Send/Stop) */}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              {/* Left: Upload Foto (+) */}
               <button
                 type="button"
-                id="btn_toggle_mic_mute"
-                onClick={toggleMicMute}
-                title={isMicMuted ? 'Aktifkan Mikrofon Otomatis' : 'Jeda / Bisukan Mikrofon'}
-                aria-label={isMicMuted ? 'Aktifkan Mikrofon' : 'Bisukan Mikrofon'}
-                className={`w-[36px] h-[36px] rounded-full flex items-center justify-center border transition-colors cursor-pointer shrink-0 active:scale-95 ${
-                  isMicMuted
-                    ? 'border-[#e5e5e5] dark:border-[#363a45] bg-[#f5f5f5]/90 dark:bg-[#2a2e39]/90 text-[#dc2626] dark:text-rose-400'
-                    : voiceState === 'listening'
-                    ? 'border-[#ea580c] bg-[#ea580c]/12 text-[#ea580c] dark:text-[#fb923c]'
-                    : 'border-[#d4d4d4] dark:border-[#363a45] bg-[#f0f0f0]/85 dark:bg-[#2a2e39]/85 hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c]'
-                }`}
+                id="btn_upload_ai_photo"
+                onClick={() => fileInputRef.current?.click()}
+                title="Upload foto atau screenshot chart"
+                aria-label="Upload foto"
+                className="w-[36px] h-[36px] rounded-full flex items-center justify-center border border-[#e5e5e5] dark:border-[#363a45] bg-[#f2f2f2] dark:bg-[#2a2e39] hover:bg-[#e8e8e8] dark:hover:bg-[#343947] text-[#131722] dark:text-[#e5e5e5] transition-colors cursor-pointer shrink-0 active:scale-95"
               >
-                {isMicMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <Plus className="w-[18px] h-[18px] stroke-[2]" />
               </button>
 
-              {/* Send Button */}
-              <button
-                type="submit"
-                disabled={isLoading || !inputMessage.trim()}
-                aria-busy={isLoading}
-                aria-label={isLoading ? 'Sedang menyusun respons AI' : 'Kirim Pertanyaan'}
-                title={isLoading ? 'Sedang memproses...' : 'Kirim Pertanyaan'}
-                className={`w-[36px] h-[36px] flex items-center justify-center rounded-full border transition-colors ${
-                  isLoading
-                    ? 'border-[#d4d4d4] dark:border-[#363a45] bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] cursor-wait'
-                    : inputMessage.trim()
-                    ? `${BTN_PRIMARY_FINTECH} cursor-pointer active:scale-95`
-                    : 'border-[#d4d4d4] dark:border-[#363a45] bg-[#f0f0f0] dark:bg-[#2a2e39] text-[#737373] dark:text-[#737373] opacity-75 cursor-not-allowed'
-                }`}
-              >
-                {isLoading ? (
-                  <AnthropicThinkingIndicator size="xs" showDots={false} />
+              {/* Right Group: Model Selector + Mic + Send/Stop */}
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                {/* Inline Model Switcher Dropdown */}
+                <div ref={modelMenuRef} className="relative min-w-0">
+                  <button
+                    type="button"
+                    id="btn_select_ai_model"
+                    onClick={() => setIsModelMenuOpen((open) => !open)}
+                    aria-haspopup="listbox"
+                    aria-expanded={isModelMenuOpen}
+                    title={`Ganti model AI (aktif: ${activeMasterfxModelName})`}
+                    className="h-[36px] px-2.5 rounded-full flex items-center gap-1 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[132px] sm:max-w-[168px]"
+                  >
+                    <span className="truncate">{activeMasterfxModelName}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                        isModelMenuOpen ? 'rotate-180 text-[#ea580c] dark:text-[#fb923c]' : ''
+                      }`}
+                    />
+                  </button>
+
+                  <AnimatePresence>
+                    {isModelMenuOpen && (
+                      <motion.div
+                        role="listbox"
+                        aria-label="Pilih model AI"
+                        initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                        transition={{ duration: 0.14 }}
+                        className="absolute bottom-[calc(100%+10px)] right-0 w-[228px] sm:w-[248px] max-h-[260px] overflow-y-auto no-scrollbar rounded-2xl fintech-card border border-[#e5e5e5] dark:border-[#363a45] shadow-xl p-1.5 z-50"
+                      >
+                        <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                          Pilih Model AI
+                        </div>
+                        {masterfxCatalog.map((model) => {
+                          const isSelected =
+                            normalizeMasterfxModelId(aiEngineCfg.masterfxModel) === model.id;
+                          const health = aiEngineCfg.modelHealth[`masterfx:${model.id}`];
+                          const dotClass =
+                            health?.status === 'ok'
+                              ? 'bg-[#059669]'
+                              : health?.status === 'error'
+                              ? 'bg-[#dc2626]'
+                              : health?.status === 'checking'
+                              ? 'bg-[#d97706] animate-pulse'
+                              : 'bg-[#a3a3a3] dark:bg-[#525252]';
+                          return (
+                            <button
+                              key={model.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={() => {
+                                aiConfigService.setMasterfxModel(model.id);
+                                setIsModelMenuOpen(false);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                                  : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+                                <div className="min-w-0">
+                                  <div className="text-[12.5px] font-semibold leading-tight truncate">
+                                    {model.name}
+                                  </div>
+                                  {model.tier && (
+                                    <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
+                                      {model.tier}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                              {isSelected && (
+                                <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                {/* Tap-only Microphone Button */}
+                <button
+                  type="button"
+                  id="btn_toggle_mic_mute"
+                  onClick={toggleMicMute}
+                  title={
+                    !isMicMuted && voiceState === 'listening'
+                      ? 'Hentikan mikrofon'
+                      : 'Tekan untuk bicara'
+                  }
+                  aria-label={
+                    !isMicMuted && voiceState === 'listening'
+                      ? 'Hentikan mikrofon'
+                      : 'Mulai bicara'
+                  }
+                  aria-pressed={!isMicMuted && voiceState === 'listening'}
+                  className={`w-[36px] h-[36px] rounded-full flex items-center justify-center border transition-all cursor-pointer shrink-0 active:scale-95 ${
+                    !isMicMuted && voiceState === 'listening'
+                      ? 'border-[#ea580c] bg-[#ea580c]/15 text-[#ea580c] dark:text-[#fb923c] ring-2 ring-[#ea580c]/25'
+                      : 'border-[#e5e5e5] dark:border-[#363a45] bg-[#f2f2f2] dark:bg-[#2a2e39] hover:bg-[#e8e8e8] dark:hover:bg-[#343947] text-[#131722] dark:text-[#e5e5e5]'
+                  }`}
+                >
+                  <Mic
+                    className={`w-[17px] h-[17px] ${
+                      !isMicMuted && voiceState === 'listening' ? 'animate-pulse' : ''
+                    }`}
+                  />
+                </button>
+
+                {/* Primary Circular Stop / Send Button */}
+                {isLoading || isSpeakingActive || voiceState === 'speaking' ? (
+                  <button
+                    type="button"
+                    id="btn_stop_ai_speech"
+                    onClick={handleStopAiOutput}
+                    aria-label="Hentikan respons AI"
+                    title="Hentikan"
+                    className="w-[36px] h-[36px] flex items-center justify-center rounded-full bg-[#18181b] dark:bg-[#f5f5f5] text-white dark:text-[#18181b] hover:opacity-90 cursor-pointer shrink-0 active:scale-95 transition-all"
+                  >
+                    <span className="w-[18px] h-[18px] rounded-full border-[1.6px] border-current flex items-center justify-center">
+                      <Square className="w-[7px] h-[7px] fill-current stroke-none" />
+                    </span>
+                  </button>
                 ) : (
-                  <Send className="w-3.5 h-3.5 -translate-x-[0.5px] translate-y-[0.5px]" />
+                  <button
+                    type="submit"
+                    disabled={!inputMessage.trim() && !attachedImage}
+                    aria-label="Kirim Pertanyaan"
+                    title="Kirim Pertanyaan"
+                    className={`w-[36px] h-[36px] flex items-center justify-center rounded-full border transition-all shrink-0 ${
+                      inputMessage.trim() || attachedImage
+                        ? `${BTN_PRIMARY_FINTECH} cursor-pointer active:scale-95`
+                        : 'border-[#e5e5e5] dark:border-[#363a45] bg-[#f2f2f2] dark:bg-[#2a2e39] text-[#9ca3af] dark:text-[#6b7280] cursor-not-allowed'
+                    }`}
+                  >
+                    <Send className="w-3.5 h-3.5 -translate-x-[0.5px] translate-y-[0.5px]" />
+                  </button>
                 )}
-              </button>
+              </div>
             </div>
           </form>
         </div>
