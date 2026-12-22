@@ -37,12 +37,14 @@ export function normalizeLanguageCode(_raw?: string): VoiceLanguage {
  * Injects unique public IP headers and retries with a fresh IP on rate limits at 0ms delay
  */
 async function fetchAudioFromPrexzy(chunkText: string): Promise<ArrayBuffer | null> {
-  const maxAttempts = 2;
+  const maxAttempts = 3;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, attempt * 350));
+    }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 9000);
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 9000);
-
       const targetUrl = `${PREXZY_TTS_ID_ENDPOINT}?text=${encodeURIComponent(chunkText)}`;
       const resp = await fetch(targetUrl, {
         method: 'GET',
@@ -53,8 +55,6 @@ async function fetchAudioFromPrexzy(chunkText: string): Promise<ArrayBuffer | nu
         },
         signal: controller.signal,
       });
-
-      clearTimeout(timeoutId);
 
       if (resp.status === 429 || resp.status === 403 || resp.status === 503) {
         continue;
@@ -72,6 +72,8 @@ async function fetchAudioFromPrexzy(chunkText: string): Promise<ArrayBuffer | nu
       }
     } catch (err) {
       console.warn('[TTS] prexzyapis Indonesian voice fetch notice:', err);
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -171,9 +173,11 @@ export async function handleTts(req: Request, url: URL, _env?: Env): Promise<Res
         return errorResponse('Teks tidak valid untuk disintesis', 400);
       }
 
+      const chunkResults = await Promise.all(
+        textChunks.map((chunk) => synthesizeVoiceChunk(chunk))
+      );
       const audioBuffers: ArrayBuffer[] = [];
-      for (const chunk of textChunks) {
-        const res = await synthesizeVoiceChunk(chunk);
+      for (const res of chunkResults) {
         if (res.buffer) {
           audioBuffers.push(res.buffer);
           usedSource = res.source;

@@ -16,7 +16,6 @@ import {
   ArrowUp,
   ArrowDown,
   Settings,
-  Loader2,
 } from 'lucide-react';
 import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings } from '../types';
 import { prexzyAiService, ChatMessage, AppMarketContext } from '../services/prexzyAiService';
@@ -54,6 +53,67 @@ export interface MasterFxAiModalProps {
   onClearAiExecutionPlan?: (symbolId: string) => void;
   onOpenAiSettings?: () => void;
 }
+
+const ANTHROPIC_STAR_RAYS = [0, 45, 90, 135, 180, 225, 270, 315] as const;
+
+const AnthropicThinkingIndicator: React.FC<{
+  size?: 'xs' | 'sm' | 'md';
+  showDots?: boolean;
+  className?: string;
+}> = ({ size = 'md', showDots = true, className = '' }) => {
+  const starSize = size === 'xs' ? 14 : size === 'sm' ? 16 : 22;
+  const dotSize = size === 'sm' ? 'w-[4.5px] h-[4.5px]' : 'w-[5px] h-[5px]';
+
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="AI sedang memproses"
+      className={`inline-flex items-center justify-center gap-2 select-none ${className}`}
+    >
+      <svg
+        width={starSize}
+        height={starSize}
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+        className="mfx-anthropic-star shrink-0 text-[#ea580c] dark:text-[#fb923c]"
+      >
+        {ANTHROPIC_STAR_RAYS.map((angle, idx) => (
+          <rect
+            key={angle}
+            x="10.85"
+            y="2.2"
+            width="2.3"
+            height={idx % 2 === 0 ? '6.4' : '5.2'}
+            rx="1.15"
+            fill="currentColor"
+            transform={`rotate(${angle} 12 12)`}
+            className="mfx-anthropic-ray"
+            style={{ animationDelay: `${idx * 110}ms` }}
+          />
+        ))}
+        <circle cx="12" cy="12" r="2.2" fill="currentColor" opacity="0.9" />
+      </svg>
+      {showDots && (
+        <span className="inline-flex items-center gap-[4px]" aria-hidden="true">
+          <span
+            className={`mfx-anthropic-dot ${dotSize} bg-[#ea580c] dark:bg-[#fb923c]`}
+            style={{ animationDelay: '0ms' }}
+          />
+          <span
+            className={`mfx-anthropic-dot ${dotSize} bg-[#ea580c] dark:bg-[#fb923c]`}
+            style={{ animationDelay: '180ms' }}
+          />
+          <span
+            className={`mfx-anthropic-dot ${dotSize} bg-[#ea580c] dark:bg-[#fb923c]`}
+            style={{ animationDelay: '360ms' }}
+          />
+        </span>
+      )}
+    </div>
+  );
+};
 
 export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   isOpen,
@@ -563,19 +623,33 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       const targetSymbolDecimals = currentSymbol.decimals;
       const targetSymbolCode = currentSymbol.code;
 
+      const reqSignal = activeAbortCtrl.current.signal;
+
       try {
         const response = await prexzyAiService.sendChatMessage(
           query,
           context,
           messages,
-          activeAbortCtrl.current.signal
+          reqSignal
         );
 
-        if (lastSymbolIdRef.current !== targetSymbolId) {
+        if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) {
           return;
         }
 
         const fullResponse = response.response;
+
+        // Pre-download ALL TTS audio chunks while keeping the loading state active,
+        // so playback starts smoothly with zero mid-response pauses.
+        const preparedSpeech = await speechService.prepareSpeech(
+          fullResponse,
+          'auto',
+          reqSignal
+        );
+
+        if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) {
+          return;
+        }
 
         const parsedPlan = parseAiExecutionPlan(fullResponse, {
           referencePrice: currentPrice,
@@ -586,7 +660,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           onApplyAiExecutionPlan?.(targetSymbolId, parsedPlan);
         }
 
-        // INSTANT VOICE: Immediately begins speaking sentence 1 smoothly
         const onSpeechFinish = () => {
           if (isOpen && !isMicMutedRef.current && isMountedRef.current) {
             setTranscribedText('');
@@ -600,17 +673,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           }
         };
 
-        const spoken = speechService.speak(fullResponse, 'auto', onSpeechFinish);
-        if (spoken) {
-          setVoiceState('speaking');
-        }
-
         if (animFrameRef.current) {
           cancelAnimationFrame(animFrameRef.current);
           animFrameRef.current = null;
         }
 
-        // 0ms DIRECT DATA DELIVERY: render full response immediately without artificial typewriter delay
+        // 0ms DIRECT DATA DELIVERY: text and every audio chunk are now fully ready
         setMessages((prev) =>
           prev.map((m) =>
             m.id === placeholderId
@@ -627,8 +695,19 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         );
         setIsLoading(false);
 
+        const spoken = speechService.playPrepared(preparedSpeech, onSpeechFinish);
+        if (spoken) {
+          setVoiceState('speaking');
+        } else {
+          onSpeechFinish();
+        }
+
         // Immediate subtitle sync for anime assistant at 0ms
-        const activeSentence = speechService.getCurrentSentence() || fullResponse.split(/(?<=[.!?\n])\s+/)[0]?.trim() || '';
+        const activeSentence =
+          preparedSpeech?.chunks[0]?.displayText ||
+          speechService.getCurrentSentence() ||
+          fullResponse.split(/(?<=[.!?\n])\s+/)[0]?.trim() ||
+          '';
         if (activeSentence) {
           setCurrentAiSentence(activeSentence);
         }
@@ -1127,16 +1206,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         </div>
                       )}
                       {voiceState === 'thinking' && (
-                        <div className="flex flex-col items-center justify-center max-w-md w-full gap-1.5">
+                        <div className="flex flex-col items-center justify-center max-w-md w-full gap-2.5">
                           {transcribedText && (
                             <p className="text-xs sm:text-[13px] text-[#131722] dark:text-[#e5e5e5] font-sans font-semibold leading-relaxed break-words">
                               "{transcribedText}"
                             </p>
                           )}
-                          <div className="inline-flex items-center gap-1.5 text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                            <Loader2 className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] animate-spin shrink-0" />
-                            <span>Menyusun analisis {symDisplay}...</span>
-                          </div>
+                          <AnthropicThinkingIndicator size="md" />
                         </div>
                       )}
                       {voiceState === 'speaking' && (
@@ -1370,13 +1446,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
                             {/* Content: Clean Processing Status or Markdown Blocks */}
                             {isTypingInitial ? (
-                              <div
-                                aria-busy="true"
-                                aria-label="Menyusun analisis AI"
-                                className="flex items-center gap-2 py-1 text-xs font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]"
-                              >
-                                <Loader2 className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] animate-spin shrink-0" />
-                                <span>Menyusun analisis {symDisplay}...</span>
+                              <div className="py-1.5">
+                                <AnthropicThinkingIndicator size="sm" />
                               </div>
                             ) : (
                               <div className="space-y-1.5 select-text font-sans text-xs sm:text-[13px] leading-relaxed text-[#131722] dark:text-[#e5e5e5]">
@@ -1517,7 +1588,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 }`}
               >
                 {isLoading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <AnthropicThinkingIndicator size="xs" showDots={false} />
                 ) : (
                   <Send className="w-3.5 h-3.5 -translate-x-[0.5px] translate-y-[0.5px]" />
                 )}

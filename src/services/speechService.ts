@@ -77,6 +77,22 @@ export function splitIntoSentences(rawText: string, lang: VoiceLanguage = 'id'):
   return items;
 }
 
+export interface PreparedSpeechChunk {
+  displayText: string;
+  speechText: string;
+  blob: Blob | null;
+}
+
+export interface PreparedSpeechHandle {
+  lang: VoiceLanguage;
+  sentences: SpeechSentenceItem[];
+  chunks: PreparedSpeechChunk[];
+}
+
+const PREFETCH_CONCURRENCY = 2;
+const CHUNK_FETCH_TIMEOUT_MS = 10000;
+const CHUNK_MAX_RETRIES = 3;
+
 class SpeechService {
   private speaking = false;
   private currentSentence = '';
@@ -274,17 +290,181 @@ class SpeechService {
     this.emitSpeaking(false);
   }
 
+  private resolveLanguage(text: string, lang: string): VoiceLanguage {
+    return lang === 'auto' || !lang
+      ? detectTextLanguage(text)
+      : (lang.toLowerCase().startsWith('en') ? 'en' : 'id');
+  }
+
+  private async fetchChunkBlob(
+    chunkText: string,
+    _lang: VoiceLanguage,
+    signal: AbortSignal
+  ): Promise<Blob | null> {
+    for (let attempt = 0; attempt < CHUNK_MAX_RETRIES; attempt++) {
+      if (signal.aborted) return null;
+
+      if (attempt > 0) {
+        const abortedDuringWait = await new Promise<boolean>((resolve) => {
+          const waitId = setTimeout(() => {
+            signal.removeEventListener('abort', onWaitAbort);
+            resolve(false);
+          }, attempt * 350);
+          const onWaitAbort = () => {
+            clearTimeout(waitId);
+            resolve(true);
+          };
+          signal.addEventListener('abort', onWaitAbort, { once: true });
+        });
+        if (abortedDuringWait || signal.aborted) return null;
+      }
+
+      const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+      const timeoutId = setTimeout(() => controller.abort(), CHUNK_FETCH_TIMEOUT_MS);
+
+      try {
+        const resp = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: chunkText, lang: 'id' }),
+          signal: controller.signal,
+        });
+
+        if (signal.aborted || controller.signal.aborted) return null;
+        if (!resp.ok) continue;
+
+        const contentType = resp.headers.get('content-type') || '';
+        if (
+          !contentType.includes('audio') &&
+          !contentType.includes('mpeg') &&
+          !contentType.includes('octet-stream')
+        ) {
+          continue;
+        }
+
+        const blob = await resp.blob();
+        if (signal.aborted || controller.signal.aborted) return null;
+        if (blob && blob.size >= 400) {
+          return blob;
+        }
+      } catch {
+        if (signal.aborted) return null;
+      } finally {
+        clearTimeout(timeoutId);
+        signal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Downloads every TTS audio chunk upfront (bounded parallel pool) so playback can start
+   * immediately with zero pauses between chunks once loading completes.
+   */
+  public async prepareSpeech(
+    text: string,
+    lang: string = 'auto',
+    externalSignal?: AbortSignal
+  ): Promise<PreparedSpeechHandle | null> {
+    if (typeof window === 'undefined') return null;
+    if (!text || !text.trim()) return null;
+    if (externalSignal?.aborted) return null;
+
+    const resolvedLang = this.resolveLanguage(text, lang);
+    const sentences = splitIntoSentences(text, resolvedLang);
+    if (sentences.length === 0) return null;
+
+    const tasks: Array<{ displayText: string; speechText: string }> = [];
+    for (const item of sentences) {
+      const safeChunks =
+        item.speechText.length > 150
+          ? splitTextIntoSafeChunks(item.speechText, 150, resolvedLang)
+          : [item.speechText];
+      for (const chunk of safeChunks) {
+        if (chunk.trim()) {
+          tasks.push({ displayText: item.displayText, speechText: chunk });
+        }
+      }
+    }
+    if (tasks.length === 0) return null;
+
+    const internalCtrl = new AbortController();
+    const onExternalAbort = () => internalCtrl.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) return null;
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    this.activeAbortController = internalCtrl;
+
+    const preparedChunks: PreparedSpeechChunk[] = new Array(tasks.length);
+    let nextIndex = 0;
+
+    const runWorker = async () => {
+      while (nextIndex < tasks.length && !internalCtrl.signal.aborted) {
+        const idx = nextIndex++;
+        const task = tasks[idx];
+        const blob = await this.fetchChunkBlob(task.speechText, resolvedLang, internalCtrl.signal);
+        preparedChunks[idx] = {
+          displayText: task.displayText,
+          speechText: task.speechText,
+          blob,
+        };
+      }
+    };
+
+    try {
+      const workerCount = Math.min(PREFETCH_CONCURRENCY, tasks.length);
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    } finally {
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      if (this.activeAbortController === internalCtrl) {
+        this.activeAbortController = null;
+      }
+    }
+
+    if (internalCtrl.signal.aborted || externalSignal?.aborted) {
+      return null;
+    }
+
+    return {
+      lang: resolvedLang,
+      sentences,
+      chunks: preparedChunks.filter(Boolean),
+    };
+  }
+
+  /**
+   * Plays a fully prefetched PreparedSpeechHandle continuously with zero download gaps.
+   * Uses strictly one single TTS engine (/api/tts) so the voice never changes mid-response.
+   */
+  public playPrepared(prepared: PreparedSpeechHandle | null, onFinish?: () => void): boolean {
+    if (typeof window === 'undefined') return false;
+    if (!prepared || prepared.chunks.length === 0) return false;
+    const playableChunks = prepared.chunks.filter((c) => c.blob !== null);
+    if (playableChunks.length === 0) return false;
+
+    this.stop();
+
+    const currentRun = this.runId;
+    this.activeOnFinish = onFinish ?? null;
+    this.emitSpeaking(true);
+    this.emitSentence(playableChunks[0].displayText);
+
+    void this.playPreparedQueue(playableChunks, currentRun);
+    return true;
+  }
+
   public speak(text: string, lang: string = 'auto', onFinish?: () => void): boolean {
     if (typeof window === 'undefined') return false;
     if (!text || !text.trim()) return false;
 
     this.stop();
 
-    const resolvedLang: VoiceLanguage =
-      lang === 'auto' || !lang
-        ? detectTextLanguage(text)
-        : (lang.toLowerCase().startsWith('en') ? 'en' : 'id');
-
+    const resolvedLang = this.resolveLanguage(text, lang);
     const sentences = splitIntoSentences(text, resolvedLang);
     if (sentences.length === 0) return false;
 
@@ -293,33 +473,41 @@ class SpeechService {
     this.emitSpeaking(true);
     this.emitSentence(sentences[0].displayText);
 
-    void this.playQueue(sentences, resolvedLang, currentRun);
+    void (async () => {
+      const prepared = await this.prepareSpeech(text, resolvedLang);
+      if (this.runId !== currentRun) return;
+      const playableChunks = prepared ? prepared.chunks.filter((c) => c.blob !== null) : [];
+      if (playableChunks.length > 0) {
+        await this.playPreparedQueue(playableChunks, currentRun);
+      } else {
+        const finishCb = this.activeOnFinish;
+        this.activeOnFinish = null;
+        this.emitSentence('');
+        this.emitSpeaking(false);
+        if (finishCb) {
+          try {
+            finishCb();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    })();
+
     return true;
   }
 
-  private async playQueue(
-    sentences: SpeechSentenceItem[],
-    lang: VoiceLanguage,
+  private async playPreparedQueue(
+    chunks: PreparedSpeechChunk[],
     currentRun: number
   ): Promise<void> {
     try {
-      for (const item of sentences) {
+      for (const chunk of chunks) {
         if (this.runId !== currentRun) return;
-        this.emitSentence(item.displayText);
+        if (!chunk.blob) continue;
+        this.emitSentence(chunk.displayText);
 
-        const chunks =
-          item.speechText.length > 150
-            ? splitTextIntoSafeChunks(item.speechText, 150, lang)
-            : [item.speechText];
-
-        for (const chunk of chunks) {
-          if (this.runId !== currentRun) return;
-          const playedViaProxy = await this.playViaTtsApi(chunk, lang, currentRun);
-          if (this.runId !== currentRun) return;
-          if (!playedViaProxy) {
-            await this.playViaBrowserSynthesis(chunk, lang, currentRun);
-          }
-        }
+        await this.playAudioBlob(chunk.blob, currentRun);
       }
     } finally {
       if (this.runId === currentRun) {
@@ -338,34 +526,9 @@ class SpeechService {
     }
   }
 
-  private async playViaTtsApi(
-    chunkText: string,
-    lang: VoiceLanguage,
-    currentRun: number
-  ): Promise<boolean> {
-    const controller = new AbortController();
-    this.activeAbortController = controller;
-
+  private async playAudioBlob(blob: Blob, currentRun: number): Promise<boolean> {
+    if (this.runId !== currentRun) return true;
     try {
-      const resp = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: chunkText, lang }),
-        signal: controller.signal,
-      });
-
-      if (this.runId !== currentRun) return true;
-      if (!resp.ok) return false;
-
-      const contentType = resp.headers.get('content-type') || '';
-      if (!contentType.includes('audio') && !contentType.includes('mpeg') && !contentType.includes('octet-stream')) {
-        return false;
-      }
-
-      const blob = await resp.blob();
-      if (this.runId !== currentRun) return true;
-      if (!blob || blob.size < 400) return false;
-
       this.cleanupAudioUrl();
       const url = URL.createObjectURL(blob);
       this.activeObjectUrl = url;
@@ -390,37 +553,11 @@ class SpeechService {
         audio.play().catch(() => done(false));
       });
     } catch {
+      this.cleanupAudioUrl();
       return false;
-    } finally {
-      if (this.activeAbortController === controller) {
-        this.activeAbortController = null;
-      }
     }
   }
 
-  private async playViaBrowserSynthesis(
-    chunkText: string,
-    lang: VoiceLanguage,
-    currentRun: number
-  ): Promise<void> {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    await new Promise<void>((resolve) => {
-      try {
-        const utterance = new SpeechSynthesisUtterance(chunkText);
-        utterance.lang = lang === 'en' ? 'en-US' : 'id-ID';
-        utterance.rate = this.playbackRate;
-        utterance.onend = () => resolve();
-        utterance.onerror = () => resolve();
-        if (this.runId !== currentRun) {
-          resolve();
-          return;
-        }
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        resolve();
-      }
-    });
-  }
 }
 
 export const speechService = new SpeechService();
