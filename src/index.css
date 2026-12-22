@@ -632,9 +632,8 @@ html.black ::-webkit-scrollbar-thumb:hover,
    white text, hairline borders, zero shadows, zero gradients/sheen
    ========================================================================== */
 
-.mfx-tab-pane {
-  contain: layout style paint;
-}
+/* Tab panes intentionally avoid CSS layout/paint containment so fixed-position
+   overlays (e.g. ArticleDetailPage) keep viewport stacking above headers & nav. */
 
 .fintech-capsule {
   background: rgba(255, 255, 255, 0.88);
@@ -1595,3 +1594,107 @@ html.black .mfx-btn-skeleton::after,
     opacity: 0 !important;
   }
 }
+
+/* ==========================================================================
+   MASTERFX ANIME AI BUTTON — SPEECH BUBBLE ("Hallo" + Typing Dots)
+   Pure transform/opacity/width keyframes (zero backdrop-filter blur)
+   ========================================================================== */
+@keyframes mfx-ai-bubble-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.5px); }
+}
+
+@keyframes mfx-ai-typing-reveal {
+  0%, 8% { width: 0ch; opacity: 0.25; }
+  28%, 82% { width: 5.2ch; opacity: 1; }
+  94%, 100% { width: 0ch; opacity: 0.25; }
+}
+
+@keyframes mfx-ai-dot-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-2.4px); opacity: 1; }
+}
+
+.mfx-ai-bubble {
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(234, 88, 12, 0.34);
+  color: #131722;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  animation: mfx-ai-bubble-float 3s ease-in-out infinite;
+  will-change: transform;
+}
+
+.mfx-ai-bubble-tail {
+  background: rgba(255, 255, 255, 0.95);
+  border-right: 1px solid rgba(234, 88, 12, 0.34);
+  border-bottom: 1px solid rgba(234, 88, 12, 0.34);
+}
+
+.dark .mfx-ai-bubble,
+[data-theme="dark"] .mfx-ai-bubble {
+  background: rgba(22, 27, 38, 0.95);
+  border-color: rgba(251, 146, 60, 0.42);
+  color: #f1f5f9;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+}
+
+.dark .mfx-ai-bubble-tail,
+[data-theme="dark"] .mfx-ai-bubble-tail {
+  background: rgba(22, 27, 38, 0.95);
+  border-right-color: rgba(251, 146, 60, 0.42);
+  border-bottom-color: rgba(251, 146, 60, 0.42);
+}
+
+.black .mfx-ai-bubble,
+[data-theme="black"] .mfx-ai-bubble {
+  background: rgba(12, 12, 14, 0.96);
+  border-color: rgba(251, 146, 60, 0.45);
+  color: #f5f5f5;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+}
+
+.black .mfx-ai-bubble-tail,
+[data-theme="black"] .mfx-ai-bubble-tail {
+  background: rgba(12, 12, 14, 0.96);
+  border-right-color: rgba(251, 146, 60, 0.45);
+  border-bottom-color: rgba(251, 146, 60, 0.45);
+}
+
+.mfx-ai-typing-text {
+  display: inline-block;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: bottom;
+  width: 5.2ch;
+  animation: mfx-ai-typing-reveal 5.2s steps(5, end) infinite;
+}
+
+.mfx-ai-typing-dot {
+  display: inline-block;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 9999px;
+  background: #ea580c;
+  animation: mfx-ai-dot-bounce 1.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.dark .mfx-ai-typing-dot,
+.black .mfx-ai-typing-dot,
+[data-theme="dark"] .mfx-ai-typing-dot,
+[data-theme="black"] .mfx-ai-typing-dot {
+  background: #fb923c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mfx-ai-bubble,
+  .mfx-ai-typing-text,
+  .mfx-ai-typing-dot {
+    animation: none !important;
+  }
+  .mfx-ai-typing-text {
+    width: auto;
+    opacity: 1;
+  }
+}
+

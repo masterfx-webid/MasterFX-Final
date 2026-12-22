@@ -1,4 +1,5 @@
 import React, { useRef, useCallback, useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   NavigationTab,
@@ -19,7 +20,7 @@ import {
   Bell,
   X,
 } from 'lucide-react';
-import { MasterFxBrandLogo } from './MasterFxBrandLogo';
+import masterfxAiAnimeMascot from '../assets/images/masterfx_ai_anime_mascot_transparent.png';
 import { PairIcon } from './PairIcon';
 import { notificationService, NotificationStateSnapshot } from '../services/notificationService';
 import {
@@ -83,6 +84,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
   currentGranularity,
   onSelectGranularity,
   onOpenTimeframeModal,
+  activeTab,
   onToggleReplay,
   onOpenChartSettings,
   onOpenIndicators,
@@ -111,6 +113,91 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
   const [notifSnap, setNotifSnap] = useState<NotificationStateSnapshot>(() => notificationService.getState());
   const [pushBusy, setPushBusy] = useState<boolean>(false);
   const [pushErrorToast, setPushErrorToast] = useState<string | null>(null);
+  const aiButtonRef = useRef<HTMLButtonElement | null>(null);
+  const toolsScrollRef = useRef<HTMLDivElement | null>(null);
+  const [aiBubbleAnchor, setAiBubbleAnchor] = useState<{
+    btnCenterX: number;
+    left: number;
+    bottom: number;
+    tailLeft: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!onOpenAiAnalysis || activeTab !== 'chart' || isMoreOpen) {
+      setAiBubbleAnchor(null);
+      return;
+    }
+
+    const BUBBLE_HALF_W = 39;
+    const EDGE_PAD = 10;
+    let rafId = 0;
+
+    const updateAnchor = () => {
+      rafId = 0;
+      const btn = aiButtonRef.current;
+      if (!btn) {
+        setAiBubbleAnchor(null);
+        return;
+      }
+      const rect = btn.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) {
+        setAiBubbleAnchor(null);
+        return;
+      }
+      const scrollEl = toolsScrollRef.current;
+      if (scrollEl) {
+        const sRect = scrollEl.getBoundingClientRect();
+        if (rect.right < sRect.left + 8 || rect.left > sRect.right - 8) {
+          setAiBubbleAnchor(null);
+          return;
+        }
+      }
+      const btnCenterX = rect.left + rect.width / 2;
+      const minCenter = EDGE_PAD + BUBBLE_HALF_W;
+      const maxCenter = window.innerWidth - EDGE_PAD - BUBBLE_HALF_W;
+      const clampedCenter = Math.max(minCenter, Math.min(maxCenter, btnCenterX));
+      const left = clampedCenter - BUBBLE_HALF_W;
+      const tailLeft = Math.max(12, Math.min(BUBBLE_HALF_W * 2 - 12, btnCenterX - left));
+      const bottom = Math.max(8, window.innerHeight - rect.top + 5);
+
+      setAiBubbleAnchor((prev) => {
+        if (
+          prev &&
+          Math.abs(prev.left - left) < 0.5 &&
+          Math.abs(prev.bottom - bottom) < 0.5 &&
+          Math.abs(prev.tailLeft - tailLeft) < 0.5
+        ) {
+          return prev;
+        }
+        return { btnCenterX, left, bottom, tailLeft };
+      });
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(updateAnchor);
+    };
+
+    updateAnchor();
+    const scrollEl = toolsScrollRef.current;
+    scrollEl?.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleUpdate) : null;
+    if (ro) {
+      if (aiButtonRef.current) ro.observe(aiButtonRef.current);
+      if (scrollEl) ro.observe(scrollEl);
+    }
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      scrollEl?.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+      window.removeEventListener('scroll', scheduleUpdate);
+      ro?.disconnect();
+    };
+  }, [onOpenAiAnalysis, activeTab, isMoreOpen, inlineNavSlot, hasLowerDock, isFullscreen]);
 
   useEffect(() => {
     const unsub = notificationService.subscribe(setNotifSnap);
@@ -518,6 +605,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
 
           {/* Right Compact Icon Toolbar */}
           <div
+            ref={toolsScrollRef}
             id="chart_bottom_tools_scroll"
             className="relative min-w-0 flex-1 lg:flex-initial overflow-x-auto no-scrollbar flex items-center h-full"
           >
@@ -545,9 +633,10 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                 </button>
               )}
 
-              {/* 2. Analisa AI */}
+              {/* 2. Analisa AI — Karakter Anime MasterFX */}
               {onOpenAiAnalysis && (
                 <button
+                  ref={aiButtonRef}
                   id="btn_bottom_analisa_ai"
                   type="button"
                   onClick={(e) => {
@@ -557,9 +646,14 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                   }}
                   title="Analisa — Mentor Trading MasterFX"
                   aria-label="Analisa — Mentor Trading MasterFX"
-                  className="h-[36px] w-[36px] sm:w-[38px] flex items-center justify-center rounded-md bg-transparent cursor-pointer transition-colors active:opacity-70 shrink-0"
+                  className="relative h-[42px] w-[42px] sm:w-[44px] flex items-end justify-center bg-transparent border-0 p-0 cursor-pointer transition-transform active:scale-95 shrink-0 focus:outline-none focus-visible:outline-none"
                 >
-                  <MasterFxBrandLogo size="xs" rounded="sm" showBg={false} />
+                  <img
+                    src={masterfxAiAnimeMascot}
+                    alt="Karakter Anime MasterFX AI"
+                    referrerPolicy="no-referrer"
+                    className="w-[38px] h-[38px] sm:w-[40px] sm:h-[40px] object-contain object-bottom pointer-events-none select-none drop-shadow-[0_1px_3px_rgba(15,23,42,0.18)] dark:drop-shadow-[0_1px_4px_rgba(0,0,0,0.5)]"
+                  />
                 </button>
               )}
 
@@ -681,6 +775,45 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
           </div>
         </div>
       </div>
+
+      {/* Floating Speech Bubble ("Hallo" + typing dots) emerging from the anime AI button */}
+      {typeof document !== 'undefined' &&
+        onOpenAiAnalysis &&
+        activeTab === 'chart' &&
+        !isMoreOpen &&
+        aiBubbleAnchor &&
+        createPortal(
+          <button
+            type="button"
+            id="btn_bottom_analisa_ai_bubble"
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerHaptic();
+              onOpenAiAnalysis();
+            }}
+            aria-label="Buka Mentor Trading MasterFX"
+            style={{
+              left: `${aiBubbleAnchor.left}px`,
+              bottom: `${aiBubbleAnchor.bottom}px`,
+            }}
+            className="mfx-ai-bubble fixed z-[42] h-[22px] min-w-[78px] px-2 rounded-full inline-flex items-center justify-center gap-1 cursor-pointer select-none whitespace-nowrap focus:outline-none focus-visible:outline-none active:scale-95 transition-transform"
+          >
+            <span className="mfx-ai-typing-text text-[10.5px] font-sans font-bold tracking-tight leading-none text-left">
+              Hallo
+            </span>
+            <span className="inline-flex items-center gap-[2px] shrink-0" aria-hidden="true">
+              <span className="mfx-ai-typing-dot" style={{ animationDelay: '0ms' }} />
+              <span className="mfx-ai-typing-dot" style={{ animationDelay: '160ms' }} />
+              <span className="mfx-ai-typing-dot" style={{ animationDelay: '320ms' }} />
+            </span>
+            <span
+              aria-hidden="true"
+              style={{ left: `${aiBubbleAnchor.tailLeft}px` }}
+              className="mfx-ai-bubble-tail pointer-events-none absolute -bottom-[4px] -translate-x-1/2 w-[7px] h-[7px] rotate-45"
+            />
+          </button>,
+          document.body
+        )}
 
       {/* More Actions — TradingView Mobile iOS Bottom Sheet */}
       <AnimatePresence>

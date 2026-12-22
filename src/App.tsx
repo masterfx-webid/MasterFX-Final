@@ -7380,7 +7380,7 @@ export default function App() {
 
         {/* AUTO SIGNAL & SIGNAL HISTORY (lazily mounted on first visit, then kept warm) */}
         {visitedTabs.has('signals') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate mfx-tab-pane ${activeTab === 'signals' ? '' : 'hidden'}`}>
+          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'signals' ? '' : 'hidden'}`}>
             <SignalsView
               isActive={activeTab === 'signals'}
               currentSymbol={currentSymbol}
@@ -7395,7 +7395,7 @@ export default function App() {
 
         {/* UNIFIED NEWS HUB VIEW (Berita | Kalender | Live TV) (lazily mounted on first visit) */}
         {visitedTabs.has('news') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate mfx-tab-pane ${activeTab === 'news' ? '' : 'hidden'}`}>
+          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'news' ? '' : 'hidden'}`}>
             <NewsHubView
               activeSubTab={newsSubTab}
               onSelectSubTab={setNewsSubTab}
@@ -7418,7 +7418,7 @@ export default function App() {
 
         {/* MASTERFX JURNAL TRADING (MT4 & MT5 INTEGRATION) (lazily mounted on first visit, then kept warm) */}
         {visitedTabs.has('journal') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate mfx-tab-pane ${activeTab === 'journal' ? '' : 'hidden'}`}>
+          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'journal' ? '' : 'hidden'}`}>
             <JournalTradingView
               brokerHmr={activeBrokerHmr}
               onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
@@ -7432,7 +7432,7 @@ export default function App() {
 
         {/* MASTERFX COMMUNITY (OBROLAN & SINYAL TRADER) (lazily mounted on first visit) */}
         {visitedTabs.has('messages') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate mfx-tab-pane ${activeTab === 'messages' ? '' : 'hidden'}`}>
+          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'messages' ? '' : 'hidden'}`}>
             <MessagesView
               isActive={activeTab === 'messages'}
               requestedTab={communityTabRequest}
@@ -7446,7 +7446,7 @@ export default function App() {
 
         {/* AKUN TRADING (METATRADER & SIMULASI BACKTEST) */}
         {activeTab === 'account' && (
-          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate mfx-tab-pane">
+          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
             <BacktestModal
               isOpen={activeTab === 'account'}
               initialView={backtestModalView}

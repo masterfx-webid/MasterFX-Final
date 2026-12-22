@@ -202,7 +202,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
       <div className="flex-1 min-h-0 relative overflow-hidden">
         {visitedSubTabs.has('news') && (
           <div
-            className={`w-full h-full relative overflow-hidden flex flex-col mfx-tab-pane ${
+            className={`w-full h-full relative overflow-hidden flex flex-col ${
               isActiveRootTab && activeSubTab === 'news' ? '' : 'hidden'
             }`}
           >
@@ -218,7 +218,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
 
         {visitedSubTabs.has('calendar') && (
           <div
-            className={`w-full h-full relative overflow-hidden flex flex-col mfx-tab-pane ${
+            className={`w-full h-full relative overflow-hidden flex flex-col ${
               isActiveRootTab && activeSubTab === 'calendar' ? '' : 'hidden'
             }`}
           >
