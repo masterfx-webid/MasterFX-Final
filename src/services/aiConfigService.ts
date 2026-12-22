@@ -10,7 +10,6 @@ export interface ModelHealthEntry {
 }
 
 export type MasterfxParamName = 'prompt' | 'text' | 'q';
-export type MasterfxImageParamName = 'image' | 'media';
 export type MasterfxModelCategory = 'featured' | 'llm' | 'chat';
 
 export interface MasterfxPrexzyModel {
@@ -18,8 +17,6 @@ export interface MasterfxPrexzyModel {
   name: string;
   endpoint: string;
   paramName?: MasterfxParamName;
-  imageParamName?: MasterfxImageParamName;
-  supportsVision?: boolean;
   supportsGet?: boolean;
   provider: string;
   tier: string;

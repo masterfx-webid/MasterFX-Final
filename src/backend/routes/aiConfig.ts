@@ -5,7 +5,6 @@ export const PREXZY_ENDPOINTS_URL = `${PREXZY_BASE_URL}/endpoints`;
 export const MASTERFX_DEFAULT_MODEL = 'gemini';
 
 export type MasterfxParamName = 'prompt' | 'text' | 'q';
-export type MasterfxImageParamName = 'image' | 'media';
 export type MasterfxModelCategory = 'featured' | 'llm' | 'chat';
 
 export interface MasterfxEndpointMeta {
@@ -14,8 +13,6 @@ export interface MasterfxEndpointMeta {
   endpoint: string;
   baseUrl: string;
   paramName: MasterfxParamName;
-  imageParamName?: MasterfxImageParamName;
-  supportsVision?: boolean;
   supportsGet: boolean;
   provider: string;
   tier: string;
@@ -444,13 +441,6 @@ function parsePrexzyAiEndpoints(rawJson: any): {
       continue;
     }
 
-    const imageParamName: MasterfxImageParamName | undefined = allParams.includes('image')
-      ? 'image'
-      : allParams.includes('media')
-        ? 'media'
-        : undefined;
-    const supportsVision = Boolean(imageParamName);
-
     seenIds.add(slug);
 
     const featuredMeta = FEATURED_BY_ID.get(slug);
@@ -460,7 +450,6 @@ function parsePrexzyAiEndpoints(rawJson: any): {
         endpoint: cleanPath,
         baseUrl: `${PREXZY_BASE_URL}${cleanPath}`,
         paramName,
-        ...(supportsVision ? { imageParamName, supportsVision: true } : {}),
         prexzyDesc: desc,
       });
       continue;
@@ -473,7 +462,6 @@ function parsePrexzyAiEndpoints(rawJson: any): {
       endpoint: cleanPath,
       baseUrl: `${PREXZY_BASE_URL}${cleanPath}`,
       paramName,
-      ...(supportsVision ? { imageParamName, supportsVision: true } : {}),
       supportsGet: true,
       provider,
       tier,
@@ -686,7 +674,6 @@ export async function handleMasterfxModels(req: Request, url: URL): Promise<Resp
         name: m.name,
         endpoint: m.endpoint,
         paramName: m.paramName,
-        ...(m.supportsVision ? { supportsVision: true, imageParamName: m.imageParamName } : {}),
         supportsGet: m.supportsGet,
         provider: m.provider,
         tier: m.tier,

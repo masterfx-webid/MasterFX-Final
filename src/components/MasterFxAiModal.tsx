@@ -16,7 +16,6 @@ import {
   ArrowUp,
   ArrowDown,
   Settings,
-  Plus,
   ChevronDown,
   Square,
 } from 'lucide-react';
@@ -194,8 +193,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
   const [isMicMuted, setIsMicMuted] = useState<boolean>(true);
   const [inputMessage, setInputMessage] = useState<string>('');
-  const [attachedImage, setAttachedImage] = useState<{ dataUrl: string; name: string } | null>(null);
   const [isModelMenuOpen, setIsModelMenuOpen] = useState<boolean>(false);
+  const [showComposerWhileSpeaking, setShowComposerWhileSpeaking] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [mindMapUpdateNonce, setMindMapUpdateNonce] = useState<number>(0);
   const isLoadingRef = useRef<boolean>(false);
@@ -224,7 +223,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     canDown: false,
   });
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const activeAbortCtrl = useRef<AbortController | null>(null);
   const animFrameRef = useRef<number | null>(null);
@@ -244,6 +242,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   useEffect(() => {
     isMicMutedRef.current = isMicMuted;
   }, [isMicMuted]);
+
+  // Reset manual composer override once AI finishes speaking
+  useEffect(() => {
+    if (voiceState !== 'speaking') {
+      setShowComposerWhileSpeaking(false);
+    }
+  }, [voiceState]);
 
   // Close inline AI model popover on outside click or Escape
   useEffect(() => {
@@ -540,56 +545,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     });
   }, []);
 
-  // Image attachment picker (resized cleanly for lightweight preview & storage)
-  const handleImageFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setErrorNotice('File harus berupa gambar (JPG, PNG, atau WebP).');
-      setVoiceState('error');
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setErrorNotice('Ukuran foto maksimal 5 MB.');
-      setVoiceState('error');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!rawUrl) return;
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const maxDim = 1280;
-          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(img.width * scale));
-          canvas.height = Math.max(1, Math.round(img.height * scale));
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const compressed = canvas.toDataURL('image/jpeg', 0.85);
-            setAttachedImage({ dataUrl: compressed, name: file.name || 'foto-chart.jpg' });
-          } else {
-            setAttachedImage({ dataUrl: rawUrl, name: file.name || 'foto-chart.jpg' });
-          }
-        } catch {
-          setAttachedImage({ dataUrl: rawUrl, name: file.name || 'foto-chart.jpg' });
-        }
-        setErrorNotice(null);
-        if (voiceStateRef.current === 'error') setVoiceState('idle');
-      };
-      img.onerror = () => {
-        setAttachedImage({ dataUrl: rawUrl, name: file.name || 'foto-chart.jpg' });
-      };
-      img.src = rawUrl;
-    };
-    reader.readAsDataURL(file);
-  }, []);
-
   // Immediate send message with INSTANT ChatGPT-style replacement & auto speech
   const handleSendMessage = useCallback(
     async (textToSend?: string) => {
@@ -601,18 +556,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         animFrameRef.current = null;
       }
 
-      const rawText = (textToSend !== undefined ? textToSend : inputMessage).trim();
-      const pendingImage = textToSend === undefined ? attachedImage : null;
-      if (!rawText && !pendingImage) return;
+      const query = (textToSend !== undefined ? textToSend : inputMessage).trim();
+      if (!query) return;
 
-      const apiPrompt =
-        rawText ||
-        `Kenali dan jelaskan isi gambar "${pendingImage?.name || 'lampiran'}" ini secara detail dan akurat (jika ini tangkapan layar menu atau fitur di aplikasi MasterFX, sebutkan nama menu, fungsi tiap fitur/pengaturan, serta status yang terlihat).`;
-
-      if (rawText) {
-        recordAiMindMapCommand(rawText, currentSymbol.code);
-        setMindMapUpdateNonce((n) => n + 1);
-      }
+      recordAiMindMapCommand(query, currentSymbol.code);
+      setMindMapUpdateNonce((n) => n + 1);
 
       // Turn mic off cleanly once user sends a message
       isMicMutedRef.current = true;
@@ -632,11 +580,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       const userMsg: ChatMessage = {
         id: `user-${Date.now()}`,
         role: 'user',
-        content: rawText,
+        content: query,
         timestamp: new Date(),
-        ...(pendingImage
-          ? { imageUrl: pendingImage.dataUrl, imageName: pendingImage.name }
-          : {}),
       };
 
       const placeholderId = `assistant-${Date.now()}`;
@@ -663,13 +608,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       });
 
       setInputMessage('');
-      if (pendingImage) setAttachedImage(null);
       setIsModelMenuOpen(false);
       setIsLoading(true);
       setErrorNotice(null);
       setVoiceState('thinking');
       setCurrentAiSentence('');
-      setTranscribedText(pendingImage ? '' : rawText);
+      setTranscribedText(query);
       voiceRecognitionService.pauseForAiSpeaking();
 
       const lastCandleClose = candles && candles.length > 0 ? candles[candles.length - 1].close : null;
@@ -704,16 +648,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
       try {
         const response = await prexzyAiService.sendChatMessage(
-          apiPrompt,
+          query,
           context,
           messages,
-          reqSignal,
-          pendingImage
-            ? {
-                imageDataUrl: pendingImage.dataUrl,
-                imageName: pendingImage.name,
-              }
-            : null
+          reqSignal
         );
 
         if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) {
@@ -810,7 +748,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     },
     [
       inputMessage,
-      attachedImage,
       livePrice,
       currentSymbol,
       dayOpenPrice,
@@ -1283,29 +1220,29 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   </button>
                 </div>
 
-                {/* Centered Avatar with Orbiting Head-Connected Mind Map & Voice Caption Block */}
-                <div className="relative z-10 flex-1 w-full flex flex-col items-center justify-center gap-2 min-h-0 py-1">
-                  <AiMindMap
-                    symbolDisplay={symDisplay}
-                    messages={messages}
-                    disabled={isLoading}
-                    isOpen={isOpen && centerMode === 'anime'}
-                    updateNonce={mindMapUpdateNonce}
-                    onSelectCommand={handleSendMessage}
-                  >
-                    <AnimeSingleAssistantVisualizer
-                      voiceState={voiceState}
-                      audioLevel={audioLevel}
-                      currentAiSentence={currentAiSentence}
-                      onClick={handleOrbClick}
-                      avatarSizeClassName="w-[180px] h-[180px] sm:w-[216px] sm:h-[216px]"
-                      className="flex items-center justify-center cursor-pointer"
-                    />
-                  </AiMindMap>
+                {/* Centered Avatar with Orbiting Head-Connected Mind Map & Unrestricted Voice Caption Block */}
+                <div className="relative z-10 flex-1 w-full flex flex-col items-center justify-start sm:justify-center gap-2 min-h-0 py-1 overflow-y-auto no-scrollbar">
+                  <div className="my-auto w-full flex flex-col items-center gap-2">
+                    <AiMindMap
+                      symbolDisplay={symDisplay}
+                      messages={messages}
+                      disabled={isLoading}
+                      isOpen={isOpen && centerMode === 'anime'}
+                      updateNonce={mindMapUpdateNonce}
+                      onSelectCommand={handleSendMessage}
+                    >
+                      <AnimeSingleAssistantVisualizer
+                        voiceState={voiceState}
+                        audioLevel={audioLevel}
+                        currentAiSentence={currentAiSentence}
+                        onClick={handleOrbClick}
+                        avatarSizeClassName="w-[180px] h-[180px] sm:w-[216px] sm:h-[216px]"
+                        className="flex items-center justify-center cursor-pointer"
+                      />
+                    </AiMindMap>
 
-                  {/* Live Voice Caption & Subtitle Display (Scrolls from top safely using my-auto so first/last lines never clip) */}
-                  <div className="w-full flex-1 min-h-[48px] max-h-[128px] overflow-y-auto no-scrollbar flex flex-col px-3 py-1 text-center">
-                    <div className="my-auto w-full flex flex-col items-center">
+                    {/* Live Voice Caption & Subtitle Display (unrestricted height so AI response never cuts off) */}
+                    <div className="w-full min-h-[40px] flex flex-col items-center px-3 pt-1 pb-2 text-center shrink-0">
                       {voiceState === 'listening' && (
                         <div className="animate-fade-in max-w-md w-full">
                           {transcribedText ? (
@@ -1322,7 +1259,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       {voiceState === 'thinking' && (
                         <div className="flex flex-col items-center justify-center max-w-md w-full gap-2.5">
                           {transcribedText && (
-                            <p className="text-xs sm:text-[13px] text-[#131722] dark:text-[#e5e5e5] font-sans font-semibold leading-relaxed break-words line-clamp-2">
+                            <p className="text-xs sm:text-[13px] text-[#131722] dark:text-[#e5e5e5] font-sans font-semibold leading-relaxed break-words">
                               "{transcribedText}"
                             </p>
                           )}
@@ -1333,7 +1270,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       )}
                       {voiceState === 'speaking' && (
                         <p
-                          className="text-xs sm:text-[13px] text-[#131722] dark:text-[#e5e5e5] font-sans font-semibold leading-relaxed max-w-md break-words"
+                          className="text-xs sm:text-[13.5px] text-[#131722] dark:text-[#e5e5e5] font-sans font-semibold leading-relaxed max-w-md break-words whitespace-pre-wrap"
                           dangerouslySetInnerHTML={{
                             __html: formatMarkdownInline(currentAiSentence || 'Menyuarakan analisa pasar...'),
                           }}
@@ -1341,7 +1278,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       )}
                       {voiceState === 'idle' && (
                         <p className="text-[11px] sm:text-xs text-[#737373] dark:text-[#8a8a8a] font-sans leading-relaxed max-w-md">
-                          Ketuk ikon mikrofon untuk bicara, tombol + untuk upload foto, atau pilih rekomendasi di sekeliling asisten.
+                          Ketuk ikon mikrofon untuk bicara, tulis pertanyaan di bawah, atau pilih rekomendasi di sekeliling asisten.
                         </p>
                       )}
                       {voiceState === 'error' && (
@@ -1452,19 +1389,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                             </div>
 
                             {/* User message box - dynamically adjusts to length of text */}
-                            <div className="w-fit max-w-[85%] sm:max-w-[78%] bg-[#ea580c] text-[#ffffff] border border-[#fdba74]/35 rounded-2xl rounded-tr-md px-3.5 py-2 sm:px-4 sm:py-2.5 relative space-y-2">
-                              {msg.imageUrl && (
-                                <img
-                                  src={msg.imageUrl}
-                                  alt={msg.imageName || 'Foto lampiran'}
-                                  className="max-h-44 w-auto rounded-xl object-cover border border-white/25"
-                                />
-                              )}
-                              {textToDisplay && (
-                                <p className="text-xs sm:text-[13px] font-sans font-medium leading-relaxed break-words whitespace-pre-wrap select-text">
-                                  {textToDisplay}
-                                </p>
-                              )}
+                            <div className="w-fit max-w-[85%] sm:max-w-[78%] bg-[#ea580c] text-[#ffffff] border border-[#fdba74]/35 rounded-2xl rounded-tr-md px-3.5 py-2 sm:px-4 sm:py-2.5 relative">
+                              <p className="text-xs sm:text-[13px] font-sans font-medium leading-relaxed break-words whitespace-pre-wrap select-text">
+                                {textToDisplay}
+                              </p>
                             </div>
                           </div>
                         );
@@ -1609,19 +1537,41 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           </AnimatePresence>
         </div>
 
-        {/* ================= DOCKED CHAT INPUT COMPOSER ================= */}
+        {/* ================= DOCKED CHAT INPUT COMPOSER (Auto-hides during AI response in anime mode) ================= */}
         <div
           className="relative z-30 shrink-0 px-3 sm:px-4 pt-1.5 select-none"
           style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))' }}
         >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleImageFileChange}
-            className="hidden"
-            aria-label="Upload foto untuk dianalisa AI"
-          />
+          {centerMode === 'anime' && voiceState === 'speaking' && !showComposerWhileSpeaking ? (
+            <div className="flex items-center justify-center gap-2.5 py-0.5">
+              <button
+                type="button"
+                id="btn_show_ai_composer"
+                onClick={() => {
+                  setShowComposerWhileSpeaking(true);
+                  setTimeout(() => inputRef.current?.focus(), 60);
+                }}
+                aria-label="Tampilkan kolom chat"
+                title="Tulis pertanyaan baru"
+                className="h-[40px] px-4 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/60 transition-all flex items-center gap-2 text-xs sm:text-[13px] font-semibold cursor-pointer active:scale-95"
+              >
+                <MessageSquare className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
+                <span>Tulis Pertanyaan</span>
+              </button>
+              <button
+                type="button"
+                id="btn_stop_ai_speech"
+                onClick={handleStopAiOutput}
+                aria-label="Hentikan respons AI"
+                title="Hentikan"
+                className="w-[40px] h-[40px] flex items-center justify-center rounded-full bg-[#18181b] dark:bg-[#f5f5f5] text-white dark:text-[#18181b] hover:opacity-90 cursor-pointer shrink-0 active:scale-95 transition-all"
+              >
+                <span className="w-[18px] h-[18px] rounded-full border-[1.6px] border-current flex items-center justify-center">
+                  <Square className="w-[7px] h-[7px] fill-current stroke-none" />
+                </span>
+              </button>
+            </div>
+          ) : (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1629,31 +1579,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             }}
             className="pointer-events-auto w-full relative flex flex-col gap-1.5 px-3.5 sm:px-4 pt-3 pb-2.5 rounded-[24px] fintech-capsule transition-all"
           >
-            {/* Optional Attached Photo Preview */}
-            {attachedImage && (
-              <div className="flex items-center gap-2 pb-1">
-                <div className="relative group inline-flex items-center gap-2 p-1 pr-2.5 rounded-xl bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] max-w-full">
-                  <img
-                    src={attachedImage.dataUrl}
-                    alt={attachedImage.name}
-                    className="w-10 h-10 rounded-lg object-cover shrink-0 border border-[#e5e5e5] dark:border-[#363a45]"
-                  />
-                  <span className="text-[11px] font-medium text-[#131722] dark:text-[#e5e5e5] truncate max-w-[170px] sm:max-w-[240px]">
-                    {attachedImage.name}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setAttachedImage(null)}
-                    aria-label="Hapus foto lampiran"
-                    title="Hapus foto"
-                    className="w-5 h-5 rounded-full bg-[#18181b]/80 dark:bg-[#e5e5e5] text-white dark:text-[#18181b] flex items-center justify-center cursor-pointer shrink-0 hover:opacity-90 active:scale-95 transition-all"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-            )}
-
             {/* Row 1: Text Input */}
             <textarea
               ref={inputRef}
@@ -1665,20 +1590,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               className="w-full bg-transparent px-0.5 text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] text-[13px] sm:text-[13.5px] outline-none font-medium leading-[22px] resize-none overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words min-h-[26px] max-h-[116px]"
             />
 
-            {/* Row 2: Clean Toolbar (+ Upload Foto | Model ▾ | Mic | Send/Stop) */}
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              {/* Left: Upload Foto (+) */}
-              <button
-                type="button"
-                id="btn_upload_ai_photo"
-                onClick={() => fileInputRef.current?.click()}
-                title="Upload foto atau screenshot chart"
-                aria-label="Upload foto"
-                className="w-[36px] h-[36px] rounded-full flex items-center justify-center border border-[#e5e5e5] dark:border-[#363a45] bg-[#f2f2f2] dark:bg-[#2a2e39] hover:bg-[#e8e8e8] dark:hover:bg-[#343947] text-[#131722] dark:text-[#e5e5e5] transition-colors cursor-pointer shrink-0 active:scale-95"
-              >
-                <Plus className="w-[18px] h-[18px] stroke-[2]" />
-              </button>
-
+            {/* Row 2: Clean Toolbar (Model ▾ | Mic | Send/Stop) */}
+            <div className="flex items-center justify-end gap-2 pt-0.5">
               {/* Right Group: Model Selector + Mic + Send/Stop */}
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                 {/* Inline Model Switcher Dropdown */}
@@ -1812,11 +1725,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 ) : (
                   <button
                     type="submit"
-                    disabled={!inputMessage.trim() && !attachedImage}
+                    disabled={!inputMessage.trim()}
                     aria-label="Kirim Pertanyaan"
                     title="Kirim Pertanyaan"
                     className={`w-[36px] h-[36px] flex items-center justify-center rounded-full border transition-all shrink-0 ${
-                      inputMessage.trim() || attachedImage
+                      inputMessage.trim()
                         ? `${BTN_PRIMARY_FINTECH} cursor-pointer active:scale-95`
                         : 'border-[#e5e5e5] dark:border-[#363a45] bg-[#f2f2f2] dark:bg-[#2a2e39] text-[#9ca3af] dark:text-[#6b7280] cursor-not-allowed'
                     }`}
@@ -1827,6 +1740,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               </div>
             </div>
           </form>
+          )}
         </div>
       </div>
     </div>

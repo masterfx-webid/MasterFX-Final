@@ -144,7 +144,7 @@ async function startServer() {
     HOST = hostArgEq.split('=')[1] || HOST;
   }
 
-  app.use(express.json({ limit: '6mb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   // Health check endpoint
   app.get(['/healthz', '/health'], (_req, res) => {

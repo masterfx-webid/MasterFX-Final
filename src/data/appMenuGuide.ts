@@ -140,25 +140,3 @@ export function getRelevantAppMenuGuide(userMessage: string, activeTab?: string)
   return APP_MENU_OVERVIEW;
 }
 
-/**
- * Compact visual recognition guide included on every image/vision request so the
- * MasterFX AI instantly recognizes screenshots of MasterFX menus, tabs, toggles, and
- * settings screens and explains every visible feature accurately and in detail.
- */
-export const APP_VISUAL_SCREEN_GUIDE = `PETA VISUAL LAYAR APLIKASI MASTERFX (ciri khas: aksen oranye #ea580c, logo MFX / MasterFX, navigasi bawah 6 tab: Akun | Chart | Robot | News | Jurnal | Community, tombol Server mengambang di kanan):
-1. Menu "Robot" (Pengaturan Bot Auto-Trade BBMA Oma Ally):
-   - Halaman Utama Robot: kartu strategi (KPI Win Rate, Profit F., TP / SL, Max DD; baris "Risiko · Eksekusi · TF · Indikator"), tombol "Pengaturan Bot Auto-Trade" (power ON/OFF), "Pengaturan Riwayat & Rekap", dan daftar "Riwayat Robot".
-   - Pengaturan Strategi memiliki 4 tab: "Risiko", "Eksekusi", "Timeframe", "Indikator":
-     • Tab "Risiko" — kartu "PAIR & TARGET RISIKO": pemilih "Pair", grid "SL & TP (Pips)" (SL=batas rugi, TP1/TP2/TP3=target bertahap 1:1–1:3, tiap level punya switch ON/OFF, "Kosong = Auto"), dan "Break Even (BE)" (switch ON/OFF, mode "Auto" / "% Target" / "Pips", kolom "Pemicu" & "Kunci Profit" 0=Entry).
-     • Tab "Eksekusi" — kartu "LOT & AUTO-TRADE" ("Ukuran Lot" + preset 0.01–1.00, switch "Auto Stop Loss (SL)", "Auto Close saat Selesai", "Close Posisi Berlawanan") & kartu "FILTER PROTEKSI" (4 filter: "Filter News" High Only/Med & High + jeda Sebelum/Sesudah menit, "Filter HMR Broker", "Filter Spread", "Filter Sideways" Longgar/Seimbang/Ketat).
-     • Tab "Timeframe" — kartu "TIMEFRAME": pilihan timeframe pembacaan arah tren & eksekusi sinyal.
-     • Tab "Indikator" — kartu "PARAMETER BBMA": "BB Period", "BB Deviation", "LWMA Cepat (5)", "LWMA Lambat (10)", "EMA Trend (50)", plus switch setup "Extreme (EXT)", "MHV", "CSK & CSAK", "Momentum (CSM)", "Reentry (RE)", "Filter Zero Loss".
-   - Cloud VPS & Terminal SSH: "VPS Tersimpan", koneksi SSH Ubuntu/Linux (systemd masterfx-autotrade 24/7), terminal SSH interaktif, log VPS, & Push Notifikasi Background.
-2. Menu "Akun": Dual mode (Simulasi Backtest/Demo & MetaTrader MT4/MT5), Deposit/Withdraw simulasi, Order Baru, Quick Trade Bar, login broker (password trading vs investor Read-Only).
-3. Menu "Chart": Grafik live, pilih Pair & Timeframe, tombol APK/Donasi, pill Harga/Spread/HMR Broker, indikator SMC/BBMA, Alat Gambar (Drawings), Replay Bar, Fullscreen, Snapshot/Share, dan Pengaturan Chart 3 tab ("Simbol", "Garis & Skala", "Kanvas & Grid").
-4. Menu "News": 3 sub-tab ("Berita" artikel global, "Kalender" Ekonomi makro, "TV" Live TV Bloomberg TV & CNBC TV).
-5. Menu "Jurnal": MasterFX Jurnal Trading MT4/MT5 (Balance, Equity, Margin Level, Floating P/L, Open/Closed Trades, Winrate, Profit Factor, kalender harian).
-6. Menu "Community": Ruang obrolan trader & feed sinyal real-time + badge pesan belum dibaca.
-7. Modal Asisten "MasterFX" & "Pengaturan AI": kecepatan suara (1X), Reset obrolan, ikon gear Pengaturan AI (filter "Semua", "Utama", "Online", "Baru", tombol "Sinkron"), "Riwayat", input teks, tombol Suara/Mic/Kirim.
-8. Kontrol Global: panel node Server mengambang (Home, Server 1–4), tombol "Donasi", dan tema Dark/Light.`;
-
