@@ -580,16 +580,60 @@ export function formatOffsetDisplayValue(
   return targetPrice.toFixed(decimals);
 }
 
+function resolveSafePositionPrice(
+  pos: Pick<BacktestPosition, 'symbolId' | 'entryPrice' | 'isReplayTrade'>,
+  activeSymbolId: string,
+  activeLivePrice: number | null,
+  options?: { isReplayEvaluation?: boolean }
+): { price: number; hasReliablePrice: boolean } {
+  if (
+    options?.isReplayEvaluation !== undefined &&
+    Boolean(pos.isReplayTrade) !== options.isReplayEvaluation
+  ) {
+    return { price: pos.entryPrice, hasReliablePrice: false };
+  }
+  if (
+    pos.symbolId === activeSymbolId &&
+    typeof activeLivePrice === 'number' &&
+    Number.isFinite(activeLivePrice) &&
+    activeLivePrice > 0
+  ) {
+    return { price: activeLivePrice, hasReliablePrice: true };
+  }
+  if (marketPriceService.hasLiveQuote(pos.symbolId)) {
+    const ticker = marketPriceService.getTicker(pos.symbolId);
+    if (ticker && typeof ticker.price === 'number' && Number.isFinite(ticker.price) && ticker.price > 0) {
+      return { price: ticker.price, hasReliablePrice: true };
+    }
+  }
+  return { price: pos.entryPrice, hasReliablePrice: false };
+}
+
 export function getBacktestLivePrice(
   symbolId: string,
   activeSymbolId: string,
-  activeLivePrice: number | null
+  activeLivePrice: number | null,
+  fallbackPrice?: number
 ): number {
-  if (symbolId === activeSymbolId && typeof activeLivePrice === 'number' && activeLivePrice > 0) {
+  if (
+    symbolId === activeSymbolId &&
+    typeof activeLivePrice === 'number' &&
+    Number.isFinite(activeLivePrice) &&
+    activeLivePrice > 0
+  ) {
     return activeLivePrice;
   }
+  if (marketPriceService.hasLiveQuote(symbolId)) {
+    const ticker = marketPriceService.getTicker(symbolId);
+    if (ticker && typeof ticker.price === 'number' && Number.isFinite(ticker.price) && ticker.price > 0) {
+      return ticker.price;
+    }
+  }
+  if (typeof fallbackPrice === 'number' && Number.isFinite(fallbackPrice) && fallbackPrice > 0) {
+    return fallbackPrice;
+  }
   const ticker = marketPriceService.getTicker(symbolId);
-  if (ticker && ticker.price > 0) {
+  if (ticker && typeof ticker.price === 'number' && Number.isFinite(ticker.price) && ticker.price > 0) {
     return ticker.price;
   }
   const sym = findSymbolById(symbolId) || findCanonicalSymbolForBroker(symbolId);
@@ -744,7 +788,7 @@ export function calculateTotalFloatingPnl(
   const cur = normalizeBacktestCurrency(account.currency);
   let total = 0;
   for (const pos of account.openPositions) {
-    const px = getBacktestLivePrice(pos.symbolId, activeSymbolId, activeLivePrice);
+    const { price: px } = resolveSafePositionPrice(pos, activeSymbolId, activeLivePrice);
     total += calculatePositionPnl(pos, px, cur);
   }
   return roundCurrencyAmount(total, cur);
@@ -1107,7 +1151,7 @@ export function closeAllPositions(
   if (account.openPositions.length === 0) return account;
   const cur = normalizeBacktestCurrency(account.currency);
   const prepared = account.openPositions.map((pos) => {
-    const px = getBacktestLivePrice(pos.symbolId, activeSymbolId, activeLivePrice);
+    const { price: px } = resolveSafePositionPrice(pos, activeSymbolId, activeLivePrice);
     const rawPnl = calculatePositionPnl(pos, px, cur);
     return { pos, px, rawPnl };
   });
@@ -1243,12 +1287,15 @@ export function evaluateOrdersAgainstBar(
   barLow: number,
   barHigh: number,
   barClose: number,
-  barTimeSec: number
+  barTimeSec: number,
+  options?: { isReplayEvaluation?: boolean }
 ): { nextAccount: BacktestAccountState; events: BacktestExecutionEvent[] } {
   if (
     (account.pendingOrders.length === 0 && account.openPositions.length === 0) ||
     !Number.isFinite(barLow) ||
-    !Number.isFinite(barHigh)
+    !Number.isFinite(barHigh) ||
+    !Number.isFinite(barClose) ||
+    barClose <= 0
   ) {
     return { nextAccount: account, events: [] };
   }
@@ -1299,6 +1346,7 @@ export function evaluateOrdersAgainstBar(
           status: 'open',
           orderType: ord.side,
           openTime: barTimeSec,
+          ...(options?.isReplayEvaluation ? { isReplayTrade: true } : {}),
         };
         nextOpen.unshift(activated);
         events.push({
@@ -1318,7 +1366,10 @@ export function evaluateOrdersAgainstBar(
   let runningBalance = Math.max(0, roundCurrencyAmount(account.balance, cur));
 
   for (const pos of nextOpen) {
-    if (pos.symbolId !== symbolId) {
+    const modeMismatch =
+      options?.isReplayEvaluation !== undefined &&
+      Boolean(pos.isReplayTrade) !== options.isReplayEvaluation;
+    if (pos.symbolId !== symbolId || modeMismatch) {
       remainingOpen.push(pos);
       continue;
     }
@@ -1381,11 +1432,17 @@ export function evaluateOrdersAgainstBar(
   }
 
   // 3. Margin Call / Stop-Out Check (Exness Stop-Out = 0%, i.e., Equity <= 0)
-  if (remainingOpen.length > 0) {
+  // Only evaluate positions with a genuine live price (or matching replay bar) — NEVER trigger
+  // stop-out using hardcoded defaultPrice (e.g. BTCUSD 82779.68) or cross-symbol stale prices.
+  const eligiblePositions = remainingOpen.filter((pos) => {
+    const resolved = resolveSafePositionPrice(pos, symbolId, barClose, options);
+    return resolved.hasReliablePrice;
+  });
+  if (eligiblePositions.length > 0 && eligiblePositions.some((p) => p.symbolId === symbolId)) {
     const computeEquityAtSymbolPrice = (symPrice: number): number => {
       let floating = 0;
-      for (const pos of remainingOpen) {
-        const px = getBacktestLivePrice(pos.symbolId, symbolId, symPrice);
+      for (const pos of eligiblePositions) {
+        const { price: px } = resolveSafePositionPrice(pos, symbolId, symPrice, options);
         floating += calculatePositionPnl(pos, px, cur);
       }
       return roundCurrencyAmount(runningBalance + floating, cur);
@@ -1395,7 +1452,7 @@ export function evaluateOrdersAgainstBar(
     let triggerStopOut = computeEquityAtSymbolPrice(barClose) <= 0;
 
     // Also check intra-bar adverse extremes during Replay / candle evaluation
-    if (!triggerStopOut && barLow < barHigh && remainingOpen.some((p) => p.symbolId === symbolId)) {
+    if (!triggerStopOut && barLow < barHigh && eligiblePositions.some((p) => p.symbolId === symbolId)) {
       const eqAtLow = computeEquityAtSymbolPrice(barLow);
       const eqAtHigh = computeEquityAtSymbolPrice(barHigh);
       if (eqAtLow <= 0 || eqAtHigh <= 0) {
@@ -1406,8 +1463,10 @@ export function evaluateOrdersAgainstBar(
 
     if (triggerStopOut) {
       changed = true;
-      const prepared = remainingOpen.map((pos) => {
-        const px = getBacktestLivePrice(pos.symbolId, symbolId, stopOutSymbolPrice);
+      const eligibleIds = new Set(eligiblePositions.map((p) => p.id));
+      const untouchedOpen = remainingOpen.filter((p) => !eligibleIds.has(p.id));
+      const prepared = eligiblePositions.map((pos) => {
+        const { price: px } = resolveSafePositionPrice(pos, symbolId, stopOutSymbolPrice, options);
         const rawPnl = calculatePositionPnl(pos, px, cur);
         return { pos, px, rawPnl };
       });
@@ -1446,7 +1505,7 @@ export function evaluateOrdersAgainstBar(
       }
 
       newlyClosed.unshift(...stopOutClosed);
-      remainingOpen = [];
+      remainingOpen = untouchedOpen;
     }
   }
 

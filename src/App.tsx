@@ -433,6 +433,9 @@ export default function App() {
     }
     return currentSymbol.defaultPrice ?? 100;
   });
+  const [livePriceSymbolId, setLivePriceSymbolId] = useState<string>(() => currentSymbol.id);
+  const livePriceSymbolIdRef = useRef<string>(currentSymbol.id);
+  livePriceSymbolIdRef.current = livePriceSymbolId;
   const livePriceRef = useRef<number | null>(livePrice);
   livePriceRef.current = livePrice;
   const [prevPrice, setPrevPrice] = useState<number | null>(() => {
@@ -3647,6 +3650,9 @@ export default function App() {
           const open24h = calculate24hOpen(cleanHistory, activeSymbol, last.close);
           setDayOpenPrice(open24h);
           setLivePrice(last.close);
+          livePriceRef.current = last.close;
+          setLivePriceSymbolId(activeSymbol.id);
+          livePriceSymbolIdRef.current = activeSymbol.id;
           setPrevPrice(last.open);
           setReplayIndex((curr) => (!isReplayActiveRef.current ? cleanHistory.length - 1 : Math.min(curr, cleanHistory.length - 1)));
           marketPriceService.updateSymbolDailyStats(activeSymbol.id, last.close, open24h);
@@ -3726,6 +3732,8 @@ export default function App() {
         }
         livePriceRef.current = normalizedLive.close;
         setLivePrice(normalizedLive.close);
+        livePriceSymbolIdRef.current = activeSym.id;
+        setLivePriceSymbolId(activeSym.id);
 
         const tickNowMs = Date.now();
         const isCurrentTickBar = normalizedLive.time + activeGran > Math.floor(tickNowMs / 1000) - 15;
@@ -3878,6 +3886,8 @@ export default function App() {
           }
           livePriceRef.current = latest.close;
           setLivePrice(latest.close);
+          livePriceSymbolIdRef.current = activeSym.id;
+          setLivePriceSymbolId(activeSym.id);
           const batchNowMs = Date.now();
           if (priceChanged && batchNowMs - lastLiveTickStateSyncRef.current >= 1500) {
             lastLiveTickStateSyncRef.current = batchNowMs;
@@ -4176,6 +4186,8 @@ export default function App() {
         setDayOpenPrice(open24h);
         setLivePrice(nextPrice);
         livePriceRef.current = nextPrice;
+        setLivePriceSymbolId(activeSymbol.id);
+        livePriceSymbolIdRef.current = activeSymbol.id;
         setPrevPrice(
           typeof evt.prevPrice === 'number' && Number.isFinite(evt.prevPrice) && evt.prevPrice > 0
             ? evt.prevPrice
@@ -4249,6 +4261,8 @@ export default function App() {
       }
       livePriceRef.current = nextPrice;
       setLivePrice(nextPrice);
+      livePriceSymbolIdRef.current = activeSym.id;
+      setLivePriceSymbolId(activeSym.id);
 
       const vpsTickNowMs = Date.now();
       const isCurrentVpsBar = normalizedLive.time + activeGran > Math.floor(vpsTickNowMs / 1000) - 15;
@@ -4680,15 +4694,27 @@ export default function App() {
         const open24h = calculate24hOpen(directCached, symbol, last.close);
         setDayOpenPrice(open24h);
         setLivePrice(last.close);
+        livePriceRef.current = last.close;
+        setLivePriceSymbolId(symbol.id);
+        livePriceSymbolIdRef.current = symbol.id;
         setPrevPrice(last.open);
         setReplayIndex(directCached.length - 1);
         marketPriceService.updateSymbolDailyStats(symbol.id, last.close, open24h);
       }
     } else {
+      const liveTickerPx = marketPriceService.hasLiveQuote(symbol.id)
+        ? marketPriceService.getTicker(symbol.id)?.price ?? null
+        : null;
       setIsHistoryReady(false);
       isHistoryReadyRef.current = false;
       setIsHistoryLoading(true);
       setCandles([]);
+      setLivePrice(liveTickerPx);
+      livePriceRef.current = liveTickerPx;
+      setLivePriceSymbolId(liveTickerPx !== null ? symbol.id : '');
+      livePriceSymbolIdRef.current = liveTickerPx !== null ? symbol.id : '';
+      setPrevPrice(null);
+      setDayOpenPrice(null);
     }
 
     lastVpsBrokerTickAtMsRef.current = 0;
@@ -5178,9 +5204,15 @@ export default function App() {
         const open24h = calculate24hOpen(directCached, currentSymbol, last.close);
         setDayOpenPrice(open24h);
         if (targetPrice && (!livePrice || Math.abs(livePrice - targetPrice) < 0.001)) {
+          livePriceRef.current = targetPrice;
+          livePriceSymbolIdRef.current = currentSymbol.id;
           setLivePrice(targetPrice);
+          setLivePriceSymbolId(currentSymbol.id);
         } else if (!livePrice) {
+          livePriceRef.current = last.close;
+          livePriceSymbolIdRef.current = currentSymbol.id;
           setLivePrice(last.close);
+          setLivePriceSymbolId(currentSymbol.id);
         }
         setPrevPrice(last.open);
       }
@@ -5285,14 +5317,26 @@ export default function App() {
           const open24h = calculate24hOpen(candidate, targetSymbol, last.close);
           setDayOpenPrice(open24h);
           setLivePrice(last.close);
+          livePriceRef.current = last.close;
+          setLivePriceSymbolId(targetSymbol.id);
+          livePriceSymbolIdRef.current = targetSymbol.id;
           setPrevPrice(last.open);
           marketPriceService.updateSymbolDailyStats(targetSymbol.id, last.close, open24h);
         }
       } else {
+        const liveTickerPx = marketPriceService.hasLiveQuote(targetSymbol.id)
+          ? marketPriceService.getTicker(targetSymbol.id)?.price ?? null
+          : null;
         setIsHistoryReady(false);
         isHistoryReadyRef.current = false;
         setIsHistoryLoading(true);
         setCandles([]);
+        setLivePrice(liveTickerPx);
+        livePriceRef.current = liveTickerPx;
+        setLivePriceSymbolId(liveTickerPx !== null ? targetSymbol.id : '');
+        livePriceSymbolIdRef.current = liveTickerPx !== null ? targetSymbol.id : '';
+        setPrevPrice(null);
+        setDayOpenPrice(null);
       }
 
       if (!vpsConnectedRef.current) {
@@ -5881,9 +5925,17 @@ export default function App() {
     return candles[Math.min(replayIndex, candles.length - 1)];
   }, [isReplayActive, candles, replayIndex]);
 
-  const activeLivePrice = isReplayActive && currentReplayCandle 
-    ? (currentReplayCandle.close ?? livePrice) 
-    : livePrice;
+  const verifiedLivePrice =
+    livePriceSymbolId === currentSymbol.id &&
+    typeof livePrice === 'number' &&
+    Number.isFinite(livePrice) &&
+    livePrice > 0
+      ? livePrice
+      : null;
+
+  const activeLivePrice = isReplayActive && currentReplayCandle
+    ? (currentReplayCandle.close ?? verifiedLivePrice)
+    : verifiedLivePrice;
 
   const activePrevPrice = isReplayActive && currentReplayCandle 
     ? (currentReplayCandle.open ?? prevPrice) 
@@ -6208,7 +6260,16 @@ export default function App() {
 
   // Auto-evaluate Pending Orders, SL/TP, and Margin Call / Stop-Out in Backtest Live Market Mode
   useEffect(() => {
-    if (tradingMode === 'metatrader' || isReplayActive || !livePrice || livePrice <= 0) return;
+    if (
+      tradingMode === 'metatrader' ||
+      isReplayActive ||
+      !isHistoryReady ||
+      livePriceSymbolId !== currentSymbol.id ||
+      !verifiedLivePrice ||
+      verifiedLivePrice <= 0
+    ) {
+      return;
+    }
     if (backtestAccount.openPositions.length === 0 && backtestAccount.pendingOrders.length === 0) return;
 
     const nowSec = Math.floor(Date.now() / 1000);
@@ -6216,10 +6277,11 @@ export default function App() {
       const { nextAccount, events } = evaluateOrdersAgainstBar(
         prev,
         currentSymbol.id,
-        livePrice,
-        livePrice,
-        livePrice,
-        nowSec
+        verifiedLivePrice,
+        verifiedLivePrice,
+        verifiedLivePrice,
+        nowSec,
+        { isReplayEvaluation: false }
       );
       if (events.length > 0) {
         setTimeout(() => notifyBacktestEvents(events), 0);
@@ -6229,7 +6291,9 @@ export default function App() {
   }, [
     tradingMode,
     isReplayActive,
-    livePrice,
+    isHistoryReady,
+    livePriceSymbolId,
+    verifiedLivePrice,
     liveUsdIdrRate,
     currentSymbol.id,
     backtestAccount.openPositions.length,
@@ -6276,7 +6340,8 @@ export default function App() {
           bar.low,
           bar.high,
           bar.close,
-          bar.time
+          bar.time,
+          { isReplayEvaluation: true }
         );
         updated = res.nextAccount;
         if (res.events.length > 0) {
@@ -6744,7 +6809,7 @@ export default function App() {
       setBacktestAccount((prev) => {
         const target = prev.openPositions.find((p) => p.id === positionId);
         if (!target) return prev;
-        const closePx = getBacktestLivePrice(target.symbolId, currentSymbol.id, activeLivePrice);
+        const closePx = getBacktestLivePrice(target.symbolId, currentSymbol.id, activeLivePrice, target.entryPrice);
         return closePositionPartial(prev, positionId, lots, closePx, ts, 'manual');
       });
       showBacktestToast(`Order ditutup (${lots.toFixed(2)} lot)`, 'neutral');
@@ -6775,7 +6840,7 @@ export default function App() {
       setBacktestAccount((prev) => {
         const target = prev.openPositions.find((p) => p.id === primaryId);
         if (!target) return prev;
-        const closePx = getBacktestLivePrice(target.symbolId, currentSymbol.id, activeLivePrice);
+        const closePx = getBacktestLivePrice(target.symbolId, currentSymbol.id, activeLivePrice, target.entryPrice);
         return closeByOppositeOrder(prev, primaryId, oppositeId, closePx, ts);
       });
       showBacktestToast('Order ditutup berlawanan (Close by)', 'neutral');
