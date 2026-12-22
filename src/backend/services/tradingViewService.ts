@@ -30,7 +30,7 @@ export interface TradingViewCandleBar {
 const tvGlobalBarsCache = new Map<string, Map<number, TradingViewCandleBar>>();
 const tvLastFetchTime = new Map<string, number>();
 const tvExhaustedEndMap = new Map<string, { permanent: boolean; atMs: number }>();
-const SOFT_EXHAUST_TTL_MS = 60_000;
+const SOFT_EXHAUST_TTL_MS = 10_000;
 const tvKeyQueues = new Map<string, Promise<any>>();
 const CACHE_FRESH_MS = 10000; // 10s fresh cache for latest candle updates
 
@@ -514,7 +514,7 @@ export async function fetchCandlesForSingleTvSymbol(
   granularitySec?: number
 ): Promise<TradingViewCandleBar[]> {
   const requestedLimit = typeof limit === 'number' && limit > 0 ? limit : 50000;
-  const targetLimit = Math.min(100000, Math.max(10, requestedLimit));
+  const targetLimit = Math.max(10, Math.floor(requestedLimit));
   const tvResolution = mapToTradingViewResolution(interval, granularitySec);
   const cacheKey = `${tvSymbol}_${tvResolution}`;
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { CalendarImpactFilter, EconomicEvent, SymbolInfo } from '../types';
 import { NewsView } from './NewsView';
 import { EconomicCalendarModal } from './EconomicCalendarModal';
@@ -79,6 +79,18 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
   deepLinkArticleRequest = null,
 }) => {
   const activeMeta = SUB_TABS.find((t) => t.id === activeSubTab) || SUB_TABS[0];
+  const [visitedSubTabs, setVisitedSubTabs] = useState<Set<NewsHubSubTab>>(
+    () => new Set([activeSubTab])
+  );
+
+  useEffect(() => {
+    setVisitedSubTabs((prev) => {
+      if (prev.has(activeSubTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeSubTab);
+      return next;
+    });
+  }, [activeSubTab]);
 
   const triggerHaptic = () => {
     try {
@@ -186,10 +198,14 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
         </div>
       </header>
 
-      {/* Active Sub-Tab Content Area */}
+      {/* Active Sub-Tab Content Area — keep visited sub-tabs warm in DOM like native Android tabs */}
       <div className="flex-1 min-h-0 relative overflow-hidden">
-        {isActiveRootTab && activeSubTab === 'news' && (
-          <div className="w-full h-full relative overflow-hidden flex flex-col">
+        {visitedSubTabs.has('news') && (
+          <div
+            className={`w-full h-full relative overflow-hidden flex flex-col mfx-tab-pane ${
+              isActiveRootTab && activeSubTab === 'news' ? '' : 'hidden'
+            }`}
+          >
             <NewsView
               currentSymbol={currentSymbol}
               onOpenSymbolPage={onOpenSymbolPage}
@@ -200,10 +216,14 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
           </div>
         )}
 
-        {isActiveRootTab && activeSubTab === 'calendar' && (
-          <div className="w-full h-full relative overflow-hidden flex flex-col">
+        {visitedSubTabs.has('calendar') && (
+          <div
+            className={`w-full h-full relative overflow-hidden flex flex-col mfx-tab-pane ${
+              isActiveRootTab && activeSubTab === 'calendar' ? '' : 'hidden'
+            }`}
+          >
             <EconomicCalendarModal
-              isOpen={true}
+              isOpen={isActiveRootTab && activeSubTab === 'calendar'}
               isEmbeddedView={true}
               hideHeader={true}
               topTabsSlot={segmentedTabsBar}

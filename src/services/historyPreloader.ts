@@ -151,10 +151,13 @@ class HistoryPreloaderService {
             if (this.isPaused) return;
             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
 
-            // Check existing cache (memory or IndexedDB)
+            // Check full cache (memory + IndexedDB) so already-loaded deep history is NEVER re-fetched
             let cached = loadCandlesCache(symbol.id, tf);
-            if (!cached || cached.length < 20) {
-              cached = await loadCandlesCacheAsync(symbol.id, tf);
+            if (!cached || cached.length <= 350) {
+              const fullCached = await loadCandlesCacheAsync(symbol.id, tf);
+              if (fullCached && fullCached.length > (cached?.length || 0)) {
+                cached = fullCached;
+              }
             }
 
             const nowSec = Math.floor(Date.now() / 1000);

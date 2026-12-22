@@ -122,10 +122,8 @@ const MAX_RECORDS_PER_USER = 120;
 const MAX_LOGS_TOTAL = 80;
 const MAX_PERSISTED_INDICATORS = 150;
 
-export function getMaxBarsForTimeframe(granularitySec: number): number {
-  if (granularitySec <= 900) return 8_000;
-  if (granularitySec <= 14_400) return 4_000;
-  return 1_500;
+export function getMaxBarsForTimeframe(_granularitySec: number): number {
+  return Number.MAX_SAFE_INTEGER;
 }
 
 interface SqliteStatementLike {

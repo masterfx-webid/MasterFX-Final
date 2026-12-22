@@ -1238,10 +1238,13 @@ export class BiquoteService {
       try {
         this.onLoadingStateCallback?.(true, true);
 
-        // 1. Cache-first: Check memory + IndexedDB for already-loaded older bars before hitting network
+        // 1. Cache-first: Always check memory + FULL IndexedDB for already-loaded older bars before hitting network
         let cached = loadCandlesCache(reqSymbolId, reqGranularity);
-        if (!cached || cached.length === 0) {
-          cached = await loadCandlesCacheAsync(reqSymbolId, reqGranularity);
+        if (!cached || cached.length <= 350) {
+          const fullCached = await loadCandlesCacheAsync(reqSymbolId, reqGranularity);
+          if (fullCached && fullCached.length > (cached?.length || 0)) {
+            cached = fullCached;
+          }
         }
         if (this.currentSymbolId !== reqSymbolId || this.currentGranularity !== reqGranularity || this.isDestroyed) {
           return;
@@ -1259,15 +1262,26 @@ export class BiquoteService {
 
         const isBrokerChart = reqSymbolId.startsWith('bq_broker_') && Boolean(journalService.getSession());
         if (isBrokerChart) {
-          const brokerCandles = await this.fetchAndNormalizeBrokerCandles(reqSymbolId, reqGranularity, 1000, boundaryEpoch);
+          const fetchBeforeEpoch =
+            cached && cached.length > 0 && cached[0].time < boundaryEpoch
+              ? cached[0].time
+              : boundaryEpoch;
+          const brokerCandles = await this.fetchAndNormalizeBrokerCandles(reqSymbolId, reqGranularity, 1000, fetchBeforeEpoch);
           if (this.currentSymbolId !== reqSymbolId || this.currentGranularity !== reqGranularity || this.isDestroyed) {
             return;
           }
-          const earlierBroker = brokerCandles.filter((c) => c.time < boundaryEpoch);
+          const earlierBroker = brokerCandles.filter((c) => c.time < fetchBeforeEpoch);
           if (earlierBroker.length > 0) {
-            this.onEarlierHistoryCallback?.(earlierBroker);
+            const combinedBroker =
+              cached && cached.length > 0
+                ? mergeCandleArrays(earlierBroker, cached, reqGranularity)
+                : earlierBroker;
+            saveCandlesCache(reqSymbolId, reqGranularity, combinedBroker);
+            this.onEarlierHistoryCallback?.(combinedBroker.filter((c) => c.time < boundaryEpoch).slice(-3000));
+          } else if (cached && cached.some((c) => c.time < boundaryEpoch)) {
+            this.onEarlierHistoryCallback?.(cached.filter((c) => c.time < boundaryEpoch).slice(-3000));
           } else {
-            this.exhaustedHistoryBounds.set(seriesKey, boundaryEpoch);
+            this.exhaustedHistoryBounds.set(seriesKey, fetchBeforeEpoch);
           }
           return;
         }
@@ -1320,7 +1334,12 @@ export class BiquoteService {
           }
 
           if (earlier.length > 0) {
-            this.onEarlierHistoryCallback?.(earlier);
+            const combinedTv =
+              cached && cached.length > 0
+                ? mergeCandleArrays(earlier, cached, reqGranularity)
+                : earlier;
+            saveCandlesCache(reqSymbolId, reqGranularity, combinedTv);
+            this.onEarlierHistoryCallback?.(combinedTv.filter((c) => c.time < boundaryEpoch).slice(-3000));
           } else {
             this.exhaustedHistoryBounds.set(seriesKey, boundaryEpoch);
           }

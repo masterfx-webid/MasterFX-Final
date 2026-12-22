@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion } from 'motion/react';
 import { NavigationTab } from '../types';
 import {
   BarChart2,
@@ -76,6 +75,11 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
   };
 
   const isInline = variant === 'inline';
+  const activeIndex = NAV_ITEMS.findIndex(
+    (item) =>
+      activeTab === item.tab ||
+      (item.tab === 'news' && (activeTab === 'calendar' || activeTab === 'tv'))
+  );
 
   const navContent = (
     <nav
@@ -83,16 +87,28 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
       aria-label="Navigasi Utama"
       className={
         isInline
-          ? 'pointer-events-auto relative w-full h-[40px] bg-transparent'
-          : 'pointer-events-auto relative w-full max-w-3xl mx-auto h-[52px] px-1.5 rounded-full fintech-capsule'
+          ? 'pointer-events-auto relative w-full h-[40px] bg-transparent touch-manipulation'
+          : 'pointer-events-auto relative w-full max-w-3xl mx-auto h-[52px] px-1.5 rounded-full fintech-capsule touch-manipulation'
       }
     >
-      <div className="grid grid-cols-6 items-center h-full gap-0.5">
-        {NAV_ITEMS.map((item) => {
+      <div className="relative grid grid-cols-6 items-center h-full">
+        {/* GPU-composited sliding active pill (zero JS layout measurement) */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute left-0 w-1/6 ${
+            isInline ? 'inset-y-[2px] px-[1px]' : 'inset-y-[5px] px-[1px]'
+          } transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] will-change-transform ${
+            activeIndex >= 0 ? 'opacity-100' : 'opacity-0'
+          }`}
+          style={{
+            transform: `translate3d(${Math.max(0, activeIndex) * 100}%, 0, 0)`,
+          }}
+        >
+          <div className="w-full h-full rounded-full bg-[#ea580c]" />
+        </div>
+        {NAV_ITEMS.map((item, idx) => {
           const Icon = item.icon;
-          const isActive =
-            activeTab === item.tab ||
-            (item.tab === 'news' && (activeTab === 'calendar' || activeTab === 'tv'));
+          const isActive = idx === activeIndex;
 
           return (
             <button
@@ -100,28 +116,21 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
               id={isInline ? `btn_nav_inline_${item.id}` : `btn_nav_${item.id}`}
               type="button"
               onClick={() => {
-                triggerHaptic();
                 onSelectTab(item.tab);
+                triggerHaptic();
               }}
               title={item.title}
               aria-label={item.title}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative min-w-0 flex flex-col items-center justify-center rounded-full ${
+              className={`relative z-10 min-w-0 flex flex-col items-center justify-center rounded-full touch-manipulation select-none ${
                 isInline ? 'gap-[2px] px-1 h-[36px]' : 'gap-[2px] h-[42px]'
-              } cursor-pointer transition-colors active:scale-95 ${
+              } cursor-pointer transition-colors duration-150 active:scale-95 ${
                 isActive
                   ? 'text-[#ffffff]'
                   : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
-              {isActive && (
-                <motion.span
-                  layoutId={isInline ? 'mfx-bottom-nav-inline-pill' : 'mfx-bottom-nav-pill'}
-                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                  className="absolute inset-0 rounded-full bg-[#ea580c]"
-                />
-              )}
-              <span className="relative z-10 inline-flex items-center justify-center shrink-0">
+              <span className="relative inline-flex items-center justify-center shrink-0">
                 <Icon
                   className={`${
                     isInline ? 'w-[16px] h-[16px]' : 'w-[18px] h-[18px]'
@@ -137,7 +146,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
                 )}
               </span>
               <span
-                className={`relative z-10 ${
+                className={`relative ${
                   isInline
                     ? 'text-[9px] leading-none tracking-tight'
                     : 'text-[9.5px] leading-none tracking-tight'

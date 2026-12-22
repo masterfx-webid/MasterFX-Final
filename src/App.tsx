@@ -1320,29 +1320,31 @@ export default function App() {
     };
   }, [refreshCfUsageState]);
 
-  // Dynamic SEO metadata synchronization for active tab
+  // Dynamic SEO metadata synchronization for active tab (deferred so tab switch frame stays instant)
   useEffect(() => {
-    const effectiveSeoKey = activeTab === 'news' ? newsSubTab : activeTab;
-    const config = TAB_SEO_CONFIGS[effectiveSeoKey] || TAB_SEO_CONFIGS.chart;
-    const isRoot = typeof window !== 'undefined' && (window.location.pathname === '/' || window.location.pathname === '/index.html');
-    const dynamicCanonical = (activeTab === 'chart' && isRoot) ? '/' : (config.canonicalPath || '/');
-    updateDocumentSEO({
-      ...config,
-      canonicalPath: dynamicCanonical,
-    });
+    const timer = window.setTimeout(() => {
+      const effectiveSeoKey = activeTab === 'news' ? newsSubTab : activeTab;
+      const config = TAB_SEO_CONFIGS[effectiveSeoKey] || TAB_SEO_CONFIGS.chart;
+      const isRoot = typeof window !== 'undefined' && (window.location.pathname === '/' || window.location.pathname === '/index.html');
+      const dynamicCanonical = (activeTab === 'chart' && isRoot) ? '/' : (config.canonicalPath || '/');
+      updateDocumentSEO({
+        ...config,
+        canonicalPath: dynamicCanonical,
+      });
 
-    if (typeof window !== 'undefined' && window.history && window.history.replaceState) {
-      const currentPath = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-      // If at root '/' and tab is chart, keep root clean instead of redirecting to /chart
-      if (activeTab === 'chart' && (currentPath === '/' || currentPath === '/index.html')) {
-        // preserve root path
-      } else {
-        const targetPath = config.canonicalPath || '/chart';
-        if (currentPath !== targetPath && !currentPath.startsWith('/api')) {
-          window.history.replaceState(null, '', targetPath);
+      if (typeof window !== 'undefined' && window.history && window.history.replaceState) {
+        const currentPath = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+        if (activeTab === 'chart' && (currentPath === '/' || currentPath === '/index.html')) {
+          // preserve root path
+        } else {
+          const targetPath = config.canonicalPath || '/chart';
+          if (currentPath !== targetPath && !currentPath.startsWith('/api')) {
+            window.history.replaceState(null, '', targetPath);
+          }
         }
       }
-    }
+    }, 120);
+    return () => window.clearTimeout(timer);
   }, [activeTab, newsSubTab]);
 
   // Browser history popstate handler
@@ -3890,7 +3892,9 @@ export default function App() {
         if (validEarlier.length === 0) return prev;
         const combined = validEarlier.concat(prev);
         markCandlesVerifiedClean(combined, activeGran);
-        saveCandlesCache(activeSym.id, activeGran, combined);
+        setTimeout(() => {
+          saveCandlesCache(activeSym.id, activeGran, combined);
+        }, 0);
         return combined;
       });
     };
@@ -4003,7 +4007,9 @@ export default function App() {
           }
           const combined = validEarlier.concat(prev);
           markCandlesVerifiedClean(combined, activeGran);
-          saveCandlesCache(activeSym.id, activeGran, combined);
+          setTimeout(() => {
+            saveCandlesCache(activeSym.id, activeGran, combined);
+          }, 0);
           return combined;
         });
         return;
@@ -5315,7 +5321,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (activeIframeServer) {
+    if (activeIframeServer || activeTab !== 'chart') {
       if (pendingSmcTimerRef.current) {
         clearTimeout(pendingSmcTimerRef.current);
         cancelAnimationFrame(pendingSmcTimerRef.current);
@@ -5744,7 +5750,7 @@ export default function App() {
         pendingSmcTimerRef.current = null;
       }
     };
-  }, [visibleCandles, granularity, smcSettings, currentSymbol.id, isReplayActive, isPlaying, replaySpeed, vpsConnected, vpsBootPending, activeIframeServer]);
+  }, [visibleCandles, granularity, smcSettings, currentSymbol.id, isReplayActive, isPlaying, replaySpeed, vpsConnected, vpsBootPending, activeIframeServer, activeTab]);
 
   const currentReplayCandle = React.useMemo(() => {
     if (!isReplayActive || candles.length === 0) {
@@ -7374,7 +7380,7 @@ export default function App() {
 
         {/* AUTO SIGNAL & SIGNAL HISTORY (lazily mounted on first visit, then kept warm) */}
         {visitedTabs.has('signals') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'signals' ? '' : 'hidden'}`}>
+          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate mfx-tab-pane ${activeTab === 'signals' ? '' : 'hidden'}`}>
             <SignalsView
               isActive={activeTab === 'signals'}
               currentSymbol={currentSymbol}
@@ -7389,7 +7395,7 @@ export default function App() {
 
         {/* UNIFIED NEWS HUB VIEW (Berita | Kalender | Live TV) (lazily mounted on first visit) */}
         {visitedTabs.has('news') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'news' ? '' : 'hidden'}`}>
+          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate mfx-tab-pane ${activeTab === 'news' ? '' : 'hidden'}`}>
             <NewsHubView
               activeSubTab={newsSubTab}
               onSelectSubTab={setNewsSubTab}
@@ -7410,9 +7416,9 @@ export default function App() {
           </div>
         )}
 
-        {/* MASTERFX JURNAL TRADING (MT4 & MT5 INTEGRATION) */}
-        {activeTab === 'journal' && (
-          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
+        {/* MASTERFX JURNAL TRADING (MT4 & MT5 INTEGRATION) (lazily mounted on first visit, then kept warm) */}
+        {visitedTabs.has('journal') && (
+          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate mfx-tab-pane ${activeTab === 'journal' ? '' : 'hidden'}`}>
             <JournalTradingView
               brokerHmr={activeBrokerHmr}
               onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
@@ -7426,7 +7432,7 @@ export default function App() {
 
         {/* MASTERFX COMMUNITY (OBROLAN & SINYAL TRADER) (lazily mounted on first visit) */}
         {visitedTabs.has('messages') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'messages' ? '' : 'hidden'}`}>
+          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate mfx-tab-pane ${activeTab === 'messages' ? '' : 'hidden'}`}>
             <MessagesView
               isActive={activeTab === 'messages'}
               requestedTab={communityTabRequest}
@@ -7440,7 +7446,7 @@ export default function App() {
 
         {/* AKUN TRADING (METATRADER & SIMULASI BACKTEST) */}
         {activeTab === 'account' && (
-          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
+          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate mfx-tab-pane">
             <BacktestModal
               isOpen={activeTab === 'account'}
               initialView={backtestModalView}

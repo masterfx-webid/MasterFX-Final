@@ -132,7 +132,7 @@ async function buildTradingViewHistoryPayload(url: URL) {
   const symbol = (url.searchParams.get('symbol') || 'XAUUSD').replace(/^bq_/, '').toUpperCase();
   const interval = url.searchParams.get('interval') || '5m';
   const rawLimit = url.searchParams.get('limit');
-  const limit = rawLimit ? Math.max(50, Math.min(100000, Number(rawLimit))) : 50000;
+  const limit = rawLimit ? Math.max(50, Math.floor(Number(rawLimit)) || 50000) : 50000;
   const gran = Number(url.searchParams.get('granularity')) || intervalToGranularitySeconds(interval);
   const endParam = url.searchParams.get('end') || url.searchParams.get('to');
   const startParam = url.searchParams.get('start') || url.searchParams.get('from');

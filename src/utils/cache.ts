@@ -32,6 +32,9 @@ if (typeof window !== 'undefined') {
 const MAX_MEM_CACHE_ENTRIES = 108;
 export const memCache = new Map<string, Candle[]>();
 const pendingSaveTimers = new Map<string, any>();
+// Track keys whose full history has been hydrated from IndexedDB (distinguishes 300-bar localStorage cold-boot slices from full IDB history)
+const idbHydratedKeys = new Set<string>();
+const lastLocalStorageStamp = new Map<string, string>();
 // Track arrays already validated & deduplicated for their target granularity to prevent O(N) re-cloning on reads
 const verifiedCleanArrays = new WeakMap<Candle[], number>();
 
@@ -179,10 +182,20 @@ export async function warmMemoryCacheFromDb(): Promise<void> {
       const slice = allKeys.slice(i, i + BATCH_SIZE);
       for (const key of slice) {
         if (memCache.size >= MAX_MEM_CACHE_ENTRIES) break;
-        if (memCache.has(key)) continue;
+        if (idbHydratedKeys.has(key)) continue;
         const candles = await getFromIndexedDb(key);
-        if (candles && candles.length > 0 && !memCache.has(key)) {
-          setMemCacheEntry(key, candles);
+        idbHydratedKeys.add(key);
+        if (candles && candles.length > 0) {
+          const curMem = memCache.get(key);
+          if (!curMem || curMem.length === 0) {
+            setMemCacheEntry(key, candles);
+          } else if (candles[0].time < curMem[0].time || candles.length > curMem.length) {
+            const granMatch = key.match(/_(\d+)$/);
+            const gran = granMatch ? Number(granMatch[1]) : undefined;
+            const merged = mergeCandleArrays(candles, curMem, gran);
+            if (gran && gran > 0) verifiedCleanArrays.set(merged, gran);
+            setMemCacheEntry(key, merged);
+          }
         }
       }
     }
@@ -622,8 +635,14 @@ export function saveCandlesCache(symbolId: string, granularity: number, candles:
   const cacheKey = `${CACHE_PREFIX}${symbolId}_${granularity}`;
   const existing = memCache.get(cacheKey);
 
-  // Protect against overwriting a deep dataset with a short slice:
-  if (existing && existing.length > candlesToStore.length && candlesToStore.length < 100) {
+  // ALWAYS preserve strictly older bars already loaded in memory (regardless of batch size!)
+  if (
+    existing &&
+    existing.length > 0 &&
+    candlesToStore.length > 0 &&
+    (existing[0].time < candlesToStore[0].time ||
+      (existing.length > candlesToStore.length && candlesToStore.length < 100))
+  ) {
     if (verifiedCleanArrays.get(existing) === granularity || isCandlesMatchingGranularity(existing, granularity)) {
       candlesToStore = mergeCandleArrays(existing, candlesToStore, granularity);
       if (granularity > 60) {
@@ -650,27 +669,61 @@ export function saveCandlesCache(symbolId: string, granularity: number, candles:
     pendingSaveTimers.delete(cacheKey);
 
     const scheduleFlush = () => {
-      const flushPersist = () => {
+      const flushPersist = async () => {
         if (idleScheduler.getIsInteracting()) {
           setTimeout(scheduleFlush, 400);
           return;
         }
-        // 1. Asynchronously save full deep dataset to IndexedDB
-        saveToIndexedDb(cacheKey, symbolId, granularity, candlesToStore).catch(() => {});
+        let dataToPersist = memCache.get(cacheKey) || candlesToStore;
+        // If IndexedDB hasn't been hydrated yet for this key, merge with any deeper stored history
+        // so a short/recent batch NEVER overwrites older history saved locally in IndexedDB!
+        if (!idbHydratedKeys.has(cacheKey)) {
+          try {
+            const idbExisting = await getFromIndexedDb(cacheKey);
+            idbHydratedKeys.add(cacheKey);
+            if (
+              idbExisting &&
+              idbExisting.length > 0 &&
+              dataToPersist.length > 0 &&
+              idbExisting[0].time < dataToPersist[0].time &&
+              isCandlesMatchingGranularity(idbExisting, granularity)
+            ) {
+              dataToPersist = mergeCandleArrays(idbExisting, dataToPersist, granularity);
+              if (granularity > 60) {
+                dataToPersist = deduplicateCollidingBarsClient(dataToPersist, granularity);
+              }
+              verifiedCleanArrays.set(dataToPersist, granularity);
+              setMemCacheEntry(cacheKey, dataToPersist);
+            }
+          } catch {
+            // ignore
+          }
+        }
+        // 1. Asynchronously save full deep dataset (NO truncation cap) to IndexedDB
+        saveToIndexedDb(cacheKey, symbolId, granularity, dataToPersist).catch(() => {});
 
-        // 2. Save light compact slice (latest 300 bars) to localStorage for cold boot
+        // 2. Save light compact slice (latest 300 bars) to localStorage ONLY when tail changed
         try {
-          const lightSlice = candlesToStore.slice(-300);
-          localStorage.setItem(cacheKey, JSON.stringify(lightSlice));
+          const lastBar = dataToPersist[dataToPersist.length - 1];
+          const stamp = `${lastBar?.time || 0}:${lastBar?.close || 0}:${dataToPersist.length >= 300 ? 300 : dataToPersist.length}`;
+          if (lastLocalStorageStamp.get(cacheKey) !== stamp) {
+            lastLocalStorageStamp.set(cacheKey, stamp);
+            const lightSlice = dataToPersist.slice(-300);
+            localStorage.setItem(cacheKey, JSON.stringify(lightSlice));
+          }
         } catch {
-          // Quota exceeded or private mode, safely ignored as IndexedDB holds data
+          // Quota exceeded or private mode, safely ignored as IndexedDB holds full data
         }
       };
 
       if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-        (window as any).requestIdleCallback(flushPersist, { timeout: 2500 });
+        (window as any).requestIdleCallback(() => {
+          void flushPersist();
+        }, { timeout: 2500 });
       } else {
-        setTimeout(flushPersist, 0);
+        setTimeout(() => {
+          void flushPersist();
+        }, 0);
       }
     };
 
@@ -763,28 +816,34 @@ export function loadCandlesCache(
 }
 
 /**
- * Asynchronously loads cached candles from IndexedDB if not in memory.
+ * Asynchronously loads the FULL cached candles from IndexedDB (never returning just a 300-bar localStorage slice).
  */
 export async function loadCandlesCacheAsync(
   symbolId: string,
   granularity: number
 ): Promise<Candle[] | null> {
-  const sync = loadCandlesCache(symbolId, granularity);
-  if (sync && sync.length >= 10) return sync;
-
   const cacheKey = `${CACHE_PREFIX}${symbolId}_${granularity}`;
+  const sync = loadCandlesCache(symbolId, granularity);
+  // Only short-circuit if this key has already been hydrated from IndexedDB
+  if (idbHydratedKeys.has(cacheKey) && sync && sync.length >= 10) return sync;
+
   const idbData = await getFromIndexedDb(cacheKey);
+  idbHydratedKeys.add(cacheKey);
   if (idbData && idbData.length >= 10) {
     let finalData = idbData;
     if (!isCandlesMatchingGranularity(finalData, granularity)) {
       if (granularity > 60) {
         finalData = aggregateCandlesToTimeframe(finalData, granularity);
         if (!isCandlesMatchingGranularity(finalData, granularity)) {
-          return null;
+          return sync && sync.length >= 10 ? sync : null;
         }
       } else {
-        return null;
+        return sync && sync.length >= 10 ? sync : null;
       }
+    }
+    const curMem = memCache.get(cacheKey);
+    if (curMem && curMem.length > 0 && isCandlesMatchingGranularity(curMem, granularity)) {
+      finalData = mergeCandleArrays(finalData, curMem, granularity);
     }
     if (granularity > 60) {
       finalData = deduplicateCollidingBarsClient(finalData, granularity);
@@ -793,7 +852,7 @@ export async function loadCandlesCacheAsync(
     setMemCacheEntry(cacheKey, finalData);
     return finalData;
   }
-  return null;
+  return sync && sync.length >= 10 ? sync : null;
 }
 
 /**
