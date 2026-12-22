@@ -40,6 +40,7 @@ import {
 } from './constants/symbols';
 import { biquoteService } from './services/biquoteService';
 import {
+  CALENDAR_IMPACT_STORAGE_KEY,
   fetchEconomicEvents,
   getInitialEconomicEvents,
   getSavedCalendarImpactFilter,
@@ -55,6 +56,7 @@ import { IndicatorModal } from './components/IndicatorModal';
 import { PwaInstallModal } from './components/PwaInstallModal';
 import { ServerIframeOverlay } from './components/ServerIframeOverlay';
 import {
+  BRIDGE_STORAGE_UPDATED_EVENT,
   getActiveIframeServer,
   getHostCapabilities,
   getPreloadingIframeServer,
@@ -3307,6 +3309,126 @@ export default function App() {
     saveCalendarImpactFilter(next);
     setCalendarImpactFilter(next);
     setChartEconomicSheetState(null);
+  }, []);
+
+  // Apply live cross-server / cross-tab synced settings immediately without reloading
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onBridgeStorageUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ keys?: string[] }>).detail;
+      const keys = Array.isArray(detail?.keys) ? detail.keys : [];
+      if (keys.length === 0) return;
+
+      const keySet = new Set(keys);
+
+      if (keySet.has(STORAGE_KEY_SETTINGS)) {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              const merged: ChartSettings = { ...DEFAULT_CHART_SETTINGS, ...parsed };
+              setChartSettings((prev) =>
+                JSON.stringify(prev) === JSON.stringify(merged) ? prev : merged
+              );
+            }
+          }
+        } catch {
+          // ignore malformed settings JSON
+        }
+      }
+
+      if (keySet.has('smc_mtf_settings')) {
+        try {
+          const raw = localStorage.getItem('smc_mtf_settings');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              setSmcSettings((prev) => {
+                const merged: SmcMtfSettings = { ...prev, ...parsed };
+                return JSON.stringify(prev) === JSON.stringify(merged) ? prev : merged;
+              });
+            }
+          }
+        } catch {
+          // ignore malformed SMC settings JSON
+        }
+      }
+
+      if (keySet.has(STORAGE_KEY_GRANULARITY)) {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY_GRANULARITY);
+          const parsed = raw ? parseInt(raw, 10) : NaN;
+          if (Number.isFinite(parsed) && parsed > 0) {
+            setGranularity((prev) => (prev === parsed ? prev : parsed));
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (keySet.has(STORAGE_KEY_SYMBOL) || keySet.has(STORAGE_KEY_SYMBOL_INFO)) {
+        try {
+          const nextSym = resolveInitialSavedSymbol();
+          if (nextSym?.id) {
+            setCurrentSymbol((prev) => (prev.id === nextSym.id ? prev : nextSym));
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (keySet.has(CALENDAR_IMPACT_STORAGE_KEY)) {
+        const nextFilter = getSavedCalendarImpactFilter();
+        setCalendarImpactFilter((prev) => (prev === nextFilter ? prev : nextFilter));
+      }
+
+      if (keySet.has('masterfx_pen_magnet_mode')) {
+        try {
+          const raw = localStorage.getItem('masterfx_pen_magnet_mode');
+          if (raw === 'off' || raw === 'weak' || raw === 'strong') {
+            setMagnetMode((prev) => (prev === raw ? prev : raw));
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (keySet.has('masterfx_stay_in_drawing_mode')) {
+        try {
+          const raw = localStorage.getItem('masterfx_stay_in_drawing_mode');
+          if (raw === 'true' || raw === 'false') {
+            const nextBool = raw === 'true';
+            setStayInDrawingMode((prev) => (prev === nextBool ? prev : nextBool));
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (keySet.has('masterfx_backtest_account_v1')) {
+        try {
+          const nextAcct = loadBacktestAccount();
+          setBacktestAccount((prev) =>
+            JSON.stringify(prev) === JSON.stringify(nextAcct) ? prev : nextAcct
+          );
+        } catch {
+          // ignore
+        }
+      }
+
+      if (keySet.has('masterfx_trading_mode_v1')) {
+        try {
+          const nextMode = journalService.getTradingMode();
+          setTradingMode((prev) => (prev === nextMode ? prev : nextMode));
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    window.addEventListener(BRIDGE_STORAGE_UPDATED_EVENT, onBridgeStorageUpdated);
+    return () => window.removeEventListener(BRIDGE_STORAGE_UPDATED_EVENT, onBridgeStorageUpdated);
   }, []);
 
   const handleSelectChartEconomicEvents = useCallback(

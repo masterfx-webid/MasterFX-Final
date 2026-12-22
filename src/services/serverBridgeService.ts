@@ -672,7 +672,216 @@ export function subscribeHostCapabilities(
   };
 }
 
+export interface HostKeyUpdatePayload {
+  storage: 'local' | 'session';
+  key: string;
+  value: string | null;
+}
+
+const SYNC_BROADCAST_CHANNEL_NAME = 'masterfx_server_sync_v1';
+const hostKeyUpdateListeners = new Set<(payload: HostKeyUpdatePayload) => void>();
+let hostSyncChannel: BroadcastChannel | null = null;
+let hostBridgeInstalled = false;
 let isApplyingBridgeSync = false;
+
+function getHostSyncChannel(): BroadcastChannel | null {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null;
+  if (!hostSyncChannel) {
+    try {
+      hostSyncChannel = new BroadcastChannel(SYNC_BROADCAST_CHANNEL_NAME);
+    } catch {
+      return null;
+    }
+  }
+  return hostSyncChannel;
+}
+
+export function runWithBridgeSyncSuppressed<T>(fn: () => T): T {
+  const prev = isApplyingBridgeSync;
+  isApplyingBridgeSync = true;
+  try {
+    return fn();
+  } finally {
+    isApplyingBridgeSync = prev;
+  }
+}
+
+export function postHostKeyUpdateToTabs(payload: HostKeyUpdatePayload): void {
+  const ch = getHostSyncChannel();
+  if (!ch) return;
+  try {
+    ch.postMessage({
+      type: 'MFX_TAB_KEY_UPDATE',
+      storage: payload.storage,
+      key: payload.key,
+      value: payload.value,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+function notifyHostKeyUpdateListeners(payload: HostKeyUpdatePayload): void {
+  hostKeyUpdateListeners.forEach((cb) => {
+    try {
+      cb(payload);
+    } catch {
+      // ignore
+    }
+  });
+}
+
+export function subscribeHostKeyUpdates(
+  cb: (payload: HostKeyUpdatePayload) => void
+): () => void {
+  hostKeyUpdateListeners.add(cb);
+  return () => {
+    hostKeyUpdateListeners.delete(cb);
+  };
+}
+
+export function installHostStorageBridge(): void {
+  if (typeof window === 'undefined' || hostBridgeInstalled) return;
+  if (isRunningInHostBridgeIframe()) return;
+  hostBridgeInstalled = true;
+
+  const origGetItem = Storage.prototype.getItem;
+  const origSetItem = Storage.prototype.setItem;
+  const origRemoveItem = Storage.prototype.removeItem;
+
+  const emitHostUpdate = (
+    storageKind: 'local' | 'session',
+    key: string,
+    value: string | null,
+    alsoTabs = true
+  ) => {
+    const payload: HostKeyUpdatePayload = { storage: storageKind, key, value };
+    notifyHostKeyUpdateListeners(payload);
+    if (alsoTabs && storageKind === 'local') {
+      postHostKeyUpdateToTabs(payload);
+    }
+  };
+
+  Storage.prototype.setItem = function patchedHostSetItem(key: string, value: string) {
+    const nextStr = String(value);
+    const shouldCheck = !isApplyingBridgeSync && isSyncableStorageKey(key);
+    const prevStr = shouldCheck ? origGetItem.call(this, key) : null;
+    origSetItem.call(this, key, value);
+    if (!shouldCheck || prevStr === nextStr) return;
+    const storageKind: 'local' | 'session' | null =
+      this === window.sessionStorage
+        ? 'session'
+        : this === window.localStorage
+          ? 'local'
+          : null;
+    if (!storageKind) return;
+    try {
+      let outboundValue = nextStr;
+      if (storageKind === 'local' && key.startsWith(COMMUNITY_MSG_CACHE_PREFIX)) {
+        const compacted = compactCommunityMessagesJson(
+          outboundValue,
+          COMMUNITY_MSG_MAX_SYNC_VALUE_LEN
+        );
+        if (compacted === null) return;
+        outboundValue = compacted;
+      }
+      emitHostUpdate(storageKind, key, outboundValue, true);
+    } catch {
+      // ignore
+    }
+  };
+
+  Storage.prototype.removeItem = function patchedHostRemoveItem(key: string) {
+    const shouldCheck = !isApplyingBridgeSync && isSyncableStorageKey(key);
+    const existed = shouldCheck ? origGetItem.call(this, key) !== null : false;
+    origRemoveItem.call(this, key);
+    if (!shouldCheck || !existed) return;
+    const storageKind: 'local' | 'session' | null =
+      this === window.sessionStorage
+        ? 'session'
+        : this === window.localStorage
+          ? 'local'
+          : null;
+    if (!storageKind) return;
+    try {
+      emitHostUpdate(storageKind, key, null, true);
+    } catch {
+      // ignore
+    }
+  };
+
+  const applyExternalTabUpdate = (
+    storageKind: 'local' | 'session',
+    key: string,
+    rawValue: string | null,
+    writeToStorage: boolean
+  ) => {
+    if (!isSyncableStorageKey(key)) return;
+    const storageObj =
+      storageKind === 'session' ? window.sessionStorage : window.localStorage;
+    let changed = false;
+    let finalValue: string | null = rawValue;
+
+    if (writeToStorage) {
+      runWithBridgeSyncSuppressed(() => {
+        try {
+          if (rawValue === null) {
+            if (storageObj.getItem(key) !== null) {
+              storageObj.removeItem(key);
+              changed = true;
+            }
+          } else {
+            const prev = storageObj.getItem(key);
+            const merged =
+              storageKind === 'session'
+                ? rawValue
+                : mergeBridgeStorageValue(key, prev, rawValue);
+            finalValue = merged;
+            if (prev !== merged) {
+              storageObj.setItem(key, merged);
+              changed = true;
+            }
+          }
+        } catch {
+          // ignore
+        }
+      });
+    } else {
+      changed = true;
+    }
+
+    if (changed) {
+      dispatchBridgeStorageUpdated([key]);
+      notifyHostKeyUpdateListeners({ storage: storageKind, key, value: finalValue });
+    }
+  };
+
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (!event.key || !isSyncableStorageKey(event.key)) return;
+    const storageKind: 'local' | 'session' | null =
+      event.storageArea === window.sessionStorage
+        ? 'session'
+        : event.storageArea === window.localStorage
+          ? 'local'
+          : null;
+    if (!storageKind) return;
+    applyExternalTabUpdate(storageKind, event.key, event.newValue, false);
+  });
+
+  const ch = getHostSyncChannel();
+  if (ch) {
+    ch.addEventListener('message', (event: MessageEvent) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object' || data.type !== 'MFX_TAB_KEY_UPDATE') return;
+      const key = typeof data.key === 'string' ? data.key : '';
+      const storageKind: 'local' | 'session' =
+        data.storage === 'session' ? 'session' : 'local';
+      const val =
+        data.value === null || data.value === undefined ? null : String(data.value);
+      applyExternalTabUpdate(storageKind, key, val, true);
+    });
+  }
+}
 
 function applySyncedSnapshot(
   snapshot: BrowserBridgeSnapshot,

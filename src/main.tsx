@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   installChildStorageBridge,
+  installHostStorageBridge,
   isRunningInHostBridgeIframe,
   waitForHostBridgeHandshake,
 } from './services/serverBridgeService';
@@ -104,9 +105,13 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 }
 
 async function bootstrap() {
-  if (typeof window !== 'undefined' && isRunningInHostBridgeIframe()) {
-    await waitForHostBridgeHandshake(550);
-    installChildStorageBridge();
+  if (typeof window !== 'undefined') {
+    if (isRunningInHostBridgeIframe()) {
+      await waitForHostBridgeHandshake(550);
+      installChildStorageBridge();
+    } else {
+      installHostStorageBridge();
+    }
   }
 
   const { default: App } = await import('./App.tsx');

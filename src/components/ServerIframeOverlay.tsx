@@ -16,18 +16,22 @@ import {
   collectBrowserBridgeSnapshot,
   detectHostStandalonePwa,
   dispatchBridgeStorageUpdated,
+  installHostStorageBridge,
   isCriticalAccountKey,
   isSyncableStorageKey,
   isTrustedMasterFxOrigin,
   MASTERFX_SERVERS,
   MasterFxServerItem,
   mergeBridgeStorageValue,
+  postHostKeyUpdateToTabs,
   preconnectServerOrigins,
   RightEdgeObstructionBand,
+  runWithBridgeSyncSuppressed,
   ServerPreloadStatus,
   setActiveIframeServer,
   setServerPreloadStatus,
   startPreloadingIframeServer,
+  subscribeHostKeyUpdates,
   subscribeServerPreloadStatus,
 } from '../services/serverBridgeService';
 import { collectRightEdgeObstructions, solveSafeRightEdgeTop } from '../utils/rightEdgeLayout';
@@ -319,25 +323,27 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
         try {
           let nextRelayValue: string | null = null;
           let changed = false;
-          if (data.value === null || data.value === undefined) {
-            if (storageObj.getItem(key) !== null) {
-              storageObj.removeItem(key);
-              changed = true;
+          runWithBridgeSyncSuppressed(() => {
+            if (data.value === null || data.value === undefined) {
+              if (storageObj.getItem(key) !== null) {
+                storageObj.removeItem(key);
+                changed = true;
+              }
+              nextRelayValue = null;
+            } else {
+              const prev = storageObj.getItem(key);
+              const rawIncoming = String(data.value);
+              const merged =
+                storageKind === 'session'
+                  ? rawIncoming
+                  : mergeBridgeStorageValue(key, prev, rawIncoming);
+              if (prev !== merged) {
+                storageObj.setItem(key, merged);
+                changed = true;
+              }
+              nextRelayValue = merged;
             }
-            nextRelayValue = null;
-          } else {
-            const prev = storageObj.getItem(key);
-            const rawIncoming = String(data.value);
-            const merged =
-              storageKind === 'session'
-                ? rawIncoming
-                : mergeBridgeStorageValue(key, prev, rawIncoming);
-            if (prev !== merged) {
-              storageObj.setItem(key, merged);
-              changed = true;
-            }
-            nextRelayValue = merged;
-          }
+          });
           cachedSnapRef.current = null;
           if (changed) {
             dispatchBridgeStorageUpdated([key]);
@@ -667,9 +673,35 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
           // ignore
         }
       });
+      if (payload.storage === 'local') {
+        postHostKeyUpdateToTabs(payload);
+      }
     },
     []
   );
+
+  // Sync changes made directly on Home (or another same-origin tab) to all mounted server iframes
+  useEffect(() => {
+    installHostStorageBridge();
+    return subscribeHostKeyUpdates((payload) => {
+      frameWindowsRef.current.forEach((win) => {
+        if (!win) return;
+        try {
+          win.postMessage(
+            {
+              type: 'MFX_BRIDGE_KEY_UPDATE',
+              storage: payload.storage,
+              key: payload.key,
+              value: payload.value,
+            },
+            '*'
+          );
+        } catch {
+          // ignore
+        }
+      });
+    });
+  }, []);
 
   const handleReadyStateChange = useCallback((serverId: string, ready: boolean) => {
     if (Boolean(readyMapRef.current[serverId]) === ready) return;
