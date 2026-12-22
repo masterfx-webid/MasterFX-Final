@@ -1354,89 +1354,15 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
                   <path
                     d={seg.d}
                     fill="none"
-                    stroke={seg.strong ? '#ea580c' : 'rgba(234, 88, 12, 0.58)'}
-                    strokeWidth={Math.max(1.1, seg.strokeWidth * 0.76)}
+                    stroke={seg.strong ? 'rgba(234, 88, 12, 0.85)' : 'rgba(234, 88, 12, 0.5)'}
+                    strokeWidth={Math.max(1.05, seg.strokeWidth * 0.72)}
                     strokeLinecap="round"
-                    strokeDasharray={seg.level === 'trunk' ? '7 18' : '9 24'}
+                    strokeDasharray="18 34"
                     className="mfx-mindmap-flow"
                     style={{ animationDelay: `${seg.delay * 1.4}s` }}
                   />
                 )}
               </g>
-            );
-          })}
-
-          {tree.joints.map((pt) => {
-            if (pt.kind === 'head') {
-              return (
-                <g key={pt.id}>
-                  <circle
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={5}
-                    fill="none"
-                    stroke={pt.strong ? '#ea580c' : '#fb923c'}
-                    strokeWidth={1.1}
-                    opacity={0.46}
-                    className="mfx-mindmap-anchor-ring"
-                    style={{
-                      transformBox: 'fill-box',
-                      transformOrigin: 'center',
-                      animationDelay: `${pt.delay}s`,
-                    }}
-                  />
-                  <circle cx={pt.x} cy={pt.y} r={pt.r} fill={pt.strong ? '#ea580c' : '#fb923c'} />
-                </g>
-              );
-            }
-
-            if (pt.kind === 'fork') {
-              return (
-                <motion.circle
-                  key={pt.id}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={pt.r}
-                  fill={pt.strong ? '#ea580c' : '#94a3b8'}
-                  initial={{ scale: 0, opacity: 0 }}
-                  animate={{ scale: 1, opacity: pt.strong ? 0.9 : 0.7 }}
-                  transition={{ duration: 0.24, delay: pt.delay }}
-                />
-              );
-            }
-
-            if (pt.kind === 'bud') {
-              return (
-                <motion.circle
-                  key={pt.id}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={pt.r}
-                  fill="#fb923c"
-                  initial={{ scale: 0, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 0.6 }}
-                  transition={{ duration: 0.28, delay: pt.delay }}
-                  className="mfx-mindmap-bud-sway"
-                  style={{
-                    transformBox: 'fill-box',
-                    transformOrigin: 'center',
-                    animationDelay: `${pt.delay * 2}s`,
-                  }}
-                />
-              );
-            }
-
-            return (
-              <motion.circle
-                key={pt.id}
-                cx={pt.x}
-                cy={pt.y}
-                r={pt.r}
-                fill={pt.strong ? '#ea580c' : '#fb923c'}
-                initial={{ scale: 0, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                transition={{ duration: 0.22, delay: pt.delay }}
-              />
             );
           })}
         </svg>
