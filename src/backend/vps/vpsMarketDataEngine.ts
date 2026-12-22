@@ -1275,7 +1275,10 @@ export class VpsMarketDataEngine extends EventEmitter {
       return;
     }
 
-    if (bucketTime === lastCandle.time) {
+    if (
+      bucketTime === lastCandle.time ||
+      (gran > 60 && bucketTime > lastCandle.time && bucketTime - lastCandle.time < gran * 0.7)
+    ) {
       lastCandle.high = Math.max(lastCandle.high, price);
       lastCandle.low = Math.min(lastCandle.low, price);
       lastCandle.close = price;

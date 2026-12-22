@@ -746,8 +746,12 @@ export class BiquoteService {
     const gran = Math.max(1, this.currentGranularity);
     const bucketTime = getTimeframeBucket(epoch, gran);
 
-    if (this.currentCandle && bucketTime < this.currentCandle.time) {
-      // Prevent regressing backward in time on slight server/client clock skew; update current candle in-place
+    if (
+      this.currentCandle &&
+      (bucketTime < this.currentCandle.time ||
+        (gran > 60 && bucketTime - this.currentCandle.time < gran * 0.7))
+    ) {
+      // Prevent regressing backward on clock skew or creating phantom bars from broker/UTC bucket offsets
       this.currentCandle.high = Math.max(this.currentCandle.high, price);
       this.currentCandle.low = Math.min(this.currentCandle.low, price);
       this.currentCandle.close = price;

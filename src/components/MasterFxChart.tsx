@@ -13999,10 +13999,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           return;
         }
 
-        // Compute live bar (apply Heikin Ashi smoothing when active)
+        // Compute live bar from the reconciled tail in candlesRef (never emit a misaligned raw timestamp that was merged into prevLast)
         const tailRaw = candlesRef.current[candlesRef.current.length - 1];
-        const sourceBar =
-          tailRaw && tailRaw.time === candleAktif.time ? tailRaw : candleAktif;
+        const sourceBar = tailRaw || candleAktif;
         let activeBar: TransformedCandle = {
           time: sourceBar.time as UTCTimestamp,
           open: sourceBar.open,
