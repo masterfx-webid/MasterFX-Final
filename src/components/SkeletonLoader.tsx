@@ -514,10 +514,10 @@ export const ChartCanvasSkeleton: React.FC<{
 }> = ({ bottomOffset = 0, topOffset = 0, isFullscreen = false }) => {
   const dynamicBottomPadding =
     bottomOffset > 0
-      ? `${bottomOffset + 14}px`
+      ? `${bottomOffset + 48}px`
       : isFullscreen
-      ? 'calc(84px + env(safe-area-inset-bottom, 0px))'
-      : 'calc(148px + env(safe-area-inset-bottom, 0px))';
+      ? 'calc(112px + env(safe-area-inset-bottom, 0px))'
+      : 'calc(176px + env(safe-area-inset-bottom, 0px))';
   const dynamicTopPadding =
     topOffset > 0
       ? `${topOffset + 12}px`
