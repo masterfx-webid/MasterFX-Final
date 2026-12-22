@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import masterfxRobotMascot from '../assets/images/masterfx_robot_mascot_1797854287952.jpg';
+import masterfxRobotMascot from '../assets/images/masterfx_robot_mascot_transparent.png';
 import {
   AutoSignalBbmaConfig,
   AutoSignalBeTriggerMode,
@@ -7593,23 +7593,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   ? `Strategi Robot (${activeStrategyCount} aktif)`
                   : 'Strategi Robot'
               }
-              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] p-[2px] flex items-center justify-center cursor-pointer active:scale-95 transition-transform ${
-                activeStrategyCount > 0
-                  ? 'ring-1 ring-[#ea580c]/35'
-                  : ''
-              }`}
+              className="pointer-events-auto relative w-[52px] h-[52px] p-0 border-0 bg-transparent shadow-none flex items-center justify-center cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:outline-none"
             >
-              <span className="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#ffffff] dark:bg-[#1e222d]">
-                <span className="relative block w-full h-full scale-[1.06] pointer-events-none select-none">
-                  <img
-                    src={masterfxRobotMascot}
-                    alt="Karakter Anime Robot MasterFX"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover select-none pointer-events-none"
-                  />
-                  <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-left" />
-                  <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-right" />
-                </span>
+              <span className="relative block w-full h-full pointer-events-none select-none">
+                <img
+                  src={masterfxRobotMascot}
+                  alt="Karakter Anime Robot MasterFX"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain select-none pointer-events-none drop-shadow-[0_2px_6px_rgba(15,23,42,0.18)] dark:drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
+                />
+                <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-left" />
+                <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-right" />
               </span>
               {activeStrategyCount > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] border border-[#ffffff] dark:border-[#1e222d] text-[9.5px] font-mono-num font-bold flex items-center justify-center tabular-nums">
