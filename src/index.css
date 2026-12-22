@@ -812,7 +812,6 @@ a.fintech-card:active {
 }
 
 .fintech-pill-primary {
-  position: relative;
   overflow: hidden;
   background-color: #ea580c;
   border: 1px solid #ea580c;

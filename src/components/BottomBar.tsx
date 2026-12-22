@@ -1,5 +1,4 @@
 import React, { useRef, useCallback, useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   NavigationTab,
@@ -115,6 +114,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
   const [notifSnap, setNotifSnap] = useState<NotificationStateSnapshot>(() => notificationService.getState());
   const [pushBusy, setPushBusy] = useState<boolean>(false);
   const [pushErrorToast, setPushErrorToast] = useState<string | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
   const aiButtonRef = useRef<HTMLButtonElement | null>(null);
   const toolsScrollRef = useRef<HTMLDivElement | null>(null);
   const [aiBubbleAnchor, setAiBubbleAnchor] = useState<{
@@ -136,13 +136,15 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
 
     const updateAnchor = () => {
       rafId = 0;
+      const barEl = barRef.current;
       const btn = aiButtonRef.current;
-      if (!btn) {
+      if (!barEl || !btn) {
         setAiBubbleAnchor(null);
         return;
       }
+      const barRect = barEl.getBoundingClientRect();
       const rect = btn.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) {
+      if (barRect.width === 0 || rect.width === 0 || rect.height === 0) {
         setAiBubbleAnchor(null);
         return;
       }
@@ -154,13 +156,13 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
           return;
         }
       }
-      const btnCenterX = rect.left + rect.width / 2;
+      const btnCenterX = rect.left - barRect.left + rect.width / 2;
       const minCenter = EDGE_PAD + BUBBLE_HALF_W;
-      const maxCenter = window.innerWidth - EDGE_PAD - BUBBLE_HALF_W;
+      const maxCenter = Math.max(minCenter, barRect.width - EDGE_PAD - BUBBLE_HALF_W);
       const clampedCenter = Math.max(minCenter, Math.min(maxCenter, btnCenterX));
       const left = clampedCenter - BUBBLE_HALF_W;
       const tailLeft = Math.max(12, Math.min(BUBBLE_HALF_W * 2 - 12, btnCenterX - left));
-      const bottom = Math.max(8, window.innerHeight - rect.top + 5);
+      const bottom = Math.max(barRect.height + 2, barRect.bottom - rect.top + 5);
 
       setAiBubbleAnchor((prev) => {
         if (
@@ -188,6 +190,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
 
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleUpdate) : null;
     if (ro) {
+      if (barRef.current) ro.observe(barRef.current);
       if (aiButtonRef.current) ro.observe(aiButtonRef.current);
       if (scrollEl) ro.observe(scrollEl);
     }
@@ -491,6 +494,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
         }`}
       >
         <div
+          ref={barRef}
           id="app_bottom_bar"
           className="pointer-events-auto relative w-full max-w-6xl mx-auto h-[46px] rounded-full fintech-capsule flex items-center justify-between lg:justify-center px-2 sm:px-3 gap-1 sm:gap-2"
         >
@@ -780,47 +784,43 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
               )}
             </div>
           </div>
+          {/* Floating Speech Bubble ("Hallo" + typing dots) anchored inside BottomBar stacking context so modals always cover it */}
+          {onOpenAiAnalysis &&
+            activeTab === 'chart' &&
+            !isMoreOpen &&
+            aiBubbleAnchor && (
+              <button
+                type="button"
+                id="btn_bottom_analisa_ai_bubble"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  triggerHaptic();
+                  onOpenAiAnalysis();
+                }}
+                aria-label="Buka Mentor Trading MasterFX"
+                style={{
+                  left: `${aiBubbleAnchor.left}px`,
+                  bottom: `${aiBubbleAnchor.bottom}px`,
+                }}
+                className="mfx-ai-bubble pointer-events-auto absolute z-[1] h-[22px] min-w-[78px] px-2 rounded-full inline-flex items-center justify-center gap-1 cursor-pointer select-none whitespace-nowrap focus:outline-none focus-visible:outline-none active:scale-95 transition-transform"
+              >
+                <span className="mfx-ai-typing-text text-[10.5px] font-sans font-bold tracking-tight leading-none text-left">
+                  Hallo
+                </span>
+                <span className="inline-flex items-center gap-[2px] shrink-0" aria-hidden="true">
+                  <span className="mfx-ai-typing-dot" style={{ animationDelay: '0ms' }} />
+                  <span className="mfx-ai-typing-dot" style={{ animationDelay: '160ms' }} />
+                  <span className="mfx-ai-typing-dot" style={{ animationDelay: '320ms' }} />
+                </span>
+                <span
+                  aria-hidden="true"
+                  style={{ left: `${aiBubbleAnchor.tailLeft}px` }}
+                  className="mfx-ai-bubble-tail pointer-events-none absolute -bottom-[4px] -translate-x-1/2 w-[7px] h-[7px] rotate-45"
+                />
+              </button>
+            )}
         </div>
       </div>
-
-      {/* Floating Speech Bubble ("Hallo" + typing dots) emerging from the anime AI button */}
-      {typeof document !== 'undefined' &&
-        onOpenAiAnalysis &&
-        activeTab === 'chart' &&
-        !isMoreOpen &&
-        aiBubbleAnchor &&
-        createPortal(
-          <button
-            type="button"
-            id="btn_bottom_analisa_ai_bubble"
-            onClick={(e) => {
-              e.stopPropagation();
-              triggerHaptic();
-              onOpenAiAnalysis();
-            }}
-            aria-label="Buka Mentor Trading MasterFX"
-            style={{
-              left: `${aiBubbleAnchor.left}px`,
-              bottom: `${aiBubbleAnchor.bottom}px`,
-            }}
-            className="mfx-ai-bubble fixed z-[42] h-[22px] min-w-[78px] px-2 rounded-full inline-flex items-center justify-center gap-1 cursor-pointer select-none whitespace-nowrap focus:outline-none focus-visible:outline-none active:scale-95 transition-transform"
-          >
-            <span className="mfx-ai-typing-text text-[10.5px] font-sans font-bold tracking-tight leading-none text-left">
-              Hallo
-            </span>
-            <span className="inline-flex items-center gap-[2px] shrink-0" aria-hidden="true">
-              <span className="mfx-ai-typing-dot" style={{ animationDelay: '0ms' }} />
-              <span className="mfx-ai-typing-dot" style={{ animationDelay: '160ms' }} />
-              <span className="mfx-ai-typing-dot" style={{ animationDelay: '320ms' }} />
-            </span>
-            <span
-              aria-hidden="true"
-              style={{ left: `${aiBubbleAnchor.tailLeft}px` }}
-              className="mfx-ai-bubble-tail pointer-events-none absolute -bottom-[4px] -translate-x-1/2 w-[7px] h-[7px] rotate-45"
-            />
-          </button>,
-          document.body
-        )}
 
       {/* More Actions — TradingView Mobile iOS Bottom Sheet */}
       <AnimatePresence>
