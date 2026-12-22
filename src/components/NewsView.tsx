@@ -705,7 +705,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                   onClick={() => handleRegionChange(opt.id)}
                   className={`h-8 px-2 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.96] flex items-center justify-center gap-1.5 min-w-0 border ${
                     isSelected
-                      ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                      ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
                       : 'border-transparent bg-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
@@ -735,12 +735,12 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
               const count = sentimentCounts[sent];
               const activeClass =
                 sent === 'bullish'
-                  ? 'bg-[#089981] text-[#ffffff] shadow-[0_3px_10px_rgba(8,153,129,0.28)]'
+                  ? 'bg-[#089981] text-[#ffffff]'
                   : sent === 'bearish'
-                  ? 'bg-[#f23645] text-[#ffffff] shadow-[0_3px_10px_rgba(242,54,69,0.28)]'
+                  ? 'bg-[#f23645] text-[#ffffff]'
                   : sent === 'neutral'
-                  ? 'bg-[#131722] dark:bg-[#e5e5e5] text-[#ffffff] dark:text-[#131722] shadow-[0_3px_10px_rgba(0,0,0,0.2)]'
-                  : 'bg-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]';
+                  ? 'bg-[#131722] dark:bg-[#e5e5e5] text-[#ffffff] dark:text-[#131722]'
+                  : 'bg-[#ea580c] text-[#ffffff]';
               const SentimentIcon =
                 sent === 'bullish'
                   ? TrendingUp
@@ -810,7 +810,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                     onClick={() => setSelectedSourceFilter('all')}
                     className={`h-6 px-2.5 rounded-full border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.96] flex items-center gap-1.5 ${
                       selectedSourceFilter === 'all'
-                        ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff] shadow-[0_2px_8px_rgba(234,88,12,0.28)]'
+                        ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
                         : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#737373] dark:text-[#8a8a8a] hover:border-[#d4d4d4] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                     }`}
                   >
@@ -831,8 +831,8 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
                         onClick={() => setSelectedSourceFilter(sourceItem.name)}
                         className={`group relative overflow-hidden h-9 px-2.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-all active:scale-[0.97] flex items-center justify-between gap-2 min-w-0 last:odd:col-span-2 sm:last:odd:col-span-1 ${
                           isSelected
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.26)]'
-                            : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] shadow-[0_1px_4px_rgba(0,0,0,0.03)] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
+                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                            : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
                         }`}
                       >
                         <NewsSourceLogo

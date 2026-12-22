@@ -748,7 +748,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   onClick={() => setActiveCategoryTab(tab.id)}
                   className={`min-h-[40px] px-3.5 py-1.5 rounded-full flex items-center justify-center gap-2 text-[11.5px] sm:text-xs font-mono-num font-bold whitespace-nowrap transition-all cursor-pointer active:scale-[0.96] ${
                     isCurrent
-                      ? 'bg-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                      ? 'bg-[#ea580c] text-[#ffffff]'
                       : 'text-[#525252] dark:text-[#8a8a8a] hover:bg-[#f0f0f0]/70 dark:hover:bg-[#1e222d] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >

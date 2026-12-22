@@ -520,16 +520,6 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                         className="w-full h-full object-cover will-change-transform"
                       />
 
-                      {/* Subtle one-shot diagonal sheen sweep on card reveal */}
-                      {!prefersReduced && (
-                        <motion.div
-                          aria-hidden="true"
-                          initial={{ x: '-130%', opacity: 0 }}
-                          animate={{ x: '230%', opacity: [0, 0.35, 0] }}
-                          transition={{ duration: 1.15, delay: 0.15, ease: 'easeOut' }}
-                          className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/40 to-transparent"
-                        />
-                      )}
                     </div>
 
                     {/* Live Mini Ticker Tape */}
@@ -858,15 +848,6 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                         className="w-full h-full object-cover will-change-transform"
                       />
 
-                      {!prefersReduced && (
-                        <motion.div
-                          aria-hidden="true"
-                          initial={{ x: '-130%', opacity: 0 }}
-                          animate={{ x: '230%', opacity: [0, 0.3, 0] }}
-                          transition={{ duration: 1.15, delay: 0.2, ease: 'easeOut' }}
-                          className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/35 to-transparent"
-                        />
-                      )}
                     </div>
 
                     {/* 4 Quantitative Proof Metrics with Count-Up */}
@@ -1018,15 +999,6 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                         className="w-full h-full object-cover will-change-transform"
                       />
 
-                      {!prefersReduced && (
-                        <motion.div
-                          aria-hidden="true"
-                          initial={{ x: '-130%', opacity: 0 }}
-                          animate={{ x: '230%', opacity: [0, 0.35, 0] }}
-                          transition={{ duration: 1.15, delay: 0.15, ease: 'easeOut' }}
-                          className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/40 to-transparent"
-                        />
-                      )}
                     </div>
 
                     <motion.div
@@ -1216,19 +1188,6 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                 whileTap={prefersReduced ? undefined : { scale: 0.96 }}
                 className={`pointer-events-auto relative h-[48px] flex items-center gap-1.5 px-6 rounded-full transition-colors cursor-pointer overflow-hidden group shrink-0 whitespace-nowrap ${BTN_PRIMARY_FINTECH}`}
               >
-                {!prefersReduced && (
-                  <motion.span
-                    aria-hidden="true"
-                    animate={{ x: ['-140%', '240%'] }}
-                    transition={{
-                      duration: 2.2,
-                      repeat: Infinity,
-                      repeatDelay: 2.6,
-                      ease: 'easeInOut',
-                    }}
-                    className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/30 to-transparent"
-                  />
-                )}
                 <span className="relative z-10 flex items-center gap-1.5 font-sans font-black uppercase tracking-wider text-xs sm:text-sm leading-none antialiased whitespace-nowrap">
                   Mulai
                   <ArrowRight className="w-3.5 h-3.5 stroke-[1] group-hover:translate-x-0.5 transition-transform shrink-0" />

@@ -563,7 +563,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         onClick={() => setMasterfxCategoryFilter(tab.id)}
                         className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer ${
                           active
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
                             : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
                         }`}
                       >
@@ -590,7 +590,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         onClick={() => setMasterfxCategoryFilter(tab.id)}
                         className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer ${
                           active
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
                             : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
                         }`}
                       >
@@ -635,8 +635,8 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       onClick={() => void handleSelectMasterfxModel(m.id)}
                       className={`w-full rounded-2xl border p-3.5 text-left transition-all active:scale-[0.988] cursor-pointer flex flex-col gap-2.5 ${
                         isSelected
-                          ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#ea580c] shadow-[0_4px_16px_rgba(234,88,12,0.14)]'
-                          : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] shadow-[0_2px_10px_rgba(0,0,0,0.03)] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
+                          ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#ea580c]'
+                          : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
                       }`}
                     >
                       {/* Row 1: Brand Symbol, Model Name & Selection Indicator */}

@@ -520,7 +520,7 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
                   <div className="relative w-14 h-14 rounded-2xl fintech-subcard flex items-center justify-center">
                     <MasterFxBrandLogo size="md" rounded="none" showBg={false} tight />
                     {!loadTimedOut && (
-                      <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center shadow">
+                      <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center">
                         <Loader2 className="w-3 h-3 animate-spin" />
                       </span>
                     )}
@@ -1172,7 +1172,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                         onClick={() => handleSelectServerFromPanel(srv)}
                         className={`h-[60px] px-3 rounded-2xl border flex items-center justify-center gap-1.5 transition-colors select-none cursor-pointer active:scale-[0.98] ${
                           active
-                            ? 'fintech-pill-active shadow-[0_8px_18px_-6px_rgba(234,88,12,0.4)]'
+                            ? 'fintech-pill-active'
                             : isPreparing
                               ? 'bg-[#ea580c]/10 border-[#ea580c] text-[#ea580c] dark:text-[#fb923c]'
                               : 'fintech-subcard hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5]'
@@ -1206,7 +1206,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                   <button
                     type="button"
                     onClick={activeServer ? handleExitToHost : () => setIsPanelOpen(false)}
-                    className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 sm:px-6 rounded-full bg-[#131722] dark:bg-[#ffffff] border border-[#131722] dark:border-[#ffffff] text-[#ffffff] dark:text-[#131722] font-bold text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all font-mono-num whitespace-nowrap shrink-0 shadow-[0_10px_24px_-6px_rgba(18,17,16,0.35)]"
+                    className="pointer-events-auto relative h-[48px] sm:h-[50px] px-5 sm:px-6 rounded-full bg-[#131722] dark:bg-[#ffffff] border border-[#131722] dark:border-[#ffffff] text-[#ffffff] dark:text-[#131722] font-bold text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all font-mono-num whitespace-nowrap shrink-0"
                   >
                     <Home className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span>Home</span>

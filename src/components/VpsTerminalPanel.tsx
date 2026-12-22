@@ -1066,7 +1066,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
         className={
           isFullscreen
             ? 'flex-1 w-full flex flex-col min-h-0 bg-[#ffffff] dark:bg-[#131722]'
-            : 'w-full max-w-4xl h-[min(86dvh,720px)] rounded-2xl sm:rounded-3xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] shadow-2xl flex flex-col overflow-hidden'
+            : 'w-full max-w-4xl h-[min(86dvh,720px)] rounded-2xl sm:rounded-3xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] flex flex-col overflow-hidden'
         }
         style={
           !isFullscreen && viewportBox
@@ -1332,7 +1332,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
           {showHelpSheet && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute inset-2 sm:inset-3 z-40 rounded-xl border border-[#2d3543] bg-[#0f1318]/96 flex flex-col overflow-hidden shadow-2xl"
+              className="absolute inset-2 sm:inset-3 z-40 rounded-xl border border-[#2d3543] bg-[#0f1318]/96 flex flex-col overflow-hidden"
             >
               <div className="px-3 py-2 border-b border-[#252c37] flex items-center justify-between gap-2 shrink-0">
                 <div className="min-w-0">
@@ -1410,7 +1410,7 @@ export const VpsTerminalPanel: React.FC<VpsTerminalPanelProps> = ({
                 handleScrollToBottom();
               }}
               aria-label="Gulir ke bagian paling bawah terminal"
-              className="absolute right-3 bottom-3 z-30 h-8 px-3 rounded-full border border-[#10b981]/55 bg-[#0f1720]/92 text-[#6ee7b7] shadow-lg flex items-center gap-1.5 text-[10.5px] font-mono-num font-bold cursor-pointer active:scale-95 transition-transform"
+              className="absolute right-3 bottom-3 z-30 h-8 px-3 rounded-full border border-[#10b981]/55 bg-[#0f1720]/92 text-[#6ee7b7] flex items-center gap-1.5 text-[10.5px] font-mono-num font-bold cursor-pointer active:scale-95 transition-transform"
             >
               <ArrowDown className="w-3.5 h-3.5" />
               <span>Ke Bawah</span>

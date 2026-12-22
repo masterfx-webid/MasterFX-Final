@@ -123,7 +123,7 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
             exit={{ y: 48, opacity: 0, scale: 0.98 }}
             transition={{ type: 'spring', damping: 30, stiffness: 360 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-lg max-h-[88dvh] flex flex-col rounded-t-[24px] sm:rounded-[24px] fintech-sheet overflow-hidden shadow-2xl"
+            className="relative w-full max-w-lg max-h-[88dvh] flex flex-col rounded-t-[24px] sm:rounded-[24px] fintech-sheet overflow-hidden"
           >
 
             {/* Floating Split-Capsule Header */}
@@ -304,7 +304,7 @@ export const RobotRiskConfirmModal: React.FC<RobotRiskConfirmModalProps> = ({
                   transition={{ duration: 0.28, ease: 'easeOut' }}
                   className={`pointer-events-auto relative overflow-hidden h-[48px] sm:h-[50px] px-5 sm:px-6 rounded-full text-[11px] sm:text-xs font-mono-num font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 tabular-nums ${
                     isReady
-                      ? 'bg-[#089981] hover:bg-[#059669] active:scale-[0.98] text-[#ffffff] shadow-md shadow-[#089981]/25 cursor-pointer'
+                      ? 'bg-[#089981] hover:bg-[#059669] active:scale-[0.98] text-[#ffffff] cursor-pointer'
                       : 'fintech-capsule text-[#737373] dark:text-[#8a8a8a] cursor-not-allowed'
                   }`}
                 >

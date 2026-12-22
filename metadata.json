@@ -1,6 +1,6 @@
 {
   "name": "MasterFX Final",
-  "description": "Imported from GitHub: masterfx-webid/MasterFX-FiX",
+  "description": "Charting pasar finansial real-time dengan Smart Money Concepts (SMC), Order Block, dan likuiditas institusi.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

@@ -967,7 +967,7 @@ export const IndicatorStrategyPage: React.FC<IndicatorStrategyPageProps> = ({
                     <motion.span
                       layoutId="strategy-main-tab-bg"
                       transition={{ type: 'spring', stiffness: 440, damping: 36 }}
-                      className="absolute inset-0 rounded-xl bg-[#ffffff] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] shadow-xs"
+                      className="absolute inset-0 rounded-xl bg-[#ffffff] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45]"
                     />
                   )}
                   <span className="relative z-10 flex items-center gap-1.5">

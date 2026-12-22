@@ -458,7 +458,7 @@ const DateRangeModal: React.FC<DateRangeModalProps> = ({
                           onClick={() => handlePickDay(cell.iso)}
                           className={`relative z-10 w-8 h-8 rounded-full text-[12px] font-mono-num tabular-nums flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed ${
                             isStart || isEnd
-                              ? 'bg-[#ea580c] text-[#ffffff] font-extrabold shadow-[0_2px_8px_rgba(234,88,12,0.35)]'
+                              ? 'bg-[#ea580c] text-[#ffffff] font-extrabold'
                               : isDisabled
                                 ? 'text-[#e5e5e5] dark:text-[#404040]'
                                 : !cell.inMonth
@@ -525,7 +525,7 @@ const DateRangeModal: React.FC<DateRangeModalProps> = ({
                     onApply(draftStart, draftEnd);
                     onClose();
                   }}
-                  className="pointer-events-auto relative flex-1 h-[46px] sm:h-[48px] px-5 rounded-full bg-[#ea580c] hover:bg-[#d94d07] active:scale-[0.98] text-[#ffffff] font-mono-num font-black text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 shadow-[0_8px_20px_-6px_rgba(234,88,12,0.55)] cursor-pointer transition-all whitespace-nowrap"
+                  className="pointer-events-auto relative flex-1 h-[46px] sm:h-[48px] px-5 rounded-full bg-[#ea580c] hover:bg-[#d94d07] active:scale-[0.98] text-[#ffffff] font-mono-num font-black text-[11px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
                 >
                   <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
                   <span>Terapkan</span>
@@ -611,7 +611,7 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
                   onClick={() => onChangePeriodMode(tab.id)}
                   className={`h-8 px-1 sm:px-2.5 rounded-full text-[10px] sm:text-xs font-sans font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.96] flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 ${
                     isSelected
-                      ? 'bg-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                      ? 'bg-[#ea580c] text-[#ffffff]'
                       : 'text-[#404040] dark:text-[#e5e5e5] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
@@ -694,7 +694,7 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
                       onClick={() => onApplyPresetDays(days)}
                       className={`h-7 rounded-lg text-[10.5px] font-mono-num font-bold border cursor-pointer transition-colors whitespace-nowrap ${
                         isActive
-                          ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] border-[#ea580c]/60 shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
+                          ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] border-[#ea580c]/60'
                           : 'bg-[#f0f0f0] dark:bg-[#1e222d] text-[#404040] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#2a2e39] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                       }`}
                     >

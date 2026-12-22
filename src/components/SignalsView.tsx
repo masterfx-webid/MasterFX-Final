@@ -4509,7 +4509,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 }}
                 className={`relative overflow-hidden group w-full flex flex-col gap-3 p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer select-none ${
                   isGoldChampion
-                    ? 'fintech-subcard border-[#d97706]/55 dark:border-[#fbbf24]/45 shadow-[0_6px_20px_-10px_rgba(180,83,9,0.22)] dark:shadow-[0_8px_22px_-10px_rgba(0,0,0,0.55)]'
+                    ? 'fintech-subcard border-[#d97706]/55 dark:border-[#fbbf24]/45'
                     : isEnabled
                       ? 'fintech-subcard border-[#ea580c]/40 dark:border-[#fb923c]/40'
                       : 'fintech-subcard opacity-95 hover:opacity-100'
@@ -4518,7 +4518,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 {isGoldChampion && (
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-0 h-[2px] z-10 bg-gradient-to-r from-[#d97706]/70 via-[#f59e0b]/90 to-[#d97706]/40 dark:from-[#fbbf24]/60 dark:via-[#fde68a]/85 dark:to-[#fbbf24]/40"
+                    className="pointer-events-none absolute inset-x-0 top-0 h-[2px] z-10 bg-[#f59e0b]"
                   />
                 )}
 
@@ -4766,10 +4766,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             onClick={handleToggleMtAutoTrade}
             className={`relative w-24 h-24 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 border-2 ${
               mtAutoEnabled
-                ? 'bg-[#089981] border-[#059669] text-[#ffffff] shadow-lg shadow-[#089981]/25'
+                ? 'bg-[#089981] border-[#059669] text-[#ffffff]'
                 : !isMtConnected || isMtInvestor
-                  ? 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#ea580c]/45 text-[#ea580c] dark:text-[#fb923c] ring-8 ring-[#ea580c]/10 hover:border-[#ea580c]'
-                  : 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#363a45] text-[#525252] dark:text-[#e5e5e5] ring-8 ring-[#e5e5e5]/25 dark:ring-[#2a2e39]/35 hover:border-[#089981]/55 hover:text-[#059669]'
+                  ? 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#ea580c]/45 text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]'
+                  : 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#363a45] text-[#525252] dark:text-[#e5e5e5] hover:border-[#089981]/55 hover:text-[#059669]'
             }`}
           >
             <MasterFxBrandLogo
@@ -4781,7 +4781,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               accentColor={mtAutoEnabled ? '#fb923c' : '#ea580c'}
               className={`transition-all duration-200 ${
                 mtAutoEnabled
-                  ? 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.22)]'
+                  ? ''
                   : !isMtConnected || isMtInvestor
                     ? 'text-[#131722] dark:text-[#e5e5e5] opacity-95'
                     : 'text-[#131722] dark:text-[#e5e5e5] opacity-75 grayscale-[25%]'

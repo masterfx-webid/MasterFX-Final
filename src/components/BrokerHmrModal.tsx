@@ -102,7 +102,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
             exit={{ opacity: 0, y: 20, scale: 0.985 }}
             transition={{ type: 'spring', damping: 30, stiffness: 360, mass: 0.9 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative z-10 w-full sm:max-w-lg max-h-[88dvh] sm:mx-4 flex flex-col rounded-t-2xl sm:rounded-2xl fintech-sheet text-[#131722] dark:text-[#e5e5e5] overflow-hidden shadow-2xl"
+            className="relative z-10 w-full sm:max-w-lg max-h-[88dvh] sm:mx-4 flex flex-col rounded-t-2xl sm:rounded-2xl fintech-sheet text-[#131722] dark:text-[#e5e5e5] overflow-hidden"
           >
             {/* Subtle Ledger Texture */}
 
@@ -340,7 +340,7 @@ export const BrokerHmrModal: React.FC<BrokerHmrModalProps> = ({
                         onClose();
                         onOpenMetaTraderSettings();
                       }}
-                      className={`pointer-events-auto relative h-[48px] sm:h-[50px] px-4 sm:px-5 rounded-full ${BTN_PRIMARY_FINTECH} shadow-md shadow-[#ea580c]/20 font-mono-num font-black text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center whitespace-nowrap ${
+                      className={`pointer-events-auto relative h-[48px] sm:h-[50px] px-4 sm:px-5 rounded-full ${BTN_PRIMARY_FINTECH} font-mono-num font-black text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center whitespace-nowrap ${
                         onOpenCalendar ? 'flex-1' : 'w-full'
                       }`}
                     >

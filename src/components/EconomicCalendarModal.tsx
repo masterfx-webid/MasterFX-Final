@@ -754,7 +754,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                 onClick={() => setIsImpactDropdownOpen((prev) => !prev)}
                 className={`h-10 min-w-[98px] sm:min-w-[122px] px-2.5 sm:px-3 rounded-xl border flex items-center justify-between gap-1.5 sm:gap-2 text-xs font-sans font-semibold cursor-pointer transition-colors ${
                   isImpactDropdownOpen
-                    ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border-[#ea580c]/60 shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
+                    ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border-[#ea580c]/60'
                     : 'bg-[#f0f0f0] dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/45'
                 }`}
               >
@@ -838,7 +838,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                   onClick={() => handleSelectTimeTab(tab.id)}
                   className={`${tab.layout} h-8 px-1.5 md:px-2 rounded-full text-[10.5px] md:text-[11px] font-sans font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.96] flex items-center justify-center gap-1 min-w-0 ${
                     isSelected
-                      ? 'bg-[#ea580c] text-[#ffffff] shadow-[0_3px_10px_rgba(234,88,12,0.28)]'
+                      ? 'bg-[#ea580c] text-[#ffffff]'
                       : 'text-[#404040] dark:text-[#e5e5e5] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                   }`}
                 >
@@ -883,7 +883,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
               }
               className={`h-8 px-2.5 text-[11px] font-sans font-semibold border rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
                 pairOnly
-                  ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#363a45] shadow-[0_1px_2px_rgba(18,17,16,0.06)]'
+                  ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#363a45]'
                   : 'bg-[#f0f0f0] dark:bg-[#1e222d] text-[#404040] dark:text-[#e5e5e5] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/45 hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >

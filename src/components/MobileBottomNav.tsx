@@ -118,7 +118,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
                 <motion.span
                   layoutId={isInline ? 'mfx-bottom-nav-inline-pill' : 'mfx-bottom-nav-pill'}
                   transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                  className="absolute inset-0 rounded-full bg-[#ea580c] shadow-[0_3px_12px_rgba(234,88,12,0.32)]"
+                  className="absolute inset-0 rounded-full bg-[#ea580c]"
                 />
               )}
               <span className="relative z-10 inline-flex items-center justify-center shrink-0">

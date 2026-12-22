@@ -314,7 +314,7 @@ export const SaveDrawingTemplateModal: React.FC<SaveDrawingTemplateModalProps> =
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-sm rounded-2xl border shadow-2xl overflow-hidden ${surfaceCls}`}
+        className={`w-full max-w-sm rounded-2xl border overflow-hidden ${surfaceCls}`}
       >
         <div
           className={`px-4 py-3 border-b ${dividerCls} flex items-center justify-between gap-2 ${
