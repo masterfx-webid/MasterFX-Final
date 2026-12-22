@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { VoiceState } from '../services/voiceRecognitionService';
+import { speechService } from '../services/speechService';
 
 export interface AnimeSingleAssistantVisualizerProps {
   voiceState: VoiceState;
@@ -67,8 +68,7 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
     };
   }, []);
 
-  // Authentic Japanese anime syllabic lip-sync loop
-  // Rhythms oscillate naturally like human speech (vowels open, consonants part, pauses close)
+  // Strict real-audio lip-sync loop: mouth ONLY opens while TTS audio is genuinely playing
   useEffect(() => {
     let running = true;
 
@@ -76,27 +76,40 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
       if (!running) return;
 
       const elapsed = (time - startTimeRef.current) / 1000;
+      const isRealAudioPlaying = speechService.isAudioPlaying();
 
-      if (voiceState === 'speaking') {
-        // Multi-frequency natural speech harmonic cadence (~4.3 Hz primary syllabic pace)
-        const osc1 = Math.sin(elapsed * 26) * 0.5 + 0.5; // primary syllable wave
-        const osc2 = Math.sin(elapsed * 12.5) * 0.5 + 0.5; // phrasing cadence
-        const osc3 = Math.cos(elapsed * 38) * 0.5 + 0.5; // articulation variation
+      if (isRealAudioPlaying) {
+        const outputLevel = speechService.getOutputAudioLevel();
 
-        const cadence = osc1 * 0.55 + osc2 * 0.3 + osc3 * 0.15; // range 0 to 1
-
-        // Modulate with speech volume if available, or maintain dynamic natural speech envelope
-        const volumeWeight = audioLevel > 0.02 ? Math.min(1, Math.max(0.35, audioLevel * 2.3)) : 0.82;
-        const mouthIntensity = cadence * volumeWeight;
-
-        if (mouthIntensity < 0.22) {
-          setVisemeFrame(0); // closed (natural micro-pause)
-        } else if (mouthIntensity < 0.52) {
-          setVisemeFrame(1); // parted (soft consonants / light syllables)
-        } else if (mouthIntensity < 0.82) {
-          setVisemeFrame(2); // open (normal expressive vowels)
+        if (outputLevel === 0) {
+          // Real silence / pause between words inside audio -> close mouth immediately
+          setVisemeFrame(0);
         } else {
-          setVisemeFrame(3); // wide (volume peak / wide vowels)
+          // Multi-frequency subtle syllabic articulation scaled directly by actual audio energy
+          const osc1 = Math.sin(elapsed * 26) * 0.5 + 0.5;
+          const osc2 = Math.sin(elapsed * 12.5) * 0.5 + 0.5;
+          const osc3 = Math.cos(elapsed * 38) * 0.5 + 0.5;
+          const cadence = osc1 * 0.55 + osc2 * 0.3 + osc3 * 0.15;
+
+          const effectiveLevel =
+            outputLevel > 0
+              ? outputLevel
+              : 0.55 + cadence * 0.45; // used only when audio is confirmed playing without Web Audio analyser
+
+          const mouthIntensity =
+            outputLevel > 0
+              ? effectiveLevel * (0.62 + cadence * 0.55)
+              : cadence * 0.82;
+
+          if (mouthIntensity < 0.14) {
+            setVisemeFrame(0); // closed
+          } else if (mouthIntensity < 0.4) {
+            setVisemeFrame(1); // parted
+          } else if (mouthIntensity < 0.72) {
+            setVisemeFrame(2); // open
+          } else {
+            setVisemeFrame(3); // wide
+          }
         }
       } else {
         setVisemeFrame(0);
@@ -111,7 +124,7 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
       running = false;
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     };
-  }, [voiceState, audioLevel, currentAiSentence]);
+  }, [voiceState]);
 
   return (
     <div
@@ -141,8 +154,8 @@ export const AnimeSingleAssistantVisualizer: React.FC<AnimeSingleAssistantVisual
           referrerPolicy="no-referrer"
         />
 
-        {/* Dynamic Lip-Sync Mouth Overlay (100% Seamless Native Anime Visemes) */}
-        {voiceState === 'speaking' && (
+        {/* Dynamic Lip-Sync Mouth Overlay (rendered strictly while real TTS audio is audible) */}
+        {visemeFrame > 0 && (
           <div
             className="absolute pointer-events-none select-none"
             style={{

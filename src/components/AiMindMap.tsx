@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ChatMessage } from '../services/prexzyAiService';
 import { aiConfigService } from '../services/aiConfigService';
@@ -25,6 +25,7 @@ interface RecommendationCandidate {
   label: string;
   query: string;
   priority: NodePriority;
+  isPrimary: boolean;
   source: 'ai' | 'synthesized';
   sizeTier: NodeSizeTier;
 }
@@ -47,10 +48,6 @@ interface TopicRecommendationPool {
   }>;
 }
 
-/**
- * Actionable AI-recommended follow-up prompts keyed by conversation theme.
- * Notice every item is a helpful NEXT analytical step from the AI — never a raw echo of user chat.
- */
 const TOPIC_POOLS: TopicRecommendationPool[] = [
   {
     key: 'scalping',
@@ -209,7 +206,7 @@ const TOPIC_POOLS: TopicRecommendationPool[] = [
       },
       {
         key: 'rec-struct-hold',
-        label: 'Batas swing yang wajib bertahan',
+        label: 'Batas swing yang bertahan',
         query: `Level swing mana yang harus bertahan agar bias ${sym} tidak batal?`,
         priority: 'normal',
       },
@@ -247,7 +244,7 @@ const TOPIC_POOLS: TopicRecommendationPool[] = [
       },
       {
         key: 'rec-news-safe',
-        label: 'Waktu aman hindari volatilitas',
+        label: 'Waktu aman hindari news',
         query: `Kapan jam rawan news yang sebaiknya dihindari untuk ${sym}?`,
         priority: 'normal',
       },
@@ -293,7 +290,6 @@ const TOPIC_POOLS: TopicRecommendationPool[] = [
   },
 ];
 
-// Casual greetings, acknowledgments, banter, or off-topic chat (never echoed or ranked as trading topics)
 const CHIT_CHAT_REGEX =
   /^(halo+|hai+|hi+|hello+|p+|tes+|test|oke+|ok+|okay|siap+|sip+|baik|mantap|keren|bagus|terima\s*kasih|makasih|thanks?|thank\s*you|sama\s*sama|maaf|ganti\s*topik|kita\s*ganti\s*topik|lanjut|ya+|iya+|gak|tidak|nggak|hmm+|oh+|wah+)\b/i;
 const PERSONAL_BANTER_REGEX =
@@ -303,7 +299,6 @@ function isCasualMessage(text: string): boolean {
   const cleaned = text.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned || cleaned.length < 3) return true;
   if (PERSONAL_BANTER_REGEX.test(cleaned)) return true;
-  // Short ack / greeting with no trading keywords
   const hasTradingKeyword = TOPIC_POOLS.some((p) => p.keywords.test(cleaned));
   if (!hasTradingKeyword && (CHIT_CHAT_REGEX.test(cleaned) || cleaned.split(' ').length <= 3)) {
     return true;
@@ -385,10 +380,6 @@ function detectMatchingTopics(text: string): string[] {
   return matches;
 }
 
-/**
- * Records recognized trading themes (never raw user banter/greetings)
- * so AI recommendations gradually reflect what the user discusses most often.
- */
 export function recordAiMindMapCommand(rawQuery: string, _symbolCode: string): void {
   const cleaned = String(rawQuery || '').replace(/\s+/g, ' ').trim();
   if (!cleaned || isCasualMessage(cleaned)) return;
@@ -409,10 +400,9 @@ export function recordAiMindMapCommand(rawQuery: string, _symbolCode: string): v
 }
 
 function assignSizeTier(priority: NodePriority, index: number, total: number): NodeSizeTier {
-  if (total === 1) return 'lg';
+  if (total === 1 || index === 0) return 'lg';
   if (priority === 'high' && index < 2) return 'lg';
   if (priority === 'low' && total >= 4) return 'sm';
-  if (index === 0) return 'lg';
   if (total >= 6 && index >= total - 2) return 'sm';
   return 'md';
 }
@@ -447,15 +437,12 @@ function buildStarterRecommendations(sym: string): RecommendationCandidate[] {
   return defaults.map((d, idx) => ({
     id: d.key,
     ...d,
+    isPrimary: idx === 0,
     source: 'synthesized',
     sizeTier: assignSizeTier(d.priority, idx, defaults.length),
   }));
 }
 
-/**
- * Instant, domain-intelligent recommendation synthesis from conversation themes.
- * Naturally varies total branch count (1 to 7) based on conversation richness and intent.
- */
 function synthesizeRecommendations(
   messages: ChatMessage[],
   sym: string
@@ -473,7 +460,6 @@ function synthesizeRecommendations(
     scores.set(key, (stat.count || 0) * 3.2 + recency);
   }
 
-  // Analyze recent conversation (both user questions AND assistant replies)
   const recentMessages = messages.slice(-14);
   const detectedInSession = new Set<string>();
   let casualCount = 0;
@@ -503,31 +489,25 @@ function synthesizeRecommendations(
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
   const lastIsCasual = lastUserMsg ? isCasualMessage(lastUserMsg) : false;
 
-  // Decide a natural branch count (1 to 7) rather than always forcing 6!
   const topicCount = detectedInSession.size;
   let targetCount = 4;
 
   if (lastIsCasual && tradingUserCount === 0) {
-    // Pure casual banter / greeting — offer just 2 or 3 crisp pivots back to trading
     targetCount = /\b(siap|ok|oke|baik|makasih|terima\s*kasih)\b/i.test(lastUserMsg) ? 2 : 3;
   } else if (lastIsCasual && casualCount >= 2) {
-    // User is taking a light detour after prior trading talk — calm 3 focused suggestions
     targetCount = 3;
   } else if (topicCount === 0) {
     targetCount = 3;
   } else if (topicCount === 1) {
-    // Single focused theme — 3 crisp follow-ups (or 1 when just acknowledging)
     targetCount = /\b(siap|ok|oke|baik|paham|mengerti)\b/i.test(lastUserMsg) ? 1 : 3;
   } else if (topicCount === 2) {
     targetCount = 5;
   } else if (topicCount === 3) {
     targetCount = 6;
   } else {
-    // Rich multi-topic technical conversation — expand to full 7-branch crown!
     targetCount = 7;
   }
 
-  // Rank topic pools by conversation frequency & recency
   const rankedPools = [...TOPIC_POOLS]
     .map((pool) => ({
       pool,
@@ -539,7 +519,6 @@ function synthesizeRecommendations(
   const usedKeys = new Set<string>();
   const usedLabels = new Set<string>();
 
-  // If pure banter, lead with fresh inviting market pivots
   if (lastIsCasual && tradingUserCount === 0) {
     const starterPool = buildStarterRecommendations(sym);
     for (const s of starterPool.slice(0, targetCount)) {
@@ -548,7 +527,6 @@ function synthesizeRecommendations(
       usedLabels.add(s.label.toLowerCase());
     }
   } else {
-    // Interleave top recommendation from each active topic first, then deepen the top theme
     for (let pass = 0; pass < 3 && picks.length < targetCount; pass++) {
       for (const { pool } of rankedPools) {
         if (picks.length >= targetCount) break;
@@ -567,7 +545,9 @@ function synthesizeRecommendations(
     key: item.key,
     label: item.label,
     query: item.query,
-    priority: item.priority,
+    // Keep only #1 as primary highlighted pill so the floating constellation looks refined
+    priority: idx === 0 ? 'high' : item.priority === 'high' ? 'normal' : item.priority,
+    isPrimary: idx === 0,
     source: 'synthesized',
     sizeTier: assignSizeTier(item.priority, idx, arr.length),
   }));
@@ -579,7 +559,6 @@ function parseAiRecommendationsJson(
 ): Array<{ label: string; query: string; priority: NodePriority }> | null {
   if (!rawText || typeof rawText !== 'string') return null;
 
-  // Extract JSON array safely even if wrapped in markdown fences
   const fencedMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fencedMatch ? fencedMatch[1].trim() : rawText.trim();
   const startIdx = candidate.indexOf('[');
@@ -625,31 +604,6 @@ function parseAiRecommendationsJson(
   return clean.length > 0 ? clean : null;
 }
 
-interface TreeSegment {
-  id: string;
-  d: string;
-  strokeWidth: number;
-  level: 'trunk' | 'branch' | 'twig' | 'tendril';
-  strong: boolean;
-  delay: number;
-  animatedFlow?: boolean;
-}
-
-interface TreeJoint {
-  id: string;
-  x: number;
-  y: number;
-  r: number;
-  kind: 'head' | 'fork' | 'tip' | 'bud';
-  strong: boolean;
-  delay: number;
-}
-
-interface TreeGeometry {
-  segments: TreeSegment[];
-  joints: TreeJoint[];
-}
-
 interface SlotLayout {
   left: RecommendationCandidate[];
   crown: RecommendationCandidate | null;
@@ -665,7 +619,6 @@ function distributeSlots(nodes: RecommendationCandidate[]): SlotLayout {
   if (n === 4) return { left: [nodes[0], nodes[2]], crown: null, right: [nodes[1], nodes[3]] };
   if (n === 5) return { left: [nodes[1], nodes[3]], crown: nodes[0], right: [nodes[2], nodes[4]] };
   if (n === 6) return { left: [nodes[1], nodes[0], nodes[4]], crown: null, right: [nodes[2], nodes[3], nodes[5]] };
-  // 7 branches: 3 left, 1 top crown sprig above head, 3 right!
   return {
     left: [nodes[2], nodes[1], nodes[5]],
     crown: nodes[0],
@@ -674,29 +627,24 @@ function distributeSlots(nodes: RecommendationCandidate[]): SlotLayout {
 }
 
 function getSizeClasses(tier: NodeSizeTier, isPrimary: boolean): string {
+  if (isPrimary) {
+    return 'px-3 sm:px-3.5 py-1.5 sm:py-2 text-[9.5px] sm:text-[11px] font-semibold rounded-2xl';
+  }
   if (tier === 'lg') {
-    return isPrimary
-      ? 'px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[9.5px] sm:text-[11px] font-semibold rounded-2xl'
-      : 'px-2.5 sm:px-3 py-1.5 text-[9.5px] sm:text-[10.5px] font-semibold rounded-2xl';
+    return 'px-2.5 sm:px-3 py-1.5 text-[9.5px] sm:text-[10.5px] font-semibold rounded-2xl';
   }
   if (tier === 'md') {
-    return 'px-2 sm:px-2.5 py-1 sm:py-1.5 text-[8.5px] sm:text-[10px] font-medium rounded-xl';
+    return 'px-2.5 sm:px-3 py-1 sm:py-1.5 text-[8.5px] sm:text-[10px] font-medium rounded-xl';
   }
   return 'px-2 sm:px-2.5 py-1 text-[8px] sm:text-[9.5px] font-medium rounded-xl';
 }
 
-function buildCurve(
-  x1: number,
-  y1: number,
-  c1x: number,
-  c1y: number,
-  c2x: number,
-  c2y: number,
-  x2: number,
-  y2: number
-): string {
-  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-}
+const FLOAT_CLASSES = [
+  'mfx-mindmap-float-a',
+  'mfx-mindmap-float-b',
+  'mfx-mindmap-float-c',
+  'mfx-mindmap-float-d',
+] as const;
 
 export interface AiMindMapProps {
   symbolDisplay: string;
@@ -709,9 +657,9 @@ export interface AiMindMapProps {
 }
 
 /**
- * Professional Adaptive AI Mind Map radiating like organic tree branches around the anime head.
- * Displays AI-recommended next commands (NOT raw echoed user input), dynamically varies branch
- * count from 1 to 7 based on conversation context, and wraps longer labels cleanly without clipping.
+ * Floating Adaptive AI Recommendations around the hero anime assistant.
+ * Clean line-free constellation: new options emerge from far behind the assistant
+ * into the foreground, then gently bob up and down smoothly.
  */
 export const AiMindMap: React.FC<AiMindMapProps> = ({
   symbolDisplay,
@@ -722,11 +670,6 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
   onSelectCommand,
   children,
 }) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const avatarStageRef = useRef<HTMLDivElement | null>(null);
-  const nodeRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
-  const [svgSize, setSvgSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-  const [tree, setTree] = useState<TreeGeometry>({ segments: [], joints: [] });
   const [statsTick, setStatsTick] = useState<number>(0);
   const [aiRecsState, setAiRecsState] = useState<{
     fingerprint: string;
@@ -737,7 +680,6 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
     setStatsTick((t) => t + 1);
   }, [updateNonce, symbolDisplay]);
 
-  // Build compact fingerprint of completed conversation messages
   const completedMessages = useMemo(
     () => messages.filter((m) => !m.isTyping && m.content && m.content.trim().length > 0),
     [messages]
@@ -752,14 +694,12 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
     return `${symbolDisplay}:${completedMessages.length}:${tail}`;
   }, [completedMessages, symbolDisplay]);
 
-  // Instant zero-lag smart recommendations synthesized from conversation themes
   const synthesizedNodes = useMemo(
     () => synthesizeRecommendations(completedMessages, symbolDisplay),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [completedMessages, symbolDisplay, statsTick]
   );
 
-  // Silent background call to active AI to generate contextual follow-up recommendations (1 to 7)
   useEffect(() => {
     if (!isOpen || disabled) return;
     if (completedMessages.length < 2) {
@@ -770,7 +710,6 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
     const lastAssistant = [...completedMessages].reverse().find((m) => m.role === 'assistant');
     if (!lastAssistant) return;
 
-    // Check persistent cache first
     const cache = loadCachedAiRecs();
     const cached = cache[symbolDisplay];
     if (
@@ -787,6 +726,7 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
           label: it.label,
           query: it.query,
           priority: it.priority,
+          isPrimary: idx === 0,
           source: 'ai',
           sizeTier: assignSizeTier(it.priority, idx, arr.length),
         })),
@@ -855,6 +795,7 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
             label: it.label,
             query: it.query,
             priority: it.priority,
+            isPrimary: idx === 0,
             source: 'ai',
             sizeTier: assignSizeTier(it.priority, idx, arr.length),
           })),
@@ -879,386 +820,6 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
 
   const layout = useMemo(() => distributeSlots(activeNodes), [activeNodes]);
 
-  const recalcTree = useCallback(() => {
-    const container = containerRef.current;
-    const avatar = avatarStageRef.current;
-    if (!container || !avatar) return;
-
-    const cRect = container.getBoundingClientRect();
-    const aRect = avatar.getBoundingClientRect();
-    if (cRect.width === 0 || cRect.height === 0 || aRect.width === 0 || aRect.height === 0) return;
-
-    const aLeft = aRect.left - cRect.left;
-    const aTop = aRect.top - cRect.top;
-
-    const getEndPoint = (id: string, side: 'left' | 'right' | 'crown'): { x: number; y: number } | null => {
-      const btn = nodeRefs.current.get(id);
-      if (!btn) return null;
-      const r = btn.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) return null;
-      if (side === 'crown') {
-        return {
-          x: r.left - cRect.left + r.width / 2,
-          y: r.bottom - cRect.top + 1,
-        };
-      }
-      return {
-        x: side === 'left' ? r.right - cRect.left + 1 : r.left - cRect.left - 1,
-        y: r.top - cRect.top + r.height / 2,
-      };
-    };
-
-    const segments: TreeSegment[] = [];
-    const joints: TreeJoint[] = [];
-
-    const widthForTier = (tier: NodeSizeTier, strong: boolean) => {
-      if (strong) return 2.1;
-      if (tier === 'lg') return 1.8;
-      if (tier === 'md') return 1.45;
-      return 1.15;
-    };
-
-    const buildSideBranchGroup = (side: 'left' | 'right', items: RecommendationCandidate[]) => {
-      if (items.length === 0) return;
-      const dir = side === 'left' ? -1 : 1;
-      const anchorX = aLeft + aRect.width * (side === 'left' ? 0.27 : 0.73);
-      const anchorY = aTop + aRect.height * (side === 'left' ? 0.29 : 0.28);
-
-      const resolved = items
-        .map((item) => ({ item, pt: getEndPoint(item.id, side) }))
-        .filter((x): x is { item: RecommendationCandidate; pt: { x: number; y: number } } => Boolean(x.pt));
-
-      if (resolved.length === 0) return;
-      const hasStrong = resolved.some((r) => r.item.priority === 'high');
-
-      // Case: single node on this side -> one crisp graceful curved stem directly from headset
-      if (resolved.length === 1) {
-        const { item, pt } = resolved[0];
-        const strong = item.priority === 'high';
-        const spanX = pt.x - anchorX;
-        segments.push({
-          id: `${side}-single`,
-          d: buildCurve(
-            anchorX,
-            anchorY,
-            anchorX + spanX * 0.38,
-            anchorY + (side === 'left' ? -4 : -6),
-            anchorX + spanX * 0.72,
-            pt.y + 2,
-            pt.x,
-            pt.y
-          ),
-          strokeWidth: widthForTier(item.sizeTier, strong),
-          level: 'trunk',
-          strong,
-          delay: side === 'left' ? 0 : 0.05,
-          animatedFlow: true,
-        });
-        joints.push({ id: `${side}-head`, x: anchorX, y: anchorY, r: 2.5, kind: 'head', strong, delay: 0 });
-        joints.push({ id: `${side}-tip-0`, x: pt.x, y: pt.y, r: strong ? 2.8 : 2.3, kind: 'tip', strong, delay: 0.28 });
-
-        // Subtle organic micro-bud sprouting off the stem
-        const budOriginX = anchorX + spanX * 0.48;
-        const budOriginY = (anchorY + pt.y) * 0.5 - 2;
-        const budX = budOriginX + dir * 4;
-        const budY = Math.max(4, budOriginY - 14);
-        segments.push({
-          id: `${side}-single-bud`,
-          d: buildCurve(budOriginX, budOriginY, budOriginX - dir * 1, budOriginY - 6, budX - dir * 2, budY + 4, budX, budY),
-          strokeWidth: 0.9,
-          level: 'tendril',
-          strong: false,
-          delay: 0.24,
-        });
-        joints.push({ id: `${side}-single-bud-dot`, x: budX, y: budY, r: 1.35, kind: 'bud', strong: false, delay: 0.34 });
-        return;
-      }
-
-      // 2 or 3 nodes on this side -> real trunk + fork + tapering branches!
-      const avgEndX = resolved.reduce((s, r) => s + r.pt.x, 0) / resolved.length;
-      const distX = Math.abs(avgEndX - anchorX);
-      const forkDist = Math.max(10, Math.min(20, distX * 0.36));
-      const forkX = anchorX + dir * forkDist;
-      const forkY = anchorY + (side === 'left' ? -1 : -4);
-
-      // Trunk from headset to main fork
-      segments.push({
-        id: `${side}-trunk`,
-        d: buildCurve(
-          anchorX,
-          anchorY,
-          anchorX + dir * (forkDist * 0.42),
-          anchorY - 2,
-          anchorX + dir * (forkDist * 0.72),
-          forkY + 2,
-          forkX,
-          forkY
-        ),
-        strokeWidth: hasStrong ? 2.45 : 2.1,
-        level: 'trunk',
-        strong: hasStrong,
-        delay: side === 'left' ? 0 : 0.05,
-        animatedFlow: true,
-      });
-      joints.push({ id: `${side}-head`, x: anchorX, y: anchorY, r: 2.5, kind: 'head', strong: hasStrong, delay: 0 });
-      joints.push({ id: `${side}-fork`, x: forkX, y: forkY, r: 2.1, kind: 'fork', strong: hasStrong, delay: 0.14 });
-
-      if (resolved.length === 2) {
-        const [top, low] = resolved;
-        // Upper curved bough
-        const topStrong = top.item.priority === 'high';
-        segments.push({
-          id: `${side}-b2-top`,
-          d: buildCurve(
-            forkX,
-            forkY,
-            forkX + (top.pt.x - forkX) * 0.35,
-            forkY - 12,
-            forkX + (top.pt.x - forkX) * 0.7,
-            top.pt.y + 3,
-            top.pt.x,
-            top.pt.y
-          ),
-          strokeWidth: widthForTier(top.item.sizeTier, topStrong),
-          level: 'branch',
-          strong: topStrong,
-          delay: 0.14,
-          animatedFlow: topStrong || top.item.sizeTier === 'lg',
-        });
-        joints.push({ id: `${side}-tip-t`, x: top.pt.x, y: top.pt.y, r: topStrong ? 2.7 : 2.2, kind: 'tip', strong: topStrong, delay: 0.32 });
-
-        // Lower curved limb
-        const lowStrong = low.item.priority === 'high';
-        segments.push({
-          id: `${side}-b2-low`,
-          d: buildCurve(
-            forkX,
-            forkY,
-            forkX + (low.pt.x - forkX) * 0.32,
-            forkY + 12,
-            forkX + (low.pt.x - forkX) * 0.68,
-            low.pt.y - 2,
-            low.pt.x,
-            low.pt.y
-          ),
-          strokeWidth: widthForTier(low.item.sizeTier, lowStrong),
-          level: 'twig',
-          strong: lowStrong,
-          delay: 0.18,
-          animatedFlow: lowStrong,
-        });
-        joints.push({ id: `${side}-tip-l`, x: low.pt.x, y: low.pt.y, r: lowStrong ? 2.5 : 2.0, kind: 'tip', strong: lowStrong, delay: 0.36 });
-
-        // Small organic bud sprout from main fork
-        const budX = forkX + dir * 2;
-        const budY = Math.max(4, forkY - 16);
-        segments.push({
-          id: `${side}-b2-bud`,
-          d: buildCurve(forkX, forkY, forkX - dir * 2, forkY - 7, budX - dir * 1, budY + 4, budX, budY),
-          strokeWidth: 0.9,
-          level: 'tendril',
-          strong: false,
-          delay: 0.28,
-        });
-        joints.push({ id: `${side}-b2-bud-dot`, x: budX, y: budY, r: 1.35, kind: 'bud', strong: false, delay: 0.38 });
-        return;
-      }
-
-      // 3 nodes: Top bough (sub-fork) + Middle limb + Lower sub-twig sprouting off middle limb
-      const [top, mid, low] = resolved;
-
-      // Top crown bough
-      const topStrong = top.item.priority === 'high';
-      const subForkX = forkX + dir * Math.max(4, Math.min(9, Math.abs(top.pt.x - forkX) * 0.24));
-      const subForkY = Math.max(top.pt.y + 8, forkY - 9);
-      segments.push({
-        id: `${side}-top-stem`,
-        d: buildCurve(forkX, forkY, forkX + dir * 2, forkY - 4, subForkX - dir * 1, subForkY + 2, subForkX, subForkY),
-        strokeWidth: topStrong ? 2.0 : 1.6,
-        level: 'branch',
-        strong: topStrong,
-        delay: 0.14,
-      });
-      joints.push({ id: `${side}-top-joint`, x: subForkX, y: subForkY, r: 1.6, kind: 'fork', strong: topStrong, delay: 0.2 });
-      segments.push({
-        id: `${side}-top-twig`,
-        d: buildCurve(
-          subForkX,
-          subForkY,
-          subForkX + (top.pt.x - subForkX) * 0.32,
-          subForkY - 10,
-          subForkX + (top.pt.x - subForkX) * 0.68,
-          top.pt.y + 3,
-          top.pt.x,
-          top.pt.y
-        ),
-        strokeWidth: widthForTier(top.item.sizeTier, topStrong),
-        level: top.item.sizeTier === 'lg' ? 'branch' : 'twig',
-        strong: topStrong,
-        delay: 0.2,
-        animatedFlow: topStrong || top.item.sizeTier === 'lg',
-      });
-      joints.push({ id: `${side}-tip-top`, x: top.pt.x, y: top.pt.y, r: topStrong ? 2.7 : 2.1, kind: 'tip', strong: topStrong, delay: 0.34 });
-
-      // Crown tendril sprout
-      const tBudX = subForkX + dir * 3;
-      const tBudY = Math.max(3, subForkY - 15);
-      segments.push({
-        id: `${side}-bud-top`,
-        d: buildCurve(subForkX, subForkY, subForkX - dir * 1.5, subForkY - 6, tBudX - dir * 2, tBudY + 3, tBudX, tBudY),
-        strokeWidth: 0.9,
-        level: 'tendril',
-        strong: false,
-        delay: 0.3,
-      });
-      joints.push({ id: `${side}-bud-top-dot`, x: tBudX, y: tBudY, r: 1.35, kind: 'bud', strong: false, delay: 0.4 });
-
-      // Middle limb
-      const midStrong = mid.item.priority === 'high';
-      const midSpanX = mid.pt.x - forkX;
-      const midSpanY = mid.pt.y - forkY;
-      segments.push({
-        id: `${side}-mid-limb`,
-        d: buildCurve(
-          forkX,
-          forkY,
-          forkX + midSpanX * 0.35,
-          forkY + midSpanY * 0.2 + 3,
-          forkX + midSpanX * 0.68,
-          mid.pt.y - 2,
-          mid.pt.x,
-          mid.pt.y
-        ),
-        strokeWidth: widthForTier(mid.item.sizeTier, midStrong),
-        level: mid.item.sizeTier === 'lg' ? 'branch' : 'twig',
-        strong: midStrong,
-        delay: 0.16,
-        animatedFlow: midStrong || mid.item.sizeTier === 'lg',
-      });
-      joints.push({ id: `${side}-tip-mid`, x: mid.pt.x, y: mid.pt.y, r: midStrong ? 2.7 : 2.2, kind: 'tip', strong: midStrong, delay: 0.32 });
-
-      // Lower sub-twig sprouting off the middle limb
-      const lowStrong = low.item.priority === 'high';
-      const originX = forkX + midSpanX * 0.22;
-      const originY = forkY + midSpanY * 0.26 + 3;
-      const kneeX = originX + dir * Math.max(4, Math.min(9, Math.abs(low.pt.x - originX) * 0.28));
-      const kneeY = originY + (low.pt.y - originY) * 0.56;
-      segments.push({
-        id: `${side}-low-stem`,
-        d: buildCurve(originX, originY, originX + dir * 2, originY + (kneeY - originY) * 0.5, kneeX - dir * 1.5, kneeY - 3, kneeX, kneeY),
-        strokeWidth: 1.35,
-        level: 'twig',
-        strong: lowStrong,
-        delay: 0.22,
-      });
-      joints.push({ id: `${side}-low-joint`, x: kneeX, y: kneeY, r: 1.45, kind: 'fork', strong: lowStrong, delay: 0.28 });
-      segments.push({
-        id: `${side}-low-twig`,
-        d: buildCurve(
-          kneeX,
-          kneeY,
-          kneeX + (low.pt.x - kneeX) * 0.34,
-          kneeY + 8,
-          kneeX + (low.pt.x - kneeX) * 0.72,
-          low.pt.y - 1,
-          low.pt.x,
-          low.pt.y
-        ),
-        strokeWidth: widthForTier(low.item.sizeTier, lowStrong),
-        level: 'twig',
-        strong: lowStrong,
-        delay: 0.28,
-        animatedFlow: lowStrong,
-      });
-      joints.push({ id: `${side}-tip-low`, x: low.pt.x, y: low.pt.y, r: lowStrong ? 2.3 : 1.9, kind: 'tip', strong: lowStrong, delay: 0.4 });
-
-      // Lower decorative tendril
-      const lBudX = kneeX - dir * 2.5;
-      const lBudY = Math.min(cRect.height - 3, kneeY + 13);
-      segments.push({
-        id: `${side}-bud-low`,
-        d: buildCurve(kneeX, kneeY, kneeX + dir * 1, kneeY + 5, lBudX + dir * 2, lBudY - 3, lBudX, lBudY),
-        strokeWidth: 0.85,
-        level: 'tendril',
-        strong: false,
-        delay: 0.36,
-      });
-      joints.push({ id: `${side}-bud-low-dot`, x: lBudX, y: lBudY, r: 1.25, kind: 'bud', strong: false, delay: 0.46 });
-    };
-
-    buildSideBranchGroup('left', layout.left);
-    buildSideBranchGroup('right', layout.right);
-
-    // Optional Top Crown Branch (for 5-branch or 7-branch organic tree layouts!)
-    if (layout.crown) {
-      const pt = getEndPoint(layout.crown.id, 'crown');
-      if (pt) {
-        const strong = layout.crown.priority === 'high';
-        const crownAnchorX = aLeft + aRect.width * 0.5;
-        const crownAnchorY = aTop + aRect.height * 0.08;
-        segments.push({
-          id: 'crown-stem',
-          d: buildCurve(
-            crownAnchorX,
-            crownAnchorY,
-            crownAnchorX - 4,
-            (crownAnchorY + pt.y) * 0.55,
-            pt.x + 3,
-            (crownAnchorY + pt.y) * 0.42,
-            pt.x,
-            pt.y
-          ),
-          strokeWidth: strong ? 2.05 : 1.65,
-          level: 'trunk',
-          strong,
-          delay: 0.08,
-          animatedFlow: true,
-        });
-        joints.push({
-          id: 'crown-head',
-          x: crownAnchorX,
-          y: crownAnchorY,
-          r: 2.3,
-          kind: 'head',
-          strong,
-          delay: 0.08,
-        });
-        joints.push({
-          id: 'crown-tip',
-          x: pt.x,
-          y: pt.y,
-          r: strong ? 2.7 : 2.2,
-          kind: 'tip',
-          strong,
-          delay: 0.28,
-        });
-      }
-    }
-
-    setSvgSize({ w: Math.round(cRect.width), h: Math.round(cRect.height) });
-    setTree({ segments, joints });
-  }, [layout]);
-
-  useEffect(() => {
-    const raf = requestAnimationFrame(recalcTree);
-    const t1 = window.setTimeout(recalcTree, 90);
-    const t2 = window.setTimeout(recalcTree, 300);
-    const container = containerRef.current;
-    let ro: ResizeObserver | null = null;
-    if (container && typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(() => {
-        recalcTree();
-      });
-      ro.observe(container);
-    }
-    return () => {
-      cancelAnimationFrame(raf);
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-      ro?.disconnect();
-    };
-  }, [recalcTree, isOpen, activeNodes]);
-
   const handleNodeClick = useCallback(
     (item: RecommendationCandidate) => {
       if (disabled) return;
@@ -1270,130 +831,123 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
   const renderNode = (
     item: RecommendationCandidate,
     side: 'left' | 'right' | 'crown',
+    floatIdx: number,
     wrapperClassName = ''
   ) => {
-    const isPrimary = item.priority === 'high';
-    const sizeClasses = getSizeClasses(item.sizeTier, isPrimary);
+    const sizeClasses = getSizeClasses(item.sizeTier, item.isPrimary);
     const alignClass =
       side === 'left' ? 'justify-end' : side === 'right' ? 'justify-start' : 'justify-center';
+    const floatClass = FLOAT_CLASSES[floatIdx % FLOAT_CLASSES.length];
+
+    // Deep-background -> foreground emergence vector pulled from behind the anime assistant
+    const originX = side === 'left' ? 78 : side === 'right' ? -78 : 0;
+    const originY = side === 'crown' ? 74 : 18 + (floatIdx % 2 === 0 ? -8 : 10);
+    const exitX = side === 'left' ? 48 : side === 'right' ? -48 : 0;
+    const exitY = side === 'crown' ? 42 : 10;
 
     return (
-      <div key={item.id} className={`flex ${alignClass} ${wrapperClassName} min-w-0`}>
-        <motion.button
-          ref={(el) => {
-            nodeRefs.current.set(item.id, el);
+      <div
+        key={item.id}
+        className={`flex ${alignClass} ${wrapperClassName} min-w-0`}
+        style={{ perspective: '900px' }}
+      >
+        <motion.div
+          initial={{
+            opacity: 0,
+            scale: 0.22,
+            x: originX,
+            y: originY,
+            zIndex: 1,
+            filter: 'blur(8px)',
           }}
-          type="button"
-          disabled={disabled}
-          onClick={() => handleNodeClick(item)}
-          title={item.query}
-          initial={{ opacity: 0, scale: 0.86, x: side === 'left' ? 8 : side === 'right' ? -8 : 0, y: side === 'crown' ? 8 : 0 }}
-          animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
-          exit={{ opacity: 0, scale: 0.86 }}
-          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-          className={`group relative w-fit max-w-full font-sans text-center leading-[1.22] whitespace-normal break-words transition-[colors,shadow,transform] duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed enabled:active:scale-[0.95] flex items-center justify-center gap-1.5 border ${sizeClasses} ${
-            isPrimary
-              ? 'bg-[#fff9f5] dark:bg-[#231914] border-[#ea580c]/45 dark:border-[#fb923c]/45 text-[#131722] dark:text-[#f5f5f5] enabled:hover:border-[#ea580c] dark:enabled:hover:border-[#fb923c] shadow-[0_3px_14px_rgba(234,88,12,0.12)]'
-              : item.sizeTier === 'lg'
-              ? 'bg-[#ffffff] dark:bg-[#1f232c] border-black/[0.12] dark:border-white/[0.15] text-[#131722] dark:text-[#f0f0f0] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] enabled:hover:border-[#ea580c]/50 shadow-[0_2px_10px_rgba(0,0,0,0.04)]'
-              : 'bg-[#ffffff]/95 dark:bg-[#1b1f27]/95 border-black/[0.08] dark:border-white/[0.1] text-[#333742] dark:text-[#d4d7dd] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] enabled:hover:border-[#ea580c]/40 shadow-[0_1px_6px_rgba(0,0,0,0.03)]'
-          }`}
+          animate={{
+            opacity: 1,
+            scale: 1,
+            x: 0,
+            y: 0,
+            zIndex: 12,
+            filter: 'blur(0px)',
+          }}
+          exit={{
+            opacity: 0,
+            scale: 0.34,
+            x: exitX,
+            y: exitY,
+            zIndex: 1,
+            filter: 'blur(5px)',
+            transition: { duration: 0.34, ease: [0.4, 0, 1, 1] },
+          }}
+          transition={{
+            duration: 0.72,
+            delay: Math.min(0.36, floatIdx * 0.065),
+            ease: [0.16, 1, 0.3, 1],
+            filter: { duration: 0.56, delay: Math.min(0.36, floatIdx * 0.065) },
+            zIndex: { delay: Math.min(0.36, floatIdx * 0.065) + 0.14 },
+          }}
+          className="relative max-w-full"
         >
-          {isPrimary && (
-            <span
-              aria-hidden="true"
-              className="w-1.5 h-1.5 rounded-full bg-[#ea580c] dark:bg-[#fb923c] shrink-0 mfx-mindmap-pulse-dot"
-            />
-          )}
-          <span className="min-w-0 whitespace-normal break-words">{item.label}</span>
-        </motion.button>
+          {/* Continuous GPU-composited smooth up/down float wrapper */}
+          <div
+            className={floatClass}
+            style={{ animationDelay: `${-(floatIdx * 1.15)}s` }}
+          >
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => handleNodeClick(item)}
+              title={item.query}
+              className={`group relative w-fit max-w-full font-sans text-center leading-[1.24] whitespace-normal break-words transition-[colors,shadow,transform,border-color] duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed enabled:hover:scale-[1.04] enabled:active:scale-[0.94] flex items-center justify-center gap-1.5 border backdrop-blur-md ${sizeClasses} ${
+                item.isPrimary
+                  ? 'bg-[#fff9f5]/95 dark:bg-[#231914]/95 border-[#ea580c]/45 dark:border-[#fb923c]/45 text-[#131722] dark:text-[#f5f5f5] enabled:hover:border-[#ea580c] dark:enabled:hover:border-[#fb923c] shadow-[0_8px_24px_rgba(234,88,12,0.14)]'
+                  : 'bg-[#ffffff]/92 dark:bg-[#1c2029]/92 border-black/[0.08] dark:border-white/[0.11] text-[#222631] dark:text-[#e5e7eb] enabled:hover:text-[#ea580c] dark:enabled:hover:text-[#fb923c] enabled:hover:border-[#ea580c]/40 shadow-[0_6px_20px_rgba(15,23,42,0.06)] dark:shadow-[0_6px_20px_rgba(0,0,0,0.3)]'
+              }`}
+            >
+              {item.isPrimary && (
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-[#ea580c] dark:bg-[#fb923c] shrink-0 mfx-mindmap-pulse-dot"
+                />
+              )}
+              <span className="min-w-0 whitespace-normal break-words">{item.label}</span>
+            </button>
+          </div>
+        </motion.div>
       </div>
     );
   };
 
   return (
     <div
-      ref={containerRef}
-      aria-label={`Rekomendasi Mind Map AI untuk ${symbolDisplay}`}
+      aria-label={`Rekomendasi AI untuk ${symbolDisplay}`}
       className="relative z-10 w-full max-w-[600px] mx-auto shrink-0 select-none py-1"
     >
-      {/* Dynamic Multi-Level Organic Tree Branches (supports 1 to 7 recommendations) */}
-      {svgSize.w > 0 && svgSize.h > 0 && tree.segments.length > 0 && (
-        <svg
-          width={svgSize.w}
-          height={svgSize.h}
-          viewBox={`0 0 ${svgSize.w} ${svgSize.h}`}
-          className="absolute inset-0 pointer-events-none z-20 overflow-visible"
-          aria-hidden="true"
-        >
-          {tree.segments.map((seg) => {
-            const baseStroke = seg.strong
-              ? 'rgba(234, 88, 12, 0.54)'
-              : seg.level === 'trunk'
-              ? 'rgba(120, 113, 108, 0.48)'
-              : seg.level === 'branch'
-              ? 'rgba(148, 163, 184, 0.48)'
-              : seg.level === 'twig'
-              ? 'rgba(148, 163, 184, 0.38)'
-              : 'rgba(234, 88, 12, 0.30)';
-
-            return (
-              <g key={seg.id}>
-                <motion.path
-                  d={seg.d}
-                  fill="none"
-                  stroke={baseStroke}
-                  strokeWidth={seg.strokeWidth}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  initial={{ pathLength: 0, opacity: 0.2 }}
-                  animate={{ pathLength: 1, opacity: 1 }}
-                  transition={{ duration: 0.42, delay: seg.delay, ease: [0.22, 1, 0.36, 1] }}
-                />
-                {seg.animatedFlow && (
-                  <path
-                    d={seg.d}
-                    fill="none"
-                    stroke={seg.strong ? 'rgba(234, 88, 12, 0.85)' : 'rgba(234, 88, 12, 0.5)'}
-                    strokeWidth={Math.max(1.05, seg.strokeWidth * 0.72)}
-                    strokeLinecap="round"
-                    strokeDasharray="18 34"
-                    className="mfx-mindmap-flow"
-                    style={{ animationDelay: `${seg.delay * 1.4}s` }}
-                  />
-                )}
-              </g>
-            );
-          })}
-        </svg>
-      )}
-
-      {/* Optional Top Crown Recommendation (appears naturally when 5 or 7 recommendations are active) */}
+      {/* Optional Top Crown Recommendation (appears smoothly from behind the head when 5 or 7 items are active) */}
       <AnimatePresence mode="popLayout">
         {layout.crown && (
-          <div className="relative z-10 w-full flex justify-center -mb-1 sm:-mb-2 px-6 pointer-events-none">
-            <div className="pointer-events-auto max-w-[200px] sm:max-w-[260px]">
-              {renderNode(layout.crown, 'crown')}
+          <div className="relative w-full flex justify-center -mb-1 sm:-mb-2 px-6 pointer-events-none">
+            <div className="pointer-events-auto max-w-[210px] sm:max-w-[270px]">
+              {renderNode(layout.crown, 'crown', 0)}
             </div>
           </div>
         )}
       </AnimatePresence>
 
-      {/* Hero Orbit Stage: Full-size centered anime assistant with Mind Map branches floating around her head */}
-      <div className="relative z-10 w-full flex items-center justify-center min-h-[184px] sm:min-h-[224px]">
-        {/* Center: Hero Anime Assistant Character (large & clear, full tap target) */}
-        <div ref={avatarStageRef} className="relative z-0 flex items-center justify-center shrink-0">
+      {/* Hero Floating Constellation Stage (No branch lines — pure depth-animated floating chips around the anime assistant) */}
+      <div className="relative w-full flex items-center justify-center min-h-[188px] sm:min-h-[228px]">
+        {/* Center: Hero Anime Assistant Character */}
+        <div className="relative z-[5] flex items-center justify-center shrink-0">
           {children}
         </div>
 
-        {/* Left Tree Branches Overlay (positioned strictly along the outer left edge beside her head) */}
+        {/* Left Floating Recommendations */}
         {layout.left.length > 0 && (
-          <div className="pointer-events-none absolute left-0 top-1 bottom-[14%] sm:bottom-[16%] z-10 flex flex-col justify-center gap-2.5 sm:gap-4 w-[108px] min-[400px]:w-[118px] sm:w-[172px]">
+          <div className="pointer-events-none absolute left-0 top-1 bottom-[14%] sm:bottom-[16%] flex flex-col justify-center gap-3 sm:gap-4.5 w-[112px] min-[400px]:w-[124px] sm:w-[178px]">
             <AnimatePresence mode="popLayout">
               {layout.left.map((item, idx) =>
                 renderNode(
                   item,
                   'left',
+                  idx + 1,
                   `pointer-events-auto ${
                     layout.left.length === 3
                       ? idx === 0
@@ -1413,14 +967,15 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
           </div>
         )}
 
-        {/* Right Tree Branches Overlay (positioned strictly along the outer right edge beside her head) */}
+        {/* Right Floating Recommendations */}
         {layout.right.length > 0 && (
-          <div className="pointer-events-none absolute right-0 top-1 bottom-[14%] sm:bottom-[16%] z-10 flex flex-col justify-center gap-2.5 sm:gap-4 w-[108px] min-[400px]:w-[118px] sm:w-[172px]">
+          <div className="pointer-events-none absolute right-0 top-1 bottom-[14%] sm:bottom-[16%] flex flex-col justify-center gap-3 sm:gap-4.5 w-[112px] min-[400px]:w-[124px] sm:w-[178px]">
             <AnimatePresence mode="popLayout">
               {layout.right.map((item, idx) =>
                 renderNode(
                   item,
                   'right',
+                  idx + 4,
                   `pointer-events-auto ${
                     layout.right.length === 3
                       ? idx === 0

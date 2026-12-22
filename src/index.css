@@ -1813,12 +1813,45 @@ html.black .mfx-btn-skeleton::after,
   animation: mfx-mindmap-node-pulse 2.8s ease-in-out infinite;
 }
 
+@keyframes mfx-mindmap-float-y {
+  0%, 100% {
+    transform: translate3d(0, -4.5px, 0);
+  }
+  50% {
+    transform: translate3d(0, 4.5px, 0);
+  }
+}
+
+.mfx-mindmap-float-a {
+  animation: mfx-mindmap-float-y 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.mfx-mindmap-float-b {
+  animation: mfx-mindmap-float-y 4.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.mfx-mindmap-float-c {
+  animation: mfx-mindmap-float-y 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.mfx-mindmap-float-d {
+  animation: mfx-mindmap-float-y 5.4s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mfx-mindmap-flow,
   .mfx-mindmap-hub-ring,
   .mfx-mindmap-anchor-ring,
   .mfx-mindmap-pulse-dot,
-  .mfx-mindmap-bud-sway {
+  .mfx-mindmap-bud-sway,
+  .mfx-mindmap-float-a,
+  .mfx-mindmap-float-b,
+  .mfx-mindmap-float-c,
+  .mfx-mindmap-float-d {
     animation: none !important;
   }
   .mfx-mindmap-hub-ring,

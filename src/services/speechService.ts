@@ -104,6 +104,12 @@ class SpeechService {
   private activeObjectUrl: string | null = null;
   private activeAbortController: AbortController | null = null;
   private activeOnFinish: (() => void) | null = null;
+  private audioPlayingNow = false;
+
+  private audioCtx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private mediaSource: MediaElementAudioSourceNode | null = null;
+  private analyserData: Uint8Array<ArrayBuffer> | null = null;
 
   private speakingListeners = new Set<SpeakingListener>();
   private sentenceListeners = new Set<SentenceListener>();
@@ -111,6 +117,46 @@ class SpeechService {
 
   constructor() {
     this.playbackRate = this.loadSavedPlaybackRate();
+  }
+
+  private ensureAudioContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!this.audioCtx) {
+        this.audioCtx = new AudioCtx();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume().catch(() => {});
+      }
+      return this.audioCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  private ensureAudioAnalyser(): void {
+    if (!this.audioEl) return;
+    const ctx = this.ensureAudioContext();
+    // Only connect MediaElementSource once AudioContext is running so suspended contexts never mute playback
+    if (!ctx || ctx.state !== 'running') return;
+    if (this.mediaSource && this.analyser) return;
+    try {
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.52;
+      const source = ctx.createMediaElementSource(this.audioEl);
+      source.connect(analyser);
+      analyser.connect(ctx.destination);
+      this.mediaSource = source;
+      this.analyser = analyser;
+      this.analyserData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+    } catch {
+      // Ignore if already connected or unsupported
+    }
   }
 
   private loadSavedPlaybackRate(): number {
@@ -181,6 +227,49 @@ class SpeechService {
     return this.speaking;
   }
 
+  /**
+   * Returns true strictly when the TTS <audio> element is actively producing playback
+   * (never while downloading chunks, buffering, paused, muted, or silent).
+   */
+  public isAudioPlaying(): boolean {
+    if (!this.speaking || !this.audioPlayingNow || !this.audioEl) return false;
+    return (
+      !this.audioEl.paused &&
+      !this.audioEl.ended &&
+      !this.audioEl.muted &&
+      this.audioEl.volume > 0 &&
+      this.audioEl.readyState >= 2
+    );
+  }
+
+  /**
+   * Real-time TTS output RMS level (0..1). Returns 0 whenever audio is not actively playing
+   * or during silence; returns -1 only if audio is confirmed playing but Web Audio analyser
+   * couldn't be attached on this browser.
+   */
+  public getOutputAudioLevel(): number {
+    if (!this.isAudioPlaying()) return 0;
+    this.ensureAudioAnalyser();
+    if (this.analyser && this.analyserData && this.audioCtx?.state === 'running') {
+      try {
+        this.analyser.getByteTimeDomainData(this.analyserData);
+        let sumSq = 0;
+        const len = this.analyserData.length;
+        for (let i = 0; i < len; i++) {
+          const normalized = (this.analyserData[i] - 128) / 128;
+          sumSq += normalized * normalized;
+        }
+        const rms = Math.sqrt(sumSq / len);
+        // Scale speech RMS smoothly to 0..1 while clamping low noise floor to 0
+        if (rms < 0.015) return 0;
+        return Math.min(1, rms * 3.8);
+      } catch {
+        return 0;
+      }
+    }
+    return -1;
+  }
+
   public getCurrentSentence(): string {
     return this.currentSentence;
   }
@@ -246,6 +335,7 @@ class SpeechService {
         this.audioEl.preload = 'auto';
         this.audioEl.playbackRate = this.playbackRate;
       }
+      this.ensureAudioContext();
     } catch {
       // ignore
     }
@@ -253,6 +343,7 @@ class SpeechService {
 
   public stop(): void {
     this.runId += 1;
+    this.audioPlayingNow = false;
 
     if (this.activeAbortController) {
       try {
@@ -265,6 +356,10 @@ class SpeechService {
 
     if (this.audioEl) {
       try {
+        this.audioEl.onplaying = null;
+        this.audioEl.onpause = null;
+        this.audioEl.onwaiting = null;
+        this.audioEl.onstalled = null;
         this.audioEl.onended = null;
         this.audioEl.onerror = null;
         this.audioEl.pause();
@@ -529,6 +624,7 @@ class SpeechService {
   private async playAudioBlob(blob: Blob, currentRun: number): Promise<boolean> {
     if (this.runId !== currentRun) return true;
     try {
+      this.audioPlayingNow = false;
       this.cleanupAudioUrl();
       const url = URL.createObjectURL(blob);
       this.activeObjectUrl = url;
@@ -540,19 +636,41 @@ class SpeechService {
       const audio = this.audioEl;
       audio.src = url;
       audio.playbackRate = this.playbackRate;
+      this.ensureAudioAnalyser();
 
       return await new Promise<boolean>((resolve) => {
         const done = (ok: boolean) => {
+          this.audioPlayingNow = false;
+          audio.onplaying = null;
+          audio.onpause = null;
+          audio.onwaiting = null;
+          audio.onstalled = null;
           audio.onended = null;
           audio.onerror = null;
           this.cleanupAudioUrl();
           resolve(ok);
+        };
+        audio.onplaying = () => {
+          if (this.runId === currentRun) {
+            this.audioPlayingNow = true;
+            this.ensureAudioAnalyser();
+          }
+        };
+        audio.onpause = () => {
+          this.audioPlayingNow = false;
+        };
+        audio.onwaiting = () => {
+          this.audioPlayingNow = false;
+        };
+        audio.onstalled = () => {
+          this.audioPlayingNow = false;
         };
         audio.onended = () => done(true);
         audio.onerror = () => done(false);
         audio.play().catch(() => done(false));
       });
     } catch {
+      this.audioPlayingNow = false;
       this.cleanupAudioUrl();
       return false;
     }
