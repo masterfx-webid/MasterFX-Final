@@ -262,7 +262,7 @@ export function installCloudflareLimitFetchObserver(): void {
   const originalFetch = window.fetch.bind(window);
   rawFetchRef = originalFetch;
 
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const observedFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await originalFetch(input, init);
     try {
       const rawUrl =
@@ -328,6 +328,23 @@ export function installCloudflareLimitFetchObserver(): void {
     }
     return response;
   };
+
+  try {
+    const desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+    if (desc?.writable) {
+      window.fetch = observedFetch;
+    } else if (!desc || desc.configurable) {
+      Object.defineProperty(window, 'fetch', {
+        value: observedFetch,
+        configurable: true,
+        writable: true,
+      });
+    }
+    // If fetch is a non-configurable getter-only property (e.g., sandboxed iframes),
+    // skip patching silently — direct reporting in fetchCloudflareUsage/fetchServerStatuses remains active.
+  } catch {
+    // Never fail bootstrap because of a read-only global fetch descriptor
+  }
 }
 
 export function isCloudflareCreditExhausted(
@@ -448,6 +465,20 @@ export async function fetchServerStatuses(
   });
 
   if (!res.ok) {
+    const raw = await res.text().catch(() => '');
+    if (res.status === 429 || isRateLimitBody(raw)) {
+      const domain = typeof window !== 'undefined' ? window.location.hostname : '';
+      const code = extractCloudflareErrorCode(raw);
+      void reportServerLimitDown({
+        domain,
+        httpStatus: res.status,
+        errorCode: code,
+        reason: code
+          ? `Limit Cloudflare Workers Error ${code} (${domain})`
+          : `Limit Cloudflare Workers (${domain})`,
+        creditExhausted: true,
+      });
+    }
     throw new Error(`Gagal memuat status server (HTTP ${res.status})`);
   }
 
