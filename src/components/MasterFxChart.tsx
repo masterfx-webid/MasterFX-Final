@@ -12119,7 +12119,53 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
           const activeBars = sanitizedCandlesRef.current;
           const count = activeBars.length || candlesRef.current.length;
-          if (count > 0 && typeof logicalRange.to === 'number' && Number.isFinite(logicalRange.to) && Number.isFinite(logicalRange.from)) {
+          if (
+            count > 0 &&
+            typeof logicalRange.to === 'number' &&
+            Number.isFinite(logicalRange.to) &&
+            Number.isFinite(logicalRange.from) &&
+            logicalRange.from < logicalRange.to
+          ) {
+            const lastIdx = count - 1;
+            const span = Math.max(8, logicalRange.to - logicalRange.from);
+            const minVisibleBars = Math.min(count, Math.max(4, Math.round(span * 0.12)), 12);
+
+            // Safety guard: never allow the viewport to stay stranded in completely blank void
+            // past the last candle or before the first candle (e.g. from a race in lightweight-charts).
+            if (logicalRange.from > lastIdx + 1 - minVisibleBars || logicalRange.to < minVisibleBars - 1) {
+              const metrics = getResponsiveChartMetrics(
+                containerRef.current?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024)
+              );
+              let clampedFrom: number = Number(logicalRange.from);
+              let clampedTo: number = Number(logicalRange.to);
+              if (clampedFrom > lastIdx + 1 - minVisibleBars) {
+                const maxTo = Math.min(lastIdx + Math.max(metrics.rightOffset + 8, Math.round(span * 0.45)), lastIdx + span - minVisibleBars);
+                clampedTo = maxTo;
+                clampedFrom = clampedTo - span;
+              } else {
+                clampedTo = minVisibleBars - 1;
+                clampedFrom = clampedTo - span;
+              }
+              if (Number.isFinite(clampedFrom) && Number.isFinite(clampedTo) && clampedFrom < clampedTo) {
+                const prevUpdating = isUpdatingDatasetRef.current;
+                isUpdatingDatasetRef.current = true;
+                try {
+                  chart.timeScale().setVisibleLogicalRange({ from: clampedFrom, to: clampedTo });
+                } catch {
+                  // ignore
+                } finally {
+                  isUpdatingDatasetRef.current = prevUpdating;
+                }
+                userVisibleLogicalRangeRef.current = { from: clampedFrom, to: clampedTo };
+                const farRightAfterClamp = clampedTo < count - 3;
+                isUserScrolledAwayRef.current = farRightAfterClamp;
+                showScrollToRealtimeRef.current = farRightAfterClamp;
+                setShowScrollToRealtime((prev) => (prev !== farRightAfterClamp ? farRightAfterClamp : prev));
+                schedulePriceBadgeSync();
+                return;
+              }
+            }
+
             const isFarFromRight = logicalRange.to < count - 3;
             isUserScrolledAwayRef.current = isFarFromRight;
             showScrollToRealtimeRef.current = isFarFromRight;
@@ -13108,7 +13154,24 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             );
             if (curRange && Number.isFinite(curRange.from) && Number.isFinite(curRange.to) && curRange.from < curRange.to) {
               try {
-                chart.timeScale().setVisibleLogicalRange(curRange);
+                const count = sanitizedCandlesRef.current.length;
+                if (count > 0) {
+                  const lastIdx = count - 1;
+                  const span = Math.max(8, curRange.to - curRange.from);
+                  const minVis = Math.min(count, Math.max(4, Math.round(span * 0.15)), 12);
+                  let from = curRange.from;
+                  let to = curRange.to;
+                  if (from > lastIdx + 1 - minVis) {
+                    from = lastIdx + 1 - minVis;
+                    to = from + span;
+                  } else if (to < minVis - 1) {
+                    to = minVis - 1;
+                    from = to - span;
+                  }
+                  chart.timeScale().setVisibleLogicalRange({ from, to });
+                } else {
+                  chart.timeScale().setVisibleLogicalRange(curRange);
+                }
               } catch {
                 // ignore
               }
@@ -13576,10 +13639,32 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         } catch {
           currentVisibleRange = null;
         }
-        // Always prefer the live visible range from the chart over any potentially stale ref
         const savedRange = preservedCutRange || savedReplayRangeRef.current || null;
         const baseRange = savedRange || currentVisibleRange || userVisibleLogicalRangeRef.current;
         savedReplayRangeRef.current = null;
+
+        // Snapshot previous bars and timestamp anchor BEFORE setData overwrites series indices
+        const prevBars = sanitizedCandlesRef.current;
+        const prevBarsLen = prevBars.length;
+        let prevAnchor: { time: number; span: number; offsetFromCenter: number } | null = null;
+        if (
+          prevBarsLen > 0 &&
+          baseRange &&
+          Number.isFinite(baseRange.from) &&
+          Number.isFinite(baseRange.to) &&
+          baseRange.from < baseRange.to
+        ) {
+          const centerLogical = (baseRange.from + baseRange.to) / 2;
+          const anchorIdx = Math.max(0, Math.min(prevBarsLen - 1, Math.round(centerLogical)));
+          const anchorBar = prevBars[anchorIdx];
+          if (anchorBar && anchorBar.time > 0) {
+            prevAnchor = {
+              time: anchorBar.time,
+              span: Math.max(8, baseRange.to - baseRange.from),
+              offsetFromCenter: baseRange.to - anchorIdx,
+            };
+          }
+        }
 
         // Suppress range-change event triggers while updating data
         isUpdatingDatasetRef.current = true;
@@ -13755,6 +13840,44 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               });
             }
           } else {
+            const metrics = getResponsiveChartMetrics(
+              containerRef.current?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024)
+            );
+            const newLastIdx = sanitized.length - 1;
+            const clampRangeToSanitized = (range: { from: number; to: number }) => {
+              if (!Number.isFinite(range.from) || !Number.isFinite(range.to) || range.from >= range.to) {
+                return null;
+              }
+              const span = Math.max(8, range.to - range.from);
+              const minVis = Math.min(sanitized.length, Math.max(6, Math.round(span * 0.15)), 14);
+              const maxFutureMargin = Math.max(metrics.rightOffset + 8, 24);
+              let from = range.from;
+              let to = range.to;
+              if (from > newLastIdx + 1 - minVis) {
+                to = newLastIdx + Math.min(maxFutureMargin, Math.max(metrics.rightOffset, span - minVis));
+                from = to - span;
+              } else if (to < minVis - 1) {
+                to = minVis - 1;
+                from = to - span;
+              }
+              return { from, to };
+            };
+
+            const findClosestIdxByTime = (targetTime: number): number => {
+              if (sanitized.length === 0 || !Number.isFinite(targetTime) || targetTime <= 0) return -1;
+              let lo = 0;
+              let hi = sanitized.length - 1;
+              while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (sanitized[mid].time < targetTime) lo = mid + 1;
+                else hi = mid;
+              }
+              if (lo > 0 && Math.abs(sanitized[lo - 1].time - targetTime) < Math.abs(sanitized[lo].time - targetTime)) {
+                return lo - 1;
+              }
+              return lo;
+            };
+
             const wasScrolledAway =
               isUserScrolledAwayRef.current ||
               showScrollToRealtimeRef.current ||
@@ -13795,32 +13918,74 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               Number.isFinite(preservedCutRange.to) &&
               preservedCutRange.from < preservedCutRange.to
             ) {
-              targetRange = {
+              targetRange = clampRangeToSanitized({
                 from: preservedCutRange.from,
                 to: preservedCutRange.to,
-              };
+              });
               forceScrolledAwayState = true;
             }
-            // PRIORITY 2: Exact prepend shift (zero rounding drift when older history bars are inserted on the left)
-            else if (
-              prependedBars > 0 &&
-              baseRange &&
-              Number.isFinite(baseRange.from) &&
-              Number.isFinite(baseRange.to) &&
-              baseRange.from < baseRange.to
-            ) {
-              targetRange = {
-                from: baseRange.from + prependedBars,
-                to: baseRange.to + prependedBars,
-              };
-              forceScrolledAwayState = targetRange.to < sanitized.length - 3;
+            // PRIORITY 2: Timestamp-anchored preservation when user is scrolled into history, in Replay,
+            // or when older history bars were prepended on the left.
+            // Using actual candle timestamp prevents double-shifts or jumps when dataset shrinks/replaces.
+            else if ((wasScrolledAway || isReplayActive || prependedBars > 0) && sanitized.length > 0) {
+              const anchor =
+                (wasScrolledAway && visibleAnchorTimeRef.current && visibleAnchorTimeRef.current.centerTime > 0
+                  ? {
+                      time: visibleAnchorTimeRef.current.centerTime,
+                      span: Math.max(8, visibleAnchorTimeRef.current.span || 60),
+                      offsetFromCenter:
+                        visibleAnchorTimeRef.current.offsetFromCenter ??
+                        Math.max(8, visibleAnchorTimeRef.current.span || 60) / 2,
+                    }
+                  : null) || prevAnchor;
+
+              if (!wasScrolledAway && !isReplayActive && prependedBars > 0 && hasValidBaseRange && baseRange) {
+                const span = Math.max(8, baseRange.to - baseRange.from);
+                const prevRightOffset = prevBarsLen > 0 ? baseRange.to - (prevBarsLen - 1) : metrics.rightOffset;
+                const safeRightOffset =
+                  Number.isFinite(prevRightOffset) && prevRightOffset >= -3 && prevRightOffset <= metrics.rightOffset + 24
+                    ? prevRightOffset
+                    : metrics.rightOffset;
+                targetRange = clampRangeToSanitized({
+                  from: newLastIdx + safeRightOffset - span,
+                  to: newLastIdx + safeRightOffset,
+                });
+                forceScrolledAwayState = targetRange ? targetRange.to < sanitized.length - 3 : false;
+              } else if (anchor) {
+                const closestIdx = findClosestIdxByTime(anchor.time);
+                if (closestIdx !== -1) {
+                  targetRange = clampRangeToSanitized({
+                    from: closestIdx - (anchor.span - anchor.offsetFromCenter),
+                    to: closestIdx + anchor.offsetFromCenter,
+                  });
+                  forceScrolledAwayState = targetRange ? targetRange.to < sanitized.length - 3 : false;
+                }
+              } else if (prependedBars > 0 && hasValidBaseRange && baseRange) {
+                targetRange = clampRangeToSanitized({
+                  from: baseRange.from + prependedBars,
+                  to: baseRange.to + prependedBars,
+                });
+                forceScrolledAwayState = targetRange ? targetRange.to < sanitized.length - 3 : false;
+              } else if (hasValidBaseRange && baseRange) {
+                targetRange = clampRangeToSanitized({ from: baseRange.from, to: baseRange.to });
+                forceScrolledAwayState = targetRange ? targetRange.to < sanitized.length - 3 : false;
+              }
             }
-            // PRIORITY 3: User is near the LIVE right edge -> preserve exact viewport during same-series reloads
-            // so dragging left within rightOffset never snaps back to realtime
+            // PRIORITY 3: User is near the LIVE right edge -> preserve span & rightOffset relative to NEW last bar
+            // so shrinking/growing reloads never throw the viewport off-screen into empty future or old history.
             else if (!wasScrolledAway && !isReplayActive) {
               if (isSameSymbolAndTF && hasValidBaseRange && baseRange) {
-                targetRange = { from: baseRange.from, to: baseRange.to };
-                forceScrolledAwayState = targetRange.to < sanitized.length - 3;
+                const span = Math.max(8, baseRange.to - baseRange.from);
+                const prevRightOffset = prevBarsLen > 0 ? baseRange.to - (prevBarsLen - 1) : metrics.rightOffset;
+                const safeRightOffset =
+                  Number.isFinite(prevRightOffset) && prevRightOffset >= -3 && prevRightOffset <= metrics.rightOffset + 24
+                    ? prevRightOffset
+                    : metrics.rightOffset;
+                targetRange = clampRangeToSanitized({
+                  from: newLastIdx + safeRightOffset - span,
+                  to: newLastIdx + safeRightOffset,
+                });
+                forceScrolledAwayState = targetRange ? targetRange.to < sanitized.length - 3 : false;
               } else {
                 isUserScrolledAwayRef.current = false;
                 showScrollToRealtimeRef.current = false;
@@ -13836,7 +14001,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                   }
                   if (!isActivelyInteracting) {
                     const postRange = chartRef.current.timeScale().getVisibleLogicalRange();
-                    if (!postRange || postRange.to < sanitized.length - 2) {
+                    if (!postRange || postRange.to < sanitized.length - 2 || postRange.from > newLastIdx - 4) {
                       chartRef.current.timeScale().scrollToRealTime();
                     }
                   }
@@ -13844,38 +14009,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                   // ignore
                 }
                 releaseUpdateLockNextFrame();
-              }
-            }
-            // PRIORITY 4: User is scrolled away into history or in Replay -> keep exact fractional range
-            else if (
-              baseRange &&
-              Number.isFinite(baseRange.from) &&
-              Number.isFinite(baseRange.to) &&
-              baseRange.from < baseRange.to &&
-              (prevSig.firstTimestamp === sanitized[0]?.time || !visibleAnchorTimeRef.current)
-            ) {
-              targetRange = { from: baseRange.from, to: baseRange.to };
-              forceScrolledAwayState = targetRange.to < sanitized.length - 3;
-            } else if (visibleAnchorTimeRef.current && visibleAnchorTimeRef.current.centerTime > 0) {
-              const targetTime = visibleAnchorTimeRef.current.centerTime;
-              let closestIdx = -1;
-              let minDiff = Infinity;
-              for (let i = 0; i < sanitized.length; i++) {
-                const diff = Math.abs(sanitized[i].time - targetTime);
-                if (diff < minDiff) {
-                  minDiff = diff;
-                  closestIdx = i;
-                  if (diff === 0) break;
-                }
-              }
-              if (closestIdx !== -1) {
-                const span = Math.max(1, visibleAnchorTimeRef.current.span || 60);
-                const offset = visibleAnchorTimeRef.current.offsetFromCenter ?? span / 2;
-                targetRange = {
-                  from: closestIdx - (span - offset),
-                  to: closestIdx + offset,
-                };
-                forceScrolledAwayState = targetRange.to < sanitized.length - 3;
               }
             }
 
@@ -13900,7 +14033,20 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                     allowShiftVisibleRangeOnWhitespaceReplacement: false,
                   });
                 }
-                if (prependedBars > 0 || preservedCutRange || !isActivelyInteracting) {
+                // Check if lightweight-charts already kept the viewport aligned within 0.5 bar after setData;
+                // avoids calling setVisibleLogicalRange mid-drag or fighting active kinetic scroll inertia.
+                const postRange = chartRef.current.timeScale().getVisibleLogicalRange();
+                const alreadyAligned = Boolean(
+                  postRange &&
+                    Number.isFinite(postRange.from) &&
+                    Number.isFinite(postRange.to) &&
+                    Math.abs(postRange.from - targetRange.from) <= 0.5 &&
+                    Math.abs(postRange.to - targetRange.to) <= 0.5
+                );
+                const shouldForceSet =
+                  Boolean(preservedCutRange) ||
+                  (!alreadyAligned && (!isUserDraggingRef.current || (postRange && (postRange.from > newLastIdx - 2 || postRange.to < 2))));
+                if (shouldForceSet && (!isActivelyInteracting || preservedCutRange || !alreadyAligned)) {
                   chartRef.current.timeScale().setVisibleLogicalRange(targetRange);
                 }
               } catch {
@@ -13927,6 +14073,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     useEffect(() => {
       const applyIncrementalLiveCandle = (candleAktif: Candle) => {
         if (isPausedRef.current || isReplayActiveRef.current || isCutModeRef.current) return;
+        if (isUpdatingDatasetRef.current) return;
         if (!mainSeriesRef.current || !chartRef.current) return;
         if (candleAktif.time <= 0 || isNaN(candleAktif.close) || candleAktif.close <= 0) return;
 
