@@ -121,7 +121,7 @@ export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNo
               {status
                 ? status.connected
                   ? `Terhubung · ${status.hostMasked}:${status.port} · ${status.databaseName}`
-                  : `Mode Fallback Server · ${status.configured ? 'Kredensial terdeteksi namun koneksi TCP 3306 belum aktif' : 'Menunggu konfigurasi Environment Variables'}`
+                  : `Mode Fallback Server · ${status.configured ? 'Kredensial terdeteksi namun koneksi MySQL gagal (lihat detail error di bawah)' : 'Menunggu konfigurasi Environment Variables'}`
                 : 'Memuat status database...'}
             </p>
           </div>

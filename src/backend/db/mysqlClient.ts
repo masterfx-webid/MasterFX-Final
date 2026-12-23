@@ -1,5 +1,6 @@
+import crypto from 'node:crypto';
 import type { Env } from '../types';
-import { getNodeBuiltin, isNodeRuntime } from '../utils';
+import { getNodeBuiltin, isCloudflareWorkerRuntime, isNodeRuntime } from '../utils';
 import type {
   AppAnnouncement,
   AppPlatformSettings,
@@ -123,6 +124,7 @@ export interface LocalFallbackState {
 
 interface ResolvedMysqlConfig {
   configured: boolean;
+  parseError: string | null;
   host: string;
   port: number;
   database: string;
@@ -130,11 +132,15 @@ interface ResolvedMysqlConfig {
   password: string;
   sslMode: 'preferred' | 'required' | 'disabled';
   caCert: string;
+  source: 'hyperdrive' | 'url' | 'env' | 'none';
 }
 
 let mysqlPool: any = null;
 let mysqlConfigKey = '';
 let mysqlSchemaReady = false;
+let mysqlInitPromise: Promise<any | null> | null = null;
+let mysqlInitKey = '';
+let workerPreferPlain = false;
 let lastMysqlError: string | null = null;
 let lastMysqlServerVersion: string | null = null;
 let lastMysqlLatencyMs: number | null = null;
@@ -154,8 +160,36 @@ function readEnvVal(key: string, env?: Env): string {
   return (fromEnvObj || fromProc || '').trim();
 }
 
+function normalizeHostAndPort(rawHost: string, rawPort: number): { host: string; port: number } {
+  let host = rawHost.trim();
+  let port = Number.isFinite(rawPort) && rawPort > 0 && rawPort <= 65535 ? Math.floor(rawPort) : 3306;
+  // Strip accidental scheme prefix if someone pasted mysql:// or https:// into MYSQL_HOST
+  host = host.replace(/^mysql2?:\/\//i, '').replace(/\/.*$/, '');
+  // Handle host:port syntax (skip IPv6 literals wrapped in brackets)
+  const ipv6Match = host.match(/^\[([^\]]+)\]:(\d+)$/);
+  if (ipv6Match) {
+    host = ipv6Match[1];
+    const p = Number(ipv6Match[2]);
+    if (p > 0 && p <= 65535) port = p;
+  } else if (host.indexOf(':') !== -1 && host.indexOf(':') === host.lastIndexOf(':')) {
+    const [h, pStr] = host.split(':');
+    const p = Number(pStr);
+    if (h && p > 0 && p <= 65535) {
+      host = h.trim();
+      port = p;
+    }
+  }
+  return { host, port };
+}
+
+function buildConfigKey(cfg: ResolvedMysqlConfig): string {
+  const secretFingerprint = cfg.password
+    ? crypto.createHash('sha256').update(cfg.password, 'utf8').digest('hex').slice(0, 12)
+    : 'none';
+  return `${cfg.source}:${cfg.host}:${cfg.port}/${cfg.database}:${cfg.user}:${cfg.sslMode}:${secretFingerprint}`;
+}
+
 export function resolveMysqlConfig(env?: Env): ResolvedMysqlConfig {
-  const rawUrl = readEnvVal('MYSQL_URL', env) || readEnvVal('DATABASE_URL', env);
   const sslEnv = (readEnvVal('MYSQL_SSL', env) || 'preferred').toLowerCase();
   const sslMode: 'preferred' | 'required' | 'disabled' =
     sslEnv === 'true' || sslEnv === '1' || sslEnv === 'required' || sslEnv === 'require'
@@ -165,37 +199,76 @@ export function resolveMysqlConfig(env?: Env): ResolvedMysqlConfig {
         : 'preferred';
   const caCert = readEnvVal('MYSQL_CA_CERT', env);
 
-  if (rawUrl && /^mysql2?:\/\//i.test(rawUrl)) {
-    try {
-      const parsed = new URL(rawUrl);
-      const host = parsed.hostname;
-      const port = Number(parsed.port || '3306') || 3306;
-      const database = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
-      const user = decodeURIComponent(parsed.username || '');
-      const password = decodeURIComponent(parsed.password || '');
-      if (host && database && user) {
-        const urlSsl = (parsed.searchParams.get('ssl-mode') || parsed.searchParams.get('sslmode') || '').toLowerCase();
-        const effectiveSsl: 'preferred' | 'required' | 'disabled' =
-          urlSsl === 'required' || urlSsl === 'verify_ca' || urlSsl === 'verify_identity'
-            ? 'required'
-            : urlSsl === 'disabled' || urlSsl === 'none'
-              ? 'disabled'
-              : sslMode;
-        return { configured: true, host, port, database, user, password, sslMode: effectiveSsl, caCert };
+  // Support optional Cloudflare Hyperdrive binding when configured
+  const hd = env && (env as any).HYPERDRIVE;
+  if (hd && typeof hd.host === 'string' && hd.host && typeof hd.database === 'string' && hd.database) {
+    return {
+      configured: true,
+      parseError: null,
+      host: hd.host,
+      port: Number(hd.port || 3306) || 3306,
+      database: hd.database,
+      user: String(hd.user || ''),
+      password: String(hd.password || ''),
+      sslMode: 'disabled',
+      caCert: '',
+      source: 'hyperdrive',
+    };
+  }
+
+  const rawUrl = readEnvVal('MYSQL_URL', env) || readEnvVal('DATABASE_URL', env);
+  let urlParseError: string | null = null;
+
+  if (rawUrl) {
+    if (/^mysql2?:\/\//i.test(rawUrl)) {
+      try {
+        const parsed = new URL(rawUrl);
+        const host = parsed.hostname;
+        const port = Number(parsed.port || '3306') || 3306;
+        const database = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+        const user = decodeURIComponent(parsed.username || '');
+        const password = decodeURIComponent(parsed.password || '');
+        if (host && database && user) {
+          const urlSsl = (parsed.searchParams.get('ssl-mode') || parsed.searchParams.get('sslmode') || '').toLowerCase();
+          const effectiveSsl: 'preferred' | 'required' | 'disabled' =
+            urlSsl === 'required' || urlSsl === 'verify_ca' || urlSsl === 'verify_identity'
+              ? 'required'
+              : urlSsl === 'disabled' || urlSsl === 'none'
+                ? 'disabled'
+                : sslMode;
+          return {
+            configured: true,
+            parseError: null,
+            host,
+            port,
+            database,
+            user,
+            password,
+            sslMode: effectiveSsl,
+            caCert,
+            source: 'url',
+          };
+        }
+        urlParseError = 'Format MYSQL_URL/DATABASE_URL tidak lengkap (wajib host, user, dan nama database).';
+      } catch {
+        urlParseError = 'Format MYSQL_URL/DATABASE_URL tidak valid. Jika password memiliki karakter khusus (@, #, ?), encode URL atau gunakan MYSQL_HOST/MYSQL_USER/MYSQL_PASSWORD/MYSQL_DATABASE.';
       }
-    } catch {
-      // fall through to individual vars
+    } else {
+      urlParseError = 'MYSQL_URL/DATABASE_URL harus diawali mysql://';
     }
   }
 
-  const host = readEnvVal('MYSQL_HOST', env);
-  const port = Number(readEnvVal('MYSQL_PORT', env) || '3306') || 3306;
+  const rawHost = readEnvVal('MYSQL_HOST', env);
+  const rawPort = Number(readEnvVal('MYSQL_PORT', env) || '3306') || 3306;
+  const { host, port } = normalizeHostAndPort(rawHost, rawPort);
   const database = readEnvVal('MYSQL_DATABASE', env);
   const user = readEnvVal('MYSQL_USER', env);
   const password = readEnvVal('MYSQL_PASSWORD', env);
+  const envConfigured = Boolean(host && database && user);
 
   return {
-    configured: Boolean(host && database && user),
+    configured: envConfigured,
+    parseError: envConfigured ? null : urlParseError,
     host,
     port,
     database,
@@ -203,7 +276,16 @@ export function resolveMysqlConfig(env?: Env): ResolvedMysqlConfig {
     password,
     sslMode,
     caCert,
+    source: envConfigured ? 'env' : 'none',
   };
+}
+
+export function isMysqlConfigured(env?: Env): boolean {
+  return resolveMysqlConfig(env).configured;
+}
+
+export function getLastMysqlError(): string | null {
+  return lastMysqlError;
 }
 
 function maskHost(host: string): string {
@@ -224,10 +306,42 @@ function sanitizeDbError(err: unknown): string {
         ? err
         : 'Koneksi database gagal';
   // Never leak password or full connection URI in error strings
-  return raw
+  const cleaned = raw
     .replace(/mysql2?:\/\/[^\s'"]+/gi, 'mysql://***')
-    .replace(/using password:\s*YES/gi, 'autentikasi ditolak')
-    .slice(0, 260);
+    .replace(/using password:\s*YES/gi, 'autentikasi ditolak');
+  return cleaned.slice(0, 260);
+}
+
+function isMissingTableError(err: unknown): boolean {
+  const anyErr = err as { code?: string; errno?: number; message?: string } | null;
+  if (!anyErr) return false;
+  return (
+    anyErr.code === 'ER_NO_SUCH_TABLE' ||
+    anyErr.errno === 1146 ||
+    /doesn't exist/i.test(String(anyErr.message || ''))
+  );
+}
+
+function isConnectionError(err: unknown): boolean {
+  const anyErr = err as { code?: string; message?: string } | null;
+  if (!anyErr) return false;
+  const code = String(anyErr.code || '');
+  if (
+    code === 'ECONNREFUSED' ||
+    code === 'ETIMEDOUT' ||
+    code === 'ENOTFOUND' ||
+    code === 'EHOSTUNREACH' ||
+    code === 'PROTOCOL_CONNECTION_LOST' ||
+    code === 'ER_ACCESS_DENIED_ERROR' ||
+    code === 'ER_BAD_DB_ERROR' ||
+    code === 'HANDSHAKE_NO_SSL_SUPPORT' ||
+    code === 'HANDSHAKE_SSL_ERROR'
+  ) {
+    return true;
+  }
+  return /access denied|not allowed to connect|ssl|tls|timed out|refused|handshake|cannot perform i\/o/i.test(
+    String(anyErr.message || '')
+  );
 }
 
 function buildSslOption(cfg: ResolvedMysqlConfig, forcePlain = false): Record<string, unknown> | undefined {
@@ -245,8 +359,103 @@ function buildSslOption(cfg: ResolvedMysqlConfig, forcePlain = false): Record<st
   };
 }
 
+async function openWorkerConnection(cfg: ResolvedMysqlConfig, forcePlain: boolean): Promise<any> {
+  const mysql2 = await import('mysql2/promise');
+  return mysql2.createConnection({
+    host: cfg.host,
+    port: cfg.port,
+    database: cfg.database,
+    user: cfg.user,
+    password: cfg.password,
+    connectTimeout: 8_000,
+    timezone: 'Z',
+    dateStrings: true,
+    disableEval: true,
+    ssl: buildSslOption(cfg, forcePlain),
+  });
+}
+
+async function withWorkerConnection<T>(
+  cfg: ResolvedMysqlConfig,
+  fn: (conn: any) => Promise<T>,
+  options: { allowSchemaRetry?: boolean } = {}
+): Promise<T> {
+  const preferPlain = workerPreferPlain || cfg.sslMode === 'disabled';
+  let conn: any = null;
+  try {
+    try {
+      conn = await openWorkerConnection(cfg, preferPlain);
+    } catch (sslErr) {
+      if (!preferPlain && cfg.sslMode === 'preferred') {
+        conn = await openWorkerConnection(cfg, true);
+        workerPreferPlain = true;
+      } else {
+        throw sslErr;
+      }
+    }
+
+    try {
+      return await fn(conn);
+    } catch (queryErr) {
+      if (options.allowSchemaRetry !== false && isMissingTableError(queryErr)) {
+        await ensureMysqlSchema(conn);
+        return await fn(conn);
+      }
+      throw queryErr;
+    }
+  } catch (err) {
+    if (isConnectionError(err)) {
+      lastMysqlError = sanitizeDbError(err);
+      mysqlAvailable = false;
+      console.error(`[MySQL Worker] Connection/query error (${cfg.host}:${cfg.port}): ${lastMysqlError}`);
+    }
+    throw err;
+  } finally {
+    if (conn) {
+      await conn.end().catch(() => {});
+    }
+  }
+}
+
+function createWorkerMysqlRunner(cfg: ResolvedMysqlConfig): any {
+  return {
+    __isWorkerRunner: true,
+    async query(sql: string, values?: any) {
+      return withWorkerConnection(cfg, (conn) =>
+        values !== undefined ? conn.query(sql, values) : conn.query(sql)
+      );
+    },
+    async execute(sql: string, values?: any) {
+      return withWorkerConnection(cfg, (conn) =>
+        values !== undefined ? conn.execute(sql, values) : conn.execute(sql)
+      );
+    },
+    async getConnection() {
+      const preferPlain = workerPreferPlain || cfg.sslMode === 'disabled';
+      let conn: any;
+      try {
+        conn = await openWorkerConnection(cfg, preferPlain);
+      } catch (sslErr) {
+        if (!preferPlain && cfg.sslMode === 'preferred') {
+          conn = await openWorkerConnection(cfg, true);
+          workerPreferPlain = true;
+        } else {
+          throw sslErr;
+        }
+      }
+      conn.release = () => {
+        void conn.end().catch(() => {});
+      };
+      return conn;
+    },
+    async end() {
+      // Connections are closed per operation in Cloudflare Workers.
+    },
+  };
+}
+
 async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean): Promise<any> {
-  const mysql2 = await import(/* @vite-ignore */ 'mysql2/promise');
+  const mysql2 = await import('mysql2/promise');
   const pool = mysql2.createPool({
     host: cfg.host,
     port: cfg.port,
@@ -257,11 +466,12 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
     connectionLimit: 10,
     maxIdle: 5,
     idleTimeout: 60_000,
-    connectTimeout: 6_000,
+    connectTimeout: 8_000,
     enableKeepAlive: true,
     keepAliveInitialDelay: 10_000,
     timezone: 'Z',
     dateStrings: true,
+    disableEval: true,
     ssl: buildSslOption(cfg, forcePlain),
   });
 
@@ -273,6 +483,9 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
     if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
       lastMysqlServerVersion = String((rows[0] as any).version);
     }
+  } catch (err) {
+    await pool.end().catch(() => {});
+    throw err;
   } finally {
     conn.release();
   }
@@ -284,18 +497,20 @@ export async function getMysqlPool(
   env?: Env,
   options: { forceRetry?: boolean } = {}
 ): Promise<any | null> {
-  if (!isNodeRuntime()) return null;
-
   const cfg = resolveMysqlConfig(env);
   if (!cfg.configured) {
     mysqlAvailable = false;
+    mysqlPool = null;
     lastMysqlError =
+      cfg.parseError ||
       'Variabel MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD belum dikonfigurasi di server.';
     lastMysqlCheckedAt = new Date().toISOString();
     return null;
   }
 
-  const key = `${cfg.host}:${cfg.port}/${cfg.database}:${cfg.user}:${cfg.sslMode}`;
+  const key = buildConfigKey(cfg);
+  const inWorker = isCloudflareWorkerRuntime();
+
   if (mysqlPool && mysqlAvailable && mysqlConfigKey === key && !options.forceRetry) {
     return mysqlPool;
   }
@@ -304,46 +519,93 @@ export async function getMysqlPool(
     return null;
   }
 
-  if (mysqlPool && (mysqlConfigKey !== key || options.forceRetry)) {
-    try {
-      await mysqlPool.end();
-    } catch {
-      // ignore
-    }
-    mysqlPool = null;
-    mysqlSchemaReady = false;
+  if (mysqlInitPromise && mysqlInitKey === key && !options.forceRetry) {
+    return mysqlInitPromise;
   }
 
-  mysqlConfigKey = key;
-  lastMysqlCheckedAt = new Date().toISOString();
-
-  try {
-    let pool: any;
-    try {
-      pool = await createAndVerifyPool(cfg, false);
-    } catch (sslErr) {
-      if (cfg.sslMode === 'preferred') {
-        pool = await createAndVerifyPool(cfg, true);
-      } else {
-        throw sslErr;
+  const initTask = (async () => {
+    if (mysqlPool && (mysqlConfigKey !== key || options.forceRetry)) {
+      if (!mysqlPool.__isWorkerRunner) {
+        try {
+          await mysqlPool.end();
+        } catch {
+          // ignore
+        }
+      }
+      mysqlPool = null;
+      if (mysqlConfigKey !== key) {
+        mysqlSchemaReady = false;
+        workerPreferPlain = false;
       }
     }
 
-    mysqlPool = pool;
-    mysqlAvailable = true;
-    lastMysqlError = null;
-    retryBlockedUntil = 0;
+    mysqlConfigKey = key;
+    lastMysqlCheckedAt = new Date().toISOString();
 
-    if (!mysqlSchemaReady) {
-      await ensureMysqlSchema(pool);
+    try {
+      if (inWorker) {
+        // Verify connectivity & bootstrap schema using a single short-lived connection per isolate boot
+        await withWorkerConnection(
+          cfg,
+          async (conn) => {
+            const start = Date.now();
+            const [rows] = await conn.query('SELECT VERSION() AS version');
+            lastMysqlLatencyMs = Date.now() - start;
+            if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
+              lastMysqlServerVersion = String((rows[0] as any).version);
+            }
+            if (!mysqlSchemaReady || options.forceRetry) {
+              await ensureMysqlSchema(conn);
+            }
+          },
+          { allowSchemaRetry: false }
+        );
+        const runner = createWorkerMysqlRunner(cfg);
+        mysqlPool = runner;
+        mysqlAvailable = true;
+        lastMysqlError = null;
+        retryBlockedUntil = 0;
+        return runner;
+      }
+
+      let pool: any;
+      try {
+        pool = await createAndVerifyPool(cfg, cfg.sslMode === 'disabled');
+      } catch (sslErr) {
+        if (cfg.sslMode === 'preferred') {
+          pool = await createAndVerifyPool(cfg, true);
+        } else {
+          throw sslErr;
+        }
+      }
+
+      mysqlPool = pool;
+      mysqlAvailable = true;
+      lastMysqlError = null;
+      retryBlockedUntil = 0;
+
+      if (!mysqlSchemaReady || options.forceRetry) {
+        await ensureMysqlSchema(pool);
+      }
+      return mysqlPool;
+    } catch (err) {
+      mysqlAvailable = false;
+      mysqlPool = null;
+      lastMysqlError = sanitizeDbError(err);
+      retryBlockedUntil = Date.now() + 10_000;
+      console.error(`[MySQL] Failed connecting to ${cfg.host}:${cfg.port}/${cfg.database}: ${lastMysqlError}`);
+      return null;
     }
-    return mysqlPool;
-  } catch (err) {
-    mysqlAvailable = false;
-    mysqlPool = null;
-    lastMysqlError = sanitizeDbError(err);
-    retryBlockedUntil = Date.now() + 20_000;
-    return null;
+  })();
+
+  mysqlInitKey = key;
+  mysqlInitPromise = initTask;
+  try {
+    return await initTask;
+  } finally {
+    if (mysqlInitPromise === initTask) {
+      mysqlInitPromise = null;
+    }
   }
 }
 
@@ -393,14 +655,26 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
 }
 
 export async function testMysqlConnection(env?: Env): Promise<DatabaseStatusInfo> {
+  const cfg = resolveMysqlConfig(env);
   const pool = await getMysqlPool(env, { forceRetry: true });
   if (pool) {
     try {
-      const start = Date.now();
-      const [rows] = await pool.query('SELECT VERSION() AS version');
-      lastMysqlLatencyMs = Date.now() - start;
-      if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
-        lastMysqlServerVersion = String((rows[0] as any).version);
+      if (pool.__isWorkerRunner && cfg.configured) {
+        await withWorkerConnection(cfg, async (conn) => {
+          const start = Date.now();
+          const [rows] = await conn.query('SELECT VERSION() AS version');
+          lastMysqlLatencyMs = Date.now() - start;
+          if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
+            lastMysqlServerVersion = String((rows[0] as any).version);
+          }
+        });
+      } else {
+        const start = Date.now();
+        const [rows] = await pool.query('SELECT VERSION() AS version');
+        lastMysqlLatencyMs = Date.now() - start;
+        if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
+          lastMysqlServerVersion = String((rows[0] as any).version);
+        }
       }
       lastMysqlError = null;
     } catch (err) {
@@ -412,6 +686,7 @@ export async function testMysqlConnection(env?: Env): Promise<DatabaseStatusInfo
 }
 
 export async function syncMysqlSchemaNow(env?: Env): Promise<{ ok: boolean; status: DatabaseStatusInfo; message: string }> {
+  const cfg = resolveMysqlConfig(env);
   const pool = await getMysqlPool(env, { forceRetry: true });
   if (!pool) {
     return {
@@ -421,7 +696,17 @@ export async function syncMysqlSchemaNow(env?: Env): Promise<{ ok: boolean; stat
     };
   }
   try {
-    await ensureMysqlSchema(pool);
+    if (pool.__isWorkerRunner && cfg.configured) {
+      await withWorkerConnection(
+        cfg,
+        async (conn) => {
+          await ensureMysqlSchema(conn);
+        },
+        { allowSchemaRetry: false }
+      );
+    } else {
+      await ensureMysqlSchema(pool);
+    }
     return {
       ok: true,
       status: await getDatabaseStatus(env),
@@ -576,31 +861,55 @@ export async function saveFallbackState(env?: Env): Promise<void> {
 
 export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> {
   const cfg = resolveMysqlConfig(env);
+  if (cfg.configured && (!mysqlPool || !mysqlAvailable)) {
+    await getMysqlPool(env);
+  }
   if (mysqlPool && mysqlAvailable) {
     const tableNames = ['mfx_users', 'mfx_sessions', 'mfx_app_settings', 'mfx_announcements', 'mfx_audit_logs'];
     const tables: Array<{ name: string; rowCount: number }> = [];
-    for (const table of tableNames) {
+    if (mysqlPool.__isWorkerRunner && cfg.configured) {
       try {
-        const [rows] = await mysqlPool.query(`SELECT COUNT(*) AS cnt FROM ${table}`);
-        const cnt = Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
-        tables.push({ name: table, rowCount: cnt });
+        await withWorkerConnection(cfg, async (conn) => {
+          for (const table of tableNames) {
+            try {
+              const [rows] = await conn.query(`SELECT COUNT(*) AS cnt FROM ${table}`);
+              const cnt = Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
+              tables.push({ name: table, rowCount: cnt });
+            } catch {
+              tables.push({ name: table, rowCount: 0 });
+            }
+          }
+        });
       } catch {
-        tables.push({ name: table, rowCount: 0 });
+        // leave partial/empty counts; lastMysqlError already recorded if connection dropped
+      }
+    } else {
+      for (const table of tableNames) {
+        try {
+          const [rows] = await mysqlPool.query(`SELECT COUNT(*) AS cnt FROM ${table}`);
+          const cnt = Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
+          tables.push({ name: table, rowCount: cnt });
+        } catch {
+          tables.push({ name: table, rowCount: 0 });
+        }
       }
     }
     return {
       engine: 'mysql',
       configured: cfg.configured,
-      connected: true,
+      connected: mysqlAvailable,
       hostMasked: maskHost(cfg.host),
       port: cfg.port,
       databaseName: cfg.database,
       sslMode: cfg.sslMode,
       serverVersion: lastMysqlServerVersion,
       latencyMs: lastMysqlLatencyMs,
-      lastError: null,
+      lastError: mysqlAvailable ? null : lastMysqlError,
       lastCheckedAt: lastMysqlCheckedAt,
-      tables,
+      tables:
+        tables.length === tableNames.length
+          ? tables
+          : tableNames.map((name) => tables.find((t) => t.name === name) || { name, rowCount: 0 }),
     };
   }
 
