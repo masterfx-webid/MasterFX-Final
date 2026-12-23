@@ -85,6 +85,7 @@ export interface ServerStatusRecord {
   httpStatus: number | null;
   reason: string;
   latencyMs: number | null;
+  downUntil?: string | null;
   checkedAt: string;
   updatedAt?: string;
 }
@@ -103,6 +104,7 @@ const CREATE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS mfx_server_status (
   http_status INT NULL,
   reason VARCHAR(120) NULL,
   latency_ms INT NULL,
+  down_until DATETIME(3) NULL,
   checked_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   KEY idx_mfx_server_status_down (is_down, updated_at)
@@ -122,24 +124,26 @@ const UPSERT_SQL = `INSERT INTO mfx_server_status (
   http_status,
   reason,
   latency_ms,
+  down_until,
   checked_at,
   updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
   domain = VALUES(domain),
   label = VALUES(label),
-  status = VALUES(status),
-  is_down = VALUES(is_down),
-  credit_exhausted = VALUES(credit_exhausted),
-  remaining_count = VALUES(remaining_count),
-  used_count = VALUES(used_count),
-  quota_limit = VALUES(quota_limit),
-  remaining_percent = VALUES(remaining_percent),
-  http_status = VALUES(http_status),
-  reason = VALUES(reason),
-  latency_ms = VALUES(latency_ms),
-  checked_at = VALUES(checked_at),
-  updated_at = VALUES(updated_at)`;
+  status = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), 'down', VALUES(status)),
+  is_down = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), 1, VALUES(is_down)),
+  credit_exhausted = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), 1, VALUES(credit_exhausted)),
+  remaining_count = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), 0, VALUES(remaining_count)),
+  used_count = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), COALESCE(VALUES(used_count), used_count), VALUES(used_count)),
+  quota_limit = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), COALESCE(VALUES(quota_limit), quota_limit), VALUES(quota_limit)),
+  remaining_percent = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), 0, VALUES(remaining_percent)),
+  http_status = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), http_status, VALUES(http_status)),
+  reason = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), reason, VALUES(reason)),
+  latency_ms = IF(VALUES(checked_at) >= checked_at, VALUES(latency_ms), latency_ms),
+  down_until = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), down_until, VALUES(down_until)),
+  checked_at = IF(VALUES(checked_at) >= checked_at, VALUES(checked_at), checked_at),
+  updated_at = IF(credit_exhausted = 1 AND down_until IS NOT NULL AND down_until > UTC_TIMESTAMP(3), updated_at, VALUES(updated_at))`;
 
 // Plain JSON in-memory mirror used only as fallback if MySQL is briefly unreachable
 // or to enforce short force-refresh cooldown inside a single isolate (no I/O handles).
@@ -277,6 +281,34 @@ export function isUsageCreditExhausted(data: Record<string, any> | null | undefi
   return false;
 }
 
+export function getNextUtcMidnightIso(nowMs = Date.now()): string {
+  const d = new Date(nowMs);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0)).toISOString();
+}
+
+function resolveDownUntilIso(raw: unknown, referenceMs = Date.now()): string {
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw.trim());
+    if (Number.isFinite(parsed) && parsed > referenceMs) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  return getNextUtcMidnightIso(referenceMs);
+}
+
+function isRecordLockedDown(rec: ServerStatusRecord | null | undefined, nowMs = Date.now()): boolean {
+  if (!rec || !rec.isDown || !rec.creditExhausted || !rec.downUntil) return false;
+  const untilMs = Date.parse(rec.downUntil);
+  return Number.isFinite(untilMs) && untilMs > nowMs;
+}
+
+function toNullableMysqlDateTimeUtc(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString().replace('T', ' ').replace('Z', '');
+}
+
 async function ensureServerStatusTable(pool: any): Promise<void> {
   if (tableEnsured) return;
   try {
@@ -288,38 +320,80 @@ async function ensureServerStatusTable(pool: any): Promise<void> {
     if (Array.isArray(domainColRows) && Number((domainColRows[0] as any)?.cnt || 0) === 0) {
       await pool.query(`ALTER TABLE mfx_server_status ADD COLUMN domain VARCHAR(120) NULL AFTER server_id`);
     }
+    const [downUntilColRows] = await pool.query(
+      `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_server_status' AND COLUMN_NAME = 'down_until'`
+    );
+    if (Array.isArray(downUntilColRows) && Number((downUntilColRows[0] as any)?.cnt || 0) === 0) {
+      await pool.query(`ALTER TABLE mfx_server_status ADD COLUMN down_until DATETIME(3) NULL AFTER latency_ms`);
+    }
     tableEnsured = true;
   } catch {
     // non-fatal if privileges restrict DDL after initial sync
   }
 }
 
+function normalizeRecordWithLock(
+  incoming: ServerStatusRecord,
+  existing: ServerStatusRecord | undefined,
+  nowMs = Date.now()
+): ServerStatusRecord {
+  const domain = normalizeDomainHost(incoming.domain) || getServerDomainById(incoming.serverId);
+  const nowIso = new Date(nowMs).toISOString();
+
+  // If the server is already locked DOWN due to daily Cloudflare credit exhaustion,
+  // keep it locked DOWN until the daily reset countdown (downUntil) expires!
+  if (isRecordLockedDown(existing, nowMs)) {
+    return {
+      ...existing!,
+      domain,
+      label: getServerLabelById(incoming.serverId),
+      status: 'down',
+      isDown: true,
+      creditExhausted: true,
+      remainingCount: 0,
+      remainingPercent: 0,
+      usedCount: incoming.usedCount ?? existing!.usedCount,
+      quotaLimit: incoming.quotaLimit ?? existing!.quotaLimit,
+      downUntil: existing!.downUntil,
+      checkedAt: incoming.checkedAt || existing!.checkedAt,
+      updatedAt: existing!.updatedAt || nowIso,
+    };
+  }
+
+  const isDown = Boolean(incoming.isDown || incoming.status === 'down' || incoming.creditExhausted);
+  const creditExhausted = Boolean(incoming.creditExhausted);
+  const refMs = Date.parse(incoming.checkedAt || '') || nowMs;
+  const downUntil =
+    isDown && creditExhausted ? resolveDownUntilIso(incoming.downUntil, Math.max(nowMs, refMs)) : null;
+
+  return {
+    serverId: incoming.serverId,
+    domain,
+    label: getServerLabelById(incoming.serverId),
+    status: isDown ? 'down' : incoming.status === 'online' ? 'online' : 'unknown',
+    isDown,
+    creditExhausted,
+    remainingCount: creditExhausted ? 0 : toNullableInt(incoming.remainingCount),
+    usedCount: toNullableInt(incoming.usedCount),
+    quotaLimit: toNullableInt(incoming.quotaLimit),
+    remainingPercent: creditExhausted ? 0 : toNullablePercent(incoming.remainingPercent),
+    httpStatus: toNullableInt(incoming.httpStatus),
+    reason: String(incoming.reason || (isDown ? 'Down' : 'Normal')).slice(0, 120),
+    latencyMs: toNullableInt(incoming.latencyMs),
+    downUntil,
+    checkedAt: incoming.checkedAt || nowIso,
+    updatedAt: incoming.updatedAt || nowIso,
+  };
+}
+
 export async function upsertServerStatusToDb(
   record: ServerStatusRecord,
   env?: Env
 ): Promise<boolean> {
-  const domain = normalizeDomainHost(record.domain) || getServerDomainById(record.serverId);
-  const normalized: ServerStatusRecord = {
-    serverId: record.serverId,
-    domain,
-    label: getServerLabelById(record.serverId),
-    status: record.status,
-    isDown: Boolean(record.isDown || record.status === 'down' || record.creditExhausted),
-    creditExhausted: Boolean(record.creditExhausted),
-    remainingCount: toNullableInt(record.remainingCount),
-    usedCount: toNullableInt(record.usedCount),
-    quotaLimit: toNullableInt(record.quotaLimit),
-    remainingPercent: toNullablePercent(record.remainingPercent),
-    httpStatus: toNullableInt(record.httpStatus),
-    reason: String(record.reason || (record.isDown ? 'Down' : 'Normal')).slice(0, 120),
-    latencyMs: toNullableInt(record.latencyMs),
-    checkedAt: record.checkedAt || new Date().toISOString(),
-    updatedAt: record.updatedAt || new Date().toISOString(),
-  };
-
-  if (normalized.isDown) {
-    normalized.status = 'down';
-  }
+  const nowMs = Date.now();
+  const existing = memoryStatusMap.get(record.serverId);
+  const normalized = normalizeRecordWithLock(record, existing, nowMs);
 
   memoryStatusMap.set(normalized.serverId, normalized);
 
@@ -330,7 +404,7 @@ export async function upsertServerStatusToDb(
       return false;
     }
     await ensureServerStatusTable(pool);
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(nowMs).toISOString();
     const nowMysql = toMysqlDateTimeUtc(nowIso);
     await pool.execute(UPSERT_SQL, [
       normalized.serverId,
@@ -346,6 +420,7 @@ export async function upsertServerStatusToDb(
       normalized.httpStatus,
       normalized.reason,
       normalized.latencyMs,
+      toNullableMysqlDateTimeUtc(normalized.downUntil),
       toMysqlDateTimeUtc(normalized.checkedAt),
       nowMysql,
     ]);
@@ -376,15 +451,15 @@ async function upsertManyServerStatusesToDb(
   records: ServerStatusRecord[],
   env?: Env
 ): Promise<boolean> {
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   const nowMysql = toMysqlDateTimeUtc(nowIso);
-  for (const rec of records) {
-    memoryStatusMap.set(rec.serverId, {
-      ...rec,
-      domain: normalizeDomainHost(rec.domain) || getServerDomainById(rec.serverId),
-      updatedAt: nowIso,
-    });
-  }
+  const normalizedRecords = records.map((rec) => {
+    const existing = memoryStatusMap.get(rec.serverId);
+    const normalized = normalizeRecordWithLock(rec, existing, nowMs);
+    memoryStatusMap.set(rec.serverId, normalized);
+    return normalized;
+  });
   try {
     const pool = await getMysqlPool(env);
     if (!pool) {
@@ -393,21 +468,22 @@ async function upsertManyServerStatusesToDb(
     }
     await ensureServerStatusTable(pool);
     await Promise.all(
-      records.map((rec) =>
+      normalizedRecords.map((rec) =>
         pool.execute(UPSERT_SQL, [
           rec.serverId,
-          normalizeDomainHost(rec.domain) || getServerDomainById(rec.serverId),
-          getServerLabelById(rec.serverId),
+          rec.domain,
+          rec.label,
           rec.isDown ? 'down' : rec.status,
           rec.isDown ? 1 : 0,
           rec.creditExhausted ? 1 : 0,
-          toNullableInt(rec.remainingCount),
-          toNullableInt(rec.usedCount),
-          toNullableInt(rec.quotaLimit),
-          toNullablePercent(rec.remainingPercent),
-          toNullableInt(rec.httpStatus),
-          String(rec.reason || (rec.isDown ? 'Down' : 'Normal')).slice(0, 120),
-          toNullableInt(rec.latencyMs),
+          rec.remainingCount,
+          rec.usedCount,
+          rec.quotaLimit,
+          rec.remainingPercent,
+          rec.httpStatus,
+          rec.reason,
+          rec.latencyMs,
+          toNullableMysqlDateTimeUtc(rec.downUntil),
           toMysqlDateTimeUtc(rec.checkedAt),
           nowMysql,
         ])
@@ -425,6 +501,7 @@ async function readServerStatusesFromDb(env?: Env): Promise<{
   rows: ServerStatusRecord[];
   engine: 'mysql' | 'memory';
 }> {
+  const nowMs = Date.now();
   try {
     const pool = await getMysqlPool(env);
     if (pool) {
@@ -432,7 +509,7 @@ async function readServerStatusesFromDb(env?: Env): Promise<{
       const [dbRows] = await pool.query(
         `SELECT server_id, domain, label, status, is_down, credit_exhausted,
                 remaining_count, used_count, quota_limit, remaining_percent,
-                http_status, reason, latency_ms, checked_at, updated_at
+                http_status, reason, latency_ms, down_until, checked_at, updated_at
          FROM mfx_server_status`
       );
       if (Array.isArray(dbRows)) {
@@ -440,22 +517,31 @@ async function readServerStatusesFromDb(env?: Env): Promise<{
         for (const row of dbRows as any[]) {
           const id = String(row.server_id || '').trim() as ServerId;
           if (!SERVER_ID_ORDER.has(id)) continue;
-          const isDown = Boolean(Number(row.is_down) || row.status === 'down' || Number(row.credit_exhausted));
+          const creditExhausted = Boolean(Number(row.credit_exhausted));
+          const isDown = Boolean(Number(row.is_down) || row.status === 'down' || creditExhausted);
+          const checkedAt = fromMysqlDateTimeToIso(row.checked_at);
+          const rawDownUntil = row.down_until ? fromMysqlDateTimeToIso(row.down_until) : null;
+          // Legacy rows without down_until still stay locked until next UTC midnight from checked_at
+          const downUntil =
+            isDown && creditExhausted
+              ? rawDownUntil || getNextUtcMidnightIso(Date.parse(checkedAt) || nowMs)
+              : null;
           const rec: ServerStatusRecord = {
             serverId: id,
             domain: normalizeDomainHost(row.domain) || getServerDomainById(id),
             label: getServerLabelById(id),
             status: isDown ? 'down' : row.status === 'online' ? 'online' : 'unknown',
             isDown,
-            creditExhausted: Boolean(Number(row.credit_exhausted)),
-            remainingCount: toNullableInt(row.remaining_count),
+            creditExhausted,
+            remainingCount: creditExhausted ? 0 : toNullableInt(row.remaining_count),
             usedCount: toNullableInt(row.used_count),
             quotaLimit: toNullableInt(row.quota_limit),
-            remainingPercent: toNullablePercent(row.remaining_percent),
+            remainingPercent: creditExhausted ? 0 : toNullablePercent(row.remaining_percent),
             httpStatus: toNullableInt(row.http_status),
             reason: String(row.reason || (isDown ? 'Down' : 'Normal')),
             latencyMs: toNullableInt(row.latency_ms),
-            checkedAt: fromMysqlDateTimeToIso(row.checked_at),
+            downUntil,
+            checkedAt,
             updatedAt: fromMysqlDateTimeToIso(row.updated_at || row.checked_at),
           };
           parsed.push(rec);
@@ -477,23 +563,31 @@ async function readServerStatusesFromDb(env?: Env): Promise<{
         for (const [key, val] of Object.entries(saved)) {
           const id = String(key || '').trim() as ServerId;
           if (!SERVER_ID_ORDER.has(id) || !val || typeof val !== 'object') continue;
-          const isDown = Boolean((val as any).isDown || (val as any).status === 'down' || (val as any).creditExhausted);
+          const creditExhausted = Boolean((val as any).creditExhausted);
+          const isDown = Boolean((val as any).isDown || (val as any).status === 'down' || creditExhausted);
+          const checkedAt = String((val as any).checkedAt || new Date(nowMs).toISOString());
+          const rawDownUntil = typeof (val as any).downUntil === 'string' ? (val as any).downUntil : null;
+          const downUntil =
+            isDown && creditExhausted
+              ? rawDownUntil || getNextUtcMidnightIso(Date.parse(checkedAt) || nowMs)
+              : null;
           memoryStatusMap.set(id, {
             serverId: id,
             domain: normalizeDomainHost((val as any).domain) || getServerDomainById(id),
             label: getServerLabelById(id),
             status: isDown ? 'down' : (val as any).status === 'online' ? 'online' : 'unknown',
             isDown,
-            creditExhausted: Boolean((val as any).creditExhausted),
-            remainingCount: toNullableInt((val as any).remainingCount),
+            creditExhausted,
+            remainingCount: creditExhausted ? 0 : toNullableInt((val as any).remainingCount),
             usedCount: toNullableInt((val as any).usedCount),
             quotaLimit: toNullableInt((val as any).quotaLimit),
-            remainingPercent: toNullablePercent((val as any).remainingPercent),
+            remainingPercent: creditExhausted ? 0 : toNullablePercent((val as any).remainingPercent),
             httpStatus: toNullableInt((val as any).httpStatus),
             reason: String((val as any).reason || (isDown ? 'Down' : 'Normal')),
             latencyMs: toNullableInt((val as any).latencyMs),
-            checkedAt: String((val as any).checkedAt || new Date().toISOString()),
-            updatedAt: String((val as any).updatedAt || (val as any).checkedAt || new Date().toISOString()),
+            downUntil,
+            checkedAt,
+            updatedAt: String((val as any).updatedAt || checkedAt),
           });
         }
       }
@@ -687,6 +781,7 @@ async function probeSingleServerOnce(
           httpStatus,
           reason: `Limit Cloudflare Workers (${target.probeHost})`,
           latencyMs,
+          downUntil: resolveDownUntilIso(json?.window?.resetsAtIso),
           checkedAt,
         },
       };
@@ -810,6 +905,7 @@ function buildPublicPayload(
     remainingPercent: r.remainingPercent,
     reason: r.reason,
     latencyMs: r.latencyMs,
+    downUntil: r.downUntil || null,
     checkedAt: r.checkedAt,
     updatedAt: r.updatedAt || r.checkedAt,
   }));
@@ -838,9 +934,18 @@ export async function probeAllAndPersistServerStatuses(
   records: ServerStatusRecord[];
   savedToMysql: boolean;
 }> {
+  const existing = await readServerStatusesFromDb(env);
+  const existingMap = new Map<ServerId, ServerStatusRecord>();
+  for (const row of existing.rows) existingMap.set(row.serverId, row);
+
+  const nowMs = Date.now();
   const probed = await Promise.all(
     SERVER_TARGETS.map((target) => {
-      const prev = memoryStatusMap.get(target.id);
+      const prev = existingMap.get(target.id) || memoryStatusMap.get(target.id);
+      // Keep credit-exhausted servers locked DOWN until the daily reset countdown finishes
+      if (isRecordLockedDown(prev, nowMs)) {
+        return Promise.resolve(prev!);
+      }
       const isLowCreditOrDown =
         Boolean(prev?.isDown) ||
         (prev?.remainingPercent !== null && prev?.remainingPercent !== undefined && prev.remainingPercent <= 5) ||
@@ -1021,6 +1126,26 @@ export async function handleReportServerStatus(
     errorCodeRaw === '1102' ||
     detectRateLimitOrQuotaText(`${reportedReasonRaw} ${errorCodeRaw}`);
 
+  // Check if this server is already locked DOWN until the daily reset countdown finishes
+  const existingSnapshot = await readServerStatusesFromDb(env);
+  const existingTarget = existingSnapshot.rows.find((r) => r.serverId === target.id);
+  if (isRecordLockedDown(existingTarget, now)) {
+    return statusReportJson(req, {
+      ok: true,
+      verification: 'locked-down-until-reset',
+      serverId: target.id,
+      domain: target.probeHost,
+      label: target.label,
+      status: 'down',
+      isDown: true,
+      creditExhausted: true,
+      downUntil: existingTarget!.downUntil,
+      dbSynced: existingSnapshot.engine === 'mysql',
+      record: existingTarget,
+      ...buildPublicPayload(existingSnapshot.rows, existingSnapshot.engine, 'mysql-cache', existingSnapshot.engine === 'mysql'),
+    });
+  }
+
   // Independent live probe against the allowlisted server URL to prevent false/spoofed down states
   const probe = await probeSingleServerOnce(target, true);
 
@@ -1030,17 +1155,18 @@ export async function handleReportServerStatus(
   if (probe.record.isDown || probe.isConfirmedLimit) {
     verification = 'probe-down';
     consecutiveTransientFailures.set(target.id, CONSECUTIVE_TRANSIENT_FAILURES_FOR_DOWN);
+    const creditExhausted = probe.record.creditExhausted || reportedCreditExhausted;
     recordToPersist = {
       ...probe.record,
       domain: target.probeHost,
       status: 'down',
       isDown: true,
-      creditExhausted: probe.record.creditExhausted || reportedCreditExhausted,
+      creditExhausted,
       httpStatus: probe.record.httpStatus ?? httpStatusNum,
-      reason:
-        probe.record.creditExhausted || reportedCreditExhausted
-          ? `Limit Cloudflare Workers (${target.probeHost})`
-          : probe.record.reason,
+      downUntil: creditExhausted ? resolveDownUntilIso(probe.record.downUntil) : null,
+      reason: creditExhausted
+        ? `Limit Cloudflare Workers (${target.probeHost})`
+        : probe.record.reason,
     };
   } else if (reportedCreditExhausted && !probe.isConfigured) {
     // Allow marking down when the target server has no GraphQL token configured AND
@@ -1067,6 +1193,7 @@ export async function handleReportServerStatus(
         httpStatus: httpStatusNum ?? 429,
         reason: `Limit Cloudflare Workers (${target.probeHost})`,
         latencyMs: probe.record.latencyMs,
+        downUntil: getNextUtcMidnightIso(),
         checkedAt: new Date().toISOString(),
       };
     } else {

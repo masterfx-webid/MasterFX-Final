@@ -51,6 +51,7 @@ export interface ServerStatusItem {
   remainingPercent: number | null;
   reason: string;
   latencyMs: number | null;
+  downUntil?: string | null;
   checkedAt: string;
   updatedAt: string;
 }
@@ -492,6 +493,88 @@ export async function fetchServerStatuses(
 export function isServerItemDown(item: ServerStatusItem | null | undefined): boolean {
   if (!item) return false;
   return Boolean(item.isDown || item.status === 'down' || item.creditExhausted);
+}
+
+export function isServerLockedDownUntilReset(
+  item: ServerStatusItem | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (!item || !isServerItemDown(item) || !item.creditExhausted || !item.downUntil) {
+    return false;
+  }
+  const untilMs = Date.parse(item.downUntil);
+  return Number.isFinite(untilMs) && untilMs > nowMs;
+}
+
+function getItemTimestampMs(item: ServerStatusItem | null | undefined): number {
+  if (!item) return 0;
+  const upd = Date.parse(item.updatedAt || '');
+  const chk = Date.parse(item.checkedAt || '');
+  const max = Math.max(Number.isFinite(upd) ? upd : 0, Number.isFinite(chk) ? chk : 0);
+  return max;
+}
+
+/**
+ * Merges incoming server status rows monotonically:
+ * - Never lets a credit-exhausted DOWN server flip back to ONLINE before its daily reset (downUntil).
+ * - Never lets an older snapshot overwrite a newer snapshot for the same serverId.
+ */
+export function mergeServerStatusMap(
+  prevMap: Record<string, ServerStatusItem>,
+  incomingItems: ServerStatusItem[],
+  nowMs = Date.now()
+): Record<string, ServerStatusItem> {
+  const next: Record<string, ServerStatusItem> = { ...prevMap };
+  for (const inc of incomingItems) {
+    if (!inc || !inc.serverId) continue;
+    const prev = next[inc.serverId];
+    if (!prev) {
+      next[inc.serverId] = inc;
+      continue;
+    }
+
+    const prevLocked = isServerLockedDownUntilReset(prev, nowMs);
+    const incLocked = isServerLockedDownUntilReset(inc, nowMs);
+    if (prevLocked && !incLocked) {
+      // Keep server locked DOWN until the daily reset countdown finishes
+      next[inc.serverId] = prev;
+      continue;
+    }
+
+    const prevTs = getItemTimestampMs(prev);
+    const incTs = getItemTimestampMs(inc);
+    if (incLocked && !prevLocked) {
+      // Lock DOWN takes effect immediately
+      next[inc.serverId] = inc;
+      continue;
+    }
+
+    if (incTs < prevTs) {
+      // Ignore stale out-of-order response
+      continue;
+    }
+
+    next[inc.serverId] = inc;
+  }
+  return next;
+}
+
+export function getLatestServerSyncIso(
+  map: Record<string, ServerStatusItem>,
+  fallbackIso?: string | null
+): string | null {
+  let maxMs = 0;
+  for (const item of Object.values(map)) {
+    const ms = getItemTimestampMs(item);
+    if (ms > maxMs) maxMs = ms;
+  }
+  if (fallbackIso) {
+    const fbMs = Date.parse(fallbackIso);
+    if (Number.isFinite(fbMs) && fbMs > maxMs) {
+      maxMs = fbMs;
+    }
+  }
+  return maxMs > 0 ? new Date(maxMs).toISOString() : fallbackIso || null;
 }
 
 export function pickBestOnlineServer(

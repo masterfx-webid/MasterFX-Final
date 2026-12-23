@@ -4,6 +4,7 @@ import {
   CloudflareUsageData,
   fetchServerStatuses,
   isServerItemDown,
+  mergeServerStatusMap,
   SERVER_STATUS_UPDATED_EVENT,
   type ServerStatusItem,
   type ServerStatusResponse,
@@ -95,9 +96,7 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
       let active = true;
       const apply = (items: ServerStatusItem[]) => {
         if (!active) return;
-        const next: Record<string, ServerStatusItem> = {};
-        for (const item of items) next[item.serverId] = item;
-        setServerStatusMap(next);
+        setServerStatusMap((prev) => mergeServerStatusMap(prev, items));
       };
       void fetchServerStatuses(false)
         .then((res) => {

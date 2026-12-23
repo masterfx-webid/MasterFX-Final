@@ -143,6 +143,7 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     http_status INT NULL,
     reason VARCHAR(120) NULL,
     latency_ms INT NULL,
+    down_until DATETIME(3) NULL,
     checked_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     KEY idx_mfx_server_status_down (is_down, updated_at)
@@ -616,6 +617,14 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
     );
     if (Array.isArray(statusDomainColRows) && Number((statusDomainColRows[0] as any)?.cnt || 0) === 0) {
       await pool.query(`ALTER TABLE mfx_server_status ADD COLUMN domain VARCHAR(120) NULL AFTER server_id`);
+    }
+
+    const [statusDownUntilColRows] = await pool.query(
+      `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_server_status' AND COLUMN_NAME = 'down_until'`
+    );
+    if (Array.isArray(statusDownUntilColRows) && Number((statusDownUntilColRows[0] as any)?.cnt || 0) === 0) {
+      await pool.query(`ALTER TABLE mfx_server_status ADD COLUMN down_until DATETIME(3) NULL AFTER latency_ms`);
     }
 
     const [roleColRows] = await pool.query(

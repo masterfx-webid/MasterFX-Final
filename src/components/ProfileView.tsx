@@ -32,6 +32,8 @@ import {
 } from '../services/serverBridgeService';
 import {
   fetchServerStatuses,
+  getLatestServerSyncIso,
+  mergeServerStatusMap,
   SERVER_STATUS_UPDATED_EVENT,
   type ServerStatusItem,
   type ServerStatusResponse,
@@ -148,17 +150,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     };
   }, []);
 
+  const serverStatusMapRef = React.useRef<Record<string, ServerStatusItem>>({});
+  const lastServerSyncAtRef = React.useRef<string | null>(null);
+
+  const applyServerStatusUpdate = (
+    items: ServerStatusItem[],
+    fallbackSyncIso?: string | null
+  ) => {
+    const nextMap = mergeServerStatusMap(serverStatusMapRef.current, items);
+    serverStatusMapRef.current = nextMap;
+    setServerStatusMap(nextMap);
+
+    const nextSync = getLatestServerSyncIso(nextMap, fallbackSyncIso);
+    if (nextSync) {
+      const curMs = lastServerSyncAtRef.current ? Date.parse(lastServerSyncAtRef.current) || 0 : 0;
+      const nextMs = Date.parse(nextSync) || 0;
+      if (nextMs >= curMs) {
+        lastServerSyncAtRef.current = nextSync;
+        setLastServerSyncAt(nextSync);
+      }
+    }
+  };
+
   const refreshServerStatuses = async (forceRefresh = false) => {
     if (forceRefresh) setIsCheckingServers(true);
     try {
       const res = await fetchServerStatuses(forceRefresh);
       if (Array.isArray(res?.servers)) {
-        const nextMap: Record<string, ServerStatusItem> = {};
-        for (const item of res.servers) {
-          nextMap[item.serverId] = item;
-        }
-        setServerStatusMap(nextMap);
-        setLastServerSyncAt(res.lastDbSyncAt || res.updatedAt || new Date().toISOString());
+        applyServerStatusUpdate(res.servers, res.lastDbSyncAt || res.updatedAt);
       }
     } catch {
       // Keep last known status on transient fetch errors
@@ -185,12 +204,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     const handleStatusUpdated = (evt: Event) => {
       const detail = (evt as CustomEvent<ServerStatusResponse>)?.detail;
       if (detail && Array.isArray(detail.servers)) {
-        const nextMap: Record<string, ServerStatusItem> = {};
-        for (const item of detail.servers) {
-          nextMap[item.serverId] = item;
-        }
-        setServerStatusMap(nextMap);
-        setLastServerSyncAt(detail.lastDbSyncAt || detail.updatedAt || new Date().toISOString());
+        applyServerStatusUpdate(detail.servers, detail.lastDbSyncAt || detail.updatedAt);
       }
     };
 

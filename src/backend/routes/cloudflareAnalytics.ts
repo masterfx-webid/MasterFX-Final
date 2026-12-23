@@ -962,6 +962,7 @@ export async function handleCloudflareUsage(
           httpStatus: 200,
           reason: enrichedHit.creditExhausted ? `Limit Cloudflare Workers (${domain})` : 'Down',
           latencyMs: null,
+          downUntil: enrichedHit.creditExhausted ? enrichedHit.window?.resetsAtIso || null : null,
           checkedAt: enrichedHit.syncedAt || new Date().toISOString(),
         },
         env
@@ -1017,6 +1018,7 @@ export async function handleCloudflareUsage(
                   httpStatus: 200,
                   reason: enrichedEdge.creditExhausted ? `Limit Cloudflare Workers (${domain})` : 'Down',
                   latencyMs: null,
+                  downUntil: enrichedEdge.creditExhausted ? enrichedEdge.window?.resetsAtIso || null : null,
                   checkedAt: enrichedEdge.syncedAt || new Date().toISOString(),
                 },
                 env
@@ -1093,6 +1095,7 @@ export async function handleCloudflareUsage(
           httpStatus: 200,
           reason: payload.creditExhausted ? `Limit Cloudflare Workers (${domain})` : 'Normal',
           latencyMs: null,
+          downUntil: payload.creditExhausted ? payload.window?.resetsAtIso || null : null,
           checkedAt: payload.syncedAt || new Date().toISOString(),
         },
         env
@@ -1163,6 +1166,7 @@ export async function handleCloudflareUsage(
           httpStatus: 429,
           reason: `Limit Cloudflare Workers (${domain})`,
           latencyMs: null,
+          downUntil: null,
           checkedAt: new Date().toISOString(),
         },
         env
