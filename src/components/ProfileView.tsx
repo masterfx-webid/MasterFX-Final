@@ -31,6 +31,7 @@ import {
 } from '../services/serverBridgeService';
 import { isAdminRole } from '../types/auth';
 import type { ChartSettings, NavigationTab } from '../types';
+import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 
 export interface UserPreferences {
   language: 'id' | 'en';
@@ -428,7 +429,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         key={srv.id}
                         type="button"
                         aria-pressed={isActive}
-                        title={`${srv.label} (${srv.host})`}
+                        title={srv.label}
                         onClick={() => {
                           if (isActive) {
                             window.location.reload();
@@ -436,7 +437,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           }
                           requestSwitchServer(srv);
                         }}
-                        className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 min-w-0 ${
+                        className={`relative overflow-hidden min-h-[62px] px-4 py-3 rounded-2xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 min-w-0 active:scale-[0.98] ${
                           isActive
                             ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#131722] dark:text-white'
                             : isPreparing
@@ -444,16 +445,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold leading-tight truncate">{srv.label}</div>
-                          <div className="text-[10px] font-medium opacity-65 mt-0.5 truncate">
-                            {srv.host}
-                          </div>
+                        <div
+                          aria-hidden="true"
+                          className={`pointer-events-none select-none absolute -left-5 -bottom-4 z-0 ${
+                            isActive ? 'opacity-[0.14]' : 'opacity-[0.09] dark:opacity-[0.12]'
+                          }`}
+                        >
+                          <MasterFxBrandLogo
+                            showBg={false}
+                            tight
+                            primaryColor="currentColor"
+                            accentColor={isActive ? '#ea580c' : '#ea580c'}
+                            className="!w-[96px] !h-[52px]"
+                          />
                         </div>
+                        <span className="relative z-10 text-[13px] font-bold leading-tight truncate">
+                          {srv.label}
+                        </span>
                         {isActive ? (
-                          <Check className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
+                          <Check className="relative z-10 w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                         ) : isPreparing ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <Loader2 className="relative z-10 w-3.5 h-3.5 animate-spin shrink-0" />
                         ) : null}
                       </button>
                     );
@@ -465,14 +477,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     type="button"
                     onClick={() => requestSwitchServer(null)}
                     disabled={!activeServerId}
-                    className={`w-full h-9 px-3.5 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                    className={`relative overflow-hidden w-full h-10 px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                       !activeServerId
                         ? 'border border-[#ea580c]/40 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c] cursor-default'
                         : 'fintech-pill-inactive cursor-pointer'
                     }`}
                   >
-                    <Home className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isEn ? 'Primary Server (Home)' : 'Server Utama (Home)'}</span>
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none select-none absolute -left-4 -bottom-3.5 z-0 ${
+                        !activeServerId ? 'opacity-[0.14]' : 'opacity-[0.09] dark:opacity-[0.12]'
+                      }`}
+                    >
+                      <MasterFxBrandLogo
+                        showBg={false}
+                        tight
+                        primaryColor="currentColor"
+                        accentColor="#ea580c"
+                        className="!w-[84px] !h-[46px]"
+                      />
+                    </div>
+                    <Home className="relative z-10 w-3.5 h-3.5 shrink-0" />
+                    <span className="relative z-10">
+                      {isEn ? 'Primary Server (Home)' : 'Server Utama (Home)'}
+                    </span>
                   </button>
                 </div>
               </section>
