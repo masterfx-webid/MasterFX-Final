@@ -1,5 +1,4 @@
 export interface Env {
-  AUTH_SESSION_SECRET?: string;
   AI_SESSION_SECRET?: string;
   DEATCODE_SESSION_SECRET?: string;
   JOURNAL_SESSION_SECRET?: string;
@@ -34,10 +33,6 @@ export interface Env {
   MYSQL_PASSWORD?: string;
   MYSQL_SSL?: string;
   MYSQL_CA_CERT?: string;
-  AUTH_KV?: {
-    get: (key: string, type?: 'text' | 'json') => Promise<any>;
-    put: (key: string, value: string) => Promise<void>;
-  };
   TRAKTEER_KV?: {
     get: (key: string, type?: 'text' | 'json') => Promise<any>;
     put: (key: string, value: string) => Promise<void>;

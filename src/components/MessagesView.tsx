@@ -199,7 +199,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   currentSymbol,
   livePrice,
 }) => {
-  const { user, refreshAuth } = useAuth();
+  const { user, logout } = useAuth();
   const isAuthenticated = Boolean(user);
   const isStaff = Boolean(user && user.role === 'admin');
   const currentUserId = user?.id || '';
@@ -1705,8 +1705,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       if (e) e.preventDefault();
       if (activeCommunityTabRef.current !== 'announcements') return;
       if (!isAuthenticated || !currentUserId) {
-        setErrorBanner('Sesi akun belum aktif. Silakan muat ulang atau masuk kembali.');
-        void refreshAuth();
+        void logout();
         return;
       }
       const rootKey = getAnnouncementRootKey(rootMsg);
@@ -1766,7 +1765,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     : m
                 )
               );
-              if (res.statusCode === 401) void refreshAuth();
+              if (res.statusCode === 401) void logout();
               return;
             }
             if (typeof res.serverTimeMs === 'number' && Number.isFinite(res.serverTimeMs)) {
@@ -1781,7 +1780,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         setThreadReplyTargets((prev) => ({ ...prev, [rootKey]: currentTarget }));
       }
     },
-    [threadDrafts, threadReplyTargets, isAuthenticated, isStaff, currentUserId, currentDisplayName, refreshAuth]
+    [threadDrafts, threadReplyTargets, isAuthenticated, isStaff, currentUserId, currentDisplayName, logout]
   );
 
   const handleJumpToMessage = useCallback((targetId: string | number) => {
@@ -2036,8 +2035,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       signalResult?: ChatSignalResultPayload;
     }) => {
       if (!isAuthenticated || !currentUserId) {
-        setErrorBanner('Sesi akun belum aktif. Silakan muat ulang atau masuk kembali.');
-        void refreshAuth();
+        void logout();
         return;
       }
       if (activeCommunityTabRef.current === 'announcements' && !isStaff) {
@@ -2141,7 +2139,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     : m
                 )
               );
-              if (res.statusCode === 401) void refreshAuth();
+              if (res.statusCode === 401) void logout();
               return;
             }
             if (typeof res.serverTimeMs === 'number' && Number.isFinite(res.serverTimeMs)) {
@@ -2166,14 +2164,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         if (currentReply) setReplyTarget(currentReply);
       }
     },
-    [replyTarget, isAuthenticated, isStaff, currentUserId, currentDisplayName, refreshAuth, getSynchronizedLiveSnapshot]
+    [replyTarget, isAuthenticated, isStaff, currentUserId, currentDisplayName, logout, getSynchronizedLiveSnapshot]
   );
 
   const handleRetryFailedMessage = useCallback(
     (msg: ChatMessageItem) => {
       if (!isAuthenticated || !currentUserId) {
-        setErrorBanner('Sesi akun belum aktif. Silakan muat ulang atau masuk kembali.');
-        void refreshAuth();
+        void logout();
         return;
       }
       const cid = msg.clientMsgId || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -2210,12 +2207,12 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   : m
               )
             );
-            if (res.statusCode === 401) void refreshAuth();
+            if (res.statusCode === 401) void logout();
           }
         },
       });
     },
-    [isAuthenticated, currentUserId, refreshAuth]
+    [isAuthenticated, currentUserId, logout]
   );
 
   const handleDeleteMessage = useCallback((msg: ChatMessageItem) => {
@@ -3393,7 +3390,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           </span>
                           <button
                             type="button"
-                            onClick={() => void refreshAuth()}
+                            onClick={() => void logout()}
                             className={`h-[32px] px-3 rounded-full text-[10px] font-bold uppercase ${BTN_PRIMARY_FINTECH} cursor-pointer shrink-0 inline-flex items-center gap-1`}
                           >
                             <LogIn className="w-3 h-3" />
@@ -3455,7 +3452,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
             </div>
             <button
               type="button"
-              onClick={() => void refreshAuth()}
+              onClick={() => void logout()}
               className={`h-[38px] px-4 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 ${BTN_PRIMARY_FINTECH} cursor-pointer shrink-0 active:scale-95 transition-transform whitespace-nowrap`}
             >
               <LogIn className="w-3.5 h-3.5" />

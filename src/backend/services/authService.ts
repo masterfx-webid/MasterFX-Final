@@ -27,112 +27,6 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,32}$/;
 
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-const revokedTokenHashes = new Set<string>();
-const MAX_REVOKED_HASHES = 5000;
-
-function markTokenHashRevoked(tokenHash: string): void {
-  if (!tokenHash) return;
-  if (revokedTokenHashes.size >= MAX_REVOKED_HASHES) {
-    const oldest = revokedTokenHashes.values().next().value;
-    if (oldest) revokedTokenHashes.delete(oldest);
-  }
-  revokedTokenHashes.add(tokenHash);
-}
-
-function getSessionSigningSecret(env?: Env): string | null {
-  const fromEnv =
-    env?.AUTH_SESSION_SECRET ||
-    env?.AI_SESSION_SECRET ||
-    env?.JOURNAL_SESSION_SECRET ||
-    env?.VPS_CREDENTIAL_SECRET ||
-    '';
-  if (typeof fromEnv === 'string' && fromEnv.trim().length >= 16) {
-    return fromEnv.trim();
-  }
-  if (typeof process !== 'undefined' && process.env) {
-    const fromProc =
-      process.env.AUTH_SESSION_SECRET ||
-      process.env.AI_SESSION_SECRET ||
-      process.env.JOURNAL_SESSION_SECRET ||
-      process.env.VPS_CREDENTIAL_SECRET ||
-      '';
-    if (typeof fromProc === 'string' && fromProc.trim().length >= 16) {
-      return fromProc.trim();
-    }
-  }
-  return null;
-}
-
-interface SignedSessionPayload {
-  v: 2;
-  uid: string;
-  u: string;
-  em: string;
-  fn: string;
-  r: UserRole;
-  st: UserStatus;
-  av: string | null;
-  bio: string | null;
-  ph: string | null;
-  co: string | null;
-  ev: 0 | 1;
-  exp: number;
-  iat: number;
-  jti: string;
-}
-
-function signSessionTokenPayload(payload: SignedSessionPayload, secret: string): string {
-  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', secret).update(body).digest('base64url');
-  return `mfx2.${body}.${sig}`;
-}
-
-function verifySignedSessionToken(
-  token: string,
-  secret: string | null,
-  nowMs: number
-): SignedSessionPayload | null {
-  if (!secret || !token.startsWith('mfx2.')) return null;
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  const [, body, sig] = parts;
-  if (!body || !sig) return null;
-  try {
-    const expectedSig = crypto.createHmac('sha256', secret).update(body).digest();
-    const providedSig = Buffer.from(sig, 'base64url');
-    if (expectedSig.length !== providedSig.length) return null;
-    if (!crypto.timingSafeEqual(expectedSig, providedSig)) return null;
-    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Partial<SignedSessionPayload>;
-    if (
-      parsed.v !== 2 ||
-      typeof parsed.uid !== 'string' ||
-      !parsed.uid ||
-      typeof parsed.exp !== 'number' ||
-      parsed.exp <= nowMs
-    ) {
-      return null;
-    }
-    return {
-      v: 2,
-      uid: parsed.uid,
-      u: typeof parsed.u === 'string' ? parsed.u : 'trader',
-      em: typeof parsed.em === 'string' ? parsed.em : '',
-      fn: typeof parsed.fn === 'string' ? parsed.fn : 'Trader',
-      r: parsed.r === 'admin' ? 'admin' : 'user',
-      st: USER_STATUSES.includes(parsed.st as UserStatus) ? (parsed.st as UserStatus) : 'active',
-      av: typeof parsed.av === 'string' ? parsed.av : null,
-      bio: typeof parsed.bio === 'string' ? parsed.bio : null,
-      ph: typeof parsed.ph === 'string' ? parsed.ph : null,
-      co: typeof parsed.co === 'string' ? parsed.co : null,
-      ev: parsed.ev ? 1 : 0,
-      exp: parsed.exp,
-      iat: typeof parsed.iat === 'number' ? parsed.iat : nowMs,
-      jti: typeof parsed.jti === 'string' ? parsed.jti : '',
-    };
-  } catch {
-    return null;
-  }
-}
 
 export function sanitizeUrl(raw?: string | null): string | null {
   if (!raw || typeof raw !== 'string') return null;
@@ -261,51 +155,12 @@ export function extractRequestToken(req: Request): { token: string | null; sourc
   return { token: null, source: null };
 }
 
-export function isHttpsRequest(req?: Request): boolean {
-  if (!req) return true;
-  const proto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
-  if (proto === 'https') return true;
-  if (proto === 'http') return false;
-  const cfVisitor = req.headers.get('cf-visitor');
-  if (cfVisitor) {
-    try {
-      const parsed = JSON.parse(cfVisitor) as { scheme?: string };
-      if (parsed?.scheme === 'https') return true;
-      if (parsed?.scheme === 'http') return false;
-    } catch {
-      // ignore malformed header
-    }
-  }
-  try {
-    return new URL(req.url).protocol === 'https:';
-  } catch {
-    return false;
-  }
+export function buildSessionCookie(token: string, maxAgeSeconds: number): string {
+  return `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`;
 }
 
-export function isCrossSiteIframeRequest(req?: Request): boolean {
-  if (!req) return false;
-  const dest = (req.headers.get('sec-fetch-dest') || '').trim().toLowerCase();
-  const site = (req.headers.get('sec-fetch-site') || '').trim().toLowerCase();
-  return dest === 'iframe' || site === 'cross-site';
-}
-
-function getCookieAttributes(req?: Request): string {
-  if (!isHttpsRequest(req)) {
-    return 'Path=/; HttpOnly; SameSite=Lax';
-  }
-  if (isCrossSiteIframeRequest(req)) {
-    return 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned';
-  }
-  return 'Path=/; HttpOnly; Secure; SameSite=Lax';
-}
-
-export function buildSessionCookie(token: string, maxAgeSeconds: number, req?: Request): string {
-  return `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}; ${getCookieAttributes(req)}; Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`;
-}
-
-export function buildClearSessionCookie(req?: Request): string {
-  return `${AUTH_COOKIE_NAME}=; ${getCookieAttributes(req)}; Max-Age=0`;
+export function buildClearSessionCookie(): string {
+  return `${AUTH_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`;
 }
 
 export function checkRateLimit(key: string, maxAttempts: number, windowMinutes: number): { allowed: boolean; retryAfterSec: number } {
@@ -373,7 +228,7 @@ export async function logAudit(
       // fall through
     }
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   state.auditLogs.unshift({
     id,
     actorUserId: entry.actorUserId || null,
@@ -388,7 +243,7 @@ export async function logAudit(
   if (state.auditLogs.length > 500) {
     state.auditLogs = state.auditLogs.slice(0, 500);
   }
-  await saveFallbackState(env);
+  await saveFallbackState();
 }
 
 export async function getPlatformSettings(env?: Env): Promise<AppPlatformSettings> {
@@ -409,7 +264,7 @@ export async function getPlatformSettings(env?: Env): Promise<AppPlatformSetting
       // fall through
     }
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   return mergePlatformSettings(DEFAULT_APP_SETTINGS, state.settings);
 }
 
@@ -494,9 +349,9 @@ export async function savePlatformSettings(
     );
     return cleaned;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   state.settings = cleaned;
-  await saveFallbackState(env);
+  await saveFallbackState();
   return cleaned;
 }
 
@@ -509,7 +364,7 @@ export async function hasAnyAdmin(env?: Env): Promise<boolean> {
     const cnt = Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
     return cnt > 0;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   return state.users.some((u) => u.role === 'admin');
 }
 
@@ -521,7 +376,7 @@ export async function countAdmins(env?: Env): Promise<number> {
     );
     return Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   return state.users.filter((u) => u.role === 'admin' && u.status === 'active').length;
 }
 
@@ -539,7 +394,7 @@ export async function findUserRowByEmailOrUsername(
     if (Array.isArray(rows) && rows[0]) return rows[0] as LocalUserRecord;
     return null;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   return (
     state.users.find(
       (u) => u.email.toLowerCase() === normalized || u.username.toLowerCase() === normalized
@@ -554,7 +409,7 @@ export async function findUserRowById(env: Env | undefined, id: string): Promise
     if (Array.isArray(rows) && rows[0]) return rows[0] as LocalUserRecord;
     return null;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   return state.users.find((u) => u.id === id) || null;
 }
 
@@ -621,13 +476,13 @@ export async function createUserRecord(
     return mapDbUserToAuthUser(record);
   }
 
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   state.users.unshift({
     ...record,
     created_at: now.toISOString(),
     updated_at: now.toISOString(),
   });
-  await saveFallbackState(env);
+  await saveFallbackState();
   return mapDbUserToAuthUser(record);
 }
 
@@ -705,7 +560,7 @@ export async function updateUserRecord(
     return mapDbUserToAuthUser(next);
   }
 
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   const idx = state.users.findIndex((u) => u.id === userId);
   if (idx === -1) return null;
   state.users[idx] = {
@@ -713,7 +568,7 @@ export async function updateUserRecord(
     last_login_at: patch.lastLoginAt ? patch.lastLoginAt.toISOString() : existing.last_login_at,
     updated_at: now.toISOString(),
   };
-  await saveFallbackState(env);
+  await saveFallbackState();
   return mapDbUserToAuthUser(state.users[idx]);
 }
 
@@ -723,12 +578,12 @@ export async function deleteUserRecord(env: Env | undefined, userId: string): Pr
     const [result] = await pool.execute(`DELETE FROM mfx_users WHERE id = ?`, [userId]);
     return Number((result as any)?.affectedRows || 0) > 0;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   const prevLen = state.users.length;
   state.users = state.users.filter((u) => u.id !== userId);
   state.sessions = state.sessions.filter((s) => s.user_id !== userId);
   if (state.users.length !== prevLen) {
-    await saveFallbackState(env);
+    await saveFallbackState();
     return true;
   }
   return false;
@@ -738,41 +593,13 @@ export async function createSession(
   env: Env | undefined,
   userId: string,
   req: Request,
-  ttlHours: number,
-  userSnapshot?: AuthUser
+  ttlHours: number
 ): Promise<{ token: string; expiresAt: Date; maxAgeSeconds: number }> {
+  const token = generateSessionToken();
+  const tokenHash = hashSessionToken(token);
   const now = new Date();
   const maxAgeSeconds = Math.max(3600, Math.floor(ttlHours * 3600));
   const expiresAt = new Date(now.getTime() + maxAgeSeconds * 1000);
-  const signingSecret = getSessionSigningSecret(env);
-
-  let token: string;
-  if (signingSecret && userSnapshot) {
-    token = signSessionTokenPayload(
-      {
-        v: 2,
-        uid: userSnapshot.id,
-        u: userSnapshot.username,
-        em: userSnapshot.email,
-        fn: userSnapshot.fullName,
-        r: userSnapshot.role,
-        st: userSnapshot.status,
-        av: userSnapshot.avatarUrl,
-        bio: userSnapshot.bio,
-        ph: userSnapshot.phone,
-        co: userSnapshot.country,
-        ev: userSnapshot.emailVerified ? 1 : 0,
-        exp: expiresAt.getTime(),
-        iat: now.getTime(),
-        jti: crypto.randomBytes(12).toString('base64url'),
-      },
-      signingSecret
-    );
-  } else {
-    token = generateSessionToken();
-  }
-
-  const tokenHash = hashSessionToken(token);
   const ip = getClientIp(req);
   const userAgent = (req.headers.get('user-agent') || '').slice(0, 500) || null;
 
@@ -786,7 +613,7 @@ export async function createSession(
     return { token, expiresAt, maxAgeSeconds };
   }
 
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   state.sessions.unshift({
     token_hash: tokenHash,
     user_id: userId,
@@ -796,13 +623,12 @@ export async function createSession(
     created_at: now.toISOString(),
     revoked_at: null,
   });
-  await saveFallbackState(env);
+  await saveFallbackState();
   return { token, expiresAt, maxAgeSeconds };
 }
 
 export async function revokeSessionToken(env: Env | undefined, token: string): Promise<void> {
   const tokenHash = hashSessionToken(token);
-  markTokenHashRevoked(tokenHash);
   const pool = await getMysqlPool(env);
   if (pool) {
     await pool.execute(
@@ -811,11 +637,11 @@ export async function revokeSessionToken(env: Env | undefined, token: string): P
     );
     return;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   const found = state.sessions.find((s) => s.token_hash === tokenHash);
   if (found) {
     found.revoked_at = new Date().toISOString();
-    await saveFallbackState(env);
+    await saveFallbackState();
   }
 }
 
@@ -829,16 +655,15 @@ export async function revokeSessionByPrefix(env: Env | undefined, prefix: string
     );
     return Number((result as any)?.affectedRows || 0) > 0;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   let changed = false;
   for (const s of state.sessions) {
     if (s.token_hash.startsWith(prefix) && !s.revoked_at) {
       s.revoked_at = new Date().toISOString();
-      markTokenHashRevoked(s.token_hash);
       changed = true;
     }
   }
-  if (changed) await saveFallbackState(env);
+  if (changed) await saveFallbackState();
   return changed;
 }
 
@@ -851,16 +676,15 @@ export async function revokeAllUserSessions(env: Env | undefined, userId: string
     );
     return Number((result as any)?.affectedRows || 0);
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   let count = 0;
   for (const s of state.sessions) {
     if (s.user_id === userId && !s.revoked_at) {
       s.revoked_at = new Date().toISOString();
-      markTokenHashRevoked(s.token_hash);
       count += 1;
     }
   }
-  if (count > 0) await saveFallbackState(env);
+  if (count > 0) await saveFallbackState();
   return count;
 }
 
@@ -871,7 +695,6 @@ export async function getAuthenticatedUser(
   const { token, source } = extractRequestToken(req);
   if (!token || !source) return null;
   const tokenHash = hashSessionToken(token);
-  if (revokedTokenHashes.has(tokenHash)) return null;
   const now = Date.now();
 
   const pool = await getMysqlPool(env);
@@ -896,46 +719,13 @@ export async function getAuthenticatedUser(
     }
   }
 
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   const sess = state.sessions.find((s) => s.token_hash === tokenHash);
-  if (sess) {
-    if (sess.revoked_at) return null;
-    if (new Date(sess.expires_at).getTime() <= now) return null;
-    const userRow = state.users.find((u) => u.id === sess.user_id);
-    if (!userRow || userRow.status !== 'active') return null;
-    return { user: mapDbUserToAuthUser(userRow), token, source };
-  }
-
-  // Stateless HMAC-SHA256 fallback for Cloudflare Workers isolate switches/cold starts
-  const verified = verifySignedSessionToken(token, getSessionSigningSecret(env), now);
-  if (!verified) return null;
-  const existingUser = state.users.find((u) => u.id === verified.uid);
-  if (existingUser) {
-    if (existingUser.status !== 'active') return null;
-    return { user: mapDbUserToAuthUser(existingUser), token, source };
-  }
-  if (verified.st !== 'active') return null;
-  const createdIso = new Date(verified.iat).toISOString();
-  return {
-    user: {
-      id: verified.uid,
-      username: verified.u,
-      email: verified.em,
-      fullName: verified.fn,
-      role: verified.r,
-      status: verified.st,
-      avatarUrl: verified.av,
-      bio: verified.bio,
-      phone: verified.ph,
-      country: verified.co,
-      emailVerified: Boolean(verified.ev),
-      lastLoginAt: createdIso,
-      createdAt: createdIso,
-      updatedAt: createdIso,
-    },
-    token,
-    source,
-  };
+  if (!sess || sess.revoked_at) return null;
+  if (new Date(sess.expires_at).getTime() <= now) return null;
+  const userRow = state.users.find((u) => u.id === sess.user_id);
+  if (!userRow || userRow.status !== 'active') return null;
+  return { user: mapDbUserToAuthUser(userRow), token, source };
 }
 
 export async function listUsers(
@@ -983,7 +773,7 @@ export async function listUsers(
     return { users, total, page, pageSize };
   }
 
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   const filtered = state.users.filter((u) => {
     if (search) {
       const hay = `${u.username} ${u.email} ${u.full_name}`.toLowerCase();
@@ -1029,7 +819,7 @@ export async function listActiveSessions(env?: Env): Promise<AdminSessionRow[]> 
       : [];
   }
 
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   return state.sessions
     .filter((s) => !s.revoked_at && new Date(s.expires_at).getTime() > now)
     .slice(0, 100)
@@ -1073,7 +863,7 @@ export async function listAnnouncements(env: Env | undefined, onlyActive = false
         }))
       : [];
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   return state.announcements.filter((a) => (!onlyActive ? true : a.isActive));
 }
 
@@ -1122,9 +912,9 @@ export async function createAnnouncement(
     );
     return item;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   state.announcements.unshift(item);
-  await saveFallbackState(env);
+  await saveFallbackState();
   return item;
 }
 
@@ -1153,7 +943,7 @@ export async function updateAnnouncement(
     );
     return next;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   const idx = state.announcements.findIndex((a) => a.id === id);
   if (idx === -1) return null;
   state.announcements[idx] = {
@@ -1165,7 +955,7 @@ export async function updateAnnouncement(
     ...(patch.isActive !== undefined ? { isActive: Boolean(patch.isActive) } : {}),
     updatedAt: new Date().toISOString(),
   };
-  await saveFallbackState(env);
+  await saveFallbackState();
   return state.announcements[idx];
 }
 
@@ -1175,11 +965,11 @@ export async function deleteAnnouncement(env: Env | undefined, id: string): Prom
     const [result] = await pool.execute(`DELETE FROM mfx_announcements WHERE id = ?`, [id]);
     return Number((result as any)?.affectedRows || 0) > 0;
   }
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   const prev = state.announcements.length;
   state.announcements = state.announcements.filter((a) => a.id !== id);
   if (state.announcements.length !== prev) {
-    await saveFallbackState(env);
+    await saveFallbackState();
     return true;
   }
   return false;
@@ -1230,7 +1020,7 @@ export async function listAuditLogs(
       : [];
   }
 
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   return state.auditLogs
     .filter((l) => {
       if (action && l.action !== action) return false;
@@ -1252,8 +1042,7 @@ export function isTrustedMutationRequest(req: Request, authSource: 'bearer' | 'c
     const originHost = new URL(origin).host.toLowerCase();
     const forwardedHost = (req.headers.get('x-forwarded-host') || '').split(',')[0].trim().toLowerCase();
     const host = (req.headers.get('host') || '').trim().toLowerCase();
-    const urlHost = new URL(req.url).host.toLowerCase();
-    return originHost === forwardedHost || originHost === host || originHost === urlHost;
+    return originHost === forwardedHost || originHost === host;
   } catch {
     return false;
   }

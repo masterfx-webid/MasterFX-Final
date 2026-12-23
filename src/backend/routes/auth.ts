@@ -140,7 +140,7 @@ export async function handleBootstrapAdmin(req: Request, env?: Env): Promise<Res
     });
 
     const settings = await getPlatformSettings(env);
-    const session = await createSession(env, user.id, req, settings.authPolicy.sessionTtlHours, user);
+    const session = await createSession(env, user.id, req, settings.authPolicy.sessionTtlHours);
     await updateUserRecord(env, user.id, { lastLoginAt: new Date() });
 
     await logAudit(env, {
@@ -160,7 +160,7 @@ export async function handleBootstrapAdmin(req: Request, env?: Env): Promise<Res
         data: { user, token: session.token, expiresAt: session.expiresAt.toISOString() },
       },
       201,
-      buildSessionCookie(session.token, session.maxAgeSeconds, req)
+      buildSessionCookie(session.token, session.maxAgeSeconds)
     );
   } catch (err: any) {
     recordFailedAttempt(`bootstrap:${ip}`, 15);
@@ -233,7 +233,7 @@ export async function handleRegister(req: Request, env?: Env): Promise<Response>
       emailVerified: !settings.authPolicy.requireEmailVerification,
     });
 
-    const session = await createSession(env, user.id, req, settings.authPolicy.sessionTtlHours, user);
+    const session = await createSession(env, user.id, req, settings.authPolicy.sessionTtlHours);
     await updateUserRecord(env, user.id, { lastLoginAt: new Date() });
 
     await logAudit(env, {
@@ -253,7 +253,7 @@ export async function handleRegister(req: Request, env?: Env): Promise<Response>
         data: { user, token: session.token, expiresAt: session.expiresAt.toISOString() },
       },
       201,
-      buildSessionCookie(session.token, session.maxAgeSeconds, req)
+      buildSessionCookie(session.token, session.maxAgeSeconds)
     );
   } catch {
     return authError(req, 'Gagal mendaftarkan akun. Periksa kembali data Anda.', 500);
@@ -302,9 +302,8 @@ export async function handleLogin(req: Request, env?: Env): Promise<Response> {
 
   clearFailedAttempts(rateKey);
 
-  const mappedUser = mapDbUserToAuthUser(userRow);
-  const session = await createSession(env, userRow.id, req, settings.authPolicy.sessionTtlHours, mappedUser);
-  const updated = (await updateUserRecord(env, userRow.id, { lastLoginAt: new Date() })) || mappedUser;
+  const session = await createSession(env, userRow.id, req, settings.authPolicy.sessionTtlHours);
+  const updated = (await updateUserRecord(env, userRow.id, { lastLoginAt: new Date() })) || mapDbUserToAuthUser(userRow);
 
   await logAudit(env, {
     actorUserId: updated.id,
@@ -322,7 +321,7 @@ export async function handleLogin(req: Request, env?: Env): Promise<Response> {
       data: { user: updated, token: session.token, expiresAt: session.expiresAt.toISOString() },
     },
     200,
-    buildSessionCookie(session.token, session.maxAgeSeconds, req)
+    buildSessionCookie(session.token, session.maxAgeSeconds)
   );
 }
 
@@ -335,7 +334,7 @@ export async function handleLogout(req: Request, env?: Env): Promise<Response> {
   if (token) {
     await revokeSessionToken(env, token);
   }
-  return authJson(req, { status: 'success', data: { ok: true } }, 200, buildClearSessionCookie(req));
+  return authJson(req, { status: 'success', data: { ok: true } }, 200, buildClearSessionCookie());
 }
 
 // GET /api/auth/me

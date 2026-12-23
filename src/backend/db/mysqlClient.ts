@@ -461,51 +461,8 @@ function defaultFallbackState(): LocalFallbackState {
   };
 }
 
-const CF_AUTH_KV_KEY = 'mfx_auth_platform_state_v1';
-
-function getAuthKv(
-  env?: Env
-): { get: (k: string, t?: 'text' | 'json') => Promise<any>; put: (k: string, v: string) => Promise<void> } | null {
-  if (!env) return null;
-  const kv = env.AUTH_KV || env.COMMUNITY_KV || env.TRAKTEER_KV;
-  if (kv && typeof kv.get === 'function' && typeof kv.put === 'function') return kv;
-  return null;
-}
-
-function normalizeParsedFallbackState(parsed: any): LocalFallbackState {
-  return {
-    users: Array.isArray(parsed?.users)
-      ? parsed.users.map((u: any) => {
-          const { plan: _removedPlan, ...rest } = u || {};
-          const rawRole = String(rest.role || '').toLowerCase();
-          return {
-            ...rest,
-            role:
-              rawRole === 'admin' || rawRole === 'super_admin' || rawRole === 'moderator'
-                ? 'admin'
-                : 'user',
-          };
-        })
-      : [],
-    sessions: Array.isArray(parsed?.sessions) ? parsed.sessions : [],
-    settings: parsed?.settings
-      ? {
-          brand: { ...DEFAULT_APP_SETTINGS.brand, ...(parsed.settings.brand || {}) },
-          maintenance: { ...DEFAULT_APP_SETTINGS.maintenance, ...(parsed.settings.maintenance || {}) },
-          authPolicy: { ...DEFAULT_APP_SETTINGS.authPolicy, ...(parsed.settings.authPolicy || {}) },
-          menus: { ...DEFAULT_APP_SETTINGS.menus, ...(parsed.settings.menus || {}) },
-        }
-      : JSON.parse(JSON.stringify(DEFAULT_APP_SETTINGS)),
-    announcements: Array.isArray(parsed?.announcements) ? parsed.announcements : [],
-    auditLogs: Array.isArray(parsed?.auditLogs) ? parsed.auditLogs : [],
-  };
-}
-
-let lastKvLoadAt = 0;
-
-export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> {
-  const kv = getAuthKv(env);
-  if (fallbackLoaded && fallbackState && (!kv || Date.now() - lastKvLoadAt < 4_000)) {
+export async function loadFallbackState(): Promise<LocalFallbackState> {
+  if (fallbackLoaded && fallbackState) {
     return fallbackState;
   }
   let loaded: LocalFallbackState | null = null;
@@ -519,58 +476,61 @@ export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> 
           const raw = fs.readFileSync(filePath, 'utf-8');
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object') {
-            loaded = normalizeParsedFallbackState(parsed);
+            loaded = {
+              users: Array.isArray(parsed.users)
+                ? parsed.users.map((u: any) => {
+                    const { plan: _removedPlan, ...rest } = u || {};
+                    const rawRole = String(rest.role || '').toLowerCase();
+                    return {
+                      ...rest,
+                      role:
+                        rawRole === 'admin' || rawRole === 'super_admin' || rawRole === 'moderator'
+                          ? 'admin'
+                          : 'user',
+                    };
+                  })
+                : [],
+              sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+              settings: parsed.settings
+                ? {
+                    brand: { ...DEFAULT_APP_SETTINGS.brand, ...(parsed.settings.brand || {}) },
+                    maintenance: { ...DEFAULT_APP_SETTINGS.maintenance, ...(parsed.settings.maintenance || {}) },
+                    authPolicy: { ...DEFAULT_APP_SETTINGS.authPolicy, ...(parsed.settings.authPolicy || {}) },
+                    menus: { ...DEFAULT_APP_SETTINGS.menus, ...(parsed.settings.menus || {}) },
+                  }
+                : JSON.parse(JSON.stringify(DEFAULT_APP_SETTINGS)),
+              announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
+              auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+            };
           }
         }
       }
     } catch {
       // ignore corrupted file, recreate fresh
     }
-  } else if (kv) {
-    try {
-      const parsed = await kv.get(CF_AUTH_KV_KEY, 'json');
-      if (parsed && typeof parsed === 'object') {
-        loaded = normalizeParsedFallbackState(parsed);
-      }
-      lastKvLoadAt = Date.now();
-    } catch {
-      // keep existing memory state on transient KV error
-    }
   }
-  fallbackState = loaded || fallbackState || defaultFallbackState();
+  fallbackState = loaded || defaultFallbackState();
   fallbackLoaded = true;
   return fallbackState;
 }
 
-export async function saveFallbackState(env?: Env): Promise<void> {
-  if (!fallbackState) return;
-  if (isNodeRuntime()) {
-    try {
-      const fs = await getNodeBuiltin('fs');
-      const path = await getNodeBuiltin('path');
-      if (fs && path) {
-        const dataDir = path.join(process.cwd(), 'data');
-        if (!fs.existsSync(dataDir)) {
-          fs.mkdirSync(dataDir, { recursive: true });
-        }
-        const filePath = path.join(dataDir, 'app-platform-db.json');
-        const tmpPath = `${filePath}.tmp`;
-        fs.writeFileSync(tmpPath, JSON.stringify(fallbackState, null, 2), 'utf-8');
-        fs.renameSync(tmpPath, filePath);
+export async function saveFallbackState(): Promise<void> {
+  if (!fallbackState || !isNodeRuntime()) return;
+  try {
+    const fs = await getNodeBuiltin('fs');
+    const path = await getNodeBuiltin('path');
+    if (fs && path) {
+      const dataDir = path.join(process.cwd(), 'data');
+      if (!fs.existsSync(dataDir)) {
+        fs.mkdirSync(dataDir, { recursive: true });
       }
-    } catch {
-      // ignore fs write error on ephemeral environment
+      const filePath = path.join(dataDir, 'app-platform-db.json');
+      const tmpPath = `${filePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(fallbackState, null, 2), 'utf-8');
+      fs.renameSync(tmpPath, filePath);
     }
-    return;
-  }
-  const kv = getAuthKv(env);
-  if (kv) {
-    try {
-      await kv.put(CF_AUTH_KV_KEY, JSON.stringify(fallbackState));
-      lastKvLoadAt = Date.now();
-    } catch {
-      // ignore KV write error on ephemeral environment
-    }
+  } catch {
+    // ignore fs write error on ephemeral environment
   }
 }
 
@@ -604,7 +564,7 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
     };
   }
 
-  const state = await loadFallbackState(env);
+  const state = await loadFallbackState();
   return {
     engine: 'local-fallback',
     configured: cfg.configured,
