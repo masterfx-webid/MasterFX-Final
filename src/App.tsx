@@ -3687,14 +3687,9 @@ export default function App() {
         if (!isHistoryReadyRef.current) {
           return;
         }
-        // When broker live quote is driving the active chart symbol, skip competing BiQuote ticks (allow MRPC ticks)
+        // When broker live quote is driving a bq_broker_* chart symbol, skip competing BiQuote ticks (allow MRPC ticks)
         const curSym = currentSymbolRef.current;
-        if (
-          !isMrpcSource &&
-          (tradingModeRef.current === 'metatrader' || curSym.isBrokerLive) &&
-          journalService.getSession() &&
-          (curSym.isBrokerLive || marketPriceService.hasBrokerLiveQuoteForCode(curSym.code))
-        ) {
+        if (!isMrpcSource && curSym.isBrokerLive && journalService.getSession()) {
           return;
         }
 
@@ -3742,7 +3737,7 @@ export default function App() {
           isGenuineStreamTick &&
           (isCurrentTickBar || priceChanged) &&
           (priceChanged || isNewCandle || !meta?.fromSnapshot) &&
-          tickNowMs - lastLiveTickStateSyncRef.current >= 1500
+          tickNowMs - lastLiveTickStateSyncRef.current >= 800
         ) {
           lastLiveTickStateSyncRef.current = tickNowMs;
           setLastLiveTickAtMs(tickNowMs);
@@ -3866,11 +3861,7 @@ export default function App() {
         if (vpsConnectedRef.current) return;
         if (!isHistoryReadyRef.current || !batch || batch.length === 0) return;
         const curSym = currentSymbolRef.current;
-        if (
-          (tradingModeRef.current === 'metatrader' || curSym.isBrokerLive) &&
-          journalService.getSession() &&
-          (curSym.isBrokerLive || marketPriceService.hasBrokerLiveQuoteForCode(curSym.code))
-        ) {
+        if (curSym.isBrokerLive && journalService.getSession()) {
           return;
         }
 
@@ -3889,7 +3880,7 @@ export default function App() {
           livePriceSymbolIdRef.current = activeSym.id;
           setLivePriceSymbolId(activeSym.id);
           const batchNowMs = Date.now();
-          if (priceChanged && batchNowMs - lastLiveTickStateSyncRef.current >= 1500) {
+          if (priceChanged && batchNowMs - lastLiveTickStateSyncRef.current >= 800) {
             lastLiveTickStateSyncRef.current = batchNowMs;
             setLastLiveTickAtMs(batchNowMs);
           }
@@ -5059,7 +5050,7 @@ export default function App() {
       if (
         journalService.isQuoteStreamHealthy() &&
         lastTickAt > 0 &&
-        Date.now() - lastTickAt < 4500
+        Date.now() - lastTickAt < 2500
       ) {
         return;
       }

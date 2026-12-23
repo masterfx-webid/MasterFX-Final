@@ -1604,9 +1604,9 @@ html.black .mfx-btn-skeleton::after,
 }
 
 @keyframes mfx-ai-typing-reveal {
-  0%, 8% { width: 0ch; opacity: 1; }
-  28%, 82% { width: 5.2ch; opacity: 1; }
-  94%, 100% { width: 0ch; opacity: 1; }
+  0%, 8% { clip-path: inset(0 100% 0 0); opacity: 1; }
+  30%, 82% { clip-path: inset(0 0% 0 0); opacity: 1; }
+  94%, 100% { clip-path: inset(0 100% 0 0); opacity: 1; }
 }
 
 @keyframes mfx-ai-dot-bounce {
@@ -1660,11 +1660,11 @@ html.black .mfx-btn-skeleton::after,
 
 .mfx-ai-typing-text {
   display: inline-block;
-  overflow: hidden;
   white-space: nowrap;
   vertical-align: bottom;
-  width: 5.2ch;
+  clip-path: inset(0 0% 0 0);
   animation: mfx-ai-typing-reveal 5.2s steps(5, end) infinite;
+  will-change: clip-path;
 }
 
 .mfx-ai-typing-dot {
@@ -1690,7 +1690,7 @@ html.black .mfx-btn-skeleton::after,
     animation: none !important;
   }
   .mfx-ai-typing-text {
-    width: auto;
+    clip-path: none;
     opacity: 1;
   }
 }

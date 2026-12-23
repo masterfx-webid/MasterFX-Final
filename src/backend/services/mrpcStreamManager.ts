@@ -116,6 +116,7 @@ interface TerminalStreamState {
   idleDisposeTimer: ReturnType<typeof setTimeout> | null;
   lastUpstreamFrameAtMs: number;
   lastUpstreamPongAtMs: number;
+  lastTickFrameAtMs: number;
   lastTickAtMs: number;
   lastTickBySymbol: Map<
     string,
@@ -137,9 +138,9 @@ const SUBSCRIBE_DEBOUNCE_MS = 80;
 const IDLE_DISPOSE_GRACE_MS = 1_500;
 const HEARTBEAT_INTERVAL_MS = 20_000;
 const STALE_SOCKET_TIMEOUT_MS = 65_000;
-const FALLBACK_CHECK_INTERVAL_MS = 1_000;
-const FALLBACK_STALE_THRESHOLD_MS = 1_200;
-const WS_QUIET_PROBE_THRESHOLD_MS = 12_000;
+const FALLBACK_CHECK_INTERVAL_MS = 750;
+const FALLBACK_STALE_THRESHOLD_MS = 1_000;
+const WS_QUIET_PROBE_THRESHOLD_MS = 3_500;
 
 function toFiniteNum(v: any, fallback = 0): number {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -264,15 +265,16 @@ export function buildMrpcOnSymbolTickUrl(
   symbols: string[]
 ): string {
   const u = new URL('/OnSymbolTick', MRPC_WS_BASE[platform]);
+  const cleanSymbols = Array.from(
+    new Set(symbols.map((sym) => String(sym || '').trim()).filter(Boolean))
+  );
+  if (cleanSymbols.length > 0) {
+    u.searchParams.set('symbolNames', cleanSymbols.join(','));
+  }
   u.searchParams.set('id', terminalId);
   if (apiKey) {
-    u.searchParams.set('apiKey', apiKey);
-  }
-  for (const sym of symbols) {
-    const trimmed = String(sym || '').trim();
-    if (trimmed) {
-      u.searchParams.append('symbolNames', trimmed);
-    }
+    // Official MetaRPC WS docs use lowercase `apikey` query param (headers also carry APIKey)
+    u.searchParams.set('apikey', apiKey);
   }
   return u.toString();
 }
@@ -358,6 +360,7 @@ export class MrpcStreamManager {
         idleDisposeTimer: null,
         lastUpstreamFrameAtMs: 0,
         lastUpstreamPongAtMs: 0,
+        lastTickFrameAtMs: 0,
         lastTickAtMs: 0,
         lastTickBySymbol: new Map(),
         selectedReadySymbols: new Set(),
@@ -896,14 +899,20 @@ export class MrpcStreamManager {
     const tickRaw =
       parsed?.data?.symbolTick ??
       parsed?.data?.SymbolTick ??
+      parsed?.result?.symbolTick ??
       parsed?.symbolTick ??
       parsed?.SymbolTick ??
       parsed?.data?.tick ??
       parsed?.data?.quote ??
+      parsed?.result?.tick ??
+      parsed?.result?.quote ??
       parsed?.tick ??
       parsed?.quote ??
       (parsed?.data && (parsed.data.bid !== undefined || parsed.data.ask !== undefined || parsed.data.Bid !== undefined || parsed.data.Ask !== undefined)
         ? parsed.data
+        : null) ??
+      (parsed?.result && (parsed.result.bid !== undefined || parsed.result.ask !== undefined || parsed.result.Bid !== undefined || parsed.result.Ask !== undefined)
+        ? parsed.result
         : null) ??
       (parsed?.bid !== undefined || parsed?.ask !== undefined || parsed?.Bid !== undefined || parsed?.Ask !== undefined ? parsed : null);
 
@@ -970,6 +979,7 @@ export class MrpcStreamManager {
       provider: session.provider,
     };
 
+    state.lastTickFrameAtMs = nowMs;
     state.lastTickAtMs = nowMs;
     state.lastTickBySymbol.set(matchedSymbol, {
       timeMsc: monotonicTimeMsc,
@@ -1049,6 +1059,8 @@ export class MrpcStreamManager {
           bid: q.bid,
           ask: q.ask,
           last: q.last,
+          ...(typeof q.spread === 'number' ? { spread: q.spread } : {}),
+          ...(typeof q.volume === 'number' ? { volume: q.volume } : {}),
           time: timeSec,
           timeMsc,
           provider: session.provider,
@@ -1160,10 +1172,17 @@ export class MrpcStreamManager {
         state.upstreamWs?.readyState === 1;
 
       if (wsHealthy) {
-        // Stay dormant while WS stream is actively pushing; probe only after prolonged silence
-        const streamQuietMs =
-          state.lastUpstreamFrameAtMs > 0 ? nowMs - state.lastUpstreamFrameAtMs : nowMs;
-        if (streamQuietMs < WS_QUIET_PROBE_THRESHOLD_MS) return;
+        // Probe per-symbol when a subscribed symbol hasn't received a live tick within WS_QUIET_PROBE_THRESHOLD_MS,
+        // even if ping/pong or other symbols are still active on the socket.
+        const perSymbolStale = state.desiredSymbols
+          .filter((sym) => {
+            const prev = state.lastTickBySymbol.get(sym);
+            return !prev || nowMs - prev.updatedAtMs >= WS_QUIET_PROBE_THRESHOLD_MS;
+          })
+          .slice(0, 6);
+        if (perSymbolStale.length === 0) return;
+        void this.fetchAndEmitSnapshot(state, session, perSymbolStale);
+        return;
       }
 
       if (state.status !== 'connected' && session.provider !== 'mrpc') {

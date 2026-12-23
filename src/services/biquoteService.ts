@@ -468,6 +468,16 @@ export class BiquoteService {
         this.handleIncomingTick(tick);
       });
 
+      connection.on('ReceiveSubscriptionState', (states: Array<{ symbol?: string; state?: string; quoteAgeSeconds?: number }>) => {
+        if (!Array.isArray(states) || this.isBrokerChartActive()) return;
+        const activeState = states.find(
+          (s) => String(s?.symbol || '').toUpperCase() === this.currentSymbolCode
+        );
+        if (activeState && String(activeState.state || '').toLowerCase() === 'open') {
+          this.emitStatus('connected', 20);
+        }
+      });
+
       connection.onreconnecting(() => {
         if (!this.isDestroyed) {
           this.isConnected = false;
@@ -520,6 +530,23 @@ export class BiquoteService {
           this.handleIncomingTick(tick);
         });
 
+        fallbackConn.on('ReceiveSubscriptionState', (states: Array<{ symbol?: string; state?: string }>) => {
+          if (!Array.isArray(states) || this.isBrokerChartActive()) return;
+          const activeState = states.find(
+            (s) => String(s?.symbol || '').toUpperCase() === this.currentSymbolCode
+          );
+          if (activeState && String(activeState.state || '').toLowerCase() === 'open') {
+            this.emitStatus('connected', 35);
+          }
+        });
+
+        fallbackConn.onreconnecting(() => {
+          if (!this.isDestroyed) {
+            this.isConnected = false;
+            this.emitStatus('connecting');
+          }
+        });
+
         fallbackConn.onreconnected(async () => {
           if (!this.isDestroyed) {
             this.isConnected = true;
@@ -528,6 +555,13 @@ export class BiquoteService {
               const symbolsToSub = Array.from(new Set([this.currentSymbolCode, ...this.additionalSymbols]));
               await fallbackConn.invoke('Subscribe', symbolsToSub);
             } catch {}
+          }
+        });
+
+        fallbackConn.onclose(() => {
+          if (!this.isDestroyed) {
+            this.isConnected = false;
+            this.emitStatus('disconnected');
           }
         });
 
@@ -593,7 +627,8 @@ export class BiquoteService {
       const isExpiredBar = Boolean(
         this.currentCandle && nowSec >= this.currentCandle.time + Math.max(1, this.currentGranularity) + 15
       );
-      const isLiveTick = !isSnapshotFallback || (priceChanged && !isExpiredBar && nowSec - tickEpoch <= 45);
+      const isFreshSnapshot = isSnapshotFallback && !isExpiredBar && nowSec - tickEpoch <= 15;
+      const isLiveTick = !isSnapshotFallback || isFreshSnapshot || (priceChanged && !isExpiredBar && nowSec - tickEpoch <= 45);
       this.updateLiveCandle(price, tickEpoch, 'biquote', {
         isLiveTick,
         source: 'biquote',
@@ -710,7 +745,8 @@ export class BiquoteService {
     this.emitStatus('connected', 15);
 
     if (this.hasLoadedHistory) {
-      const isLiveTick = !tickData.fromSnapshot || (priceChanged && !isExpiredBar && quoteAgeSec <= 45);
+      const isFreshSnapshot = Boolean(tickData.fromSnapshot) && !isExpiredBar && quoteAgeSec <= 15;
+      const isLiveTick = !tickData.fromSnapshot || isFreshSnapshot || (priceChanged && !isExpiredBar && quoteAgeSec <= 45);
       this.updateLiveCandle(price, epochSec, 'broker', {
         isLiveTick,
         source: 'broker',
@@ -1159,10 +1195,10 @@ export class BiquoteService {
       if (!this.isPollingActive || this.isDestroyed) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
 
-      // Thermal & Performance optimization: If SignalR is connected and actively receiving ticks (within last 4s),
+      // Thermal & Performance optimization: If SignalR is connected and actively receiving ticks (within last 3s),
       // skip HTTP fetch to prevent mobile overheating, CPU lag, and battery drain.
       const nowSec = Math.floor(Date.now() / 1000);
-      if (this.isConnected && this.lastTickEpoch > 0 && nowSec - this.lastTickEpoch < 4) {
+      if (this.isConnected && this.lastTickEpoch > 0 && nowSec - this.lastTickEpoch < 3) {
         return;
       }
 
@@ -1173,13 +1209,13 @@ export class BiquoteService {
 
         let tickData: BiquoteTick | null = null;
         try {
-          const res = await fetch(directUrl, { signal: AbortSignal.timeout(3000) });
+          const res = await fetch(directUrl, { signal: AbortSignal.timeout(2000) });
           if (res.ok) {
             tickData = await res.json();
           }
         } catch {
           try {
-            const resP = await fetch(proxyUrl, { signal: AbortSignal.timeout(3000) });
+            const resP = await fetch(proxyUrl, { signal: AbortSignal.timeout(2000) });
             if (resP.ok) {
               tickData = await resP.json();
             }
@@ -1204,7 +1240,7 @@ export class BiquoteService {
 
     // First immediate poll
     poll();
-    this.pollInterval = window.setInterval(poll, 2500);
+    this.pollInterval = window.setInterval(poll, 1000);
   }
 
   private stopFallbackPolling() {

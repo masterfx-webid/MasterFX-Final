@@ -789,35 +789,38 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
             activeTab === 'chart' &&
             !isMoreOpen &&
             aiBubbleAnchor && (
-              <button
-                type="button"
-                id="btn_bottom_analisa_ai_bubble"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  triggerHaptic();
-                  onOpenAiAnalysis();
-                }}
-                aria-label="Buka Mentor Trading MasterFX"
+              <div
                 style={{
-                  left: `${aiBubbleAnchor.left}px`,
+                  left: `${aiBubbleAnchor.left + 39}px`,
                   bottom: `${aiBubbleAnchor.bottom}px`,
                 }}
-                className="mfx-ai-bubble pointer-events-auto absolute z-[1] h-[22px] min-w-[78px] px-2 rounded-full inline-flex items-center justify-center gap-1 cursor-pointer select-none whitespace-nowrap focus:outline-none focus-visible:outline-none active:scale-95 transition-transform"
+                className="pointer-events-none absolute z-[1] -translate-x-1/2"
               >
-                <span className="mfx-ai-typing-text text-[10.5px] font-sans font-bold tracking-tight leading-none text-left">
-                  Hallo
-                </span>
-                <span className="inline-flex items-center gap-[2px] shrink-0" aria-hidden="true">
-                  <span className="mfx-ai-typing-dot" style={{ animationDelay: '0ms' }} />
-                  <span className="mfx-ai-typing-dot" style={{ animationDelay: '160ms' }} />
-                  <span className="mfx-ai-typing-dot" style={{ animationDelay: '320ms' }} />
-                </span>
-                <span
-                  aria-hidden="true"
-                  style={{ left: `${aiBubbleAnchor.tailLeft}px` }}
-                  className="mfx-ai-bubble-tail pointer-events-none absolute -bottom-[4px] -translate-x-1/2 w-[7px] h-[7px] rotate-45"
-                />
-              </button>
+                <button
+                  type="button"
+                  id="btn_bottom_analisa_ai_bubble"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    triggerHaptic();
+                    onOpenAiAnalysis();
+                  }}
+                  aria-label="Buka Mentor Trading MasterFX"
+                  className="mfx-ai-bubble pointer-events-auto relative h-[22px] w-fit max-w-[116px] px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 cursor-pointer select-none whitespace-nowrap focus:outline-none focus-visible:outline-none active:scale-95 transition-transform"
+                >
+                  <span className="mfx-ai-typing-text text-[10.5px] font-sans font-bold tracking-tight leading-none shrink-0">
+                    Hallo
+                  </span>
+                  <span className="inline-flex items-center gap-[2.5px] shrink-0" aria-hidden="true">
+                    <span className="mfx-ai-typing-dot" style={{ animationDelay: '0ms' }} />
+                    <span className="mfx-ai-typing-dot" style={{ animationDelay: '160ms' }} />
+                    <span className="mfx-ai-typing-dot" style={{ animationDelay: '320ms' }} />
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="mfx-ai-bubble-tail pointer-events-none absolute left-1/2 -bottom-[4px] -translate-x-1/2 w-[7px] h-[7px] rotate-45"
+                  />
+                </button>
+              </div>
             )}
         </div>
       </div>

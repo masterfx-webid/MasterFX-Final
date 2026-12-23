@@ -551,12 +551,9 @@ class JournalService {
       return false;
     }
     const recentlyOpened =
-      this.quoteStreamOpenedAtMs > 0 && now - this.quoteStreamOpenedAtMs < 4500;
+      this.quoteStreamOpenedAtMs > 0 && now - this.quoteStreamOpenedAtMs < 3500;
     const recentTick =
-      this.lastQuoteStreamTickAtMs > 0 && now - this.lastQuoteStreamTickAtMs < 4500;
-    if (this.quoteUpstreamStatus === 'connected') {
-      return true;
-    }
+      this.lastQuoteStreamTickAtMs > 0 && now - this.lastQuoteStreamTickAtMs < 3500;
     return recentlyOpened || recentTick;
   }
 

@@ -11587,7 +11587,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       if (lastTickMs > 0 && !hasRecentTick45s) {
         return 'TUTUP';
       }
-      if (lastTickMs === 0 && subElapsedMs > 18_000) {
+      if (lastTickMs === 0 && subElapsedMs > 30_000) {
         return 'TUTUP';
       }
 

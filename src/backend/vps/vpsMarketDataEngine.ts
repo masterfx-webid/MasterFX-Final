@@ -1649,7 +1649,7 @@ export class VpsMarketDataEngine extends EventEmitter {
           const diag = mrpcStreamManager.getStreamDiagnostics(sessionId);
           const nowMs = Date.now();
           const nowSec = Math.floor(nowMs / 1000);
-          const staleThresholdMs = diag?.upstreamOpen ? 10_000 : 1_200;
+          const staleThresholdMs = diag?.upstreamOpen ? 3_500 : 1_200;
           const staleSymbols = symbols.filter((sym) => {
             const latest = this.brokerLatestTicks.get(`${uid}::${sym}`);
             const ageMs = latest ? nowMs - latest.updatedAtMs : Infinity;
