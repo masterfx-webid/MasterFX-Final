@@ -145,12 +145,7 @@ export class VpsSignalEngine extends EventEmitter {
       userState.autoTradeConfig
     );
     if (
-      !(
-        rules.newsFilterEnabled ||
-        rules.hmrFilterEnabled ||
-        rules.spreadFilterEnabled ||
-        rules.sidewaysFilterEnabled
-      )
+      !(rules.newsFilterEnabled || rules.hmrFilterEnabled || rules.spreadFilterEnabled)
     ) {
       return false;
     }
@@ -162,7 +157,6 @@ export class VpsSignalEngine extends EventEmitter {
       decimals: liveGuard?.decimals ?? sig.decimals,
       pipSize: liveGuard?.pipSize ?? sig.pipSize,
       timeframeLabel: sig.timeframeLabel,
-      candles: candles && candles.length >= 30 ? candles : undefined,
       entryPrice:
         typeof livePrice === 'number' && Number.isFinite(livePrice) && livePrice > 0
           ? livePrice
@@ -945,20 +939,14 @@ export class VpsSignalEngine extends EventEmitter {
 
             const liveGuardBase = this.institutionalLiveGuardResolver?.(uid, item.code) || undefined;
             const liveGuardResolved: ScanTimeframeInput['liveGuard'] = liveGuardBase
-              ? {
-                  ...liveGuardBase,
-                  sidewaysCandles: tfCandles,
-                }
-              : {
-                  sidewaysCandles: tfCandles,
-                  ...(brokerQuote
-                    ? {
-                        bid: brokerQuote.bid,
-                        ask: brokerQuote.ask,
-                        spreadPrice: brokerQuote.spread,
-                      }
-                    : {}),
-                };
+              ? liveGuardBase
+              : brokerQuote
+                ? {
+                    bid: brokerQuote.bid,
+                    ask: brokerQuote.ask,
+                    spreadPrice: brokerQuote.spread,
+                  }
+                : undefined;
 
             const newlyBlockedIds: string[] = [];
             const scanned = scanTimeframeSignalsCausal({

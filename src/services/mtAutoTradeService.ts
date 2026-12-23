@@ -1,7 +1,6 @@
 import {
   AutoSignalIndicatorKey,
   AutoSignalItem,
-  Candle,
   DEFAULT_MT_AUTOTRADE_CONFIG,
   EconomicEvent,
   JournalTrade,
@@ -588,80 +587,6 @@ class MtAutoTradeService {
     }
   }
 
-  private async resolveInstitutionalCandlesForGuard(
-    sig: AutoSignalItem,
-    brokerSym: string,
-    brokerMeta: ReturnType<MtAutoTradeService['getBrokerSymbolMeta']>
-  ): Promise<Candle[]> {
-    const primarySym: SymbolInfo =
-      findAnySymbol(sig.symbolId) ||
-      findAnySymbol(sig.symbolCode) ||
-      (brokerMeta
-        ? buildBrokerSymbolInfo(brokerMeta)
-        : resolveSymbolInfoForGuard(brokerSym || sig.symbolCode, sig.decimals, sig.pipSize));
-
-    const nowSec = Math.floor(Date.now() / 1000);
-    const maxStaleSec = Math.max(sig.timeframeSec * 3, 180);
-    const isFreshEnough = (bars: Candle[]): boolean => {
-      if (!Array.isArray(bars) || bars.length < 30) return false;
-      const last = bars[bars.length - 1];
-      if (!last || !Number.isFinite(last.time)) return false;
-      return Math.max(0, nowSec - last.time) <= maxStaleSec;
-    };
-
-    let candles = autoSignalService.getCandlesForSignalOverlay(sig.symbolId, sig.timeframeSec);
-    if (candles.length < 30 && primarySym.id !== sig.symbolId) {
-      candles = autoSignalService.getCandlesForSignalOverlay(primarySym.id, sig.timeframeSec);
-    }
-
-    if (!isFreshEnough(candles)) {
-      try {
-        const fetched = await Promise.race([
-          autoSignalService
-            .fetchCandlesForTimeframeIsolated(primarySym, sig.timeframeSec, candles.length >= 30)
-            .catch(() => candles),
-          new Promise<Candle[]>((resolve) => setTimeout(() => resolve(candles), 3000)),
-        ]);
-        if (Array.isArray(fetched) && fetched.length >= candles.length) {
-          candles = fetched;
-        }
-      } catch {
-        // Keep existing cached candles if fetch fails
-      }
-    }
-
-    if (candles.length < 30 && (primarySym.isBrokerLive || primarySym.id.startsWith('bq_broker_'))) {
-      const canonicalCode = resolveCanonicalSymbolCode(sig.symbolCode);
-      const canonicalSym = findAnySymbol(canonicalCode);
-      if (canonicalSym && canonicalSym.id !== primarySym.id) {
-        let canonCandles = autoSignalService.getCandlesForSignalOverlay(
-          canonicalSym.id,
-          sig.timeframeSec
-        );
-        if (!isFreshEnough(canonCandles)) {
-          try {
-            const fetchedCanon = await Promise.race([
-              autoSignalService
-                .fetchCandlesForTimeframeIsolated(canonicalSym, sig.timeframeSec, false)
-                .catch(() => canonCandles),
-              new Promise<Candle[]>((resolve) => setTimeout(() => resolve(canonCandles), 2500)),
-            ]);
-            if (Array.isArray(fetchedCanon) && fetchedCanon.length > canonCandles.length) {
-              canonCandles = fetchedCanon;
-            }
-          } catch {
-            // Keep existing canonical cache if fetch fails
-          }
-        }
-        if (canonCandles.length > candles.length) {
-          candles = canonCandles;
-        }
-      }
-    }
-
-    return candles;
-  }
-
   private scheduleLiveTickEvaluation() {
     if (typeof window === 'undefined') return;
     if (!this.config.enabled) return;
@@ -1191,14 +1116,13 @@ class MtAutoTradeService {
         return { success: false, error: 'Robot Auto-Trade dinonaktifkan sebelum order dikirim.' };
       }
 
-      // Institutional Entry Protection (News Filter, HMR Guard, Wide Spread / SL-Ratio Guard, & Sideways Market Filter)
+      // Institutional Entry Protection (News Filter, HMR Guard, & Wide Spread / SL-Ratio Guard)
       // Must run BEFORE autoCloseOnOppositeSignal so active opposite positions are never closed during blocked windows
       if (
         !isManual &&
         (stratBotRules.newsFilterEnabled ||
           stratBotRules.hmrFilterEnabled ||
-          stratBotRules.spreadFilterEnabled ||
-          stratBotRules.sidewaysFilterEnabled)
+          stratBotRules.spreadFilterEnabled)
       ) {
         const freshQuotes = journalService.getLiveQuotes();
         const quote = freshQuotes[brokerSym] || freshQuotes[sig.symbolCode];
@@ -1206,16 +1130,12 @@ class MtAutoTradeService {
           stratBotRules.newsFilterEnabled || stratBotRules.hmrFilterEnabled
             ? await this.resolveInstitutionalEventsForGuard()
             : [];
-        const guardCandles = stratBotRules.sidewaysFilterEnabled
-          ? await this.resolveInstitutionalCandlesForGuard(sig, brokerSym, brokerMeta)
-          : undefined;
         const guardResult = evaluateInstitutionalEntryGuard({
           symbolCode: sig.symbolCode,
           brokerSymbol: brokerSym,
           decimals: sig.decimals,
           pipSize: sig.pipSize,
           timeframeLabel: sig.timeframeLabel,
-          candles: guardCandles,
           entryPrice: livePx,
           stopLoss: stopLoss > 0 ? stopLoss : null,
           bid: quote?.bid ?? brokerMeta?.bid,

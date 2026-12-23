@@ -485,7 +485,7 @@ class AutoSignalService {
       Array.isArray(tfs) && tfs.length > 0 ? [...new Set(tfs)].sort((a, b) => a - b).join(',') : 'all';
     const symPart = getStrategySymbolId(cfg, key);
     const botRules = getStrategyBotRules(cfg, key);
-    const rulesPart = `br:${botRules.newsFilterEnabled ? 1 : 0}:${botRules.newsImpactScope}:${botRules.newsBeforeMinutes}:${botRules.newsAfterMinutes}:${botRules.hmrFilterEnabled ? 1 : 0}:${botRules.hmrGuardMode}:${botRules.spreadFilterEnabled ? 1 : 0}:${botRules.maxSpreadPips ?? 'auto'}:${botRules.sidewaysFilterEnabled ? 1 : 0}:${botRules.sidewaysSensitivity}`;
+    const rulesPart = `br:${botRules.newsFilterEnabled ? 1 : 0}:${botRules.newsImpactScope}:${botRules.newsBeforeMinutes}:${botRules.newsAfterMinutes}:${botRules.hmrFilterEnabled ? 1 : 0}:${botRules.hmrGuardMode}:${botRules.spreadFilterEnabled ? 1 : 0}:${botRules.maxSpreadPips ?? 'auto'}`;
     let corePart = '';
     switch (key) {
       case 'bbma': {
@@ -1384,7 +1384,6 @@ class AutoSignalService {
 
   private isActivationBlockedByProtection(
     sig: AutoSignalItem,
-    candles?: Candle[] | null,
     livePrice?: number | null,
     nowSec = Math.floor(Date.now() / 1000)
   ): boolean {
@@ -1392,19 +1391,14 @@ class AutoSignalService {
     const indCfg = this.getIndicatorConfig();
     const rules = getStrategyBotRules(indCfg, sig.primaryIndicator, this.readLegacyBotRulesFallback());
     if (
-      !(
-        rules.newsFilterEnabled ||
-        rules.hmrFilterEnabled ||
-        rules.spreadFilterEnabled ||
-        rules.sidewaysFilterEnabled
-      )
+      !(rules.newsFilterEnabled || rules.hmrFilterEnabled || rules.spreadFilterEnabled)
     ) {
       return false;
     }
     const sym =
       this.resolveKnownSymbol(sig.symbolId) ||
       buildBrokerSymbolInfo({ symbol: sig.symbolCode, digits: sig.decimals });
-    const guardCtx = this.buildLiveGuardContextForSymbol(sym, candles);
+    const guardCtx = this.buildLiveGuardContextForSymbol(sym);
     const events = rules.newsFilterEnabled || rules.hmrFilterEnabled ? getInitialEconomicEvents() : [];
     const guardRes = evaluateInstitutionalEntryGuard({
       symbolCode: sig.symbolCode,
@@ -1412,7 +1406,6 @@ class AutoSignalService {
       decimals: guardCtx?.decimals ?? sig.decimals,
       pipSize: guardCtx?.pipSize ?? sig.pipSize,
       timeframeLabel: sig.timeframeLabel,
-      candles: guardCtx?.sidewaysCandles ?? (candles && candles.length >= 30 ? candles : undefined),
       entryPrice:
         typeof livePrice === 'number' && Number.isFinite(livePrice) && livePrice > 0
           ? livePrice
@@ -1433,8 +1426,7 @@ class AutoSignalService {
   }
 
   private buildLiveGuardContextForSymbol(
-    symbol: SymbolInfo,
-    sidewaysCandles?: Candle[] | null
+    symbol: SymbolInfo
   ): ScanTimeframeInput['liveGuard'] {
     const session = this.resolveLiveGuardSessionFallback();
     const summary = journalService.getLatestSummary();
@@ -1504,7 +1496,6 @@ class AutoSignalService {
         typeof matchedMeta?.spread === 'number' && Number.isFinite(matchedMeta.spread)
           ? matchedMeta.spread
           : null,
-      sidewaysCandles: sidewaysCandles && sidewaysCandles.length >= 30 ? sidewaysCandles : null,
       session,
       summary,
       openTrades,
@@ -1744,12 +1735,7 @@ class AutoSignalService {
             sig.status === 'PENDING' &&
             updated.status !== 'PENDING' &&
             !updated.isClosed &&
-            this.isActivationBlockedByProtection(
-              sig,
-              this.getCandlesForSignalOverlay(sig.symbolId, sig.timeframeSec),
-              price,
-              nowSec
-            )
+            this.isActivationBlockedByProtection(sig, price, nowSec)
           ) {
             this.recordBlockedSignalIds([id]);
             if (this.removeSignalById(id)) {
@@ -3450,7 +3436,7 @@ class AutoSignalService {
         sig.status === 'PENDING' &&
         updated.status !== 'PENDING' &&
         !updated.isClosed &&
-        this.isActivationBlockedByProtection(sig, tfCandles, livePrice, nowSec)
+        this.isActivationBlockedByProtection(sig, livePrice, nowSec)
       ) {
         this.recordBlockedSignalIds([id]);
         this.removeSignalById(id);
@@ -3795,7 +3781,7 @@ class AutoSignalService {
               indicatorConfigSnapshot,
               fallbackBotRules
             );
-            const liveGuardCtx = this.buildLiveGuardContextForSymbol(symbol, validCached ?? undefined);
+            const liveGuardCtx = this.buildLiveGuardContextForSymbol(symbol);
             const workerOut = await this.runWorkerFetchAndScan(
               {
                 symbol: {
@@ -3991,7 +3977,7 @@ class AutoSignalService {
           indicatorConfigSnapshot,
           fallbackBotRules
         );
-        const liveGuardCtx = this.buildLiveGuardContextForSymbol(symbol, tfCandles);
+        const liveGuardCtx = this.buildLiveGuardContextForSymbol(symbol);
         const signals = await this.runWorkerScan(
           {
             symbol: {

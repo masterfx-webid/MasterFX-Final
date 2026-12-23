@@ -7,7 +7,7 @@
 export const APP_MENU_OVERVIEW = `PETA MENU UTAMA MASTERFX (6 Navigasi Bawah + Kontrol Cepat):
 1. Akun — Ringkasan Akun Trading & Simulasi Backtest (Mode Backtest/Demo vs MetaTrader MT4/MT5), Deposit/Withdraw simulasi, Order baru, dan Pengaturan Akun.
 2. Chart — Grafik interaktif live (Pilih Pair/Simbol, Timeframe, Indikator/SMC, Alat Gambar/Drawings, Replay, Fullscreen, Share/Snapshot, Pengaturan Chart, dan ikon Asisten Suara MasterFX).
-3. Robot — Mesin Robot Trading & Auto Signal (Strategi BBMA Oma Ally, Kontrol Bot Auto-Trade ON/OFF, Pengaturan Pair/Lot/SL/TP/Break Even, 4 Proteksi Institusi, Koneksi VPS 24/7, dan Riwayat Robot).
+3. Robot — Mesin Robot Trading & Auto Signal (Strategi BBMA Oma Ally, Kontrol Bot Auto-Trade ON/OFF, Pengaturan Pair/Lot/SL/TP/Break Even, 3 Proteksi Institusi, Koneksi VPS 24/7, dan Riwayat Robot).
 4. News — Pusat Berita Pasar Global dengan 3 sub-tab: Berita, Kalender Ekonomi, dan TV (Live TV Finansial Bloomberg TV & CNBC TV).
 5. Jurnal — MasterFX Jurnal Trading MetaTrader (MT4/MT5): Saldo/Ekuitas/Margin Level, posisi floating, riwayat transaksi tertutup, statistik Winrate/Profit Factor, kalender harian, dan detail order.
 6. Community — Ruang diskusi komunitas trader dan feed sinyal real-time.
@@ -20,7 +20,7 @@ const GUIDE_SECTIONS: Array<{
 }> = [
   {
     id: 'robot',
-    keywords: /\b(robot|bot|auto[\s-]*trade|auto[\s-]*signal|bbma|oma\s*ally|break\s*even|\bbe\b|lot\s*size|filter\s*news|filter\s*hmr|filter\s*spread|filter\s*sideways|longgar|seimbang|ketat|power\s*bot|nyalakan\s*bot|matikan\s*bot|auto\s*close|auto\s*sl|close\s*posisi\s*berlawanan|setting\s*robot|atur\s*robot|set\s*robot)\b/i,
+    keywords: /\b(robot|bot|auto[\s-]*trade|auto[\s-]*signal|bbma|oma\s*ally|break\s*even|\bbe\b|lot\s*size|filter\s*news|filter\s*hmr|filter\s*spread|power\s*bot|nyalakan\s*bot|matikan\s*bot|auto\s*close|auto\s*sl|close\s*posisi\s*berlawanan|setting\s*robot|atur\s*robot|set\s*robot)\b/i,
     content: `PANDUAN LENGKAP MENU ROBOT (Tab "Robot" di navigasi bawah):
 • Strategi Aktif: BBMA Oma Ally (BB 20 · MA 5/10 · EMA 50 — siklus Extreme, MHV, CSAK, Momentum & Reentry MTF).
 • Halaman Utama Robot: Menampilkan kartu strategi dengan KPI ("Win Rate", "Profit F.", "TP / SL", "Max DD"), footer "Risiko · Eksekusi · TF · Indikator", tombol "Pengaturan Bot Auto-Trade", tombol "Pengaturan Riwayat & Rekap", dan "Riwayat Robot".
@@ -32,11 +32,11 @@ const GUIDE_SECTIONS: Array<{
   2. Tab "Eksekusi" — bagian "LOT & AUTO-TRADE" & "FILTER PROTEKSI":
      - "Ukuran Lot" (+ tombol cepat: 0.01, 0.05, 0.10, 0.25, 0.50, 1.00).
      - 3 sakelar eksekusi: "Auto Stop Loss (SL)", "Auto Close saat Selesai", dan "Close Posisi Berlawanan".
-     - 4 Filter Proteksi Institusi: "Filter News" (High Only / Med & High, jeda Sebelum -menit & Sesudah +menit), "Filter HMR Broker", "Filter Spread" (batas maksimal pips atau Auto), dan "Filter Sideways" ("Longgar", "Seimbang", atau "Ketat").
+     - 3 Filter Proteksi Institusi: "Filter News" (High Only / Med & High, jeda Sebelum -menit & Sesudah +menit), "Filter HMR Broker", dan "Filter Spread" (batas maksimal pips atau Auto).
   3. Tab "Timeframe" — bagian "TIMEFRAME": atur timeframe pembacaan arah tren & pemicu eksekusi sinyal.
   4. Tab "Indikator" — bagian "PARAMETER BBMA": "BB Period", "BB Deviation", "LWMA Cepat (5)", "LWMA Lambat (10)", "EMA Trend (50)", plus toggle setup: "Extreme (EXT)", "MHV", "CSK & CSAK", "Momentum (CSM)", "Reentry (RE)", dan "Filter Zero Loss" (hanya searah EMA 50).
 • Portal VPS: Tab "my.vpshosting.id" & pengaturan Cloud VPS 24/7 tersedia langsung dari pengaturan bot.
-• Tips rekomendasi setting aman pemula: mulai dari Lot kecil (0.01), aktifkan Auto Stop Loss (SL), Break Even Otomatis (Auto / 50% TP1), Filter News (-15/+15 menit), Filter HMR Broker, Filter Spread (Auto), dan Filter Sideways (Seimbang).`,
+• Tips rekomendasi setting aman pemula: mulai dari Lot kecil (0.01), aktifkan Auto Stop Loss (SL), Break Even Otomatis (Auto / 50% TP1), Filter News (-15/+15 menit), Filter HMR Broker, dan Filter Spread (Auto).`,
   },
   {
     id: 'vps',

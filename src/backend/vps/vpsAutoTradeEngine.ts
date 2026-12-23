@@ -1788,15 +1788,14 @@ export class VpsAutoTradeEngine extends EventEmitter {
     const invalidTp = takeProfit > 0 && (isBuy ? takeProfit <= livePx : takeProfit >= livePx);
     const comment = buildBotOrderComment(syncedSig, 'vps');
 
-    // Institutional Entry Protection (News Filter, HMR Guard, Wide Spread / SL-Ratio Guard, & Sideways Market Filter)
+    // Institutional Entry Protection (News Filter, HMR Guard, & Wide Spread / SL-Ratio Guard)
     // Evaluated BEFORE acquiring order intent lock or closing opposite open positions
     if (
       !invalidSl &&
       !invalidTp &&
       (stratBotRules.newsFilterEnabled ||
         stratBotRules.hmrFilterEnabled ||
-        stratBotRules.spreadFilterEnabled ||
-        stratBotRules.sidewaysFilterEnabled)
+        stratBotRules.spreadFilterEnabled)
     ) {
       const mdQuote = this.marketData.getBrokerBidAsk(uid, brokerSym, 25_000);
       const cachedQuote = this.brokerQuoteCache.get(`${uid}::${brokerSym}`);
@@ -1813,64 +1812,6 @@ export class VpsAutoTradeEngine extends EventEmitter {
         stratBotRules.newsFilterEnabled || stratBotRules.hmrFilterEnabled
           ? await this.getInstitutionalEconomicEvents()
           : [];
-
-      let guardCandles: Candle[] | undefined;
-      if (stratBotRules.sidewaysFilterEnabled) {
-        const candleSource = normalizeVpsSource(undefined, syncedSig.symbolId);
-        const candleCleanCode = normalizeSymbolCodeForSource(
-          candleSource,
-          syncedSig.symbolCode,
-          syncedSig.symbolCode
-        );
-        const candleTfUser = candleSource === 'broker' ? uid : undefined;
-        let candleSeries = this.marketData.getSeriesIfLoaded(
-          candleSource,
-          candleCleanCode,
-          syncedSig.timeframeSec,
-          candleTfUser
-        );
-        const needsPartialRefresh = Boolean(
-          candleSeries && candleSeries.candles.length >= 20 && candleSeries.candles.length < 30
-        );
-        candleSeries =
-          (await this.marketData
-            .ensureSeriesLoaded({
-              source: candleSource,
-              symbolCode: candleCleanCode,
-              granularity: syncedSig.timeframeSec,
-              userId: candleTfUser,
-              forceRefresh: needsPartialRefresh,
-            })
-            .catch(() => undefined)) || candleSeries;
-
-        if (candleSource === 'broker' && (!candleSeries || candleSeries.candles.length < 30)) {
-          const tvCleanCode = normalizeSymbolCodeForSource(
-            'tradingview',
-            syncedSig.symbolCode,
-            syncedSig.symbolCode
-          );
-          let tvSeries = this.marketData.getSeriesIfLoaded(
-            'tradingview',
-            tvCleanCode,
-            syncedSig.timeframeSec
-          );
-          tvSeries =
-            (await this.marketData
-              .ensureSeriesLoaded({
-                source: 'tradingview',
-                symbolCode: tvCleanCode,
-                granularity: syncedSig.timeframeSec,
-                forceRefresh: Boolean(
-                  tvSeries && tvSeries.candles.length >= 20 && tvSeries.candles.length < 30
-                ),
-              })
-              .catch(() => undefined)) || tvSeries;
-          if (tvSeries && tvSeries.candles.length > (candleSeries?.candles.length ?? 0)) {
-            candleSeries = tvSeries;
-          }
-        }
-        guardCandles = candleSeries?.candles;
-      }
 
       const sessionObj: JournalAccountSession = {
         sessionId: rt.mtSessionId,
@@ -1923,7 +1864,6 @@ export class VpsAutoTradeEngine extends EventEmitter {
         decimals: syncedSig.decimals,
         pipSize: syncedSig.pipSize,
         timeframeLabel: syncedSig.timeframeLabel,
-        candles: guardCandles,
         entryPrice: livePx,
         stopLoss: stopLoss > 0 ? stopLoss : null,
         bid: bidPx,

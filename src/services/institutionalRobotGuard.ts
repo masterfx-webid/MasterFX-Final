@@ -2,9 +2,7 @@ import {
   AutoSignalBotExecutionRules,
   BrokerHmrStatus,
   BrokerSpreadInfo,
-  Candle,
   EconomicEvent,
-  InstitutionalSidewaysSensitivity,
   JournalAccountSession,
   JournalAccountSummary,
   JournalTrade,
@@ -23,8 +21,7 @@ export type InstitutionalGuardBlockCode =
   | 'hmr_imminent'
   | 'hmr_margin_low'
   | 'wide_spread'
-  | 'spread_sl_ratio'
-  | 'market_sideways';
+  | 'spread_sl_ratio';
 
 export interface InstitutionalSpreadCheckResult {
   checked: boolean;
@@ -56,27 +53,6 @@ export interface InstitutionalHmrCheckResult {
   freeMargin: number | null;
 }
 
-export interface InstitutionalSidewaysCheckResult {
-  checked: boolean;
-  blocked: boolean;
-  reasonCode: 'ok' | 'market_sideways';
-  reason?: string;
-  regime: 'trending' | 'transitional' | 'sideways' | 'insufficient';
-  sensitivity: InstitutionalSidewaysSensitivity;
-  score: number;
-  threshold: number;
-  adx: number;
-  plusDi: number;
-  minusDi: number;
-  choppiness: number;
-  efficiencyRatio: number;
-  bbwRatio: number;
-  emaSpreadAtr: number;
-  emaSlopeAtr: number;
-  breakoutExpansion: boolean;
-  trendOverride: boolean;
-}
-
 export interface InstitutionalEntryGuardResult {
   allowed: boolean;
   reasonCode: InstitutionalGuardBlockCode;
@@ -84,7 +60,6 @@ export interface InstitutionalEntryGuardResult {
   news: InstitutionalNewsCheckResult;
   hmr: InstitutionalHmrCheckResult;
   spread: InstitutionalSpreadCheckResult;
-  sideways: InstitutionalSidewaysCheckResult;
 }
 
 const MAJOR_FOREX_CODES = new Set([
@@ -543,381 +518,12 @@ export function resolveSymbolInfoForGuard(
   };
 }
 
-function getSidewaysThreshold(sensitivity: InstitutionalSidewaysSensitivity): number {
-  switch (sensitivity) {
-    case 'relaxed':
-      return 72;
-    case 'strict':
-      return 46;
-    case 'balanced':
-    default:
-      return 58;
-  }
-}
-
-export function evaluateInstitutionalSidewaysGuard(params: {
-  symbolCode: string;
-  timeframeLabel?: string;
-  candles?: Candle[] | null;
-  rules: Pick<AutoSignalBotExecutionRules, 'sidewaysFilterEnabled' | 'sidewaysSensitivity'>;
-  ignoreDisabled?: boolean;
-}): InstitutionalSidewaysCheckResult {
-  const sensitivity: InstitutionalSidewaysSensitivity =
-    params.rules.sidewaysSensitivity === 'relaxed' ||
-    params.rules.sidewaysSensitivity === 'strict'
-      ? params.rules.sidewaysSensitivity
-      : 'balanced';
-  const threshold = getSidewaysThreshold(sensitivity);
-
-  if (!params.ignoreDisabled && !params.rules.sidewaysFilterEnabled) {
-    return {
-      checked: false,
-      blocked: false,
-      reasonCode: 'ok',
-      regime: 'insufficient',
-      sensitivity,
-      score: 0,
-      threshold,
-      adx: 0,
-      plusDi: 0,
-      minusDi: 0,
-      choppiness: 0,
-      efficiencyRatio: 0,
-      bbwRatio: 1,
-      emaSpreadAtr: 0,
-      emaSlopeAtr: 0,
-      breakoutExpansion: false,
-      trendOverride: false,
-    };
-  }
-
-  const rawCandles = Array.isArray(params.candles) ? params.candles : [];
-  const validCandles = rawCandles.filter(
-    (c) =>
-      c &&
-      Number.isFinite(c.open) &&
-      Number.isFinite(c.high) &&
-      Number.isFinite(c.low) &&
-      Number.isFinite(c.close) &&
-      c.close > 0 &&
-      c.high >= c.low
-  );
-  const bars = validCandles.slice(-120);
-  const n = bars.length;
-
-  if (n < 30) {
-    return {
-      checked: false,
-      blocked: false,
-      reasonCode: 'ok',
-      regime: 'insufficient',
-      sensitivity,
-      score: 0,
-      threshold,
-      adx: 0,
-      plusDi: 0,
-      minusDi: 0,
-      choppiness: 0,
-      efficiencyRatio: 0,
-      bbwRatio: 1,
-      emaSpreadAtr: 0,
-      emaSlopeAtr: 0,
-      breakoutExpansion: false,
-      trendOverride: false,
-    };
-  }
-
-  // 1. Wilder ADX(14), +DI(14), -DI(14) & ATR(14)
-  const period = 14;
-  const tr = new Array<number>(n).fill(0);
-  const plusDm = new Array<number>(n).fill(0);
-  const minusDm = new Array<number>(n).fill(0);
-
-  tr[0] = bars[0].high - bars[0].low;
-  for (let i = 1; i < n; i++) {
-    const upMove = bars[i].high - bars[i - 1].high;
-    const downMove = bars[i - 1].low - bars[i].low;
-    plusDm[i] = upMove > downMove && upMove > 0 ? upMove : 0;
-    minusDm[i] = downMove > upMove && downMove > 0 ? downMove : 0;
-    tr[i] = Math.max(
-      bars[i].high - bars[i].low,
-      Math.abs(bars[i].high - bars[i - 1].close),
-      Math.abs(bars[i].low - bars[i - 1].close)
-    );
-  }
-
-  let smTr = 0;
-  let smPlusDm = 0;
-  let smMinusDm = 0;
-  for (let i = 1; i <= period; i++) {
-    smTr += tr[i];
-    smPlusDm += plusDm[i];
-    smMinusDm += minusDm[i];
-  }
-
-  let plusDi = 0;
-  let minusDi = 0;
-  const dxList: number[] = [];
-  for (let i = period; i < n; i++) {
-    if (i > period) {
-      smTr = smTr - smTr / period + tr[i];
-      smPlusDm = smPlusDm - smPlusDm / period + plusDm[i];
-      smMinusDm = smMinusDm - smMinusDm / period + minusDm[i];
-    }
-    plusDi = smTr > 0 ? (100 * smPlusDm) / smTr : 0;
-    minusDi = smTr > 0 ? (100 * smMinusDm) / smTr : 0;
-    const diSum = plusDi + minusDi;
-    const dx = diSum > 0 ? (100 * Math.abs(plusDi - minusDi)) / diSum : 0;
-    dxList.push(dx);
-  }
-
-  let adx = 0;
-  const adxSeries: number[] = [];
-  if (dxList.length >= period) {
-    let sumDx = 0;
-    for (let i = 0; i < period; i++) sumDx += dxList[i];
-    adx = sumDx / period;
-    adxSeries.push(adx);
-    for (let i = period; i < dxList.length; i++) {
-      adx = (adx * (period - 1) + dxList[i]) / period;
-      adxSeries.push(adx);
-    }
-  } else if (dxList.length > 0) {
-    adx = dxList.reduce((acc, v) => acc + v, 0) / dxList.length;
-    adxSeries.push(adx);
-  }
-  const adxPrev3 =
-    adxSeries.length >= 4
-      ? adxSeries[adxSeries.length - 4]
-      : adxSeries.length >= 2
-        ? adxSeries[0]
-        : adx;
-  const adxFalling = adxSeries.length >= 2 && adx <= adxPrev3 - 0.35;
-
-  const atr14 = smTr / period;
-  if (atr14 <= 1e-12) {
-    const tfSuffix = params.timeframeLabel ? ` (${params.timeframeLabel})` : '';
-    return {
-      checked: true,
-      blocked: true,
-      reasonCode: 'market_sideways',
-      reason: `[Filter Institusi] Market Sideways${tfSuffix} pada ${params.symbolCode}: volatilitas flat total (Skor 100/100 ≥ ${threshold})`,
-      regime: 'sideways',
-      sensitivity,
-      score: 100,
-      threshold,
-      adx: 0,
-      plusDi: 0,
-      minusDi: 0,
-      choppiness: 100,
-      efficiencyRatio: 0,
-      bbwRatio: 0,
-      emaSpreadAtr: 0,
-      emaSlopeAtr: 0,
-      breakoutExpansion: false,
-      trendOverride: false,
-    };
-  }
-
-  // 2. Choppiness Index (14)
-  let sumTr14 = 0;
-  let hh14 = -Infinity;
-  let ll14 = Infinity;
-  for (let i = n - period; i < n; i++) {
-    sumTr14 += tr[i];
-    if (bars[i].high > hh14) hh14 = bars[i].high;
-    if (bars[i].low < ll14) ll14 = bars[i].low;
-  }
-  const range14 = hh14 - ll14;
-  const chop =
-    range14 > 1e-12 && sumTr14 > 0
-      ? Math.max(0, Math.min(100, (100 * Math.log10(sumTr14 / range14)) / Math.log10(period)))
-      : 100;
-
-  // 3. Kaufman Efficiency Ratio (14)
-  const netChange = Math.abs(bars[n - 1].close - bars[n - 1 - period].close);
-  let pathSum = 0;
-  for (let i = n - period; i < n; i++) {
-    pathSum += Math.abs(bars[i].close - bars[i - 1].close);
-  }
-  const efficiencyRatio = pathSum > 1e-12 ? Math.max(0, Math.min(1, netChange / pathSum)) : 0;
-
-  // 4. EMA(20) & EMA(50) structure + straddle crossings
-  const ema20InitCount = Math.min(20, n);
-  let ema20 =
-    bars.slice(0, ema20InitCount).reduce((sum, b) => sum + b.close, 0) / ema20InitCount;
-  const ema20Series = new Array<number>(n).fill(ema20);
-  const k20 = 2 / 21;
-  for (let i = 0; i < n; i++) {
-    if (i < ema20InitCount) {
-      ema20Series[i] = ema20;
-    } else {
-      ema20 = bars[i].close * k20 + ema20 * (1 - k20);
-      ema20Series[i] = ema20;
-    }
-  }
-
-  const ema50InitCount = Math.min(50, n);
-  let ema50 =
-    bars.slice(0, ema50InitCount).reduce((sum, b) => sum + b.close, 0) / ema50InitCount;
-  const k50 = 2 / 51;
-  for (let i = ema50InitCount; i < n; i++) {
-    ema50 = bars[i].close * k50 + ema50 * (1 - k50);
-  }
-
-  const slopeLookbackIdx = Math.max(0, n - 9);
-  const emaSlopeAtr = Math.abs(ema20Series[n - 1] - ema20Series[slopeLookbackIdx]) / atr14;
-  const emaSpreadAtr = Math.abs(ema20Series[n - 1] - ema50) / atr14;
-
-  const straddleWindow = Math.min(16, n);
-  let straddleCount = 0;
-  for (let i = n - straddleWindow; i < n; i++) {
-    if (bars[i].low <= ema20Series[i] && bars[i].high >= ema20Series[i]) {
-      straddleCount++;
-    }
-  }
-  const emaCrossRatio = straddleCount / straddleWindow;
-
-  // 5. Bollinger Bandwidth (20, 2) squeeze + 20-bar box compression
-  const bbwSeries: number[] = [];
-  const bbwStart = Math.max(19, n - 50);
-  for (let end = bbwStart; end < n; end++) {
-    let sumClose = 0;
-    for (let j = end - 19; j <= end; j++) sumClose += bars[j].close;
-    const mean = sumClose / 20;
-    let variance = 0;
-    for (let j = end - 19; j <= end; j++) {
-      const diff = bars[j].close - mean;
-      variance += diff * diff;
-    }
-    const stdDev = Math.sqrt(variance / 20);
-    const bbw = mean > 0 ? (4 * stdDev) / mean : 0;
-    bbwSeries.push(bbw);
-  }
-  const currentBbw = bbwSeries.length > 0 ? bbwSeries[bbwSeries.length - 1] : 0;
-  const sortedBbw = [...bbwSeries].sort((a, b) => a - b);
-  const midIdx = Math.floor(sortedBbw.length / 2);
-  const medianBbw =
-    sortedBbw.length === 0
-      ? 0
-      : sortedBbw.length % 2 === 1
-        ? sortedBbw[midIdx]
-        : (sortedBbw[midIdx - 1] + sortedBbw[midIdx]) / 2;
-  const bbwRatio = medianBbw > 1e-12 ? currentBbw / medianBbw : 1;
-
-  let hh20 = -Infinity;
-  let ll20 = Infinity;
-  for (let i = Math.max(0, n - 20); i < n; i++) {
-    if (bars[i].high > hh20) hh20 = bars[i].high;
-    if (bars[i].low < ll20) ll20 = bars[i].low;
-  }
-  const range20Atr = (hh20 - ll20) / atr14;
-
-  // Multi-factor Sideways Score (0..100)
-  let rawScore = 0;
-  if (adx < 15) rawScore += 30;
-  else if (adx < 20) rawScore += 22;
-  else if (adx < 24) rawScore += 12;
-  else if (adxFalling && efficiencyRatio <= 0.22) rawScore += 14;
-
-  const diDiff = Math.abs(plusDi - minusDi);
-  if (diDiff < 6) rawScore += 6;
-  else if (diDiff < 10 && efficiencyRatio <= 0.16) rawScore += 4;
-
-  if (chop >= 61.8) rawScore += 28;
-  else if (chop >= 56.0) rawScore += 20;
-  else if (chop >= 50.0) rawScore += 10;
-
-  if (efficiencyRatio <= 0.08) rawScore += 32;
-  else if (efficiencyRatio <= 0.14) rawScore += 24;
-  else if (efficiencyRatio <= 0.22) rawScore += 15;
-  else if (efficiencyRatio <= 0.30) rawScore += 7;
-
-  // Confluence bonus: prevents Wilder ADX smoothing lag from masking flat/whipsaw consolidation
-  if (efficiencyRatio <= 0.10 && chop >= 50.0) rawScore += 16;
-  else if (efficiencyRatio <= 0.15 && chop >= 54.0) rawScore += 10;
-
-  if (emaSlopeAtr < 0.35) rawScore += 8;
-  else if (emaSlopeAtr < 0.65) rawScore += 4;
-
-  if (emaSpreadAtr < 0.45) rawScore += 6;
-  else if (emaSpreadAtr < 0.85) rawScore += 3;
-
-  if (emaCrossRatio >= 0.45) rawScore += 6;
-  else if (emaCrossRatio >= 0.30) rawScore += 3;
-
-  if (bbwRatio < 0.72) rawScore += 7;
-  if (range20Atr < 3.0) rawScore += 5;
-
-  const score = Math.max(0, Math.min(100, Math.round(rawScore)));
-
-  // Institutional trend & genuine breakout expansion overrides
-  const trendOverride =
-    adx >= 26 &&
-    (!adxFalling || adx >= 34) &&
-    diDiff >= 8 &&
-    efficiencyRatio >= 0.32 &&
-    emaSlopeAtr >= 0.75 &&
-    chop < 55;
-
-  let priorHigh14 = -Infinity;
-  let priorLow14 = Infinity;
-  const priorStart = Math.max(0, n - 15);
-  for (let i = priorStart; i < n - 1; i++) {
-    if (bars[i].high > priorHigh14) priorHigh14 = bars[i].high;
-    if (bars[i].low < priorLow14) priorLow14 = bars[i].low;
-  }
-  const lastBar = bars[n - 1];
-  const breakoutExpansion =
-    Math.abs(lastBar.close - lastBar.open) >= 1.15 * atr14 &&
-    (lastBar.close > priorHigh14 || lastBar.close < priorLow14) &&
-    efficiencyRatio >= 0.28;
-
-  const blocked =
-    sensitivity === 'strict'
-      ? !trendOverride && score >= threshold
-      : !trendOverride && !breakoutExpansion && score >= threshold;
-
-  const regime: InstitutionalSidewaysCheckResult['regime'] = blocked
-    ? 'sideways'
-    : !trendOverride && score >= threshold - 12
-      ? 'transitional'
-      : 'trending';
-
-  const tfSuffix = params.timeframeLabel ? ` (${params.timeframeLabel})` : '';
-  const reason = blocked
-    ? `[Filter Institusi] Market Sideways${tfSuffix} pada ${params.symbolCode}: ADX ${adx.toFixed(1)}, CHOP ${chop.toFixed(1)}, ER ${efficiencyRatio.toFixed(2)} (Skor ${score}/100 ≥ ${threshold})`
-    : undefined;
-
-  return {
-    checked: true,
-    blocked,
-    reasonCode: blocked ? 'market_sideways' : 'ok',
-    reason,
-    regime,
-    sensitivity,
-    score,
-    threshold,
-    adx: Number(adx.toFixed(1)),
-    plusDi: Number(plusDi.toFixed(1)),
-    minusDi: Number(minusDi.toFixed(1)),
-    choppiness: Number(chop.toFixed(1)),
-    efficiencyRatio: Number(efficiencyRatio.toFixed(2)),
-    bbwRatio: Number(bbwRatio.toFixed(2)),
-    emaSpreadAtr: Number(emaSpreadAtr.toFixed(2)),
-    emaSlopeAtr: Number(emaSlopeAtr.toFixed(2)),
-    breakoutExpansion,
-    trendOverride,
-  };
-}
-
 export function evaluateInstitutionalEntryGuard(params: {
   symbolCode: string;
   brokerSymbol?: string;
   decimals?: number;
   pipSize?: number;
   timeframeLabel?: string;
-  candles?: Candle[] | null;
   entryPrice?: number | null;
   stopLoss?: number | null;
   bid?: number | null;
@@ -1014,13 +620,6 @@ export function evaluateInstitutionalEntryGuard(params: {
     wideSpreadFromHmr: hmr.hmrStatus?.wideSpreadDetected ?? false,
   });
 
-  const sideways = evaluateInstitutionalSidewaysGuard({
-    symbolCode: symbolInfo.code || params.symbolCode,
-    timeframeLabel: params.timeframeLabel,
-    candles: params.candles,
-    rules: params.rules,
-  });
-
   if (news.blocked) {
     return {
       allowed: false,
@@ -1029,7 +628,6 @@ export function evaluateInstitutionalEntryGuard(params: {
       news,
       hmr,
       spread,
-      sideways,
     };
   }
 
@@ -1041,7 +639,6 @@ export function evaluateInstitutionalEntryGuard(params: {
       news,
       hmr,
       spread,
-      sideways,
     };
   }
 
@@ -1053,19 +650,6 @@ export function evaluateInstitutionalEntryGuard(params: {
       news,
       hmr,
       spread,
-      sideways,
-    };
-  }
-
-  if (sideways.blocked) {
-    return {
-      allowed: false,
-      reasonCode: sideways.reasonCode,
-      reason: sideways.reason,
-      news,
-      hmr,
-      spread,
-      sideways,
     };
   }
 
@@ -1075,6 +659,5 @@ export function evaluateInstitutionalEntryGuard(params: {
     news,
     hmr,
     spread,
-    sideways,
   };
 }

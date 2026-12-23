@@ -15,7 +15,6 @@ import {
   DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS,
   DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG,
   EXPECTED_VPS_WORKER_BUILD_VERSION,
-  InstitutionalSidewaysSensitivity,
   JournalAccountSession,
   JournalAccountSummary,
   JournalBrokerSymbol,
@@ -61,10 +60,7 @@ import {
   isRecordScopedToSignalAndAccount,
   matchesBotOrderComment,
 } from '../services/botOrderMatcher';
-import {
-  evaluateInstitutionalSidewaysGuard,
-  getInstitutionalSpreadBaseline,
-} from '../services/institutionalRobotGuard';
+import { getInstitutionalSpreadBaseline } from '../services/institutionalRobotGuard';
 import { marketPriceService, MarketTicker } from '../services/marketPriceService';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import {
@@ -503,7 +499,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [mtManualBusyId, setMtManualBusyId] = useState<string | null>(null);
   const [heroTickerPrice, setHeroTickerPrice] = useState<number | null>(null);
   const [mtQuoteTickSeq, setMtQuoteTickSeq] = useState(0);
-  const [sidewaysPreviewTick, setSidewaysPreviewTick] = useState(0);
   const [screen, setScreen] = useState<SignalPageScreen>('main');
   const [editingIndicator, setEditingIndicator] = useState<AutoSignalIndicatorKey>('bbma');
   const [isResettingIndicator, setIsResettingIndicator] = useState(false);
@@ -1015,83 +1010,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       clearInterval(timer);
     };
   }, [isActive, mtSession, activePicker, selectedTargetSymbols, editingStrategySymbol, accountSymbols]);
-
-  // Ensure live Filter Sideways preview has fresh OHLC candles even before a manual/background scan populates that timeframe
-  const editingPreviewTfSec = useMemo(() => {
-    const tfs = snapshot.indicatorConfig[editingIndicator]?.signalTimeframes;
-    return Array.isArray(tfs) && tfs.length > 0 ? tfs[0] : 300;
-  }, [snapshot.indicatorConfig, editingIndicator]);
-
-  useEffect(() => {
-    if (
-      !isActive ||
-      screen !== 'indicator_edit' ||
-      !editingStrategyBotRules.sidewaysFilterEnabled
-    ) {
-      return;
-    }
-
-    let cancelled = false;
-    const tfSec = editingPreviewTfSec;
-    const maxStaleSec = Math.max(tfSec * 3, 180);
-    const isFresh = (bars: ReturnType<typeof autoSignalService.getCandlesForSignalOverlay>) => {
-      if (!bars || bars.length < 30) return false;
-      const last = bars[bars.length - 1];
-      return Boolean(last && Math.floor(Date.now() / 1000) - last.time <= maxStaleSec);
-    };
-
-    const loadPreviewCandles = async () => {
-      let bars = autoSignalService.getCandlesForSignalOverlay(editingStrategySymbol.id, tfSec);
-      if (!isFresh(bars)) {
-        try {
-          bars = await autoSignalService.fetchCandlesForTimeframeIsolated(
-            editingStrategySymbol,
-            tfSec,
-            bars.length >= 30
-          );
-        } catch {
-          // ignore fetch error and fall back below if needed
-        }
-      }
-
-      if (
-        bars.length < 30 &&
-        (editingStrategySymbol.isBrokerLive || editingStrategySymbol.id.startsWith('bq_broker_'))
-      ) {
-        const canonSym = findAnySymbol(resolveCanonicalSymbolCode(editingStrategySymbol.code));
-        if (canonSym && canonSym.id !== editingStrategySymbol.id) {
-          const canonCached = autoSignalService.getCandlesForSignalOverlay(canonSym.id, tfSec);
-          if (!isFresh(canonCached)) {
-            try {
-              await autoSignalService.fetchCandlesForTimeframeIsolated(canonSym, tfSec, false);
-            } catch {
-              // ignore
-            }
-          }
-        }
-      }
-
-      if (!cancelled) {
-        setSidewaysPreviewTick((t) => t + 1);
-      }
-    };
-
-    void loadPreviewCandles();
-    const refreshTimer = window.setInterval(() => {
-      void loadPreviewCandles();
-    }, Math.min(Math.max(tfSec * 500, 15_000), 60_000));
-
-    return () => {
-      cancelled = true;
-      clearInterval(refreshTimer);
-    };
-  }, [
-    isActive,
-    screen,
-    editingStrategyBotRules.sidewaysFilterEnabled,
-    editingStrategySymbol,
-    editingPreviewTfSec,
-  ]);
 
   const isMtConnected = Boolean(mtSession);
   const isMtInvestor = Boolean(
@@ -3825,44 +3743,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       stratBotRules.spreadFilterEnabled &&
       liveSpreadPips > activeMaxSpreadPips;
 
-    const indEntry = snapshot.indicatorConfig[indicatorKey];
-    const previewTfSec =
-      Array.isArray(indEntry.signalTimeframes) && indEntry.signalTimeframes.length > 0
-        ? indEntry.signalTimeframes[0]
-        : 300;
-    const previewTfLabel = formatSignalTimeframeLabel(previewTfSec);
-    void sidewaysPreviewTick;
-    let previewCandles = stratBotRules.sidewaysFilterEnabled
-      ? autoSignalService.getCandlesForSignalOverlay(stratSym.id, previewTfSec)
-      : [];
-    if (
-      stratBotRules.sidewaysFilterEnabled &&
-      previewCandles.length < 30 &&
-      (stratSym.isBrokerLive || stratSym.id.startsWith('bq_broker_'))
-    ) {
-      const canonSym = findAnySymbol(resolveCanonicalSymbolCode(stratSym.code));
-      if (canonSym && canonSym.id !== stratSym.id) {
-        const canonCandles = autoSignalService.getCandlesForSignalOverlay(canonSym.id, previewTfSec);
-        if (canonCandles.length > previewCandles.length) {
-          previewCandles = canonCandles;
-        }
-      }
-    }
-    const liveSidewaysCheck = stratBotRules.sidewaysFilterEnabled
-      ? evaluateInstitutionalSidewaysGuard({
-          symbolCode: stratSym.code,
-          timeframeLabel: previewTfLabel,
-          candles: previewCandles,
-          rules: stratBotRules,
-        })
-      : null;
-    const sidewaysSensitivityLabel =
-      stratBotRules.sidewaysSensitivity === 'strict'
-        ? 'Ketat'
-        : stratBotRules.sidewaysSensitivity === 'relaxed'
-          ? 'Longgar'
-          : 'Seimbang';
-
     const isCustomRules =
       Math.abs(stratBotRules.lotSize - defRules.lotSize) >= 0.001 ||
       stratBotRules.slEnabled !== defRules.slEnabled ||
@@ -3875,9 +3755,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       stratBotRules.hmrFilterEnabled !== defRules.hmrFilterEnabled ||
       stratBotRules.hmrGuardMode !== defRules.hmrGuardMode ||
       stratBotRules.spreadFilterEnabled !== defRules.spreadFilterEnabled ||
-      stratBotRules.maxSpreadPips !== defRules.maxSpreadPips ||
-      stratBotRules.sidewaysFilterEnabled !== defRules.sidewaysFilterEnabled ||
-      stratBotRules.sidewaysSensitivity !== defRules.sidewaysSensitivity;
+      stratBotRules.maxSpreadPips !== defRules.maxSpreadPips;
 
     const newsMinuteOptions = [5, 10, 15, 30, 45, 60, 90, 120];
     const spreadPresets = [2.0, 3.5, 5.0, 8.0];
@@ -3885,7 +3763,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       stratBotRules.newsFilterEnabled ? 'News' : null,
       stratBotRules.hmrFilterEnabled ? 'HMR' : null,
       stratBotRules.spreadFilterEnabled ? 'Spread' : null,
-      stratBotRules.sidewaysFilterEnabled ? 'Sideways' : null,
     ].filter((x): x is string => x !== null);
 
     return (
@@ -4283,113 +4160,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 </div>
               )}
             </div>
-
-            {/* Institutional Sideways Market Filter */}
-            <div className="flex flex-col">
-              {renderSettingSwitchRow({
-                id: `chk_strategy_sideways_filter_${indicatorKey}`,
-                label: 'Filter Sideways',
-                description: 'Tahan sinyal & order bot saat harga bergerak datar/choppy tanpa arah tren.',
-                badge: stratBotRules.sidewaysFilterEnabled
-                  ? liveSidewaysCheck?.checked
-                    ? liveSidewaysCheck.regime === 'sideways'
-                      ? `Sideways · ${liveSidewaysCheck.score}`
-                      : liveSidewaysCheck.regime === 'transitional'
-                        ? `Transisi · ADX ${liveSidewaysCheck.adx.toFixed(0)}`
-                        : `Trending · ADX ${liveSidewaysCheck.adx.toFixed(0)}`
-                    : sidewaysSensitivityLabel
-                  : undefined,
-                badgeTone: liveSidewaysCheck?.checked
-                  ? liveSidewaysCheck.regime === 'sideways'
-                    ? 'red'
-                    : liveSidewaysCheck.regime === 'transitional'
-                      ? 'amber'
-                      : 'green'
-                  : 'neutral',
-                checked: stratBotRules.sidewaysFilterEnabled,
-                onChange: (checked) =>
-                  updateStrategyBotRules(indicatorKey, { sidewaysFilterEnabled: checked }),
-              })}
-
-              {stratBotRules.sidewaysFilterEnabled && (
-                <div className="rounded-xl border border-[#f0f0f0] dark:border-[#2a2e39] bg-[#f5f5f5]/80 dark:bg-[#1e222d] p-3 space-y-2.5">
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        { id: 'relaxed', label: 'Longgar' },
-                        { id: 'balanced', label: 'Seimbang' },
-                        { id: 'strict', label: 'Ketat' },
-                      ] as const satisfies readonly { id: InstitutionalSidewaysSensitivity; label: string }[]
-                    ).map((opt) => {
-                      const selected = stratBotRules.sidewaysSensitivity === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            updateStrategyBotRules(indicatorKey, { sidewaysSensitivity: opt.id })
-                          }
-                          className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
-                            selected
-                              ? BTN_ACTIVE_FINTECH
-                              : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <p className="text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
-                    {stratBotRules.sidewaysSensitivity === 'relaxed'
-                      ? 'Longgar: hanya tahan pasar sangat datar; breakout cepat tetap bisa masuk.'
-                      : stratBotRules.sidewaysSensitivity === 'strict'
-                        ? 'Ketat: hanya izinkan order saat kekuatan tren institusi terkonfirmasi kuat.'
-                        : 'Seimbang (Rekomendasi): saring area choppy/konsolidasi, tetap loloskan tren & breakout valid.'}
-                  </p>
-
-                  {liveSidewaysCheck?.checked && (
-                    <div className="pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] space-y-2">
-                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num">
-                        <span className="font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                          Analisa Live · {previewTfLabel}
-                        </span>
-                        <span
-                          className={`font-bold tabular-nums ${
-                            liveSidewaysCheck.blocked
-                              ? 'text-[#be123c] dark:text-[#fb7185]'
-                              : 'text-[#047857] dark:text-[#34d399]'
-                          }`}
-                        >
-                          {liveSidewaysCheck.blocked ? 'Sideways · Ditahan' : 'Tren Valid · Lolos'}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-4 gap-1.5 text-center font-mono-num">
-                        {[
-                          { k: 'ADX', v: liveSidewaysCheck.adx.toFixed(1) },
-                          { k: 'CHOP', v: liveSidewaysCheck.choppiness.toFixed(1) },
-                          { k: 'ER', v: liveSidewaysCheck.efficiencyRatio.toFixed(2) },
-                          { k: 'SKOR', v: `${liveSidewaysCheck.score}/${liveSidewaysCheck.threshold}` },
-                        ].map((metric) => (
-                          <div
-                            key={metric.k}
-                            className="rounded-lg border border-[#f0f0f0]/80 dark:border-[#2a2e39] bg-[#ffffff]/85 dark:bg-[#1e222d] py-1.5 px-1 flex flex-col items-center justify-center"
-                          >
-                            <span className="text-[8.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] leading-none">
-                              {metric.k}
-                            </span>
-                            <span className="text-[10.5px] font-extrabold tabular-nums text-[#1e222d] dark:text-[#e5e5e5] leading-tight mt-0.5">
-                              {metric.v}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
           </div>
         </section>
       </>
@@ -4466,7 +4236,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   ? `Spread ≤${stratBotRules.maxSpreadPips}p`
                   : 'Spread'
                 : null,
-              stratBotRules.sidewaysFilterEnabled ? 'Anti-Sideways' : null,
             ].filter(Boolean);
             compactConfigLine +=
               activeGuardTags.length > 0 ? ` · ${activeGuardTags.join('+')}` : ' · Filter Off';
@@ -5257,15 +5026,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       ? item.botRules.maxSpreadPips
                         ? `Spread ≤${item.botRules.maxSpreadPips}p`
                         : 'Spread Auto'
-                      : 'Spread Off'}{' '}
-                    ·{' '}
-                    {item.botRules.sidewaysFilterEnabled
-                      ? item.botRules.sidewaysSensitivity === 'strict'
-                        ? 'Anti-Sideways Ketat'
-                        : item.botRules.sidewaysSensitivity === 'relaxed'
-                          ? 'Anti-Sideways Longgar'
-                          : 'Anti-Sideways'
-                      : 'Sideways Off'}
+                      : 'Spread Off'}
                   </div>
                 </div>
                 <button

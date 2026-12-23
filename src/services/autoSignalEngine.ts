@@ -36,7 +36,6 @@ import {
   evaluateInstitutionalEntryGuard,
   evaluateInstitutionalHmrGuard,
   evaluateInstitutionalNewsFilter,
-  evaluateInstitutionalSidewaysGuard,
   resolveSymbolInfoForGuard,
 } from './institutionalRobotGuard';
 
@@ -114,7 +113,7 @@ export interface ScanTimeframeInput {
   blockedIdsOut?: string[];
   /** Skip institutional protection filters (e.g. isolated strategy benchmark backtests) */
   bypassProtectionFilters?: boolean;
-  /** Live broker quote/account/candle context for Filter Spread, Filter HMR, & live sideways tip check */
+  /** Live broker quote/account context for Filter Spread & Filter HMR */
   liveGuard?: {
     brokerSymbol?: string;
     decimals?: number;
@@ -123,7 +122,6 @@ export interface ScanTimeframeInput {
     ask?: number | null;
     spreadPrice?: number | null;
     spreadPoints?: number | null;
-    sidewaysCandles?: Candle[] | null;
     session?: JournalAccountSession | null;
     summary?: JournalAccountSummary | null;
     openTrades?: JournalTrade[];
@@ -449,16 +447,6 @@ export function normalizeBotExecutionRules(
       ? normalizeMaxSpread(fallback.maxSpreadPips)
       : base.maxSpreadPips;
 
-  const fbSidewaysEnabled =
-    typeof fallback?.sidewaysFilterEnabled === 'boolean'
-      ? fallback.sidewaysFilterEnabled
-      : base.sidewaysFilterEnabled;
-  const isSidewaysSens = (v: unknown): v is 'relaxed' | 'balanced' | 'strict' =>
-    v === 'relaxed' || v === 'balanced' || v === 'strict';
-  const fbSidewaysSensitivity = isSidewaysSens(fallback?.sidewaysSensitivity)
-    ? fallback.sidewaysSensitivity
-    : base.sidewaysSensitivity;
-
   return {
     lotSize,
     slEnabled: typeof raw?.slEnabled === 'boolean' ? raw.slEnabled : fbSlEnabled,
@@ -494,13 +482,6 @@ export function normalizeBotExecutionRules(
       typeof raw?.spreadFilterEnabled === 'boolean' ? raw.spreadFilterEnabled : fbSpreadEnabled,
     maxSpreadPips:
       raw?.maxSpreadPips !== undefined ? normalizeMaxSpread(raw.maxSpreadPips) : fbMaxSpread,
-    sidewaysFilterEnabled:
-      typeof raw?.sidewaysFilterEnabled === 'boolean'
-        ? raw.sidewaysFilterEnabled
-        : fbSidewaysEnabled,
-    sidewaysSensitivity: isSidewaysSens(raw?.sidewaysSensitivity)
-      ? raw.sidewaysSensitivity
-      : fbSidewaysSensitivity,
   };
 }
 
@@ -3543,7 +3524,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
     }
     return resolved;
   };
-  const causalSidewaysBlockCache = new Map<string, boolean>();
   const causalNewsBlockCache = new Map<string, boolean>();
   const causalHmrBlockCache = new Map<string, boolean>();
   const existingSignalIdSet =
@@ -3588,27 +3568,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
     }
     const rules = getBotRulesForInd(indKey);
 
-    // 1. Causal Institutional Sideways Guard at closed barIdx
-    if (rules.sidewaysFilterEnabled && barIdx + 1 >= 30) {
-      const swKey = `${barIdx}:${rules.sidewaysSensitivity}`;
-      let swBlocked = causalSidewaysBlockCache.get(swKey);
-      if (swBlocked === undefined) {
-        const swCandles = closedCandles.slice(Math.max(0, barIdx - 119), barIdx + 1);
-        swBlocked = evaluateInstitutionalSidewaysGuard({
-          symbolCode: guardSymbolCode,
-          timeframeLabel,
-          candles: swCandles,
-          rules,
-        }).blocked;
-        causalSidewaysBlockCache.set(swKey, swBlocked);
-      }
-      if (swBlocked) {
-        if (inLiveWindow && input.blockedIdsOut) input.blockedIdsOut.push(candId);
-        return true;
-      }
-    }
-
-    // 2. Causal Economic News Filter at candle close timestamp
+    // 1. Causal Economic News Filter at candle close timestamp
     if (rules.newsFilterEnabled && economicEventsList.length > 0) {
       const newsKey = `${createdAtSec}:${rules.newsImpactScope}:${rules.newsBeforeMinutes}:${rules.newsAfterMinutes}`;
       let newsBlocked = causalNewsBlockCache.get(newsKey);
@@ -3627,7 +3587,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       }
     }
 
-    // 3. Causal Broker HMR Window Filter at candle close timestamp
+    // 2. Causal Broker HMR Window Filter at candle close timestamp
     if (rules.hmrFilterEnabled && hmrSymbolInfo && input.liveGuard?.session) {
       const hmrKey = `${createdAtSec}:${rules.hmrGuardMode}`;
       let hmrBlocked = causalHmrBlockCache.get(hmrKey);
@@ -3655,31 +3615,21 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       }
     }
 
-    // 4. Live Entry Protection (Filter Spread, live HMR free-margin, Live News & Live Sideways)
+    // 3. Live Entry Protection (Filter Spread, live HMR free-margin & Live News)
     // Only gates newly created live signals so transient live spread/margin spikes never erase older signals.
     const isAlreadyPersisted = Boolean(existingSignalIdSet?.has(candId));
     if (
       inLiveWindow &&
       !isAlreadyPersisted &&
-      (rules.newsFilterEnabled ||
-        rules.hmrFilterEnabled ||
-        rules.spreadFilterEnabled ||
-        rules.sidewaysFilterEnabled)
+      (rules.newsFilterEnabled || rules.hmrFilterEnabled || rules.spreadFilterEnabled)
     ) {
       const liveGuard = input.liveGuard;
-      const sidewaysLiveBars =
-        barIdx === closedCandles.length - 1
-          ? liveGuard?.sidewaysCandles && liveGuard.sidewaysCandles.length >= 30
-            ? liveGuard.sidewaysCandles
-            : tfCandles
-          : closedCandles.slice(Math.max(0, barIdx - 119), barIdx + 1);
       const guardRes = evaluateInstitutionalEntryGuard({
         symbolCode: symbol.code,
         brokerSymbol: liveGuard?.brokerSymbol,
         decimals: guardDecimals,
         pipSize: guardPipSize,
         timeframeLabel,
-        candles: sidewaysLiveBars,
         entryPrice,
         stopLoss,
         bid: liveGuard?.bid ?? null,
@@ -4108,21 +4058,15 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           if (
             actRules.newsFilterEnabled ||
             actRules.hmrFilterEnabled ||
-            actRules.spreadFilterEnabled ||
-            actRules.sidewaysFilterEnabled
+            actRules.spreadFilterEnabled
           ) {
             const liveGuard = input.liveGuard;
-            const sidewaysLiveBars =
-              liveGuard?.sidewaysCandles && liveGuard.sidewaysCandles.length >= 30
-                ? liveGuard.sidewaysCandles
-                : tfCandles;
             const actGuardRes = evaluateInstitutionalEntryGuard({
               symbolCode: symbol.code,
               brokerSymbol: liveGuard?.brokerSymbol,
               decimals: guardDecimals,
               pipSize: guardPipSize,
               timeframeLabel,
-              candles: sidewaysLiveBars,
               entryPrice:
                 typeof livePrice === 'number' && Number.isFinite(livePrice) && livePrice > 0
                   ? livePrice

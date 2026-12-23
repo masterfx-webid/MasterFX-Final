@@ -290,7 +290,7 @@ const TOPIC_POOLS: TopicRecommendationPool[] = [
   },
   {
     key: 'robot_setup',
-    keywords: /\b(robot|bot|bbma|vps|ssh|terminal|metatrader|mt4|mt5|filter\s*hmr|filter\s*sideways|filter\s*spread|filter\s*news|break\s*even|auto[\s-]*trade|setting\s*aplikasi|pengaturan\s*bot)\b/i,
+    keywords: /\b(robot|bot|bbma|vps|ssh|terminal|metatrader|mt4|mt5|filter\s*hmr|filter\s*spread|filter\s*news|break\s*even|auto[\s-]*trade|setting\s*aplikasi|pengaturan\s*bot)\b/i,
     baseWeight: 6.2,
     recommendations: (sym) => [
       {
@@ -301,8 +301,8 @@ const TOPIC_POOLS: TopicRecommendationPool[] = [
       },
       {
         key: 'rec-bot-filter',
-        label: 'Atur 4 Filter Proteksi',
-        query: 'Bagaimana cara mengatur Filter News, Filter HMR Broker, Filter Spread, dan Filter Sideways di menu Robot?',
+        label: 'Atur 3 Filter Proteksi',
+        query: 'Bagaimana cara mengatur Filter News, Filter HMR Broker, dan Filter Spread di menu Robot?',
         priority: 'normal',
       },
       {
