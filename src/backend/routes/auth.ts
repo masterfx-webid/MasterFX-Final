@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { getDatabaseStatus, getLastMysqlError, getMysqlPool, isMysqlConfigured } from '../db/mysqlClient';
+import { getDatabaseStatus } from '../db/mysqlClient';
 import {
   buildClearSessionCookie,
   buildSessionCookie,
@@ -40,19 +40,6 @@ function authJson(req: Request, data: unknown, status = 200, setCookie?: string)
 
 function authError(req: Request, message: string, status = 400): Response {
   return authJson(req, { status: 'error', message }, status);
-}
-
-async function ensureMysqlIfConfigured(req: Request, env?: Env): Promise<Response | null> {
-  if (!isMysqlConfigured(env)) return null;
-  const pool = await getMysqlPool(env);
-  if (pool) return null;
-  const detail = getLastMysqlError() || 'Koneksi MySQL tidak dapat dibuka.';
-  console.error(`[Auth] MySQL configured but unavailable: ${detail}`);
-  return authError(
-    req,
-    `Database MySQL sedang tidak terhubung (${detail}). Pastikan Remote MySQL aktif dan variabel MYSQL_* benar.`,
-    503
-  );
 }
 
 // GET /api/app-config (public, sanitized config used by live UI menus & banners)
@@ -105,9 +92,6 @@ export async function handleBootstrapAdmin(req: Request, env?: Env): Promise<Res
   if (!limit.allowed) {
     return authError(req, `Terlalu banyak percobaan. Coba lagi dalam ${limit.retryAfterSec} detik.`, 429);
   }
-
-  const dbErrorRes = await ensureMysqlIfConfigured(req, env);
-  if (dbErrorRes) return dbErrorRes;
 
   const alreadyHasAdmin = await hasAnyAdmin(env);
   if (alreadyHasAdmin) {
@@ -180,7 +164,6 @@ export async function handleBootstrapAdmin(req: Request, env?: Env): Promise<Res
     );
   } catch (err: any) {
     recordFailedAttempt(`bootstrap:${ip}`, 15);
-    console.error('[Auth] bootstrap-admin failed:', err?.code || err?.message || err);
     return authError(req, 'Gagal membuat akun Admin pertama.', 500);
   }
 }
@@ -188,9 +171,6 @@ export async function handleBootstrapAdmin(req: Request, env?: Env): Promise<Res
 // POST /api/auth/register
 export async function handleRegister(req: Request, env?: Env): Promise<Response> {
   const ip = getClientIp(req);
-  const dbErrorRes = await ensureMysqlIfConfigured(req, env);
-  if (dbErrorRes) return dbErrorRes;
-
   const settings = await getPlatformSettings(env);
   if (!settings.authPolicy.allowRegistration) {
     return authError(req, 'Pendaftaran akun baru sedang ditutup oleh administrator.', 403);
@@ -275,8 +255,7 @@ export async function handleRegister(req: Request, env?: Env): Promise<Response>
       201,
       buildSessionCookie(session.token, session.maxAgeSeconds, req)
     );
-  } catch (err: any) {
-    console.error('[Auth] register failed:', err?.code || err?.message || err);
+  } catch {
     return authError(req, 'Gagal mendaftarkan akun. Periksa kembali data Anda.', 500);
   }
 }
@@ -284,9 +263,6 @@ export async function handleRegister(req: Request, env?: Env): Promise<Response>
 // POST /api/auth/login
 export async function handleLogin(req: Request, env?: Env): Promise<Response> {
   const ip = getClientIp(req);
-  const dbErrorRes = await ensureMysqlIfConfigured(req, env);
-  if (dbErrorRes) return dbErrorRes;
-
   const settings = await getPlatformSettings(env);
   const maxAttempts = settings.authPolicy.maxLoginAttempts;
   const lockoutMinutes = settings.authPolicy.lockoutMinutes;
