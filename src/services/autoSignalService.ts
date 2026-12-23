@@ -489,7 +489,7 @@ class AutoSignalService {
     switch (key) {
       case 'bbma': {
         const bbma = cfg.bbma;
-        corePart = `bbma:${symPart}:${bbma.enabled ? 1 : 0}:${fmtTfs(bbma.signalTimeframes)}:${bbma.bbmaBbPeriod}:${bbma.bbmaBbDeviation}:${bbma.bbmaMaFastPeriod}:${bbma.bbmaMaSlowPeriod}:${bbma.bbmaEmaTrendPeriod}:${bbma.bbmaShowExtreme ? 1 : 0}:${bbma.bbmaShowMhv ? 1 : 0}:${bbma.bbmaShowCsak ? 1 : 0}:${bbma.bbmaShowMomentum ? 1 : 0}:${bbma.bbmaShowReentry ? 1 : 0}:${bbma.bbmaZeroLossOnly ? 1 : 0}`;
+        corePart = `bbma:${symPart}:${bbma.enabled ? 1 : 0}:${fmtTfs(bbma.signalTimeframes)}:${bbma.bbmaBbPeriod}:${bbma.bbmaBbDeviation}:${bbma.bbmaMaFastPeriod}:${bbma.bbmaMaSlowPeriod}:${bbma.bbmaEmaTrendPeriod}:${bbma.bbmaShowExtreme ? 1 : 0}:${bbma.bbmaShowMhv ? 1 : 0}:${bbma.bbmaShowCsak ? 1 : 0}:${bbma.bbmaShowMomentum ? 1 : 0}:${bbma.bbmaShowReentry ? 1 : 0}:${bbma.bbmaZeroLossOnly ? 1 : 0}:${(bbma.bbmaRequireMtf ?? true) ? 1 : 0}`;
         break;
       }
     }
@@ -498,7 +498,7 @@ class AutoSignalService {
 
   private getIndicatorConfigKey(cfg: AutoSignalIndicatorSettings = this.indicatorConfig): string {
     return [
-      `bbma_single_tf_v21`,
+      `bbma_oma_ally_v22`,
       ...AUTO_SIGNAL_INDICATOR_KEYS.map((k) => this.getStrategyDetectionPart(k, cfg)),
     ].join('|');
   }
@@ -508,7 +508,7 @@ class AutoSignalService {
     symbolCode: string,
     cfg: AutoSignalIndicatorSettings = this.indicatorConfig
   ): string {
-    const parts: string[] = ['bbma_single_tf_sym_v19'];
+    const parts: string[] = ['bbma_oma_ally_sym_v20'];
     for (const k of AUTO_SIGNAL_INDICATOR_KEYS) {
       if (
         cfg[k]?.enabled &&

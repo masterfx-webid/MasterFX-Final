@@ -4094,8 +4094,12 @@ interface BbmaEngineCheckpoint {
   extDir: 'bullish' | 'bearish' | null;
   extIdx: number;
   extExtremeLevel: number;
+  tpWajibHit: boolean;
+  tpWajibTarget: number;
   mhvEmittedForExt: boolean;
   activeTrendDir: 'bullish' | 'bearish' | null;
+  trendOriginType: 'CSAK' | 'CSM' | null;
+  lastTrendBar: number;
   lastExtBar: number;
   lastMhvBar: number;
   lastCsmBar: number;
@@ -4347,8 +4351,12 @@ export function calculateBbmaEngine(
       extDir: 'bullish' | 'bearish' | null;
       extIdx: number;
       extExtremeLevel: number;
+      tpWajibHit: boolean;
+      tpWajibTarget: number;
       mhvEmittedForExt: boolean;
       activeTrendDir: 'bullish' | 'bearish' | null;
+      trendOriginType: 'CSAK' | 'CSM' | null;
+      lastTrendBar: number;
       lastExtBar: number;
       lastMhvBar: number;
       lastCsmBar: number;
@@ -4367,194 +4375,306 @@ export function calculateBbmaEngine(
     let signalTime: number | undefined;
     let signalPrice: number | undefined;
     let isZeroLoss = false;
+    let pointTpWajibLevel: number | undefined;
+    let pointTpWajibHit: boolean | undefined;
 
     if (i >= warmup && i >= 1) {
       const isBullBar = c.close > c.open;
       const isBearBar = c.close < c.open;
+      const barRange = Math.max(minTickFallback, c.high - c.low);
+      const bodySize = Math.abs(c.close - c.open);
+      const upperWick = c.high - Math.max(c.open, c.close);
+      const lowerWick = Math.min(c.open, c.close) - c.low;
       const bbWidth = Math.max(minTickFallback * 5, topBbVal - lowBbVal);
       const prevBbWidth = Math.max(minTickFallback * 5, prevTopBbVal - prevLowBbVal);
       const maTol = bbWidth * 0.035;
 
-      // 1. Check Extreme (MA5 High > Top BB or MA5 Low < Low BB)
-      const ma5HiOutside = ma5HiVal > topBbVal;
-      const ma5HiJustCrossed = ma5HiOutside && prevMa5HiVal <= prevTopBbVal;
-      const isMagicSellCandle =
-        ma5HiOutside && isBearBar && c.high > topBbVal && c.close < topBbVal;
-
-      const ma5LoOutside = ma5LoVal < lowBbVal;
-      const ma5LoJustCrossed = ma5LoOutside && prevMa5LoVal >= prevLowBbVal;
-      const isMagicBuyCandle =
-        ma5LoOutside && isBullBar && c.low < lowBbVal && c.close > lowBbVal;
-
-      // 2. Check Momentum / CSM (Candle body closes cleanly outside Top/Low BB)
-      const isCsmBuy =
-        isBullBar &&
-        c.close > topBbVal &&
-        (c.open <= topBbVal || prev.close <= prevTopBbVal) &&
-        bbWidth >= prevBbWidth * 0.95 &&
-        i - state.lastCsmBar >= 2;
-      const isCsmSell =
-        isBearBar &&
-        c.close < lowBbVal &&
-        (c.open >= lowBbVal || prev.close >= prevLowBbVal) &&
-        bbWidth >= prevBbWidth * 0.95 &&
-        i - state.lastCsmBar >= 2;
-
-      // 3. Check CSAK (Candle closes across Mid BB + MA5/10 High or Low without exiting Top/Low BB)
       const maxMaHi = Math.max(ma5HiVal, ma10HiVal);
+      const minMaHi = Math.min(ma5HiVal, ma10HiVal);
+      const maxMaLo = Math.max(ma5LoVal, ma10LoVal);
       const minMaLo = Math.min(ma5LoVal, ma10LoVal);
       const prevMaxMaHi = Math.max(prevMa5HiVal, prevMa10HiVal);
       const prevMinMaLo = Math.min(prevMa5LoVal, prevMa10LoVal);
 
-      const isCsakBuy =
+      // Expire stale Extreme cycles older than 24 bars so MHV never triggers on distant swings
+      if (state.extDir !== null && i - state.extIdx > 24) {
+        state.extDir = null;
+        state.tpWajibHit = false;
+        state.tpWajibTarget = 0;
+        state.mhvEmittedForExt = false;
+      }
+
+      // Check TP Wajib touch for active Extreme (official Oma Ally: opposite MA 5/10 or Mid BB)
+      if (state.extDir === 'bearish' && i > state.extIdx) {
+        const oppMaTarget = Math.max(ma5LoVal, ma10LoVal);
+        const liveTarget = oppMaTarget > midBbVal ? oppMaTarget : midBbVal;
+        state.tpWajibTarget = liveTarget;
+        if (!state.tpWajibHit && (c.low <= oppMaTarget || c.low <= midBbVal)) {
+          state.tpWajibHit = true;
+        }
+      } else if (state.extDir === 'bullish' && i > state.extIdx) {
+        const oppMaTarget = Math.min(ma5HiVal, ma10HiVal);
+        const liveTarget = oppMaTarget < midBbVal ? oppMaTarget : midBbVal;
+        state.tpWajibTarget = liveTarget;
+        if (!state.tpWajibHit && (c.high >= oppMaTarget || c.high >= midBbVal)) {
+          state.tpWajibHit = true;
+        }
+      }
+
+      // 1. Check Momentum / CSM (Candle body closes strictly outside Top/Low BB while BB expands/holds)
+      const isCsmBuy =
         isBullBar &&
+        c.close > topBbVal &&
+        bodySize >= barRange * 0.3 &&
+        (c.open <= topBbVal || prev.close <= prevTopBbVal) &&
+        bbWidth >= prevBbWidth * 0.96 &&
+        i - state.lastCsmBar >= 2;
+      const isCsmSell =
+        isBearBar &&
+        c.close < lowBbVal &&
+        bodySize >= barRange * 0.3 &&
+        (c.open >= lowBbVal || prev.close >= prevLowBbVal) &&
+        bbWidth >= prevBbWidth * 0.96 &&
+        i - state.lastCsmBar >= 2;
+
+      // 2. Check CSAK (Candlestick Arah Kukuh: closes across BOTH MA 5/10 AND Mid BB, inside outer BB)
+      const isCsakBuy =
+        !isCsmBuy &&
+        isBullBar &&
+        bodySize >= barRange * 0.25 &&
         c.close > midBbVal &&
         c.close > maxMaHi &&
         c.close <= topBbVal &&
         (prev.close <= prevMidBbVal || prev.close <= prevMaxMaHi || c.open <= midBbVal) &&
         i - state.lastCsakBar >= 3;
       const isCsakSell =
+        !isCsmSell &&
         isBearBar &&
+        bodySize >= barRange * 0.25 &&
         c.close < midBbVal &&
         c.close < minMaLo &&
         c.close >= lowBbVal &&
         (prev.close >= prevMidBbVal || prev.close >= prevMinMaLo || c.open >= midBbVal) &&
         i - state.lastCsakBar >= 3;
 
-      // 4. Check CSK (Arah Awal cross Mid BB)
+      // 3. Check CSA / CSK (Candlestick Arah Awal: closes across BOTH MA 5 & MA 10 BEFORE Mid BB)
       const isCskBuy =
         !isCsakBuy &&
         !isCsmBuy &&
         isBullBar &&
-        c.close > midBbVal &&
-        prev.close <= prevMidBbVal &&
+        bodySize >= barRange * 0.25 &&
+        c.close > maxMaHi &&
+        c.close <= midBbVal + maTol &&
+        (prev.close <= prevMaxMaHi || c.open <= maxMaHi) &&
         state.activeTrendDir !== 'bullish' &&
         i - state.lastCskBar >= 4;
       const isCskSell =
         !isCsakSell &&
         !isCsmSell &&
         isBearBar &&
-        c.close < midBbVal &&
-        prev.close >= prevMidBbVal &&
+        bodySize >= barRange * 0.25 &&
+        c.close < minMaLo &&
+        c.close >= midBbVal - maTol &&
+        (prev.close >= prevMinMaLo || c.open >= minMaLo) &&
         state.activeTrendDir !== 'bearish' &&
         i - state.lastCskBar >= 4;
 
-      // 5. Check MHV (Market Hilang Volume after Extreme)
+      // 4. Check Extreme (MA5 High > Top BB or MA5 Low < Low BB; invalidated on same-bar opposite CSM)
+      const ma5HiOutside = ma5HiVal > topBbVal;
+      const ma5HiJustCrossed = !isCsmBuy && ma5HiOutside && prevMa5HiVal <= prevTopBbVal;
+      const isMagicSellCandle =
+        !isCsmBuy &&
+        (ma5HiOutside || prevMa5HiVal > prevTopBbVal) &&
+        isBearBar &&
+        c.close < topBbVal &&
+        (c.high > topBbVal || prev.high > prevTopBbVal);
+
+      const ma5LoOutside = ma5LoVal < lowBbVal;
+      const ma5LoJustCrossed = !isCsmSell && ma5LoOutside && prevMa5LoVal >= prevLowBbVal;
+      const isMagicBuyCandle =
+        !isCsmSell &&
+        (ma5LoOutside || prevMa5LoVal < prevLowBbVal) &&
+        isBullBar &&
+        c.close > lowBbVal &&
+        (c.low < lowBbVal || prev.low < prevLowBbVal);
+
+      // 5. Check MHV (Market Hilang Volume: MUST follow Extreme + TP Wajib, body fails to close outside BB)
       const isMhvSell =
         state.extDir === 'bearish' &&
+        state.tpWajibHit &&
         !state.mhvEmittedForExt &&
         i - state.extIdx >= 2 &&
-        i - state.extIdx <= 18 &&
+        i - state.extIdx <= 24 &&
         !isCsmBuy &&
+        !isCsakBuy &&
         c.close < topBbVal &&
-        c.high >= Math.min(topBbVal, ma5HiVal) - bbWidth * 0.08 &&
-        c.high <= state.extExtremeLevel + bbWidth * 0.12 &&
-        (isBearBar || (c.high - Math.max(c.open, c.close)) > Math.abs(c.close - c.open) * 1.1) &&
+        c.open <= topBbVal + maTol * 0.5 &&
+        c.high >= Math.min(topBbVal, minMaHi) - bbWidth * 0.06 &&
+        c.high <= state.extExtremeLevel + bbWidth * 0.08 &&
+        (isBearBar || upperWick >= Math.max(bodySize, barRange * 0.35)) &&
         i - state.lastMhvBar >= 3;
 
       const isMhvBuy =
         state.extDir === 'bullish' &&
+        state.tpWajibHit &&
         !state.mhvEmittedForExt &&
         i - state.extIdx >= 2 &&
-        i - state.extIdx <= 18 &&
-        !isCsmSell &&
-        c.close > lowBbVal &&
-        c.low <= Math.max(lowBbVal, ma5LoVal) + bbWidth * 0.08 &&
-        c.low >= state.extExtremeLevel - bbWidth * 0.12 &&
-        (isBullBar || (Math.min(c.open, c.close) - c.low) > Math.abs(c.close - c.open) * 1.1) &&
-        i - state.lastMhvBar >= 3;
-
-      // 6. Check Reentry (after CSAK or CSM when price pulls back to MA 5/10)
-      const barRange = Math.max(minTickFallback, c.high - c.low);
-      const reBullRejection = isBullBar || (c.close - c.low) / barRange >= 0.55;
-      const reBearRejection = isBearBar || (c.high - c.close) / barRange >= 0.55;
-
-      const hasPriorBullTrend =
-        Math.max(state.lastCsakBar, state.lastCsmBar) > state.lastExtBar ||
-        state.activeTrendDir === 'bullish';
-      const hasPriorBearTrend =
-        Math.max(state.lastCsakBar, state.lastCsmBar) > state.lastExtBar ||
-        state.activeTrendDir === 'bearish';
-
-      const isReentryBuy =
-        state.activeTrendDir === 'bullish' &&
-        hasPriorBullTrend &&
-        !isCsmBuy &&
-        !isCsakBuy &&
-        c.low <= Math.max(ma5LoVal, ma10LoVal) + maTol &&
-        c.close >= lowBbVal &&
-        c.close > Math.min(midBbVal, ema50Val) - bbWidth * 0.12 &&
-        reBullRejection &&
-        i - state.lastReBar >= 3 &&
-        i > Math.max(state.lastCsakBar, state.lastCsmBar);
-
-      const isReentrySell =
-        state.activeTrendDir === 'bearish' &&
-        hasPriorBearTrend &&
+        i - state.extIdx <= 24 &&
         !isCsmSell &&
         !isCsakSell &&
-        c.high >= Math.min(ma5HiVal, ma10HiVal) - maTol &&
-        c.close <= topBbVal &&
-        c.close < Math.max(midBbVal, ema50Val) + bbWidth * 0.12 &&
-        reBearRejection &&
-        i - state.lastReBar >= 3 &&
-        i > Math.max(state.lastCsakBar, state.lastCsmBar);
+        c.close > lowBbVal &&
+        c.open >= lowBbVal - maTol * 0.5 &&
+        c.low <= Math.max(lowBbVal, maxMaLo) + bbWidth * 0.06 &&
+        c.low >= state.extExtremeLevel - bbWidth * 0.08 &&
+        (isBullBar || lowerWick >= Math.max(bodySize, barRange * 0.35)) &&
+        i - state.lastMhvBar >= 3;
 
-      // Track state transitions (state updates even if a specific marker toggle is off)
+      // 6. Check Reentry (SOP Oma Ally: after CSAK/CSM, pullback touches MA 5/10, close respects MA 5/10)
+      const reBullRejection = isBullBar || (c.close - c.low) / barRange >= 0.55;
+      const reBearRejection = isBearBar || (c.high - c.close) / barRange >= 0.55;
+      const hasValidBullCycle =
+        state.activeTrendDir === 'bullish' &&
+        state.lastTrendBar > 0 &&
+        i - state.lastTrendBar >= 1 &&
+        i - state.lastTrendBar <= 24 &&
+        !(state.extDir === 'bearish' && state.mhvEmittedForExt);
+      const hasValidBearCycle =
+        state.activeTrendDir === 'bearish' &&
+        state.lastTrendBar > 0 &&
+        i - state.lastTrendBar >= 1 &&
+        i - state.lastTrendBar <= 24 &&
+        !(state.extDir === 'bullish' && state.mhvEmittedForExt);
+
+      const isReentryBuy =
+        hasValidBullCycle &&
+        !isCsmBuy &&
+        !isCsakBuy &&
+        !isCsmSell &&
+        !isCsakSell &&
+        c.low <= maxMaLo + maTol &&
+        c.close >= minMaLo - maTol * 0.75 &&
+        c.close >= Math.min(midBbVal, ema50Val) - maTol &&
+        c.close <= topBbVal &&
+        reBullRejection &&
+        i - state.lastReBar >= 3;
+
+      const isReentrySell =
+        hasValidBearCycle &&
+        !isCsmSell &&
+        !isCsakSell &&
+        !isCsmBuy &&
+        !isCsakBuy &&
+        c.high >= minMaHi - maTol &&
+        c.close <= maxMaHi + maTol * 0.75 &&
+        c.close <= Math.max(midBbVal, ema50Val) + maTol &&
+        c.close >= lowBbVal &&
+        reBearRejection &&
+        i - state.lastReBar >= 3;
+
+      // Invalidate active trend if price closes decisively against Mid BB & opposite MA 5/10
+      if (
+        state.activeTrendDir === 'bullish' &&
+        !isReentryBuy &&
+        isBearBar &&
+        c.close < midBbVal - maTol &&
+        c.close < minMaLo - maTol * 0.5 &&
+        c.close < ema50Val - maTol * 0.5
+      ) {
+        state.activeTrendDir = null;
+        state.trendOriginType = null;
+      } else if (
+        state.activeTrendDir === 'bearish' &&
+        !isReentrySell &&
+        isBullBar &&
+        c.close > midBbVal + maTol &&
+        c.close > maxMaHi + maTol * 0.5 &&
+        c.close > ema50Val + maTol * 0.5
+      ) {
+        state.activeTrendDir = null;
+        state.trendOriginType = null;
+      }
+
+      // Track state transitions (order matters: CSM > CSAK > EXT > MHV > RE > CSK)
       if (isCsmBuy) {
         state.activeTrendDir = 'bullish';
+        state.trendOriginType = 'CSM';
+        state.lastTrendBar = i;
         state.extDir = null;
+        state.tpWajibHit = false;
+        state.tpWajibTarget = 0;
+        state.mhvEmittedForExt = false;
         state.lastCsmBar = i;
         state.latestState = 'MOMENTUM BUY';
         state.latestDirection = 'bullish';
       } else if (isCsmSell) {
         state.activeTrendDir = 'bearish';
+        state.trendOriginType = 'CSM';
+        state.lastTrendBar = i;
         state.extDir = null;
+        state.tpWajibHit = false;
+        state.tpWajibTarget = 0;
+        state.mhvEmittedForExt = false;
         state.lastCsmBar = i;
         state.latestState = 'MOMENTUM SELL';
         state.latestDirection = 'bearish';
-      }
-
-      if (isCsakBuy) {
+      } else if (isCsakBuy) {
         state.activeTrendDir = 'bullish';
+        state.trendOriginType = 'CSAK';
+        state.lastTrendBar = i;
         state.lastCsakBar = i;
-        if (!isCsmBuy) {
-          state.latestState = 'CSAK BUY';
-          state.latestDirection = 'bullish';
-        }
+        state.extDir = null;
+        state.tpWajibHit = false;
+        state.tpWajibTarget = 0;
+        state.mhvEmittedForExt = false;
+        state.latestState = 'CSAK BUY';
+        state.latestDirection = 'bullish';
       } else if (isCsakSell) {
         state.activeTrendDir = 'bearish';
+        state.trendOriginType = 'CSAK';
+        state.lastTrendBar = i;
         state.lastCsakBar = i;
-        if (!isCsmSell) {
-          state.latestState = 'CSAK SELL';
-          state.latestDirection = 'bearish';
-        }
+        state.extDir = null;
+        state.tpWajibHit = false;
+        state.tpWajibTarget = 0;
+        state.mhvEmittedForExt = false;
+        state.latestState = 'CSAK SELL';
+        state.latestDirection = 'bearish';
       }
 
-      if (ma5HiJustCrossed || (isMagicSellCandle && i - state.lastExtBar >= 3)) {
+      if (
+        !isCsmBuy &&
+        !isCsakBuy &&
+        (ma5HiJustCrossed || (isMagicSellCandle && i - state.lastExtBar >= 3))
+      ) {
+        const oppMaTarget = Math.max(ma5LoVal, ma10LoVal);
         state.extDir = 'bearish';
         state.extIdx = i;
-        state.extExtremeLevel = c.high;
+        state.extExtremeLevel = Math.max(c.high, prev.high);
+        state.tpWajibHit = false;
+        state.tpWajibTarget = oppMaTarget > midBbVal ? oppMaTarget : midBbVal;
         state.mhvEmittedForExt = false;
         state.lastExtBar = i;
-        if (!isCsmBuy && !isCsakBuy) {
-          state.latestState = 'EXTREME SELL';
-          state.latestDirection = 'bearish';
-        }
+        state.latestState = 'EXTREME SELL';
+        state.latestDirection = 'bearish';
       } else if (state.extDir === 'bearish' && c.high > state.extExtremeLevel) {
         state.extExtremeLevel = c.high;
       }
 
-      if (ma5LoJustCrossed || (isMagicBuyCandle && i - state.lastExtBar >= 3)) {
+      if (
+        !isCsmSell &&
+        !isCsakSell &&
+        (ma5LoJustCrossed || (isMagicBuyCandle && i - state.lastExtBar >= 3))
+      ) {
+        const oppMaTarget = Math.min(ma5HiVal, ma10HiVal);
         state.extDir = 'bullish';
         state.extIdx = i;
-        state.extExtremeLevel = c.low;
+        state.extExtremeLevel = Math.min(c.low, prev.low);
+        state.tpWajibHit = false;
+        state.tpWajibTarget = oppMaTarget < midBbVal ? oppMaTarget : midBbVal;
         state.mhvEmittedForExt = false;
         state.lastExtBar = i;
-        if (!isCsmSell && !isCsakSell) {
-          state.latestState = 'EXTREME BUY';
-          state.latestDirection = 'bullish';
-        }
+        state.latestState = 'EXTREME BUY';
+        state.latestDirection = 'bullish';
       } else if (state.extDir === 'bullish' && c.low < state.extExtremeLevel) {
         state.extExtremeLevel = c.low;
       }
@@ -4581,8 +4701,23 @@ export function calculateBbmaEngine(
         state.latestDirection = 'bearish';
       }
 
-      if (isCskBuy || isCskSell) {
+      if (isCskBuy) {
         state.lastCskBar = i;
+        if (state.extDir === 'bullish') {
+          state.latestState = 'CSK BUY';
+          state.latestDirection = 'bullish';
+        }
+      } else if (isCskSell) {
+        state.lastCskBar = i;
+        if (state.extDir === 'bearish') {
+          state.latestState = 'CSK SELL';
+          state.latestDirection = 'bearish';
+        }
+      }
+
+      if (state.extDir !== null && state.tpWajibTarget > 0) {
+        pointTpWajibLevel = state.tpWajibTarget;
+        pointTpWajibHit = state.tpWajibHit;
       }
 
       let candKind: BbmaSignalKind | undefined;
@@ -4621,11 +4756,21 @@ export function calculateBbmaEngine(
         candKind = 'MHV_BUY';
         candLabel = 'MHV';
         candDir = 'bullish';
-      } else if (showExtreme && (ma5HiJustCrossed || (isMagicSellCandle && state.lastExtBar === i))) {
+      } else if (
+        showExtreme &&
+        !isCsmBuy &&
+        !isCsakBuy &&
+        (ma5HiJustCrossed || (isMagicSellCandle && state.lastExtBar === i))
+      ) {
         candKind = isMagicSellCandle ? 'MAGIC_SELL' : 'EXT_SELL';
         candLabel = isMagicSellCandle ? 'EXT★' : 'EXT';
         candDir = 'bearish';
-      } else if (showExtreme && (ma5LoJustCrossed || (isMagicBuyCandle && state.lastExtBar === i))) {
+      } else if (
+        showExtreme &&
+        !isCsmSell &&
+        !isCsakSell &&
+        (ma5LoJustCrossed || (isMagicBuyCandle && state.lastExtBar === i))
+      ) {
         candKind = isMagicBuyCandle ? 'MAGIC_BUY' : 'EXT_BUY';
         candLabel = isMagicBuyCandle ? 'EXT★' : 'EXT';
         candDir = 'bullish';
@@ -4640,9 +4785,15 @@ export function calculateBbmaEngine(
       }
 
       if (candKind && candDir) {
+        const isRe = candKind === 'RE_BUY' || candKind === 'RE_SELL';
         const zl =
-          (candDir === 'bullish' && c.close >= ema50Val) ||
-          (candDir === 'bearish' && c.close <= ema50Val);
+          candDir === 'bullish'
+            ? isRe
+              ? c.close >= ema50Val && (midBbVal >= ema50Val - bbWidth * 0.1 || c.low <= ema50Val + maTol * 1.5)
+              : c.close >= ema50Val
+            : isRe
+              ? c.close <= ema50Val && (midBbVal <= ema50Val + bbWidth * 0.1 || c.high >= ema50Val - maTol * 1.5)
+              : c.close <= ema50Val;
 
         if (!zeroLossOnly || zl) {
           const offset = Math.max(minTickFallback * 10, atrVal * 0.22);
@@ -4669,6 +4820,9 @@ export function calculateBbmaEngine(
       ma5Low: ma5LoVal,
       ma10Low: ma10LoVal,
       ema50: ema50Val,
+      ...(pointTpWajibLevel !== undefined
+        ? { tpWajibLevel: pointTpWajibLevel, isTpWajibHit: pointTpWajibHit }
+        : {}),
       ...(signal
         ? {
             signal,
@@ -4723,7 +4877,14 @@ export function calculateBbmaEngine(
     const penultBar = tfCandles[n - 2];
     const lastBar = tfCandles[n - 1];
     const emaK = 2 / (emaTrendPeriod + 1);
-    const warmup = Math.min(n - 1, Math.max(bbPeriod, maSlowPeriod, 12));
+    const emaWarmup = causalMode
+      ? emaTrendPeriod
+      : n >= emaTrendPeriod + 15
+        ? emaTrendPeriod
+        : Math.min(emaTrendPeriod, Math.floor(n * 0.4));
+    const warmup = causalMode
+      ? Math.max(bbPeriod, maSlowPeriod, emaTrendPeriod)
+      : Math.min(n - 1, Math.max(bbPeriod, maSlowPeriod, emaWarmup));
     const histWindowSize = Math.max(bbPeriod, maSlowPeriod);
 
     // Case 0: Exact cache hit (nothing changed for this TF)
@@ -4781,8 +4942,12 @@ export function calculateBbmaEngine(
         extDir: cp.extDir,
         extIdx: cp.extIdx,
         extExtremeLevel: cp.extExtremeLevel,
+        tpWajibHit: cp.tpWajibHit,
+        tpWajibTarget: cp.tpWajibTarget,
         mhvEmittedForExt: cp.mhvEmittedForExt,
         activeTrendDir: cp.activeTrendDir,
+        trendOriginType: cp.trendOriginType,
+        lastTrendBar: cp.lastTrendBar,
         lastExtBar: cp.lastExtBar,
         lastMhvBar: cp.lastMhvBar,
         lastCsmBar: cp.lastCsmBar,
@@ -5011,7 +5176,7 @@ export function calculateBbmaEngine(
       }
     }
 
-    const avgPrice = priceSum / n;
+    const avgPrice = causalMode ? tfCandles[0].close : priceSum / n;
     const minTickFallback = Math.max(1e-8, avgPrice * 1e-5);
 
     // Exact O(N) Bollinger Bands (Close, Period=20, Dev=2) with periodic anchor refresh
@@ -5071,8 +5236,12 @@ export function calculateBbmaEngine(
       extDir: null as 'bullish' | 'bearish' | null,
       extIdx: -99,
       extExtremeLevel: 0,
+      tpWajibHit: false,
+      tpWajibTarget: 0,
       mhvEmittedForExt: false,
       activeTrendDir: null as 'bullish' | 'bearish' | null,
+      trendOriginType: null as 'CSAK' | 'CSM' | null,
+      lastTrendBar: -99,
       lastExtBar: -99,
       lastMhvBar: -99,
       lastCsmBar: -99,
@@ -5124,8 +5293,12 @@ export function calculateBbmaEngine(
         extDir: state.extDir,
         extIdx: state.extIdx,
         extExtremeLevel: state.extExtremeLevel,
+        tpWajibHit: state.tpWajibHit,
+        tpWajibTarget: state.tpWajibTarget,
         mhvEmittedForExt: state.mhvEmittedForExt,
         activeTrendDir: state.activeTrendDir,
+        trendOriginType: state.trendOriginType,
+        lastTrendBar: state.lastTrendBar,
         lastExtBar: state.lastExtBar,
         lastMhvBar: state.lastMhvBar,
         lastCsmBar: state.lastCsmBar,
@@ -5217,13 +5390,15 @@ export function calculateBbmaEngine(
     results.push({ ...seriesItem, mtfCode: undefined, mtfDirection: undefined });
   });
 
-  // Synthesize Multi-Timeframe BBMA Code (REM, REE, RRE, RME or 2-TF alignment)
+  // Synthesize Multi-Timeframe BBMA Code (authentic Oma Ally SOP: REM, REE, RRE, RME, RMM)
   if (results.length >= 2) {
     const htfToLtf = [...results].sort((a, b) => b.tfSeconds - a.tfSeconds);
     const toCodeChar = (state: string): string => {
-      if (state.startsWith('REENTRY') || state.startsWith('CSAK')) return 'R';
+      if (state.startsWith('REENTRY')) return 'R';
       if (state.startsWith('EXTREME')) return 'E';
       if (state.startsWith('MHV') || state.startsWith('MOMENTUM')) return 'M';
+      if (state.startsWith('CSAK')) return 'A';
+      if (state.startsWith('CSK')) return 'K';
       return '·';
     };
     let mtfCode: string | undefined;
@@ -5237,14 +5412,34 @@ export function calculateBbmaEngine(
       const c2 = toCodeChar(m.latestState);
       const c3 = toCodeChar(l.latestState);
       const combo = `${c1}${c2}${c3}`;
-      if (
-        (combo === 'REM' && l.latestState.startsWith('MHV')) ||
-        combo === 'REE' ||
-        combo === 'RRE' ||
-        (combo === 'RME' && m.latestState.startsWith('MOMENTUM'))
-      ) {
-        mtfCode = `${combo} (${h.timeframeStr}·${m.timeframeStr}·${l.timeframeStr})`;
-        mtfDirection = h.latestDirection !== 'neutral' ? h.latestDirection : h.ema50Bias;
+      const isHtfRe = c1 === 'R' && h.latestDirection !== 'neutral';
+      const triggerAligned =
+        l.latestDirection !== 'neutral' && l.latestDirection === h.latestDirection;
+      const isValidRem =
+        isHtfRe && c2 === 'E' && l.latestState.startsWith('MHV') && triggerAligned;
+      const isValidRee =
+        isHtfRe && c2 === 'E' && l.latestState.startsWith('EXTREME') && triggerAligned;
+      const isValidRre =
+        isHtfRe &&
+        c2 === 'R' &&
+        m.latestDirection === h.latestDirection &&
+        l.latestState.startsWith('EXTREME');
+      const isValidRme =
+        isHtfRe &&
+        m.latestState.startsWith('MOMENTUM') &&
+        m.latestDirection === h.latestDirection &&
+        l.latestState.startsWith('EXTREME');
+      const isValidRmm =
+        isHtfRe &&
+        m.latestState.startsWith('MOMENTUM') &&
+        m.latestDirection === h.latestDirection &&
+        l.latestState.startsWith('MHV') &&
+        triggerAligned;
+
+      if (isValidRem || isValidRee || isValidRre || isValidRme || isValidRmm) {
+        const dirTag = h.latestDirection === 'bullish' ? 'BUY' : 'SELL';
+        mtfCode = `${combo} ${dirTag} (${h.timeframeStr}·${m.timeframeStr}·${l.timeframeStr})`;
+        mtfDirection = h.latestDirection;
       } else if (
         h.latestDirection !== 'neutral' &&
         h.latestDirection === m.latestDirection &&
@@ -5254,7 +5449,7 @@ export function calculateBbmaEngine(
         mtfDirection = h.latestDirection;
       } else {
         mtfCode = `${h.timeframeStr}:${c1} · ${m.timeframeStr}:${c2} · ${l.timeframeStr}:${c3}`;
-        mtfDirection = h.ema50Bias;
+        mtfDirection = h.latestDirection !== 'neutral' ? h.latestDirection : h.ema50Bias;
       }
     } else {
       const h = htfToLtf[0];
@@ -5264,12 +5459,17 @@ export function calculateBbmaEngine(
       if (h.latestDirection !== 'neutral' && h.latestDirection === l.latestDirection) {
         mtfCode = `${h.timeframeStr}+${l.timeframeStr} ${h.latestDirection === 'bullish' ? 'SEARAH BUY' : 'SEARAH SELL'}`;
         mtfDirection = h.latestDirection;
-      } else if (c1 === 'R' && (c2 === 'E' || c2 === 'M')) {
+      } else if (
+        c1 === 'R' &&
+        h.latestDirection !== 'neutral' &&
+        (c2 === 'E' || l.latestState.startsWith('MHV')) &&
+        l.latestDirection === h.latestDirection
+      ) {
         mtfCode = `${h.timeframeStr} RE + ${l.timeframeStr} ${l.latestState.split(' ')[0]}`;
-        mtfDirection = h.latestDirection !== 'neutral' ? h.latestDirection : h.ema50Bias;
+        mtfDirection = h.latestDirection;
       } else {
         mtfCode = `${h.timeframeStr}:${c1} · ${l.timeframeStr}:${c2}`;
-        mtfDirection = h.ema50Bias;
+        mtfDirection = h.latestDirection !== 'neutral' ? h.latestDirection : h.ema50Bias;
       }
     }
 

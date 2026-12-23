@@ -5035,8 +5035,9 @@ export function renderSmcOverlay(
       const showMaLow = settings.bbmaShowMaLow !== false;
       const showEma50 = settings.bbmaShowEma50 !== false;
       const showSignals = settings.bbmaShowSignals !== false;
+      const showTpWajib = settings.bbmaShowTpWajib !== false;
       const showDashboard = settings.bbmaShowDashboard !== false;
-      const baseLineWidth = Math.max(0.7, Math.min(5, Number(settings.bbmaLineWidth ?? 1.05)));
+      const baseLineWidth = Math.max(0.7, Math.min(5, Number(settings.bbmaLineWidth ?? 1.25)));
 
       const lastCandleX = getX(lastCandle.time);
       const isMultiBbma = data.bbmaSignals.length > 1;
@@ -5045,48 +5046,45 @@ export function renderSmcOverlay(
       const isCompactZoom = barSpacing < 4.5;
       const isUltraZoomedOut = barSpacing < 2.2;
 
-      const BBMA_LEGACY_DEFAULT_HEXES = new Set<string>([
-        '#2563eb',
-        '#dc2626',
-        '#d97706',
-        '#c026d3',
-        '#0f766e',
-        '#059669',
-        '#089981',
-        '#e11d48',
-        '#ea580c',
-        '#f23645',
+      // Only migrate old washed-out palette hexes; preserve official Oma Ally MT4 colors & user picks
+      const BBMA_MUTED_OLD_HEXES = new Set<string>([
+        '#a85c60',
+        '#b07d4f',
+        '#52796f',
+        '#78716c',
       ]);
       const resolveBbmaLayerColor = (
         settingColor: string | undefined,
-        themeColor: string
+        officialColor: string
       ): string => {
         const cleaned = settingColor?.trim();
-        if (
-          !cleaned ||
-          THEME_SYNC_DEFAULT_HEXES.has(cleaned.toLowerCase()) ||
-          BBMA_LEGACY_DEFAULT_HEXES.has(cleaned.toLowerCase())
-        ) {
-          return themeColor;
+        if (!cleaned || BBMA_MUTED_OLD_HEXES.has(cleaned.toLowerCase())) {
+          return officialColor;
         }
-        return resolveIctInk(cleaned, effectiveDark);
+        return cleaned;
       };
 
-      const demandSlowDefault = resolveIctInk(
-        mixRgbHex(themePalette.bullInk, themePalette.subtleInk, 0.36),
-        effectiveDark
+      const ma5HiCol = resolveBbmaLayerColor(settings.bbmaMa5HiColor, '#dc2626');
+      const ma10HiCol = resolveBbmaLayerColor(
+        settings.bbmaMa10HiColor,
+        effectiveDark ? '#facc15' : '#ca8a04'
       );
-      const emaMacroDefault = resolveIctInk(
-        mixRgbHex(themePalette.amdManipInk, themePalette.neutralInk, 0.14),
-        effectiveDark
+      const ma5LoCol = resolveBbmaLayerColor(settings.bbmaMa5LoColor, '#d946ef');
+      const rawMa10Lo = settings.bbmaMa10LoColor?.trim().toLowerCase();
+      const ma10LoCol =
+        !rawMa10Lo || BBMA_MUTED_OLD_HEXES.has(rawMa10Lo) || rawMa10Lo === '#0891b2' || rawMa10Lo === '#475569'
+          ? effectiveDark
+            ? '#f8fafc' // White on dark chart (authentic MT4 Oma Ally)
+            : '#0e7490' // Legible cyan-teal on light chart
+          : settings.bbmaMa10LoColor!.trim();
+      const ema50Col = resolveBbmaLayerColor(
+        settings.bbmaEma50Color,
+        effectiveDark ? '#22d3ee' : '#059669'
       );
-
-      const ma5HiCol = resolveBbmaLayerColor(settings.bbmaMa5HiColor, themePalette.bearInk);
-      const ma10HiCol = resolveBbmaLayerColor(settings.bbmaMa10HiColor, themePalette.amdManipInk);
-      const ma5LoCol = resolveBbmaLayerColor(settings.bbmaMa5LoColor, themePalette.bullInk);
-      const ma10LoCol = resolveBbmaLayerColor(settings.bbmaMa10LoColor, demandSlowDefault);
-      const ema50Col = resolveBbmaLayerColor(settings.bbmaEma50Color, emaMacroDefault);
-      const midBbCol = resolveBbmaLayerColor(settings.bbmaBbMidColorTF1, themePalette.neutralInk);
+      const midBbCol = resolveBbmaLayerColor(
+        settings.bbmaBbMidColorTF1,
+        effectiveDark ? '#38bdf8' : '#0284c7'
+      );
 
       interface BbmaRect {
         x1: number;
@@ -5552,23 +5550,59 @@ export function renderSmcOverlay(
               if (drawBands && lastYMid !== null) {
                 rightEdgeLabelAnchors.push({
                   y: lastYMid,
-                  text: `${tfPrefix}EQ`,
+                  text: `${tfPrefix}MID BB`,
                   color: midBbCol,
                 });
               }
               if (drawBands && lastYTop !== null) {
                 rightEdgeLabelAnchors.push({
                   y: lastYTop,
-                  text: `${tfPrefix}BB+`,
+                  text: `${tfPrefix}TOP BB`,
                   color: bbColor,
                 });
               }
               if (drawBands && lastYLow !== null) {
                 rightEdgeLabelAnchors.push({
                   y: lastYLow,
-                  text: `${tfPrefix}BB-`,
+                  text: `${tfPrefix}LOW BB`,
                   color: bbColor,
                 });
+              }
+
+              // Render TP Wajib line & label when Extreme cycle is active on primary TF
+              const latestPtForTp = pts[pts.length - 1];
+              if (
+                showTpWajib &&
+                latestPtForTp &&
+                typeof latestPtForTp.tpWajibLevel === 'number' &&
+                Number.isFinite(latestPtForTp.tpWajibLevel)
+              ) {
+                const tpY = getY(latestPtForTp.tpWajibLevel);
+                if (tpY !== null && Number.isFinite(tpY) && tpY >= 14 && tpY <= height - 14) {
+                  const tpCol = latestPtForTp.isTpWajibHit
+                    ? effectiveDark
+                      ? '#34d399'
+                      : '#059669'
+                    : effectiveDark
+                      ? '#fbbf24'
+                      : '#d97706';
+                  const tpLw = snapHairlineWidth(0.95, activeDpr);
+                  const crispTpY = snapStrokeCoord(tpY, activeDpr, tpLw.physicalPx);
+                  ctx.save();
+                  ctx.setLineDash([4, 3]);
+                  ctx.lineWidth = tpLw.width;
+                  ctx.strokeStyle = hexToRgba(tpCol, 0.85);
+                  ctx.beginPath();
+                  ctx.moveTo(Math.max(0, lastDrawnX - 110), crispTpY);
+                  ctx.lineTo(Math.min(maxRenderX - 6, lastDrawnX + 2), crispTpY);
+                  ctx.stroke();
+                  ctx.restore();
+                  rightEdgeLabelAnchors.push({
+                    y: tpY,
+                    text: latestPtForTp.isTpWajibHit ? 'TP WAJIB ✓' : 'TP WAJIB',
+                    color: tpCol,
+                  });
+                }
               }
 
               if (rightEdgeLabelAnchors.length > 0) {
@@ -5823,9 +5857,9 @@ export function renderSmcOverlay(
               : ema50Col;
 
         const headerFull = primaryMtfCode
-          ? `BBMA ICT · ${primaryMtfCode}`
-          : `BBMA ICT · ${(primaryItem?.timeframeStr || 'MTF').toUpperCase()}`;
-        const headerCompact = primaryMtfCode ? `BBMA · ${primaryMtfCode}` : 'BBMA ICT';
+          ? `BBMA OA · ${primaryMtfCode}`
+          : `BBMA OA · ${(primaryItem?.timeframeStr || 'MTF').toUpperCase()}`;
+        const headerCompact = primaryMtfCode ? `BBMA · ${primaryMtfCode}` : 'BBMA OA';
 
         const rows = htfToLtf.slice(0, 3).map((item) => {
           const dirCol =

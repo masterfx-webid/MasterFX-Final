@@ -569,6 +569,10 @@ export interface SmcBbmaBarPoint {
   signalTime?: number;
   signalPrice?: number;
   isZeroLoss?: boolean;
+  /** Target TP Wajib (opposite MA 5/10 or Mid BB) saat fase Extreme aktif */
+  tpWajibLevel?: number;
+  /** Apakah TP Wajib sudah tersentuh sejak Extreme aktif */
+  isTpWajibHit?: boolean;
 }
 
 export interface SmcBbmaSeriesItem {
@@ -1522,6 +1526,7 @@ export interface SmcMtfSettings {
   bbmaShowMomentum?: boolean;
   bbmaShowReentry?: boolean;
   bbmaZeroLossOnly?: boolean;
+  bbmaShowTpWajib?: boolean;
   bbmaShowDashboard?: boolean;
   bbmaLineWidth?: number;
   bbmaBbColorTF1?: string;
@@ -1654,7 +1659,7 @@ export const DEFAULT_SMC_MTF_SETTINGS: SmcMtfSettings = {
   vpTimeframes: ['15'],
   obOsTimeframes: ['15'],
   butterflyTimeframes: ['15'],
-  bbmaTimeframes: ['15', '60'],
+  bbmaTimeframes: ['15', '60', '240'],
   maTimeframes: ['15', '60'],
   indicatorTfStyles: {},
 
@@ -2041,13 +2046,13 @@ export const DEFAULT_SMC_MTF_SETTINGS: SmcMtfSettings = {
   candlePatternFontSize: 9,
   candlePatternFontSizeTF2: 9,
 
-  // 16. BBMA Oma Ally (Bollinger Bands 20 Dev 2 + LWMA 5/10 High/Low + EMA 50 — MTF)
+  // 16. BBMA Oma Ally (Bollinger Bands 20 Dev 2 Close + LWMA 5/10 High/Low + EMA 50 Close — MTF)
   showBbma: false,
   bbmaTF1Enabled: true,
   bbmaTF1: '15',
   bbmaTF2Enabled: true,
   bbmaTF2: '60',
-  bbmaTF3Enabled: false,
+  bbmaTF3Enabled: true,
   bbmaTF3: '240',
   bbmaBbPeriod: 20,
   bbmaBbDeviation: 2,
@@ -2066,20 +2071,22 @@ export const DEFAULT_SMC_MTF_SETTINGS: SmcMtfSettings = {
   bbmaShowMomentum: true,
   bbmaShowReentry: true,
   bbmaZeroLossOnly: false,
+  bbmaShowTpWajib: true,
   bbmaShowDashboard: true,
-  bbmaLineWidth: 1.05,
-  bbmaBbColorTF1: '#64748b',
-  bbmaBbMidColorTF1: '#475569',
-  bbmaMa5HiColor: '#a85c60',
-  bbmaMa10HiColor: '#b07d4f',
-  bbmaMa5LoColor: '#52796f',
-  bbmaMa10LoColor: '#475569',
-  bbmaEma50Color: '#b07d4f',
-  bbmaBbColorTF2: '#94a3b8',
-  bbmaBullColorTF1: '#52796f',
-  bbmaBearColorTF1: '#a85c60',
-  bbmaBullColorTF2: '#475569',
-  bbmaBearColorTF2: '#78716c',
+  bbmaLineWidth: 1.25,
+  // Palet Warna Resmi BBMA Oma Ally (MT4/MT5)
+  bbmaBbColorTF1: '#2563eb',    // Blue — Top & Low Bollinger Bands (20, Dev 2, Close)
+  bbmaBbMidColorTF1: '#0284c7', // Sky Blue — Mid BB (SMA 20)
+  bbmaMa5HiColor: '#dc2626',    // Red — LWMA 5 High
+  bbmaMa10HiColor: '#eab308',   // Yellow — LWMA 10 High
+  bbmaMa5LoColor: '#d946ef',    // Magenta — LWMA 5 Low
+  bbmaMa10LoColor: '#0891b2',   // White (dark mode) / Cyan (light mode) — LWMA 10 Low
+  bbmaEma50Color: '#10b981',    // Aqua/Lime — EMA 50 Close
+  bbmaBbColorTF2: '#60a5fa',
+  bbmaBullColorTF1: '#089981',
+  bbmaBearColorTF1: '#e11d48',
+  bbmaBullColorTF2: '#059669',
+  bbmaBearColorTF2: '#be123c',
   bbmaFontSizeTF1: 9,
   bbmaFontSizeTF2: 8,
 
@@ -2722,6 +2729,8 @@ export interface AutoSignalBbmaConfig {
   bbmaShowMomentum: boolean;
   bbmaShowReentry: boolean;
   bbmaZeroLossOnly: boolean;
+  /** Konfirmasi MTF: blokir entry yang melawan CSM/CSAK pada timeframe lebih tinggi */
+  bbmaRequireMtf?: boolean;
 }
 
 export interface AutoSignalIndicatorSettings {
@@ -2734,18 +2743,20 @@ export const DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS: AutoSignalIndicatorSettings
     symbolId: 'bq_XAUUSD',
     slTpConfig: { ...DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG_AUTO },
     botRules: { ...DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES },
-    signalTimeframes: [60],
+    signalTimeframes: [900],
     bbmaBbPeriod: 20,
     bbmaBbDeviation: 2,
     bbmaMaFastPeriod: 5,
     bbmaMaSlowPeriod: 10,
     bbmaEmaTrendPeriod: 50,
-    bbmaShowExtreme: true,
+    // Sesuai SOP Oma Ally: Extreme (peringatan awal) & CSM (jangan kejar luar BB) default OFF pada robot
+    bbmaShowExtreme: false,
     bbmaShowMhv: true,
     bbmaShowCsak: true,
-    bbmaShowMomentum: true,
+    bbmaShowMomentum: false,
     bbmaShowReentry: true,
     bbmaZeroLossOnly: true,
+    bbmaRequireMtf: true,
   },
 };
 

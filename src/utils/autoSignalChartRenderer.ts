@@ -266,6 +266,7 @@ function renderTouchedIndicatorZonesViaExistingRenderer(
     bbmaShowMaLow: bbmaSignals.length > 0,
     bbmaShowEma50: bbmaSignals.length > 0,
     bbmaShowSignals: bbmaSignals.length > 0,
+    bbmaShowTpWajib: bbmaSignals.length > 0,
     bbmaShowDashboard: false,
   };
 

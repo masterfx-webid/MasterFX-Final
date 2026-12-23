@@ -1014,6 +1014,7 @@ const INDICATOR_META_MAP: Record<TabType, IndicatorMetadata> = {
       bbmaShowMomentum: DEFAULT_SMC_MTF_SETTINGS.bbmaShowMomentum,
       bbmaShowReentry: DEFAULT_SMC_MTF_SETTINGS.bbmaShowReentry,
       bbmaZeroLossOnly: DEFAULT_SMC_MTF_SETTINGS.bbmaZeroLossOnly,
+      bbmaShowTpWajib: DEFAULT_SMC_MTF_SETTINGS.bbmaShowTpWajib,
       bbmaShowDashboard: DEFAULT_SMC_MTF_SETTINGS.bbmaShowDashboard,
       bbmaLineWidth: DEFAULT_SMC_MTF_SETTINGS.bbmaLineWidth,
       bbmaBbColorTF1: DEFAULT_SMC_MTF_SETTINGS.bbmaBbColorTF1,
@@ -4925,8 +4926,21 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div>
+                      <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Garis TP Wajib (Extreme)</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Target MA 5/10 berlawanan atau Mid BB pasca Extreme</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.bbmaShowTpWajib !== false}
+                      onChange={(e) => updateSetting('bbmaShowTpWajib', e.target.checked)}
+                      className="w-4 h-4 accent-[#ea580c] cursor-pointer shrink-0"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <div>
                       <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Panel Ringkasan MTF SOP</span>
-                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Kode REM/REE/RRE &amp; status tiap timeframe</span>
+                      <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Kode REM/REE/RRE/RME &amp; status tiap timeframe</span>
                     </div>
                     <input
                       type="checkbox"
@@ -5021,59 +5035,59 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
 
                 <div className="fintech-card p-3.5 rounded-xl space-y-2.5">
                   <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a] pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
-                    4. Palet Institusi (MA 5/10, Mid BB &amp; EMA 50)
+                    4. Palet Warna Resmi Oma Ally (MT4/MT5)
                   </h4>
 
                   <div className="grid grid-cols-2 gap-2.5 pt-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Mid BB (EQ 20)</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Mid BB (SMA 20)</span>
                       <ColorPickerButton
-                        color={settings.bbmaBbMidColorTF1 || '#475569'}
+                        color={settings.bbmaBbMidColorTF1 || '#0284c7'}
                         onChange={(c) => updateSetting('bbmaBbMidColorTF1', c)}
                         title="Mid BB Color"
                         modalTitle="WARNA MID BB"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">EMA 50</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">EMA 50 (Aqua/Hijau)</span>
                       <ColorPickerButton
-                        color={settings.bbmaEma50Color || '#b07d4f'}
+                        color={settings.bbmaEma50Color || '#10b981'}
                         onChange={(c) => updateSetting('bbmaEma50Color', c)}
                         title="EMA 50 Color"
                         modalTitle="WARNA EMA 50"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 5 High</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 5 High (Merah)</span>
                       <ColorPickerButton
-                        color={settings.bbmaMa5HiColor || '#a85c60'}
+                        color={settings.bbmaMa5HiColor || '#dc2626'}
                         onChange={(c) => updateSetting('bbmaMa5HiColor', c)}
                         title="MA 5 High Color"
                         modalTitle="WARNA MA 5 HIGH"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 10 High</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 10 High (Kuning)</span>
                       <ColorPickerButton
-                        color={settings.bbmaMa10HiColor || '#b07d4f'}
+                        color={settings.bbmaMa10HiColor || '#eab308'}
                         onChange={(c) => updateSetting('bbmaMa10HiColor', c)}
                         title="MA 10 High Color"
                         modalTitle="WARNA MA 10 HIGH"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 5 Low</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 5 Low (Magenta)</span>
                       <ColorPickerButton
-                        color={settings.bbmaMa5LoColor || '#52796f'}
+                        color={settings.bbmaMa5LoColor || '#d946ef'}
                         onChange={(c) => updateSetting('bbmaMa5LoColor', c)}
                         title="MA 5 Low Color"
                         modalTitle="WARNA MA 5 LOW"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 10 Low</span>
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">MA 10 Low (Putih/Cyan)</span>
                       <ColorPickerButton
-                        color={settings.bbmaMa10LoColor || '#475569'}
+                        color={settings.bbmaMa10LoColor || '#0891b2'}
                         onChange={(c) => updateSetting('bbmaMa10LoColor', c)}
                         title="MA 10 Low Color"
                         modalTitle="WARNA MA 10 LOW"

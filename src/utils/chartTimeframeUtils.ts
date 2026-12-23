@@ -79,7 +79,7 @@ export const DEFAULT_INDICATOR_TIMEFRAMES: Record<ChartMtfIndicatorKey, string[]
   obos: ['15'],
   butterfly: ['15'],
   candle_patterns: ['15', '60'],
-  bbma: ['15', '60'],
+  bbma: ['15', '60', '240'],
   ma: ['15', '60'],
   market_structure: ['15', '60'],
 };

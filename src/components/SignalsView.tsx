@@ -2871,6 +2871,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         bbma: {
           enabled: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.enabled,
           signalTimeframes: [...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.signalTimeframes],
+          bbmaShowExtreme: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.bbmaShowExtreme,
+          bbmaShowMhv: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.bbmaShowMhv,
+          bbmaShowCsak: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.bbmaShowCsak,
+          bbmaShowMomentum: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.bbmaShowMomentum,
+          bbmaShowReentry: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.bbmaShowReentry,
+          bbmaZeroLossOnly: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.bbmaZeroLossOnly,
+          bbmaRequireMtf: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.bbmaRequireMtf,
         },
       });
       triggerDebouncedIndicatorRescan(false);
@@ -4296,8 +4303,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             if (key === 'bbma') {
               const bbma = cfg.bbma;
               compactConfigLine = `${stratSym.code} · ${stratBotRules.lotSize.toFixed(2)} lot · ${tfSignalSummary} · BB ${bbma.bbmaBbPeriod}${
-                bbma.bbmaZeroLossOnly ? ' · Zero Loss' : ''
-              } · ${slShort}`;
+                bbma.bbmaZeroLossOnly ? ' · ZL' : ''
+              }${(bbma.bbmaRequireMtf ?? true) ? ' · MTF' : ''} · ${slShort}`;
             }
             const activeGuardTags = [
               stratBotRules.newsFilterEnabled ? 'News' : null,
@@ -5371,14 +5378,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
             {renderSettingSwitchRow({
               label: 'Extreme (EXT)',
-              description: 'MA 5 keluar dari BB, tanda awal tren mulai jenuh.',
+              description: 'Peringatan awal MA 5 keluar BB (bukan entry utama; nonaktif default di Robot).',
               checked: cfg.bbma.bbmaShowExtreme,
               onChange: (checked) => updateBbmaConfig({ bbmaShowExtreme: checked }),
             })}
 
             {renderSettingSwitchRow({
               label: 'MHV',
-              description: 'Market Hilang Volume, sinyal tren melemah untuk balik arah.',
+              description: 'Market Hilang Volume pasca Extreme + TP Wajib (reversal terkonfirmasi).',
               checked: cfg.bbma.bbmaShowMhv,
               onChange: (checked) => updateBbmaConfig({ bbmaShowMhv: checked }),
               withTopBorder: true,
@@ -5386,7 +5393,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
             {renderSettingSwitchRow({
               label: 'CSK & CSAK',
-              description: 'Candle arah kukuh penanda konfirmasi perubahan arah.',
+              description: 'CSA tembus MA 5/10; CSAK tembus MA 5/10 & Mid BB sebagai arah kukuh.',
               checked: cfg.bbma.bbmaShowCsak,
               onChange: (checked) => updateBbmaConfig({ bbmaShowCsak: checked }),
               withTopBorder: true,
@@ -5394,7 +5401,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
             {renderSettingSwitchRow({
               label: 'Momentum (CSM)',
-              description: 'Candle tutup di luar BB, tanda dorongan tren masih kuat.',
+              description: 'Candle tutup luar BB (lanjutan tren — SOP menyarankan tunggu Reentry).',
               checked: cfg.bbma.bbmaShowMomentum,
               onChange: (checked) => updateBbmaConfig({ bbmaShowMomentum: checked }),
               withTopBorder: true,
@@ -5402,7 +5409,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
             {renderSettingSwitchRow({
               label: 'Reentry (RE)',
-              description: 'Harga koreksi ke area MA 5/10 untuk ikut arah tren.',
+              description: 'Setup utama: koreksi ke MA 5/10 pasca CSAK/CSM tanpa close menembus MA.',
               checked: cfg.bbma.bbmaShowReentry,
               onChange: (checked) => updateBbmaConfig({ bbmaShowReentry: checked }),
               withTopBorder: true,
@@ -5413,6 +5420,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               description: 'Hanya ambil setup yang searah dengan EMA 50.',
               checked: cfg.bbma.bbmaZeroLossOnly,
               onChange: (checked) => updateBbmaConfig({ bbmaZeroLossOnly: checked }),
+              withTopBorder: true,
+            })}
+
+            {renderSettingSwitchRow({
+              label: 'Konfirmasi Multi-Timeframe (MTF)',
+              description: 'Blokir entry yang melawan Momentum (CSM) / CSAK pada timeframe lebih besar.',
+              checked: cfg.bbma.bbmaRequireMtf ?? true,
+              onChange: (checked) => updateBbmaConfig({ bbmaRequireMtf: checked }),
               withTopBorder: true,
             })}
           </div>

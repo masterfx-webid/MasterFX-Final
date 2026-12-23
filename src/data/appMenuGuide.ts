@@ -34,7 +34,7 @@ const GUIDE_SECTIONS: Array<{
      - 3 sakelar eksekusi: "Auto Stop Loss (SL)", "Auto Close saat Selesai", dan "Close Posisi Berlawanan".
      - 3 Filter Proteksi Institusi: "Filter News" (High Only / Med & High, jeda Sebelum -menit & Sesudah +menit), "Filter HMR Broker", dan "Filter Spread" (batas maksimal pips atau Auto).
   3. Tab "Timeframe" — bagian "TIMEFRAME": atur timeframe pembacaan arah tren & pemicu eksekusi sinyal.
-  4. Tab "Indikator" — bagian "PARAMETER BBMA": "BB Period", "BB Deviation", "LWMA Cepat (5)", "LWMA Lambat (10)", "EMA Trend (50)", plus toggle setup: "Extreme (EXT)", "MHV", "CSK & CSAK", "Momentum (CSM)", "Reentry (RE)", dan "Filter Zero Loss" (hanya searah EMA 50).
+  4. Tab "Indikator" — bagian "PARAMETER BBMA": "BB Period", "BB Deviation", "LWMA Cepat (5)", "LWMA Lambat (10)", "EMA Trend (50)", plus toggle setup: "Extreme (EXT)", "MHV", "CSK & CSAK", "Momentum (CSM)", "Reentry (RE)", "Filter Zero Loss" (searah EMA 50), dan "Konfirmasi Multi-Timeframe (MTF)" (blokir entry melawan CSM/CSAK HTF).
 • Portal VPS: Tab "my.vpshosting.id" & pengaturan Cloud VPS 24/7 tersedia langsung dari pengaturan bot.
 • Tips rekomendasi setting aman pemula: mulai dari Lot kecil (0.01), aktifkan Auto Stop Loss (SL), Break Even Otomatis (Auto / 50% TP1), Filter News (-15/+15 menit), Filter HMR Broker, dan Filter Spread (Auto).`,
   },

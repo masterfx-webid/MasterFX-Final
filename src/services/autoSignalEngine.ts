@@ -530,6 +530,7 @@ export function normalizeIndicatorSettings(
       bbmaShowMomentum: rawBbma?.bbmaShowMomentum ?? def.bbma.bbmaShowMomentum,
       bbmaShowReentry: rawBbma?.bbmaShowReentry ?? def.bbma.bbmaShowReentry,
       bbmaZeroLossOnly: rawBbma?.bbmaZeroLossOnly ?? def.bbma.bbmaZeroLossOnly,
+      bbmaRequireMtf: rawBbma?.bbmaRequireMtf ?? def.bbma.bbmaRequireMtf ?? true,
     },
   };
 }
@@ -1411,7 +1412,8 @@ export function areIndicatorSubConfigsEqual(
       ba.bbmaShowCsak === bb.bbmaShowCsak &&
       ba.bbmaShowMomentum === bb.bbmaShowMomentum &&
       ba.bbmaShowReentry === bb.bbmaShowReentry &&
-      ba.bbmaZeroLossOnly === bb.bbmaZeroLossOnly
+      ba.bbmaZeroLossOnly === bb.bbmaZeroLossOnly &&
+      Boolean(ba.bbmaRequireMtf ?? true) === Boolean(bb.bbmaRequireMtf ?? true)
     );
   }
 
@@ -3547,6 +3549,50 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         })()
       : [];
 
+  // Authentic Oma Ally MTF confirmation series (strictly causal: uses only closed HTF bars)
+  const bbmaRequireMtf = effectiveIndicatorConfig.bbma.bbmaRequireMtf ?? true;
+  const availableHtfSecs = Object.keys(causalHtfCaches)
+    .map(Number)
+    .filter((s) => Number.isFinite(s) && s > tfSec && (causalHtfCaches[s]?.length ?? 0) >= 4)
+    .sort((a, b) => a - b);
+  const immediateHtfSec = availableHtfSecs.length > 0 ? availableHtfSecs[0] : null;
+  const htfBbmaSeries =
+    bbmaActiveOnTf && bbmaRequireMtf && immediateHtfSec !== null
+      ? (() => {
+          const htfTfStr = secondsToMtfParam(immediateHtfSec);
+          const htfCandles = causalHtfCaches[immediateHtfSec];
+          const htfSig = buildCandleSliceSig(htfCandles);
+          const htfCacheKey = `bbma_htf|${symbol.id}|${htfTfStr}|${htfSig}|${maxAllowedCloseTime}|${effectiveIndicatorConfig.bbma.bbmaBbPeriod}_${effectiveIndicatorConfig.bbma.bbmaBbDeviation}_${effectiveIndicatorConfig.bbma.bbmaMaFastPeriod}_${effectiveIndicatorConfig.bbma.bbmaMaSlowPeriod}_${effectiveIndicatorConfig.bbma.bbmaEmaTrendPeriod}`;
+          const cached = getCausalZoneCache<ReturnType<typeof calculateBbmaEngine>>(htfCacheKey);
+          if (cached) return cached;
+          return setCausalZoneCache(
+            htfCacheKey,
+            calculateBbmaEngine(
+              htfCandles,
+              immediateHtfSec,
+              {
+                ...isolatedSettings,
+                showBbma: true,
+                bbmaTimeframes: [htfTfStr],
+                bbmaTF1Enabled: true,
+                bbmaTF1: htfTfStr,
+                bbmaTF2Enabled: false,
+                bbmaTF3Enabled: false,
+                bbmaShowExtreme: true,
+                bbmaShowMhv: true,
+                bbmaShowCsak: true,
+                bbmaShowMomentum: true,
+                bbmaShowReentry: true,
+                bbmaZeroLossOnly: false,
+              },
+              symbol.id,
+              cacheMap,
+              { causalSignalMode: true, maxAllowedCloseTime }
+            )
+          );
+        })()
+      : [];
+
   const generatedSignals: AutoSignalItem[] = [];
   const lastBuyBarByInd: Partial<Record<AutoSignalIndicatorKey, number>> = {};
   const lastSellBarByInd: Partial<Record<AutoSignalIndicatorKey, number>> = {};
@@ -3635,13 +3681,18 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
                   const maZoneHigh = isBuy
                     ? Math.max(latestPt.ma5Low, latestPt.ma10Low)
                     : Math.max(latestPt.ma5High, latestPt.ma10High);
+                  const bjRange = Math.max(1e-8, bj.high - bj.low);
+                  const bjBullRej = bj.close > bj.open || (bj.close - bj.low) / bjRange >= 0.5;
+                  const bjBearRej = bj.close < bj.open || (bj.high - bj.close) / bjRange >= 0.5;
                   const hitHtfMa = isBuy
-                    ? bj.low <= maZoneHigh + atrVal * 0.15 &&
-                      bj.low >= maZoneLow - atrVal * 0.35 &&
-                      bj.close >= latestPt.lowBb - atrVal * 0.1
-                    : bj.high >= maZoneLow - atrVal * 0.15 &&
-                      bj.high <= maZoneHigh + atrVal * 0.35 &&
-                      bj.close <= latestPt.topBb + atrVal * 0.1;
+                    ? bj.low <= maZoneHigh + atrVal * 0.12 &&
+                      bj.close >= maZoneLow - atrVal * 0.1 &&
+                      bj.close >= latestPt.lowBb - atrVal * 0.05 &&
+                      bjBullRej
+                    : bj.high >= maZoneLow - atrVal * 0.12 &&
+                      bj.close <= maZoneHigh + atrVal * 0.1 &&
+                      bj.close <= latestPt.topBb + atrVal * 0.05 &&
+                      bjBearRej;
                   if (hitHtfMa) {
                     matchedPt = latestPt;
                     isMtfReentryTap = true;
@@ -3650,6 +3701,61 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
               }
 
               if (!matchedPt) continue;
+
+              // Hukum Asas MTF Oma Ally: blokir entry yang melawan CSM/CSAK aktif pada HTF
+              let mtfReasonSuffix = '';
+              if (bbmaRequireMtf && htfBbmaSeries.length > 0 && immediateHtfSec !== null) {
+                const hItem = htfBbmaSeries[0];
+                const hPts = hItem.points;
+                if (hPts && hPts.length >= 2) {
+                  let hLo = 0;
+                  let hHi = hPts.length - 1;
+                  let hIdx = -1;
+                  while (hLo <= hHi) {
+                    const hMid = (hLo + hHi) >> 1;
+                    if (hPts[hMid].time + immediateHtfSec <= bjCloseTime) {
+                      hIdx = hMid;
+                      hLo = hMid + 1;
+                    } else {
+                      hHi = hMid - 1;
+                    }
+                  }
+                  if (hIdx >= 0) {
+                    const hLatest = hPts[hIdx];
+                    let opposedByHtfMomentum = false;
+                    let alignedWithHtf = false;
+                    for (let hk = hIdx; hk >= Math.max(0, hIdx - 3); hk--) {
+                      const hp = hPts[hk];
+                      if (!hp.signal) continue;
+                      const isStrongHtf =
+                        hp.signal === 'CSM_BUY' ||
+                        hp.signal === 'CSM_SELL' ||
+                        hp.signal === 'CSAK_BUY' ||
+                        hp.signal === 'CSAK_SELL';
+                      if (isStrongHtf) {
+                        const hpOppDir: 'bullish' | 'bearish' = isBuy ? 'bearish' : 'bullish';
+                        if (
+                          hp.signalDirection === hpOppDir &&
+                          (isBuy ? bj.close < hLatest.midBb : bj.close > hLatest.midBb)
+                        ) {
+                          opposedByHtfMomentum = true;
+                          break;
+                        }
+                        if (hp.signalDirection === expectedDir) {
+                          alignedWithHtf = true;
+                          break;
+                        }
+                      } else if (hp.signalDirection === expectedDir && hp.signal.startsWith('RE_')) {
+                        alignedWithHtf = true;
+                      }
+                    }
+                    if (opposedByHtfMomentum) continue;
+                    if (alignedWithHtf) {
+                      mtfReasonSuffix = ` · MTF ${hItem.timeframeStr} Searah`;
+                    }
+                  }
+                }
+              }
 
               const sigKind = isMtfReentryTap
                 ? isBuy
@@ -3696,6 +3802,12 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
                             ? 'Momentum'
                             : 'Reentry';
               const zlSuffix = matchedPt.isZeroLoss ? ' · Zero Loss EMA50' : '';
+              const tpWajibSuffix =
+                (sigLabel === 'EXT' || sigLabel === 'EXT★' || sigLabel === 'MHV') &&
+                typeof matchedPt.tpWajibLevel === 'number' &&
+                Number.isFinite(matchedPt.tpWajibLevel)
+                  ? ` · TP Wajib ${roundPriceToDecimals(matchedPt.tpWajibLevel, symbol.decimals)}`
+                  : '';
 
               matchedZones.push({
                 indicator: 'bbma',
@@ -3708,7 +3820,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
                 bbmaSignalLabel: sigLabel,
               });
               reasons.push(
-                `Sinyal BBMA ${kindDesc} ${isBuy ? 'Bullish' : 'Bearish'} (${zoneTfLabel})${zlSuffix}`
+                `Sinyal BBMA ${kindDesc} ${isBuy ? 'Bullish' : 'Bearish'} (${zoneTfLabel})${zlSuffix}${mtfReasonSuffix}${tpWajibSuffix}`
               );
               break;
             }

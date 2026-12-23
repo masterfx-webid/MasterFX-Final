@@ -3116,6 +3116,39 @@ export default function App() {
             // ignore
           }
         }
+        if (!parsed._version || parsed._version < 93) {
+          const oldMutedBbmaHexes = new Set(['#64748b', '#475569', '#a85c60', '#b07d4f', '#52796f', '#94a3b8', '#78716c']);
+          const migrateBbmaColor = (field: keyof SmcMtfSettings) => {
+            const cur = parsed[field];
+            if (typeof cur !== 'string' || !cur.trim() || oldMutedBbmaHexes.has(cur.trim().toLowerCase())) {
+              (merged as unknown as Record<string, unknown>)[field] = DEFAULT_SMC_MTF_SETTINGS[field];
+            }
+          };
+          migrateBbmaColor('bbmaBbColorTF1');
+          migrateBbmaColor('bbmaBbMidColorTF1');
+          migrateBbmaColor('bbmaMa5HiColor');
+          migrateBbmaColor('bbmaMa10HiColor');
+          migrateBbmaColor('bbmaMa5LoColor');
+          migrateBbmaColor('bbmaMa10LoColor');
+          migrateBbmaColor('bbmaEma50Color');
+          migrateBbmaColor('bbmaBbColorTF2');
+          migrateBbmaColor('bbmaBullColorTF1');
+          migrateBbmaColor('bbmaBearColorTF1');
+          migrateBbmaColor('bbmaBullColorTF2');
+          migrateBbmaColor('bbmaBearColorTF2');
+          if (parsed.bbmaShowTpWajib === undefined) {
+            merged.bbmaShowTpWajib = true;
+          }
+          if (parsed.bbmaLineWidth === undefined || parsed.bbmaLineWidth === 1.05) {
+            merged.bbmaLineWidth = DEFAULT_SMC_MTF_SETTINGS.bbmaLineWidth;
+          }
+          merged._version = 93;
+          try {
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
+          } catch {
+            // ignore
+          }
+        }
         return merged;
       }
     } catch {
