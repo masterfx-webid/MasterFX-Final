@@ -1050,7 +1050,7 @@ export class VpsSignalEngine extends EventEmitter {
 
   public getActiveTimeframesFromConfig(indCfg: AutoSignalIndicatorSettings): number[] {
     const activeTfs = new Set<number>();
-    const keys: AutoSignalIndicatorKey[] = ['bbma'];
+    const keys: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
     for (const key of keys) {
       for (const tf of ALL_TF_SECONDS) {
         if (isIndicatorActiveOnTimeframe(indCfg, key, tf)) {

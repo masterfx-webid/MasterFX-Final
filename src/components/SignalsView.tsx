@@ -6,6 +6,7 @@ import {
   AutoSignalBbmaConfig,
   AutoSignalBeTriggerMode,
   AutoSignalBotExecutionRules,
+  AutoSignalGridConfig,
   AutoSignalIndicatorKey,
   AutoSignalIndicatorSettings,
   AutoSignalItem,
@@ -15,6 +16,9 @@ import {
   DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS,
   DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG,
   EXPECTED_VPS_WORKER_BUILD_VERSION,
+  GridDirectionMode,
+  GridRangeMode,
+  GridSpacingMode,
   JournalAccountSession,
   JournalAccountSummary,
   JournalBrokerSymbol,
@@ -44,6 +48,7 @@ import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTrad
 import {
   areIndicatorSubConfigsEqual,
   collectStrategySymbolIds,
+  computeGridProfitPerGridStats,
   computePricePips,
   doesSignalMatchIndicatorConfig,
   formatSignalTimeframeLabel,
@@ -163,24 +168,32 @@ const SIGNAL_INDICATOR_META: Record<
     badge: 'BB 20 · MA 5/10 · EMA 50',
     subtitle: 'Siklus Extreme, MHV, CSAK, Momentum & Reentry MTF',
   },
+  grid: {
+    title: 'GRID TRADING BOT',
+    shortTitle: 'Grid Trading Bot',
+    badge: '8 Level · Neutral Flip',
+    subtitle: 'Tangga Buy/Sell simetris otomatis dengan flip order 1 level',
+  },
 };
 
-const SIGNAL_INDICATOR_ORDER: AutoSignalIndicatorKey[] = ['bbma'];
+const SIGNAL_INDICATOR_ORDER: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
 
 const INDICATOR_LABELS: Record<AutoSignalIndicatorKey, string> = {
   bbma: 'BBMA Oma Ally',
+  grid: 'Grid Trading Bot',
 };
 
 const INDICATOR_SHORT_BADGES: Record<AutoSignalIndicatorKey, string> = {
   bbma: 'BBMA',
+  grid: 'GRID',
 };
 
 const INITIAL_VISIBLE_CARDS = 5;
 const SCROLL_LOAD_STEP = 5;
 const DEFAULT_SIGNAL_SYMBOL_ID = 'bq_XAUUSD';
-const DEFAULT_SIGNAL_INDICATOR_FILTERS: AutoSignalIndicatorKey[] = ['bbma'];
+const DEFAULT_SIGNAL_INDICATOR_FILTERS: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
 
-const VALID_INDICATORS = new Set<AutoSignalIndicatorKey>(['bbma']);
+const VALID_INDICATORS = new Set<AutoSignalIndicatorKey>(['bbma', 'grid']);
 
 const SHORT_MONTHS_ID = [
   'Jan',
@@ -1679,6 +1692,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       const dailySignals = autoSignalService.filterTodaySignals(stratScopedSignals);
       const isolatedCfg: AutoSignalIndicatorSettings = {
         bbma: { ...normInd.bbma, enabled: key === 'bbma' },
+        grid: { ...normInd.grid, enabled: key === 'grid' },
       };
       const matchingToday = dailySignals.filter((sig) =>
         doesSignalMatchIndicatorConfig(sig, key, isolatedCfg, {
@@ -2839,6 +2853,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     triggerDebouncedIndicatorRescan(false);
   };
 
+  const updateGridConfig = (partial: Partial<AutoSignalGridConfig>) => {
+    autoSignalService.setIndicatorConfig({ grid: partial });
+    triggerDebouncedIndicatorRescan(false);
+  };
+
   const toggleIndicatorEnabled = (key: AutoSignalIndicatorKey) => {
     const nextEnabled = !autoSignalService.getIndicatorConfig()[key].enabled;
     autoSignalService.setIndicatorConfig({ [key]: { enabled: nextEnabled } });
@@ -2878,6 +2897,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           bbmaShowReentry: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.bbmaShowReentry,
           bbmaZeroLossOnly: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.bbmaZeroLossOnly,
           bbmaRequireMtf: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma.bbmaRequireMtf,
+        },
+        grid: {
+          ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.grid,
+          signalTimeframes: [...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.grid.signalTimeframes],
         },
       });
       triggerDebouncedIndicatorRescan(false);
@@ -4305,6 +4328,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               compactConfigLine = `${stratSym.code} · ${stratBotRules.lotSize.toFixed(2)} lot · ${tfSignalSummary} · BB ${bbma.bbmaBbPeriod}${
                 bbma.bbmaZeroLossOnly ? ' · ZL' : ''
               }${(bbma.bbmaRequireMtf ?? true) ? ' · MTF' : ''} · ${slShort}`;
+            } else if (key === 'grid') {
+              const g = cfg.grid;
+              const dirShort =
+                g.gridDirection === 'long' ? 'Long' : g.gridDirection === 'short' ? 'Short' : 'Neutral';
+              const spShort = g.gridSpacing === 'geometric' ? 'Geom' : 'Arith';
+              compactConfigLine = `${stratSym.code} · ${stratBotRules.lotSize.toFixed(2)} lot · ${tfSignalSummary} · ${dirShort} · ${spShort} ${g.gridCount}G · ${slShort}`;
             }
             const activeGuardTags = [
               stratBotRules.newsFilterEnabled ? 'News' : null,
@@ -5214,7 +5243,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         {renderSettingSectionHeader(
           'TIMEFRAME',
           undefined,
-          `Pilih timeframe indikator ${indicatorShortTitle} (${pairScopeLabel}) untuk mendeteksi & mengeksekusi sinyal (EXT, MHV, CSAK, CSM, Reentry).`
+          indicatorKey === 'grid'
+            ? `Pilih timeframe eksekusi ${indicatorShortTitle} (${pairScopeLabel}) untuk menghitung rentang harga & mendeteksi lintasan level grid.`
+            : `Pilih timeframe indikator ${indicatorShortTitle} (${pairScopeLabel}) untuk mendeteksi & mengeksekusi sinyal (EXT, MHV, CSAK, CSM, Reentry).`
         )}
 
         <div className="flex flex-col gap-2.5">
@@ -5432,6 +5463,367 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             })}
           </div>
         </section>
+      ) : editingIndicator === 'grid' ? (
+        (() => {
+          const g = cfg.grid;
+          const stratSym = editingStrategySymbol;
+          const halfLevels = Math.floor(g.gridCount / 2);
+          const hasManualBounds =
+            g.gridRangeMode === 'manual' &&
+            typeof g.gridManualLower === 'number' &&
+            typeof g.gridManualUpper === 'number' &&
+            g.gridManualLower > 0 &&
+            g.gridManualUpper > g.gridManualLower;
+          const manualStats = hasManualBounds
+            ? computeGridProfitPerGridStats({
+                lower: g.gridManualLower!,
+                upper: g.gridManualUpper!,
+                gridCount: g.gridCount,
+                spacing: g.gridSpacing,
+                feePct: g.gridFeePct,
+              })
+            : null;
+          const spacingOptions: Array<{ value: GridSpacingMode; label: string }> = [
+            { value: 'arithmetic', label: 'Arithmetic' },
+            { value: 'geometric', label: 'Geometric' },
+          ];
+          const dirOptions: Array<{ value: GridDirectionMode; label: string }> = [
+            { value: 'neutral', label: 'Neutral' },
+            { value: 'long', label: 'Long' },
+            { value: 'short', label: 'Short' },
+          ];
+          const rangeOptions: Array<{ value: GridRangeMode; label: string }> = [
+            { value: 'auto', label: 'Auto' },
+            { value: 'manual', label: 'Manual' },
+          ];
+
+          return (
+            <section
+              aria-label="Parameter Grid Trading Bot"
+              className="fintech-card p-4 rounded-2xl flex flex-col gap-3.5 min-w-0"
+            >
+              {renderSettingSectionHeader(
+                'PARAMETER GRID BOT',
+                undefined,
+                'Tangga order Buy di bawah & Sell di atas harga dengan ukuran lot sama dan flip otomatis 1 level (Binance/Pionex SOP).'
+              )}
+
+              {/* Sub-group A: Metode & Arah */}
+              <div className="flex flex-col gap-2.5">
+                <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c]">
+                  Metode &amp; Arah
+                </span>
+
+                <div className="flex flex-col gap-1.5">
+                  {renderSettingFieldLabel(
+                    'Arah Grid Bot',
+                    'Neutral memasang Buy di bawah & Sell di atas sekaligus (sesuai video). Long/Short hanya bias satu arah.'
+                  )}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {dirOptions.map((opt) => {
+                      const active = g.gridDirection === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          id={`btn_grid_dir_${opt.value}`}
+                          onClick={() => updateGridConfig({ gridDirection: opt.value })}
+                          className={`h-9 rounded-xl border text-[11px] font-mono-num font-bold cursor-pointer transition-all ${
+                            active
+                              ? BTN_ACTIVE_FINTECH
+                              : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5 pt-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                  {renderSettingFieldLabel(
+                    'Jarak Grid (Spacing)',
+                    'Arithmetic = selisih harga tetap (ideal FX/Gold intraday). Geometric = rasio % tetap (ideal Crypto/range lebar).'
+                  )}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {spacingOptions.map((opt) => {
+                      const active = g.gridSpacing === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          id={`btn_grid_spacing_${opt.value}`}
+                          onClick={() => updateGridConfig({ gridSpacing: opt.value })}
+                          className={`h-9 rounded-xl border text-[11px] font-mono-num font-bold cursor-pointer transition-all ${
+                            active
+                              ? BTN_ACTIVE_FINTECH
+                              : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5 pt-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                  {renderSettingFieldLabel(
+                    'Mode Rentang Harga',
+                    'Auto menghitung batas atas/bawah dari lookback candle tertutup secara kausal. Manual memakai harga pilihan Anda.'
+                  )}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {rangeOptions.map((opt) => {
+                      const active = g.gridRangeMode === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          id={`btn_grid_range_${opt.value}`}
+                          onClick={() => updateGridConfig({ gridRangeMode: opt.value })}
+                          className={`h-9 rounded-xl border text-[11px] font-mono-num font-bold cursor-pointer transition-all ${
+                            active
+                              ? BTN_ACTIVE_FINTECH
+                              : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Sub-group B: Skala & Rentang */}
+              <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex flex-col">
+                <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c] mb-1">
+                  Skala &amp; Rentang ({stratSym.code})
+                </span>
+
+                <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
+                  {renderSettingFieldLabel(
+                    'Jumlah Grid',
+                    `Default 8 (${halfLevels} Sell atas + ${halfLevels} Buy bawah pada mode Neutral).`
+                  )}
+                  <NumberStepper
+                    min={4}
+                    max={40}
+                    step={2}
+                    value={g.gridCount}
+                    onChange={(val) => updateGridConfig({ gridCount: val })}
+                    className="w-[124px] shrink-0"
+                  />
+                </div>
+
+                {g.gridRangeMode === 'auto' ? (
+                  <>
+                    <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                      {renderSettingFieldLabel(
+                        'Lookback Range (Bar)',
+                        'Jumlah candle tertutup sebelumnya untuk menentukan batas High/Low otomatis.'
+                      )}
+                      <NumberStepper
+                        min={12}
+                        max={300}
+                        step={6}
+                        value={g.gridLookbackBars}
+                        onChange={(val) => updateGridConfig({ gridLookbackBars: val })}
+                        className="w-[124px] shrink-0"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                      {renderSettingFieldLabel(
+                        'Padding ATR',
+                        'Buffer volatilitas ATR(14) tambahan di luar batas atas & bawah otomatis.'
+                      )}
+                      <NumberStepper
+                        min={0}
+                        max={3}
+                        step={0.1}
+                        value={g.gridRangeAtrMult}
+                        onChange={(val) => updateGridConfig({ gridRangeAtrMult: val })}
+                        className="w-[124px] shrink-0"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                    <label className="flex flex-col gap-1 min-w-0">
+                      <span className="text-[10.5px] font-sans font-semibold text-[#525252] dark:text-[#b2b5be]">
+                        Batas Bawah (Lower)
+                      </span>
+                      <input
+                        type="number"
+                        step="any"
+                        inputMode="decimal"
+                        placeholder="mis. 92000"
+                        value={g.gridManualLower ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value.trim();
+                          const num = v ? Number(v) : null;
+                          updateGridConfig({
+                            gridManualLower: num && Number.isFinite(num) && num > 0 ? num : null,
+                          });
+                        }}
+                        className="h-10 px-3 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-[12px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] focus:outline-none focus:border-[#ea580c]"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 min-w-0">
+                      <span className="text-[10.5px] font-sans font-semibold text-[#525252] dark:text-[#b2b5be]">
+                        Batas Atas (Upper)
+                      </span>
+                      <input
+                        type="number"
+                        step="any"
+                        inputMode="decimal"
+                        placeholder="mis. 98000"
+                        value={g.gridManualUpper ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value.trim();
+                          const num = v ? Number(v) : null;
+                          updateGridConfig({
+                            gridManualUpper: num && Number.isFinite(num) && num > 0 ? num : null,
+                          });
+                        }}
+                        className="h-10 px-3 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-[12px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] focus:outline-none focus:border-[#ea580c]"
+                      />
+                    </label>
+                    {!hasManualBounds && (
+                      <p className="col-span-2 text-[10.5px] font-sans text-[#d97706] dark:text-[#fbbf24]">
+                        Isi Batas Atas lebih besar dari Batas Bawah untuk mengaktifkan mode Manual.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {manualStats && (
+                  <div className="mt-2.5 p-3 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#fafafa] dark:bg-[#131722]/60 grid grid-cols-2 gap-2 text-[10.5px] font-mono-num">
+                    <div className="flex flex-col">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] font-sans font-medium">
+                        Jarak per Grid
+                      </span>
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                        {g.gridSpacing === 'geometric'
+                          ? `${manualStats.stepRatioPct.toFixed(3)}%`
+                          : manualStats.stepValue.toFixed(stratSym.decimals)}
+                      </span>
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] font-sans font-medium">
+                        Net Profit / Grid
+                      </span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          manualStats.minNetPct >= g.gridMinProfitPct
+                            ? 'text-[#059669] dark:text-[#34d399]'
+                            : 'text-[#dc2626] dark:text-[#fb7185]'
+                        }`}
+                      >
+                        {g.gridSpacing === 'geometric'
+                          ? `${manualStats.minNetPct.toFixed(2)}%`
+                          : `${manualStats.minNetPct.toFixed(2)}% – ${manualStats.maxNetPct.toFixed(2)}%`}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Sub-group C: Mekanisme & Proteksi */}
+              <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex flex-col">
+                <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c] mb-1">
+                  Mekanisme &amp; Biaya
+                </span>
+
+                {renderSettingSwitchRow({
+                  label: 'Auto Flip Order (Buy ↔ Sell)',
+                  description: 'Saat Buy terisi langsung pasang Sell 1 level di atas; saat Sell terisi pasang Buy 1 level di bawah.',
+                  checked: g.gridAutoFlipEnabled,
+                  onChange: (checked) => updateGridConfig({ gridAutoFlipEnabled: checked }),
+                })}
+
+                {renderSettingSwitchRow({
+                  label: 'Auto Re-center / Trail Grid',
+                  description: 'Susun ulang rentang otomatis bila harga breakout bertahan 2 candle tertutup di mode Auto.',
+                  checked: g.gridTrailEnabled,
+                  onChange: (checked) => updateGridConfig({ gridTrailEnabled: checked }),
+                  withTopBorder: true,
+                })}
+
+                {renderSettingSwitchRow({
+                  label: 'Jeda Buy di Bawah Range',
+                  description: 'Hentikan entry Buy baru ketika harga menembus batas bawah grid.',
+                  checked: g.gridStopBelowLower,
+                  onChange: (checked) => updateGridConfig({ gridStopBelowLower: checked }),
+                  withTopBorder: true,
+                })}
+
+                {renderSettingSwitchRow({
+                  label: 'Jeda Sell di Atas Range',
+                  description: 'Hentikan entry Sell baru ketika harga menembus batas atas grid.',
+                  checked: g.gridStopAboveUpper,
+                  onChange: (checked) => updateGridConfig({ gridStopAboveUpper: checked }),
+                  withTopBorder: true,
+                })}
+
+                {renderSettingSwitchRow({
+                  label: 'Tampilkan Tangga Grid di Preview',
+                  description: 'Gambar garis putus-putus Buy/Sell dan label level pada pratinjau chart sinyal.',
+                  checked: g.gridShowPreviewLines,
+                  onChange: (checked) => updateGridConfig({ gridShowPreviewLines: checked }),
+                  withTopBorder: true,
+                })}
+
+                <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                  {renderSettingFieldLabel(
+                    'Estimasi Fee / Sisi (%)',
+                    'Digunakan untuk menghitung profit bersih per grid setelah biaya bolak-balik.'
+                  )}
+                  <NumberStepper
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={g.gridFeePct}
+                    onChange={(val) => updateGridConfig({ gridFeePct: val })}
+                    className="w-[124px] shrink-0"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                  {renderSettingFieldLabel(
+                    'Min. Profit / Grid (%)',
+                    'Tolak eksekusi grid bila estimasi profit bersih lebih kecil dari batas ini.'
+                  )}
+                  <NumberStepper
+                    min={0}
+                    max={5}
+                    step={0.01}
+                    value={g.gridMinProfitPct}
+                    onChange={(val) => updateGridConfig({ gridMinProfitPct: val })}
+                    className="w-[124px] shrink-0"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                  {renderSettingFieldLabel(
+                    'Cooldown Antar Fill (Bar)',
+                    'Jeda bar minimum antara 2 eksekusi level grid berurutan.'
+                  )}
+                  <NumberStepper
+                    min={0}
+                    max={10}
+                    step={1}
+                    value={g.gridCooldownBars}
+                    onChange={(val) => updateGridConfig({ gridCooldownBars: val })}
+                    className="w-[124px] shrink-0"
+                  />
+                </div>
+              </div>
+            </section>
+          );
+        })()
       ) : null;
 
     const footerContentNode = (

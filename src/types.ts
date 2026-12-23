@@ -2677,7 +2677,7 @@ export const DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG_AUTO: AutoSignalSlTpConfig = {
 
 export type AutoSignalStatus = 'PENDING' | 'RUNNING' | 'TP1' | 'TP2' | 'TP3' | 'SL';
 
-export type AutoSignalIndicatorKey = 'bbma';
+export type AutoSignalIndicatorKey = 'bbma' | 'grid';
 
 export type InstitutionalNewsImpactScope = 'high' | 'medium_high';
 export type InstitutionalHmrGuardMode = 'active_only' | 'active_and_imminent';
@@ -2733,8 +2733,75 @@ export interface AutoSignalBbmaConfig {
   bbmaRequireMtf?: boolean;
 }
 
+export type GridSpacingMode = 'arithmetic' | 'geometric';
+export type GridDirectionMode = 'neutral' | 'long' | 'short';
+export type GridRangeMode = 'auto' | 'manual';
+
+export interface AutoSignalGridLevelSnapshot {
+  index: number;
+  price: number;
+  side: 'BUY' | 'SELL' | 'IDLE';
+  isFilled?: boolean;
+}
+
+export interface AutoSignalGridSnapshot {
+  spacing: GridSpacingMode;
+  direction: GridDirectionMode;
+  rangeMode: GridRangeMode;
+  lower: number;
+  upper: number;
+  gridCount: number;
+  stepValue: number;
+  profitPerGridPct: number;
+  filledLevelIndex: number;
+  filledLevelPrice: number;
+  pairedTpPrice: number;
+  levels: AutoSignalGridLevelSnapshot[];
+}
+
+export interface AutoSignalGridConfig {
+  enabled: boolean;
+  symbolId?: string;
+  slTpConfig?: AutoSignalSlTpConfig;
+  botRules?: AutoSignalBotExecutionRules;
+  signalTimeframes: number[];
+  /** Metode jarak grid: Arithmetic (selisih harga tetap) atau Geometric (rasio % tetap) */
+  gridSpacing: GridSpacingMode;
+  /** Arah bot: Neutral (Buy bawah + Sell atas seperti video), Long, atau Short */
+  gridDirection: GridDirectionMode;
+  /** Mode rentang harga: Auto (lookback kausal) atau Manual (Upper/Lower) */
+  gridRangeMode: GridRangeMode;
+  /** Jumlah order/level grid aktif (default 8 = 4 Buy + 4 Sell) */
+  gridCount: number;
+  /** Jumlah candle lampau tertutup untuk menghitung rentang Auto secara kausal */
+  gridLookbackBars: number;
+  /** Tambahan buffer ATR di atas/bawah rentang Auto */
+  gridRangeAtrMult: number;
+  /** Batas atas manual ketika mode range = 'manual' */
+  gridManualUpper: number | null;
+  /** Batas bawah manual ketika mode range = 'manual' */
+  gridManualLower: number | null;
+  /** Hentikan penempatan Buy baru saat harga menembus batas bawah */
+  gridStopBelowLower: boolean;
+  /** Hentikan penempatan Sell baru saat harga menembus batas atas */
+  gridStopAboveUpper: boolean;
+  /** Geser & susun ulang grid otomatis saat breakout bertahan 2 candle tertutup */
+  gridTrailEnabled: boolean;
+  /** Pasang order berlawanan otomatis 1 level saat grid terisi (sesuai video) */
+  gridAutoFlipEnabled: boolean;
+  /** Estimasi biaya/spread per transaksi (%) untuk perhitungan Profit/Grid bersih */
+  gridFeePct: number;
+  /** Batas minimum Profit/Grid bersih (%) setelah biaya bolak-balik */
+  gridMinProfitPct: number;
+  /** Jeda bar minimum antar fill grid agar tidak duplikat di 1 candle */
+  gridCooldownBars: number;
+  /** Tampilkan garis tangga Buy/Sell dashed pada preview chart sinyal */
+  gridShowPreviewLines: boolean;
+}
+
 export interface AutoSignalIndicatorSettings {
   bbma: AutoSignalBbmaConfig;
+  grid: AutoSignalGridConfig;
 }
 
 export const DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS: AutoSignalIndicatorSettings = {
@@ -2757,6 +2824,43 @@ export const DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS: AutoSignalIndicatorSettings
     bbmaShowReentry: true,
     bbmaZeroLossOnly: true,
     bbmaRequireMtf: true,
+  },
+  grid: {
+    enabled: false,
+    symbolId: 'bq_BTCUSD',
+    // Default Auto: TP1 otomatis mengunci level grid pasangan (1 step), SL otomatis di luar batas range, BE off agar osilasi tidak terpotong dini
+    slTpConfig: {
+      ...DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG_AUTO,
+      slPips: null,
+      tp1Pips: null,
+      tp2Enabled: false,
+      tp2Pips: null,
+      tp3Enabled: false,
+      tp3Pips: null,
+      beEnabled: false,
+    },
+    // Sesuai dokumentasi Grid Bot (Binance/Pionex): order berlawanan tidak boleh menutup order grid lain
+    botRules: {
+      ...DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES,
+      autoCloseOnOppositeSignal: false,
+    },
+    signalTimeframes: [900],
+    gridSpacing: 'arithmetic',
+    gridDirection: 'neutral',
+    gridRangeMode: 'auto',
+    gridCount: 8,
+    gridLookbackBars: 48,
+    gridRangeAtrMult: 0.5,
+    gridManualUpper: null,
+    gridManualLower: null,
+    gridStopBelowLower: true,
+    gridStopAboveUpper: true,
+    gridTrailEnabled: true,
+    gridAutoFlipEnabled: true,
+    gridFeePct: 0.02,
+    gridMinProfitPct: 0.02,
+    gridCooldownBars: 1,
+    gridShowPreviewLines: true,
   },
 };
 
@@ -2877,6 +2981,8 @@ export interface AutoSignalItem {
   isHistoricalReconstruction: boolean;
   lastEvaluatedAtSec: number;
   configSnapshot?: AutoSignalConfigSnapshot;
+  /** Snapshot tangga level Grid Bot saat eksekusi untuk visualisasi chart & audit */
+  gridSnapshot?: AutoSignalGridSnapshot;
 }
 
 export interface AutoSignalStats {

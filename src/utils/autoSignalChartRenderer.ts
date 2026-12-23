@@ -343,6 +343,91 @@ export function renderFocusedAutoSignalOverlay(
     options
   );
 
+  // Render Grid Trading Bot dashed Buy/Sell order ladder lines (matching video mechanics)
+  const gridSnap = signal.gridSnapshot;
+  const showGridLines =
+    signal.primaryIndicator === 'grid' &&
+    gridSnap &&
+    Array.isArray(gridSnap.levels) &&
+    gridSnap.levels.length >= 2 &&
+    signal.configSnapshot?.indicatorConfig?.grid?.gridShowPreviewLines !== false;
+  if (showGridLines && gridSnap) {
+    const lineSnap = snapHairlineWidth(0.9, dpr);
+    const leftEdge = 0;
+    const rightEdge = drawW;
+    const dec = signal.decimals;
+    const lotVal = signal.configSnapshot?.indicatorConfig?.grid?.botRules?.lotSize;
+    const lotTag =
+      typeof lotVal === 'number' && Number.isFinite(lotVal) && lotVal > 0
+        ? ` ${lotVal.toFixed(2)}`
+        : '';
+
+    ctx.save();
+    try {
+      ctx.beginPath();
+      ctx.rect(0, 0, drawW, height);
+      ctx.clip();
+
+      const placedLabelYs: number[] = [];
+      for (let i = 0; i < gridSnap.levels.length; i++) {
+        const lvl = gridSnap.levels[i];
+        const yRaw = series.priceToCoordinate(lvl.price);
+        if (yRaw === null || !Number.isFinite(yRaw) || yRaw < 6 || yRaw > height - 6) continue;
+
+        const isSellLvl = lvl.side === 'SELL';
+        const isBuyLvl = lvl.side === 'BUY';
+        const isFilled = Boolean(lvl.isFilled);
+        const strokeColor = isFilled
+          ? (signal.side === 'BUY'
+              ? isDarkTheme ? '#34d399' : '#059669'
+              : isDarkTheme ? '#fb7185' : '#dc2626')
+          : isSellLvl
+            ? (isDarkTheme ? 'rgba(251, 113, 133, 0.72)' : 'rgba(220, 38, 38, 0.65)')
+            : isBuyLvl
+              ? (isDarkTheme ? 'rgba(52, 211, 153, 0.72)' : 'rgba(5, 150, 105, 0.65)')
+              : (isDarkTheme ? 'rgba(148, 163, 184, 0.35)' : 'rgba(100, 116, 139, 0.32)');
+
+        const sy = snapStrokeCoord(yRaw, dpr, lineSnap.physicalPx);
+        ctx.beginPath();
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = isFilled ? Math.max(1.2, lineSnap.width * 1.3) : lineSnap.width;
+        ctx.setLineDash(isFilled ? [] : [4, 3]);
+        ctx.moveTo(leftEdge, sy);
+        ctx.lineTo(rightEdge, sy);
+        ctx.stroke();
+
+        // Compact right-edge pill tag (Buy Order / Sell Order)
+        if ((isBuyLvl || isSellLvl || isFilled) && rightEdge >= 160) {
+          const tooClose = placedLabelYs.some((py) => Math.abs(py - yRaw) < 16);
+          if (!tooClose) {
+            placedLabelYs.push(yRaw);
+            const tagSide = isFilled ? (signal.side === 'BUY' ? 'BUY FILLED' : 'SELL FILLED') : isSellLvl ? 'Sell Order' : 'Buy Order';
+            const tagText = `${tagSide} ${lvl.price.toFixed(dec)}${lotTag ? ` ·${lotTag}` : ''}`;
+            ctx.save();
+            ctx.setLineDash([]);
+            ctx.font = '700 9px "JetBrains Mono", monospace';
+            const tw = ctx.measureText(tagText).width;
+            const padX = 5;
+            const pillH = 14;
+            const pillW = tw + padX * 2;
+            const pillX = rightEdge - pillW - 4;
+            const pillY = yRaw - pillH / 2;
+            ctx.fillStyle = isDarkTheme ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+            ctx.fillRect(pillX, pillY, pillW, pillH);
+            ctx.fillStyle = strokeColor;
+            ctx.fillRect(pillX, pillY, 2.5, pillH);
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(tagText, snapTextCoord(pillX + padX, dpr), snapTextCoord(yRaw, dpr));
+            ctx.restore();
+          }
+        }
+      }
+    } finally {
+      ctx.restore();
+    }
+  }
+
   const startXRaw = getTimeCoordinateSafe(chart, candles, signal.confirmCandleTime, granularity);
   if (startXRaw === null || !Number.isFinite(startXRaw)) return;
 

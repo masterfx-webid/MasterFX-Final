@@ -8,10 +8,12 @@ import { resolveCanonicalSymbolCode } from '../constants/symbols';
 
 export const INDICATOR_COMMENT_TAGS: Record<AutoSignalIndicatorKey, string> = {
   bbma: 'BB',
+  grid: 'GR',
 };
 
 const TAG_TO_INDICATOR: Record<string, AutoSignalIndicatorKey> = {
   BB: 'bbma',
+  GR: 'grid',
 };
 
 export interface ParsedBotOrderComment {
@@ -79,6 +81,7 @@ export function parseBotOrderComment(
     let indicatorKey: AutoSignalIndicatorKey | undefined = TAG_TO_INDICATOR[rawInd];
     if (!indicatorKey && rawInd.length === 1) {
       if (rawInd === 'B') indicatorKey = 'bbma';
+      else if (rawInd === 'G') indicatorKey = 'grid';
     }
     if (Number.isFinite(confirmTimeSec) && confirmTimeSec > 0) {
       return {

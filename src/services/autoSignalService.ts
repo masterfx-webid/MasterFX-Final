@@ -1,6 +1,7 @@
 import {
   AutoSignalBbmaConfig,
   AutoSignalBotExecutionRules,
+  AutoSignalGridConfig,
   AutoSignalIndicatorKey,
   AutoSignalIndicatorSettings,
   AutoSignalItem,
@@ -87,7 +88,7 @@ const IDB_NAME = 'MasterFxAutoSignalsDB_v3';
 const IDB_VERSION = 1;
 const IDB_STORE = 'signals_store';
 
-const VALID_SIGNAL_INDICATORS = new Set<string>(['bbma']);
+const VALID_SIGNAL_INDICATORS = new Set<string>(['bbma', 'grid']);
 
 function sanitizeSignalIndicators(sig: AutoSignalItem): AutoSignalItem | null {
   const rawIndicators = Array.isArray(sig.indicators) ? (sig.indicators as string[]) : [];
@@ -492,13 +493,18 @@ class AutoSignalService {
         corePart = `bbma:${symPart}:${bbma.enabled ? 1 : 0}:${fmtTfs(bbma.signalTimeframes)}:${bbma.bbmaBbPeriod}:${bbma.bbmaBbDeviation}:${bbma.bbmaMaFastPeriod}:${bbma.bbmaMaSlowPeriod}:${bbma.bbmaEmaTrendPeriod}:${bbma.bbmaShowExtreme ? 1 : 0}:${bbma.bbmaShowMhv ? 1 : 0}:${bbma.bbmaShowCsak ? 1 : 0}:${bbma.bbmaShowMomentum ? 1 : 0}:${bbma.bbmaShowReentry ? 1 : 0}:${bbma.bbmaZeroLossOnly ? 1 : 0}:${(bbma.bbmaRequireMtf ?? true) ? 1 : 0}`;
         break;
       }
+      case 'grid': {
+        const g = cfg.grid;
+        corePart = `grid:${symPart}:${g.enabled ? 1 : 0}:${fmtTfs(g.signalTimeframes)}:${g.gridSpacing}:${g.gridDirection}:${g.gridRangeMode}:${g.gridCount}:${g.gridLookbackBars}:${g.gridRangeAtrMult}:${g.gridManualUpper ?? 'auto'}:${g.gridManualLower ?? 'auto'}:${g.gridStopBelowLower ? 1 : 0}:${g.gridStopAboveUpper ? 1 : 0}:${g.gridTrailEnabled ? 1 : 0}:${g.gridAutoFlipEnabled ? 1 : 0}:${g.gridFeePct}:${g.gridMinProfitPct}:${g.gridCooldownBars}`;
+        break;
+      }
     }
     return `${corePart}:${rulesPart}`;
   }
 
   private getIndicatorConfigKey(cfg: AutoSignalIndicatorSettings = this.indicatorConfig): string {
     return [
-      `bbma_oma_ally_v22`,
+      `bbma_grid_v23`,
       ...AUTO_SIGNAL_INDICATOR_KEYS.map((k) => this.getStrategyDetectionPart(k, cfg)),
     ].join('|');
   }
@@ -508,7 +514,7 @@ class AutoSignalService {
     symbolCode: string,
     cfg: AutoSignalIndicatorSettings = this.indicatorConfig
   ): string {
-    const parts: string[] = ['bbma_oma_ally_sym_v20'];
+    const parts: string[] = ['bbma_grid_sym_v21'];
     for (const k of AUTO_SIGNAL_INDICATOR_KEYS) {
       if (
         cfg[k]?.enabled &&
@@ -2393,6 +2399,7 @@ class AutoSignalService {
   public setIndicatorConfig(
     partial: {
       bbma?: Partial<AutoSignalBbmaConfig>;
+      grid?: Partial<AutoSignalGridConfig>;
     },
     options?: { rescanSymbols?: SymbolInfo[] }
   ): void {
@@ -2401,6 +2408,10 @@ class AutoSignalService {
       bbma: {
         ...prevConfig.bbma,
         ...(partial.bbma || {}),
+      },
+      grid: {
+        ...prevConfig.grid,
+        ...(partial.grid || {}),
       },
     });
     const prevFullJson = JSON.stringify(prevConfig);
@@ -2665,6 +2676,7 @@ class AutoSignalService {
     this.setIndicatorConfig(
       {
         bbma: { ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma },
+        grid: { ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.grid },
       },
       { rescanSymbols }
     );

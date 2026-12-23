@@ -2,6 +2,9 @@ import {
   AutoSignalBeTriggerMode,
   AutoSignalBotExecutionRules,
   AutoSignalConfigSnapshot,
+  AutoSignalGridConfig,
+  AutoSignalGridLevelSnapshot,
+  AutoSignalGridSnapshot,
   AutoSignalIndicatorKey,
   AutoSignalIndicatorSettings,
   AutoSignalItem,
@@ -17,6 +20,9 @@ import {
   DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG_AUTO,
   DEFAULT_SMC_MTF_SETTINGS,
   EconomicEvent,
+  GridDirectionMode,
+  GridRangeMode,
+  GridSpacingMode,
   JournalAccountSession,
   JournalAccountSummary,
   JournalTrade,
@@ -198,7 +204,125 @@ function normalizeSignalTimeframes(raw: unknown, fallback: number[]): number[] {
 
 export const AUTO_SIGNAL_INDICATOR_KEYS: readonly AutoSignalIndicatorKey[] = [
   'bbma',
+  'grid',
 ] as const;
+
+export function buildGridLevels(params: {
+  lower: number;
+  upper: number;
+  gridCount: number;
+  spacing: GridSpacingMode;
+}): { levels: number[]; stepValue: number; stepRatio: number } {
+  const count = Math.max(2, Math.min(40, Math.round(params.gridCount)));
+  const lower = Number(params.lower);
+  const upper = Number(params.upper);
+  if (!Number.isFinite(lower) || !Number.isFinite(upper) || lower <= 0 || upper <= lower) {
+    return { levels: [], stepValue: 0, stepRatio: 1 };
+  }
+  const levels: number[] = [];
+  if (params.spacing === 'geometric') {
+    const stepRatio = Math.pow(upper / lower, 1 / count);
+    for (let k = 0; k <= count; k++) {
+      levels.push(lower * Math.pow(stepRatio, k));
+    }
+    return { levels, stepValue: (stepRatio - 1) * 100, stepRatio };
+  }
+  const stepValue = (upper - lower) / count;
+  for (let k = 0; k <= count; k++) {
+    levels.push(lower + k * stepValue);
+  }
+  return { levels, stepValue, stepRatio: upper / lower };
+}
+
+/**
+ * Menghitung estimasi Profit per Grid bersih (%) sesuai dokumentasi Binance/Pionex:
+ * - Geometric: r * (1 - fee)^2 - 1
+ * - Arithmetic: rentang min (atas) s/d max (bawah) setelah biaya bolak-balik
+ */
+export function computeGridProfitPerGridStats(params: {
+  lower: number;
+  upper: number;
+  gridCount: number;
+  spacing: GridSpacingMode;
+  feePct: number;
+}): {
+  minNetPct: number;
+  maxNetPct: number;
+  avgNetPct: number;
+  stepValue: number;
+  stepRatioPct: number;
+} {
+  const { levels, stepValue, stepRatio } = buildGridLevels(params);
+  if (levels.length < 2) {
+    return { minNetPct: 0, maxNetPct: 0, avgNetPct: 0, stepValue: 0, stepRatioPct: 0 };
+  }
+  const fee = Math.max(0, Math.min(2, Number(params.feePct) || 0)) / 100;
+  const feeFactor = (1 - fee) * (1 - fee);
+
+  if (params.spacing === 'geometric') {
+    const netPct = (stepRatio * feeFactor - 1) * 100;
+    return {
+      minNetPct: netPct,
+      maxNetPct: netPct,
+      avgNetPct: netPct,
+      stepValue,
+      stepRatioPct: (stepRatio - 1) * 100,
+    };
+  }
+
+  let minNet = Infinity;
+  let maxNet = -Infinity;
+  let sumNet = 0;
+  let steps = 0;
+  for (let k = 0; k < levels.length - 1; k++) {
+    const lo = levels[k];
+    const hi = levels[k + 1];
+    if (lo <= 0) continue;
+    const net = ((hi / lo) * feeFactor - 1) * 100;
+    if (net < minNet) minNet = net;
+    if (net > maxNet) maxNet = net;
+    sumNet += net;
+    steps++;
+  }
+  if (steps === 0) {
+    return { minNetPct: 0, maxNetPct: 0, avgNetPct: 0, stepValue, stepRatioPct: 0 };
+  }
+  return {
+    minNetPct: minNet,
+    maxNetPct: maxNet,
+    avgNetPct: sumNet / steps,
+    stepValue,
+    stepRatioPct: ((levels[1] - levels[0]) / levels[0]) * 100,
+  };
+}
+
+export function initializeGridOrderSides(
+  levels: number[],
+  refPrice: number,
+  direction: GridDirectionMode
+): Array<'BUY' | 'SELL' | 'IDLE'> {
+  if (!Array.isArray(levels) || levels.length === 0) return [];
+  let centerIdx = 0;
+  let bestDist = Infinity;
+  for (let k = 0; k < levels.length; k++) {
+    const d = Math.abs(levels[k] - refPrice);
+    if (d < bestDist) {
+      bestDist = d;
+      centerIdx = k;
+    }
+  }
+  const sides: Array<'BUY' | 'SELL' | 'IDLE'> = [];
+  for (let k = 0; k < levels.length; k++) {
+    if (k === centerIdx) {
+      sides.push('IDLE');
+    } else if (k < centerIdx) {
+      sides.push(direction === 'short' ? 'IDLE' : 'BUY');
+    } else {
+      sides.push(direction === 'long' ? 'IDLE' : 'SELL');
+    }
+  }
+  return sides;
+}
 
 const SIGNAL_SYMBOL_ALIAS_MAP: Record<string, string> = {
   GOLD: 'XAUUSD',
@@ -493,6 +617,33 @@ export function normalizeIndicatorSettings(
       : normalizeBotExecutionRules(fallback?.botRules, DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES);
 
   const bbmaSymbolId = resolveEntrySymbolId(rawBbma?.symbolId, def.bbma.symbolId);
+  const rawGrid = raw?.grid;
+  const gridSymbolId = resolveEntrySymbolId(rawGrid?.symbolId, def.grid.symbolId);
+  const gridDefRules: Partial<AutoSignalBotExecutionRules> = {
+    ...DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES,
+    ...(fallback?.botRules || {}),
+    autoCloseOnOppositeSignal: false,
+  };
+  const gridSpacing: GridSpacingMode =
+    rawGrid?.gridSpacing === 'geometric' ? 'geometric' : 'arithmetic';
+  const gridDirection: GridDirectionMode =
+    rawGrid?.gridDirection === 'long' || rawGrid?.gridDirection === 'short'
+      ? rawGrid.gridDirection
+      : 'neutral';
+  const gridRangeMode: GridRangeMode =
+    rawGrid?.gridRangeMode === 'manual' ? 'manual' : 'auto';
+  const rawManualUpper =
+    typeof rawGrid?.gridManualUpper === 'number' &&
+    Number.isFinite(rawGrid.gridManualUpper) &&
+    rawGrid.gridManualUpper > 0
+      ? rawGrid.gridManualUpper
+      : null;
+  const rawManualLower =
+    typeof rawGrid?.gridManualLower === 'number' &&
+    Number.isFinite(rawGrid.gridManualLower) &&
+    rawGrid.gridManualLower > 0
+      ? rawGrid.gridManualLower
+      : null;
 
   return {
     bbma: {
@@ -532,10 +683,60 @@ export function normalizeIndicatorSettings(
       bbmaZeroLossOnly: rawBbma?.bbmaZeroLossOnly ?? def.bbma.bbmaZeroLossOnly,
       bbmaRequireMtf: rawBbma?.bbmaRequireMtf ?? def.bbma.bbmaRequireMtf ?? true,
     },
+    grid: {
+      enabled: rawGrid?.enabled ?? def.grid.enabled,
+      symbolId: gridSymbolId,
+      slTpConfig:
+        rawGrid?.slTpConfig && typeof rawGrid.slTpConfig === 'object'
+          ? normalizeSlTpConfig(rawGrid.slTpConfig as Partial<AutoSignalSlTpConfig>, gridSymbolId)
+          : normalizeSlTpConfig(def.grid.slTpConfig, gridSymbolId),
+      botRules:
+        rawGrid?.botRules && typeof rawGrid.botRules === 'object'
+          ? normalizeBotExecutionRules(rawGrid.botRules, gridDefRules)
+          : normalizeBotExecutionRules(gridDefRules, DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES),
+      signalTimeframes: normalizeSignalTimeframes(
+        rawGrid?.signalTimeframes,
+        def.grid.signalTimeframes
+      ),
+      gridSpacing,
+      gridDirection,
+      gridRangeMode,
+      gridCount:
+        typeof rawGrid?.gridCount === 'number' && Number.isFinite(rawGrid.gridCount)
+          ? Math.max(4, Math.min(40, Math.round(rawGrid.gridCount)))
+          : def.grid.gridCount,
+      gridLookbackBars:
+        typeof rawGrid?.gridLookbackBars === 'number' && Number.isFinite(rawGrid.gridLookbackBars)
+          ? Math.max(12, Math.min(300, Math.round(rawGrid.gridLookbackBars)))
+          : def.grid.gridLookbackBars,
+      gridRangeAtrMult:
+        typeof rawGrid?.gridRangeAtrMult === 'number' && Number.isFinite(rawGrid.gridRangeAtrMult)
+          ? Math.max(0, Math.min(3, Math.round(rawGrid.gridRangeAtrMult * 10) / 10))
+          : def.grid.gridRangeAtrMult,
+      gridManualUpper: rawManualUpper,
+      gridManualLower: rawManualLower,
+      gridStopBelowLower: rawGrid?.gridStopBelowLower ?? def.grid.gridStopBelowLower,
+      gridStopAboveUpper: rawGrid?.gridStopAboveUpper ?? def.grid.gridStopAboveUpper,
+      gridTrailEnabled: rawGrid?.gridTrailEnabled ?? def.grid.gridTrailEnabled,
+      gridAutoFlipEnabled: rawGrid?.gridAutoFlipEnabled ?? def.grid.gridAutoFlipEnabled,
+      gridFeePct:
+        typeof rawGrid?.gridFeePct === 'number' && Number.isFinite(rawGrid.gridFeePct)
+          ? Math.max(0, Math.min(1, Math.round(rawGrid.gridFeePct * 1000) / 1000))
+          : def.grid.gridFeePct,
+      gridMinProfitPct:
+        typeof rawGrid?.gridMinProfitPct === 'number' && Number.isFinite(rawGrid.gridMinProfitPct)
+          ? Math.max(0, Math.min(5, Math.round(rawGrid.gridMinProfitPct * 1000) / 1000))
+          : def.grid.gridMinProfitPct,
+      gridCooldownBars:
+        typeof rawGrid?.gridCooldownBars === 'number' && Number.isFinite(rawGrid.gridCooldownBars)
+          ? Math.max(0, Math.min(10, Math.round(rawGrid.gridCooldownBars)))
+          : def.grid.gridCooldownBars,
+      gridShowPreviewLines: rawGrid?.gridShowPreviewLines ?? def.grid.gridShowPreviewLines,
+    },
   };
 }
 
-export const AUTO_SIGNAL_STRATEGY_ID = 'bbma_mtf_v1';
+export const AUTO_SIGNAL_STRATEGY_ID = 'bbma_grid_mtf_v1';
 
 export function isIndicatorActiveOnTimeframe(
   cfg: AutoSignalIndicatorSettings,
@@ -554,6 +755,19 @@ export function isIndicatorActiveOnTimeframe(
       !bb.bbmaShowReentry
     ) {
       return false;
+    }
+  } else if (key === 'grid') {
+    const g = cfg.grid;
+    if (!g || g.gridCount < 4) return false;
+    if (g.gridRangeMode === 'manual') {
+      if (
+        typeof g.gridManualUpper !== 'number' ||
+        typeof g.gridManualLower !== 'number' ||
+        g.gridManualLower <= 0 ||
+        g.gridManualUpper <= g.gridManualLower
+      ) {
+        return false;
+      }
     }
   }
   if (Array.isArray(entry.signalTimeframes) && entry.signalTimeframes.length > 0) {
@@ -1414,6 +1628,28 @@ export function areIndicatorSubConfigsEqual(
       ba.bbmaShowReentry === bb.bbmaShowReentry &&
       ba.bbmaZeroLossOnly === bb.bbmaZeroLossOnly &&
       Boolean(ba.bbmaRequireMtf ?? true) === Boolean(bb.bbmaRequireMtf ?? true)
+    );
+  }
+
+  if (key === 'grid') {
+    const ga = a.grid;
+    const gb = b.grid;
+    return (
+      ga.gridSpacing === gb.gridSpacing &&
+      ga.gridDirection === gb.gridDirection &&
+      ga.gridRangeMode === gb.gridRangeMode &&
+      ga.gridCount === gb.gridCount &&
+      ga.gridLookbackBars === gb.gridLookbackBars &&
+      ga.gridRangeAtrMult === gb.gridRangeAtrMult &&
+      ga.gridManualUpper === gb.gridManualUpper &&
+      ga.gridManualLower === gb.gridManualLower &&
+      ga.gridStopBelowLower === gb.gridStopBelowLower &&
+      ga.gridStopAboveUpper === gb.gridStopAboveUpper &&
+      ga.gridTrailEnabled === gb.gridTrailEnabled &&
+      ga.gridAutoFlipEnabled === gb.gridAutoFlipEnabled &&
+      ga.gridFeePct === gb.gridFeePct &&
+      ga.gridMinProfitPct === gb.gridMinProfitPct &&
+      ga.gridCooldownBars === gb.gridCooldownBars
     );
   }
 
@@ -3293,7 +3529,8 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         );
 
   const bbmaActiveOnTf = isKeyActiveHere('bbma');
-  if (!bbmaActiveOnTf) {
+  const gridActiveOnTf = isKeyActiveHere('grid');
+  if (!bbmaActiveOnTf && !gridActiveOnTf) {
     return [];
   }
 
@@ -4065,6 +4302,417 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       for (const indKey of activeIndicatorsOnTf) {
         evaluateIndicatorDirection(indKey, 'BUY');
         evaluateIndicatorDirection(indKey, 'SELL');
+      }
+    }
+  }
+
+  // 3. Causal Grid Trading Bot ladder state machine (matching video: Neutral/Long/Short symmetric Buy/Sell ladder + instant flip)
+  if (gridActiveOnTf && closedCandles.length >= 35) {
+    const gCfg: AutoSignalGridConfig = effectiveIndicatorConfig.grid;
+    const lookback = Math.max(12, Math.min(300, Math.round(gCfg.gridLookbackBars)));
+    const gridCount = Math.max(4, Math.min(40, Math.round(gCfg.gridCount)));
+    const atrMult = Math.max(0, Math.min(3, gCfg.gridRangeAtrMult));
+    const cooldownBars = Math.max(0, Math.min(10, Math.round(gCfg.gridCooldownBars)));
+    const feeRate = Math.max(0, Math.min(1, gCfg.gridFeePct)) / 100;
+    const feeFactor = (1 - feeRate) * (1 - feeRate);
+    const minNetProfitPct = Math.max(0, gCfg.gridMinProfitPct);
+    const initBarIdx = 30;
+
+    let gridLower = 0;
+    let gridUpper = 0;
+    let gridLevels: number[] = [];
+    let gridStepValue = 0;
+    let gridSides: Array<'BUY' | 'SELL' | 'IDLE'> = [];
+    let outOfRangeStreak = 0;
+    let lastGridFillBar = -100;
+    let gridAnchored = false;
+
+    const anchorGridCausally = (upToClosedIdxInclusive: number, refPrice: number): boolean => {
+      if (gCfg.gridRangeMode === 'manual') {
+        if (
+          typeof gCfg.gridManualUpper !== 'number' ||
+          typeof gCfg.gridManualLower !== 'number' ||
+          gCfg.gridManualLower <= 0 ||
+          gCfg.gridManualUpper <= gCfg.gridManualLower
+        ) {
+          return false;
+        }
+        gridLower = roundPriceToDecimals(gCfg.gridManualLower, symbol.decimals);
+        gridUpper = roundPriceToDecimals(gCfg.gridManualUpper, symbol.decimals);
+      } else {
+        const start = Math.max(0, upToClosedIdxInclusive - lookback + 1);
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let m = start; m <= upToClosedIdxInclusive; m++) {
+          if (closedCandles[m].low < lo) lo = closedCandles[m].low;
+          if (closedCandles[m].high > hi) hi = closedCandles[m].high;
+        }
+        if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo <= 0 || hi <= lo) {
+          return false;
+        }
+        const atrPad = (atrs[upToClosedIdxInclusive] > 0 ? atrs[upToClosedIdxInclusive] : (hi - lo) * 0.05) * atrMult;
+        gridLower = roundPriceToDecimals(Math.max(lo * 0.5, lo - atrPad), symbol.decimals);
+        gridUpper = roundPriceToDecimals(hi + atrPad, symbol.decimals);
+      }
+      if (gridUpper <= gridLower || gridLower <= 0) return false;
+      const built = buildGridLevels({
+        lower: gridLower,
+        upper: gridUpper,
+        gridCount,
+        spacing: gCfg.gridSpacing,
+      });
+      if (built.levels.length < 3) return false;
+      gridLevels = built.levels.map((p) => roundPriceToDecimals(p, symbol.decimals));
+      gridStepValue = built.stepValue;
+      gridSides = initializeGridOrderSides(gridLevels, refPrice, gCfg.gridDirection);
+      outOfRangeStreak = 0;
+      gridAnchored = true;
+      return true;
+    };
+
+    const emitGridSignal = (params: {
+      barIdx: number;
+      levelIdx: number;
+      side: 'BUY' | 'SELL';
+    }): boolean => {
+      const { barIdx, levelIdx, side } = params;
+      const bar = closedCandles[barIdx];
+      const atrVal = atrs[barIdx] > 0 ? atrs[barIdx] : Math.max(1e-6, bar.close * 0.002);
+      const isBuy = side === 'BUY';
+      const levelPrice = gridLevels[levelIdx];
+      const pairedIdx = isBuy ? levelIdx + 1 : levelIdx - 1;
+      if (pairedIdx < 0 || pairedIdx >= gridLevels.length) return false;
+      const pairedTpPrice = gridLevels[pairedIdx];
+
+      const loPrice = Math.min(levelPrice, pairedTpPrice);
+      const hiPrice = Math.max(levelPrice, pairedTpPrice);
+      const netProfitPct = loPrice > 0 ? ((hiPrice / loPrice) * feeFactor - 1) * 100 : 0;
+      if (netProfitPct < minNetProfitPct) return false;
+
+      const entryPrice = roundPriceToDecimals(bar.close, symbol.decimals);
+      const gridStepAbs = Math.max(1e-6, hiPrice - loPrice);
+      const minSafeTpDist = Math.pow(10, -Math.max(0, Math.min(8, symbol.decimals)));
+      const autoTpPrice =
+        (isBuy ? pairedTpPrice - entryPrice : entryPrice - pairedTpPrice) > minSafeTpDist
+          ? pairedTpPrice
+          : roundPriceToDecimals(entryPrice + (isBuy ? 1 : -1) * gridStepAbs, symbol.decimals);
+
+      let autoSlPrice: number;
+      const slBuffer = Math.max(atrVal * 0.45, gridStepAbs * 0.5);
+      if (isBuy) {
+        const rawRangeSl = Math.min(gridLower - slBuffer, entryPrice - gridStepAbs * 1.25);
+        autoSlPrice = roundPriceToDecimals(
+          Math.max(rawRangeSl, entryPrice - Math.max(atrVal * 8, gridStepAbs * 5)),
+          symbol.decimals
+        );
+        if (entryPrice - autoSlPrice < Math.max(minSafeTpDist * 2, atrVal * 0.25)) return false;
+      } else {
+        const rawRangeSl = Math.max(gridUpper + slBuffer, entryPrice + gridStepAbs * 1.25);
+        autoSlPrice = roundPriceToDecimals(
+          Math.min(rawRangeSl, entryPrice + Math.max(atrVal * 8, gridStepAbs * 5)),
+          symbol.decimals
+        );
+        if (autoSlPrice - entryPrice < Math.max(minSafeTpDist * 2, atrVal * 0.25)) return false;
+      }
+
+      const candCreatedAtSec = bar.time + tfSec;
+      const candId = `autosig_${symbol.code}_${tfSec}_grid_${bar.time}_${side}`;
+      const {
+        slPrice,
+        tp1Price,
+        tp2Price,
+        tp3Price,
+        slEnabled,
+        tp1Enabled,
+        tp2Enabled,
+        tp3Enabled,
+        appliedSlPips,
+        appliedTp1Pips,
+        appliedTp2Pips,
+        appliedTp3Pips,
+        beEnabled,
+        beTriggerMode,
+        beTriggerPrice,
+        beLockPrice,
+        beOffsetPips,
+        beTriggerRuleLabel,
+      } = resolveSignalSlTpPrices({
+        side,
+        entryPrice,
+        autoSlPrice,
+        autoTpPrice,
+        symbolCode: symbol.code,
+        decimals: symbol.decimals,
+        pipSize: symbol.pipSize,
+        slTpConfig: getEffectiveSlTpForInd('grid'),
+      });
+
+      if (
+        isProtectionBlockingSignal({
+          barIdx,
+          createdAtSec: candCreatedAtSec,
+          candId,
+          indKey: 'grid',
+          entryPrice,
+          stopLoss: slEnabled ? slPrice : null,
+        })
+      ) {
+        return false;
+      }
+
+      // Flip level strictly matching video mechanics: Buy fill -> Sell 1 step above; Sell fill -> Buy 1 step below
+      if (gCfg.gridAutoFlipEnabled) {
+        gridSides[levelIdx] = 'IDLE';
+        gridSides[pairedIdx] = isBuy ? 'SELL' : 'BUY';
+      } else {
+        gridSides[levelIdx] = 'IDLE';
+      }
+
+      const levelsSnapshot: AutoSignalGridLevelSnapshot[] = gridLevels.map((price, idx) => ({
+        index: idx,
+        price,
+        side: gridSides[idx] ?? 'IDLE',
+        isFilled: idx === levelIdx,
+      }));
+      const gridSnapshot: AutoSignalGridSnapshot = {
+        spacing: gCfg.gridSpacing,
+        direction: gCfg.gridDirection,
+        rangeMode: gCfg.gridRangeMode,
+        lower: gridLower,
+        upper: gridUpper,
+        gridCount,
+        stepValue: gCfg.gridSpacing === 'geometric'
+          ? Math.round(gridStepValue * 1000) / 1000
+          : roundPriceToDecimals(gridStepValue, symbol.decimals),
+        profitPerGridPct: Math.round(netProfitPct * 1000) / 1000,
+        filledLevelIndex: levelIdx,
+        filledLevelPrice: levelPrice,
+        pairedTpPrice: autoTpPrice,
+        levels: levelsSnapshot,
+      };
+
+      const spacingLabel = gCfg.gridSpacing === 'geometric' ? 'Geometric' : 'Arithmetic';
+      const dirLabel =
+        gCfg.gridDirection === 'long'
+          ? 'Long'
+          : gCfg.gridDirection === 'short'
+            ? 'Short'
+            : 'Neutral';
+      const flipText = gCfg.gridAutoFlipEnabled
+        ? ` · Pasang ${isBuy ? 'Sell Order' : 'Buy Order'} L${pairedIdx + 1} (${pairedTpPrice.toFixed(symbol.decimals)})`
+        : '';
+
+      const baseSignal: AutoSignalItem = {
+        id: candId,
+        symbolId: symbol.id,
+        symbolCode: symbol.code,
+        symbolName: symbol.name,
+        decimals: symbol.decimals,
+        pipSize: symbol.pipSize,
+        timeframeSec: tfSec,
+        timeframeLabel,
+        side,
+        zoneTouchTime: bar.time,
+        confirmCandleTime: bar.time,
+        createdAtSec: candCreatedAtSec,
+        entryPrice,
+        slPrice,
+        autoSlPrice,
+        autoTpPrice,
+        slEnabled,
+        tp1Enabled,
+        tp2Enabled,
+        tp3Enabled,
+        customSlPips: appliedSlPips,
+        customTp1Pips: appliedTp1Pips,
+        customTp2Pips: appliedTp2Pips,
+        customTp3Pips: appliedTp3Pips,
+        customTpPips: null,
+        beEnabled,
+        beTriggerMode,
+        beTriggerPrice,
+        beLockPrice,
+        beOffsetPips,
+        beTriggerRuleLabel,
+        atrValue: atrVal,
+        rrRatio: 3,
+        tp1Price,
+        tp2Price,
+        tp3Price,
+        zoneTop: hiPrice,
+        zoneBottom: loPrice,
+        primaryIndicator: 'grid',
+        indicators: ['grid'],
+        zonesUsed: [
+          {
+            indicator: 'grid',
+            label: `Grid ${isBuy ? 'Buy Order' : 'Sell Order'} L${levelIdx + 1}/${gridLevels.length} ${timeframeLabel}`,
+            timeframeStr: secondsToMtfParam(tfSec),
+            top: hiPrice,
+            bottom: loPrice,
+            formedAtSec: bar.time,
+          },
+        ],
+        reasons: [
+          `Grid Bot ${dirLabel} (${spacingLabel}) · ${isBuy ? 'Buy Order' : 'Sell Order'} L${levelIdx + 1} @ ${levelPrice.toFixed(symbol.decimals)}${flipText}`,
+          `Rentang ${gridLower.toFixed(symbol.decimals)}–${gridUpper.toFixed(symbol.decimals)} · Net Profit/Grid ≈ +${netProfitPct.toFixed(2)}% (Fee ${gCfg.gridFeePct}%)`,
+          `Eksekusi Langsung Candle Close (${timeframeLabel})`,
+        ],
+        status: 'PENDING',
+        isClosed: false,
+        resultPips: 0,
+        resultR: 0,
+        verificationMethod: 'tf_candles',
+        isHistoricalReconstruction: true,
+        lastEvaluatedAtSec: maxAllowedCloseTime,
+        configSnapshot: {
+          ...getSnapshotTemplateForInd('grid'),
+          capturedAtSec: candCreatedAtSec,
+        },
+        gridSnapshot,
+      };
+
+      let evaluated = evaluateHistoricalSignalFromCandles(
+        baseSignal,
+        closedCandles,
+        closedLowerTfCandles,
+        maxAllowedCloseTime
+      );
+      const activatedByClosedBar =
+        baseSignal.status === 'PENDING' && evaluated.status !== 'PENDING';
+      let activatedByLivePrice = false;
+      if (
+        !isHistoricalMode &&
+        !evaluated.isClosed &&
+        typeof livePrice === 'number' &&
+        Number.isFinite(livePrice) &&
+        livePrice > 0
+      ) {
+        const prevStatus = evaluated.status;
+        evaluated = evaluateLiveSignalUpdate(evaluated, livePrice, effectiveEvalSec);
+        if (prevStatus === 'PENDING' && evaluated.status !== 'PENDING') {
+          activatedByLivePrice = true;
+        }
+      }
+      const activatedInLiveWindow =
+        !isHistoricalMode &&
+        !protectionBypassed &&
+        !protectedSignalIdSet?.has(candId) &&
+        baseSignal.status === 'PENDING' &&
+        evaluated.status !== 'PENDING' &&
+        !evaluated.isClosed &&
+        (activatedByLivePrice ||
+          (activatedByClosedBar &&
+            isBarInLiveCreationWindow(evaluated.activatedAtSec ?? candCreatedAtSec)));
+      if (activatedInLiveWindow) {
+        const actRules = getBotRulesForInd('grid');
+        if (
+          actRules.newsFilterEnabled ||
+          actRules.hmrFilterEnabled ||
+          actRules.spreadFilterEnabled
+        ) {
+          const liveGuard = input.liveGuard;
+          const actGuardRes = evaluateInstitutionalEntryGuard({
+            symbolCode: symbol.code,
+            brokerSymbol: liveGuard?.brokerSymbol,
+            decimals: guardDecimals,
+            pipSize: guardPipSize,
+            timeframeLabel,
+            entryPrice:
+              typeof livePrice === 'number' && Number.isFinite(livePrice) && livePrice > 0
+                ? livePrice
+                : evaluated.entryPrice,
+            stopLoss: slEnabled ? slPrice : null,
+            bid: liveGuard?.bid ?? null,
+            ask: liveGuard?.ask ?? null,
+            spreadPrice: liveGuard?.spreadPrice ?? null,
+            spreadPoints: liveGuard?.spreadPoints ?? null,
+            session: liveGuard?.session ?? null,
+            summary: liveGuard?.summary ?? null,
+            openTrades: liveGuard?.openTrades,
+            economicEvents: economicEventsList,
+            rules: actRules,
+            nowSec: effectiveEvalSec,
+          });
+          if (!actGuardRes.allowed) {
+            if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+            return false;
+          }
+        }
+      }
+      const isExpiredPending =
+        evaluated.status === 'PENDING' &&
+        !evaluated.isClosed &&
+        (isHistoricalMode
+          ? lastClosedBar.time > evaluated.confirmCandleTime + tfSec * 2
+          : isStaleUnfilledPendingSignal(evaluated, livePrice, effectiveEvalSec, lastClosedBar.time));
+      if (!isExpiredPending) {
+        generatedSignals.push(evaluated);
+      }
+      lastGridFillBar = barIdx;
+      return true;
+    };
+
+    for (let i = initBarIdx; i < closedCandles.length; i++) {
+      const bar = closedCandles[i];
+      const prevBar = closedCandles[i - 1];
+
+      if (!gridAnchored) {
+        if (!anchorGridCausally(i - 1, prevBar.close)) continue;
+      }
+
+      const isBelowLower = bar.close < gridLower;
+      const isAboveUpper = bar.close > gridUpper;
+      if (isBelowLower || isAboveUpper) {
+        outOfRangeStreak++;
+        if (gCfg.gridTrailEnabled && gCfg.gridRangeMode === 'auto' && outOfRangeStreak >= 2) {
+          anchorGridCausally(i, bar.close);
+          continue;
+        }
+      } else {
+        outOfRangeStreak = 0;
+      }
+
+      if (i - lastGridFillBar < cooldownBars) continue;
+
+      const allowBuy = !(gCfg.gridStopBelowLower && isBelowLower);
+      const allowSell = !(gCfg.gridStopAboveUpper && isAboveUpper);
+      const isBullBar = bar.close >= bar.open;
+
+      const tryBuyCross = (): boolean => {
+        if (!allowBuy) return false;
+        // Downward cross through active BUY level (closest from top to bottom)
+        for (let k = gridLevels.length - 2; k >= 0; k--) {
+          if (gridSides[k] !== 'BUY') continue;
+          const lvl = gridLevels[k];
+          const touchedFromAbove =
+            bar.low <= lvl && (prevBar.close >= lvl || bar.open >= lvl || bar.high >= lvl);
+          if (touchedFromAbove) {
+            if (emitGridSignal({ barIdx: i, levelIdx: k, side: 'BUY' })) return true;
+          }
+        }
+        return false;
+      };
+
+      const trySellCross = (): boolean => {
+        if (!allowSell) return false;
+        // Upward cross through active SELL level (closest from bottom to top)
+        for (let k = 1; k < gridLevels.length; k++) {
+          if (gridSides[k] !== 'SELL') continue;
+          const lvl = gridLevels[k];
+          const touchedFromBelow =
+            bar.high >= lvl && (prevBar.close <= lvl || bar.open <= lvl || bar.low <= lvl);
+          if (touchedFromBelow) {
+            if (emitGridSignal({ barIdx: i, levelIdx: k, side: 'SELL' })) return true;
+          }
+        }
+        return false;
+      };
+
+      if (isBullBar) {
+        if (!tryBuyCross()) trySellCross();
+      } else {
+        if (!trySellCross()) tryBuyCross();
       }
     }
   }
