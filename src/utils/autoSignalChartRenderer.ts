@@ -396,20 +396,12 @@ export function renderFocusedAutoSignalOverlay(
         ctx.lineTo(rightEdge, sy);
         ctx.stroke();
 
-        // Compact right-edge pill tag (Buy/Sell Order or BUY STOP/SELL STOP)
+        // Compact right-edge pill tag (Buy Order / Sell Order)
         if ((isBuyLvl || isSellLvl || isFilled) && rightEdge >= 160) {
           const tooClose = placedLabelYs.some((py) => Math.abs(py - yRaw) < 16);
           if (!tooClose) {
             placedLabelYs.push(yRaw);
-            const isStopModel = gridSnap.model === 'stop_breakout';
-            const stopTag = lvl.orderType === 'BUY_STOP' ? 'BUY STOP' : lvl.orderType === 'SELL_STOP' ? 'SELL STOP' : isSellLvl ? 'SELL STOP' : 'BUY STOP';
-            const tagSide = isStopModel
-              ? (isFilled ? `${stopTag} ✓` : stopTag)
-              : isFilled
-                ? (signal.side === 'BUY' ? 'BUY FILLED' : 'SELL FILLED')
-                : isSellLvl
-                  ? 'Sell Order'
-                  : 'Buy Order';
+            const tagSide = isFilled ? (signal.side === 'BUY' ? 'BUY FILLED' : 'SELL FILLED') : isSellLvl ? 'Sell Order' : 'Buy Order';
             const tagText = `${tagSide} ${lvl.price.toFixed(dec)}${lotTag ? ` ·${lotTag}` : ''}`;
             ctx.save();
             ctx.setLineDash([]);
@@ -427,42 +419,6 @@ export function renderFocusedAutoSignalOverlay(
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
             ctx.fillText(tagText, snapTextCoord(pillX + padX, dpr), snapTextCoord(yRaw, dpr));
-            ctx.restore();
-          }
-        }
-      }
-
-      if (gridSnap.model === 'stop_breakout' && typeof gridSnap.trailLockPrice === 'number' && gridSnap.trailLockPrice > 0) {
-        const yTrail = series.priceToCoordinate(gridSnap.trailLockPrice);
-        if (yTrail !== null && Number.isFinite(yTrail) && yTrail >= 6 && yTrail <= height - 6) {
-          const trailColor = isDarkTheme ? '#38bdf8' : '#0284c7';
-          const syTrail = snapStrokeCoord(yTrail, dpr, lineSnap.physicalPx);
-          ctx.beginPath();
-          ctx.strokeStyle = trailColor;
-          ctx.lineWidth = lineSnap.width;
-          ctx.setLineDash([6, 3]);
-          ctx.moveTo(leftEdge, syTrail);
-          ctx.lineTo(rightEdge, syTrail);
-          ctx.stroke();
-
-          if (rightEdge >= 160) {
-            const label = `TRAIL LOCK ${gridSnap.trailLockPrice.toFixed(dec)}`;
-            ctx.save();
-            ctx.setLineDash([]);
-            ctx.font = '700 9px "JetBrains Mono", monospace';
-            const tw = ctx.measureText(label).width;
-            const padX = 5;
-            const pillH = 14;
-            const pillW = tw + padX * 2;
-            const pillX = 4;
-            const pillY = yTrail - pillH / 2;
-            ctx.fillStyle = isDarkTheme ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.94)';
-            ctx.fillRect(pillX, pillY, pillW, pillH);
-            ctx.fillStyle = trailColor;
-            ctx.fillRect(pillX, pillY, 2.5, pillH);
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(label, snapTextCoord(pillX + padX, dpr), snapTextCoord(yTrail, dpr));
             ctx.restore();
           }
         }
