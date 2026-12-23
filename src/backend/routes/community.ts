@@ -1,5 +1,10 @@
 import { jsonResponse, errorResponse, getNodeBuiltin, isNodeRuntime } from '../utils';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
+import {
+  getAuthenticatedUser,
+  isTrustedMutationRequest,
+} from '../services/authService';
+import type { UserRole } from '../../types/auth';
 import type { Env, ExecutionContext } from '../types';
 import { forwardCommunityEventToRemoteVps } from './vps';
 import staticCommunityRooms from '../../../data/community_rooms.json';
@@ -56,7 +61,13 @@ type CommunityDb = Record<string, CommunityRoomStore>;
 const MAX_ROOM_MESSAGES = 160;
 const MAX_ROOM_DELETED_KEYS = 400;
 const MAX_ROOM_SIGNAL_STATES = 150;
+export const DEFAULT_PUBLIC_ROOM_ID = 'masterfx-trader-lobby';
 export const ANNOUNCEMENTS_ROOM_ID = 'masterfx-announcements';
+const STAFF_ROLES: ReadonlySet<UserRole> = new Set(['admin']);
+
+function isStaffRole(role?: UserRole | null): boolean {
+  return Boolean(role && STAFF_ROLES.has(role));
+}
 const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const MAX_IMAGE_DATA_URL_LEN = 180000;
 const SAFE_SYMBOL_CODE_RE = /^[A-Z0-9_-]{1,24}$/;
@@ -102,31 +113,60 @@ const backendTickCursors = new Map<
   }
 >();
 
-function getExpectedSpecialCode(env?: Env): string {
-  const fromEnv = env && typeof env.COMMUNITY_SPECIAL_CODE === 'string' ? env.COMMUNITY_SPECIAL_CODE.trim() : '';
-  if (fromEnv) return fromEnv;
-  if (typeof process !== 'undefined' && process.env?.COMMUNITY_SPECIAL_CODE) {
-    const custom = process.env.COMMUNITY_SPECIAL_CODE.trim();
-    if (custom) return custom;
+export type CommunityRealtimeEvent =
+  | {
+      type: 'chat:message';
+      room: string;
+      message: StoredChatMessage;
+      serverTimeMs: number;
+    }
+  | {
+      type: 'chat:signal_state';
+      room: string;
+      signalKey: string;
+      state: StoredSignalLifecycleState;
+      serverTimeMs: number;
+    }
+  | {
+      type: 'chat:delete';
+      room: string;
+      deletedKeys: string[];
+      serverTimeMs: number;
+    }
+  | {
+      type: 'chat:clear';
+      room: string;
+      deletedKeys: string[];
+      serverTimeMs: number;
+    };
+
+const communityRoomListeners = new Set<(evt: CommunityRealtimeEvent) => void>();
+
+export function registerCommunityRoomListener(
+  cb: (evt: CommunityRealtimeEvent) => void
+): () => void {
+  communityRoomListeners.add(cb);
+  return () => {
+    communityRoomListeners.delete(cb);
+  };
+}
+
+function broadcastCommunityRoomEvent(evt: CommunityRealtimeEvent): void {
+  for (const cb of communityRoomListeners) {
+    try {
+      cb(evt);
+    } catch {
+      // ignore listener errors
+    }
   }
-  return 'ADMIN991';
 }
 
-function isValidSpecialCode(raw?: unknown, env?: Env): boolean {
-  if (typeof raw !== 'string') return false;
-  const trimmed = raw.trim();
-  return Boolean(trimmed && trimmed === getExpectedSpecialCode(env));
-}
-
-function sanitizeRoomId(raw: string): string {
-  const clean = (raw || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 64);
-  return clean || 'masterfx-trader-lobby';
+export function sanitizeCommunityRoomId(raw?: string | null): string {
+  const clean = (raw || '').trim().toLowerCase();
+  if (clean === ANNOUNCEMENTS_ROOM_ID || clean === 'announcements') {
+    return ANNOUNCEMENTS_ROOM_ID;
+  }
+  return DEFAULT_PUBLIC_ROOM_ID;
 }
 
 function signalRank(status?: string): number {
@@ -160,7 +200,7 @@ function mergeSignalStates(
 function sanitizeMessage(
   raw: any,
   room: string,
-  isAuthorizedSpecial = false
+  account: { id: string; displayName: string; isStaff: boolean }
 ): StoredChatMessage | null {
   if (!raw || typeof raw !== 'object') return null;
   const text = typeof raw.text === 'string' ? raw.text.trim().slice(0, 2000) : '';
@@ -223,19 +263,8 @@ function sanitizeMessage(
     typeof raw.id === 'string' && raw.id.trim()
       ? raw.id.trim().slice(0, 80)
       : clientMsgId || `srv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const rawSender =
-    typeof raw.sender === 'string' && raw.sender.trim()
-      ? raw.sender.trim().slice(0, 40)
-      : 'Trader';
-  const sender = isAuthorizedSpecial
-    ? 'Admin'
-    : rawSender.toLowerCase() === 'admin'
-      ? 'Trader'
-      : rawSender;
-  const senderId =
-    typeof raw.senderId === 'string' && raw.senderId.trim()
-      ? raw.senderId.trim().slice(0, 80)
-      : 'peer';
+  const sender = (account.displayName || 'Trader').trim().slice(0, 40);
+  const senderId = account.id.slice(0, 80);
   const createdAt =
     typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt))
       ? raw.createdAt
@@ -271,7 +300,7 @@ function sanitizeMessage(
     createdAt,
     sender,
     senderId,
-    ...(isAuthorizedSpecial ? { isAdmin: true } : {}),
+    ...(account.isStaff ? { isAdmin: true } : {}),
     text,
     imageDataUrl,
     signal,
@@ -609,6 +638,13 @@ async function verifyRoomSignalsInternal(
         }
       }
       mutated = true;
+      broadcastCommunityRoomEvent({
+        type: 'chat:signal_state',
+        room: roomId,
+        signalKey: sKey,
+        state: evalRes.nextState,
+        serverTimeMs: Date.now(),
+      });
       if (evalRes.nextState.status !== 'tp' && evalRes.nextState.status !== 'sl') {
         unresolvedAfterLive.push({ ...msg, signalState: evalRes.nextState });
       }
@@ -697,6 +733,13 @@ async function verifyRoomSignalsInternal(
                 }
               }
               mutated = true;
+              broadcastCommunityRoomEvent({
+                type: 'chat:signal_state',
+                room: roomId,
+                signalKey: sKey,
+                state: candleRes.nextState,
+                serverTimeMs: Date.now(),
+              });
             }
           }
         } catch (err: any) {
@@ -753,7 +796,7 @@ export async function verifyRoomSignals(
 
 export async function verifyAllActiveRoomsSignals(): Promise<void> {
   const db = await loadDb();
-  const roomIds = Object.keys(db);
+  const roomIds = [DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID];
   for (const roomId of roomIds) {
     const room = db[roomId];
     if (!room || !Array.isArray(room.messages)) continue;
@@ -796,7 +839,7 @@ export function stopCommunitySignalTrackerDaemon(): void {
 
 // GET /api/community/messages?room=...
 export async function handleGetCommunityMessages(url: URL, env?: Env): Promise<Response> {
-  const roomId = sanitizeRoomId(url.searchParams.get('room') || '');
+  const roomId = sanitizeCommunityRoomId(url.searchParams.get('room'));
 
   // Run authoritative backend verification before serving room state (non-blocking timeout 3.2s)
   await Promise.race([
@@ -838,10 +881,22 @@ export async function handlePostCommunityMessage(
   ctx?: ExecutionContext
 ): Promise<Response> {
   try {
+    const auth = await getAuthenticatedUser(req, env);
+    if (!auth) {
+      return errorResponse('Silakan masuk ke akun MasterFX terlebih dahulu untuk mengirim pesan.', 401);
+    }
+    if (!isTrustedMutationRequest(req, auth.source)) {
+      return errorResponse('Permintaan tidak diizinkan.', 403);
+    }
+
     const body = await req.json();
-    const roomId = sanitizeRoomId(body?.room || '');
-    const isAuthorizedSpecial = isValidSpecialCode(body?.specialCode, env);
-    const cleanMsg = sanitizeMessage(body?.message, roomId, isAuthorizedSpecial);
+    const roomId = sanitizeCommunityRoomId(body?.room);
+    const isStaff = isStaffRole(auth.user.role);
+    const cleanMsg = sanitizeMessage(body?.message, roomId, {
+      id: auth.user.id,
+      displayName: auth.user.fullName || auth.user.username,
+      isStaff,
+    });
     if (!cleanMsg) {
       return errorResponse('Format pesan community tidak valid', 400);
     }
@@ -849,7 +904,7 @@ export async function handlePostCommunityMessage(
     const db = await loadDb(env);
     const room = getOrCreateRoom(db, roomId);
 
-    if (roomId === ANNOUNCEMENTS_ROOM_ID && !isAuthorizedSpecial) {
+    if (roomId === ANNOUNCEMENTS_ROOM_ID && !isStaff) {
       if (cleanMsg.signal) {
         return errorResponse('Hanya Admin yang dapat memposting sinyal di Pengumuman.', 403);
       }
@@ -881,7 +936,7 @@ export async function handlePostCommunityMessage(
           (matchedTarget.imageDataUrl ? '[Gambar]' : '[Pengumuman]');
         cleanMsg.replyTo = {
           id: matchedTarget.clientMsgId || matchedTarget.id,
-          sender: matchedTarget.isAdmin ? 'Admin' : matchedTarget.sender,
+          sender: matchedTarget.sender,
           ...(matchedTarget.isAdmin ? { senderIsAdmin: true } : {}),
           text: snippet,
         };
@@ -931,7 +986,8 @@ export async function handlePostCommunityMessage(
         createdAt: prev.createdAt,
         signal: prev.signal || cleanMsg.signal,
         isAdmin: prev.isAdmin || cleanMsg.isAdmin ? true : undefined,
-        sender: prev.isAdmin || cleanMsg.isAdmin ? 'Admin' : cleanMsg.sender,
+        sender: prev.sender || cleanMsg.sender,
+        senderId: prev.senderId,
         ...(authoritativeState ? { signalState: authoritativeState } : {}),
       };
       room.messages[existingIdx] = persistedMsg;
@@ -999,10 +1055,18 @@ export async function handlePostCommunityMessage(
       }
     }
 
+    const serverTimeMs = Date.now();
+    broadcastCommunityRoomEvent({
+      type: 'chat:message',
+      room: roomId,
+      message: persistedMsg,
+      serverTimeMs,
+    });
+
     return jsonResponse(
       {
         status: 'success',
-        serverTimeMs: Date.now(),
+        serverTimeMs,
         message: persistedMsg,
       },
       200,
@@ -1017,7 +1081,7 @@ export async function handlePostCommunityMessage(
 export async function handlePostCommunitySignalState(req: Request, env?: Env): Promise<Response> {
   try {
     const body = await req.json();
-    const roomId = sanitizeRoomId(body?.room || '');
+    const roomId = sanitizeCommunityRoomId(body?.room);
     const signalKey =
       typeof body?.signalKey === 'string' ? body.signalKey.trim().slice(0, 120) : '';
     const state = normalizeSignalState(body?.state);
@@ -1373,12 +1437,21 @@ export async function handlePostCommunitySignalState(req: Request, env?: Env): P
 
     await saveDb(db, env);
 
+    const serverTimeMs = Date.now();
+    broadcastCommunityRoomEvent({
+      type: 'chat:signal_state',
+      room: roomId,
+      signalKey: canonicalKey,
+      state: nextState,
+      serverTimeMs,
+    });
+
     return jsonResponse(
       {
         status: 'success',
         signalKey: canonicalKey,
         state: nextState,
-        serverTimeMs: Date.now(),
+        serverTimeMs,
       },
       200,
       'no-cache, no-store, must-revalidate'
@@ -1388,44 +1461,21 @@ export async function handlePostCommunitySignalState(req: Request, env?: Env): P
   }
 }
 
-// POST /api/community/special-code
-export async function handleVerifyCommunitySpecialCode(req: Request, env?: Env): Promise<Response> {
-  try {
-    const body = await req.json();
-    const code = typeof body?.code === 'string' ? body.code.trim() : '';
-    if (!isValidSpecialCode(code, env)) {
-      return jsonResponse(
-        {
-          status: 'error',
-          valid: false,
-          message: 'Kode salah',
-        },
-        403,
-        'no-cache, no-store, must-revalidate'
-      );
-    }
-
-    return jsonResponse(
-      {
-        status: 'success',
-        valid: true,
-      },
-      200,
-      'no-cache, no-store, must-revalidate'
-    );
-  } catch {
-    return errorResponse('Kode salah', 400);
-  }
-}
-
 // DELETE /api/community/messages
 export async function handleDeleteCommunityMessages(req: Request, env?: Env): Promise<Response> {
   try {
+    const auth = await getAuthenticatedUser(req, env);
+    if (!auth) {
+      return errorResponse('Silakan masuk ke akun MasterFX terlebih dahulu untuk menghapus pesan.', 401);
+    }
+    if (!isTrustedMutationRequest(req, auth.source)) {
+      return errorResponse('Permintaan tidak diizinkan.', 403);
+    }
+
     const body = await req.json();
-    const roomId = sanitizeRoomId(body?.room || '');
-    const senderId =
-      typeof body?.senderId === 'string' ? body.senderId.trim().slice(0, 80) : '';
-    const isAuthorizedSpecial = isValidSpecialCode(body?.specialCode, env);
+    const roomId = sanitizeCommunityRoomId(body?.room);
+    const isStaff = isStaffRole(auth.user.role);
+    const senderId = auth.user.id;
     const clearAll = Boolean(body?.clearAll);
     const rawKeys: unknown[] = Array.isArray(body?.keys) ? body.keys : [];
     const reqKeys = rawKeys
@@ -1435,27 +1485,11 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
     const db = await loadDb(env);
     const room = getOrCreateRoom(db, roomId);
 
-    if (roomId === ANNOUNCEMENTS_ROOM_ID && !isAuthorizedSpecial) {
-      if (clearAll || !senderId || reqKeys.length === 0) {
-        return errorResponse('Hanya Admin yang dapat mengelola pesan di saluran Pengumuman.', 403);
-      }
-      const reqKeySetCheck = new Set(reqKeys);
-      const hasOwnedNonAdminComment = room.messages.some(
-        (m) =>
-          !m.isAdmin &&
-          m.senderId === senderId &&
-          getMessageKeys(m).some((k) => reqKeySetCheck.has(k))
-      );
-      if (!hasOwnedNonAdminComment) {
-        return errorResponse('Hanya Admin atau pemilik komentar yang dapat menghapus pesan ini.', 403);
-      }
-    }
-
     const tombstoneKeys = new Set<string>(room.deletedKeys);
 
     if (clearAll) {
-      if (!isAuthorizedSpecial) {
-        return errorResponse('Kode salah', 403);
+      if (!isStaff) {
+        return errorResponse('Hanya Admin yang dapat membersihkan semua pesan di saluran ini.', 403);
       }
       const clearedKeys: string[] = [];
       for (const m of room.messages) {
@@ -1473,11 +1507,19 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
       room.deletedKeys = Array.from(tombstoneKeys).slice(-MAX_ROOM_DELETED_KEYS);
       await saveDb(db, env);
 
+      const uniqueCleared = Array.from(new Set(clearedKeys));
+      broadcastCommunityRoomEvent({
+        type: 'chat:clear',
+        room: roomId,
+        deletedKeys: uniqueCleared,
+        serverTimeMs: Date.now(),
+      });
+
       return jsonResponse(
         {
           status: 'success',
           room: roomId,
-          deletedKeys: Array.from(new Set(clearedKeys)),
+          deletedKeys: uniqueCleared,
           allDeletedKeys: room.deletedKeys,
         },
         200,
@@ -1485,7 +1527,7 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
       );
     }
 
-    if (reqKeys.length === 0 || (!senderId && !isAuthorizedSpecial)) {
+    if (reqKeys.length === 0) {
       return errorResponse('Parameter penghapusan pesan tidak lengkap', 400);
     }
 
@@ -1498,7 +1540,7 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
       const mKeys = getMessageKeys(m);
       const matches = mKeys.some((k) => reqKeySet.has(k));
       if (matches) {
-        if (isAuthorizedSpecial || m.senderId === senderId) {
+        if (isStaff || m.senderId === senderId) {
           for (const k of mKeys) {
             tombstoneKeys.add(k);
             removedKeys.push(k);
@@ -1513,16 +1555,7 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
     }
 
     if (blockedByOwnership && removedKeys.length === 0) {
-      return errorResponse('Hanya pengirim pesan yang dapat menghapus pesan ini', 403);
-    }
-
-    // Also tombstone requested keys (e.g. legacy P2P messages not stored on server yet)
-    if (removedKeys.length === 0) {
-      for (const k of reqKeys) {
-        tombstoneKeys.add(k);
-        removedKeys.push(k);
-        delete room.signalStates[k];
-      }
+      return errorResponse('Hanya pengirim pesan atau Admin yang dapat menghapus pesan ini.', 403);
     }
 
     room.messages = remaining;
@@ -1530,11 +1563,21 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
 
     await saveDb(db, env);
 
+    const uniqueRemoved = Array.from(new Set(removedKeys));
+    if (uniqueRemoved.length > 0) {
+      broadcastCommunityRoomEvent({
+        type: 'chat:delete',
+        room: roomId,
+        deletedKeys: uniqueRemoved,
+        serverTimeMs: Date.now(),
+      });
+    }
+
     return jsonResponse(
       {
         status: 'success',
         room: roomId,
-        deletedKeys: Array.from(new Set(removedKeys)),
+        deletedKeys: uniqueRemoved,
         allDeletedKeys: room.deletedKeys,
       },
       200,

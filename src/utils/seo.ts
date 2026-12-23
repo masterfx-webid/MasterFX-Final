@@ -344,6 +344,18 @@ export const TAB_SEO_CONFIGS: Record<string, SEOConfig> = {
         'Halaman dukungan donasi komunitas untuk pembiayaan hosting server, operasional platform, dan pengembangan berkelanjutan MasterFX.',
     },
   },
+  admin: {
+    title: 'Panel Admin & Kendali Platform – MasterFX',
+    description:
+      'Konsol administrator terpusat untuk mengelola pengguna, hak akses, menu aplikasi, paket, pengumuman, audit log, dan database MySQL 8.0 Mantahost.',
+    canonicalPath: '/admin',
+  },
+  profile: {
+    title: 'Profil & Pengaturan Akun – MasterFX',
+    description:
+      'Kelola profil trader, keamanan akun, tema tampilan, bahasa, zona waktu, dan preferensi aplikasi MasterFX.',
+    canonicalPath: '/profile',
+  },
 };
 
 /**

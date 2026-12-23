@@ -71,15 +71,11 @@ const CRITICAL_ACCOUNT_KEYS = new Set<string>([
   'mfx_mt_autotrade_config_v1',
   'masterfx_autosignal_indicator_config_v7',
   'masterfx_autosignal_sl_tp_config_v7',
-  'masterfx_ittychat_profile_v1',
-  'masterfx_ittychat_room_v1',
   'masterfx_community_active_tab_v1',
-  'masterfx_community_special_code_v1',
-  'masterfx_community_prev_name_v1',
 ]);
 
-const COMMUNITY_MSG_CACHE_PREFIX = 'masterfx_ittychat_msgs_v1_';
-const COMMUNITY_DELETED_MSG_PREFIX = 'masterfx_ittychat_deleted_v1_';
+const COMMUNITY_MSG_CACHE_PREFIX = 'masterfx_community_msgs_v2_';
+const COMMUNITY_DELETED_MSG_PREFIX = 'masterfx_community_deleted_v2_';
 const COMMUNITY_LAST_READ_PREFIX = 'masterfx_community_last_read_v1_';
 const COMMUNITY_SIGNAL_STATES_KEY = 'masterfx_community_signal_states_v1';
 const DEFAULT_MAX_SYNC_VALUE_LEN = 120_000;
@@ -88,10 +84,7 @@ const MAX_BRIDGE_COMMUNITY_MESSAGES = 140;
 const MAX_BRIDGE_DELETED_KEYS = 400;
 
 export function isCommunityStorageKey(key: string): boolean {
-  return (
-    key.startsWith('masterfx_ittychat_') ||
-    key.startsWith('masterfx_community_')
-  );
+  return key.startsWith('masterfx_community_');
 }
 
 function getBridgeSignalRank(status?: unknown): number {

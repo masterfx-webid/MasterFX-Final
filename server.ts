@@ -176,6 +176,15 @@ async function startServer() {
     DEFAULT_VPS_HOST: process.env.DEFAULT_VPS_HOST,
     DEFAULT_VPS_PORT: process.env.DEFAULT_VPS_PORT,
     DEFAULT_VPS_TOKEN: process.env.DEFAULT_VPS_TOKEN,
+    MYSQL_URL: process.env.MYSQL_URL,
+    DATABASE_URL: process.env.DATABASE_URL,
+    MYSQL_HOST: process.env.MYSQL_HOST,
+    MYSQL_PORT: process.env.MYSQL_PORT,
+    MYSQL_DATABASE: process.env.MYSQL_DATABASE,
+    MYSQL_USER: process.env.MYSQL_USER,
+    MYSQL_PASSWORD: process.env.MYSQL_PASSWORD,
+    MYSQL_SSL: process.env.MYSQL_SSL,
+    MYSQL_CA_CERT: process.env.MYSQL_CA_CERT,
   };
 
   // 301 Permanent Redirect for www.masterfx.web.id to canonical masterfx.web.id
@@ -270,6 +279,8 @@ Sitemap: ${baseUrl}/sitemap.xml
     consumeVpsWsTicket: typeof import('./src/backend/routes/vps').consumeVpsWsTicket;
     validatePublicTargetHost: typeof import('./src/backend/routes/vps').validatePublicTargetHost;
     stopCommunityDaemon: typeof import('./src/backend/routes/community').stopCommunitySignalTrackerDaemon;
+    registerCommunityRoomListener: typeof import('./src/backend/routes/community').registerCommunityRoomListener;
+    sanitizeCommunityRoomId: typeof import('./src/backend/routes/community').sanitizeCommunityRoomId;
     cloudVps: VpsOrchestrator;
   }
 
@@ -313,6 +324,8 @@ Sitemap: ${baseUrl}/sitemap.xml
           consumeVpsWsTicket: vpsRouteMod.consumeVpsWsTicket,
           validatePublicTargetHost: vpsRouteMod.validatePublicTargetHost,
           stopCommunityDaemon: communityMod.stopCommunitySignalTrackerDaemon,
+          registerCommunityRoomListener: communityMod.registerCommunityRoomListener,
+          sanitizeCommunityRoomId: communityMod.sanitizeCommunityRoomId,
           cloudVps,
         };
         backendInstance = loaded;
@@ -393,6 +406,39 @@ Sitemap: ${baseUrl}/sitemap.xml
 
   const remoteProxyWss = new WebSocketServer({ noServer: true });
   const journalQuoteWss = new WebSocketServer({ noServer: true });
+  const communityWss = new WebSocketServer({ noServer: true });
+  const communityRoomClients = new Map<string, Set<WsClient>>();
+  let communityUnsubscribe: (() => void) | null = null;
+
+  const broadcastCommunityPresence = (roomId: string) => {
+    const clients = communityRoomClients.get(roomId);
+    const count = clients ? clients.size : 0;
+    if (!clients || count === 0) return;
+    const payload = JSON.stringify({ type: 'presence', room: roomId, onlineCount: count });
+    for (const ws of clients) {
+      if (ws.readyState === WsClient.OPEN) {
+        try {
+          ws.send(payload);
+        } catch {}
+      }
+    }
+  };
+
+  const ensureCommunityBroadcastBridge = (backend: LoadedBackend) => {
+    if (communityUnsubscribe) return;
+    communityUnsubscribe = backend.registerCommunityRoomListener((evt) => {
+      const clients = communityRoomClients.get(evt.room);
+      if (!clients || clients.size === 0) return;
+      const payload = JSON.stringify(evt);
+      for (const ws of clients) {
+        if (ws.readyState === WsClient.OPEN) {
+          try {
+            ws.send(payload);
+          } catch {}
+        }
+      }
+    });
+  };
 
   const server = app.listen(PORT, HOST, () => {
     console.log(`[Trading Server] Running on http://${HOST}:${PORT}`);
@@ -414,7 +460,11 @@ Sitemap: ${baseUrl}/sitemap.xml
 
   server.on('upgrade', (req, socket, head) => {
     const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
-    if (reqUrl.pathname !== '/api/vps/ws' && reqUrl.pathname !== '/api/journal/ws') {
+    if (
+      reqUrl.pathname !== '/api/vps/ws' &&
+      reqUrl.pathname !== '/api/journal/ws' &&
+      reqUrl.pathname !== '/api/community/ws'
+    ) {
       socket.destroy();
       return;
     }
@@ -443,6 +493,56 @@ Sitemap: ${baseUrl}/sitemap.xml
     void getBackend()
       .then((backend) => {
         if (socket.destroyed) return;
+
+        if (reqUrl.pathname === '/api/community/ws') {
+          ensureCommunityBroadcastBridge(backend);
+          const roomId = backend.sanitizeCommunityRoomId(reqUrl.searchParams.get('room'));
+          communityWss.handleUpgrade(req, socket, head, (clientWs) => {
+            let roomSet = communityRoomClients.get(roomId);
+            if (!roomSet) {
+              roomSet = new Set();
+              communityRoomClients.set(roomId, roomSet);
+            }
+            roomSet.add(clientWs);
+
+            try {
+              clientWs.send(
+                JSON.stringify({
+                  type: 'connected',
+                  room: roomId,
+                  onlineCount: roomSet.size,
+                  serverTimeMs: Date.now(),
+                })
+              );
+            } catch {}
+            broadcastCommunityPresence(roomId);
+
+            clientWs.on('message', (data, isBinary) => {
+              if (isBinary) return;
+              try {
+                const msg = JSON.parse(data.toString('utf8'));
+                if (msg && msg.type === 'ping' && clientWs.readyState === WsClient.OPEN) {
+                  clientWs.send(JSON.stringify({ type: 'pong', ts: msg.ts, serverTimeMs: Date.now() }));
+                }
+              } catch {}
+            });
+
+            const cleanup = () => {
+              const currentSet = communityRoomClients.get(roomId);
+              if (currentSet) {
+                currentSet.delete(clientWs);
+                if (currentSet.size === 0) {
+                  communityRoomClients.delete(roomId);
+                } else {
+                  broadcastCommunityPresence(roomId);
+                }
+              }
+            };
+            clientWs.on('close', cleanup);
+            clientWs.on('error', cleanup);
+          });
+          return;
+        }
 
         if (reqUrl.pathname === '/api/journal/ws') {
           const sessionId = (reqUrl.searchParams.get('sessionId') || '').trim();
@@ -699,6 +799,15 @@ Sitemap: ${baseUrl}/sitemap.xml
         backendInstance.cloudVps.stop();
       } catch {}
     }
+    if (communityUnsubscribe) {
+      try {
+        communityUnsubscribe();
+      } catch {}
+      communityUnsubscribe = null;
+    }
+    try {
+      communityWss.close();
+    } catch {}
     try {
       remoteProxyWss.close();
     } catch {}

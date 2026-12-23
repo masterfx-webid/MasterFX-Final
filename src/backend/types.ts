@@ -1,4 +1,5 @@
 export interface Env {
+  AUTH_SESSION_SECRET?: string;
   AI_SESSION_SECRET?: string;
   DEATCODE_SESSION_SECRET?: string;
   JOURNAL_SESSION_SECRET?: string;
@@ -24,6 +25,19 @@ export interface Env {
   DEFAULT_VPS_HOST?: string;
   DEFAULT_VPS_PORT?: string;
   DEFAULT_VPS_TOKEN?: string;
+  MYSQL_URL?: string;
+  DATABASE_URL?: string;
+  MYSQL_HOST?: string;
+  MYSQL_PORT?: string;
+  MYSQL_DATABASE?: string;
+  MYSQL_USER?: string;
+  MYSQL_PASSWORD?: string;
+  MYSQL_SSL?: string;
+  MYSQL_CA_CERT?: string;
+  AUTH_KV?: {
+    get: (key: string, type?: 'text' | 'json') => Promise<any>;
+    put: (key: string, value: string) => Promise<void>;
+  };
   TRAKTEER_KV?: {
     get: (key: string, type?: 'text' | 'json') => Promise<any>;
     put: (key: string, value: string) => Promise<void>;

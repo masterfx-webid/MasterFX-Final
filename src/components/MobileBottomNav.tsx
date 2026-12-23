@@ -6,6 +6,7 @@ import {
   Newspaper,
   BookOpen,
   Users,
+  User,
 } from 'lucide-react';
 
 const AccountGridIcon: React.FC<{ className?: string }> = ({ className }) => (
@@ -39,12 +40,14 @@ export interface MobileBottomNavProps {
   isChartTab?: boolean;
   variant?: 'floating' | 'inline';
   communityUnreadCount?: number;
+  enabledMenus?: Partial<Record<string, boolean>>;
 }
 
 interface NavItem {
   id: string;
   tab: NavigationTab;
   label: string;
+  mobileLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
   title: string;
 }
@@ -55,7 +58,8 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'signals', tab: 'signals', label: 'Robot', icon: Bot, title: 'Robot Trading & Auto Signal' },
   { id: 'news', tab: 'news', label: 'News', icon: Newspaper, title: 'Berita, Kalender Ekonomi & Live TV' },
   { id: 'journal', tab: 'journal', label: 'Jurnal', icon: BookOpen, title: 'MasterFX Jurnal Trading' },
-  { id: 'messages', tab: 'messages', label: 'Community', icon: Users, title: 'Community & Obrolan Trader' },
+  { id: 'messages', tab: 'messages', label: 'Community', mobileLabel: 'Chat', icon: Users, title: 'Community & Obrolan Trader' },
+  { id: 'profile', tab: 'profile', label: 'Profil', icon: User, title: 'Profil Akun & Pengaturan' },
 ];
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
@@ -63,6 +67,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
   onSelectTab,
   variant = 'floating',
   communityUnreadCount = 0,
+  enabledMenus,
 }) => {
   const triggerHaptic = () => {
     try {
@@ -74,8 +79,18 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
     }
   };
 
+  const visibleItems = enabledMenus
+    ? NAV_ITEMS.filter((item) => {
+        if (item.tab === 'profile') return true;
+        if (item.tab === 'news') {
+          return enabledMenus.news !== false || enabledMenus.calendar !== false || enabledMenus.tv !== false;
+        }
+        return enabledMenus[item.tab] !== false;
+      })
+    : NAV_ITEMS;
+
   const isInline = variant === 'inline';
-  const activeIndex = NAV_ITEMS.findIndex(
+  const activeIndex = visibleItems.findIndex(
     (item) =>
       activeTab === item.tab ||
       (item.tab === 'news' && (activeTab === 'calendar' || activeTab === 'tv'))
@@ -91,8 +106,11 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
           : 'pointer-events-auto relative w-full max-w-3xl mx-auto h-[52px] px-1.5 rounded-full fintech-capsule touch-manipulation'
       }
     >
-      <div className="relative grid grid-cols-6 items-center h-full">
-        {NAV_ITEMS.map((item, idx) => {
+      <div
+        className="relative grid items-center h-full"
+        style={{ gridTemplateColumns: `repeat(${Math.max(1, visibleItems.length)}, minmax(0, 1fr))` }}
+      >
+        {visibleItems.map((item, idx) => {
           const Icon = item.icon;
           const isActive = idx === activeIndex;
 
@@ -134,13 +152,20 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
               <span
                 className={`relative ${
                   isInline
-                    ? 'text-[9px] leading-none tracking-tight'
-                    : 'text-[9.5px] leading-none tracking-tight'
+                    ? 'text-[8.5px] sm:text-[9px] leading-none tracking-tight'
+                    : 'text-[8.5px] sm:text-[9.5px] leading-none tracking-tight'
                 } whitespace-nowrap ${
                   isActive ? 'font-bold' : 'font-medium'
                 }`}
               >
-                {item.label}
+                {item.mobileLabel ? (
+                  <>
+                    <span className="sm:hidden">{item.mobileLabel}</span>
+                    <span className="hidden sm:inline">{item.label}</span>
+                  </>
+                ) : (
+                  item.label
+                )}
               </span>
             </button>
           );

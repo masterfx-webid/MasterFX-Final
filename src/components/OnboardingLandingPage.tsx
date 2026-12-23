@@ -24,6 +24,10 @@ interface OnboardingLandingPageProps {
   isOpen: boolean;
   onComplete: () => void;
   onSkip?: () => void;
+  authMode?: boolean;
+  allowRegistration?: boolean;
+  onOpenLogin?: () => void;
+  onOpenRegister?: () => void;
 }
 
 const EDITORIAL_IMAGES = {
@@ -108,6 +112,10 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
   isOpen,
   onComplete,
   onSkip,
+  authMode = false,
+  allowRegistration = true,
+  onOpenLogin,
+  onOpenRegister,
 }) => {
   const [currentStep, setCurrentStep] = useState<number>(0);
   const [direction, setDirection] = useState<number>(1);
@@ -232,7 +240,11 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
           handlePrev();
         }
       } else if (e.key === 'Escape') {
-        handleSkipTour();
+        if (authMode && onOpenLogin) {
+          onOpenLogin();
+        } else {
+          handleSkipTour();
+        }
       } else if (e.key === 'Enter' && currentStep === totalSteps - 1) {
         handleFinish();
       }
@@ -240,7 +252,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, currentStep, handleNext, handlePrev, handleSkipTour, handleFinish]);
+  }, [isOpen, currentStep, handleNext, handlePrev, handleSkipTour, handleFinish, authMode, onOpenLogin]);
 
   const countAssets = useCountUp(100, isOpen && currentStep === 2, 700);
   const countHours = useCountUp(24, isOpen && currentStep === 2, 650);
@@ -456,22 +468,52 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
               })}
             </motion.nav>
 
-            {/* Right Floating Capsule: Skip Button */}
+            {/* Right Floating Capsule: Auth or Skip Button */}
             <motion.div
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.35, delay: 0.08, ease: EASE_OUT_EXPO }}
-              className="pointer-events-auto relative h-[46px] sm:h-[48px] p-1 rounded-full fintech-capsule flex items-center shrink-0"
+              className="pointer-events-auto relative h-[46px] sm:h-[48px] p-1 rounded-full fintech-capsule flex items-center gap-1 shrink-0"
             >
-              <button
-                type="button"
-                onClick={handleSkipTour}
-                className="group h-[36px] sm:h-[38px] px-3.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-[#525252] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] rounded-full hover:bg-[#f0f0f0]/70 dark:hover:bg-[#2a2e39] transition-colors flex items-center gap-0.5 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
-                title="Lewati Pengenalan"
-              >
-                <span>Lewati</span>
-                <ChevronRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
-              </button>
+              {authMode ? (
+                <>
+                  {allowRegistration && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic();
+                        (onOpenRegister || onComplete)();
+                      }}
+                      className="hidden sm:inline-flex h-[36px] sm:h-[38px] px-3.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-[#525252] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] rounded-full hover:bg-[#f0f0f0]/70 dark:hover:bg-[#2a2e39] transition-colors items-center cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                      title="Daftar Akun Baru"
+                    >
+                      <span>Daftar</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic();
+                      (onOpenLogin || onComplete)();
+                    }}
+                    className={`group h-[36px] sm:h-[38px] px-4 text-[11px] sm:text-xs font-black uppercase tracking-wider rounded-full transition-colors flex items-center gap-1 cursor-pointer active:scale-95 whitespace-nowrap shrink-0 ${BTN_PRIMARY_FINTECH}`}
+                    title="Masuk ke Akun MasterFX"
+                  >
+                    <span>Masuk</span>
+                    <ChevronRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSkipTour}
+                  className="group h-[36px] sm:h-[38px] px-3.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-[#525252] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] rounded-full hover:bg-[#f0f0f0]/70 dark:hover:bg-[#2a2e39] transition-colors flex items-center gap-0.5 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                  title="Lewati Pengenalan"
+                >
+                  <span>Lewati</span>
+                  <ChevronRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+                </button>
+              )}
             </motion.div>
           </div>
         </header>
@@ -1096,7 +1138,19 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                     {/* Launch Instruction Notice with Disclaimer */}
                     <motion.div variants={revealItem} className="space-y-1">
                       <p className="text-[11px] sm:text-xs text-[#525252] dark:text-[#e5e5e5] font-medium leading-relaxed font-sans">
-                        Klik tombol <strong className="text-[#ea580c] font-bold">Mulai</strong> di bawah untuk langsung masuk ke grafik utama.
+                        {authMode ? (
+                          <>
+                            Klik tombol{' '}
+                            <strong className="text-[#ea580c] font-bold">
+                              {allowRegistration ? 'Masuk / Daftar' : 'Masuk'}
+                            </strong>{' '}
+                            di bawah untuk membuka halaman login akun Anda.
+                          </>
+                        ) : (
+                          <>
+                            Klik tombol <strong className="text-[#ea580c] font-bold">Mulai</strong> di bawah untuk langsung masuk ke grafik utama.
+                          </>
+                        )}
                       </p>
                       <p className="text-[10px] text-[#737373] dark:text-[#8a8a8a] font-sans leading-tight italic">
                         *Catatan: MasterFX adalah alat bantu visual dan latihan analisis, bukan broker atau layanan pengelola dana.
@@ -1189,7 +1243,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                 className={`pointer-events-auto relative h-[48px] flex items-center gap-1.5 px-6 rounded-full transition-colors cursor-pointer overflow-hidden group shrink-0 whitespace-nowrap ${BTN_PRIMARY_FINTECH}`}
               >
                 <span className="relative z-10 flex items-center gap-1.5 font-sans font-black uppercase tracking-wider text-xs sm:text-sm leading-none antialiased whitespace-nowrap">
-                  Mulai
+                  {authMode ? (allowRegistration ? 'Masuk / Daftar' : 'Masuk') : 'Mulai'}
                   <ArrowRight className="w-3.5 h-3.5 stroke-[1] group-hover:translate-x-0.5 transition-transform shrink-0" />
                 </span>
               </motion.button>

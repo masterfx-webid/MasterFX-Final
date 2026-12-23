@@ -1,4 +1,3 @@
-import { connect, type IttyProtocol, type IttySocket } from 'itty-sockets';
 import {
   evaluateSignal1mCandles,
   evaluateSignalLiveTick,
@@ -12,6 +11,7 @@ import {
   signalStateRank,
   type SignalCandleBar,
 } from './signalTracker';
+import { getAuthMemoryToken } from './authService';
 import { vpsAutoTradeService } from './vpsAutoTradeService';
 import { vpsStreamService } from './vpsStreamService';
 
@@ -87,21 +87,10 @@ export interface ChatMessageItem {
   signalState?: SignalLifecycleState;
   signalResult?: ChatSignalResultPayload;
   clientMsgId?: string;
-  uid?: string;
   replyTo?: ChatReplyRef;
   threadRootId?: string;
   pending?: boolean;
   sendFailed?: boolean;
-}
-
-export interface ChatProfile {
-  senderId: string;
-  senderName: string;
-}
-
-export interface ChatRoomConfig {
-  mode: 'public' | 'custom';
-  roomCode: string;
 }
 
 export type CommunityTabMode = 'public' | 'announcements';
@@ -117,15 +106,11 @@ export function isAllowedAnnouncementRoomMessage(msg: ChatMessageItem): boolean 
   return Boolean(msg.replyTo && msg.replyTo.id !== undefined && String(msg.replyTo.id).trim().length > 0);
 }
 
-const STORAGE_PROFILE_KEY = 'masterfx_ittychat_profile_v1';
-const STORAGE_ROOM_KEY = 'masterfx_ittychat_room_v1';
 const STORAGE_COMMUNITY_TAB_KEY = 'masterfx_community_active_tab_v1';
 const STORAGE_LAST_READ_PREFIX = 'masterfx_community_last_read_v1_';
-const STORAGE_MSG_CACHE_PREFIX = 'masterfx_ittychat_msgs_v1_';
-const STORAGE_DELETED_MSG_PREFIX = 'masterfx_ittychat_deleted_v1_';
+const STORAGE_MSG_CACHE_PREFIX = 'masterfx_community_msgs_v2_';
+const STORAGE_DELETED_MSG_PREFIX = 'masterfx_community_deleted_v2_';
 const STORAGE_SIGNAL_STATES_KEY = 'masterfx_community_signal_states_v1';
-const STORAGE_SPECIAL_CODE_KEY = 'masterfx_community_special_code_v1';
-const STORAGE_PREV_NAME_KEY = 'masterfx_community_prev_name_v1';
 
 export function getSavedCommunityTab(): CommunityTabMode {
   if (typeof window === 'undefined') return 'public';
@@ -158,24 +143,20 @@ export function getCommunityLastReadAt(channelId: string): number {
       const parsed = Number(raw);
       if (Number.isFinite(parsed) && parsed > 0) return parsed;
     }
-    // First-time baseline: treat messages from the last 24h as potentially unread while ignoring ancient seed history
-    const baseline = Date.now() - 24 * 60 * 60 * 1000;
-    localStorage.setItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`, String(baseline));
-    return baseline;
   } catch {
-    return Date.now() - 24 * 60 * 60 * 1000;
+    // ignore
   }
+  return 0;
 }
 
 export function setCommunityLastReadAt(channelId: string, timestampMs: number): number {
+  if (typeof window === 'undefined' || !channelId) return timestampMs;
   const safeTs = Number.isFinite(timestampMs) && timestampMs > 0 ? Math.floor(timestampMs) : Date.now();
-  if (typeof window === 'undefined' || !channelId) return safeTs;
   try {
-    const prevRaw = localStorage.getItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`);
-    const prev = prevRaw ? Number(prevRaw) : 0;
-    const nextTs = Number.isFinite(prev) && prev > safeTs ? prev : safeTs;
-    localStorage.setItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`, String(nextTs));
-    return nextTs;
+    const prev = getCommunityLastReadAt(channelId);
+    const next = Math.max(prev, safeTs);
+    localStorage.setItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`, String(next));
+    return next;
   } catch {
     return safeTs;
   }
@@ -206,9 +187,8 @@ export interface CommunityUnreadSnapshot {
 type CommunityUnreadListener = (snapshot: CommunityUnreadSnapshot) => void;
 
 class CommunityUnreadTracker {
-  private publicChannelId: string = DEFAULT_PUBLIC_CHANNEL_ID;
+  private currentUserId: string | null = null;
   private roomMessages = new Map<string, ChatMessageItem[]>();
-  private roomTabs = new Map<string, CommunityTabMode>();
   private listeners = new Set<CommunityUnreadListener>();
   private lastSnapshot: CommunityUnreadSnapshot = {
     publicChannelId: DEFAULT_PUBLIC_CHANNEL_ID,
@@ -218,25 +198,25 @@ class CommunityUnreadTracker {
     latestUnread: null,
   };
 
-  public setPublicChannelId(channelId: string) {
-    const clean = (channelId || '').trim() || DEFAULT_PUBLIC_CHANNEL_ID;
-    if (clean === this.publicChannelId) return;
-    this.publicChannelId = clean;
+  public setCurrentUserId(userId: string | null | undefined) {
+    const next = userId && userId.trim() ? userId.trim() : null;
+    if (next === this.currentUserId) return;
+    this.currentUserId = next;
     this.recompute();
+  }
+
+  public getCurrentUserId(): string | null {
+    return this.currentUserId;
   }
 
   public updateRoomMessages(
     channelId: string,
-    tab: CommunityTabMode,
+    _tab: CommunityTabMode,
     messages: ChatMessageItem[],
     markReadUpToNow = false
   ) {
     const cleanChannel = (channelId || '').trim();
     if (!cleanChannel) return;
-    if (tab === 'public') {
-      this.publicChannelId = cleanChannel;
-    }
-    this.roomTabs.set(cleanChannel, tab);
     const filtered =
       cleanChannel === ANNOUNCEMENTS_CHANNEL_ID
         ? messages.filter(isAllowedAnnouncementRoomMessage)
@@ -282,7 +262,7 @@ class CommunityUnreadTracker {
   }
 
   private recompute() {
-    const mySenderId = getChatProfile().senderId;
+    const myUserId = this.currentUserId;
     const computeForChannel = (
       channelId: string,
       tab: CommunityTabMode
@@ -294,7 +274,7 @@ class CommunityUnreadTracker {
       for (const m of msgs) {
         if (m.pending || m.sendFailed) continue;
         if (channelId === ANNOUNCEMENTS_CHANNEL_ID && !isAllowedAnnouncementRoomMessage(m)) continue;
-        if (m.senderId && m.senderId === mySenderId) continue;
+        if (myUserId && m.senderId && m.senderId === myUserId) continue;
         const ts = Date.parse(m.createdAt);
         if (!Number.isFinite(ts) || ts <= lastReadMs) continue;
         count += 1;
@@ -303,7 +283,7 @@ class CommunityUnreadTracker {
             roomId: channelId,
             tab,
             msgId: String(m.id || m.clientMsgId || ts),
-            sender: m.isAdmin ? 'Admin' : m.sender || 'Trader',
+            sender: m.sender || 'Trader',
             isAdmin: Boolean(m.isAdmin),
             ...(m.threadRootId ? { threadRootId: m.threadRootId } : {}),
             text:
@@ -323,7 +303,7 @@ class CommunityUnreadTracker {
       return { count, latest };
     };
 
-    const pub = computeForChannel(this.publicChannelId, 'public');
+    const pub = computeForChannel(DEFAULT_PUBLIC_CHANNEL_ID, 'public');
     const ann = computeForChannel(ANNOUNCEMENTS_CHANNEL_ID, 'announcements');
     const latestUnread =
       pub.latest && ann.latest
@@ -333,7 +313,7 @@ class CommunityUnreadTracker {
         : ann.latest || pub.latest;
 
     const next: CommunityUnreadSnapshot = {
-      publicChannelId: this.publicChannelId,
+      publicChannelId: DEFAULT_PUBLIC_CHANNEL_ID,
       publicUnreadCount: pub.count,
       announcementsUnreadCount: ann.count,
       totalUnreadCount: pub.count + ann.count,
@@ -342,7 +322,6 @@ class CommunityUnreadTracker {
 
     const prev = this.lastSnapshot;
     const changed =
-      prev.publicChannelId !== next.publicChannelId ||
       prev.publicUnreadCount !== next.publicUnreadCount ||
       prev.announcementsUnreadCount !== next.announcementsUnreadCount ||
       prev.totalUnreadCount !== next.totalUnreadCount ||
@@ -364,138 +343,6 @@ class CommunityUnreadTracker {
 
 export const communityUnreadTracker = new CommunityUnreadTracker();
 
-export function getSavedSpecialCode(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    return (localStorage.getItem(STORAGE_SPECIAL_CODE_KEY) || '').trim();
-  } catch {
-    return '';
-  }
-}
-
-export function saveSpecialCode(code: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const clean = code.trim();
-    if (clean) {
-      localStorage.setItem(STORAGE_SPECIAL_CODE_KEY, clean);
-    } else {
-      localStorage.removeItem(STORAGE_SPECIAL_CODE_KEY);
-    }
-  } catch {
-    // ignore
-  }
-}
-
-export function clearSavedSpecialCode(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.removeItem(STORAGE_SPECIAL_CODE_KEY);
-  } catch {
-    // ignore
-  }
-}
-
-export function savePreviousNonAdminName(name: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const clean = name.trim().slice(0, 40);
-    if (clean && clean.toLowerCase() !== 'admin') {
-      localStorage.setItem(STORAGE_PREV_NAME_KEY, clean);
-    }
-  } catch {
-    // ignore
-  }
-}
-
-export function popPreviousNonAdminName(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    const saved = (localStorage.getItem(STORAGE_PREV_NAME_KEY) || '').trim().slice(0, 40);
-    localStorage.removeItem(STORAGE_PREV_NAME_KEY);
-    return saved && saved.toLowerCase() !== 'admin' ? saved : '';
-  } catch {
-    return '';
-  }
-}
-
-export async function verifyCommunitySpecialCode(
-  code: string
-): Promise<{ valid: boolean; message?: string }> {
-  const clean = code.trim();
-  if (!clean) {
-    return { valid: false, message: 'Kode salah' };
-  }
-  try {
-    const res = await fetch('/api/community/special-code', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: clean }),
-      cache: 'no-store',
-    });
-    const json = await res.json().catch(() => null);
-    if (res.ok && json?.valid) {
-      return { valid: true };
-    }
-    return { valid: false, message: json?.message || 'Kode salah' };
-  } catch {
-    return { valid: false, message: 'Gagal memverifikasi kode' };
-  }
-}
-
-export interface SignalTickInput {
-  price: number;
-  quoteTs: number;
-  updatedAt?: number;
-  marketState?: string;
-}
-
-export function evaluateSignalTickTransition(params: {
-  signal: ChatSignalPayload;
-  currentState: SignalLifecycleState;
-  createdAtIso: string;
-  tick: SignalTickInput;
-  pipSize: number;
-  baselineQuoteTs?: number;
-  baselinePrice?: number;
-  lastEvaluatedTickTs?: number;
-  lastEvaluatedPrice?: number;
-  prevPrice?: number;
-  activatedTickTs?: number;
-}): { nextState: SignalLifecycleState | null; shouldRecordPrice: boolean } {
-  const res = evaluateSignalLiveTick({
-    signal: params.signal,
-    currentState: params.currentState,
-    createdAtIso: params.createdAtIso,
-    tick: {
-      price: params.tick.price,
-      quoteTs: params.tick.quoteTs,
-      updatedAt: params.tick.updatedAt,
-      marketState: params.tick.marketState,
-      source: 'biquote_live',
-    },
-    pipSize: params.pipSize,
-    baselineQuoteTs: params.baselineQuoteTs,
-    baselinePrice: params.baselinePrice,
-    lastEvaluatedTickTs: params.lastEvaluatedTickTs,
-    lastEvaluatedPrice: params.lastEvaluatedPrice,
-    prevPrice: params.prevPrice,
-    activatedTickTs: params.activatedTickTs,
-  });
-  return { nextState: res.nextState, shouldRecordPrice: res.shouldRecordPrice };
-}
-
-export function evaluateSignalCandlesTransition(params: {
-  signal: ChatSignalPayload;
-  currentState: SignalLifecycleState;
-  createdAtIso: string;
-  bars: SignalCandleBar[];
-  evalNowSec: number;
-  pipSize: number;
-}): SignalLifecycleState | null {
-  return evaluateSignal1mCandles(params).nextState;
-}
-
 export function mergeSignalLifecycleMaps(
   existing: Record<string, SignalLifecycleState>,
   incoming: Record<string, SignalLifecycleState>
@@ -513,7 +360,6 @@ export function mergeSignalLifecycleMaps(
     }
     const curRank = signalStateRank(cur.status);
     if (curRank >= 2) {
-      // Finalized states (tp/sl) are strictly immutable
       continue;
     }
     const merged = mergeHigherSignalState(cur, inc);
@@ -558,108 +404,6 @@ export function saveSignalLifecycleMap(map: Record<string, SignalLifecycleState>
   try {
     const entries = Object.entries(map).slice(-200);
     localStorage.setItem(STORAGE_SIGNAL_STATES_KEY, JSON.stringify(Object.fromEntries(entries)));
-  } catch {
-    // ignore
-  }
-}
-
-export function sanitizeRoomCode(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 48);
-}
-
-export function generateRandomRoomCode(): string {
-  const partA = Math.random().toString(36).slice(2, 6);
-  const partB = Math.floor(1000 + Math.random() * 9000);
-  return `mfx-${partA}-${partB}`;
-}
-
-export function resolveIttyChannelId(cfg: ChatRoomConfig): string {
-  if (cfg.mode === 'custom') {
-    const clean = sanitizeRoomCode(cfg.roomCode);
-    if (clean) {
-      return clean.startsWith('masterfx-') ? clean : `masterfx-room-${clean}`;
-    }
-  }
-  return DEFAULT_PUBLIC_CHANNEL_ID;
-}
-
-export function getChatProfile(): ChatProfile {
-  if (typeof window === 'undefined') {
-    return { senderId: 'trader_ssr', senderName: 'Trader' };
-  }
-  try {
-    const raw = localStorage.getItem(STORAGE_PROFILE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed?.senderId && parsed?.senderName) {
-        return {
-          senderId: String(parsed.senderId).slice(0, 80),
-          senderName: String(parsed.senderName).slice(0, 40),
-        };
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-  const suffix = Math.floor(1000 + Math.random() * 9000);
-  const created: ChatProfile = {
-    senderId: `mfx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-    senderName: `Trader-${suffix}`,
-  };
-  saveChatProfile(created);
-  return created;
-}
-
-export function saveChatProfile(profile: ChatProfile): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(
-      STORAGE_PROFILE_KEY,
-      JSON.stringify({
-        senderId: profile.senderId.slice(0, 80),
-        senderName: (profile.senderName.trim() || 'Trader').slice(0, 40),
-      })
-    );
-  } catch {
-    // ignore
-  }
-}
-
-export function getSavedRoomConfig(): ChatRoomConfig {
-  if (typeof window === 'undefined') {
-    return { mode: 'public', roomCode: '' };
-  }
-  try {
-    const raw = localStorage.getItem(STORAGE_ROOM_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        mode: parsed?.mode === 'custom' ? 'custom' : 'public',
-        roomCode: typeof parsed?.roomCode === 'string' ? sanitizeRoomCode(parsed.roomCode) : '',
-      };
-    }
-  } catch {
-    // ignore
-  }
-  return { mode: 'public', roomCode: '' };
-}
-
-export function saveRoomConfig(cfg: ChatRoomConfig): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(
-      STORAGE_ROOM_KEY,
-      JSON.stringify({
-        mode: cfg.mode === 'custom' ? 'custom' : 'public',
-        roomCode: sanitizeRoomCode(cfg.roomCode || ''),
-      })
-    );
   } catch {
     // ignore
   }
@@ -809,7 +553,6 @@ export function saveCachedMessages(channelId: string, messages: ChatMessageItem[
     localStorage.setItem(key, JSON.stringify(clean));
   } catch {
     try {
-      // Fallback: strip older image payloads if localStorage quota is tight
       const compacted = clean.map((m, idx) =>
         idx < clean.length - 12 && m.imageDataUrl
           ? { ...m, imageDataUrl: undefined, text: m.text || '[Gambar]' }
@@ -854,7 +597,10 @@ export function mergeChatMessages(
       });
     } else {
       let updated = prev;
-      if (authoritativeServer && (prev.isAdmin !== m.isAdmin || prev.sender !== m.sender || prev.createdAt !== m.createdAt)) {
+      if (
+        authoritativeServer &&
+        (prev.isAdmin !== m.isAdmin || prev.sender !== m.sender || prev.createdAt !== m.createdAt)
+      ) {
         updated = {
           ...updated,
           sender: m.sender,
@@ -869,7 +615,6 @@ export function mergeChatMessages(
           prevRank >= 2 &&
           isVerifiedTerminalSignalState(updated.signalState, updated.signal, updated.createdAt);
 
-        // Final TP/SL states are strictly permanent and NEVER revert to running/pending
         if (prevFinal) {
           // keep finalized state untouched
         } else if (authoritativeServer) {
@@ -1039,52 +784,10 @@ function normalizeSignalResultPayload(raw: unknown): ChatSignalResultPayload | u
   };
 }
 
-function normalizeIncomingMessage(
-  raw: unknown,
-  channelId: string,
-  fallbackMeta?: { uid?: string; alias?: string; date?: number }
-): ChatMessageItem | null {
-  if (!raw) return null;
-
-  if (typeof raw === 'string') {
-    const cleanText = raw.trim().slice(0, 2000);
-    if (!cleanText) return null;
-    const ts =
-      typeof fallbackMeta?.date === 'number' && Number.isFinite(fallbackMeta.date)
-        ? new Date(fallbackMeta.date).toISOString()
-        : new Date().toISOString();
-    return {
-      id: `ws_${fallbackMeta?.date || Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      room: channelId,
-      createdAt: ts,
-      sender: (fallbackMeta?.alias || 'Trader').slice(0, 40),
-      senderId: (fallbackMeta?.uid || 'peer').slice(0, 80),
-      text: cleanText,
-      uid: fallbackMeta?.uid,
-      pending: false,
-    };
-  }
-
-  if (typeof raw !== 'object') return null;
+function normalizeIncomingMessage(raw: unknown, channelId: string): ChatMessageItem | null {
+  if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-
-  if (
-    obj.kind === 'sync_req' ||
-    obj.kind === 'sync_res' ||
-    obj.kind === 'signal_state' ||
-    obj.kind === 'signal_state_batch' ||
-    obj.kind === 'delete_msg' ||
-    obj.kind === 'delete_msg_batch'
-  ) {
-    return null;
-  }
-
-  const rawText =
-    typeof obj.text === 'string'
-      ? obj.text
-      : typeof obj.message === 'string'
-        ? obj.message
-        : '';
+  const rawText = typeof obj.text === 'string' ? obj.text : '';
   const cleanText = rawText.trim().slice(0, 2000);
   const imageDataUrl = sanitizeChatImageDataUrl(obj.imageDataUrl);
   const signal = normalizeSignalPayload(obj.signal);
@@ -1100,36 +803,24 @@ function normalizeIncomingMessage(
   const id =
     typeof obj.id === 'string' && obj.id.trim()
       ? obj.id.trim().slice(0, 80)
-      : clientMsgId ||
-        `ws_${fallbackMeta?.date || Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      : clientMsgId || `srv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
   const sender =
     typeof obj.sender === 'string' && obj.sender.trim()
       ? obj.sender.trim().slice(0, 40)
-      : typeof obj.alias === 'string' && obj.alias.trim()
-        ? obj.alias.trim().slice(0, 40)
-        : fallbackMeta?.alias
-          ? fallbackMeta.alias.slice(0, 40)
-          : 'Trader';
+      : 'Trader';
 
   const senderId =
     typeof obj.senderId === 'string' && obj.senderId.trim()
       ? obj.senderId.trim().slice(0, 80)
-      : typeof obj.uid === 'string' && obj.uid.trim()
-        ? obj.uid.trim().slice(0, 80)
-        : fallbackMeta?.uid
-          ? fallbackMeta.uid.slice(0, 80)
-          : 'peer';
+      : 'user';
 
   let createdAt = new Date().toISOString();
   if (typeof obj.createdAt === 'string' && !Number.isNaN(Date.parse(obj.createdAt))) {
     createdAt = obj.createdAt;
-  } else if (typeof fallbackMeta?.date === 'number' && Number.isFinite(fallbackMeta.date)) {
-    createdAt = new Date(fallbackMeta.date).toISOString();
   }
 
   const isAdmin = obj.isAdmin === true;
-
   const threadRootId =
     typeof obj.threadRootId === 'string' && obj.threadRootId.trim()
       ? obj.threadRootId.trim().slice(0, 80)
@@ -1139,7 +830,7 @@ function normalizeIncomingMessage(
     id,
     room: channelId,
     createdAt,
-    sender: isAdmin ? 'Admin' : sender,
+    sender,
     senderId,
     ...(isAdmin ? { isAdmin: true } : {}),
     text: cleanText,
@@ -1148,49 +839,23 @@ function normalizeIncomingMessage(
     signalState,
     signalResult,
     clientMsgId,
-    uid: typeof obj.uid === 'string' ? obj.uid : fallbackMeta?.uid,
     replyTo: normalizeReplyRef(obj.replyTo),
     ...(threadRootId ? { threadRootId } : {}),
     pending: false,
   };
 }
 
-function chunkMessagesForSync(
-  messages: ChatMessageItem[],
-  signalStates: Record<string, SignalLifecycleState>,
-  maxChunkBytes = 42000
-): ChatMessageItem[][] {
-  const enriched = messages.map((m) => {
-    if (!m.signal) return m;
-    const key = m.clientMsgId ? `cid:${m.clientMsgId}` : `id:${String(m.id)}`;
-    const st = signalStates[key];
-    return st ? { ...m, signalState: st } : m;
-  });
-
-  const chunks: ChatMessageItem[][] = [];
-  let current: ChatMessageItem[] = [];
-  let currentBytes = 0;
-
-  for (const msg of enriched) {
-    let msgSize = 400;
-    try {
-      msgSize = JSON.stringify(msg).length;
-    } catch {
-      msgSize = 1000;
-    }
-    if (current.length > 0 && currentBytes + msgSize > maxChunkBytes) {
-      chunks.push(current);
-      current = [];
-      currentBytes = 0;
-    }
-    current.push(msg);
-    currentBytes += msgSize;
+function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'MasterFX',
+    ...(extra || {}),
+  };
+  const token = getAuthMemoryToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
   }
-
-  if (current.length > 0) {
-    chunks.push(current);
-  }
-  return chunks;
+  return headers;
 }
 
 export async function fetchCommunityRoomState(channelId: string): Promise<{
@@ -1203,7 +868,7 @@ export async function fetchCommunityRoomState(channelId: string): Promise<{
   try {
     const res = await fetch(
       `/api/community/messages?room=${encodeURIComponent(channelId)}`,
-      { cache: 'no-store' }
+      { cache: 'no-store', credentials: 'include' }
     );
     if (!res.ok) return null;
     const json = await res.json();
@@ -1242,31 +907,31 @@ export async function fetchCommunityRoomState(channelId: string): Promise<{
 
 export async function persistCommunityMessage(
   channelId: string,
-  message: Record<string, any>,
-  specialCode?: string
+  message: Record<string, any>
 ): Promise<{ message?: ChatMessageItem; serverTimeMs?: number; error?: string; statusCode?: number } | null> {
   if (typeof window === 'undefined' || !channelId) return null;
   try {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const extra: Record<string, string> = {};
     try {
-      const profile = vpsAutoTradeService.getSnapshot().profile;
-      if (profile?.host && profile?.agentToken) {
-        headers['x-vps-host'] = profile.host;
-        headers['x-vps-port'] = String(profile.agentPort || 3847);
-        headers['x-vps-token'] = profile.agentToken;
+      const vpsProfile = vpsAutoTradeService.getSnapshot().profile;
+      if (vpsProfile?.host && vpsProfile?.agentToken) {
+        extra['x-vps-host'] = vpsProfile.host;
+        extra['x-vps-port'] = String(vpsProfile.agentPort || 3847);
+        extra['x-vps-token'] = vpsProfile.agentToken;
         const uid = vpsStreamService.getUserId();
-        if (uid) headers['x-vps-userid'] = uid;
+        if (uid) extra['x-vps-userid'] = uid;
       }
     } catch {
       // ignore if VPS state unavailable
     }
+
     const res = await fetch('/api/community/messages', {
       method: 'POST',
-      headers,
+      headers: buildAuthHeaders(extra),
+      credentials: 'include',
       body: JSON.stringify({
         room: channelId,
         message,
-        ...(specialCode ? { specialCode } : {}),
       }),
       keepalive: true,
     });
@@ -1308,7 +973,8 @@ export async function persistCommunitySignalState(
   try {
     const res = await fetch('/api/community/signal-state', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildAuthHeaders(),
+      credentials: 'include',
       body: JSON.stringify({ room: channelId, signalKey, state }),
       keepalive: true,
     });
@@ -1333,40 +999,43 @@ export async function persistCommunitySignalState(
 export async function persistCommunityDelete(
   channelId: string,
   keys: string[],
-  senderId?: string,
-  specialCode?: string,
   clearAll?: boolean
-): Promise<string[] | null> {
-  if (typeof window === 'undefined' || !channelId || (keys.length === 0 && !clearAll)) return null;
+): Promise<{ ok: boolean; allDeletedKeys?: string[]; error?: string }> {
+  if (typeof window === 'undefined' || !channelId || (keys.length === 0 && !clearAll)) {
+    return { ok: false };
+  }
   try {
     const res = await fetch('/api/community/messages', {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildAuthHeaders(),
+      credentials: 'include',
       body: JSON.stringify({
         room: channelId,
         keys,
-        senderId: senderId || '',
-        specialCode: specialCode || '',
         clearAll: Boolean(clearAll),
       }),
       keepalive: true,
     });
-    if (!res.ok) return null;
-    const json = await res.json();
-    return Array.isArray(json?.allDeletedKeys)
-      ? json.allDeletedKeys.map((k: unknown) => String(k || '').trim()).filter(Boolean)
-      : null;
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: typeof json?.error === 'string' ? json.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      allDeletedKeys: Array.isArray(json?.allDeletedKeys)
+        ? json.allDeletedKeys.map((k: unknown) => String(k || '').trim()).filter(Boolean)
+        : undefined,
+    };
   } catch {
-    return null;
+    return { ok: false, error: 'Gagal terhubung ke server.' };
   }
 }
 
-export interface IttyChatSession {
+export interface CommunityChatSession {
   sendMessage: (params: {
-    sender: string;
-    senderId: string;
-    isAdmin?: boolean;
-    specialCode?: string;
     text: string;
     imageDataUrl?: string;
     signal?: ChatSignalPayload;
@@ -1376,7 +1045,12 @@ export interface IttyChatSession {
     clientMsgId: string;
     replyTo?: ChatReplyRef;
     threadRootId?: string;
-    onPersisted?: (res: { message?: ChatMessageItem; serverTimeMs?: number; error?: string; statusCode?: number }) => void;
+    onPersisted?: (res: {
+      message?: ChatMessageItem;
+      serverTimeMs?: number;
+      error?: string;
+      statusCode?: number;
+    }) => void;
   }) => void;
   sendSignalState: (
     signalKey: string,
@@ -1385,338 +1059,142 @@ export interface IttyChatSession {
   ) => Promise<PersistSignalStateResult | null>;
   deleteMessages: (
     keys: string[],
-    senderId?: string,
-    specialCode?: string,
     clearAll?: boolean
-  ) => void;
+  ) => Promise<{ ok: boolean; allDeletedKeys?: string[]; error?: string }>;
   requestSync: () => void;
   reconnect: () => void;
   close: () => void;
 }
 
-export const ittyChatService = {
+export const communityChatService = {
   connectRoom(
     channelId: string,
-    senderName: string,
     handlers: {
-      onConnected?: (info: { channelId: string; uid?: string; onlineCount?: number }) => void;
+      onConnected?: (info: { channelId: string; onlineCount?: number }) => void;
       onPresenceChange?: (onlineCount: number) => void;
       onMessage: (msg: ChatMessageItem) => void;
-      onHistorySync?: (msgs: ChatMessageItem[]) => void;
       onSignalStateSync?: (states: Record<string, SignalLifecycleState>) => void;
       onDeleteMessages?: (keys: string[]) => void;
-      onSendFailed?: (clientMsgId: string) => void;
+      onSendFailed?: (clientMsgId: string, error?: string, statusCode?: number) => void;
       onReconnecting?: () => void;
       onError?: (message: string) => void;
     }
-  ): IttyChatSession {
-    const cleanChannel = channelId.trim() || DEFAULT_PUBLIC_CHANNEL_ID;
-    const cleanAlias = (senderName.trim() || 'Trader').slice(0, 40);
+  ): CommunityChatSession {
+    const cleanChannel =
+      channelId === ANNOUNCEMENTS_CHANNEL_ID ? ANNOUNCEMENTS_CHANNEL_ID : DEFAULT_PUBLIC_CHANNEL_ID;
 
-    let socket: IttySocket<IttyProtocol, Record<string, any>> | null = null;
+    let ws: WebSocket | null = null;
     let closed = false;
-    let isConnected = false;
-    let myUid: string | undefined;
-    let requestedSync = false;
     let backoffMs = 1500;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pingTimer: ReturnType<typeof setInterval> | null = null;
 
-    const pendingOutbox = new Map<
-      string,
-      {
-        wirePayload: Record<string, any>;
-        attempts: number;
-        timer: ReturnType<typeof setTimeout> | null;
-      }
-    >();
-    const pendingSignalStates = new Map<
-      string,
-      { state: SignalLifecycleState; signal?: ChatSignalPayload }
-    >();
-    const pendingDeletes = new Set<string>();
-
-    const clearReconnectTimer = () => {
+    const clearTimers = () => {
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
       }
-    };
-
-    const clearOutboxItem = (clientMsgId?: string) => {
-      if (!clientMsgId) return;
-      const item = pendingOutbox.get(clientMsgId);
-      if (item) {
-        if (item.timer) clearTimeout(item.timer);
-        pendingOutbox.delete(clientMsgId);
-      }
-    };
-
-    const clearAllOutboxTimers = () => {
-      for (const item of pendingOutbox.values()) {
-        if (item.timer) clearTimeout(item.timer);
-      }
-      pendingOutbox.clear();
-    };
-
-    const armOutboxRetry = (clientMsgId: string) => {
-      const entry = pendingOutbox.get(clientMsgId);
-      if (!entry || closed) return;
-      if (entry.timer) clearTimeout(entry.timer);
-
-      entry.timer = setTimeout(() => {
-        if (closed || !pendingOutbox.has(clientMsgId)) return;
-        const current = pendingOutbox.get(clientMsgId)!;
-        if (current.attempts >= 4) {
-          clearOutboxItem(clientMsgId);
-          handlers.onSendFailed?.(clientMsgId);
-          return;
-        }
-        current.attempts += 1;
-        if (isConnected && socket) {
-          try {
-            socket.send(current.wirePayload);
-          } catch {
-            // Will retry after reopen below
-            isConnected = false;
-          }
-        }
-        if (!isConnected && socket) {
-          socket.open();
-        }
-        armOutboxRetry(clientMsgId);
-      }, 4500);
-    };
-
-    const flushOutbox = () => {
-      if (!isConnected || !socket || closed) return;
-      for (const [cid, entry] of pendingOutbox.entries()) {
-        try {
-          socket.send(entry.wirePayload);
-          armOutboxRetry(cid);
-        } catch {
-          isConnected = false;
-          scheduleReconnect();
-          return;
-        }
-      }
-      if (pendingSignalStates.size > 0) {
-        const queued = Array.from(pendingSignalStates.entries());
-        pendingSignalStates.clear();
-        for (const [signalKey, item] of queued) {
-          try {
-            socket.send({
-              kind: 'signal_state',
-              signalKey: signalKey.slice(0, 120),
-              state: item.state,
-              signal: item.signal,
-            });
-          } catch {
-            pendingSignalStates.set(signalKey, item);
-            isConnected = false;
-            scheduleReconnect();
-            break;
-          }
-        }
-      }
-      if (pendingDeletes.size > 0) {
-        const keys = Array.from(pendingDeletes);
-        pendingDeletes.clear();
-        try {
-          socket.send({
-            kind: 'delete_msg_batch',
-            keys: keys.slice(0, 120),
-          });
-        } catch {
-          for (const k of keys) pendingDeletes.add(k);
-          isConnected = false;
-          scheduleReconnect();
-        }
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
       }
     };
 
     const scheduleReconnect = () => {
       if (closed || reconnectTimer) return;
       const delay = backoffMs;
-      backoffMs = Math.min(15000, Math.round(backoffMs * 1.6));
+      backoffMs = Math.min(15_000, Math.round(backoffMs * 1.6));
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
-        if (!closed && socket) {
-          socket.open();
-        }
+        if (!closed) openSocket();
       }, delay);
     };
 
-    const initSocket = () => {
-      if (closed) return;
-      const instance = connect(cleanChannel, {
-        as: cleanAlias,
-        echo: true,
-        announce: true,
-        list: true,
-      });
-      socket = instance;
+    const openSocket = () => {
+      if (closed || typeof window === 'undefined') return;
+      if (ws) {
+        try {
+          ws.onopen = null;
+          ws.onmessage = null;
+          ws.onclose = null;
+          ws.onerror = null;
+          ws.close();
+        } catch {}
+        ws = null;
+      }
 
-      instance.on('open', () => {
-        if (closed) return;
-        isConnected = true;
-        backoffMs = 1500;
-        clearReconnectTimer();
-        handlers.onConnected?.({ channelId: cleanChannel, uid: myUid });
-        flushOutbox();
-      });
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${window.location.host}/api/community/ws?room=${encodeURIComponent(cleanChannel)}`;
 
-      instance.on('join', (evt) => {
-        if (closed) return;
-        if (typeof evt.total === 'number') {
-          handlers.onPresenceChange?.(evt.total);
-        }
-        if (evt.self) {
-          myUid = evt.uid;
-          handlers.onConnected?.({
-            channelId: cleanChannel,
-            uid: evt.uid,
-            onlineCount: evt.total,
-          });
-          if ((evt.total === undefined || evt.total > 1) && !requestedSync && isConnected) {
-            requestedSync = true;
-            instance.send({ kind: 'sync_req' });
-            const signalStates = loadSignalLifecycleMap();
-            const stateEntries = Object.entries(signalStates).slice(-100);
-            if (stateEntries.length > 0) {
+      try {
+        const socket = new WebSocket(url);
+        ws = socket;
+
+        socket.onopen = () => {
+          if (closed) return;
+          backoffMs = 1500;
+          if (pingTimer) clearInterval(pingTimer);
+          pingTimer = setInterval(() => {
+            if (socket.readyState === WebSocket.OPEN) {
               try {
-                instance.send({
-                  kind: 'signal_state_batch',
-                  states: Object.fromEntries(stateEntries),
-                });
-              } catch {
-                // ignore
-              }
+                socket.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+              } catch {}
             }
-            const deletedKeys = loadDeletedMessageKeys(cleanChannel).slice(-120);
-            if (deletedKeys.length > 0) {
-              try {
-                instance.send({
-                  kind: 'delete_msg_batch',
-                  keys: deletedKeys,
-                });
-              } catch {
-                // ignore
-              }
-            }
+          }, 25_000);
+          handlers.onConnected?.({ channelId: cleanChannel });
+        };
+
+        socket.onmessage = (evt) => {
+          if (closed || typeof evt.data !== 'string') return;
+          let payload: any = null;
+          try {
+            payload = JSON.parse(evt.data);
+          } catch {
+            return;
           }
-        } else if (evt.uid && evt.uid !== myUid && isConnected) {
-          const signalStates = loadSignalLifecycleMap();
-          const stateEntries = Object.entries(signalStates).slice(-100);
-          if (stateEntries.length > 0) {
-            try {
-              instance.send(
-                {
-                  kind: 'signal_state_batch',
-                  states: Object.fromEntries(stateEntries),
-                },
-                evt.uid
-              );
-            } catch {
-              // ignore
-            }
+          if (!payload || typeof payload !== 'object') return;
+
+          if (payload.type === 'connected') {
+            handlers.onConnected?.({
+              channelId: cleanChannel,
+              onlineCount: typeof payload.onlineCount === 'number' ? payload.onlineCount : undefined,
+            });
+            return;
           }
-          const deletedKeys = loadDeletedMessageKeys(cleanChannel).slice(-120);
-          if (deletedKeys.length > 0) {
-            try {
-              instance.send(
-                {
-                  kind: 'delete_msg_batch',
-                  keys: deletedKeys,
-                },
-                evt.uid
-              );
-            } catch {
-              // ignore
-            }
-          }
-        }
-      });
 
-      instance.on('leave', (evt) => {
-        if (closed) return;
-        if (typeof evt.total === 'number') {
-          handlers.onPresenceChange?.(evt.total);
-        }
-      });
-
-      instance.on('error', (evt) => {
-        if (closed) return;
-        handlers.onError?.(evt?.message || 'Terjadi gangguan pada koneksi obrolan.');
-      });
-
-      instance.on('close', () => {
-        isConnected = false;
-        requestedSync = false;
-        if (closed) return;
-        handlers.onReconnecting?.();
-        scheduleReconnect();
-      });
-
-      instance.on('message', (evt: any) => {
-        if (closed || !evt) return;
-        const payload = evt.message !== undefined ? evt.message : evt;
-
-        if (payload && typeof payload === 'object') {
-          if (payload.kind === 'sync_req') {
-            if (evt.uid && evt.uid !== myUid && isConnected) {
-              const deletedKeys = loadDeletedMessageKeys(cleanChannel).slice(-120);
-              if (deletedKeys.length > 0) {
-                try {
-                  instance.send(
-                    {
-                      kind: 'delete_msg_batch',
-                      keys: deletedKeys,
-                    },
-                    evt.uid
-                  );
-                } catch {
-                  // ignore
-                }
-              }
-
-              const signalStates = loadSignalLifecycleMap();
-              const stateEntries = Object.entries(signalStates).slice(-100);
-              if (stateEntries.length > 0) {
-                try {
-                  instance.send(
-                    {
-                      kind: 'signal_state_batch',
-                      states: Object.fromEntries(stateEntries),
-                    },
-                    evt.uid
-                  );
-                } catch {
-                  // ignore
-                }
-              }
-
-              const cached = loadCachedMessages(cleanChannel).slice(-40);
-              if (cached.length > 0) {
-                const chunks = chunkMessagesForSync(cached, signalStates, 42000);
-                for (const batch of chunks) {
-                  try {
-                    instance.send({ kind: 'sync_res', messages: batch }, evt.uid);
-                  } catch {
-                    // ignore
-                  }
-                }
-              }
+          if (payload.type === 'presence') {
+            if (typeof payload.onlineCount === 'number') {
+              handlers.onPresenceChange?.(payload.onlineCount);
             }
             return;
           }
 
-          if (payload.kind === 'delete_msg' || payload.kind === 'delete_msg_batch') {
-            const rawKeys = Array.isArray(payload.keys)
-              ? payload.keys
-              : typeof payload.msgKey === 'string'
-                ? [payload.msgKey]
-                : [];
-            const cleanKeys = rawKeys
+          if (payload.type === 'chat:message' && payload.message) {
+            const msg = normalizeIncomingMessage(payload.message, cleanChannel);
+            if (!msg) return;
+            const deletedSet = new Set(loadDeletedMessageKeys(cleanChannel));
+            if (getMessageMatchKeys(msg).some((k) => deletedSet.has(k))) return;
+            if (msg.signal && msg.signalState) {
+              const sKey = msg.clientMsgId ? `cid:${msg.clientMsgId}` : `id:${String(msg.id)}`;
+              handlers.onSignalStateSync?.({ [sKey]: msg.signalState });
+            }
+            handlers.onMessage(msg);
+            return;
+          }
+
+          if (payload.type === 'chat:signal_state' && payload.signalKey && payload.state) {
+            const norm = normalizeSignalLifecycleState(payload.state);
+            if (norm) {
+              handlers.onSignalStateSync?.({ [String(payload.signalKey).slice(0, 120)]: norm });
+            }
+            return;
+          }
+
+          if (
+            (payload.type === 'chat:delete' || payload.type === 'chat:clear') &&
+            Array.isArray(payload.deletedKeys)
+          ) {
+            const cleanKeys = payload.deletedKeys
               .map((k: unknown) => String(k || '').trim().slice(0, 100))
               .filter(Boolean);
             if (cleanKeys.length > 0) {
@@ -1725,117 +1203,33 @@ export const ittyChatService = {
               saveCachedMessages(cleanChannel, cached);
               handlers.onDeleteMessages?.(cleanKeys);
             }
-            return;
           }
+        };
 
-          if (payload.kind === 'signal_state') {
-            const signalKey =
-              typeof payload.signalKey === 'string' ? payload.signalKey.slice(0, 120) : '';
-            const norm = normalizeSignalLifecycleState(payload.state);
-            const attachedSignal = normalizeSignalPayload(payload.signal);
-            if (signalKey && norm) {
-              // Terminal transitions via Itty Sockets must include verified signal price/time proof
-              if ((norm.status === 'tp' || norm.status === 'sl') && !attachedSignal) {
-                return;
-              }
-              if (isVerifiedTerminalSignalState(norm, attachedSignal)) {
-                handlers.onSignalStateSync?.({ [signalKey]: norm });
-              }
-            }
-            return;
+        socket.onclose = () => {
+          if (pingTimer) {
+            clearInterval(pingTimer);
+            pingTimer = null;
           }
+          if (closed) return;
+          handlers.onReconnecting?.();
+          scheduleReconnect();
+        };
 
-          if (
-            payload.kind === 'signal_state_batch' &&
-            payload.states &&
-            typeof payload.states === 'object'
-          ) {
-            const batch: Record<string, SignalLifecycleState> = {};
-            for (const [k, v] of Object.entries(payload.states as Record<string, unknown>)) {
-              const norm = normalizeSignalLifecycleState(v);
-              if (norm && isVerifiedTerminalSignalState(norm)) {
-                batch[String(k).slice(0, 120)] = norm;
-              }
-            }
-            if (Object.keys(batch).length > 0) {
-              handlers.onSignalStateSync?.(batch);
-            }
-            return;
-          }
-
-          if (payload.kind === 'sync_res' && Array.isArray(payload.messages)) {
-            const deletedSet = new Set(loadDeletedMessageKeys(cleanChannel));
-            const synced: ChatMessageItem[] = [];
-            const extractedStates: Record<string, SignalLifecycleState> = {};
-            for (const rawItem of payload.messages) {
-              const normalized = normalizeIncomingMessage(rawItem, cleanChannel);
-              if (normalized && !getMessageMatchKeys(normalized).some((k) => deletedSet.has(k))) {
-                if (normalized.signal) {
-                  if (
-                    normalized.signalState &&
-                    !isVerifiedTerminalSignalState(
-                      normalized.signalState,
-                      normalized.signal,
-                      normalized.createdAt
-                    )
-                  ) {
-                    normalized.signalState = { status: 'pending' };
-                  }
-                }
-                synced.push(normalized);
-                if (normalized.signal && normalized.signalState) {
-                  const sKey = normalized.clientMsgId
-                    ? `cid:${normalized.clientMsgId}`
-                    : `id:${String(normalized.id)}`;
-                  extractedStates[sKey] = normalized.signalState;
-                }
-              }
-            }
-            if (Object.keys(extractedStates).length > 0) {
-              handlers.onSignalStateSync?.(extractedStates);
-            }
-            if (synced.length > 0) {
-              handlers.onHistorySync?.(synced);
-            }
-            return;
-          }
-        }
-
-        const msg = normalizeIncomingMessage(payload, cleanChannel, {
-          uid: evt.uid,
-          alias: evt.alias,
-          date: evt.date,
-        });
-        if (msg) {
-          clearOutboxItem(msg.clientMsgId);
-          const deletedSet = new Set(loadDeletedMessageKeys(cleanChannel));
-          if (getMessageMatchKeys(msg).some((k) => deletedSet.has(k))) {
-            return;
-          }
-          if (msg.signal) {
-            // New incoming signal messages over P2P must never start as SL/TP
-            if (
-              !msg.signalState ||
-              msg.signalState.status === 'tp' ||
-              msg.signalState.status === 'sl' ||
-              !isVerifiedTerminalSignalState(msg.signalState, msg.signal, msg.createdAt)
-            ) {
-              msg.signalState = { status: 'pending' };
-            }
-            const sKey = msg.clientMsgId ? `cid:${msg.clientMsgId}` : `id:${String(msg.id)}`;
-            handlers.onSignalStateSync?.({ [sKey]: msg.signalState });
-          }
-          handlers.onMessage(msg);
-        }
-      });
+        socket.onerror = () => {
+          // Close event will trigger reconnect
+        };
+      } catch {
+        scheduleReconnect();
+      }
     };
 
     const handleOnlineOrVisible = () => {
       if (closed) return;
-      if (document.visibilityState === 'visible' && !isConnected) {
-        clearReconnectTimer();
+      if (document.visibilityState === 'visible' && (!ws || ws.readyState === WebSocket.CLOSED)) {
+        clearTimers();
         backoffMs = 1500;
-        socket?.open();
+        openSocket();
       }
     };
 
@@ -1844,11 +1238,11 @@ export const ittyChatService = {
       document.addEventListener('visibilitychange', handleOnlineOrVisible);
     }
 
-    initSocket();
+    openSocket();
 
     return {
       sendMessage: (params) => {
-        if (closed || !socket) return;
+        if (closed) return;
         const cleanText = params.text.trim().slice(0, 2000);
         const cleanImage = sanitizeChatImageDataUrl(params.imageDataUrl);
         const cleanSignal = normalizeSignalPayload(params.signal);
@@ -1857,12 +1251,8 @@ export const ittyChatService = {
         if (!cleanText && !cleanImage && !cleanSignal && !cleanSignalResult) return;
 
         const wirePayload: Record<string, any> = {
-          kind: 'chat',
           id: params.clientMsgId,
           clientMsgId: params.clientMsgId,
-          sender: params.isAdmin ? 'Admin' : (params.sender.trim() || 'Trader').slice(0, 40),
-          senderId: params.senderId.slice(0, 80),
-          ...(params.isAdmin ? { isAdmin: true } : {}),
           text: cleanText,
           imageDataUrl: cleanImage,
           signal: cleanSignal,
@@ -1873,40 +1263,25 @@ export const ittyChatService = {
           ...(params.threadRootId ? { threadRootId: params.threadRootId } : {}),
         };
 
-        pendingOutbox.set(params.clientMsgId, {
-          wirePayload,
-          attempts: 0,
-          timer: null,
-        });
-
-        void persistCommunityMessage(cleanChannel, wirePayload, params.specialCode).then((res) => {
-          if (res) {
-            params.onPersisted?.(res);
+        void persistCommunityMessage(cleanChannel, wirePayload).then((res) => {
+          if (closed) return;
+          if (!res || res.error) {
+            handlers.onSendFailed?.(params.clientMsgId, res?.error, res?.statusCode);
+            params.onPersisted?.(res || { error: 'Gagal menghubungi server.' });
+            return;
+          }
+          params.onPersisted?.(res);
+          if (res.message) {
+            handlers.onMessage(res.message);
           }
         });
-
-        if (isConnected) {
-          try {
-            socket.send(wirePayload);
-          } catch {
-            isConnected = false;
-            socket.open();
-          }
-        } else {
-          socket.open();
-        }
-        armOutboxRetry(params.clientMsgId);
       },
       sendSignalState: async (signalKey, state, signal) => {
-        if (closed || !socket) return null;
+        if (closed) return null;
         const norm = normalizeSignalLifecycleState(state);
         if (!signalKey || !norm) return null;
         const cleanKey = signalKey.slice(0, 120);
-
-        // Backend is the primary source of truth: persist & validate on server BEFORE broadcasting
         const serverRes = await persistCommunitySignalState(cleanChannel, cleanKey, norm);
-        if (closed) return serverRes;
-
         if (!serverRes) {
           recordSignalDiagnostic({
             signalKey: cleanKey,
@@ -1917,128 +1292,49 @@ export const ittyChatService = {
             reasonDetail: 'Server tidak terjangkau saat menyinkronkan status sinyal.',
             livePrice: norm.hitPrice,
             quoteTsIso: norm.closedAt || norm.activatedAt,
-            source: 'itty_sendSignalState',
+            source: 'community_sendSignalState',
           });
-          return null;
-        }
-
-        if (serverRes.status === 'ignored') {
-          recordSignalDiagnostic({
-            signalKey: cleanKey,
-            symbolCode: signal?.symbolCode || 'UNKNOWN',
-            side: signal?.side || 'BUY',
-            currentStatus: serverRes.state?.status || norm.status,
-            reasonCode: 'backend_sync_rejected',
-            reasonDetail: `Server menolak transisi ke ${norm.status}: ${serverRes.reason || 'ignored'}`,
-            livePrice: norm.hitPrice,
-            quoteTsIso: norm.closedAt || norm.activatedAt,
-            source: 'itty_sendSignalState',
-          });
-          return serverRes;
-        }
-
-        const canonicalState = serverRes.state || norm;
-        if (serverRes.status === 'success') {
-          if (!isConnected) {
-            pendingSignalStates.set(cleanKey, { state: canonicalState, signal });
-            socket?.open();
-          } else {
-            try {
-              socket?.send({
-                kind: 'signal_state',
-                signalKey: cleanKey,
-                state: canonicalState,
-                signal,
-              });
-            } catch {
-              pendingSignalStates.set(cleanKey, { state: canonicalState, signal });
-              isConnected = false;
-              socket?.open();
-            }
-          }
         }
         return serverRes;
       },
-      deleteMessages: (keys, senderId, specialCode, clearAll) => {
+      deleteMessages: async (keys, clearAll) => {
         const cleanKeys = keys.map((k) => String(k || '').trim().slice(0, 100)).filter(Boolean);
-        if (cleanKeys.length === 0 && !clearAll) return;
-        if (cleanKeys.length > 0) {
-          addDeletedMessageKeys(cleanChannel, cleanKeys);
-          for (const k of cleanKeys) {
-            if (k.startsWith('cid:')) {
-              clearOutboxItem(k.slice(4));
-            }
-          }
+        if (cleanKeys.length === 0 && !clearAll) return { ok: false };
+        const res = await persistCommunityDelete(cleanChannel, cleanKeys, clearAll);
+        if (res.ok && res.allDeletedKeys && res.allDeletedKeys.length > 0) {
+          addDeletedMessageKeys(cleanChannel, res.allDeletedKeys);
         }
-        void persistCommunityDelete(cleanChannel, cleanKeys, senderId, specialCode, clearAll).then(
-          (allDeleted) => {
-            if (allDeleted && allDeleted.length > 0) {
-              addDeletedMessageKeys(cleanChannel, allDeleted);
-            }
-          }
-        );
-        if (closed || !socket || cleanKeys.length === 0) return;
-        if (!isConnected) {
-          for (const k of cleanKeys) pendingDeletes.add(k);
-          socket.open();
-          return;
-        }
-        try {
-          socket.send({
-            kind: 'delete_msg_batch',
-            keys: cleanKeys.slice(0, 120),
-          });
-        } catch {
-          for (const k of cleanKeys) pendingDeletes.add(k);
-          isConnected = false;
-          socket.open();
-        }
+        return res;
       },
       requestSync: () => {
-        if (closed || !socket) return;
-        if (isConnected) {
-          try {
-            socket.send({ kind: 'sync_req' });
-          } catch {
-            isConnected = false;
-            socket.open();
-          }
-        } else {
-          socket.open();
+        if (closed) return;
+        if (!ws || ws.readyState === WebSocket.CLOSED) {
+          openSocket();
         }
       },
       reconnect: () => {
-        if (closed || !socket) return;
-        clearReconnectTimer();
+        if (closed) return;
+        clearTimers();
         backoffMs = 1500;
-        requestedSync = false;
-        if (isConnected) {
-          try {
-            socket.send({ kind: 'sync_req' });
-            flushOutbox();
-          } catch {
-            isConnected = false;
-            socket.open();
-          }
-        } else {
-          socket.open();
-        }
+        openSocket();
       },
       close: () => {
         closed = true;
-        isConnected = false;
-        clearReconnectTimer();
-        clearAllOutboxTimers();
+        clearTimers();
         if (typeof window !== 'undefined') {
           window.removeEventListener('online', handleOnlineOrVisible);
           document.removeEventListener('visibilitychange', handleOnlineOrVisible);
         }
-        try {
-          socket?.close();
-        } catch {
-          // ignore
+        if (ws) {
+          try {
+            ws.onopen = null;
+            ws.onmessage = null;
+            ws.onclose = null;
+            ws.onerror = null;
+            ws.close();
+          } catch {}
+          ws = null;
         }
-        socket = null;
       },
     };
   },

@@ -115,6 +115,8 @@ async function bootstrap() {
   }
 
   const { default: App } = await import('./App.tsx');
+  const { AuthProvider } = await import('./contexts/AuthContext.tsx');
+  const { AuthGate } = await import('./components/AuthGateView.tsx');
 
   const rootElement = document.getElementById('root');
   if (rootElement) {
@@ -122,7 +124,11 @@ async function bootstrap() {
     createRoot(rootElement).render(
       <StrictMode>
         <ErrorBoundary>
-          <App />
+          <AuthProvider>
+            <AuthGate>
+              <App />
+            </AuthGate>
+          </AuthProvider>
         </ErrorBoundary>
       </StrictMode>,
     );

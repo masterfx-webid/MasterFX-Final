@@ -131,7 +131,7 @@ import {
   CommunityTabMode,
   CommunityUnreadSnapshot,
   communityUnreadTracker,
-} from './services/ittyChatService';
+} from './services/communityChatService';
 import {
   isChartMtfIndicatorActive,
   migrateLegacySmcTimeframes,
@@ -139,6 +139,10 @@ import {
 import { updateDocumentSEO, TAB_SEO_CONFIGS } from './utils/seo';
 import { NotFoundPage } from './components/NotFoundPage';
 import { DonationView } from './components/DonationView';
+import { AdminDashboardView } from './components/AdminDashboardView';
+import { ProfileView } from './components/ProfileView';
+import { PlatformOverlays } from './components/PlatformOverlays';
+import { useAuth } from './contexts/AuthContext';
 import { CloudflareCreditExhaustedPopup } from './components/CloudflareCreditExhaustedPopup';
 import {
   fetchCloudflareUsage,
@@ -335,7 +339,11 @@ function calculate24hOpen(candlesList: Candle[], symbol: SymbolInfo, currentPric
 }
 
 export default function App() {
-  // Navigation State with URL sync: 'chart' | 'news' (contains Berita, Kalender, TV tabs) | 'journal' | 'messages' | '404'
+  const { appConfig, user } = useAuth();
+  useEffect(() => {
+    communityUnreadTracker.setCurrentUserId(user?.id ?? null);
+  }, [user?.id]);
+  // Navigation State with URL sync: 'chart' | 'news' (contains Berita, Kalender, TV tabs) | 'journal' | 'messages' | 'admin' | '404'
   const [activeTab, setActiveTab] = useState<NavigationTab>(() => {
     if (typeof window !== 'undefined') {
       const p = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -355,6 +363,8 @@ export default function App() {
       if (p.includes('/messages') || p.includes('/pesan')) return 'messages';
       if (p.includes('/account') || p.includes('/akun')) return 'account';
       if (p.includes('/donasi') || p.includes('/donation')) return 'donation';
+      if (p.includes('/profile') || p.includes('/profil')) return 'profile';
+      if (p === '/admin' || p.startsWith('/admin/')) return 'admin';
       if (p.length > 1 && !p.startsWith('/api') && !p.startsWith('/assets') && !p.startsWith('/public') && !p.startsWith('/src')) {
         return '404';
       }
@@ -508,7 +518,7 @@ export default function App() {
   const [isTodayNewsModalOpen, setIsTodayNewsModalOpen] = useState<boolean>(false);
   const [isAiAnalysisOpen, setIsAiAnalysisOpen] = useState<boolean>(false);
   const [isMessagesComposerFocused, setIsMessagesComposerFocused] = useState<boolean>(false);
-  const [isMessagesSettingsOpen, setIsMessagesSettingsOpen] = useState<boolean>(false);
+
   const [communityTabRequest, setCommunityTabRequest] = useState<{
     tab: CommunityTabMode;
     threadRootId?: string;
@@ -1243,6 +1253,14 @@ export default function App() {
           setActiveTab('donation');
           return;
         }
+        if (tabParam === 'profile' || tabParam === 'profil') {
+          setActiveTab('profile');
+          return;
+        }
+        if (tabParam === 'admin') {
+          setActiveTab('admin');
+          return;
+        }
       } catch {
         // ignore invalid deep link
       }
@@ -1372,6 +1390,8 @@ export default function App() {
       else if (p.includes('/messages') || p.includes('/pesan')) setActiveTab('messages');
       else if (p.includes('/account') || p.includes('/akun')) setActiveTab('account');
       else if (p.includes('/donasi') || p.includes('/donation')) setActiveTab('donation');
+      else if (p.includes('/profile') || p.includes('/profil')) setActiveTab('profile');
+      else if (p === '/admin' || p.startsWith('/admin/')) setActiveTab('admin');
       else if (p.length > 1 && !p.startsWith('/api') && !p.startsWith('/assets') && !p.startsWith('/public') && !p.startsWith('/src')) {
         setActiveTab('404');
       } else {
@@ -7240,7 +7260,6 @@ export default function App() {
     isTodayNewsModalOpen,
     isMetaTraderConnectOpen,
     isMessagesComposerFocused,
-    isMessagesSettingsOpen,
     isOnboardingOpen,
   ]);
 
@@ -7422,7 +7441,7 @@ export default function App() {
       ? (chartSettings?.showOHLCHeader ?? true)
         ? 'top-[calc(62px+max(8px,env(safe-area-inset-top,8px)))] sm:top-[calc(66px+max(8px,env(safe-area-inset-top,8px)))]'
         : 'top-[calc(34px+max(8px,env(safe-area-inset-top,8px)))] sm:top-[calc(38px+max(8px,env(safe-area-inset-top,8px)))]'
-      : activeTab === 'donation'
+      : activeTab === 'donation' || activeTab === 'profile' || activeTab === 'admin'
       ? 'top-[calc(52px+max(10px,env(safe-area-inset-top,10px)))] sm:top-[max(12px,env(safe-area-inset-top,12px))]'
       : 'top-[max(10px,env(safe-area-inset-top,10px))]';
 
@@ -7480,7 +7499,7 @@ export default function App() {
                 onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
                 hoveredCandle={hoveredCandle}
                 chartSettings={chartSettings}
-                onOpenPwaModal={pwa.isInstalled ? (pwa.hasUpdate ? pwa.updateApp : undefined) : pwa.openModal}
+                onOpenPwaModal={appConfig.menus.pwaInstall === false ? undefined : pwa.isInstalled ? (pwa.hasUpdate ? pwa.updateApp : undefined) : pwa.openModal}
                 isAppInstalled={pwa.isInstalled}
                 hasPwaUpdate={pwa.hasUpdate}
                 onUpdatePwa={pwa.updateApp}
@@ -7724,7 +7743,6 @@ export default function App() {
               currentSymbol={currentSymbol}
               livePrice={isHistoryReady && !isReplayActive ? livePrice : null}
               onComposerFocusChange={setIsMessagesComposerFocused}
-              onSettingsOpenChange={setIsMessagesSettingsOpen}
             />
           </div>
         )}
@@ -7781,6 +7799,25 @@ export default function App() {
         {activeTab === 'donation' && (
           <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
             <DonationView onBack={() => handleSelectTab('chart')} />
+          </div>
+        )}
+
+        {/* PROFIL & PENGATURAN ALA TRADINGVIEW */}
+        {activeTab === 'profile' && (
+          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
+            <ProfileView
+              onBack={() => handleSelectTab('chart')}
+              onNavigate={handleSelectTab}
+              chartSettings={chartSettings}
+              onUpdateChartSettings={handleUpdateChartSettings}
+            />
+          </div>
+        )}
+
+        {/* PANEL ADMIN & KENDALI APLIKASI */}
+        {activeTab === 'admin' && (
+          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
+            <AdminDashboardView onBack={() => handleSelectTab('chart')} />
           </div>
         )}
 
@@ -7934,6 +7971,7 @@ export default function App() {
                           onSelectTab={handleSelectTab}
                           isChartTab={true}
                           communityUnreadCount={communityUnread.totalUnreadCount}
+                          enabledMenus={appConfig.menus as unknown as Record<string, boolean>}
                         />
                       ) : undefined
                     }
@@ -7946,7 +7984,8 @@ export default function App() {
         )}
 
         {/* Flat Horizontal Mobile Bottom Navigation Bar - Unified into BottomBar on lg+ when in Chart view */}
-        {!isChartFullscreen &&
+        {activeTab !== 'admin' &&
+          !isChartFullscreen &&
           !(isPenMode && !isCutMode) &&
           !isPenToolbarOpen &&
           !chartToolSheetMode &&
@@ -7964,7 +8003,7 @@ export default function App() {
           !isAiSettingsOpen &&
           !selectedChartOrder &&
           !newOrderDraft &&
-          !(activeTab === 'messages' && (isMessagesComposerFocused || isMessagesSettingsOpen)) &&
+          !(activeTab === 'messages' && isMessagesComposerFocused) &&
           !isOnboardingOpen && (
             <div className={activeTab === 'chart' ? 'bg-transparent lg:hidden' : 'bg-transparent'}>
               <MobileBottomNav
@@ -7972,6 +8011,7 @@ export default function App() {
                 onSelectTab={handleSelectTab}
                 isChartTab={activeTab === 'chart'}
                 communityUnreadCount={communityUnread.totalUnreadCount}
+                enabledMenus={appConfig.menus as unknown as Record<string, boolean>}
               />
             </div>
           )}
@@ -8475,6 +8515,12 @@ export default function App() {
           preloadServer={preloadingIframeServer}
         />
       )}
+
+      {/* Global Platform Announcement Banner & Maintenance Screen */}
+      <PlatformOverlays
+        onOpenAdmin={() => handleSelectTab('admin')}
+        hideOnAdmin={activeTab === 'admin'}
+      />
     </div>
   );
 }

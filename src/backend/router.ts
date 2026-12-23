@@ -75,7 +75,6 @@ import {
   handlePostCommunityMessage,
   handlePostCommunitySignalState,
   handleDeleteCommunityMessages,
-  handleVerifyCommunitySpecialCode,
 } from './routes/community';
 import {
   handleVpsProvision,
@@ -113,6 +112,38 @@ import {
   handleTrakteerWebhook,
 } from './routes/trakteer';
 import { handleCloudflareUsage } from './routes/cloudflareAnalytics';
+import {
+  handleAuthMe,
+  handleAuthStatus,
+  handleBootstrapAdmin,
+  handleChangePassword,
+  handleGetPublicAppConfig,
+  handleLogin,
+  handleLogout,
+  handleRegister,
+  handleUpdateProfile,
+} from './routes/auth';
+import {
+  handleAdminAuditLogs,
+  handleAdminCreateAnnouncement,
+  handleAdminCreateUser,
+  handleAdminDatabaseSchemaSql,
+  handleAdminDatabaseStatus,
+  handleAdminDatabaseSync,
+  handleAdminDatabaseTest,
+  handleAdminDeleteAnnouncement,
+  handleAdminDeleteUser,
+  handleAdminGetSettings,
+  handleAdminListAnnouncements,
+  handleAdminListSessions,
+  handleAdminListUsers,
+  handleAdminOverview,
+  handleAdminRevokeSession,
+  handleAdminRevokeUserSessions,
+  handleAdminUpdateAnnouncement,
+  handleAdminUpdateSettings,
+  handleAdminUpdateUser,
+} from './routes/admin';
 
 export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionContext): Promise<Response> {
 
@@ -125,7 +156,10 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     if (
       pathname.startsWith('/api/ai/deatcode/') ||
       pathname.startsWith('/api/prexzy') ||
-      pathname === '/api/ai/chat'
+      pathname === '/api/ai/chat' ||
+      pathname.startsWith('/api/auth/') ||
+      pathname.startsWith('/api/admin/') ||
+      pathname === '/api/app-config'
     ) {
       return new Response(null, {
         status: 204,
@@ -147,6 +181,101 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
       runtime: typeof (globalThis as any).WebSocketPair !== 'undefined' ? 'cloudflare-worker' : 'standard-web',
       timestamp: new Date().toISOString(),
     });
+  }
+
+  // Public Platform Config (Menus, Maintenance Banner, Announcements, Plans)
+  if (pathname === '/api/app-config' && method === 'GET') {
+    return handleGetPublicAppConfig(req, env);
+  }
+
+  // Authentication & Account Routes
+  if (pathname === '/api/auth/status' && method === 'GET') {
+    return handleAuthStatus(req, env);
+  }
+  if (pathname === '/api/auth/bootstrap-admin' && method === 'POST') {
+    return handleBootstrapAdmin(req, env);
+  }
+  if (pathname === '/api/auth/register' && method === 'POST') {
+    return handleRegister(req, env);
+  }
+  if (pathname === '/api/auth/login' && method === 'POST') {
+    return handleLogin(req, env);
+  }
+  if (pathname === '/api/auth/logout' && method === 'POST') {
+    return handleLogout(req, env);
+  }
+  if (pathname === '/api/auth/me' && method === 'GET') {
+    return handleAuthMe(req, env);
+  }
+  if (pathname === '/api/auth/profile' && (method === 'PATCH' || method === 'PUT')) {
+    return handleUpdateProfile(req, env);
+  }
+  if (pathname === '/api/auth/password' && method === 'POST') {
+    return handleChangePassword(req, env);
+  }
+
+  // Admin Console Routes (RBAC Protected)
+  if (pathname === '/api/admin/overview' && method === 'GET') {
+    return handleAdminOverview(req, env);
+  }
+  if (pathname === '/api/admin/users' && method === 'GET') {
+    return handleAdminListUsers(req, url, env);
+  }
+  if (pathname === '/api/admin/users' && method === 'POST') {
+    return handleAdminCreateUser(req, env);
+  }
+  if (pathname.startsWith('/api/admin/users/') && pathname.endsWith('/revoke-sessions') && method === 'POST') {
+    const userId = decodeURIComponent(pathname.slice('/api/admin/users/'.length, -'/revoke-sessions'.length));
+    return handleAdminRevokeUserSessions(req, userId, env);
+  }
+  if (pathname.startsWith('/api/admin/users/') && (method === 'PATCH' || method === 'PUT')) {
+    const userId = decodeURIComponent(pathname.slice('/api/admin/users/'.length));
+    return handleAdminUpdateUser(req, userId, env);
+  }
+  if (pathname.startsWith('/api/admin/users/') && method === 'DELETE') {
+    const userId = decodeURIComponent(pathname.slice('/api/admin/users/'.length));
+    return handleAdminDeleteUser(req, userId, env);
+  }
+  if (pathname === '/api/admin/sessions' && method === 'GET') {
+    return handleAdminListSessions(req, env);
+  }
+  if (pathname === '/api/admin/sessions/revoke' && method === 'POST') {
+    return handleAdminRevokeSession(req, env);
+  }
+  if (pathname === '/api/admin/settings' && method === 'GET') {
+    return handleAdminGetSettings(req, env);
+  }
+  if (pathname === '/api/admin/settings' && (method === 'PUT' || method === 'PATCH')) {
+    return handleAdminUpdateSettings(req, env);
+  }
+  if (pathname === '/api/admin/announcements' && method === 'GET') {
+    return handleAdminListAnnouncements(req, env);
+  }
+  if (pathname === '/api/admin/announcements' && method === 'POST') {
+    return handleAdminCreateAnnouncement(req, env);
+  }
+  if (pathname.startsWith('/api/admin/announcements/') && (method === 'PATCH' || method === 'PUT')) {
+    const id = decodeURIComponent(pathname.slice('/api/admin/announcements/'.length));
+    return handleAdminUpdateAnnouncement(req, id, env);
+  }
+  if (pathname.startsWith('/api/admin/announcements/') && method === 'DELETE') {
+    const id = decodeURIComponent(pathname.slice('/api/admin/announcements/'.length));
+    return handleAdminDeleteAnnouncement(req, id, env);
+  }
+  if (pathname === '/api/admin/audit-logs' && method === 'GET') {
+    return handleAdminAuditLogs(req, url, env);
+  }
+  if (pathname === '/api/admin/database/status' && method === 'GET') {
+    return handleAdminDatabaseStatus(req, env);
+  }
+  if (pathname === '/api/admin/database/test' && method === 'POST') {
+    return handleAdminDatabaseTest(req, env);
+  }
+  if (pathname === '/api/admin/database/sync' && method === 'POST') {
+    return handleAdminDatabaseSync(req, env);
+  }
+  if (pathname === '/api/admin/database/schema-sql' && method === 'GET') {
+    return handleAdminDatabaseSchemaSql(req, env);
   }
 
   // MasterFX Official Social Links Management
@@ -184,9 +313,6 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   }
   if (pathname === '/api/community/signal-state' && method === 'POST') {
     return handlePostCommunitySignalState(req, env);
-  }
-  if (pathname === '/api/community/special-code' && method === 'POST') {
-    return handleVerifyCommunitySpecialCode(req, env);
   }
 
   // MasterFX Jurnal Trading (MT4 & MT5 REST Proxy & Session Management)

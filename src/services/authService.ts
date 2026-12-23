@@ -1,0 +1,299 @@
+import type {
+  AdminOverviewStats,
+  AdminSessionRow,
+  AppAnnouncement,
+  AppPlatformSettings,
+  AuditLogEntry,
+  AuthUser,
+  DatabaseStatusInfo,
+  PublicAppConfig,
+  UserRole,
+  UserStatus,
+} from '../types/auth';
+
+// Session token is kept strictly in memory (never written to localStorage/sessionStorage).
+let memoryBearerToken: string | null = null;
+
+export function setAuthMemoryToken(token: string | null): void {
+  memoryBearerToken = token && token.length > 0 ? token : null;
+}
+
+export function getAuthMemoryToken(): string | null {
+  return memoryBearerToken;
+}
+
+interface ApiEnvelope<T> {
+  status: 'success' | 'error';
+  message?: string;
+  data?: T;
+}
+
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers || {});
+  headers.set('X-Requested-With', 'MasterFX');
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (memoryBearerToken) {
+    headers.set('Authorization', `Bearer ${memoryBearerToken}`);
+  }
+
+  const res = await fetch(path, {
+    ...init,
+    headers,
+    credentials: 'include',
+    cache: 'no-store',
+  });
+
+  let payload: ApiEnvelope<T> | null = null;
+  try {
+    payload = (await res.json()) as ApiEnvelope<T>;
+  } catch {
+    payload = null;
+  }
+
+  if (!res.ok || !payload || payload.status === 'error') {
+    throw new Error(payload?.message || `Permintaan gagal (${res.status}).`);
+  }
+
+  return (payload.data as T) ?? ({} as T);
+}
+
+export const authApi = {
+  async getPublicConfig(): Promise<PublicAppConfig> {
+    return apiRequest<PublicAppConfig>('/api/app-config');
+  },
+
+  async getStatus(): Promise<{
+    needsAdminSetup: boolean;
+    allowRegistration: boolean;
+    dbEngine: 'mysql' | 'local-fallback';
+    dbConnected: boolean;
+    authenticated: boolean;
+    user: AuthUser | null;
+  }> {
+    return apiRequest('/api/auth/status');
+  },
+
+  async bootstrapAdmin(input: {
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+  }): Promise<{ user: AuthUser; token: string; expiresAt: string }> {
+    const data = await apiRequest<{ user: AuthUser; token: string; expiresAt: string }>(
+      '/api/auth/bootstrap-admin',
+      { method: 'POST', body: JSON.stringify(input) }
+    );
+    if (data.token) setAuthMemoryToken(data.token);
+    return data;
+  },
+
+  async register(input: {
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+    phone?: string;
+    country?: string;
+  }): Promise<{ user: AuthUser; token: string; expiresAt: string }> {
+    const data = await apiRequest<{ user: AuthUser; token: string; expiresAt: string }>(
+      '/api/auth/register',
+      { method: 'POST', body: JSON.stringify(input) }
+    );
+    if (data.token) setAuthMemoryToken(data.token);
+    return data;
+  },
+
+  async login(input: {
+    identifier: string;
+    password: string;
+  }): Promise<{ user: AuthUser; token: string; expiresAt: string }> {
+    const data = await apiRequest<{ user: AuthUser; token: string; expiresAt: string }>(
+      '/api/auth/login',
+      { method: 'POST', body: JSON.stringify(input) }
+    );
+    if (data.token) setAuthMemoryToken(data.token);
+    return data;
+  },
+
+  async logout(): Promise<void> {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+    } finally {
+      setAuthMemoryToken(null);
+    }
+  },
+
+  async updateProfile(patch: {
+    fullName?: string;
+    phone?: string | null;
+    country?: string | null;
+    bio?: string | null;
+    avatarUrl?: string | null;
+  }): Promise<{ user: AuthUser }> {
+    return apiRequest('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  async changePassword(input: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<{ ok: boolean }> {
+    return apiRequest('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+};
+
+export const adminApi = {
+  getOverview(): Promise<AdminOverviewStats> {
+    return apiRequest<AdminOverviewStats>('/api/admin/overview');
+  },
+
+  listUsers(params: {
+    search?: string;
+    role?: string;
+    status?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<{ users: AuthUser[]; total: number; page: number; pageSize: number }> {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set('search', params.search);
+    if (params.role) qs.set('role', params.role);
+    if (params.status) qs.set('status', params.status);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+    return apiRequest(`/api/admin/users?${qs.toString()}`);
+  },
+
+  createUser(input: {
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+    role: UserRole;
+    status: UserStatus;
+    phone?: string;
+    country?: string;
+    bio?: string;
+    emailVerified?: boolean;
+  }): Promise<{ user: AuthUser }> {
+    return apiRequest('/api/admin/users', { method: 'POST', body: JSON.stringify(input) });
+  },
+
+  updateUser(
+    id: string,
+    patch: Partial<{
+      fullName: string;
+      username: string;
+      email: string;
+      password: string;
+      role: UserRole;
+      status: UserStatus;
+      phone: string | null;
+      country: string | null;
+      bio: string | null;
+      emailVerified: boolean;
+    }>
+  ): Promise<{ user: AuthUser }> {
+    return apiRequest(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  deleteUser(id: string): Promise<{ deleted: boolean }> {
+    return apiRequest(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  revokeUserSessions(id: string): Promise<{ revokedCount: number }> {
+    return apiRequest(`/api/admin/users/${encodeURIComponent(id)}/revoke-sessions`, {
+      method: 'POST',
+    });
+  },
+
+  listSessions(): Promise<{ sessions: AdminSessionRow[] }> {
+    return apiRequest('/api/admin/sessions');
+  },
+
+  revokeSession(tokenPrefix: string): Promise<{ revoked: boolean }> {
+    return apiRequest('/api/admin/sessions/revoke', {
+      method: 'POST',
+      body: JSON.stringify({ tokenPrefix }),
+    });
+  },
+
+  getSettings(): Promise<{ settings: AppPlatformSettings }> {
+    return apiRequest('/api/admin/settings');
+  },
+
+  updateSettings(settings: AppPlatformSettings): Promise<{ settings: AppPlatformSettings }> {
+    return apiRequest('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ settings }),
+    });
+  },
+
+  listAnnouncements(): Promise<{ announcements: AppAnnouncement[] }> {
+    return apiRequest('/api/admin/announcements');
+  },
+
+  createAnnouncement(input: {
+    title: string;
+    body: string;
+    level: AppAnnouncement['level'];
+    targetRole: AppAnnouncement['targetRole'];
+    isActive: boolean;
+  }): Promise<{ announcement: AppAnnouncement }> {
+    return apiRequest('/api/admin/announcements', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateAnnouncement(
+    id: string,
+    patch: Partial<Pick<AppAnnouncement, 'title' | 'body' | 'level' | 'targetRole' | 'isActive'>>
+  ): Promise<{ announcement: AppAnnouncement }> {
+    return apiRequest(`/api/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  deleteAnnouncement(id: string): Promise<{ deleted: boolean }> {
+    return apiRequest(`/api/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  listAuditLogs(params: { search?: string; action?: string; limit?: number } = {}): Promise<{
+    logs: AuditLogEntry[];
+  }> {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set('search', params.search);
+    if (params.action) qs.set('action', params.action);
+    if (params.limit) qs.set('limit', String(params.limit));
+    return apiRequest(`/api/admin/audit-logs?${qs.toString()}`);
+  },
+
+  getDatabaseStatus(): Promise<{ database: DatabaseStatusInfo }> {
+    return apiRequest('/api/admin/database/status');
+  },
+
+  testDatabase(): Promise<{ database: DatabaseStatusInfo }> {
+    return apiRequest('/api/admin/database/test', { method: 'POST' });
+  },
+
+  syncDatabaseSchema(): Promise<{ database: DatabaseStatusInfo }> {
+    return apiRequest('/api/admin/database/sync', { method: 'POST' });
+  },
+
+  getDatabaseSchemaSql(): Promise<{ sql: string }> {
+    return apiRequest('/api/admin/database/schema-sql');
+  },
+};
