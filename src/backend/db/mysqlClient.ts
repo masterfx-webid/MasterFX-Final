@@ -688,7 +688,7 @@ function getAuthKv(
   env?: Env
 ): { get: (k: string, t?: 'text' | 'json') => Promise<any>; put: (k: string, v: string) => Promise<void> } | null {
   if (!env) return null;
-  const kv = env.AUTH_KV || env.COMMUNITY_KV || env.TRAKTEER_KV;
+  const kv = env.AUTH_KV || env.COMMUNITY_KV;
   if (kv && typeof kv.get === 'function' && typeof kv.put === 'function') return kv;
   return null;
 }

@@ -510,7 +510,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
           {/* Donation Menu Action Button */}
           {onOpenDonation && (
             <button
-              id="btn_header_trakteer_donasi"
+              id="btn_header_donasi"
               type="button"
               onClick={onOpenDonation}
               title="Buka Halaman Donasi Komunitas MasterFX"

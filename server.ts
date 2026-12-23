@@ -36,7 +36,9 @@ async function expressToWebRequest(req: express.Request, signal?: AbortSignal): 
   const method = req.method.toUpperCase();
   let body: any = null;
   if (method !== 'GET' && method !== 'HEAD') {
-    if (req.body) {
+    if (Buffer.isBuffer(req.body)) {
+      body = req.body;
+    } else if (req.body) {
       body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
     }
   }
@@ -148,6 +150,8 @@ async function startServer() {
     HOST = hostArgEq.split('=')[1] || HOST;
   }
 
+  // Preserve raw bytes on PayQRIS webhook for HMAC-SHA256 X-Signature verification
+  app.use('/api/payqris/webhook', express.raw({ type: '*/*', limit: '64kb' }));
   app.use(express.json({ limit: '2mb' }));
 
   // Health check endpoint
@@ -163,8 +167,8 @@ async function startServer() {
     APP_URL: process.env.APP_URL,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     MRPC_API_KEY: process.env.MRPC_API_KEY,
-    TRAKTEER_API_KEY: process.env.TRAKTEER_API_KEY,
-    TRAKTEER_WEBHOOK_TOKEN: process.env.TRAKTEER_WEBHOOK_TOKEN,
+    PAYQRIS_API_KEY: process.env.PAYQRIS_API_KEY,
+    PAYQRIS_WEBHOOK_SECRET: process.env.PAYQRIS_WEBHOOK_SECRET,
     CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
     CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
     CLOUDFLARE_ZONE_ID: process.env.CLOUDFLARE_ZONE_ID,

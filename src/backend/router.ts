@@ -114,10 +114,13 @@ import {
   handleSendTestNotification,
 } from './routes/notifications';
 import {
-  handleTrakteerCheckout,
-  handleTrakteerSummary,
-  handleTrakteerWebhook,
-} from './routes/trakteer';
+  handlePayqrisCancelInvoice,
+  handlePayqrisCreateInvoice,
+  handlePayqrisInvoiceStatus,
+  handlePayqrisQrProxy,
+  handlePayqrisSummary,
+  handlePayqrisWebhook,
+} from './routes/payqris';
 import { handleCloudflareUsage } from './routes/cloudflareAnalytics';
 import {
   handleAuthMe,
@@ -489,15 +492,35 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleSendTestNotification(req, url, env);
   }
 
-  // Trakteer Public API Summary & Official Webhook Integration
-  if (pathname === '/api/trakteer/summary' && (method === 'GET' || method === 'HEAD')) {
-    return handleTrakteerSummary(req, url, env, ctx);
+  // PayQRIS Dynamic QRIS Payment Gateway & Webhook Integration
+  if (pathname === '/api/payqris/summary' && (method === 'GET' || method === 'HEAD')) {
+    return handlePayqrisSummary(req, url, env, ctx);
   }
-  if (pathname === '/api/trakteer/webhook' && method === 'POST') {
-    return handleTrakteerWebhook(req, env, ctx);
+  if (pathname === '/api/payqris/webhook' && method === 'POST') {
+    return handlePayqrisWebhook(req, env, ctx);
   }
-  if (pathname === '/api/trakteer/checkout' && method === 'POST') {
-    return handleTrakteerCheckout(req, env);
+  if (pathname === '/api/payqris/invoices' && method === 'POST') {
+    return handlePayqrisCreateInvoice(req, url, env);
+  }
+  if (pathname === '/api/payqris/status' && method === 'GET') {
+    return handlePayqrisInvoiceStatus(req, url, env);
+  }
+  if (pathname === '/api/payqris/cancel' && method === 'POST') {
+    return handlePayqrisCancelInvoice(req, url, env);
+  }
+  if (pathname.startsWith('/api/payqris/invoices/') && pathname.endsWith('/cancel') && method === 'POST') {
+    const id = decodeURIComponent(
+      pathname.slice('/api/payqris/invoices/'.length, -'/cancel'.length)
+    );
+    return handlePayqrisCancelInvoice(req, url, env, id);
+  }
+  if (pathname.startsWith('/api/payqris/invoices/') && method === 'GET') {
+    const id = decodeURIComponent(pathname.slice('/api/payqris/invoices/'.length));
+    return handlePayqrisInvoiceStatus(req, url, env, id);
+  }
+  if (pathname.startsWith('/api/payqris/qr/') && (method === 'GET' || method === 'HEAD')) {
+    const refId = decodeURIComponent(pathname.slice('/api/payqris/qr/'.length));
+    return handlePayqrisQrProxy(req, refId);
   }
 
   // Cloudflare GraphQL Analytics Usage & Remaining Credit Integration

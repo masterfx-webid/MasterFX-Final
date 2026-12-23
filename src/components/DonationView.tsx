@@ -5,28 +5,30 @@ import {
   Copy,
   Check,
   Share2,
-  ArrowUpRight,
   RefreshCw,
   Eye,
   EyeOff,
-  Minus,
-  Plus,
   Loader2,
   CheckCircle2,
-  CreditCard,
+  QrCode,
   ShieldCheck,
+  Clock,
+  Download,
+  XCircle,
+  AlertCircle,
 } from 'lucide-react';
 import {
-  createTrakteerCheckout,
-  fetchTrakteerSummary,
-  isValidTrakteerCheckoutUrl,
-  TRAKTEER_PAYMENT_METHODS,
-  TRAKTEER_UNIT_NAME,
-  TRAKTEER_UNIT_PRICE_IDR,
-  type TrakteerCheckoutResponse,
-  type TrakteerPaymentMethodId,
-  type TrakteerSummaryResponse,
-} from '../services/trakteerService';
+  cancelPayqrisInvoice,
+  createPayqrisInvoice,
+  DONATION_AMOUNT_PRESETS,
+  fetchPayqrisInvoiceStatus,
+  fetchPayqrisSummary,
+  isSafePayqrisQrUrl,
+  MAX_DONATION_IDR,
+  MIN_DONATION_IDR,
+  type PayqrisInvoice,
+  type PayqrisSummaryResponse,
+} from '../services/payqrisService';
 import { useAuth } from '../contexts/AuthContext';
 import {
   BTN_INACTIVE_FINTECH,
@@ -44,7 +46,7 @@ export interface DonationViewProps {
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const QUANTITY_PRESETS = [1, 5, 10, 25, 50, 100];
+const POLL_INTERVAL_MS = 5_000;
 const INDONESIAN_SHORT_MONTHS = [
   'Jan',
   'Feb',
@@ -128,6 +130,13 @@ function formatWibDateTime(iso: string): string {
   return `${day} ${mon} · ${hh}:${mm} WIB`;
 }
 
+function formatCountdown(remainingMs: number): string {
+  const clamped = Math.max(0, Math.floor(remainingMs / 1000));
+  const mm = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const ss = String(clamped % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
 async function copyTextToClipboard(text: string): Promise<boolean> {
   if (!text) return false;
   try {
@@ -184,28 +193,30 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [sharedStatus, setSharedStatus] = useState<'idle' | 'copied' | 'shared'>('idle');
   const [hideBalance, setHideBalance] = useState(false);
-  const [summary, setSummary] = useState<TrakteerSummaryResponse | null>(null);
+  const [summary, setSummary] = useState<PayqrisSummaryResponse | null>(null);
   const [isLoadingSummary, setIsLoadingSummary] = useState<boolean>(true);
   const [isRefreshingSummary, setIsRefreshingSummary] = useState<boolean>(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
 
-  // Inline Trakteer Payment Gateway state
-  const [quantity, setQuantity] = useState<number>(1);
+  // PayQRIS dynamic QRIS form & invoice state
+  const [amountInput, setAmountInput] = useState<string>('25000');
   const [supporterName, setSupporterName] = useState<string>(() => user?.fullName || user?.username || '');
   const [supportMessage, setSupportMessage] = useState<string>('');
-  const [paymentMethod, setPaymentMethod] = useState<TrakteerPaymentMethodId>('qris');
-  const [checkoutBusy, setCheckoutBusy] = useState<boolean>(false);
+  const [creatingInvoice, setCreatingInvoice] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [activeCheckout, setActiveCheckout] = useState<TrakteerCheckoutResponse | null>(null);
-  const [knownOrderIdsBeforeCheckout, setKnownOrderIdsBeforeCheckout] = useState<string[]>([]);
-  const [verifyState, setVerifyState] = useState<'idle' | 'checking' | 'found' | 'pending'>('idle');
-  const [verifiedMessage, setVerifiedMessage] = useState<string | null>(null);
+  const [activeInvoice, setActiveInvoice] = useState<PayqrisInvoice | null>(null);
+  const [qrImgSrc, setQrImgSrc] = useState<string | null>(null);
+  const [qrImgFailed, setQrImgFailed] = useState<boolean>(false);
+  const [checkingStatus, setCheckingStatus] = useState<boolean>(false);
+  const [cancellingInvoice, setCancellingInvoice] = useState<boolean>(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState<boolean>(false);
+  const [copiedPayAmount, setCopiedPayAmount] = useState<boolean>(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     if (!supporterName && (user?.fullName || user?.username)) {
       setSupporterName(user.fullName || user.username);
     }
-    // Only fill once when user loads and input is empty
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.fullName, user?.username]);
 
@@ -257,7 +268,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
     setSummaryError(null);
 
     try {
-      const data = await fetchTrakteerSummary(forceRefresh, signal);
+      const data = await fetchPayqrisSummary(forceRefresh, signal);
       if (!signal?.aborted) {
         setConfiguredAppOrigin(data.configuredOrigin, data.platformOrigin);
         setSummary(data);
@@ -284,6 +295,95 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
     };
   }, [loadSummary]);
 
+  // Select safe QR image URL (prefer same-origin proxy for seamless rendering & download)
+  useEffect(() => {
+    if (!activeInvoice) {
+      setQrImgSrc(null);
+      setQrImgFailed(false);
+      return;
+    }
+    setQrImgFailed(false);
+    if (activeInvoice.qrProxyUrl && isSafePayqrisQrUrl(activeInvoice.qrProxyUrl)) {
+      setQrImgSrc(activeInvoice.qrProxyUrl);
+    } else if (activeInvoice.qrisImageUrl && isSafePayqrisQrUrl(activeInvoice.qrisImageUrl)) {
+      setQrImgSrc(activeInvoice.qrisImageUrl);
+    } else {
+      setQrImgSrc(null);
+    }
+  }, [activeInvoice?.invoiceId, activeInvoice?.qrProxyUrl, activeInvoice?.qrisImageUrl]);
+
+  // Countdown timer while invoice is PENDING
+  useEffect(() => {
+    if (!activeInvoice || activeInvoice.status !== 'PENDING') return;
+    const tick = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(tick);
+  }, [activeInvoice?.invoiceId, activeInvoice?.status]);
+
+  // Automatic status polling while invoice is PENDING
+  useEffect(() => {
+    if (!activeInvoice || activeInvoice.status !== 'PENDING') return;
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const poll = async () => {
+      try {
+        const latest = await fetchPayqrisInvoiceStatus(
+          {
+            invoiceId: activeInvoice.invoiceId,
+            referenceId: activeInvoice.referenceId,
+          },
+          controller.signal
+        );
+        if (cancelled) return;
+        setActiveInvoice((prev) => {
+          if (!prev || prev.invoiceId !== latest.invoiceId) return latest;
+          if (prev.status === latest.status && prev.paidAt === latest.paidAt) return prev;
+          return latest;
+        });
+        if (latest.status === 'PAID') {
+          void loadSummary(true);
+        }
+      } catch {
+        // Silent retry on next poll tick
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void poll();
+    }, POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [activeInvoice?.invoiceId, activeInvoice?.referenceId, activeInvoice?.status, loadSummary]);
+
+  const parsedAmount = useMemo(() => {
+    const digits = amountInput.replace(/[^\d]/g, '');
+    if (!digits) return 0;
+    const num = Number(digits);
+    return Number.isFinite(num) ? Math.round(num) : 0;
+  }, [amountInput]);
+
+  const remainingMs = useMemo(() => {
+    if (!activeInvoice?.expiredAt) return null;
+    const expiresMs = Date.parse(activeInvoice.expiredAt);
+    if (!Number.isFinite(expiresMs)) return null;
+    return expiresMs - nowMs;
+  }, [activeInvoice?.expiredAt, nowMs]);
+
+  const effectiveStatus = useMemo(() => {
+    if (!activeInvoice) return null;
+    if (activeInvoice.status === 'PENDING' && remainingMs !== null && remainingMs <= 0) {
+      return 'EXPIRED';
+    }
+    return activeInvoice.status;
+  }, [activeInvoice, remainingMs]);
+
   const triggerHaptic = () => {
     try {
       if (typeof window !== 'undefined' && 'vibrate' in navigator) {
@@ -305,79 +405,114 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
     gatewayCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const updateQuantity = (next: number) => {
-    const clamped = Math.max(1, Math.min(500, Math.round(next || 1)));
-    setQuantity(clamped);
+  const handleAmountChange = (raw: string) => {
+    const digits = raw.replace(/[^\d]/g, '').slice(0, 7);
+    setAmountInput(digits);
+    setCheckoutError(null);
   };
 
-  const selectedMethodLabel = useMemo(
-    () => TRAKTEER_PAYMENT_METHODS.find((m) => m.id === paymentMethod)?.label || 'QRIS',
-    [paymentMethod]
-  );
-
-  const totalAmountPreview = quantity * TRAKTEER_UNIT_PRICE_IDR;
-
-  const handleCreateCheckout = async (e: React.FormEvent) => {
+  const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     triggerHaptic();
     setCheckoutError(null);
-    setVerifyState('idle');
-    setVerifiedMessage(null);
-    setCheckoutBusy(true);
 
-    try {
-      const priorIds = (summary?.recentSupports || []).map((item) => item.orderId);
-      const res = await createTrakteerCheckout({
-        quantity,
-        supporterName: supporterName.trim() || undefined,
-        supportMessage: supportMessage.trim() || undefined,
-        paymentMethod,
-      });
-      setKnownOrderIdsBeforeCheckout(priorIds);
-      setActiveCheckout(res);
-    } catch (err: any) {
-      setCheckoutError(err?.message || 'Gagal menyiapkan pembayaran Trakteer.');
-    } finally {
-      setCheckoutBusy(false);
-    }
-  };
-
-  const handleVerifyPayment = async () => {
-    if (!activeCheckout) return;
-    triggerHaptic();
-    setVerifyState('checking');
-    setVerifiedMessage(null);
-
-    const latest = await loadSummary(true);
-    if (!latest) {
-      setVerifyState('pending');
-      setVerifiedMessage('Gagal memeriksa transaksi sementara. Silakan coba beberapa saat lagi.');
-      return;
-    }
-
-    const beforeSet = new Set(knownOrderIdsBeforeCheckout);
-    const newlyReceived = latest.recentSupports.find((item) => !beforeSet.has(item.orderId));
-
-    if (newlyReceived) {
-      setVerifyState('found');
-      setVerifiedMessage(
-        `Terima kasih, ${newlyReceived.supporterName}! Donasi Rp ${formatNumericIdr(newlyReceived.amountIdr)} telah tercatat.`
+    if (
+      !Number.isInteger(parsedAmount) ||
+      parsedAmount < MIN_DONATION_IDR ||
+      parsedAmount > MAX_DONATION_IDR
+    ) {
+      setCheckoutError(
+        `Masukkan nominal antara Rp ${formatNumericIdr(MIN_DONATION_IDR)} sampai Rp ${formatNumericIdr(MAX_DONATION_IDR)}.`
       );
       return;
     }
 
-    setVerifyState('pending');
-    setVerifiedMessage(
-      'Transaksi baru belum tercatat di API/Webhook Trakteer. Jika baru saja membayar, tunggu beberapa detik lalu tekan Cek Status lagi.'
-    );
+    setCreatingInvoice(true);
+    try {
+      const invoice = await createPayqrisInvoice({
+        amount: parsedAmount,
+        supporterName: supporterName.trim() || undefined,
+        supportMessage: supportMessage.trim() || undefined,
+      });
+      setActiveInvoice(invoice);
+      setConfirmCancelOpen(false);
+      setNowMs(Date.now());
+    } catch (err: any) {
+      setCheckoutError(err?.message || 'Gagal membuat QRIS pembayaran.');
+    } finally {
+      setCreatingInvoice(false);
+    }
   };
 
-  const handleResetCheckout = () => {
+  const handleCheckStatusNow = async () => {
+    if (!activeInvoice) return;
     triggerHaptic();
-    setActiveCheckout(null);
+    setCheckingStatus(true);
     setCheckoutError(null);
-    setVerifyState('idle');
-    setVerifiedMessage(null);
+    try {
+      const latest = await fetchPayqrisInvoiceStatus({
+        invoiceId: activeInvoice.invoiceId,
+        referenceId: activeInvoice.referenceId,
+      });
+      setActiveInvoice(latest);
+      if (latest.status === 'PAID') {
+        void loadSummary(true);
+      }
+    } catch (err: any) {
+      setCheckoutError(err?.message || 'Gagal memeriksa status pembayaran.');
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
+
+  const handleCancelInvoice = async () => {
+    if (!activeInvoice) return;
+    triggerHaptic();
+    setCancellingInvoice(true);
+    setCheckoutError(null);
+    try {
+      const cancelled = await cancelPayqrisInvoice(activeInvoice.invoiceId);
+      setConfirmCancelOpen(false);
+      if (cancelled) {
+        setActiveInvoice(cancelled);
+      } else {
+        setActiveInvoice((prev) => (prev ? { ...prev, status: 'CANCELLED' } : prev));
+      }
+    } catch (err: any) {
+      setCheckoutError(err?.message || 'Gagal membatalkan transaksi.');
+    } finally {
+      setCancellingInvoice(false);
+    }
+  };
+
+  const handleResetInvoice = () => {
+    triggerHaptic();
+    setActiveInvoice(null);
+    setCheckoutError(null);
+    setConfirmCancelOpen(false);
+    setCopiedPayAmount(false);
+  };
+
+  const handleCopyPayAmount = async () => {
+    if (!activeInvoice) return;
+    triggerHaptic();
+    const ok = await copyTextToClipboard(String(activeInvoice.payAmountIdr));
+    if (ok) {
+      setCopiedPayAmount(true);
+      window.setTimeout(() => setCopiedPayAmount(false), 2000);
+    }
+  };
+
+  const handleQrImageError = () => {
+    if (
+      activeInvoice?.qrisImageUrl &&
+      qrImgSrc !== activeInvoice.qrisImageUrl &&
+      isSafePayqrisQrUrl(activeInvoice.qrisImageUrl)
+    ) {
+      setQrImgSrc(activeInvoice.qrisImageUrl);
+      return;
+    }
+    setQrImgFailed(true);
   };
 
   const handleCopyLink = async () => {
@@ -410,7 +545,6 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
         if (err?.name === 'AbortError') {
           return;
         }
-        // fallback to clipboard
       }
     }
 
@@ -617,7 +751,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
             </div>
           </section>
 
-          {/* 2. INLINE TRAKTEER PAYMENT GATEWAY CARD (REPLACES POPUP OVERLAY) */}
+          {/* 2. PAYQRIS IN-APP DYNAMIC QRIS PAYMENT GATEWAY CARD */}
           <section
             ref={gatewayCardRef}
             id="donation_gateway_card"
@@ -626,127 +760,87 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
           >
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
               <div className="flex items-center gap-2 min-w-0">
-                <CreditCard className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
+                <QrCode className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                 <div className="min-w-0">
                   <h2
                     id="donation-gateway-heading"
                     className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200 truncate"
                   >
-                    Pembayaran Donasi · Trakteer
+                    Pembayaran QRIS Otomatis
                   </h2>
                   <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                    {TRAKTEER_UNIT_NAME} · Rp {formatNumericIdr(TRAKTEER_UNIT_PRICE_IDR)} / unit
+                    Scan langsung dari semua e-wallet & m-banking · PayQRIS
                   </p>
                 </div>
               </div>
               <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-neutral-500 dark:text-neutral-400 shrink-0">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#059669] dark:text-[#34d399]" />
-                <span>Resmi</span>
+                <span>Otomatis</span>
               </span>
             </div>
 
-            {!activeCheckout ? (
-              <form onSubmit={handleCreateCheckout} className="space-y-4">
-                {/* Total Preview + Unit Stepper */}
+            {summary && !summary.configured && !activeInvoice && (
+              <div
+                role="status"
+                className="px-3.5 py-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-xs leading-relaxed text-amber-800 dark:text-amber-200 flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  Gateway QRIS belum aktif. Tambahkan <strong className="font-mono-num">PAYQRIS_API_KEY</strong> dan{' '}
+                  <strong className="font-mono-num">PAYQRIS_WEBHOOK_SECRET</strong> pada pengaturan environment server untuk mengaktifkan pembuatan QR otomatis.
+                </span>
+              </div>
+            )}
+
+            {!activeInvoice ? (
+              <form onSubmit={handleCreateInvoice} className="space-y-4">
+                {/* Nominal Input + Preset Chips */}
                 <div className="rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 p-4 space-y-3.5">
-                  <div className="text-center">
-                    <span className="block text-[10px] font-mono-num uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                      Total Donasi
-                    </span>
-                    <div className="mt-1 inline-flex items-baseline gap-1.5">
-                      <span className="text-base font-bold font-mono-num text-neutral-500 dark:text-neutral-400">
+                  <div>
+                    <label
+                      htmlFor="donation_amount_input"
+                      className="block text-[10px] font-mono-num font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 text-center mb-2"
+                    >
+                      Nominal Donasi (Rp)
+                    </label>
+                    <div className="relative max-w-xs mx-auto">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-bold font-mono-num text-neutral-500 dark:text-neutral-400 pointer-events-none">
                         Rp
                       </span>
-                      <span className="text-3xl sm:text-4xl font-black font-mono-num tabular-nums tracking-tight text-[#131722] dark:text-white">
-                        {formatNumericIdr(totalAmountPreview)}
-                      </span>
+                      <input
+                        id="donation_amount_input"
+                        type="text"
+                        inputMode="numeric"
+                        value={parsedAmount > 0 ? formatNumericIdr(parsedAmount) : ''}
+                        onChange={(e) => handleAmountChange(e.target.value)}
+                        placeholder="25.000"
+                        className="w-full h-13 pl-11 pr-4 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-2xl sm:text-3xl font-black font-mono-num tabular-nums text-center text-[#131722] dark:text-white outline-none focus:border-[#ea580c] dark:focus:border-[#fb923c] transition-colors"
+                      />
                     </div>
-                  </div>
-
-                  <div className="flex items-center justify-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => updateQuantity(quantity - 1)}
-                      disabled={quantity <= 1}
-                      aria-label="Kurangi jumlah unit"
-                      className="w-10 h-10 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-white dark:bg-[#131722] flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </button>
-                    <input
-                      id="donation_qty_input"
-                      type="number"
-                      min={1}
-                      max={500}
-                      inputMode="numeric"
-                      value={quantity}
-                      onChange={(e) => updateQuantity(parseInt(e.target.value, 10))}
-                      aria-label="Jumlah unit donasi"
-                      className="w-24 h-10 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-center text-base font-black font-mono-num tabular-nums outline-none focus:border-[#ea580c] dark:focus:border-[#fb923c]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => updateQuantity(quantity + 1)}
-                      disabled={quantity >= 500}
-                      aria-label="Tambah jumlah unit"
-                      className="w-10 h-10 rounded-xl bg-[#ea580c] hover:bg-[#dc4e07] text-white flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
+                    <p className="text-[10.5px] text-center text-neutral-500 dark:text-neutral-400 mt-1.5 font-mono-num">
+                      Min Rp {formatNumericIdr(MIN_DONATION_IDR)} · Maks Rp {formatNumericIdr(MAX_DONATION_IDR)}
+                    </p>
                   </div>
 
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                    {QUANTITY_PRESETS.map((preset) => {
-                      const selected = quantity === preset;
+                    {DONATION_AMOUNT_PRESETS.map((preset) => {
+                      const selected = parsedAmount === preset;
                       return (
                         <button
                           key={preset}
                           type="button"
                           onClick={() => {
                             triggerHaptic();
-                            setQuantity(preset);
+                            setAmountInput(String(preset));
+                            setCheckoutError(null);
                           }}
-                          className={`h-8 rounded-lg border text-[11px] font-bold font-mono-num transition-colors cursor-pointer whitespace-nowrap ${
+                          className={`h-9 rounded-lg border text-[11px] font-bold font-mono-num transition-colors cursor-pointer whitespace-nowrap ${
                             selected
                               ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
                               : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-neutral-600 dark:text-neutral-300 hover:border-neutral-400 dark:hover:border-neutral-500'
                           }`}
                         >
-                          {preset} Unit
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Payment Method Picker */}
-                <div>
-                  <span className={labelCls}>Metode Pembayaran</span>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {TRAKTEER_PAYMENT_METHODS.map((method) => {
-                      const active = paymentMethod === method.id;
-                      return (
-                        <button
-                          key={method.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => {
-                            triggerHaptic();
-                            setPaymentMethod(method.id);
-                          }}
-                          className={`px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer min-w-0 ${
-                            active
-                              ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#131722] dark:text-white'
-                              : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-bold truncate">{method.label}</span>
-                            {active && <Check className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />}
-                          </div>
-                          <span className="block text-[10px] opacity-65 truncate mt-0.5">
-                            {method.desc}
-                          </span>
+                          {preset >= 1000 ? `${preset / 1000}rb` : preset}
                         </button>
                       );
                     })}
@@ -795,113 +889,264 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                 )}
 
                 <button
-                  id="btn_donation_create_checkout"
+                  id="btn_donation_create_qris"
                   type="submit"
-                  disabled={checkoutBusy}
-                  className={`w-full min-h-[48px] rounded-xl px-4 py-3 flex items-center justify-center gap-2 text-xs sm:text-[13px] font-extrabold uppercase tracking-wider whitespace-nowrap cursor-pointer active:scale-[0.99] transition-all disabled:opacity-60 ${BTN_PRIMARY_FINTECH}`}
+                  disabled={creatingInvoice || parsedAmount < MIN_DONATION_IDR || parsedAmount > MAX_DONATION_IDR}
+                  className={`w-full min-h-[48px] rounded-xl px-4 py-3 flex items-center justify-center gap-2 text-xs sm:text-[13px] font-extrabold uppercase tracking-wider whitespace-nowrap cursor-pointer active:scale-[0.99] transition-all disabled:opacity-50 disabled:cursor-not-allowed ${BTN_PRIMARY_FINTECH}`}
                 >
-                  {checkoutBusy ? (
+                  {creatingInvoice ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                      <span>Menyiapkan Pembayaran...</span>
+                      <span>Membuat Kode QRIS...</span>
                     </>
                   ) : (
                     <>
-                      <HandHeart className="w-4 h-4 shrink-0" />
-                      <span>Lanjutkan Pembayaran · Rp {formatNumericIdr(totalAmountPreview)}</span>
+                      <QrCode className="w-4 h-4 shrink-0" />
+                      <span>
+                        Buat QRIS · Rp {formatNumericIdr(parsedAmount)}
+                      </span>
                     </>
                   )}
                 </button>
 
                 <p className="text-[11px] leading-relaxed text-[#737373] dark:text-[#8a8a8a] text-center">
-                  Pembayaran diproses aman melalui halaman resmi Trakteer ({selectedMethodLabel}) dan
-                  otomatis tersinkron ke daftar mutasi melalui API & Webhook Trakteer.
+                  Kode QRIS dinamis tampil langsung di halaman ini tanpa keluar aplikasi. Sistem menambahkan kode unik otomatis agar pembayaran langsung terverifikasi.
                 </p>
               </form>
-            ) : (
+            ) : effectiveStatus === 'PAID' ? (
               <div className="space-y-4">
-                <div className="rounded-2xl border border-[#ea580c]/30 bg-[#ea580c]/5 p-4 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-neutral-500 dark:text-neutral-400">Nominal</span>
-                    <span className="font-black font-mono-num text-sm text-[#131722] dark:text-white">
-                      {activeCheckout.quantity} Unit · Rp {formatNumericIdr(activeCheckout.amountIdr)}
+                <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/80 dark:bg-emerald-950/30 p-5 text-center space-y-2">
+                  <CheckCircle2 className="w-11 h-11 text-[#059669] dark:text-[#34d399] mx-auto" />
+                  <h3 className="text-base font-black text-[#131722] dark:text-white">
+                    Pembayaran Berhasil Diterima
+                  </h3>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-300">
+                    Terima kasih, <span className="font-bold">{activeInvoice.supporterName}</span>! Dukungan Anda telah tercatat otomatis.
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] divide-y divide-[#e5e5e5] dark:divide-[#2a2e39] text-xs">
+                  <div className="px-4 py-3 flex items-center justify-between gap-2">
+                    <span className="text-neutral-500 dark:text-neutral-400">Nominal Donasi</span>
+                    <span className="font-black font-mono-num text-[#131722] dark:text-white">
+                      Rp {formatNumericIdr(activeInvoice.amountIdr)}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-neutral-500 dark:text-neutral-400">Metode Pilihan</span>
-                    <span className="font-bold text-[#131722] dark:text-white">
-                      {TRAKTEER_PAYMENT_METHODS.find((m) => m.id === activeCheckout.paymentMethod)?.label ||
-                        activeCheckout.paymentMethod.toUpperCase()}
+                  <div className="px-4 py-3 flex items-center justify-between gap-2">
+                    <span className="text-neutral-500 dark:text-neutral-400">Total Dibayar (QRIS)</span>
+                    <span className="font-bold font-mono-num text-[#059669] dark:text-[#34d399]">
+                      Rp {formatNumericIdr(activeInvoice.payAmountIdr)}
                     </span>
                   </div>
-                  {activeCheckout.supporterName && (
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-neutral-500 dark:text-neutral-400">Nama</span>
-                      <span className="font-bold text-[#131722] dark:text-white truncate max-w-[60%]">
-                        {activeCheckout.supporterName}
-                      </span>
-                    </div>
-                  )}
-                  {activeCheckout.supportMessage && (
-                    <div className="flex items-start justify-between gap-2 text-xs">
-                      <span className="text-neutral-500 dark:text-neutral-400 shrink-0">Pesan</span>
-                      <span className="font-medium text-[#131722] dark:text-white text-right">
-                        “{activeCheckout.supportMessage}”
+                  <div className="px-4 py-3 flex items-center justify-between gap-2">
+                    <span className="text-neutral-500 dark:text-neutral-400">Referensi</span>
+                    <span className="font-mono-num font-semibold text-[#131722] dark:text-white truncate max-w-[60%]">
+                      {activeInvoice.referenceId || activeInvoice.invoiceId}
+                    </span>
+                  </div>
+                  {activeInvoice.paidAt && (
+                    <div className="px-4 py-3 flex items-center justify-between gap-2">
+                      <span className="text-neutral-500 dark:text-neutral-400">Waktu Lunas</span>
+                      <span className="font-mono-num font-semibold text-[#131722] dark:text-white">
+                        {formatWibDateTime(activeInvoice.paidAt)}
                       </span>
                     </div>
                   )}
                 </div>
 
-                {verifyState === 'found' && verifiedMessage && (
-                  <div className="px-3.5 py-3 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-xs font-medium text-emerald-700 dark:text-emerald-300 flex items-start gap-2">
-                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{verifiedMessage}</span>
+                <button
+                  type="button"
+                  onClick={handleResetInvoice}
+                  className={`w-full min-h-[46px] rounded-xl px-4 flex items-center justify-center gap-2 text-xs font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all ${BTN_PRIMARY_FINTECH}`}
+                >
+                  <HandHeart className="w-4 h-4 shrink-0" />
+                  <span>Donasi Lagi</span>
+                </button>
+              </div>
+            ) : effectiveStatus === 'EXPIRED' || effectiveStatus === 'CANCELLED' || effectiveStatus === 'FAILED' ? (
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 p-5 text-center space-y-2">
+                  <XCircle className="w-10 h-10 text-neutral-400 dark:text-neutral-500 mx-auto" />
+                  <h3 className="text-sm font-black text-[#131722] dark:text-white">
+                    {effectiveStatus === 'EXPIRED'
+                      ? 'Waktu Pembayaran Berakhir'
+                      : effectiveStatus === 'CANCELLED'
+                        ? 'Invoice Dibatalkan'
+                        : 'Pembayaran Gagal Diproses'}
+                  </h3>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {effectiveStatus === 'EXPIRED'
+                      ? 'Batas waktu 15 menit telah lewat. Buat kode QRIS baru untuk melanjutkan donasi.'
+                      : effectiveStatus === 'CANCELLED'
+                        ? 'Transaksi QRIS ini sudah dibatalkan.'
+                        : activeInvoice.failureReason || 'Terjadi kendala saat memproses transaksi ini.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleResetInvoice}
+                  className={`w-full min-h-[46px] rounded-xl px-4 flex items-center justify-center gap-2 text-xs font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all ${BTN_PRIMARY_FINTECH}`}
+                >
+                  <QrCode className="w-4 h-4 shrink-0" />
+                  <span>Buat QRIS Baru</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {/* Countdown & Status Strip */}
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-[#ea580c]/30 bg-[#ea580c]/5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2 h-2 rounded-full bg-[#ea580c] animate-pulse shrink-0" />
+                    <span className="text-xs font-bold text-[#131722] dark:text-white truncate">
+                      Menunggu Pembayaran
+                    </span>
+                  </div>
+                  {remainingMs !== null && (
+                    <span className="inline-flex items-center gap-1 text-xs font-black font-mono-num tabular-nums text-[#ea580c] dark:text-[#fb923c] shrink-0">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>{formatCountdown(remainingMs)}</span>
+                    </span>
+                  )}
+                </div>
+
+                {/* In-App Dynamic QRIS Image */}
+                <div className="flex flex-col items-center gap-3">
+                  <div className="p-4 rounded-2xl bg-white border border-neutral-200 shadow-sm w-full max-w-[272px] flex flex-col items-center gap-2">
+                    <span className="text-[10px] font-black font-mono-num uppercase tracking-[0.18em] text-[#131722]">
+                      QRIS · MasterFX
+                    </span>
+                    <div className="w-[224px] h-[224px] flex items-center justify-center bg-white rounded-xl overflow-hidden">
+                      {qrImgSrc && !qrImgFailed ? (
+                        <img
+                          id="donation_qris_image"
+                          src={qrImgSrc}
+                          alt={`Kode QRIS pembayaran Rp ${formatNumericIdr(activeInvoice.payAmountIdr)}`}
+                          onError={handleQrImageError}
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center justify-center gap-2 text-center px-3 text-neutral-500">
+                          <QrCode className="w-10 h-10 opacity-40" />
+                          <span className="text-[11px] leading-snug">
+                            Gambar QRIS belum dapat dimuat. Tekan Cek Status atau buat ulang invoice.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <span className="text-[10px] font-mono-num text-neutral-500">
+                      {activeInvoice.referenceId || activeInvoice.invoiceId}
+                    </span>
+                  </div>
+
+                  {/* Exact Amount with Unique Code */}
+                  <div className="w-full rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="block text-[10px] font-mono-num uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                          Total Bayar (Termasuk Kode Unik)
+                        </span>
+                        <span className="block text-2xl font-black font-mono-num tabular-nums text-[#ea580c] dark:text-[#fb923c] leading-tight mt-0.5">
+                          Rp {formatNumericIdr(activeInvoice.payAmountIdr)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyPayAmount()}
+                        className={`h-9 px-3 rounded-lg flex items-center gap-1.5 text-[11px] font-bold cursor-pointer shrink-0 active:scale-95 transition-all ${BTN_INACTIVE_FINTECH}`}
+                      >
+                        {copiedPayAmount ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#059669] dark:text-[#34d399]" />
+                            <span>Tersalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Salin</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] text-[11px] text-neutral-500 dark:text-neutral-400">
+                      <span>
+                        Nominal: <strong className="font-mono-num text-[#131722] dark:text-neutral-200">Rp {formatNumericIdr(activeInvoice.amountIdr)}</strong>
+                      </span>
+                      <span>
+                        Kode Unik: <strong className="font-mono-num text-[#131722] dark:text-neutral-200">+{activeInvoice.uniqueCode}</strong>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {checkoutError && (
+                  <div
+                    role="alert"
+                    className="px-3.5 py-2.5 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs font-medium text-red-700 dark:text-red-300"
+                  >
+                    {checkoutError}
                   </div>
                 )}
 
-                {verifyState === 'pending' && verifiedMessage && (
-                  <div className="px-3.5 py-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-xs font-medium text-amber-800 dark:text-amber-300">
-                    {verifiedMessage}
-                  </div>
-                )}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <button
+                    id="btn_donation_check_status"
+                    type="button"
+                    disabled={checkingStatus}
+                    onClick={() => void handleCheckStatusNow()}
+                    className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer active:scale-[0.98] transition-all disabled:opacity-60 ${BTN_PRIMARY_FINTECH}`}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${checkingStatus ? 'animate-spin' : ''}`} />
+                    <span>{checkingStatus ? 'Memeriksa...' : 'Cek Status'}</span>
+                  </button>
 
-                <div className="space-y-2.5">
-                  {isValidTrakteerCheckoutUrl(activeCheckout.checkoutUrl) && (
+                  {activeInvoice.qrProxyUrl && (
                     <a
-                      id="btn_donation_open_trakteer_checkout"
-                      href={activeCheckout.checkoutUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`w-full min-h-[48px] rounded-xl px-4 py-3 flex items-center justify-center gap-2 text-xs sm:text-[13px] font-extrabold uppercase tracking-wider whitespace-nowrap active:scale-[0.99] transition-all ${BTN_PRIMARY_FINTECH}`}
+                      href={activeInvoice.qrProxyUrl}
+                      download={`QRIS-MasterFX-${activeInvoice.referenceId || activeInvoice.invoiceId}.png`}
+                      className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold active:scale-[0.98] transition-all ${BTN_INACTIVE_FINTECH}`}
                     >
-                      <span>Bayar di Trakteer Sekarang</span>
-                      <ArrowUpRight className="w-4 h-4 shrink-0" />
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Unduh QR</span>
                     </a>
                   )}
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      id="btn_donation_verify_payment"
-                      type="button"
-                      disabled={verifyState === 'checking'}
-                      onClick={() => void handleVerifyPayment()}
-                      className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer active:scale-[0.98] transition-all disabled:opacity-60 ${BTN_INACTIVE_FINTECH}`}
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 shrink-0 ${verifyState === 'checking' ? 'animate-spin' : ''}`}
-                      />
-                      <span>{verifyState === 'checking' ? 'Memeriksa...' : 'Cek Status'}</span>
-                    </button>
-
+                  {!confirmCancelOpen ? (
                     <button
                       type="button"
-                      onClick={handleResetCheckout}
-                      className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center text-xs font-bold cursor-pointer active:scale-[0.98] transition-all ${BTN_INACTIVE_FINTECH}`}
+                      onClick={() => setConfirmCancelOpen(true)}
+                      className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center text-xs font-bold cursor-pointer active:scale-[0.98] transition-all col-span-2 sm:col-span-1 ${BTN_INACTIVE_FINTECH}`}
                     >
-                      Ubah Nominal
+                      Batalkan
                     </button>
-                  </div>
+                  ) : (
+                    <div className="col-span-2 sm:col-span-1 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={cancellingInvoice}
+                        onClick={() => void handleCancelInvoice()}
+                        className="flex-1 min-h-[44px] rounded-xl px-2 bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        {cancellingInvoice ? 'Proses...' : 'Ya, Batal'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancelOpen(false)}
+                        className={`min-h-[44px] rounded-xl px-2.5 text-[11px] font-bold cursor-pointer ${BTN_INACTIVE_FINTECH}`}
+                      >
+                        Tidak
+                      </button>
+                    </div>
+                  )}
                 </div>
+
+                <p className="text-[11px] text-center text-[#737373] dark:text-[#8a8a8a]">
+                  Halaman otomatis mengecek status setiap 5 detik. Scan QRIS memakai nominal persis{' '}
+                  <strong className="font-mono-num text-[#131722] dark:text-neutral-200">
+                    Rp {formatNumericIdr(activeInvoice.payAmountIdr)}
+                  </strong>
+                  .
+                </p>
               </div>
             )}
           </section>

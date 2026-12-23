@@ -323,7 +323,7 @@ function sanitizeMessage(
 const COMMUNITY_KV_KEY = 'community:rooms:v1';
 
 async function loadDb(env?: Env): Promise<CommunityDb> {
-  const kv = env?.COMMUNITY_KV || env?.TRAKTEER_KV;
+  const kv = env?.COMMUNITY_KV;
   const hasKv = Boolean(kv && typeof kv.get === 'function');
   const nowMs = Date.now();
 
@@ -379,7 +379,7 @@ async function saveDb(db: CommunityDb, env?: Env): Promise<void> {
   communityMemoryStore = db;
   communityKvLoadedAtMs = Date.now();
 
-  const kv = env?.COMMUNITY_KV || env?.TRAKTEER_KV;
+  const kv = env?.COMMUNITY_KV;
   if (kv && typeof kv.put === 'function') {
     try {
       await kv.put(COMMUNITY_KV_KEY, JSON.stringify(db));

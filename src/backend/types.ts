@@ -7,8 +7,8 @@ export interface Env {
   GEMINI_API_KEY?: string;
   APP_URL?: string;
   MRPC_API_KEY?: string;
-  TRAKTEER_API_KEY?: string;
-  TRAKTEER_WEBHOOK_TOKEN?: string;
+  PAYQRIS_API_KEY?: string;
+  PAYQRIS_WEBHOOK_SECRET?: string;
   CLOUDFLARE_API_TOKEN?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_ZONE_ID?: string;
@@ -46,7 +46,7 @@ export interface Env {
     get: (key: string, type?: 'text' | 'json') => Promise<any>;
     put: (key: string, value: string) => Promise<void>;
   };
-  TRAKTEER_KV?: {
+  PAYQRIS_KV?: {
     get: (key: string, type?: 'text' | 'json') => Promise<any>;
     put: (key: string, value: string) => Promise<void>;
   };
