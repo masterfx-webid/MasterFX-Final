@@ -1597,7 +1597,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         void syncSecondaryRoomFromServer(sec);
       }
     };
-    const timer = setInterval(syncBoth, 15_000);
+    const timer = setInterval(syncBoth, isActive ? 5_000 : 15_000);
     const handleVisibilityOrOnline = () => {
       if (document.visibilityState === 'visible') {
         syncBoth();

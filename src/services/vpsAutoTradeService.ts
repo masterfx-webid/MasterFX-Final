@@ -20,6 +20,7 @@ import { autoSignalService } from './autoSignalService';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
 import { mtAutoTradeService } from './mtAutoTradeService';
+import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 import { getOrCreateVpsUserId, vpsStreamService } from './vpsStreamService';
 
 const LS_VPS_PROFILE_KEY = 'mfx_vps_autotrade_profile_v1';
@@ -150,6 +151,36 @@ class VpsAutoTradeService {
     if (typeof window !== 'undefined') {
       void this.refreshStatus(true);
       this.startPolling();
+      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
+        this.rehydrateFromStorage();
+      });
+    }
+  }
+
+  public rehydrateFromStorage(): void {
+    const prevKey = this.profile
+      ? `${this.profile.host}:${this.profile.agentPort}:${this.profile.agentToken}`
+      : '';
+    this.profile = null;
+    this.savedProfiles = [];
+    this.loadSavedProfiles();
+    this.loadProfile();
+    const nextKey = this.profile
+      ? `${this.profile.host}:${this.profile.agentPort}:${this.profile.agentToken}`
+      : '';
+    if (prevKey !== nextKey) {
+      this.status = null;
+      this.error = null;
+      this.hasHydratedFromVps = false;
+      this.syncConfirmed = false;
+      this.pendingUserConfigDirty = false;
+      this.lastKnownVpsConfigUpdatedAtMs = 0;
+      this.lastSyncSignature = '';
+      vpsStreamService.notifyRemoteProfileChanged(this.profile);
+    }
+    this.emit();
+    if (typeof window !== 'undefined') {
+      void this.refreshStatus(true);
     }
   }
 

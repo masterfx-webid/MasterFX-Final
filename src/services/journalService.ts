@@ -18,6 +18,7 @@ import {
   SymbolInfo,
 } from '../types';
 import { findAnySymbol } from '../constants/symbols';
+import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 const STORAGE_KEY_SESSION = 'masterfx_journal_session';
 const STORAGE_KEY_AUTH = 'masterfx_journal_auth_v1';
@@ -199,6 +200,40 @@ class JournalService {
   constructor() {
     this.loadSessionFromStorage();
     this.initAppLifecycleHandlers();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
+        this.rehydrateFromStorage();
+      });
+    }
+  }
+
+  public rehydrateFromStorage(): void {
+    const prevSessionId = this.activeSession?.sessionId || '';
+    const prevAccount = this.activeSession?.accountNumber || '';
+    this.activeSession = null;
+    this.savedCredentials = null;
+    this.tradingMode = 'backtest';
+    this.brokerSymbols = [];
+    this.brokerSymbolsAccount = '';
+    this.loadSessionFromStorage();
+    const nextSessionId = this.activeSession?.sessionId || '';
+    const nextAccount = this.activeSession?.accountNumber || '';
+    if (prevSessionId !== nextSessionId || prevAccount !== nextAccount) {
+      this.latestSummary = null;
+      this.latestOpenTrades = [];
+      this.latestOpenTradesAccount = '';
+      this.latestOpenTradesPlatform = '';
+      this.latestPendingOrders = [];
+      this.latestClosedTrades = [];
+      this.latestClosedTradesAccount = '';
+      this.latestClosedTradesPlatform = '';
+      this.verifiedSummaryAccount = '';
+      this.verifiedOrdersAccount = '';
+      this.verifiedOpenTradesAccount = '';
+      this.verifiedSymbolsAccount = '';
+    }
+    this.emitStateChange();
+    this.notifyLiveListeners(false);
   }
 
   private initAppLifecycleHandlers(): void {

@@ -114,6 +114,7 @@ import { ChartCanvasSkeleton } from './components/SkeletonLoader';
 import { vpsAutoTradeService } from './services/vpsAutoTradeService';
 import { vpsStreamService } from './services/vpsStreamService';
 import { notificationService } from './services/notificationService';
+import { ACTIVE_NAV_TAB_STORAGE_KEY } from './services/userStateSync';
 import { speechService } from './services/speechService';
 import { idleScheduler, TaskPriority } from './utils/idleScheduler';
 import { MasterFxAiModal } from './components/MasterFxAiModal';
@@ -347,7 +348,30 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavigationTab>(() => {
     if (typeof window !== 'undefined') {
       const p = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-      if (p === '/' || p === '/chart' || p === '/index.html') return 'chart';
+      if (p === '/' || p === '/chart' || p === '/index.html') {
+        try {
+          const savedTab = localStorage.getItem(ACTIVE_NAV_TAB_STORAGE_KEY);
+          const restorableTabs: NavigationTab[] = [
+            'chart',
+            'news',
+            'signals',
+            'journal',
+            'messages',
+            'account',
+            'donation',
+            'profile',
+            'admin',
+          ];
+          if (savedTab && restorableTabs.includes(savedTab as NavigationTab)) {
+            if (savedTab !== 'admin' || user?.role === 'admin') {
+              return savedTab as NavigationTab;
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+        return 'chart';
+      }
       if (
         p.includes('/news') ||
         p.includes('/berita') ||
@@ -380,6 +404,13 @@ export default function App() {
       next.add(activeTab);
       return next;
     });
+    if (activeTab !== '404') {
+      try {
+        localStorage.setItem(ACTIVE_NAV_TAB_STORAGE_KEY, activeTab);
+      } catch {
+        // ignore storage errors
+      }
+    }
   }, [activeTab]);
 
   const [newsSubTab, setNewsSubTab] = useState<NewsHubSubTab>(() => {

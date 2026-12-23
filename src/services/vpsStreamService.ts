@@ -14,6 +14,7 @@ import type {
   VpsWorkerStatus,
 } from '../types';
 import type { VpsWsClientMessage, VpsWsServerMessage } from '../backend/vps/vpsProtocol';
+import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 const LS_USER_ID_KEY = 'mfx_user_id_v1';
 const LS_CLIENT_CONFIG_SEQ_KEY = 'mfx_vps_client_config_seq_v1';
@@ -153,7 +154,7 @@ export function getOrCreateVpsUserId(): string {
 }
 
 class VpsStreamService {
-  private readonly userId: string = getOrCreateVpsUserId();
+  private userId: string = getOrCreateVpsUserId();
   private ws: WebSocket | null = null;
   private connected = false;
   private mode: VpsStreamMode = 'offline';
@@ -209,6 +210,32 @@ class VpsStreamService {
       };
       document.addEventListener('visibilitychange', onResume);
       window.addEventListener('online', onResume);
+      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
+        this.rehydrateFromStorage();
+      });
+    }
+  }
+
+  public rehydrateFromStorage(): void {
+    const nextUserId = getOrCreateVpsUserId();
+    const nextSeq = readPersistedClientConfigSeq();
+    this.currentClientConfigSeq = nextSeq;
+    if (nextUserId !== this.userId) {
+      this.userId = nextUserId;
+      this.lastPushedStrategySig = '';
+      this.lastSignalsEvent = null;
+      this.lastStatus = null;
+      if (this.ws) {
+        try {
+          this.ws.close();
+        } catch {
+          // ignore
+        }
+      }
+      if (!this.isDestroyed) {
+        this.reconnectAttempt = 0;
+        this.connect();
+      }
     }
   }
 

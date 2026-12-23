@@ -1,8 +1,16 @@
-import { jsonResponse, errorResponse, getNodeBuiltin, isNodeRuntime } from '../utils';
+import {
+  corsHeadersForRequest,
+  jsonResponse,
+  errorResponse,
+  getNodeBuiltin,
+  isNodeRuntime,
+} from '../utils';
+import { getMysqlPool } from '../db/mysqlClient';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
 import {
   getAuthenticatedUser,
   isTrustedMutationRequest,
+  sanitizeUrl,
 } from '../services/authService';
 import type { UserRole } from '../../types/auth';
 import type { Env, ExecutionContext } from '../types';
@@ -40,6 +48,7 @@ interface StoredChatMessage {
   createdAt: string;
   sender: string;
   senderId: string;
+  avatarUrl?: string;
   isAdmin?: boolean;
   text: string;
   imageDataUrl?: string;
@@ -59,6 +68,7 @@ interface CommunityRoomStore {
 type CommunityDb = Record<string, CommunityRoomStore>;
 
 const MAX_ROOM_MESSAGES = 160;
+const MAX_MYSQL_ROOM_MESSAGES = 300;
 const MAX_ROOM_DELETED_KEYS = 400;
 const MAX_ROOM_SIGNAL_STATES = 150;
 export const DEFAULT_PUBLIC_ROOM_ID = 'masterfx-trader-lobby';
@@ -423,6 +433,282 @@ function getOrCreateRoom(db: CommunityDb, roomId: string): CommunityRoomStore {
   return r;
 }
 
+function communityJson(req: Request | undefined, data: unknown, status = 200): Response {
+  if (!req) {
+    return jsonResponse(data, status, 'no-cache, no-store, must-revalidate');
+  }
+  const headers = new Headers(
+    corsHeadersForRequest(req, 'application/json; charset=utf-8', {
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+    })
+  );
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function communityError(req: Request | undefined, message: string, status = 400): Response {
+  return communityJson(req, { status: 'error', message }, status);
+}
+
+function toMysqlDateTime(isoOrDate?: string | Date): string {
+  const d =
+    isoOrDate instanceof Date
+      ? isoOrDate
+      : typeof isoOrDate === 'string' && !Number.isNaN(Date.parse(isoOrDate))
+        ? new Date(isoOrDate)
+        : new Date();
+  return d.toISOString().slice(0, 23).replace('T', ' ');
+}
+
+function mysqlDateToIso(val: unknown): string {
+  if (!val) return new Date().toISOString();
+  if (val instanceof Date) return val.toISOString();
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s)) {
+    return s.replace(' ', 'T') + (s.endsWith('Z') ? '' : 'Z');
+  }
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+}
+
+function safeJsonParse<T = any>(val: unknown): T | undefined {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === 'object') return val as T;
+  if (typeof val !== 'string' || !val.trim()) return undefined;
+  try {
+    return JSON.parse(val) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRoomStore> {
+  const safeDeletedLimit = Math.max(1, Math.min(2000, Math.floor(MAX_ROOM_DELETED_KEYS)));
+  const safeSignalStateLimit = Math.max(1, Math.min(2000, Math.floor(MAX_ROOM_SIGNAL_STATES)));
+  const safeMessageLimit = Math.max(1, Math.min(500, Math.floor(MAX_MYSQL_ROOM_MESSAGES)));
+  const [delRowsRaw, sigRowsRaw, msgRowsRaw] = await Promise.all([
+    pool.execute(
+      `SELECT msg_key FROM mfx_community_deleted_keys
+       WHERE room = ?
+       ORDER BY created_at DESC
+       LIMIT ${safeDeletedLimit}`,
+      [roomId]
+    ),
+    pool.execute(
+      `SELECT signal_key, state_json FROM mfx_community_signal_states
+       WHERE room = ?
+       ORDER BY updated_at DESC
+       LIMIT ${safeSignalStateLimit}`,
+      [roomId]
+    ),
+    pool.execute(
+      `SELECT m.id, m.room, m.sender_id, m.sender_name, m.is_admin,
+              m.text_content, m.image_data_url, m.signal_json, m.signal_state_json,
+              m.client_msg_id, m.reply_to_json, m.thread_root_id, m.created_at,
+              u.full_name AS user_full_name, u.username AS user_username,
+              u.role AS user_role, u.avatar_url AS user_avatar_url
+       FROM (
+         SELECT * FROM mfx_community_messages
+         WHERE room = ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT ${safeMessageLimit}
+       ) m
+       LEFT JOIN mfx_users u ON u.id = m.sender_id
+       ORDER BY m.created_at ASC, m.id ASC`,
+      [roomId]
+    ),
+  ]);
+
+  const delRows = Array.isArray(delRowsRaw?.[0]) ? (delRowsRaw[0] as any[]) : [];
+  const sigRows = Array.isArray(sigRowsRaw?.[0]) ? (sigRowsRaw[0] as any[]) : [];
+  const msgRows = Array.isArray(msgRowsRaw?.[0]) ? (msgRowsRaw[0] as any[]) : [];
+
+  const deletedKeys: string[] = [];
+  const deletedSet = new Set<string>();
+  for (const r of delRows) {
+    const k = String(r?.msg_key || '').trim();
+    if (k && !deletedSet.has(k)) {
+      deletedSet.add(k);
+      deletedKeys.push(k);
+    }
+  }
+
+  const signalStates: Record<string, StoredSignalLifecycleState> = {};
+  for (const r of sigRows) {
+    const k = String(r?.signal_key || '').trim();
+    if (!k || deletedSet.has(k)) continue;
+    const norm = normalizeSignalState(safeJsonParse(r?.state_json));
+    if (norm) signalStates[k] = norm;
+  }
+
+  const messages: StoredChatMessage[] = [];
+  for (const r of msgRows) {
+    const id = String(r?.id || '').trim();
+    if (!id) continue;
+    const clientMsgId = r?.client_msg_id ? String(r.client_msg_id).trim() : undefined;
+    const keys: string[] = [];
+    if (clientMsgId) keys.push(`cid:${clientMsgId.slice(0, 80)}`);
+    keys.push(`id:${id.slice(0, 80)}`);
+    if (keys.some((k) => deletedSet.has(k))) continue;
+
+    const signal = safeJsonParse<StoredSignalPayload>(r?.signal_json);
+    const rowSigState = normalizeSignalState(safeJsonParse(r?.signal_state_json));
+    const sKey = clientMsgId ? `cid:${clientMsgId.slice(0, 80)}` : `id:${id.slice(0, 80)}`;
+    const mergedSigState = signal ? mergeSignalStates(signalStates[sKey], rowSigState) : undefined;
+    const replyTo = safeJsonParse<StoredReplyRef>(r?.reply_to_json);
+    const imageDataUrlRaw =
+      typeof r?.image_data_url === 'string' && SAFE_IMAGE_DATA_URL_RE.test(r.image_data_url)
+        ? r.image_data_url
+        : undefined;
+    const isAdmin = Boolean(Number(r?.is_admin || 0)) || r?.user_role === 'admin';
+    const senderName =
+      String(r?.user_full_name || r?.user_username || r?.sender_name || 'Trader').trim().slice(0, 40) ||
+      'Trader';
+    const avatarUrl = sanitizeUrl(r?.user_avatar_url ? String(r.user_avatar_url) : null) || undefined;
+    const threadRootId = r?.thread_root_id ? String(r.thread_root_id).trim() : undefined;
+
+    messages.push({
+      id,
+      room: roomId,
+      createdAt: mysqlDateToIso(r?.created_at),
+      sender: senderName,
+      senderId: String(r?.sender_id || ''),
+      ...(avatarUrl ? { avatarUrl } : {}),
+      ...(isAdmin ? { isAdmin: true } : {}),
+      text: typeof r?.text_content === 'string' ? r.text_content : '',
+      ...(imageDataUrlRaw ? { imageDataUrl: imageDataUrlRaw } : {}),
+      ...(signal ? { signal } : {}),
+      ...(mergedSigState ? { signalState: mergedSigState } : {}),
+      ...(clientMsgId ? { clientMsgId } : {}),
+      ...(replyTo ? { replyTo } : {}),
+      ...(threadRootId ? { threadRootId } : {}),
+    });
+  }
+
+  return { messages, signalStates, deletedKeys };
+}
+
+async function upsertMessageToMysql(pool: any, msg: StoredChatMessage): Promise<void> {
+  await pool.execute(
+    `INSERT INTO mfx_community_messages (
+      id, room, sender_id, sender_name, is_admin, text_content,
+      image_data_url, signal_json, signal_state_json,
+      client_msg_id, reply_to_json, thread_root_id, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      sender_name = VALUES(sender_name),
+      is_admin = GREATEST(is_admin, VALUES(is_admin)),
+      text_content = VALUES(text_content),
+      image_data_url = COALESCE(VALUES(image_data_url), image_data_url),
+      signal_json = COALESCE(signal_json, VALUES(signal_json)),
+      signal_state_json = COALESCE(VALUES(signal_state_json), signal_state_json),
+      reply_to_json = COALESCE(VALUES(reply_to_json), reply_to_json),
+      thread_root_id = COALESCE(VALUES(thread_root_id), thread_root_id)`,
+    [
+      msg.id,
+      msg.room,
+      msg.senderId,
+      msg.sender.slice(0, 60),
+      msg.isAdmin ? 1 : 0,
+      msg.text || '',
+      msg.imageDataUrl || null,
+      msg.signal ? JSON.stringify(msg.signal) : null,
+      msg.signalState ? JSON.stringify(msg.signalState) : null,
+      msg.clientMsgId || null,
+      msg.replyTo ? JSON.stringify(msg.replyTo) : null,
+      msg.threadRootId || null,
+      toMysqlDateTime(msg.createdAt),
+    ]
+  );
+
+  if (msg.signal && msg.signalState) {
+    const sKey = getSignalKey(msg);
+    await pool.execute(
+      `INSERT INTO mfx_community_signal_states (room, signal_key, state_json)
+       VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE state_json = VALUES(state_json)`,
+      [msg.room, sKey, JSON.stringify(msg.signalState)]
+    );
+  }
+}
+
+async function upsertSignalStateToMysql(
+  pool: any,
+  roomId: string,
+  signalKey: string,
+  state: StoredSignalLifecycleState,
+  targetMsg?: StoredChatMessage
+): Promise<void> {
+  const stateJson = JSON.stringify(state);
+  await pool.execute(
+    `INSERT INTO mfx_community_signal_states (room, signal_key, state_json)
+     VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE state_json = VALUES(state_json)`,
+    [roomId, signalKey, stateJson]
+  );
+  if (targetMsg) {
+    await pool.execute(
+      `UPDATE mfx_community_messages
+       SET signal_state_json = ?
+       WHERE room = ? AND (id = ? OR client_msg_id = ?)`,
+      [stateJson, roomId, targetMsg.id, targetMsg.clientMsgId || targetMsg.id]
+    );
+  }
+}
+
+async function deleteMessagesFromMysql(
+  pool: any,
+  roomId: string,
+  keys: string[],
+  deletedBy: string,
+  clearAll: boolean
+): Promise<void> {
+  if (clearAll) {
+    await pool.execute(`DELETE FROM mfx_community_messages WHERE room = ?`, [roomId]);
+    await pool.execute(`DELETE FROM mfx_community_signal_states WHERE room = ?`, [roomId]);
+  } else if (keys.length > 0) {
+    const idValues: string[] = [];
+    const cidValues: string[] = [];
+    for (const k of keys) {
+      if (k.startsWith('id:')) idValues.push(k.slice(3));
+      else if (k.startsWith('cid:')) cidValues.push(k.slice(4));
+      else {
+        idValues.push(k);
+        cidValues.push(k);
+      }
+    }
+    if (idValues.length > 0) {
+      const ph = idValues.map(() => '?').join(',');
+      await pool.execute(`DELETE FROM mfx_community_messages WHERE room = ? AND id IN (${ph})`, [
+        roomId,
+        ...idValues,
+      ]);
+    }
+    if (cidValues.length > 0) {
+      const ph = cidValues.map(() => '?').join(',');
+      await pool.execute(
+        `DELETE FROM mfx_community_messages WHERE room = ? AND client_msg_id IN (${ph})`,
+        [roomId, ...cidValues]
+      );
+    }
+    const sigPh = keys.map(() => '?').join(',');
+    await pool.execute(
+      `DELETE FROM mfx_community_signal_states WHERE room = ? AND signal_key IN (${sigPh})`,
+      [roomId, ...keys]
+    );
+  }
+
+  for (const k of keys.slice(-MAX_ROOM_DELETED_KEYS)) {
+    const cleanKey = String(k || '').trim().slice(0, 120);
+    if (!cleanKey) continue;
+    await pool.execute(
+      `INSERT INTO mfx_community_deleted_keys (room, msg_key, deleted_by)
+       VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE deleted_by = VALUES(deleted_by), created_at = CURRENT_TIMESTAMP(3)`,
+      [roomId, cleanKey, deletedBy.slice(0, 80)]
+    );
+  }
+}
+
 function extractValidQuoteSnapshot(quote: any, nowMs: number): SignalLiveQuoteSnapshot | null {
   if (!quote || typeof quote !== 'object') return null;
   if (quote.stale === true) return null;
@@ -530,8 +816,9 @@ async function verifyRoomSignalsInternal(
   roomId: string,
   options?: { force?: boolean; env?: Env }
 ): Promise<boolean> {
-  const db = await loadDb(options?.env);
-  const room = getOrCreateRoom(db, roomId);
+  const pool = await getMysqlPool(options?.env);
+  const db = pool ? null : await loadDb(options?.env);
+  const room = pool ? await loadRoomFromMysql(pool, roomId) : getOrCreateRoom(db!, roomId);
   const deletedSet = new Set(room.deletedKeys);
 
   const unresolved = room.messages.filter((m) => {
@@ -762,13 +1049,28 @@ async function verifyRoomSignalsInternal(
   }
 
   if (mutated) {
-    const keys = Object.keys(room.signalStates);
-    if (keys.length > MAX_ROOM_SIGNAL_STATES) {
-      for (const oldKey of keys.slice(0, keys.length - MAX_ROOM_SIGNAL_STATES)) {
-        delete room.signalStates[oldKey];
+    if (pool) {
+      for (const msg of room.messages) {
+        if (!msg.signal) continue;
+        const sKey = getSignalKey(msg);
+        const st = room.signalStates[sKey];
+        if (st && st.status !== 'pending') {
+          try {
+            await upsertSignalStateToMysql(pool, roomId, sKey, st, msg);
+          } catch {
+            // non-fatal background update error
+          }
+        }
       }
+    } else if (db) {
+      const keys = Object.keys(room.signalStates);
+      if (keys.length > MAX_ROOM_SIGNAL_STATES) {
+        for (const oldKey of keys.slice(0, keys.length - MAX_ROOM_SIGNAL_STATES)) {
+          delete room.signalStates[oldKey];
+        }
+      }
+      await saveDb(db, options?.env);
     }
-    await saveDb(db, options?.env);
   }
 
   return mutated;
@@ -795,8 +1097,30 @@ export async function verifyRoomSignals(
 }
 
 export async function verifyAllActiveRoomsSignals(): Promise<void> {
-  const db = await loadDb();
+  const pool = await getMysqlPool();
   const roomIds = [DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID];
+  if (pool) {
+    for (const roomId of roomIds) {
+      try {
+        const room = await loadRoomFromMysql(pool, roomId);
+        const hasUnresolved = room.messages.some((m) => {
+          if (!m.signal) return false;
+          const sKey = getSignalKey(m);
+          const st = mergeSignalStates(room.signalStates?.[sKey], m.signalState);
+          const status = st?.status || 'pending';
+          return status !== 'tp' && status !== 'sl';
+        });
+        if (hasUnresolved) {
+          await verifyRoomSignals(roomId);
+        }
+      } catch {
+        // ignore transient DB error in background loop
+      }
+    }
+    return;
+  }
+
+  const db = await loadDb();
   for (const roomId of roomIds) {
     const room = db[roomId];
     if (!room || !Array.isArray(room.messages)) continue;
@@ -838,7 +1162,11 @@ export function stopCommunitySignalTrackerDaemon(): void {
 }
 
 // GET /api/community/messages?room=...
-export async function handleGetCommunityMessages(url: URL, env?: Env): Promise<Response> {
+export async function handleGetCommunityMessages(
+  url: URL,
+  env?: Env,
+  req?: Request
+): Promise<Response> {
   const roomId = sanitizeCommunityRoomId(url.searchParams.get('room'));
 
   // Run authoritative backend verification before serving room state (non-blocking timeout 3.2s)
@@ -847,8 +1175,21 @@ export async function handleGetCommunityMessages(url: URL, env?: Env): Promise<R
     new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3200)),
   ]);
 
-  const db = await loadDb(env);
-  const room = getOrCreateRoom(db, roomId);
+  const pool = await getMysqlPool(env);
+  let room: CommunityRoomStore;
+  if (pool) {
+    try {
+      room = await loadRoomFromMysql(pool, roomId);
+    } catch (err) {
+      console.error('[Community] MySQL load failed, falling back:', err);
+      const db = await loadDb(env);
+      room = getOrCreateRoom(db, roomId);
+    }
+  } else {
+    const db = await loadDb(env);
+    room = getOrCreateRoom(db, roomId);
+  }
+
   const deletedSet = new Set(room.deletedKeys);
 
   const visibleMessages = room.messages
@@ -860,18 +1201,15 @@ export async function handleGetCommunityMessages(url: URL, env?: Env): Promise<R
       return merged ? { ...m, signalState: merged } : m;
     });
 
-  return jsonResponse(
-    {
-      status: 'success',
-      room: roomId,
-      serverTimeMs: Date.now(),
-      messages: visibleMessages,
-      signalStates: room.signalStates,
-      deletedKeys: room.deletedKeys,
-    },
-    200,
-    'no-cache, no-store, must-revalidate'
-  );
+  return communityJson(req, {
+    status: 'success',
+    room: roomId,
+    dbEngine: pool ? 'mysql' : 'local-fallback',
+    serverTimeMs: Date.now(),
+    messages: visibleMessages,
+    signalStates: room.signalStates,
+    deletedKeys: room.deletedKeys,
+  });
 }
 
 // POST /api/community/messages
@@ -883,10 +1221,14 @@ export async function handlePostCommunityMessage(
   try {
     const auth = await getAuthenticatedUser(req, env);
     if (!auth) {
-      return errorResponse('Silakan masuk ke akun MasterFX terlebih dahulu untuk mengirim pesan.', 401);
+      return communityError(
+        req,
+        'Silakan masuk ke akun MasterFX terlebih dahulu untuk mengirim pesan.',
+        401
+      );
     }
     if (!isTrustedMutationRequest(req, auth.source)) {
-      return errorResponse('Permintaan tidak diizinkan.', 403);
+      return communityError(req, 'Permintaan tidak diizinkan.', 403);
     }
 
     const body = await req.json();
@@ -898,11 +1240,16 @@ export async function handlePostCommunityMessage(
       isStaff,
     });
     if (!cleanMsg) {
-      return errorResponse('Format pesan community tidak valid', 400);
+      return communityError(req, 'Format pesan community tidak valid', 400);
+    }
+    const avatarUrl = sanitizeUrl(auth.user.avatarUrl || null);
+    if (avatarUrl) {
+      cleanMsg.avatarUrl = avatarUrl;
     }
 
-    const db = await loadDb(env);
-    const room = getOrCreateRoom(db, roomId);
+    const pool = await getMysqlPool(env);
+    const db = pool ? null : await loadDb(env);
+    const room = pool ? await loadRoomFromMysql(pool, roomId) : getOrCreateRoom(db!, roomId);
 
     if (roomId === ANNOUNCEMENTS_ROOM_ID && !isStaff) {
       if (cleanMsg.signal) {
@@ -1014,7 +1361,11 @@ export async function handlePostCommunityMessage(
       }
     }
 
-    await saveDb(db, env);
+    if (pool) {
+      await upsertMessageToMysql(pool, persistedMsg);
+    } else if (db) {
+      await saveDb(db, env);
+    }
 
     if (existingIdx < 0) {
       const repliedMessage = persistedMsg.replyTo?.id
@@ -1063,17 +1414,14 @@ export async function handlePostCommunityMessage(
       serverTimeMs,
     });
 
-    return jsonResponse(
-      {
-        status: 'success',
-        serverTimeMs,
-        message: persistedMsg,
-      },
-      200,
-      'no-cache, no-store, must-revalidate'
-    );
+    return communityJson(req, {
+      status: 'success',
+      dbEngine: pool ? 'mysql' : 'local-fallback',
+      serverTimeMs,
+      message: persistedMsg,
+    });
   } catch (err: any) {
-    return errorResponse(err?.message || 'Gagal menyimpan pesan community', 400);
+    return communityError(req, err?.message || 'Gagal menyimpan pesan community', 400);
   }
 }
 
@@ -1089,8 +1437,9 @@ export async function handlePostCommunitySignalState(req: Request, env?: Env): P
       return errorResponse('Payload signal state tidak valid', 400);
     }
 
-    const db = await loadDb(env);
-    const room = getOrCreateRoom(db, roomId);
+    const pool = await getMysqlPool(env);
+    const db = pool ? null : await loadDb(env);
+    const room = pool ? await loadRoomFromMysql(pool, roomId) : getOrCreateRoom(db!, roomId);
     if (room.deletedKeys.includes(signalKey)) {
       return jsonResponse(
         { status: 'ignored', reason: 'deleted', serverTimeMs: Date.now() },
@@ -1435,7 +1784,11 @@ export async function handlePostCommunitySignalState(req: Request, env?: Env): P
       }
     }
 
-    await saveDb(db, env);
+    if (pool) {
+      await upsertSignalStateToMysql(pool, roomId, canonicalKey, nextState, targetMsg);
+    } else if (db) {
+      await saveDb(db, env);
+    }
 
     const serverTimeMs = Date.now();
     broadcastCommunityRoomEvent({
@@ -1466,10 +1819,14 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
   try {
     const auth = await getAuthenticatedUser(req, env);
     if (!auth) {
-      return errorResponse('Silakan masuk ke akun MasterFX terlebih dahulu untuk menghapus pesan.', 401);
+      return communityError(
+        req,
+        'Silakan masuk ke akun MasterFX terlebih dahulu untuk menghapus pesan.',
+        401
+      );
     }
     if (!isTrustedMutationRequest(req, auth.source)) {
-      return errorResponse('Permintaan tidak diizinkan.', 403);
+      return communityError(req, 'Permintaan tidak diizinkan.', 403);
     }
 
     const body = await req.json();
@@ -1482,8 +1839,9 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
       .map((k) => String(k || '').trim().slice(0, 100))
       .filter(Boolean);
 
-    const db = await loadDb(env);
-    const room = getOrCreateRoom(db, roomId);
+    const pool = await getMysqlPool(env);
+    const db = pool ? null : await loadDb(env);
+    const room = pool ? await loadRoomFromMysql(pool, roomId) : getOrCreateRoom(db!, roomId);
 
     const tombstoneKeys = new Set<string>(room.deletedKeys);
 
@@ -1505,9 +1863,13 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
       room.messages = [];
       room.signalStates = {};
       room.deletedKeys = Array.from(tombstoneKeys).slice(-MAX_ROOM_DELETED_KEYS);
-      await saveDb(db, env);
-
       const uniqueCleared = Array.from(new Set(clearedKeys));
+      if (pool) {
+        await deleteMessagesFromMysql(pool, roomId, uniqueCleared, senderId, true);
+      } else if (db) {
+        await saveDb(db, env);
+      }
+
       broadcastCommunityRoomEvent({
         type: 'chat:clear',
         room: roomId,
@@ -1515,16 +1877,13 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
         serverTimeMs: Date.now(),
       });
 
-      return jsonResponse(
-        {
-          status: 'success',
-          room: roomId,
-          deletedKeys: uniqueCleared,
-          allDeletedKeys: room.deletedKeys,
-        },
-        200,
-        'no-cache, no-store, must-revalidate'
-      );
+      return communityJson(req, {
+        status: 'success',
+        dbEngine: pool ? 'mysql' : 'local-fallback',
+        room: roomId,
+        deletedKeys: uniqueCleared,
+        allDeletedKeys: room.deletedKeys,
+      });
     }
 
     if (reqKeys.length === 0) {
@@ -1561,9 +1920,13 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
     room.messages = remaining;
     room.deletedKeys = Array.from(tombstoneKeys).slice(-MAX_ROOM_DELETED_KEYS);
 
-    await saveDb(db, env);
-
     const uniqueRemoved = Array.from(new Set(removedKeys));
+    if (pool) {
+      await deleteMessagesFromMysql(pool, roomId, uniqueRemoved, senderId, false);
+    } else if (db) {
+      await saveDb(db, env);
+    }
+
     if (uniqueRemoved.length > 0) {
       broadcastCommunityRoomEvent({
         type: 'chat:delete',
@@ -1573,17 +1936,14 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
       });
     }
 
-    return jsonResponse(
-      {
-        status: 'success',
-        room: roomId,
-        deletedKeys: uniqueRemoved,
-        allDeletedKeys: room.deletedKeys,
-      },
-      200,
-      'no-cache, no-store, must-revalidate'
-    );
+    return communityJson(req, {
+      status: 'success',
+      dbEngine: pool ? 'mysql' : 'local-fallback',
+      room: roomId,
+      deletedKeys: uniqueRemoved,
+      allDeletedKeys: room.deletedKeys,
+    });
   } catch (err: any) {
-    return errorResponse(err?.message || 'Gagal menghapus pesan community', 400);
+    return communityError(req, err?.message || 'Gagal menghapus pesan community', 400);
   }
 }

@@ -1,5 +1,9 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { authApi } from '../services/authService';
+import {
+  hydrateUserStateForLogin,
+  stopAndFlushUserStateOnLogout,
+} from '../services/userStateSync';
 import {
   DEFAULT_APP_SETTINGS,
   isAdminRole,
@@ -10,6 +14,7 @@ import {
 interface AuthContextValue {
   user: AuthUser | null;
   isLoading: boolean;
+  isStateReady: boolean;
   needsAdminSetup: boolean;
   allowRegistration: boolean;
   dbEngine: 'mysql' | 'local-fallback';
@@ -37,11 +42,32 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [hydratedUserId, setHydratedUserId] = useState<string | null>(null);
+  const hydratingUserIdRef = useRef<string | null>(null);
   const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
   const [allowRegistration, setAllowRegistration] = useState(true);
   const [dbEngine, setDbEngine] = useState<'mysql' | 'local-fallback'>('local-fallback');
   const [dbConnected, setDbConnected] = useState(false);
   const [appConfig, setAppConfig] = useState<PublicAppConfig>(DEFAULT_PUBLIC_CONFIG);
+
+  const ensureUserStateHydrated = useCallback(async (targetUser: AuthUser | null) => {
+    if (!targetUser?.id) {
+      hydratingUserIdRef.current = null;
+      setHydratedUserId(null);
+      return;
+    }
+    if (hydratingUserIdRef.current === targetUser.id) return;
+    hydratingUserIdRef.current = targetUser.id;
+    try {
+      await hydrateUserStateForLogin(targetUser.id);
+    } catch {
+      // non-fatal, still allow app to open
+    } finally {
+      if (hydratingUserIdRef.current === targetUser.id) {
+        setHydratedUserId(targetUser.id);
+      }
+    }
+  }, []);
 
   const refreshAppConfig = useCallback(async () => {
     try {
@@ -61,6 +87,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAllowRegistration(status.allowRegistration);
       setDbEngine(status.dbEngine);
       setDbConnected(status.dbConnected);
+      if (status.user) {
+        await ensureUserStateHydrated(status.user);
+      } else {
+        hydratingUserIdRef.current = null;
+        setHydratedUserId(null);
+      }
       setUser(status.user);
     };
     try {
@@ -77,12 +109,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [ensureUserStateHydrated]);
 
   useEffect(() => {
     void refreshAuth({ retryOnFailure: true });
     void refreshAppConfig();
   }, [refreshAuth, refreshAppConfig]);
+
+  // Also hydrate immediately if setUser(res.user) is called directly by login/register form
+  useEffect(() => {
+    if (user?.id && hydratedUserId !== user.id) {
+      void ensureUserStateHydrated(user);
+    } else if (!user?.id && hydratedUserId !== null) {
+      hydratingUserIdRef.current = null;
+      setHydratedUserId(null);
+    }
+  }, [user, hydratedUserId, ensureUserStateHydrated]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -96,7 +138,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [refreshAuth]);
 
   const logout = useCallback(async () => {
+    await stopAndFlushUserStateOnLogout();
     await authApi.logout();
+    hydratingUserIdRef.current = null;
+    setHydratedUserId(null);
     setUser(null);
     await refreshAuth();
   }, [refreshAuth]);
@@ -104,6 +149,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const value: AuthContextValue = {
     user,
     isLoading,
+    isStateReady: Boolean(user && hydratedUserId === user.id),
     needsAdminSetup,
     allowRegistration,
     dbEngine,

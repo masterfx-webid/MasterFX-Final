@@ -80,6 +80,7 @@ export interface ChatMessageItem {
   createdAt: string;
   sender: string;
   senderId: string;
+  avatarUrl?: string;
   isAdmin?: boolean;
   text: string;
   imageDataUrl?: string;
@@ -599,11 +600,15 @@ export function mergeChatMessages(
       let updated = prev;
       if (
         authoritativeServer &&
-        (prev.isAdmin !== m.isAdmin || prev.sender !== m.sender || prev.createdAt !== m.createdAt)
+        (prev.isAdmin !== m.isAdmin ||
+          prev.sender !== m.sender ||
+          prev.avatarUrl !== m.avatarUrl ||
+          prev.createdAt !== m.createdAt)
       ) {
         updated = {
           ...updated,
           sender: m.sender,
+          avatarUrl: m.avatarUrl,
           isAdmin: m.isAdmin,
           createdAt: m.createdAt,
         };
@@ -820,6 +825,15 @@ function normalizeIncomingMessage(raw: unknown, channelId: string): ChatMessageI
     createdAt = obj.createdAt;
   }
 
+  const rawAvatar = typeof obj.avatarUrl === 'string' ? obj.avatarUrl.trim() : '';
+  const avatarUrl =
+    rawAvatar &&
+    (rawAvatar.startsWith('https://') ||
+      rawAvatar.startsWith('http://') ||
+      (rawAvatar.startsWith('/') && !rawAvatar.startsWith('//')))
+      ? rawAvatar.slice(0, 500)
+      : undefined;
+
   const isAdmin = obj.isAdmin === true;
   const threadRootId =
     typeof obj.threadRootId === 'string' && obj.threadRootId.trim()
@@ -832,6 +846,7 @@ function normalizeIncomingMessage(raw: unknown, channelId: string): ChatMessageI
     createdAt,
     sender,
     senderId,
+    ...(avatarUrl ? { avatarUrl } : {}),
     ...(isAdmin ? { isAdmin: true } : {}),
     text: cleanText,
     imageDataUrl,
@@ -868,7 +883,7 @@ export async function fetchCommunityRoomState(channelId: string): Promise<{
   try {
     const res = await fetch(
       `/api/community/messages?room=${encodeURIComponent(channelId)}`,
-      { cache: 'no-store', credentials: 'include' }
+      { cache: 'no-store', credentials: 'include', headers: buildAuthHeaders() }
     );
     if (!res.ok) return null;
     const json = await res.json();
@@ -938,7 +953,12 @@ export async function persistCommunityMessage(
     const json = await res.json().catch(() => null);
     if (!res.ok) {
       return {
-        error: typeof json?.error === 'string' ? json.error : `HTTP ${res.status}`,
+        error:
+          typeof json?.message === 'string' && json.message.trim()
+            ? json.message
+            : typeof json?.error === 'string' && json.error.trim()
+            ? json.error
+            : `HTTP ${res.status}`,
         statusCode: res.status,
       };
     }
@@ -1020,7 +1040,12 @@ export async function persistCommunityDelete(
     if (!res.ok) {
       return {
         ok: false,
-        error: typeof json?.error === 'string' ? json.error : `HTTP ${res.status}`,
+        error:
+          typeof json?.message === 'string' && json.message.trim()
+            ? json.message
+            : typeof json?.error === 'string' && json.error.trim()
+            ? json.error
+            : `HTTP ${res.status}`,
       };
     }
     return {

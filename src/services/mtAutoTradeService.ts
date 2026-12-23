@@ -41,6 +41,7 @@ import {
 } from './institutionalRobotGuard';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
+import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 const LS_MT_AUTOTRADE_CONFIG_KEY = 'mfx_mt_autotrade_config_v1';
 const LS_MT_AUTOTRADE_RECORDS_KEY = 'mfx_mt_autotrade_records_v1';
@@ -118,6 +119,20 @@ class MtAutoTradeService {
       }
       return ids;
     });
+    if (typeof window !== 'undefined') {
+      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
+        this.rehydrateFromStorage();
+      });
+    }
+  }
+
+  public rehydrateFromStorage(): void {
+    this.config = { ...DEFAULT_MT_AUTOTRADE_CONFIG };
+    this.recordsMap.clear();
+    this.scopedSymbolIds = [DEFAULT_SIGNAL_SYMBOL_ID];
+    this.loadFromStorage();
+    this.loadInitialSignalScope();
+    this.emitSnapshot();
   }
 
   private loadFromStorage() {

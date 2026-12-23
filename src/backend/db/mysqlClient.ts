@@ -81,6 +81,54 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     KEY idx_mfx_audit_action (action),
     KEY idx_mfx_audit_actor (actor_user_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  `CREATE TABLE IF NOT EXISTS mfx_community_messages (
+    id VARCHAR(80) NOT NULL PRIMARY KEY,
+    room VARCHAR(64) NOT NULL,
+    sender_id VARCHAR(80) NOT NULL,
+    sender_name VARCHAR(60) NOT NULL,
+    is_admin TINYINT(1) NOT NULL DEFAULT 0,
+    text_content TEXT NOT NULL,
+    image_data_url MEDIUMTEXT NULL,
+    signal_json JSON NULL,
+    signal_state_json JSON NULL,
+    client_msg_id VARCHAR(80) NULL,
+    reply_to_json JSON NULL,
+    thread_root_id VARCHAR(80) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_mfx_comm_room_created (room, created_at),
+    KEY idx_mfx_comm_room_client (room, client_msg_id),
+    KEY idx_mfx_comm_sender (sender_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  `CREATE TABLE IF NOT EXISTS mfx_community_signal_states (
+    room VARCHAR(64) NOT NULL,
+    signal_key VARCHAR(120) NOT NULL,
+    state_json JSON NOT NULL,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (room, signal_key),
+    KEY idx_mfx_comm_sig_updated (room, updated_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  `CREATE TABLE IF NOT EXISTS mfx_community_deleted_keys (
+    room VARCHAR(64) NOT NULL,
+    msg_key VARCHAR(120) NOT NULL,
+    deleted_by VARCHAR(80) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (room, msg_key),
+    KEY idx_mfx_comm_del_created (room, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  `CREATE TABLE IF NOT EXISTS mfx_user_state (
+    user_id VARCHAR(64) NOT NULL PRIMARY KEY,
+    state_ciphertext MEDIUMTEXT NOT NULL,
+    state_version INT UNSIGNED NOT NULL DEFAULT 1,
+    schema_version SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_mfx_user_state_updated (updated_at),
+    CONSTRAINT fk_mfx_user_state_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 export const MYSQL_SCHEMA_SQL = `-- MasterFX Platform Schema for Mantahost MySQL 8.0\n-- Karakter set: utf8mb4 / InnoDB\n\n${MYSQL_SCHEMA_STATEMENTS.join('\n\n')}\n`;
@@ -113,12 +161,21 @@ export interface LocalSessionRecord {
   revoked_at: string | null;
 }
 
+export interface LocalUserStateRecord {
+  user_id: string;
+  state_ciphertext: string;
+  state_version: number;
+  schema_version: number;
+  updated_at: string;
+}
+
 export interface LocalFallbackState {
   users: LocalUserRecord[];
   sessions: LocalSessionRecord[];
   settings: AppPlatformSettings;
   announcements: AppAnnouncement[];
   auditLogs: AuditLogEntry[];
+  userStates: Record<string, LocalUserStateRecord>;
 }
 
 interface ResolvedMysqlConfig {
@@ -458,6 +515,7 @@ function defaultFallbackState(): LocalFallbackState {
       },
     ],
     auditLogs: [],
+    userStates: {},
   };
 }
 
@@ -498,6 +556,10 @@ function normalizeParsedFallbackState(parsed: any): LocalFallbackState {
       : JSON.parse(JSON.stringify(DEFAULT_APP_SETTINGS)),
     announcements: Array.isArray(parsed?.announcements) ? parsed.announcements : [],
     auditLogs: Array.isArray(parsed?.auditLogs) ? parsed.auditLogs : [],
+    userStates:
+      parsed?.userStates && typeof parsed.userStates === 'object' && !Array.isArray(parsed.userStates)
+        ? parsed.userStates
+        : {},
   };
 }
 
@@ -577,7 +639,17 @@ export async function saveFallbackState(env?: Env): Promise<void> {
 export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> {
   const cfg = resolveMysqlConfig(env);
   if (mysqlPool && mysqlAvailable) {
-    const tableNames = ['mfx_users', 'mfx_sessions', 'mfx_app_settings', 'mfx_announcements', 'mfx_audit_logs'];
+    const tableNames = [
+      'mfx_users',
+      'mfx_sessions',
+      'mfx_app_settings',
+      'mfx_announcements',
+      'mfx_audit_logs',
+      'mfx_community_messages',
+      'mfx_community_signal_states',
+      'mfx_community_deleted_keys',
+      'mfx_user_state',
+    ];
     const tables: Array<{ name: string; rowCount: number }> = [];
     for (const table of tableNames) {
       try {
@@ -623,6 +695,7 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
       { name: 'mfx_app_settings', rowCount: 1 },
       { name: 'mfx_announcements', rowCount: state.announcements.length },
       { name: 'mfx_audit_logs', rowCount: state.auditLogs.length },
+      { name: 'mfx_user_state', rowCount: Object.keys(state.userStates || {}).length },
     ],
   };
 }

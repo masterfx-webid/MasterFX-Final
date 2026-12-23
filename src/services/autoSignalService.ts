@@ -41,6 +41,7 @@ import { fetchEconomicEvents, getInitialEconomicEvents } from './economicCalenda
 import { evaluateInstitutionalEntryGuard } from './institutionalRobotGuard';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
+import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 import { vpsStreamService } from './vpsStreamService';
 import {
   applySignalSlTpConfig,
@@ -293,6 +294,25 @@ class AutoSignalService {
       }, 350);
     }
     this.attachLivePriceListeners();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
+        this.rehydrateFromStorage();
+      });
+    }
+  }
+
+  public rehydrateFromStorage(): void {
+    this.signalsMap.clear();
+    this.openSignalsByCode.clear();
+    this.sortedSignalsCache = null;
+    this.activeScanSymbolIds = [];
+    this.slTpConfig = { ...DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG };
+    this.indicatorConfig = normalizeIndicatorSettings(DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS);
+    this.lastLocalIndicatorEditAtMs = 0;
+    this.loadPreferencesSync();
+    this.syncCachedSnapshotRefs();
+    this.loadSignalsSyncFallback();
+    this.emitSnapshot();
   }
 
   private syncCachedSnapshotRefs() {

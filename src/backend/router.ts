@@ -124,6 +124,10 @@ import {
   handleUpdateProfile,
 } from './routes/auth';
 import {
+  handleGetUserState,
+  handleSaveUserState,
+} from './routes/userState';
+import {
   handleAdminAuditLogs,
   handleAdminCreateAnnouncement,
   handleAdminCreateUser,
@@ -159,6 +163,8 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
       pathname === '/api/ai/chat' ||
       pathname.startsWith('/api/auth/') ||
       pathname.startsWith('/api/admin/') ||
+      pathname.startsWith('/api/user/') ||
+      pathname.startsWith('/api/community/') ||
       pathname === '/api/app-config'
     ) {
       return new Response(null, {
@@ -212,6 +218,17 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   }
   if (pathname === '/api/auth/password' && method === 'POST') {
     return handleChangePassword(req, env);
+  }
+
+  // Per-User Cloud App State Sync (Encrypted in Mantahost MySQL mfx_user_state)
+  if (pathname === '/api/user/state' && method === 'GET') {
+    return handleGetUserState(req, env);
+  }
+  if (
+    (pathname === '/api/user/state' && (method === 'PUT' || method === 'POST' || method === 'PATCH')) ||
+    (pathname === '/api/user/state/flush' && method === 'POST')
+  ) {
+    return handleSaveUserState(req, env);
   }
 
   // Admin Console Routes (RBAC Protected)
@@ -303,7 +320,7 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
 
   // MasterFX Community Chat Persistence & Permanent Deletion
   if (pathname === '/api/community/messages' && method === 'GET') {
-    return handleGetCommunityMessages(url, env);
+    return handleGetCommunityMessages(url, env, req);
   }
   if (pathname === '/api/community/messages' && method === 'POST') {
     return handlePostCommunityMessage(req, env, ctx);

@@ -9,7 +9,9 @@ type AuthGateTab = 'login' | 'register';
 function applyStoredThemeToDocument() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   try {
-    const raw = window.localStorage.getItem('masterfx_chart_settings');
+    const raw =
+      window.localStorage.getItem('masterfx_settings') ||
+      window.localStorage.getItem('masterfx_chart_settings');
     const parsed = raw ? JSON.parse(raw) : null;
     const theme = parsed?.theme || 'light';
     const root = document.documentElement;
@@ -37,6 +39,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const {
     user,
     isLoading,
+    isStateReady,
     allowRegistration,
     refreshAuth,
     refreshAppConfig,
@@ -83,7 +86,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     prevUserIdRef.current = currentId;
   }, [user]);
 
-  if (isLoading) {
+  if (isLoading || (user && !isStateReady)) {
     return (
       <div className="w-full h-full min-h-screen bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] flex flex-col items-center justify-center p-6 font-['Plus_Jakarta_Sans',sans-serif] relative overflow-hidden">
         <div className="absolute inset-0 pointer-events-none opacity-40 editorial-halftone z-0" />
@@ -95,7 +98,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
           />
           <div className="w-6 h-6 rounded-full border-2 border-[#ea580c]/30 border-t-[#ea580c] animate-spin" />
           <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 tracking-wide">
-            Memeriksa sesi akun...
+            {user ? 'Memulihkan pengaturan akun...' : 'Memeriksa sesi akun...'}
           </p>
         </div>
       </div>
@@ -103,7 +106,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }
 
   if (user) {
-    return <>{children}</>;
+    return <React.Fragment key={user.id}>{children}</React.Fragment>;
   }
 
   const openAuthView = (targetTab: AuthGateTab) => {
