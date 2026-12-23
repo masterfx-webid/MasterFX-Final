@@ -3681,7 +3681,7 @@ export default function App() {
     ) => {
         const isMrpcSource = biquoteService.getLatestTick()?.source === 'mrpc';
         const vpsBrokerStale =
-          !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 2500;
+          !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
         if (vpsConnectedRef.current && !(isMrpcSource && vpsBrokerStale)) return;
         // Do not accept live ticks before historical candle dataset is fully ready
         if (!isHistoryReadyRef.current) {
@@ -3737,7 +3737,7 @@ export default function App() {
           isGenuineStreamTick &&
           (isCurrentTickBar || priceChanged) &&
           (priceChanged || isNewCandle || !meta?.fromSnapshot) &&
-          tickNowMs - lastLiveTickStateSyncRef.current >= 800
+          tickNowMs - lastLiveTickStateSyncRef.current >= 250
         ) {
           lastLiveTickStateSyncRef.current = tickNowMs;
           setLastLiveTickAtMs(tickNowMs);
@@ -3880,7 +3880,7 @@ export default function App() {
           livePriceSymbolIdRef.current = activeSym.id;
           setLivePriceSymbolId(activeSym.id);
           const batchNowMs = Date.now();
-          if (priceChanged && batchNowMs - lastLiveTickStateSyncRef.current >= 800) {
+          if (priceChanged && batchNowMs - lastLiveTickStateSyncRef.current >= 250) {
             lastLiveTickStateSyncRef.current = batchNowMs;
             setLastLiveTickAtMs(batchNowMs);
           }
@@ -4044,7 +4044,7 @@ export default function App() {
       }
     };
 
-    let fallbackConnectTimer: number | null = window.setTimeout(activateLocalFallback, 2500);
+    let fallbackConnectTimer: number | null = window.setTimeout(activateLocalFallback, 600);
 
     const unsubConn = vpsStreamService.onConnectionChange((connected) => {
       vpsConnectedRef.current = connected;
@@ -4091,7 +4091,7 @@ export default function App() {
             biquoteService.connect(currentSymbolRef.current.id, granularityRef.current);
             historyPreloader.resume(currentSymbolRef.current.id, granularityRef.current);
           }
-        }, 2500);
+        }, 600);
       }
     });
 
@@ -4259,7 +4259,7 @@ export default function App() {
       const isCurrentVpsBar = normalizedLive.time + activeGran > Math.floor(vpsTickNowMs / 1000) - 15;
       if (
         (isCurrentVpsBar || priceChanged) &&
-        vpsTickNowMs - lastLiveTickStateSyncRef.current >= 1500
+        vpsTickNowMs - lastLiveTickStateSyncRef.current >= 250
       ) {
         lastLiveTickStateSyncRef.current = vpsTickNowMs;
         setLastLiveTickAtMs(vpsTickNowMs);
@@ -4942,7 +4942,7 @@ export default function App() {
       }
 
       const vpsBrokerStale =
-        !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 2500;
+        !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
       if (
         vpsBrokerStale &&
         (tradingModeRef.current === 'metatrader' || curSym.isBrokerLive) &&
@@ -5050,7 +5050,7 @@ export default function App() {
       if (
         journalService.isQuoteStreamHealthy() &&
         lastTickAt > 0 &&
-        Date.now() - lastTickAt < 2500
+        Date.now() - lastTickAt < 1500
       ) {
         return;
       }
@@ -5107,7 +5107,7 @@ export default function App() {
         }
 
         const vpsBrokerStale =
-          !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 2500;
+          !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
         if (
           vpsBrokerStale &&
           (tradingModeRef.current === 'metatrader' || curSym.isBrokerLive) &&
@@ -5142,8 +5142,8 @@ export default function App() {
       }
     };
 
-    const initialTimer = window.setTimeout(pollQuotesFallback, 1000);
-    const intervalMs = isPairPageOpen ? 1800 : 1500;
+    const initialTimer = window.setTimeout(pollQuotesFallback, 200);
+    const intervalMs = isPairPageOpen ? 1000 : 500;
     const timer = window.setInterval(pollQuotesFallback, intervalMs);
     return () => {
       isCancelled = true;

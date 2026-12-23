@@ -134,13 +134,13 @@ const MRPC_WS_BASE: Record<'mt4' | 'mt5', string> = {
 };
 
 const MAX_STREAM_SYMBOLS_PER_TERMINAL = 40;
-const SUBSCRIBE_DEBOUNCE_MS = 80;
+const SUBSCRIBE_DEBOUNCE_MS = 20;
 const IDLE_DISPOSE_GRACE_MS = 1_500;
 const HEARTBEAT_INTERVAL_MS = 20_000;
 const STALE_SOCKET_TIMEOUT_MS = 65_000;
-const FALLBACK_CHECK_INTERVAL_MS = 750;
-const FALLBACK_STALE_THRESHOLD_MS = 1_000;
-const WS_QUIET_PROBE_THRESHOLD_MS = 3_500;
+const FALLBACK_CHECK_INTERVAL_MS = 350;
+const FALLBACK_STALE_THRESHOLD_MS = 450;
+const WS_QUIET_PROBE_THRESHOLD_MS = 1_800;
 
 function toFiniteNum(v: any, fallback = 0): number {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -1127,7 +1127,7 @@ export class MrpcStreamManager {
     const attempt = state.reconnectAttempt;
     state.reconnectAttempt = Math.min(attempt + 1, 8);
     const delayMs =
-      explicitDelayMs ?? Math.min(10_000, Math.round(500 * Math.pow(1.65, attempt)));
+      explicitDelayMs ?? Math.min(5_000, Math.round(250 * Math.pow(1.5, attempt)));
 
     this.updateStatus(state, 'reconnecting', reason);
 

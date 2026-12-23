@@ -11560,9 +11560,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const nowMs = Date.now();
       const serverNow = Math.floor(nowMs / 1000);
       const lastTickMs = lastLiveTickAtMsRef.current;
-      const hasRecentTick30s = lastTickMs > 0 && nowMs - lastTickMs <= 30_000;
-      const hasRecentTick45s = lastTickMs > 0 && nowMs - lastTickMs <= 45_000;
       const hasRecentTick15s = lastTickMs > 0 && nowMs - lastTickMs <= 15_000;
+      const hasRecentTick30s = lastTickMs > 0 && nowMs - lastTickMs <= 30_000;
+      const hasRecentTick60s = lastTickMs > 0 && nowMs - lastTickMs <= 60_000;
       const subElapsedMs = Math.max(0, nowMs - symbolSubscribedAtMsRef.current);
       const conn = connectionStatusRef.current;
 
@@ -11578,16 +11578,16 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         return 'TUTUP';
       }
 
-      // Last candle already expired (> 15s past close) and no subscribed live tick received -> TUTUP immediately
-      if (remaining <= -15 && !hasRecentTick30s) {
+      // Last candle already expired (> 20s past close) and no recent live tick received -> TUTUP
+      if (remaining <= -20 && !hasRecentTick60s) {
         return 'TUTUP';
       }
 
-      // Still inside bar window (e.g. 1h/4h/1d during rollover/weekend) but no subscribed tick received
-      if (lastTickMs > 0 && !hasRecentTick45s) {
+      // Still inside bar window (e.g. 1h/4h/1d during rollover/weekend) but no tick received for > 60s
+      if (lastTickMs > 0 && !hasRecentTick60s) {
         return 'TUTUP';
       }
-      if (lastTickMs === 0 && subElapsedMs > 30_000) {
+      if (lastTickMs === 0 && subElapsedMs > 45_000 && !hasRecentTick30s) {
         return 'TUTUP';
       }
 
@@ -13924,9 +13924,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               close: candleAktif.close,
               volume: candleAktif.volume ?? prevLast.volume,
             };
-            const nextList = list.slice();
-            nextList[lastIdx] = updatedTail;
-            candlesRef.current = nextList;
+            // Copy-on-write once per React array so every tick updates tail in O(1) without cloning 50k bars
+            if (candlesRef.current === candlesPropRef.current) {
+              candlesRef.current = list.slice();
+            }
+            candlesRef.current[lastIdx] = updatedTail;
           } else if (candleAktif.time > prevLast.time) {
             const gran = Math.max(60, granularityRef.current);
             if (gran > 60 && candleAktif.time - prevLast.time < gran * 0.7) {
@@ -13938,9 +13940,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 close: candleAktif.close,
                 volume: candleAktif.volume ?? prevLast.volume,
               };
-              const nextList = list.slice();
-              nextList[lastIdx] = updatedTail;
-              candlesRef.current = nextList;
+              if (candlesRef.current === candlesPropRef.current) {
+                candlesRef.current = list.slice();
+              }
+              candlesRef.current[lastIdx] = updatedTail;
             } else {
               const isGap =
                 candleAktif.time - prevLast.time > Math.max(gran * 1.8, 120) &&
@@ -13995,7 +13998,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             // ignore
           }
           updatePriceBadgePosition();
-          schedulePriceBadgeSync();
           return;
         }
 
@@ -14163,9 +14165,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           // ignore
         }
 
-        // 4. Update box harga di price scale dan hitung mundur bar via direct DOM (0 React re-renders)
+        // 4. Update box harga di price scale dan hitung mundur bar via direct DOM (0 React re-renders, 0-frame delay)
         updatePriceBadgePosition();
-        schedulePriceBadgeSync();
       };
 
       let isRegisteringBiquote = true;
@@ -14184,18 +14185,13 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         if (vpsConnected && !isMrpcSource) return;
         if (vpsConnected && isMrpcSource) {
           const lastVpsBroker = lastVpsBrokerTickAtMsRef.current;
-          if (lastVpsBroker > 0 && Date.now() - lastVpsBroker <= 2500) {
+          if (lastVpsBroker > 0 && Date.now() - lastVpsBroker <= 1000) {
             return;
           }
         }
         const nowMs = Date.now();
-        const nowSec = Math.floor(nowMs / 1000);
-        const activeGran = Math.max(1, granularityRef.current);
-        const prevClose = livePriceRef.current ?? candlesRef.current[candlesRef.current.length - 1]?.close ?? null;
-        const priceMoved = prevClose !== null && candleAktif.close !== prevClose;
-        const isCurrentBar = candleAktif.time + activeGran > nowSec - 15;
         const isGenuineLiveTick = meta ? meta.isLiveTick === true : true;
-        if (isGenuineLiveTick && (isCurrentBar || priceMoved || isNewCandle)) {
+        if (isGenuineLiveTick || isNewCandle) {
           lastLiveTickAtMsRef.current = nowMs;
         }
         livePriceRef.current = candleAktif.close;
@@ -14211,18 +14207,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const c = evt.candle;
         if (!c || c.time <= 0 || isNaN(c.close) || c.close <= 0) return;
         const nowMs = Date.now();
-        const nowSec = Math.floor(nowMs / 1000);
-        const activeGran = Math.max(1, granularityRef.current);
         const nextPrice = evt.livePrice > 0 ? evt.livePrice : c.close;
-        const prevClose = livePriceRef.current ?? candlesRef.current[candlesRef.current.length - 1]?.close ?? null;
-        const priceMoved = prevClose !== null && nextPrice !== prevClose;
-        const isCurrentBar = c.time + activeGran > nowSec - 15;
-        if (evt.source === 'broker' && (isCurrentBar || priceMoved || evt.isNewCandle)) {
+        if (evt.source === 'broker') {
           lastVpsBrokerTickAtMsRef.current = nowMs;
         }
-        if (isCurrentBar || priceMoved || evt.isNewCandle) {
-          lastLiveTickAtMsRef.current = nowMs;
-        }
+        lastLiveTickAtMsRef.current = nowMs;
         livePriceRef.current = nextPrice;
         applyIncrementalLiveCandle(c);
       });
@@ -14231,7 +14220,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         unsubBiquote();
         unsubVps();
       };
-    }, [updatePriceBadgePosition, schedulePriceBadgeSync]);
+    }, [updatePriceBadgePosition]);
 
     // Scroll to realtime bar
     const handleScrollToRealtime = useCallback(() => {

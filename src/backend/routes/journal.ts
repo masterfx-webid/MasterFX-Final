@@ -3664,11 +3664,11 @@ export async function fetchSnapshotQuotesForSession(
     const cached = session.quoteCache.get(sym);
     if (cached) {
       const age = nowMs - cached.fetchedAt;
-      if (cached.quote && age < 400) {
+      if (cached.quote && age < 150) {
         quotes.push(cached.quote);
         continue;
       }
-      if (!cached.quote && age < 750) {
+      if (!cached.quote && age < 300) {
         continue;
       }
     }

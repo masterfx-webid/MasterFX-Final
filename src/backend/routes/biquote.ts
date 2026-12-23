@@ -254,7 +254,7 @@ export async function handleBiquoteQuote(req: Request, url: URL): Promise<Respon
     }
 
     const data = await response.json();
-    return jsonResponse(data, 200, 'public, max-age=2');
+    return jsonResponse(data, 200, 'no-cache, no-store, must-revalidate, max-age=0');
   } catch (err: any) {
     return errorResponse(err?.message || 'Failed to fetch Biquote quote', 500);
   }
@@ -286,7 +286,7 @@ export async function handleBiquoteLatest(req: Request, url: URL): Promise<Respo
     }
 
     const data = await response.json();
-    return jsonResponse(data, 200, 'public, max-age=2');
+    return jsonResponse(data, 200, 'no-cache, no-store, must-revalidate, max-age=0');
   } catch (err: any) {
     return errorResponse(err?.message || 'Failed to fetch Biquote latest', 500);
   }

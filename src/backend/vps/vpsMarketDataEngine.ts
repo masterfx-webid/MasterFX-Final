@@ -202,11 +202,11 @@ export class VpsMarketDataEngine extends EventEmitter {
 
     this.pollTimer = setInterval(() => {
       void this.pollStaleTvPrices();
-    }, 3500);
+    }, 1000);
 
     this.brokerPollTimer = setInterval(() => {
       void this.pollWatchedBrokerQuotes();
-    }, 1200);
+    }, 500);
 
     this.xauusdMaintenanceTimer = setInterval(() => {
       this.syncPersistentBrokerSubscriptions();
@@ -1103,7 +1103,7 @@ export class VpsMarketDataEngine extends EventEmitter {
 
   private scheduleSignalRReconnect() {
     if (!this.started || this.signalRReconnectTimer) return;
-    const delayMs = Math.min(60_000, 2000 * Math.pow(2, Math.min(this.signalRReconnectAttempt, 5)));
+    const delayMs = Math.min(10_000, 500 * Math.pow(2, Math.min(this.signalRReconnectAttempt, 4)));
     this.signalRReconnectAttempt += 1;
     this.signalRReconnectTimer = setTimeout(() => {
       this.signalRReconnectTimer = null;
@@ -1308,7 +1308,7 @@ export class VpsMarketDataEngine extends EventEmitter {
       !isScheduledMarketClosure(lastCandle.time, bucketTime)
     ) {
       const lastTry = this.lastBackfillAttempt.get(series.seriesKey) || 0;
-      if (!this.backfillInFlight.has(series.seriesKey) && Date.now() - lastTry > 20_000) {
+      if (!this.backfillInFlight.has(series.seriesKey) && Date.now() - lastTry > 5_000) {
         this.backfillInFlight.add(series.seriesKey);
         this.lastBackfillAttempt.set(series.seriesKey, Date.now());
         void this.ensureSeriesLoaded({
@@ -1385,7 +1385,7 @@ export class VpsMarketDataEngine extends EventEmitter {
       const nowMs = Date.now();
       const staleCodes = Array.from(this.watchedTvSymbols).filter((code) => {
         const latest = this.tvLatestPrices.get(code);
-        return !this.signalRConnected || !latest || nowMs - latest.updatedAtMs > 4500;
+        return !this.signalRConnected || !latest || nowMs - latest.updatedAtMs > 2000;
       });
       if (staleCodes.length === 0) return;
 
@@ -1397,7 +1397,8 @@ export class VpsMarketDataEngine extends EventEmitter {
         }
         const res = await fetch(`https://biquote.io/api/latest?${params.toString()}`, {
           headers: { 'User-Agent': 'MasterFX-VPS-Engine/2.0' },
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(1800),
+          cache: 'no-store',
         });
         if (res.ok) {
           const json = (await res.json()) as Record<string, any>;
@@ -1423,14 +1424,15 @@ export class VpsMarketDataEngine extends EventEmitter {
 
       for (const code of stillStale.slice(0, 4)) {
         const lastTry = this.tvFallbackLastAttempt.get(code) || 0;
-        if (afterBatchNowMs - lastTry < 8000) continue;
+        if (afterBatchNowMs - lastTry < 2500) continue;
         this.tvFallbackLastAttempt.set(code, afterBatchNowMs);
 
         let updated = false;
         try {
           const qRes = await fetch(`https://biquote.io/api/${encodeURIComponent(code)}`, {
             headers: { 'User-Agent': 'MasterFX-VPS-Engine/2.0' },
-            signal: AbortSignal.timeout(4000),
+            signal: AbortSignal.timeout(1500),
+            cache: 'no-store',
           });
           if (qRes.ok) {
             const qJson = (await qRes.json()) as Record<string, any>;
@@ -1649,7 +1651,7 @@ export class VpsMarketDataEngine extends EventEmitter {
           const diag = mrpcStreamManager.getStreamDiagnostics(sessionId);
           const nowMs = Date.now();
           const nowSec = Math.floor(nowMs / 1000);
-          const staleThresholdMs = diag?.upstreamOpen ? 3_500 : 1_200;
+          const staleThresholdMs = diag?.upstreamOpen ? 2_000 : 500;
           const staleSymbols = symbols.filter((sym) => {
             const latest = this.brokerLatestTicks.get(`${uid}::${sym}`);
             const ageMs = latest ? nowMs - latest.updatedAtMs : Infinity;

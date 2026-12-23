@@ -57,6 +57,7 @@ interface WsClientSession {
   indicatorPendingTimer: NodeJS.Timeout | null;
   pendingTickEvt: MarketTickEvent | null;
   tickFlushTimer: NodeJS.Timeout | null;
+  lastTickFlushAtMs: number;
   isAlive: boolean;
 }
 
@@ -269,6 +270,7 @@ export class VpsOrchestrator {
         indicatorPendingTimer: null,
         pendingTickEvt: null,
         tickFlushTimer: null,
+        lastTickFlushAtMs: 0,
         isAlive: true,
       };
       this.clients.add(session);
@@ -349,7 +351,10 @@ export class VpsOrchestrator {
       ? { ...evt, isNewCandle: combinedIsNewCandle }
       : evt;
 
-    if (combinedIsNewCandle) {
+    const nowMs = Date.now();
+    const elapsedSinceLastFlush = nowMs - client.lastTickFlushAtMs;
+
+    if (combinedIsNewCandle || (!client.tickFlushTimer && elapsedSinceLastFlush >= 20)) {
       if (client.tickFlushTimer) {
         clearTimeout(client.tickFlushTimer);
         client.tickFlushTimer = null;
@@ -359,10 +364,11 @@ export class VpsOrchestrator {
     }
 
     if (!client.tickFlushTimer) {
+      const waitMs = Math.max(4, 20 - elapsedSinceLastFlush);
       client.tickFlushTimer = setTimeout(() => {
         client.tickFlushTimer = null;
         this.flushTickToClient(client);
-      }, 120);
+      }, waitMs);
     }
   }
 
@@ -370,6 +376,7 @@ export class VpsOrchestrator {
     const evt = client.pendingTickEvt;
     client.pendingTickEvt = null;
     if (!evt || !client.chart) return;
+    client.lastTickFlushAtMs = Date.now();
 
     this.sendWs(client.ws, {
       type: 'candles:tick',

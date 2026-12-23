@@ -144,6 +144,8 @@ export class BiquoteService {
   private lastBrokerTickDedupKey: string = '';
   private loadMoreInFlight: Map<string, Promise<void>> = new Map();
   private exhaustedHistoryBounds: Map<string, number> = new Map();
+  private isPollInFlight: boolean = false;
+  private directQuoteFailedAt: number = 0;
 
   // Single connection subscriber sets (Singleton Event Bus)
   private tickListeners: Set<TickListener> = new Set();
@@ -365,26 +367,39 @@ export class BiquoteService {
   /**
    * Fast snapshot price fetch for 0-latency Cold Start
    */
+  private async fetchQuoteFast(symbolCode: string): Promise<BiquoteTick | null> {
+    const directUrl = `https://biquote.io/api/${encodeURIComponent(symbolCode)}`;
+    const proxyUrl = `/api/biquote/quote?symbol=${encodeURIComponent(symbolCode)}`;
+    const skipDirect = this.directQuoteFailedAt > 0 && Date.now() - this.directQuoteFailedAt < 30_000;
+
+    if (!skipDirect) {
+      try {
+        const res = await fetch(directUrl, { signal: AbortSignal.timeout(1200), cache: 'no-store' });
+        if (res.ok) {
+          this.directQuoteFailedAt = 0;
+          return await res.json();
+        }
+        this.directQuoteFailedAt = Date.now();
+      } catch {
+        this.directQuoteFailedAt = Date.now();
+      }
+    }
+
+    try {
+      const resP = await fetch(proxyUrl, { signal: AbortSignal.timeout(1500), cache: 'no-store' });
+      if (resP.ok) {
+        return await resP.json();
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
   public async fetchPriceSnapshot(symbolCode: string): Promise<number | null> {
     if (this.isBrokerChartActive()) return null;
     try {
-      const directUrl = `https://biquote.io/api/${symbolCode}`;
-      const proxyUrl = `/api/biquote/quote?symbol=${symbolCode}`;
-
-      let tick: BiquoteTick | null = null;
-      try {
-        const res = await fetch(directUrl, { signal: AbortSignal.timeout(2000) });
-        if (res.ok) {
-          tick = await res.json();
-        }
-      } catch {
-        try {
-          const resP = await fetch(proxyUrl, { signal: AbortSignal.timeout(2000) });
-          if (resP.ok) {
-            tick = await resP.json();
-          }
-        } catch {}
-      }
+      const tick = await this.fetchQuoteFast(symbolCode);
 
       if (tick && tick.symbol && String(tick.symbol).toUpperCase() === symbolCode.toUpperCase()) {
         if (tick.stale === true || String(tick.marketState || '').toLowerCase() === 'closed') return null;
@@ -627,7 +642,7 @@ export class BiquoteService {
       const isExpiredBar = Boolean(
         this.currentCandle && nowSec >= this.currentCandle.time + Math.max(1, this.currentGranularity) + 15
       );
-      const isFreshSnapshot = isSnapshotFallback && !isExpiredBar && nowSec - tickEpoch <= 15;
+      const isFreshSnapshot = isSnapshotFallback && nowSec - tickEpoch <= 15;
       const isLiveTick = !isSnapshotFallback || isFreshSnapshot || (priceChanged && !isExpiredBar && nowSec - tickEpoch <= 45);
       this.updateLiveCandle(price, tickEpoch, 'biquote', {
         isLiveTick,
@@ -714,7 +729,7 @@ export class BiquoteService {
       this.currentCandle && nowSec >= this.currentCandle.time + Math.max(1, this.currentGranularity) + 15
     );
 
-    if (tickData.fromSnapshot && !priceChanged && (this.lastBrokerTickMsc >= monotonicMsc || quoteAgeSec > 45 || isExpiredBar)) {
+    if (tickData.fromSnapshot && !priceChanged && quoteAgeSec > 15 && (this.lastBrokerTickMsc >= monotonicMsc || quoteAgeSec > 45 || isExpiredBar)) {
       return false;
     }
 
@@ -745,7 +760,7 @@ export class BiquoteService {
     this.emitStatus('connected', 15);
 
     if (this.hasLoadedHistory) {
-      const isFreshSnapshot = Boolean(tickData.fromSnapshot) && !isExpiredBar && quoteAgeSec <= 15;
+      const isFreshSnapshot = Boolean(tickData.fromSnapshot) && quoteAgeSec <= 15;
       const isLiveTick = !tickData.fromSnapshot || isFreshSnapshot || (priceChanged && !isExpiredBar && quoteAgeSec <= 45);
       this.updateLiveCandle(price, epochSec, 'broker', {
         isLiveTick,
@@ -801,7 +816,7 @@ export class BiquoteService {
     if (!this.currentCandle || this.currentCandle.time !== bucketTime) {
       // Check if there is an intra-session gap between the last candle and incoming live tick (at least 120s for sub-minute TFs)
       if (this.currentCandle && bucketTime - this.currentCandle.time > Math.max(gran * 1.8, 120)) {
-        if (!isScheduledMarketClosure(this.currentCandle.time, bucketTime) && Date.now() - this.lastSyncGapTime > 15000) {
+        if (!isScheduledMarketClosure(this.currentCandle.time, bucketTime) && Date.now() - this.lastSyncGapTime > 5000) {
           // Gap detected (e.g. app returned from background / sleep). Backfill missing data with cooldown guard.
           this.lastSyncGapTime = Date.now();
           this.syncGap(false);
@@ -1192,37 +1207,19 @@ export class BiquoteService {
     this.isPollingActive = true;
 
     const poll = async () => {
-      if (!this.isPollingActive || this.isDestroyed) return;
+      if (!this.isPollingActive || this.isDestroyed || this.isPollInFlight) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
 
-      // Thermal & Performance optimization: If SignalR is connected and actively receiving ticks (within last 3s),
-      // skip HTTP fetch to prevent mobile overheating, CPU lag, and battery drain.
+      // Skip HTTP fetch only while SignalR is actively pushing fresh ticks (within last 1.5s)
       const nowSec = Math.floor(Date.now() / 1000);
-      if (this.isConnected && this.lastTickEpoch > 0 && nowSec - this.lastTickEpoch < 3) {
+      if (this.isConnected && this.lastTickEpoch > 0 && nowSec - this.lastTickEpoch < 1.5) {
         return;
       }
 
+      this.isPollInFlight = true;
       const code = this.currentSymbolCode;
       try {
-        const directUrl = `https://biquote.io/api/${code}`;
-        const proxyUrl = `/api/biquote/quote?symbol=${code}`;
-
-        let tickData: BiquoteTick | null = null;
-        try {
-          const res = await fetch(directUrl, { signal: AbortSignal.timeout(2000) });
-          if (res.ok) {
-            tickData = await res.json();
-          }
-        } catch {
-          try {
-            const resP = await fetch(proxyUrl, { signal: AbortSignal.timeout(2000) });
-            if (resP.ok) {
-              tickData = await resP.json();
-            }
-          } catch {
-            // ignore
-          }
-        }
+        const tickData = await this.fetchQuoteFast(code);
 
         if (tickData && tickData.symbol && code && String(tickData.symbol).toUpperCase() === String(code).toUpperCase()) {
           if (tickData.stale === true || String(tickData.marketState || '').toLowerCase() === 'closed') {
@@ -1230,17 +1227,19 @@ export class BiquoteService {
           }
           this.handleIncomingTick(tickData, true);
           if (!this.isConnected) {
-            this.emitStatus('connected', 45);
+            this.emitStatus('connected', 30);
           }
         }
       } catch {
         // ignore
+      } finally {
+        this.isPollInFlight = false;
       }
     };
 
     // First immediate poll
-    poll();
-    this.pollInterval = window.setInterval(poll, 1000);
+    void poll();
+    this.pollInterval = window.setInterval(poll, 400);
   }
 
   private stopFallbackPolling() {

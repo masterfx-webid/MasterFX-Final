@@ -90,6 +90,8 @@ class MarketPriceService {
   private biquotePollTimer: number | null = null;
   private notifyRafId: number | null = null;
   private lastConversionFetchAt: number = 0;
+  private isQuotesFetchInFlight: boolean = false;
+  private directLatestFailedAt: number = 0;
 
   // Track the window of active visible symbols (exactly 10 pairs by default) + active chart symbol
   private activeVisibleCodes: Set<string> = new Set(
@@ -868,19 +870,19 @@ class MarketPriceService {
 
     this.biquotePollTimer = window.setInterval(() => {
       const now = Date.now();
-      const pollIntervalMs = this.watchedSignalCodes.size > 0 ? 1000 : 3000;
-      if (now - lastPollTickMs < pollIntervalMs - 50) {
+      const pollIntervalMs = this.watchedSignalCodes.size > 0 ? 500 : 1200;
+      if (now - lastPollTickMs < pollIntervalMs - 40) {
         return;
       }
       lastPollTickMs = now;
       if (this.listeners.size > 0) {
-        this.fetchActiveQuotesOnce();
+        void this.fetchActiveQuotesOnce();
       } else if (this.usdIdrListeners.size > 0) {
         if (now - this.lastConversionFetchAt >= 5000) {
-          this.fetchConversionRatesOnce(['USDIDR']);
+          void this.fetchConversionRatesOnce(['USDIDR']);
         }
       }
-    }, 1000);
+    }, 500);
   }
 
   public async fetchConversionRatesOnce(codes: string[] = [...CONVERSION_CODES]): Promise<void> {
@@ -932,22 +934,33 @@ class MarketPriceService {
   }
 
   private async fetchQuotesForCodes(targetCodes: string[]): Promise<void> {
-    if (targetCodes.length === 0) return;
+    if (targetCodes.length === 0 || this.isQuotesFetchInFlight) return;
+    this.isQuotesFetchInFlight = true;
 
     try {
       const params = targetCodes.map((c) => `symbols=${encodeURIComponent(c)}`).join('&');
       const directUrl = `https://biquote.io/api/latest?${params}`;
       const proxyUrl = `/api/biquote/latest?${params}`;
+      const skipDirect = this.directLatestFailedAt > 0 && Date.now() - this.directLatestFailedAt < 30_000;
 
       let data: Record<string, any> | null = null;
-      try {
-        const res = await fetch(directUrl, { signal: AbortSignal.timeout(3500), cache: 'no-store' });
-        if (res.ok) {
-          data = await res.json();
-        }
-      } catch {
+      if (!skipDirect) {
         try {
-          const resP = await fetch(proxyUrl, { signal: AbortSignal.timeout(3500), cache: 'no-store' });
+          const res = await fetch(directUrl, { signal: AbortSignal.timeout(1500), cache: 'no-store' });
+          if (res.ok) {
+            this.directLatestFailedAt = 0;
+            data = await res.json();
+          } else {
+            this.directLatestFailedAt = Date.now();
+          }
+        } catch {
+          this.directLatestFailedAt = Date.now();
+        }
+      }
+
+      if (!data) {
+        try {
+          const resP = await fetch(proxyUrl, { signal: AbortSignal.timeout(1800), cache: 'no-store' });
           if (resP.ok) {
             data = await resP.json();
           }
@@ -995,6 +1008,8 @@ class MarketPriceService {
       }
     } catch {
       // ignore
+    } finally {
+      this.isQuotesFetchInFlight = false;
     }
   }
 
