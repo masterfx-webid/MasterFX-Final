@@ -21,7 +21,6 @@ import {
   evaluateSignalLiveTickFast,
   evaluateSignalStatusFromCandles,
   formatSignalTimeframeLabel,
-  getIndicatorStrategyTimeframes,
   getPreferredLowerTimeframe,
   getStrategyBotRules,
   getStrategySlTpConfig,
@@ -697,19 +696,6 @@ export class VpsSignalEngine extends EventEmitter {
               item.source === 'broker' ? 1200 : 2500
             );
           }
-          const extraMtfSecs = this.getExtraMtfSecondsForTf(
-            tfSec,
-            userState.indicatorConfig,
-            item.sym
-          );
-          for (const mSec of extraMtfSecs) {
-            registerPreloadTask(
-              item.source,
-              item.code,
-              mSec,
-              mSec < tfSec ? 1500 : 600
-            );
-          }
         }
       }
 
@@ -781,51 +767,8 @@ export class VpsSignalEngine extends EventEmitter {
             }
             if (this.queuedScanUsers.has(uid)) break;
 
-            const extraMtfSecs = this.getExtraMtfSecondsForTf(
-              tfSec,
-              userState.indicatorConfig,
-              item.sym
-            );
             const htfCandlesByTf: Record<number, Candle[]> = {};
             const mtfTipParts: string[] = [];
-            for (const mSec of extraMtfSecs) {
-              if (this.queuedScanUsers.has(uid)) break;
-              if (mSec === ltfSec && lowerTfCandles && lowerTfCandles.length > 0) {
-                htfCandlesByTf[mSec] = lowerTfCandles;
-                mtfTipParts.push(
-                  `${mSec}:${lowerTfCandles.length}:${this.getClosedTipTimestamp(lowerTfCandles, mSec, nowSec)}`
-                );
-                continue;
-              }
-              const mTaskKey = `${item.source}::${uidKey}::${item.code}::${mSec}`;
-              let mCandles = resolvedCandlesMap.get(mTaskKey);
-              if (!mCandles) {
-                try {
-                  const mSeries = await this.marketData.ensureSeriesLoaded({
-                    source: item.source,
-                    symbolCode: item.code,
-                    granularity: mSec,
-                    userId: item.source === 'broker' ? uid : undefined,
-                    limit: mSec < tfSec ? 1500 : 600,
-                  });
-                  if (mSeries.candles.length > 0) {
-                    mCandles = mSeries.candles;
-                    resolvedCandlesMap.set(mTaskKey, mCandles);
-                  }
-                } catch {
-                  // fallback
-                }
-              }
-              if (mCandles && mCandles.length > 0) {
-                htfCandlesByTf[mSec] = mCandles;
-                mtfTipParts.push(
-                  `${mSec}:${mCandles.length}:${this.getClosedTipTimestamp(mCandles, mSec, nowSec)}`
-                );
-              } else {
-                mtfTipParts.push(`${mSec}:0`);
-              }
-            }
-            if (this.queuedScanUsers.has(uid)) break;
 
             const latestBarTime =
               tfCandles.length > 0 ? tfCandles[tfCandles.length - 1].time : null;
@@ -1116,29 +1059,5 @@ export class VpsSignalEngine extends EventEmitter {
       }
     }
     return Array.from(activeTfs).sort((a, b) => a - b);
-  }
-
-  private getExtraMtfSecondsForTf(
-    tfSec: number,
-    indCfg: AutoSignalIndicatorSettings,
-    targetSym?: { id?: string; code?: string }
-  ): number[] {
-    const out = new Set<number>();
-    for (const key of AUTO_SIGNAL_INDICATOR_KEYS) {
-      const active = targetSym
-        ? isIndicatorActiveOnSymbolAndTimeframe(
-            indCfg,
-            key,
-            targetSym.id || targetSym.code || '',
-            tfSec,
-            targetSym.code
-          )
-        : isIndicatorActiveOnTimeframe(indCfg, key, tfSec);
-      if (!active) continue;
-      for (const sec of getIndicatorStrategyTimeframes(indCfg, key)) {
-        if (sec >= 60 && sec !== tfSec) out.add(sec);
-      }
-    }
-    return Array.from(out).sort((a, b) => a - b);
   }
 }

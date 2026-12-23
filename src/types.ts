@@ -2711,11 +2711,6 @@ export interface AutoSignalBbmaConfig {
   slTpConfig?: AutoSignalSlTpConfig;
   botRules?: AutoSignalBotExecutionRules;
   signalTimeframes: number[];
-  strategyTimeframes: number[];
-  bbmaTF1Enabled: boolean;
-  bbmaTF1: string;
-  bbmaTF2Enabled: boolean;
-  bbmaTF2: string;
   bbmaBbPeriod: number;
   bbmaBbDeviation: number;
   bbmaMaFastPeriod: number;
@@ -2740,11 +2735,6 @@ export const DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS: AutoSignalIndicatorSettings
     slTpConfig: { ...DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG_AUTO },
     botRules: { ...DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES },
     signalTimeframes: [60],
-    strategyTimeframes: [60],
-    bbmaTF1Enabled: true,
-    bbmaTF1: '1',
-    bbmaTF2Enabled: false,
-    bbmaTF2: '1',
     bbmaBbPeriod: 20,
     bbmaBbDeviation: 2,
     bbmaMaFastPeriod: 5,

@@ -135,17 +135,6 @@ type SignalPageScreen =
   | 'mt_settings';
 type SettingsPickerType = 'symbol' | null;
 
-function formatStrategyTimeframeSummary(tfs: number[]): string {
-  if (!Array.isArray(tfs) || tfs.length === 0) return 'Semua TF';
-  const sorted = [...tfs].sort((a, b) => a - b);
-  if (sorted.length <= 3) {
-    return sorted.map((sec) => formatSignalTimeframeLabel(sec)).join(' · ');
-  }
-  return `${sorted
-    .slice(0, 2)
-    .map((sec) => formatSignalTimeframeLabel(sec))
-    .join(' · ')} +${sorted.length - 2}`;
-}
 
 function formatSignalTimeframeSummary(tfs: number[]): string {
   if (!Array.isArray(tfs) || tfs.length === 0) return 'Semua TF';
@@ -2875,24 +2864,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     updateIndicatorSignalTimeframes(key, next);
   };
 
-  const updateIndicatorStrategyTimeframes = (
-    key: AutoSignalIndicatorKey,
-    nextTfs: number[]
-  ) => {
-    autoSignalService.setIndicatorConfig({ [key]: { strategyTimeframes: nextTfs } });
-    triggerDebouncedIndicatorRescan(false);
-  };
-
-  const toggleIndicatorStrategyTimeframe = (
-    key: AutoSignalIndicatorKey,
-    tfSec: number
-  ) => {
-    const current = snapshot.indicatorConfig[key].strategyTimeframes || [];
-    const next = current.includes(tfSec)
-      ? current.filter((item) => item !== tfSec)
-      : [...current, tfSec].sort((a, b) => a - b);
-    updateIndicatorStrategyTimeframes(key, next);
-  };
 
   const resetAllSignalFilters = () => {
     if (hasAnyCustomIndicatorEnabled || hasAnyCustomSignalTf) {
@@ -4321,8 +4292,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
             const stratBotRules = getStrategyBotRules(cfg, key, mtSnapshot.config);
             const tfSignalSummary = formatSignalTimeframeSummary(cfg[key].signalTimeframes);
-            const stratTfSummary = formatStrategyTimeframeSummary(cfg[key].strategyTimeframes);
-            let compactConfigLine = `${stratSym.code} · ${stratBotRules.lotSize.toFixed(2)} lot · ${tfSignalSummary} (${stratTfSummary}) · ${slShort} · ${beShort}`;
+            let compactConfigLine = `${stratSym.code} · ${stratBotRules.lotSize.toFixed(2)} lot · ${tfSignalSummary} · ${slShort} · ${beShort}`;
             if (key === 'bbma') {
               const bbma = cfg.bbma;
               compactConfigLine = `${stratSym.code} · ${stratBotRules.lotSize.toFixed(2)} lot · ${tfSignalSummary} · BB ${bbma.bbmaBbPeriod}${
@@ -5226,86 +5196,25 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     indicatorKey: AutoSignalIndicatorKey,
     indicatorShortTitle: string
   ) => {
-    const selectedStratTfs = snapshot.indicatorConfig[indicatorKey].strategyTimeframes || [];
     const selectedSignalTfs = snapshot.indicatorConfig[indicatorKey].signalTimeframes || [];
     const pairScopeLabel = editingStrategySymbol.code;
 
     return (
       <section
-        aria-label={`Timeframe Analisa dan Entry ${indicatorShortTitle}`}
+        aria-label={`Timeframe ${indicatorShortTitle}`}
         className="fintech-card rounded-2xl p-4 flex flex-col gap-3.5 min-w-0 relative z-20"
       >
         {renderSettingSectionHeader(
           'TIMEFRAME',
           undefined,
-          'Atur timeframe pembacaan arah tren & pemicu eksekusi sinyal.'
+          `Pilih timeframe indikator ${indicatorShortTitle} (${pairScopeLabel}) untuk mendeteksi & mengeksekusi sinyal (EXT, MHV, CSAK, CSM, Reentry).`
         )}
 
-        {/* A. Timeframe Analisa */}
         <div className="flex flex-col gap-2.5">
-          <div className="flex items-start justify-between gap-2 min-w-0">
-            <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-              <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5] truncate">
-                TF Analisa
-              </span>
-              <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
-                Acuan tren &amp; area setup utama strategi.
-              </span>
-            </div>
-            {selectedStratTfs.length > 0 ? (
-              <button
-                type="button"
-                id={`btn_strategy_tf_all_${indicatorKey}`}
-                onClick={() => updateIndicatorStrategyTimeframes(indicatorKey, [])}
-                className="h-7 px-2.5 rounded-lg fintech-pill-inactive text-[10px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-              >
-                Semua ({selectedStratTfs.length})
-              </button>
-            ) : (
-              <span className="h-7 px-2.5 rounded-lg border border-[#059669]/30 bg-[#059669]/10 inline-flex items-center text-[10px] font-mono-num font-bold text-[#059669] dark:text-[#34d399] whitespace-nowrap shrink-0">
-                Semua TF
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            {ALL_SCAN_TIMEFRAMES.map((tf) => {
-              const isSelected = selectedStratTfs.includes(tf.value);
-              return (
-                <button
-                  key={tf.value}
-                  type="button"
-                  id={`btn_strategy_tf_matrix_${indicatorKey}_${tf.value}`}
-                  onClick={() => toggleIndicatorStrategyTimeframe(indicatorKey, tf.value)}
-                  className={`h-9 px-2.5 rounded-xl border flex items-center justify-between gap-1 text-[11px] sm:text-[11.5px] font-mono-num cursor-pointer transition-all ${
-                    isSelected
-                      ? `${BTN_ACTIVE_FINTECH} font-extrabold`
-                      : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
-                  }`}
-                >
-                  <span className="font-bold">{tf.label}</span>
-                  {isSelected ? (
-                    <Check className="w-3.5 h-3.5 stroke-[1.5] shrink-0" />
-                  ) : (
-                    <span className="w-2.5 h-2.5 rounded-full border border-current opacity-25 shrink-0" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* B. Timeframe Entry */}
-        <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex flex-col gap-2.5">
-          <div className="flex items-start justify-between gap-2 min-w-0">
-            <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-              <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5] truncate">
-                TF Entry ({pairScopeLabel})
-              </span>
-              <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
-                Timeframe pemicu sinyal &amp; eksekusi order.
-              </span>
-            </div>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <span className="text-[11px] font-sans font-semibold text-[#737373] dark:text-[#8a8a8a] truncate">
+              Timeframe Indikator ({pairScopeLabel})
+            </span>
             {selectedSignalTfs.length > 0 ? (
               <button
                 type="button"

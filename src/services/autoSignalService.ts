@@ -52,7 +52,6 @@ import {
   evaluateSignalStatusFromCandles,
   formatSignalTimeframeLabel,
   getDefaultSlTpConfigForSymbols,
-  getIndicatorStrategyTimeframes,
   getStrategyBotRules,
   getStrategySlTpConfig,
   getStrategySymbolId,
@@ -490,7 +489,7 @@ class AutoSignalService {
     switch (key) {
       case 'bbma': {
         const bbma = cfg.bbma;
-        corePart = `bbma:${symPart}:${bbma.enabled ? 1 : 0}:${fmtTfs(bbma.signalTimeframes)}:${fmtTfs(bbma.strategyTimeframes)}:${bbma.bbmaBbPeriod}:${bbma.bbmaBbDeviation}:${bbma.bbmaMaFastPeriod}:${bbma.bbmaMaSlowPeriod}:${bbma.bbmaEmaTrendPeriod}:${bbma.bbmaShowExtreme ? 1 : 0}:${bbma.bbmaShowMhv ? 1 : 0}:${bbma.bbmaShowCsak ? 1 : 0}:${bbma.bbmaShowMomentum ? 1 : 0}:${bbma.bbmaShowReentry ? 1 : 0}:${bbma.bbmaZeroLossOnly ? 1 : 0}`;
+        corePart = `bbma:${symPart}:${bbma.enabled ? 1 : 0}:${fmtTfs(bbma.signalTimeframes)}:${bbma.bbmaBbPeriod}:${bbma.bbmaBbDeviation}:${bbma.bbmaMaFastPeriod}:${bbma.bbmaMaSlowPeriod}:${bbma.bbmaEmaTrendPeriod}:${bbma.bbmaShowExtreme ? 1 : 0}:${bbma.bbmaShowMhv ? 1 : 0}:${bbma.bbmaShowCsak ? 1 : 0}:${bbma.bbmaShowMomentum ? 1 : 0}:${bbma.bbmaShowReentry ? 1 : 0}:${bbma.bbmaZeroLossOnly ? 1 : 0}`;
         break;
       }
     }
@@ -499,7 +498,7 @@ class AutoSignalService {
 
   private getIndicatorConfigKey(cfg: AutoSignalIndicatorSettings = this.indicatorConfig): string {
     return [
-      `bbma_mtf_v20`,
+      `bbma_single_tf_v21`,
       ...AUTO_SIGNAL_INDICATOR_KEYS.map((k) => this.getStrategyDetectionPart(k, cfg)),
     ].join('|');
   }
@@ -509,7 +508,7 @@ class AutoSignalService {
     symbolCode: string,
     cfg: AutoSignalIndicatorSettings = this.indicatorConfig
   ): string {
-    const parts: string[] = ['bbma_mtf_sym_v18'];
+    const parts: string[] = ['bbma_single_tf_sym_v19'];
     for (const k of AUTO_SIGNAL_INDICATOR_KEYS) {
       if (
         cfg[k]?.enabled &&
@@ -543,25 +542,6 @@ class AutoSignalService {
     return parts.length > 0 ? parts.join('||') : this.getSlTpConfigKey(fallbackSlTp);
   }
 
-  private collectRequiredMtfSeconds(
-    cfg: AutoSignalIndicatorSettings,
-    targetSymbol?: { id: string; code: string }
-  ): number[] {
-    const needed = new Set<number>();
-    for (const key of AUTO_SIGNAL_INDICATOR_KEYS) {
-      if (!cfg[key]?.enabled) continue;
-      if (
-        targetSymbol &&
-        !doesStrategyTargetSymbol(getStrategySymbolId(cfg, key), targetSymbol.id, targetSymbol.code)
-      ) {
-        continue;
-      }
-      for (const sec of getIndicatorStrategyTimeframes(cfg, key)) {
-        if (sec >= 60) needed.add(sec);
-      }
-    }
-    return Array.from(needed).sort((a, b) => a - b);
-  }
 
   private getCandleArraySignature(candles: Candle[] | undefined): string {
     if (!candles || candles.length === 0) return '0_0';
@@ -951,10 +931,6 @@ class AutoSignalService {
               Array.isArray(rawBbma.signalTimeframes) &&
               rawBbma.signalTimeframes.length === 1 &&
               rawBbma.signalTimeframes[0] === 300 &&
-              Array.isArray(rawBbma.strategyTimeframes) &&
-              rawBbma.strategyTimeframes.length === 2 &&
-              rawBbma.strategyTimeframes[0] === 300 &&
-              rawBbma.strategyTimeframes[1] === 900 &&
               rawBbma.bbmaZeroLossOnly !== true &&
               isUntouchedOldSlTpDefault(rawBbma.slTpConfig)
           );
@@ -3578,62 +3554,10 @@ class AutoSignalService {
     }
 
     const collected: AutoSignalItem[] = [];
-    const requiredMtfSecs = this.collectRequiredMtfSeconds(startIndicatorConfig, {
-      id: symbol.id,
-      code: symbol.code,
-    });
     let scanAbortedByConfigChange = false;
     let activeTfAttempted = 0;
     let usableTfCount = 0;
     try {
-
-    // Pre-warm required MTF indicator timeframes (worker-offloaded) with bounded concurrency & interaction-aware yields
-    if (requiredMtfSecs.length > 0) {
-      const sortedMtfSecs = [...requiredMtfSecs].sort((a, b) => a - b);
-      if (sortedMtfSecs[0] === 60) {
-        const has60Cancelled =
-          isWatchlistCancelled() ||
-          this.getSymbolDetectionConfigKey(symbol.id, symbol.code, this.getIndicatorConfig()) !==
-            startIndicatorKey ||
-          this.rrChangeVersion !== startRrVer;
-        if (has60Cancelled) {
-          scanAbortedByConfigChange = true;
-        } else if (!(isBackground && typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
-          await this.fetchCandlesForTimeframeIsolated(symbol, 60, forceRefresh);
-        }
-      }
-      const restMtfSecs = sortedMtfSecs.filter((s) => s !== 60);
-      if (!scanAbortedByConfigChange && restMtfSecs.length > 0) {
-        let mtfIdx = 0;
-        const mtfConcurrency = Math.min(isBackground || isMultiPair ? 2 : 3, restMtfSecs.length);
-        await Promise.all(
-          Array.from({ length: mtfConcurrency }, async () => {
-            while (mtfIdx < restMtfSecs.length) {
-              if (
-                scanAbortedByConfigChange ||
-                isWatchlistCancelled() ||
-                this.getSymbolDetectionConfigKey(symbol.id, symbol.code, this.getIndicatorConfig()) !==
-                  startIndicatorKey ||
-                this.rrChangeVersion !== startRrVer
-              ) {
-                scanAbortedByConfigChange = true;
-                return;
-              }
-              if (isBackground && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-                return;
-              }
-              if (this.isUserInteracting || idleScheduler.getIsInteracting()) {
-                await this.waitForCalmMainThread();
-              }
-              const mtfSec = restMtfSecs[mtfIdx++];
-              if (!mtfSec) return;
-              await this.fetchCandlesForTimeframeIsolated(symbol, mtfSec, forceRefresh);
-              await yieldToMainThread();
-            }
-          })
-        );
-      }
-    }
 
     // Order base timeframes first so derived/LTF candles (1m, 5m, 15m, 1h, 4h, 1d) are warm in cache & worker
     const orderedTfs = [...validTfs].sort((a, b) => {
@@ -3765,10 +3689,7 @@ class AutoSignalService {
               tfSlTpSnapshot
             );
             const tfRrVer = this.rrChangeVersion;
-            const tfReqMtfSecs = this.collectRequiredMtfSeconds(indicatorConfigSnapshot, {
-              id: symbol.id,
-              code: symbol.code,
-            });
+            const tfReqMtfSecs: number[] = [];
             const mtfTransfer = this.buildWorkerMtfPayload(symbol.id, tfSec, tfReqMtfSecs, ltfKey);
             const fallbackBotRules = this.readLegacyBotRulesFallback();
             const existingIdsForSymTf: string[] = [];
@@ -3912,10 +3833,7 @@ class AutoSignalService {
           indicatorConfigSnapshot,
           slTpConfigSnapshot
         );
-        const tfReqMtfSecs = this.collectRequiredMtfSeconds(indicatorConfigSnapshot, {
-          id: symbol.id,
-          code: symbol.code,
-        });
+        const tfReqMtfSecs: number[] = [];
         const mtfTipKey = this.buildMtfTipKey(symbol.id, tfSec, tfReqMtfSecs, nowSec);
 
         // Skip expensive full SMC Worker rescan if closed candle tip, MTF tips, & configs haven't changed

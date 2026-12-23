@@ -162,7 +162,6 @@ function fullIndicatorConfig(tfSecs: number[] = [300]): AutoSignalIndicatorSetti
       ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma,
       enabled: true,
       signalTimeframes: tfSecs,
-      strategyTimeframes: tfSecs,
       bbmaZeroLossOnly: false,
     },
   });

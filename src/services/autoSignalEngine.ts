@@ -195,83 +195,6 @@ function normalizeSignalTimeframes(raw: unknown, fallback: number[]): number[] {
   ).sort((a, b) => a - b);
 }
 
-function deriveLegacyStrategyTimeframes(
-  tf1Enabled: boolean | undefined,
-  tf1Raw: unknown,
-  tf2Enabled: boolean | undefined,
-  tf2Raw: unknown,
-  fallback: number[]
-): number[] {
-  const slots = [
-    { enabled: tf1Enabled, raw: tf1Raw },
-    { enabled: tf2Enabled, raw: tf2Raw },
-  ];
-  const hasExplicitSlot = slots.some(
-    (s) => s.enabled !== undefined || typeof s.raw === 'string'
-  );
-  if (!hasExplicitSlot) {
-    return [...fallback];
-  }
-  const collected: number[] = [];
-  for (const s of slots) {
-    if (s.enabled === false) continue;
-    if (typeof s.raw === 'string') {
-      const trimmed = s.raw.trim();
-      if (trimmed === '') {
-        return [];
-      }
-      const parsed = parseTimeframeToSeconds(trimmed, 0);
-      if (VALID_SIGNAL_TF_SECONDS.has(parsed)) {
-        collected.push(parsed);
-      }
-    }
-  }
-  if (collected.length > 0) {
-    return Array.from(new Set(collected)).sort((a, b) => a - b);
-  }
-  return [...fallback];
-}
-
-function normalizeStrategyTimeframesAndLegacy(
-  rawList: unknown,
-  tf1Enabled: boolean | undefined,
-  tf1Raw: unknown,
-  tf2Enabled: boolean | undefined,
-  tf2Raw: unknown,
-  fallbackList: number[]
-): {
-  strategyTimeframes: number[];
-  tf1Enabled: boolean;
-  tf1: string;
-  tf2Enabled: boolean;
-  tf2: string;
-} {
-  const strategyTimeframes = Array.isArray(rawList)
-    ? normalizeSignalTimeframes(rawList, fallbackList)
-    : deriveLegacyStrategyTimeframes(tf1Enabled, tf1Raw, tf2Enabled, tf2Raw, fallbackList);
-  const effective =
-    strategyTimeframes.length > 0 ? strategyTimeframes : ALL_SIGNAL_TF_SECONDS_LIST;
-  return {
-    strategyTimeframes,
-    tf1Enabled: effective.length >= 1,
-    tf1: secondsToMtfParam(effective[0] ?? 300),
-    tf2Enabled: effective.length >= 2,
-    tf2: secondsToMtfParam(effective[1] ?? effective[0] ?? 900),
-  };
-}
-
-export function getIndicatorStrategyTimeframes(
-  cfg: AutoSignalIndicatorSettings,
-  key: AutoSignalIndicatorKey
-): number[] {
-  const raw = cfg[key]?.strategyTimeframes;
-  if (Array.isArray(raw)) {
-    if (raw.length === 0) return [...ALL_SIGNAL_TF_SECONDS_LIST];
-    const normalized = normalizeSignalTimeframes(raw, ALL_SIGNAL_TF_SECONDS_LIST);
-    return normalized.length > 0 ? normalized : [...ALL_SIGNAL_TF_SECONDS_LIST];
-  }
-  return [...ALL_SIGNAL_TF_SECONDS_LIST];
-}
 
 export const AUTO_SIGNAL_INDICATOR_KEYS: readonly AutoSignalIndicatorKey[] = [
   'bbma',
@@ -550,15 +473,6 @@ export function normalizeIndicatorSettings(
   const fallbackSymbolId = normalizeStrategySymbolId(fallback?.symbolId, 'bq_XAUUSD');
   const rawBbma = raw?.bbma;
 
-  const bbmaStrat = normalizeStrategyTimeframesAndLegacy(
-    rawBbma?.strategyTimeframes,
-    rawBbma?.bbmaTF1Enabled,
-    rawBbma?.bbmaTF1,
-    rawBbma?.bbmaTF2Enabled,
-    rawBbma?.bbmaTF2,
-    def.bbma.strategyTimeframes
-  );
-
   const resolveEntrySymbolId = (rawSym: unknown, defSym: unknown) =>
     normalizeStrategySymbolId(
       rawSym,
@@ -590,11 +504,6 @@ export function normalizeIndicatorSettings(
         rawBbma?.signalTimeframes,
         def.bbma.signalTimeframes
       ),
-      strategyTimeframes: bbmaStrat.strategyTimeframes,
-      bbmaTF1Enabled: bbmaStrat.tf1Enabled,
-      bbmaTF1: normalizeMtfTimeframeValue(bbmaStrat.tf1, def.bbma.bbmaTF1),
-      bbmaTF2Enabled: bbmaStrat.tf2Enabled,
-      bbmaTF2: normalizeMtfTimeframeValue(bbmaStrat.tf2, def.bbma.bbmaTF2),
       bbmaBbPeriod:
         typeof rawBbma?.bbmaBbPeriod === 'number' && Number.isFinite(rawBbma.bbmaBbPeriod)
           ? Math.max(5, Math.min(100, Math.round(rawBbma.bbmaBbPeriod)))
@@ -1112,30 +1021,6 @@ export function resolveSignalSlTpPrices(params: {
   };
 }
 
-function resolveMtfPair(
-  tf1Enabled: boolean,
-  tf1Raw: string,
-  tf2Enabled: boolean,
-  tf2Raw: string,
-  signalTfParam: string,
-  signalTfSec: number
-): {
-  tf1Enabled: boolean;
-  tf1: string;
-  tf2Enabled: boolean;
-  tf2: string;
-} {
-  const tf1 = tf1Raw === '' ? signalTfParam : tf1Raw;
-  const tf2 = tf2Raw === '' ? signalTfParam : tf2Raw;
-  if (tf1Enabled && tf2Enabled) {
-    const sec1 = parseTimeframeToSeconds(tf1, signalTfSec);
-    const sec2 = parseTimeframeToSeconds(tf2, signalTfSec);
-    if (sec1 === sec2) {
-      return { tf1Enabled: true, tf1, tf2Enabled: false, tf2 };
-    }
-  }
-  return { tf1Enabled, tf1, tf2Enabled, tf2 };
-}
 
 function formatSingleZoneTfTag(raw: string): string {
   const s = raw.trim();
@@ -1178,14 +1063,6 @@ function buildIsolatedTfSettings(
   targetSymbolCode?: string,
   ignoreSymbolFilter?: boolean
 ): SmcMtfSettings {
-  const bbmaPair = resolveMtfPair(
-    cfg.bbma.bbmaTF1Enabled,
-    cfg.bbma.bbmaTF1,
-    cfg.bbma.bbmaTF2Enabled,
-    cfg.bbma.bbmaTF2,
-    tfStr,
-    tfSec
-  );
   const isActive = (k: AutoSignalIndicatorKey) =>
     ignoreSymbolFilter || !targetSymbolId
       ? isIndicatorActiveOnTimeframe(cfg, k, tfSec)
@@ -1222,18 +1099,13 @@ function buildIsolatedTfSettings(
     candlePatternTF1Enabled: false,
     candlePatternTF2Enabled: false,
 
-    // BBMA Oma Ally (Bollinger Bands 20/2 + LWMA 5/10 High/Low + EMA 50 — Duo MTF)
-    showBbma: bbmaActive && (bbmaPair.tf1Enabled || bbmaPair.tf2Enabled),
-    bbmaTimeframes: bbmaActive
-      ? [
-          ...(bbmaPair.tf1Enabled ? [bbmaPair.tf1] : []),
-          ...(bbmaPair.tf2Enabled ? [bbmaPair.tf2] : []),
-        ]
-      : [],
-    bbmaTF1Enabled: bbmaActive && bbmaPair.tf1Enabled,
-    bbmaTF1: bbmaPair.tf1,
-    bbmaTF2Enabled: bbmaActive && bbmaPair.tf2Enabled,
-    bbmaTF2: bbmaPair.tf2,
+    // BBMA Oma Ally (Bollinger Bands 20/2 + LWMA 5/10 High/Low + EMA 50)
+    showBbma: bbmaActive,
+    bbmaTimeframes: bbmaActive ? [tfStr] : [],
+    bbmaTF1Enabled: bbmaActive,
+    bbmaTF1: tfStr,
+    bbmaTF2Enabled: false,
+    bbmaTF2: tfStr,
     bbmaTF3Enabled: false,
     bbmaBbPeriod: cfg.bbma.bbmaBbPeriod,
     bbmaBbDeviation: cfg.bbma.bbmaBbDeviation,
@@ -1516,28 +1388,14 @@ export function getPreferredLowerTimeframe(tfSec: number): number | null {
   return 14400; // W1 -> verify with H4
 }
 
-function getIndicatorActiveMtfSeconds(
-  key: AutoSignalIndicatorKey,
-  cfg: AutoSignalIndicatorSettings,
-  _tfSec?: number
-): number[] {
-  return getIndicatorStrategyTimeframes(cfg, key);
-}
-
 export function areIndicatorSubConfigsEqual(
   key: AutoSignalIndicatorKey,
   cfgA: AutoSignalIndicatorSettings,
   cfgB: AutoSignalIndicatorSettings,
-  tfSec?: number
+  _tfSec?: number
 ): boolean {
   const a = normalizeIndicatorSettings(cfgA);
   const b = normalizeIndicatorSettings(cfgB);
-
-  const mtfA = getIndicatorActiveMtfSeconds(key, a, tfSec);
-  const mtfB = getIndicatorActiveMtfSeconds(key, b, tfSec);
-  if (mtfA.length !== mtfB.length || mtfA.some((v, idx) => v !== mtfB[idx])) {
-    return false;
-  }
 
   if (key === 'bbma') {
     const ba = a.bbma;
@@ -3660,44 +3518,33 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
     setCausalZoneCache(atrCacheKey, computeAtr(closedCandles, 14));
 
   const bbmaSubKey = JSON.stringify(effectiveIndicatorConfig.bbma);
+  const bbmaTfStr = secondsToMtfParam(tfSec);
   const bbmaSeries =
-    bbmaActiveOnTf
-      ? getIndicatorStrategyTimeframes(effectiveIndicatorConfig, 'bbma').flatMap(
-          (stratTfSec) => {
-            const stratTfStr = secondsToMtfParam(stratTfSec);
-            const { candles: stratCandles } = getCandlesForTimeframe(
+    bbmaActiveOnTf && closedCandles.length >= 15
+      ? (() => {
+          const cacheKey = `bbma|${symbol.id}|${bbmaTfStr}|${baseSliceSig}|${maxAllowedCloseTime}|${bbmaSubKey}`;
+          const cached = getCausalZoneCache<ReturnType<typeof calculateBbmaEngine>>(cacheKey);
+          if (cached) return cached;
+          return setCausalZoneCache(
+            cacheKey,
+            calculateBbmaEngine(
               closedCandles,
-              stratTfStr,
               tfSec,
+              {
+                ...isolatedSettings,
+                showBbma: true,
+                bbmaTimeframes: [bbmaTfStr],
+                bbmaTF1Enabled: true,
+                bbmaTF1: bbmaTfStr,
+                bbmaTF2Enabled: false,
+                bbmaTF3Enabled: false,
+              },
               symbol.id,
               cacheMap,
-              { excludeUnclosedHtf: true, maxAllowedCloseTime }
-            );
-            if (!stratCandles || stratCandles.length < 15) return [];
-            const cacheKey = `bbma|${symbol.id}|${stratTfStr}|${buildCandleSliceSig(stratCandles)}|${maxAllowedCloseTime}|${bbmaSubKey}`;
-            const cached = getCausalZoneCache<ReturnType<typeof calculateBbmaEngine>>(cacheKey);
-            if (cached) return cached;
-            return setCausalZoneCache(
-              cacheKey,
-              calculateBbmaEngine(
-                closedCandles,
-                tfSec,
-                {
-                  ...isolatedSettings,
-                  showBbma: true,
-                  bbmaTimeframes: [stratTfStr],
-                  bbmaTF1Enabled: true,
-                  bbmaTF1: stratTfStr,
-                  bbmaTF2Enabled: false,
-                  bbmaTF3Enabled: false,
-                },
-                symbol.id,
-                cacheMap,
-                { causalSignalMode: true, maxAllowedCloseTime }
-              )
-            );
-          }
-        )
+              { causalSignalMode: true, maxAllowedCloseTime }
+            )
+          );
+        })()
       : [];
 
   const generatedSignals: AutoSignalItem[] = [];
