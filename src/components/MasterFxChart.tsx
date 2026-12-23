@@ -12126,10 +12126,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             userVisibleLogicalRangeRef.current = { from: logicalRange.from, to: logicalRange.to };
             setShowScrollToRealtime((prev) => (prev !== isFarFromRight ? isFarFromRight : prev));
 
-            // Only call applyOptions when shiftVisibleRangeOnNewBar actually flips,
-            // preventing recursive timeScale layout invalidation & jitter on every scroll frame.
+            // Only call applyOptions when shiftVisibleRangeOnNewBar actually flips and user isn't actively dragging,
+            // preventing mobile touch inertia cancellation & horizontal snap-back jitter.
             const desiredShift = !isFarFromRight;
-            if (currentShiftVisibleRangeRef.current !== desiredShift) {
+            if (
+              currentShiftVisibleRangeRef.current !== desiredShift &&
+              !isUserDraggingRef.current &&
+              Date.now() - lastUserInteractAtMsRef.current > 250
+            ) {
               currentShiftVisibleRangeRef.current = desiredShift;
               chart.timeScale().applyOptions({
                 shiftVisibleRangeOnNewBar: desiredShift,
@@ -12287,15 +12291,15 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           touchPanOrigin = null;
           return;
         }
+        isUserDraggingRef.current = true;
+        lastUserInteractAtMsRef.current = Date.now();
         if (te.touches.length >= 2) {
           hasUserAdjustedZoomRef.current = true;
-          lastUserInteractAtMsRef.current = Date.now();
           if (selectedStrokeIdRef.current && isDrawingToolbarVisibleRef.current) {
             setDrawingToolbarVisible(false);
           }
           touchPanOrigin = null;
         } else if (te.touches.length === 1) {
-          lastUserInteractAtMsRef.current = Date.now();
           touchPanOrigin = { x: te.touches[0].clientX, y: te.touches[0].clientY };
         }
       };
@@ -12329,6 +12333,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       };
 
       const handleTouchEndSync = () => {
+        isUserDraggingRef.current = false;
+        lastUserInteractAtMsRef.current = Date.now();
         touchPanOrigin = null;
       };
 
@@ -12338,6 +12344,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
       const handlePointerCancel = () => {
         isUserDraggingRef.current = false;
+        lastUserInteractAtMsRef.current = Date.now();
         tapOrigin = null;
         chartPanOrigin = null;
         touchPanOrigin = null;
@@ -12347,6 +12354,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
       const handlePointerUp = (e: PointerEvent) => {
         isUserDraggingRef.current = false;
+        lastUserInteractAtMsRef.current = Date.now();
         updatePriceBadgePosition();
         scheduleVerticalSettleSync();
 
@@ -13758,7 +13766,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               );
 
             const isActivelyInteracting =
-              isUserDraggingRef.current || Date.now() - lastUserInteractAtMsRef.current < 160;
+              isUserDraggingRef.current || Date.now() - lastUserInteractAtMsRef.current < 1000;
+
+            const hasValidBaseRange = Boolean(
+              baseRange &&
+                Number.isFinite(baseRange.from) &&
+                Number.isFinite(baseRange.to) &&
+                baseRange.from < baseRange.to
+            );
 
             const releaseUpdateLockNextFrame = () => {
               pendingRangeRestoreRafRef.current = requestAnimationFrame(() => {
@@ -13800,30 +13815,36 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               };
               forceScrolledAwayState = targetRange.to < sanitized.length - 3;
             }
-            // PRIORITY 3: User is actively watching the LIVE right edge -> stay pinned smoothly at realtime
+            // PRIORITY 3: User is near the LIVE right edge -> preserve exact viewport during same-series reloads
+            // so dragging left within rightOffset never snaps back to realtime
             else if (!wasScrolledAway && !isReplayActive) {
-              isUserScrolledAwayRef.current = false;
-              showScrollToRealtimeRef.current = false;
-              visibleAnchorTimeRef.current = null;
-              setShowScrollToRealtime((prev) => (prev ? false : prev));
-              try {
-                if (!currentShiftVisibleRangeRef.current) {
-                  currentShiftVisibleRangeRef.current = true;
-                  chartRef.current.timeScale().applyOptions({
-                    shiftVisibleRangeOnNewBar: true,
-                    allowShiftVisibleRangeOnWhitespaceReplacement: false,
-                  });
-                }
-                if (!isActivelyInteracting) {
-                  const postRange = chartRef.current.timeScale().getVisibleLogicalRange();
-                  if (!postRange || postRange.to < sanitized.length - 2) {
-                    chartRef.current.timeScale().scrollToRealTime();
+              if (isSameSymbolAndTF && hasValidBaseRange && baseRange) {
+                targetRange = { from: baseRange.from, to: baseRange.to };
+                forceScrolledAwayState = targetRange.to < sanitized.length - 3;
+              } else {
+                isUserScrolledAwayRef.current = false;
+                showScrollToRealtimeRef.current = false;
+                visibleAnchorTimeRef.current = null;
+                setShowScrollToRealtime((prev) => (prev ? false : prev));
+                try {
+                  if (!currentShiftVisibleRangeRef.current) {
+                    currentShiftVisibleRangeRef.current = true;
+                    chartRef.current.timeScale().applyOptions({
+                      shiftVisibleRangeOnNewBar: true,
+                      allowShiftVisibleRangeOnWhitespaceReplacement: false,
+                    });
                   }
+                  if (!isActivelyInteracting) {
+                    const postRange = chartRef.current.timeScale().getVisibleLogicalRange();
+                    if (!postRange || postRange.to < sanitized.length - 2) {
+                      chartRef.current.timeScale().scrollToRealTime();
+                    }
+                  }
+                } catch {
+                  // ignore
                 }
-              } catch {
-                // ignore
+                releaseUpdateLockNextFrame();
               }
-              releaseUpdateLockNextFrame();
             }
             // PRIORITY 4: User is scrolled away into history or in Replay -> keep exact fractional range
             else if (
@@ -13872,7 +13893,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               }
               try {
                 const desiredShift = !nextScrolledAway;
-                if (currentShiftVisibleRangeRef.current !== desiredShift) {
+                if (currentShiftVisibleRangeRef.current !== desiredShift && !isActivelyInteracting) {
                   currentShiftVisibleRangeRef.current = desiredShift;
                   chartRef.current.timeScale().applyOptions({
                     shiftVisibleRangeOnNewBar: desiredShift,
@@ -14174,6 +14195,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       let isRegisteringBiquote = true;
       const unsubBiquote = biquoteService.onLiveCandle((candleAktif, isNewCandle, meta) => {
         if (isRegisteringBiquote) return;
+        if (isPausedRef.current || isReplayActiveRef.current || isCutModeRef.current) return;
         if (candlesRef.current.length === 0) return;
         if (biquoteService.isDestroyedState()) return;
         if (
@@ -14202,6 +14224,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       isRegisteringBiquote = false;
 
       const unsubVps = vpsStreamService.onTick((evt) => {
+        if (isPausedRef.current || isReplayActiveRef.current || isCutModeRef.current) return;
         if (evt.symbolId !== symbolInfoRef.current.id || evt.granularity !== granularityRef.current) {
           return;
         }

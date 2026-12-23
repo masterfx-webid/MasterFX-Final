@@ -3613,6 +3613,10 @@ export default function App() {
 
     const onHistory = (historyCandles: Candle[], targetSymbolId?: string, targetGranularity?: number) => {
         if (vpsConnectedRef.current) return;
+        // Ignore live history refreshes while replay mode already has a frozen dataset loaded
+        if (isReplayActiveRef.current && isHistoryReadyRef.current && candlesRef.current.length > 0) {
+          return;
+        }
         // Discard responses that were fetched for an older or different symbol/timeframe
         if (targetSymbolId && targetSymbolId !== currentSymbolRef.current.id) {
           return;
@@ -3679,6 +3683,7 @@ export default function App() {
       isNewCandle: boolean,
       meta?: { isLiveTick?: boolean; fromSnapshot?: boolean }
     ) => {
+        if (isReplayActiveRef.current) return;
         const isMrpcSource = biquoteService.getLatestTick()?.source === 'mrpc';
         const vpsBrokerStale =
           !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
@@ -3859,6 +3864,7 @@ export default function App() {
 
     const onBatchTick = (batch: Candle[]) => {
         if (vpsConnectedRef.current) return;
+        if (isReplayActiveRef.current) return;
         if (!isHistoryReadyRef.current || !batch || batch.length === 0) return;
         const curSym = currentSymbolRef.current;
         if (curSym.isBrokerLive && journalService.getSession()) {
@@ -4014,6 +4020,11 @@ export default function App() {
         const validEarlier = earlierCandles.filter((c) => c.time < oldestExistingTime);
         if (validEarlier.length === 0) return prev;
         const combined = validEarlier.concat(prev);
+        if (isReplayActiveRef.current) {
+          const shift = validEarlier.length;
+          replayIndexRef.current = Math.min(combined.length - 1, replayIndexRef.current + shift);
+          setReplayIndex((curr) => Math.min(combined.length - 1, curr + shift));
+        }
         markCandlesVerifiedClean(combined, activeGran);
         setTimeout(() => {
           saveCandlesCache(activeSym.id, activeGran, combined);
@@ -4129,12 +4140,22 @@ export default function App() {
             return prev;
           }
           const combined = validEarlier.concat(prev);
+          if (isReplayActiveRef.current) {
+            const shift = validEarlier.length;
+            replayIndexRef.current = Math.min(combined.length - 1, replayIndexRef.current + shift);
+            setReplayIndex((curr) => Math.min(combined.length - 1, curr + shift));
+          }
           markCandlesVerifiedClean(combined, activeGran);
           setTimeout(() => {
             saveCandlesCache(activeSym.id, activeGran, combined);
           }, 0);
           return combined;
         });
+        return;
+      }
+
+      // Ignore live history snapshots while replay mode already has a frozen dataset loaded
+      if (isReplayActiveRef.current && isHistoryReadyRef.current && candlesRef.current.length > 0) {
         return;
       }
 
@@ -4192,6 +4213,7 @@ export default function App() {
     });
 
     const unsubTick = vpsStreamService.onTick((evt) => {
+      if (isReplayActiveRef.current) return;
       if (evt.symbolId !== currentSymbolRef.current.id || evt.granularity !== granularityRef.current) {
         return;
       }
@@ -4932,7 +4954,7 @@ export default function App() {
 
       const curSym = currentSymbolRef.current;
       const matchedQuote = matchQuoteForCurrentSymbol(quotes, curSym);
-      if (matchedQuote) {
+      if (matchedQuote && !isReplayActiveRef.current) {
         syncActiveBrokerBidAsk(
           matchedQuote.symbol,
           matchedQuote.bid,
@@ -5097,7 +5119,7 @@ export default function App() {
           quotes.find((q) => q.symbol.toUpperCase() === activeUpper) ??
           quotes.find((q) => curCanonical && findCanonicalSymbolForBroker(q.symbol)?.code === curCanonical);
 
-        if (matchedQuote) {
+        if (matchedQuote && !isReplayActiveRef.current) {
           syncActiveBrokerBidAsk(
             matchedQuote.symbol,
             matchedQuote.bid,
@@ -5363,6 +5385,13 @@ export default function App() {
     const resetIdx = Math.max(0, candles.length - 1);
     replayIndexRef.current = resetIdx;
     setReplayIndex(resetIdx);
+    if (!next) {
+      if (vpsConnectedRef.current) {
+        vpsStreamService.subscribeChartAndConfig({ forceSubscribe: true });
+      } else {
+        biquoteService.syncGap(true);
+      }
+    }
   }, [candles.length]);
 
   const handleToggleCutMode = useCallback(() => {
@@ -5420,10 +5449,17 @@ export default function App() {
   }, [candles.length]);
 
   const handleCloseReplay = useCallback(() => {
+    isReplayActiveRef.current = false;
     setIsReplayActive(false);
     setIsCutMode(false);
     setIsPlaying(false);
+    replayIndexRef.current = Math.max(0, candles.length - 1);
     setReplayIndex(candles.length - 1);
+    if (vpsConnectedRef.current) {
+      vpsStreamService.subscribeChartAndConfig({ forceSubscribe: true });
+    } else {
+      biquoteService.syncGap(true);
+    }
   }, [candles.length]);
 
   const handleSeek = useCallback((index: number) => {
@@ -5931,6 +5967,13 @@ export default function App() {
   const activePrevPrice = isReplayActive && currentReplayCandle 
     ? (currentReplayCandle.open ?? prevPrice) 
     : prevPrice;
+
+  const activeDayOpenPrice = React.useMemo(() => {
+    if (isReplayActive && visibleCandles.length > 0 && activeLivePrice && activeLivePrice > 0) {
+      return calculate24hOpen(visibleCandles, currentSymbol, activeLivePrice);
+    }
+    return dayOpenPrice;
+  }, [isReplayActive, visibleCandles, currentSymbol, activeLivePrice, dayOpenPrice]);
 
   // Seed / reset liveBrokerQuote immediately when switching symbol or broker session
   useEffect(() => {
@@ -7367,7 +7410,7 @@ export default function App() {
                 granularity={granularity}
                 onOpenTimeframeModal={handleOpenTimeframeModal}
                 livePrice={activeLivePrice}
-                openPrice={dayOpenPrice}
+                openPrice={activeDayOpenPrice}
                 brokerSpread={activeBrokerSpread}
                 brokerHmr={activeBrokerHmr}
                 onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
