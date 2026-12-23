@@ -1748,7 +1748,7 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
           ctx.fillRect(boxLeft, przTop, boxRight - boxLeft, przBot - przTop);
           drawCleanLabel(ctx, 'PRZ', (boxLeft + boxRight) / 2, (przTop + przBot) / 2, 'center', wingCol, 0.92, '600 8px "Plus Jakarta Sans", sans-serif');
 
-          // SL / Invalid hairline
+          // SL / Invalid hairline (label placed cleanly on the right edge to avoid overlapping Butterfly badge)
           const yInv = yForPrice(91);
           ctx.save();
           ctx.strokeStyle = hexToRgba(invCol, 0.82);
@@ -1758,7 +1758,18 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
           ctx.lineTo(boxRight + 6, yInv);
           ctx.stroke();
           ctx.restore();
-          drawCleanLabel(ctx, '· SL / Invalid', boxLeft - 12, yInv - 5, 'left', invCol, 0.9, '600 7.5px "Plus Jakarta Sans", sans-serif');
+          drawCleanLabel(ctx, 'SL / Invalid', boxRight + 9, yInv, 'left', invCol, 0.9, '600 7.2px "Plus Jakarta Sans", sans-serif');
+
+          // RSI Divergence confirmation line (B -> D bearish regular divergence)
+          ctx.save();
+          ctx.strokeStyle = '#f23645';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath();
+          ctx.moveTo(xForIndex(5), yForPrice(59));
+          ctx.lineTo(xForIndex(11), yForPrice(85));
+          ctx.stroke();
+          ctx.restore();
 
           // TP1 & TP2 dashed hairlines
           const tpLeft = boxLeft;
@@ -1796,7 +1807,9 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
           ctx.stroke();
           ctx.restore();
 
-          drawCleanLabel(ctx, '▼ Butterfly', xForIndex(11), przTop - 9, 'center', wingCol, 0.9, '600 8px "Plus Jakarta Sans", sans-serif');
+          // Place Butterfly badge cleanly above point D and SL line with zero overlap
+          const badgeY = Math.max(8, Math.min(yInv - 8, yForPrice(85) - 18));
+          drawCleanLabel(ctx, '▼ Butterfly · Bear', xForIndex(11), badgeY, 'center', wingCol, 0.94, '600 7.8px "Plus Jakarta Sans", sans-serif');
         }
       }
 

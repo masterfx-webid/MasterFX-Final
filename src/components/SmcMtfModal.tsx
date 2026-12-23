@@ -839,6 +839,16 @@ const INDICATOR_META_MAP: Record<TabType, IndicatorMetadata> = {
       patternEnableReversal: DEFAULT_SMC_MTF_SETTINGS.patternEnableReversal,
       patternEnableContinuation: DEFAULT_SMC_MTF_SETTINGS.patternEnableContinuation,
       patternDisabledIds: DEFAULT_SMC_MTF_SETTINGS.patternDisabledIds,
+      patternRequireRsiDiv: DEFAULT_SMC_MTF_SETTINGS.patternRequireRsiDiv,
+      patternRsiLength: DEFAULT_SMC_MTF_SETTINGS.patternRsiLength,
+      patternRsiPivotLeft: DEFAULT_SMC_MTF_SETTINGS.patternRsiPivotLeft,
+      patternRsiPivotRight: DEFAULT_SMC_MTF_SETTINGS.patternRsiPivotRight,
+      patternRsiMinGap: DEFAULT_SMC_MTF_SETTINGS.patternRsiMinGap,
+      patternRsiMaxGap: DEFAULT_SMC_MTF_SETTINGS.patternRsiMaxGap,
+      patternRsiShowRsiLines: DEFAULT_SMC_MTF_SETTINGS.patternRsiShowRsiLines,
+      patternRsiShowPriceLines: DEFAULT_SMC_MTF_SETTINGS.patternRsiShowPriceLines,
+      patternRsiShowLabels: DEFAULT_SMC_MTF_SETTINGS.patternRsiShowLabels,
+      patternRsiShowTable: DEFAULT_SMC_MTF_SETTINGS.patternRsiShowTable,
       butterflyBullColorTF1: DEFAULT_SMC_MTF_SETTINGS.butterflyBullColorTF1,
       butterflyBearColorTF1: DEFAULT_SMC_MTF_SETTINGS.butterflyBearColorTF1,
       butterflyBullColorTF2: DEFAULT_SMC_MTF_SETTINGS.butterflyBullColorTF2,
@@ -4483,6 +4493,148 @@ export const SmcMtfModal: React.FC<SmcMtfModalProps> = ({
                       onChange={(e) => updateSetting('butterflyShowArrow', e.target.checked)}
                       className="w-4 h-4 accent-[#ea580c] cursor-pointer shrink-0"
                     />
+                  </div>
+                </div>
+              </div>
+
+              {/* 2B. KONFIRMASI RSI DIVERGENCE (MTF IKUT PATTERNS) */}
+              <div className="fintech-card p-3.5 rounded-xl space-y-3">
+                <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <div>
+                    <h4 className="font-bold text-[11px] uppercase tracking-wide text-[#737373] dark:text-[#8a8a8a]">
+                      Filter Konfirmasi RSI Divergence (Opsional)
+                    </h4>
+                    <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">
+                      Default mati agar Patterns tampil penuh seperti sebelumnya. Aktifkan bila ingin memfilter Patterns khusus yang searah RSI Divergence. MTF otomatis mengikuti Patterns.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.patternRequireRsiDiv)}
+                    onChange={(e) => updateSetting('patternRequireRsiDiv', e.target.checked)}
+                    className="w-4 h-4 accent-[#ea580c] cursor-pointer shrink-0 mt-0.5"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">RSI Length</span>
+                      <NumberStepper
+                        min={1}
+                        max={100}
+                        step={1}
+                        value={settings.patternRsiLength ?? 14}
+                        onChange={(val) => updateSetting('patternRsiLength', val)}
+                        className="w-36 shrink-0"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Pivot Left Bars</span>
+                      <NumberStepper
+                        min={1}
+                        max={50}
+                        step={1}
+                        value={settings.patternRsiPivotLeft ?? 3}
+                        onChange={(val) => updateSetting('patternRsiPivotLeft', val)}
+                        className="w-36 shrink-0"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Pivot Right Bars</span>
+                      <NumberStepper
+                        min={1}
+                        max={50}
+                        step={1}
+                        value={settings.patternRsiPivotRight ?? 2}
+                        onChange={(val) => updateSetting('patternRsiPivotRight', val)}
+                        className="w-36 shrink-0"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Minimum Pivot Gap</span>
+                      <NumberStepper
+                        min={1}
+                        max={100}
+                        step={1}
+                        value={settings.patternRsiMinGap ?? 3}
+                        onChange={(val) => updateSetting('patternRsiMinGap', val)}
+                        className="w-36 shrink-0"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <span className="font-medium text-[#131722] dark:text-[#e5e5e5]">Maximum Pivot Gap</span>
+                      <NumberStepper
+                        min={2}
+                        max={300}
+                        step={1}
+                        value={settings.patternRsiMaxGap ?? 60}
+                        onChange={(val) => updateSetting('patternRsiMaxGap', val)}
+                        className="w-36 shrink-0"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5 md:pl-3 md:border-l md:border-[#e5e5e5] md:dark:border-[#2a2e39]">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                      Display
+                    </div>
+
+                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                      <div>
+                        <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Show Divergence Lines on Price</span>
+                        <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Garis divergence langsung di chart harga</span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settings.patternRsiShowPriceLines !== false}
+                        onChange={(e) => updateSetting('patternRsiShowPriceLines', e.target.checked)}
+                        className="w-4 h-4 accent-[#ea580c] cursor-pointer shrink-0"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer">
+                      <div>
+                        <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Show Divergence Lines on RSI</span>
+                        <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Opsi garis segmen divergence pada pane RSI</span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settings.patternRsiShowRsiLines !== false}
+                        onChange={(e) => updateSetting('patternRsiShowRsiLines', e.target.checked)}
+                        className="w-4 h-4 accent-[#ea580c] cursor-pointer shrink-0"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer">
+                      <div>
+                        <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Show Small Labels</span>
+                        <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Label Bull, H Bull, Bear, H Bear di pivot</span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settings.patternRsiShowLabels !== false}
+                        onChange={(e) => updateSetting('patternRsiShowLabels', e.target.checked)}
+                        className="w-4 h-4 accent-[#ea580c] cursor-pointer shrink-0"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] cursor-pointer">
+                      <div>
+                        <span className="block font-medium text-[#131722] dark:text-[#e5e5e5]">Show Summary Table</span>
+                        <span className="text-[10px] text-[#737373] dark:text-[#8a8a8a]">Tabel ringkasan RSI, jumlah divergence &amp; Last Signal</span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settings.patternRsiShowTable !== false}
+                        onChange={(e) => updateSetting('patternRsiShowTable', e.target.checked)}
+                        className="w-4 h-4 accent-[#ea580c] cursor-pointer shrink-0"
+                      />
+                    </label>
                   </div>
                 </div>
               </div>

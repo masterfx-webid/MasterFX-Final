@@ -612,6 +612,46 @@ export interface SmcButterflyVertex {
   price: number;
 }
 
+export type RsiDivergenceKind =
+  | 'regular_bull'
+  | 'hidden_bull'
+  | 'regular_bear'
+  | 'hidden_bear';
+
+export interface SmcRsiDivergenceItem {
+  id: string;
+  tfSlot: 1 | 2;
+  timeframeStr: string;
+  tfSeconds: number;
+  kind: RsiDivergenceKind;
+  direction: 'bullish' | 'bearish';
+  label: 'Bull' | 'H Bull' | 'Bear' | 'H Bear';
+  prevBar: number;
+  prevTime: number;
+  prevPrice: number;
+  prevRsi: number;
+  currBar: number;
+  currTime: number;
+  currPrice: number;
+  currRsi: number;
+  confirmBar: number;
+  confirmTime: number;
+  isForming?: boolean;
+}
+
+export interface SmcRsiDivergenceSummary {
+  tfSlot: 1 | 2;
+  timeframeStr: string;
+  tfSeconds: number;
+  rsiLength: number;
+  currentRsi: number | null;
+  regularBullCount: number;
+  hiddenBullCount: number;
+  regularBearCount: number;
+  hiddenBearCount: number;
+  lastSignal: 'None' | 'Bullish' | 'Hidden bull' | 'Bearish' | 'Hidden bear';
+}
+
 export interface SmcButterflyPatternItem {
   id: string;
   tfSlot: 1 | 2;
@@ -647,6 +687,8 @@ export interface SmcButterflyPatternItem {
   tp2Price: number;
   retracementLow?: number;
   retracementHigh?: number;
+  /** Konfirmasi RSI Divergence searah pada timeframe yang sama dengan pattern */
+  rsiDivergence?: SmcRsiDivergenceItem;
 }
 
 export type SmcPatternItem = SmcButterflyPatternItem;
@@ -1088,6 +1130,8 @@ export interface SmcCalculatedOutput {
   volumeProfileBoxes?: SmcVolumeProfileBoxItem[];
   obOsSignals?: SmcObOsSeriesItem[];
   butterflyPatterns?: SmcButterflyPatternItem[];
+  rsiDivergences?: SmcRsiDivergenceItem[];
+  rsiDivergenceSummaries?: SmcRsiDivergenceSummary[];
   oclLevels?: SmcOclItem[];
   dailyBiases?: SmcDailyBiasItem[];
   candlePatterns?: SmcCandlePatternItem[];
@@ -1401,6 +1445,17 @@ export interface SmcMtfSettings {
   patternChartBearColorTF2?: string;
   butterflyFontSizeTF1?: number;
   butterflyFontSizeTF2?: number;
+  // Konfirmasi RSI Divergence (MTF mengikuti Patterns)
+  patternRequireRsiDiv?: boolean;
+  patternRsiLength?: number;
+  patternRsiPivotLeft?: number;
+  patternRsiPivotRight?: number;
+  patternRsiMinGap?: number;
+  patternRsiMaxGap?: number;
+  patternRsiShowRsiLines?: boolean;
+  patternRsiShowPriceLines?: boolean;
+  patternRsiShowLabels?: boolean;
+  patternRsiShowTable?: boolean;
 
   // 13. OCL (Open Close Level MSNR — Duo MTF)
   showOcl?: boolean;
@@ -1964,6 +2019,17 @@ export const DEFAULT_SMC_MTF_SETTINGS: SmcMtfSettings = {
   patternChartBearColorTF2: '#78716c',
   butterflyFontSizeTF1: 10,
   butterflyFontSizeTF2: 9,
+  // Konfirmasi RSI Divergence (MTF mengikuti Patterns) — opsional & responsif
+  patternRequireRsiDiv: false,
+  patternRsiLength: 14,
+  patternRsiPivotLeft: 3,
+  patternRsiPivotRight: 2,
+  patternRsiMinGap: 3,
+  patternRsiMaxGap: 60,
+  patternRsiShowRsiLines: true,
+  patternRsiShowPriceLines: true,
+  patternRsiShowLabels: true,
+  patternRsiShowTable: true,
 
   // 13. OCL (Open Close Level MSNR — Duo MTF)
   showOcl: false,

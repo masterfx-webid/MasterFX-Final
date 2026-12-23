@@ -3149,6 +3149,24 @@ export default function App() {
             // ignore
           }
         }
+        if ((merged._version ?? 0) < 94) {
+          merged.patternRequireRsiDiv = false;
+          if (merged.patternRsiPivotLeft === undefined || merged.patternRsiPivotLeft === 5) {
+            merged.patternRsiPivotLeft = 3;
+          }
+          if (merged.patternRsiPivotRight === undefined || merged.patternRsiPivotRight === 5) {
+            merged.patternRsiPivotRight = 2;
+          }
+          if (merged.patternRsiMinGap === undefined || merged.patternRsiMinGap === 5) {
+            merged.patternRsiMinGap = 3;
+          }
+          merged._version = 94;
+          try {
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
+          } catch {
+            // ignore
+          }
+        }
         return merged;
       }
     } catch {

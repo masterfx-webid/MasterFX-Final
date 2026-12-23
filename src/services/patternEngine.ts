@@ -1,12 +1,421 @@
 import {
   Candle,
+  RsiDivergenceKind,
   SmcButterflyPatternItem,
   SmcButterflyVertex,
   SmcMtfSettings,
   SmcPatternCategory,
   SmcPatternLegRatio,
   SmcPatternPoint,
+  SmcRsiDivergenceItem,
+  SmcRsiDivergenceSummary,
 } from '../types';
+
+export const RSI_DIV_COLORS = {
+  BULL_COLOR: '#089981',
+  BEAR_COLOR: '#f23645',
+  HIDDEN_BULL_COLOR: '#5b9cf6',
+  HIDDEN_BEAR_COLOR: '#e6a23c',
+  TABLE_BG: '#161616',
+  TABLE_BORDER: '#2e2e2e',
+} as const;
+
+/**
+ * Exact TradingView ta.rsi(source, length) using Wilder's RMA smoothing.
+ */
+export function computeRsiWilder(closes: number[], length: number): Array<number | null> {
+  const n = closes.length;
+  const out: Array<number | null> = new Array(n).fill(null);
+  const len = Math.max(1, Math.round(length));
+  if (n <= len) return out;
+
+  let gainSum = 0;
+  let lossSum = 0;
+  for (let i = 1; i <= len; i++) {
+    const chg = closes[i] - closes[i - 1];
+    if (chg >= 0) gainSum += chg;
+    else lossSum -= chg;
+  }
+
+  let avgGain = gainSum / len;
+  let avgLoss = lossSum / len;
+  out[len] = avgLoss === 0 ? 100 : avgGain === 0 ? 0 : 100 - 100 / (1 + avgGain / avgLoss);
+
+  for (let i = len + 1; i < n; i++) {
+    const chg = closes[i] - closes[i - 1];
+    const gain = chg > 0 ? chg : 0;
+    const loss = chg < 0 ? -chg : 0;
+    avgGain = (avgGain * (len - 1) + gain) / len;
+    avgLoss = (avgLoss * (len - 1) + loss) / len;
+    out[i] = avgLoss === 0 ? 100 : avgGain === 0 ? 0 : 100 - 100 / (1 + avgGain / avgLoss);
+  }
+  return out;
+}
+
+export interface RsiDivergenceDetectResult {
+  divergences: SmcRsiDivergenceItem[];
+  summary: SmcRsiDivergenceSummary;
+}
+
+/**
+ * Exact port of the user's Pine Script RSI Divergence indicator.
+ * Runs per timeframe (MTF follows Patterns' exact TF slots).
+ */
+export function detectRsiDivergencesForTimeframe(params: {
+  tfCandles: Candle[];
+  tfLabel: string;
+  tfSeconds: number;
+  slot: 1 | 2;
+  settings: SmcMtfSettings;
+  mapVertexToBase?: (
+    node: { time: number; price: number },
+    kind: 'H' | 'L',
+    tfSeconds: number
+  ) => SmcButterflyVertex;
+}): RsiDivergenceDetectResult {
+  const { tfCandles, tfLabel, tfSeconds, slot, settings, mapVertexToBase } = params;
+  const rsiLength = Math.max(1, Math.min(100, Math.round(Number(settings.patternRsiLength ?? 14))));
+  const leftBars = Math.max(1, Math.min(50, Math.round(Number(settings.patternRsiPivotLeft ?? 3))));
+  const rightBars = Math.max(1, Math.min(50, Math.round(Number(settings.patternRsiPivotRight ?? 2))));
+  const minGap = Math.max(1, Math.min(100, Math.round(Number(settings.patternRsiMinGap ?? 3))));
+  const maxGap = Math.max(minGap + 1, Math.min(300, Math.round(Number(settings.patternRsiMaxGap ?? 60))));
+
+  const divergences: SmcRsiDivergenceItem[] = [];
+  let regularBullCount = 0;
+  let hiddenBullCount = 0;
+  let regularBearCount = 0;
+  let hiddenBearCount = 0;
+  let lastSignal: SmcRsiDivergenceSummary['lastSignal'] = 'None';
+
+  if (!tfCandles || tfCandles.length < leftBars + rightBars + 2) {
+    return {
+      divergences,
+      summary: {
+        tfSlot: slot,
+        timeframeStr: tfLabel,
+        tfSeconds,
+        rsiLength,
+        currentRsi: null,
+        regularBullCount: 0,
+        hiddenBullCount: 0,
+        regularBearCount: 0,
+        hiddenBearCount: 0,
+        lastSignal: 'None',
+      },
+    };
+  }
+
+  const closes = tfCandles.map((c) => c.close);
+  const rsiValues = computeRsiWilder(closes, rsiLength);
+
+  let previousLowPrice: number | null = null;
+  let previousLowRsi: number | null = null;
+  let previousLowBar: number | null = null;
+  let previousLowTime: number | null = null;
+
+  let previousHighPrice: number | null = null;
+  let previousHighRsi: number | null = null;
+  let previousHighBar: number | null = null;
+  let previousHighTime: number | null = null;
+
+  const isPivotLow = (pivotIdx: number): boolean => {
+    const val = tfCandles[pivotIdx].low;
+    for (let k = pivotIdx - leftBars; k < pivotIdx; k++) {
+      if (tfCandles[k].low <= val) return false;
+    }
+    for (let k = pivotIdx + 1; k <= pivotIdx + rightBars; k++) {
+      if (tfCandles[k].low <= val) return false;
+    }
+    return true;
+  };
+
+  const isPivotHigh = (pivotIdx: number): boolean => {
+    const val = tfCandles[pivotIdx].high;
+    for (let k = pivotIdx - leftBars; k < pivotIdx; k++) {
+      if (tfCandles[k].high >= val) return false;
+    }
+    for (let k = pivotIdx + 1; k <= pivotIdx + rightBars; k++) {
+      if (tfCandles[k].high >= val) return false;
+    }
+    return true;
+  };
+
+  const mapTime = (time: number, price: number, kind: 'H' | 'L'): SmcButterflyVertex =>
+    mapVertexToBase ? mapVertexToBase({ time, price }, kind, tfSeconds) : { time, price };
+
+  for (let i = leftBars + rightBars; i < tfCandles.length; i++) {
+    const pivotIdx = i - rightBars;
+    const pivotBar = tfCandles[pivotIdx];
+    const confirmBar = tfCandles[i];
+    const pivotRsi = rsiValues[pivotIdx];
+
+    // Pivot Low -> Regular Bullish / Hidden Bullish
+    if (isPivotLow(pivotIdx)) {
+      const pivotLowPrice = pivotBar.low;
+      const currentLowRsi = pivotRsi;
+      const currentLowBar = pivotIdx;
+
+      const validLowPair =
+        previousLowBar !== null &&
+        previousLowPrice !== null &&
+        previousLowRsi !== null &&
+        previousLowTime !== null &&
+        currentLowBar - previousLowBar >= minGap &&
+        currentLowBar - previousLowBar <= maxGap;
+
+      let regularBull = false;
+      let hiddenBull = false;
+      if (validLowPair && currentLowRsi !== null && previousLowRsi !== null) {
+        regularBull = pivotLowPrice < previousLowPrice! && currentLowRsi > previousLowRsi;
+        hiddenBull = pivotLowPrice > previousLowPrice! && currentLowRsi < previousLowRsi;
+      }
+
+      if (regularBull || hiddenBull) {
+        const kind: RsiDivergenceKind = regularBull ? 'regular_bull' : 'hidden_bull';
+        if (regularBull) {
+          regularBullCount += 1;
+          lastSignal = 'Bullish';
+        } else {
+          hiddenBullCount += 1;
+          lastSignal = 'Hidden bull';
+        }
+        const prevMapped = mapTime(previousLowTime!, previousLowPrice!, 'L');
+        const currMapped = mapTime(pivotBar.time, pivotLowPrice, 'L');
+        divergences.push({
+          id: `rsidiv_${kind}_${slot}_${tfLabel}_${previousLowTime}_${pivotBar.time}`,
+          tfSlot: slot,
+          timeframeStr: tfLabel,
+          tfSeconds,
+          kind,
+          direction: 'bullish',
+          label: regularBull ? 'Bull' : 'H Bull',
+          prevBar: previousLowBar!,
+          prevTime: prevMapped.time,
+          prevPrice: prevMapped.price,
+          prevRsi: previousLowRsi!,
+          currBar: currentLowBar,
+          currTime: currMapped.time,
+          currPrice: currMapped.price,
+          currRsi: currentLowRsi!,
+          confirmBar: i,
+          confirmTime: confirmBar.time,
+        });
+      }
+
+      previousLowPrice = pivotLowPrice;
+      previousLowRsi = currentLowRsi;
+      previousLowBar = currentLowBar;
+      previousLowTime = pivotBar.time;
+    }
+
+    // Pivot High -> Regular Bearish / Hidden Bearish
+    if (isPivotHigh(pivotIdx)) {
+      const pivotHighPrice = pivotBar.high;
+      const currentHighRsi = pivotRsi;
+      const currentHighBar = pivotIdx;
+
+      const validHighPair =
+        previousHighBar !== null &&
+        previousHighPrice !== null &&
+        previousHighRsi !== null &&
+        previousHighTime !== null &&
+        currentHighBar - previousHighBar >= minGap &&
+        currentHighBar - previousHighBar <= maxGap;
+
+      let regularBear = false;
+      let hiddenBear = false;
+      if (validHighPair && currentHighRsi !== null && previousHighRsi !== null) {
+        regularBear = pivotHighPrice > previousHighPrice! && currentHighRsi < previousHighRsi;
+        hiddenBear = pivotHighPrice < previousHighPrice! && currentHighRsi > previousHighRsi;
+      }
+
+      if (regularBear || hiddenBear) {
+        const kind: RsiDivergenceKind = regularBear ? 'regular_bear' : 'hidden_bear';
+        if (regularBear) {
+          regularBearCount += 1;
+          lastSignal = 'Bearish';
+        } else {
+          hiddenBearCount += 1;
+          lastSignal = 'Hidden bear';
+        }
+        const prevMapped = mapTime(previousHighTime!, previousHighPrice!, 'H');
+        const currMapped = mapTime(pivotBar.time, pivotHighPrice, 'H');
+        divergences.push({
+          id: `rsidiv_${kind}_${slot}_${tfLabel}_${previousHighTime}_${pivotBar.time}`,
+          tfSlot: slot,
+          timeframeStr: tfLabel,
+          tfSeconds,
+          kind,
+          direction: 'bearish',
+          label: regularBear ? 'Bear' : 'H Bear',
+          prevBar: previousHighBar!,
+          prevTime: prevMapped.time,
+          prevPrice: prevMapped.price,
+          prevRsi: previousHighRsi!,
+          currBar: currentHighBar,
+          currTime: currMapped.time,
+          currPrice: currMapped.price,
+          currRsi: currentHighRsi!,
+          confirmBar: i,
+          confirmTime: confirmBar.time,
+        });
+      }
+
+      previousHighPrice = pivotHighPrice;
+      previousHighRsi = currentHighRsi;
+      previousHighBar = currentHighBar;
+      previousHighTime = pivotBar.time;
+    }
+  }
+
+  // Fast live/forming divergence check on the newest unconfirmed bars (1..rightBars-1 bars right confirmation)
+  // Does not alter confirmed counts so summary totals stay exact, while showing fresh reversals immediately.
+  const lastIdx = tfCandles.length - 1;
+  const liveStart = Math.max(leftBars, lastIdx - Math.max(1, rightBars) + 1);
+  let foundLiveLow = false;
+  let foundLiveHigh = false;
+  for (let candIdx = lastIdx - 1; candIdx >= liveStart; candIdx--) {
+    if (candIdx < leftBars) break;
+    const candBar = tfCandles[candIdx];
+    const candRsi = rsiValues[candIdx];
+    if (candRsi === null) continue;
+
+    if (
+      !foundLiveLow &&
+      previousLowBar !== null &&
+      previousLowPrice !== null &&
+      previousLowRsi !== null &&
+      previousLowTime !== null &&
+      candIdx > previousLowBar &&
+      candIdx - previousLowBar >= minGap &&
+      candIdx - previousLowBar <= maxGap
+    ) {
+      let isStrictLow = true;
+      for (let k = candIdx - leftBars; k < candIdx; k++) {
+        if (tfCandles[k].low <= candBar.low) {
+          isStrictLow = false;
+          break;
+        }
+      }
+      if (isStrictLow) {
+        for (let k = candIdx + 1; k <= lastIdx; k++) {
+          if (tfCandles[k].low <= candBar.low) {
+            isStrictLow = false;
+            break;
+          }
+        }
+      }
+      if (isStrictLow) {
+        const regularBull = candBar.low < previousLowPrice && candRsi > previousLowRsi;
+        const hiddenBull = candBar.low > previousLowPrice && candRsi < previousLowRsi;
+        if (regularBull || hiddenBull) {
+          const kind: RsiDivergenceKind = regularBull ? 'regular_bull' : 'hidden_bull';
+          const prevMapped = mapTime(previousLowTime, previousLowPrice, 'L');
+          const currMapped = mapTime(candBar.time, candBar.low, 'L');
+          divergences.push({
+            id: `rsidiv_live_${kind}_${slot}_${tfLabel}_${previousLowTime}_${candBar.time}`,
+            tfSlot: slot,
+            timeframeStr: tfLabel,
+            tfSeconds,
+            kind,
+            direction: 'bullish',
+            label: regularBull ? 'Bull' : 'H Bull',
+            prevBar: previousLowBar,
+            prevTime: prevMapped.time,
+            prevPrice: prevMapped.price,
+            prevRsi: previousLowRsi,
+            currBar: candIdx,
+            currTime: currMapped.time,
+            currPrice: currMapped.price,
+            currRsi: candRsi,
+            confirmBar: lastIdx,
+            confirmTime: tfCandles[lastIdx].time,
+            isForming: true,
+          });
+          lastSignal = regularBull ? 'Bullish' : 'Hidden bull';
+          foundLiveLow = true;
+        }
+      }
+    }
+
+    if (
+      !foundLiveHigh &&
+      previousHighBar !== null &&
+      previousHighPrice !== null &&
+      previousHighRsi !== null &&
+      previousHighTime !== null &&
+      candIdx > previousHighBar &&
+      candIdx - previousHighBar >= minGap &&
+      candIdx - previousHighBar <= maxGap
+    ) {
+      let isStrictHigh = true;
+      for (let k = candIdx - leftBars; k < candIdx; k++) {
+        if (tfCandles[k].high >= candBar.high) {
+          isStrictHigh = false;
+          break;
+        }
+      }
+      if (isStrictHigh) {
+        for (let k = candIdx + 1; k <= lastIdx; k++) {
+          if (tfCandles[k].high >= candBar.high) {
+            isStrictHigh = false;
+            break;
+          }
+        }
+      }
+      if (isStrictHigh) {
+        const regularBear = candBar.high > previousHighPrice && candRsi < previousHighRsi;
+        const hiddenBear = candBar.high < previousHighPrice && candRsi > previousHighRsi;
+        if (regularBear || hiddenBear) {
+          const kind: RsiDivergenceKind = regularBear ? 'regular_bear' : 'hidden_bear';
+          const prevMapped = mapTime(previousHighTime, previousHighPrice, 'H');
+          const currMapped = mapTime(candBar.time, candBar.high, 'H');
+          divergences.push({
+            id: `rsidiv_live_${kind}_${slot}_${tfLabel}_${previousHighTime}_${candBar.time}`,
+            tfSlot: slot,
+            timeframeStr: tfLabel,
+            tfSeconds,
+            kind,
+            direction: 'bearish',
+            label: regularBear ? 'Bear' : 'H Bear',
+            prevBar: previousHighBar,
+            prevTime: prevMapped.time,
+            prevPrice: prevMapped.price,
+            prevRsi: previousHighRsi,
+            currBar: candIdx,
+            currTime: currMapped.time,
+            currPrice: currMapped.price,
+            currRsi: candRsi,
+            confirmBar: lastIdx,
+            confirmTime: tfCandles[lastIdx].time,
+            isForming: true,
+          });
+          lastSignal = regularBear ? 'Bearish' : 'Hidden bear';
+          foundLiveHigh = true;
+        }
+      }
+    }
+
+    if (foundLiveLow && foundLiveHigh) break;
+  }
+
+  const currentRsi = rsiValues[rsiValues.length - 1];
+  return {
+    divergences,
+    summary: {
+      tfSlot: slot,
+      timeframeStr: tfLabel,
+      tfSeconds,
+      rsiLength,
+      currentRsi: typeof currentRsi === 'number' && Number.isFinite(currentRsi) ? currentRsi : null,
+      regularBullCount,
+      hiddenBullCount,
+      regularBearCount,
+      hiddenBearCount,
+      lastSignal,
+    },
+  };
+}
 
 export interface PatternRegistryEntry {
   id: number;
@@ -575,6 +984,8 @@ export interface PatternTimeframeRunParams {
     kind: 'H' | 'L',
     tfSeconds: number
   ) => SmcButterflyVertex;
+  /** Precomputed RSI divergences on the same timeframe (avoids double computation in MTF loop) */
+  rsiDivergences?: SmcRsiDivergenceItem[];
 }
 
 export function detectPatternsForTimeframe(
@@ -924,7 +1335,7 @@ export function detectPatternsForTimeframe(
     }
   }
 
-  const output: SmcButterflyPatternItem[] = confirmedPats.map((p) => p.item);
+  const internalList: InternalPat[] = [...confirmedPats];
 
   // Forming pattern on latest bar (can repaint until next swing confirms)
   if (showForming && pivP.length >= 4 && tfCandles.length > 0) {
@@ -939,10 +1350,65 @@ export function detectPatternsForTimeframe(
       const sameAsLatestConfirmed =
         lastConf && lastConf.id === id && lastConf.endBar === endBar && lastConf.startBar === startBar;
       if (!sameAsLatestConfirmed) {
-        output.push(buildPatternItem(0, id, fh.length - 1, false).item);
+        const formingBuilt = buildPatternItem(0, id, fh.length - 1, false);
+        internalList.push(formingBuilt);
       }
     }
   }
 
-  return output;
+  // Konfirmasi RSI Divergence bersifat opsional (default false agar Patterns muncul seperti sebelumnya)
+  const requireRsiDiv = Boolean(settings.patternRequireRsiDiv);
+  const tfDivergences =
+    params.rsiDivergences ??
+    detectRsiDivergencesForTimeframe({
+      tfCandles,
+      tfLabel,
+      tfSeconds,
+      slot,
+      settings,
+      mapVertexToBase,
+    }).divergences;
+
+  const rightBars = Math.max(1, Math.min(50, Math.round(Number(settings.patternRsiPivotRight ?? 2))));
+  const maxGap = Math.max(5, Math.min(300, Math.round(Number(settings.patternRsiMaxGap ?? 60))));
+
+  const findConfirmingDivergence = (pat: InternalPat): SmcRsiDivergenceItem | undefined => {
+    if (tfDivergences.length === 0) return undefined;
+    const dir = pat.item.direction;
+    const minCurrBar = Math.max(pat.startBar, pat.endBar - maxGap);
+    const maxCurrBar = pat.endBar + Math.max(rightBars, 3);
+    let best: SmcRsiDivergenceItem | undefined;
+    let bestDist = Infinity;
+    for (let dIdx = 0; dIdx < tfDivergences.length; dIdx++) {
+      const d = tfDivergences[dIdx];
+      if (d.direction !== dir) continue;
+      if (d.currBar < minCurrBar || d.currBar > maxCurrBar) continue;
+      const dist = Math.abs(d.currBar - pat.endBar);
+      if (dist < bestDist || (dist === bestDist && (!best || d.currBar > best.currBar))) {
+        best = d;
+        bestDist = dist;
+      }
+    }
+    return best;
+  };
+
+  if (requireRsiDiv) {
+    const confirmedOnly: SmcButterflyPatternItem[] = [];
+    for (let idx = 0; idx < internalList.length; idx++) {
+      const p = internalList[idx];
+      const matchDiv = findConfirmingDivergence(p);
+      if (matchDiv) {
+        confirmedOnly.push({
+          ...p.item,
+          rsiDivergence: matchDiv,
+        });
+      }
+    }
+    return confirmedOnly;
+  }
+
+  return internalList.map((p) => {
+    const matchDiv = findConfirmingDivergence(p);
+    return matchDiv ? { ...p.item, rsiDivergence: matchDiv } : p.item;
+  });
 }

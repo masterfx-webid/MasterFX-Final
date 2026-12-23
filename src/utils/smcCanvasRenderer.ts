@@ -26,6 +26,7 @@ import {
   resolveIndicatorTimeframeSlots,
 } from './chartTimeframeUtils';
 import { formatPrice } from './formatters';
+import { RSI_DIV_COLORS } from '../services/patternEngine';
 
 export function hexToRgba(hex: string, alpha: number): string {
   if (!hex) return `rgba(128, 128, 128, ${alpha})`;
@@ -4175,55 +4176,160 @@ export function renderSmcOverlay(
 
     const renderLayerButterfly = () => {
       // 9. RENDER PATTERNS (Minimalist ICT Line-Driven Harmonic, Reversal & Continuation Motifs)
-      if (!isButterflyActive || !data.butterflyPatterns || data.butterflyPatterns.length === 0) return;
+      //    + Pine Script RSI Divergence confirmation overlay (MTF follows Patterns exact TF slots)
+      if (!isButterflyActive) return;
 
-      const showFill = settings.butterflyShowFill !== false;
-      const showRatios = settings.butterflyShowRatios !== false;
-      const showArrow = settings.butterflyShowArrow !== false;
-      const showPrz = settings.butterflyShowPrz !== false;
-      const showInvalid = settings.butterflyShowInvalid !== false;
-      const showTargets = settings.butterflyShowTargets !== false;
-      const showPatternLabels = settings.patternShowLabels !== false;
+      const divergences = data.rsiDivergences || [];
+      const summaries = data.rsiDivergenceSummaries || [];
+      const patterns = data.butterflyPatterns || [];
+      if (patterns.length === 0 && divergences.length === 0 && summaries.length === 0) return;
 
-      const textDark = themePalette.neutralInk;
-      const subtleText = themePalette.subtleInk;
-      const lineStrokeDark = hexToRgba(themePalette.neutralInk, 0.56);
-      const isMultiBtf = data.butterflyPatterns.some((p) => p.tfSlot === 1) &&
-        data.butterflyPatterns.some((p) => p.tfSlot === 2);
+      const showPriceLines = settings.patternRsiShowPriceLines !== false;
+      const showRsiLabels = settings.patternRsiShowLabels !== false;
+      const showRsiTable = settings.patternRsiShowTable !== false;
 
-      // Infer symbol price decimals from visible candles
-      let priceDecimals = 2;
-      const sampleClose = lastCandle?.close ?? 100;
-      if (sampleClose < 5) priceDecimals = 5;
-      else if (sampleClose < 200) priceDecimals = 3;
-      else priceDecimals = 2;
-      for (let i = Math.max(0, candles.length - 12); i < candles.length; i++) {
-        const s = String(candles[i].close);
-        const dotIdx = s.indexOf('.');
-        if (dotIdx !== -1) {
-          priceDecimals = Math.max(priceDecimals, Math.min(5, s.length - dotIdx - 1));
+      const distinctDivTfs = new Set(divergences.map((d) => `${d.tfSlot}:${d.timeframeStr}`));
+      const isMultiDivTf = distinctDivTfs.size > 1 || summaries.length > 1;
+
+      const getDivColor = (kind: string): string => {
+        if (kind === 'regular_bull') return RSI_DIV_COLORS.BULL_COLOR;
+        if (kind === 'hidden_bull') return RSI_DIV_COLORS.HIDDEN_BULL_COLOR;
+        if (kind === 'regular_bear') return RSI_DIV_COLORS.BEAR_COLOR;
+        return RSI_DIV_COLORS.HIDDEN_BEAR_COLOR;
+      };
+
+      const getLastSignalColor = (sig: string): string => {
+        if (sig === 'Bullish') return RSI_DIV_COLORS.BULL_COLOR;
+        if (sig === 'Hidden bull') return RSI_DIV_COLORS.HIDDEN_BULL_COLOR;
+        if (sig === 'Bearish') return RSI_DIV_COLORS.BEAR_COLOR;
+        if (sig === 'Hidden bear') return RSI_DIV_COLORS.HIDDEN_BEAR_COLOR;
+        return '#d4d4d4';
+      };
+
+      // 9A. RSI Divergence lines on price + small labels (TF2 behind TF1)
+      if ((showPriceLines || showRsiLabels) && divergences.length > 0) {
+        const orderedDivs = [...divergences].sort((a, b) => {
+          if (b.tfSlot !== a.tfSlot) return b.tfSlot - a.tfSlot;
+          return a.currTime - b.currTime;
+        });
+
+        ctx.save();
+        for (let i = 0; i < orderedDivs.length; i++) {
+          const d = orderedDivs[i];
+          const x1 = getX(d.prevTime);
+          const y1 = getY(d.prevPrice);
+          const x2 = getX(d.currTime);
+          const y2 = getY(d.currPrice);
+          if (
+            x1 === null ||
+            y1 === null ||
+            x2 === null ||
+            y2 === null ||
+            !Number.isFinite(x1) ||
+            !Number.isFinite(y1) ||
+            !Number.isFinite(x2) ||
+            !Number.isFinite(y2)
+          ) {
+            continue;
+          }
+          if (Math.max(x1, x2) < -40 || Math.min(x1, x2) > maxRenderX + 40) continue;
+
+          const col = getDivColor(d.kind);
+          const isTF2 = d.tfSlot === 2;
+          const isHidden = d.kind === 'hidden_bull' || d.kind === 'hidden_bear';
+          const isLive = Boolean(d.isForming);
+
+          if (showPriceLines) {
+            ctx.save();
+            ctx.strokeStyle = hexToRgba(col, isTF2 ? 0.78 : isLive ? 0.92 : 0.95);
+            ctx.lineWidth = snapLineWidth(isTF2 ? 1.15 : isLive ? 1.25 : 1.1, activeDpr).width;
+            if (isHidden || isLive) {
+              ctx.setLineDash(isLive ? [3, 2] : [4, 3]);
+            }
+            ctx.beginPath();
+            ctx.moveTo(snapStrokeCoord(x1, activeDpr, 1), snapStrokeCoord(y1, activeDpr, 1));
+            ctx.lineTo(snapStrokeCoord(x2, activeDpr, 1), snapStrokeCoord(y2, activeDpr, 1));
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          if (showRsiLabels && x2 >= -30 && x2 <= maxRenderX + 30) {
+            const isBullDiv = d.direction === 'bullish';
+            const lblY = y2 + (isBullDiv ? 13 : -13);
+            if (lblY >= -20 && lblY <= height + 20) {
+              const liveMark = isLive ? '*' : '';
+              const lblText = isMultiDivTf ? `${d.label}${liveMark} · ${d.timeframeStr}` : `${d.label}${liveMark}`;
+              const divFontPx = Math.max(
+                8,
+                Math.min(10, Math.round(resolveIndicatorTfFontSize(settings, 'butterfly', d.timeframeStr, d.tfSlot) * 0.85))
+              );
+              const tx = snapTextCoord(x2, activeDpr);
+              const ty = snapTextCoord(lblY, activeDpr);
+              ctx.save();
+              ctx.font = `700 ${divFontPx}px "Plus Jakarta Sans", sans-serif`;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = isBullDiv ? 'top' : 'bottom';
+              ctx.lineWidth = 2.6;
+              ctx.lineJoin = 'round';
+              ctx.strokeStyle = effectiveDark ? 'rgba(15, 17, 22, 0.88)' : 'rgba(255, 255, 255, 0.94)';
+              ctx.strokeText(lblText, tx, ty);
+              ctx.fillStyle = hexToRgba(col, isTF2 ? 0.9 : 1);
+              ctx.fillText(lblText, tx, ty);
+              ctx.restore();
+            }
+          }
         }
+        ctx.restore();
       }
 
-      // Keep all detected patterns intact in data, but cap visual chart rendering to patternMaxVisible (default 2)
-      const maxVisible = Math.max(1, Math.min(200, Math.round(settings.patternMaxVisible ?? 2)));
-      const chronological = [...data.butterflyPatterns].sort((a, b) => {
-        const dt = a.D.time - b.D.time;
-        if (dt !== 0) return dt;
-        if (Boolean(a.isForming) !== Boolean(b.isForming)) {
-          return a.isForming ? 1 : -1;
+      if (patterns.length > 0) {
+        const showFill = settings.butterflyShowFill !== false;
+        const showRatios = settings.butterflyShowRatios !== false;
+        const showArrow = settings.butterflyShowArrow !== false;
+        const showPrz = settings.butterflyShowPrz !== false;
+        const showInvalid = settings.butterflyShowInvalid !== false;
+        const showTargets = settings.butterflyShowTargets !== false;
+        const showPatternLabels = settings.patternShowLabels !== false;
+
+        const textDark = themePalette.neutralInk;
+        const subtleText = themePalette.subtleInk;
+        const lineStrokeDark = hexToRgba(themePalette.neutralInk, 0.56);
+        const isMultiBtf = patterns.some((p) => p.tfSlot === 1) &&
+          patterns.some((p) => p.tfSlot === 2);
+
+        // Infer symbol price decimals from visible candles
+        let priceDecimals = 2;
+        const sampleClose = lastCandle?.close ?? 100;
+        if (sampleClose < 5) priceDecimals = 5;
+        else if (sampleClose < 200) priceDecimals = 3;
+        else priceDecimals = 2;
+        for (let i = Math.max(0, candles.length - 12); i < candles.length; i++) {
+          const s = String(candles[i].close);
+          const dotIdx = s.indexOf('.');
+          if (dotIdx !== -1) {
+            priceDecimals = Math.max(priceDecimals, Math.min(5, s.length - dotIdx - 1));
+          }
         }
-        return b.tfSlot - a.tfSlot;
-      });
-      const visiblePatterns =
-        chronological.length > maxVisible
-          ? chronological.slice(chronological.length - maxVisible)
-          : chronological;
 
-      // Draw TF #2 behind TF #1
-      const ordered = visiblePatterns.sort((a, b) => b.tfSlot - a.tfSlot);
+        // Keep all detected patterns intact in data, but cap visual chart rendering to patternMaxVisible (default 2)
+        const maxVisible = Math.max(1, Math.min(200, Math.round(settings.patternMaxVisible ?? 2)));
+        const chronological = [...patterns].sort((a, b) => {
+          const dt = a.D.time - b.D.time;
+          if (dt !== 0) return dt;
+          if (Boolean(a.isForming) !== Boolean(b.isForming)) {
+            return a.isForming ? 1 : -1;
+          }
+          return b.tfSlot - a.tfSlot;
+        });
+        const visiblePatterns =
+          chronological.length > maxVisible
+            ? chronological.slice(chronological.length - maxVisible)
+            : chronological;
 
-      ordered.forEach((pat) => {
+        // Draw TF #2 behind TF #1
+        const ordered = visiblePatterns.sort((a, b) => b.tfSlot - a.tfSlot);
+
+        ordered.forEach((pat) => {
         const isChartPat = pat.category === 'reversal' || pat.category === 'continuation';
         const isHarm = !isChartPat;
         const isTF2 = pat.tfSlot === 2;
@@ -4801,7 +4907,8 @@ export function renderSmcOverlay(
           const badgeFont = Math.max(8, Math.round(fontSize * 0.88));
           const extraSuffix = pat.extraMatches && pat.extraMatches > 0 ? ` +${pat.extraMatches}` : '';
           const formSuffix = isForming ? ' · forming' : '';
-          const badgeText = `${isBull ? '▲' : '▼'} ${pat.patternName}${extraSuffix}${formSuffix}`;
+          const divSuffix = pat.rsiDivergence ? ` · ${pat.rsiDivergence.label}` : '';
+          const badgeText = `${isBull ? '▲' : '▼'} ${pat.patternName}${extraSuffix}${divSuffix}${formSuffix}`;
           ctx.font = `600 ${badgeFont}px "Plus Jakarta Sans", sans-serif`;
           const tw = ctx.measureText(badgeText).width;
           const bw = tw + 10;
@@ -4844,6 +4951,133 @@ export function renderSmcOverlay(
 
         ctx.restore();
       });
+      }
+
+      // 9B. RSI Divergence Summary Table (symmetrical, theme-adaptive, clears header/HUD via resolveTopRightSummaryOrigin)
+      if (showRsiTable && summaries.length > 0 && maxRenderX >= 170) {
+        const tableW = Math.min(164, Math.max(138, maxRenderX - 24));
+        const colWLeft = Math.round(tableW * 0.58);
+        const padX = 8;
+        const headerH = 20;
+        const rowH = 16;
+        const totalTableH = headerH + rowH * 6;
+        const { startY } = resolveTopRightSummaryOrigin(tableW + 8);
+        const tableX = Math.max(8, Math.round(maxRenderX - tableW - 8));
+        let curY = Math.round(startY);
+
+        const surfaceBg = effectiveDark ? 'rgba(18, 20, 26, 0.90)' : 'rgba(255, 255, 255, 0.93)';
+        const headerBg = effectiveDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.045)';
+        const borderCol = effectiveDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.13)';
+        const dividerCol = effectiveDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.075)';
+        const headTextCol = effectiveDark ? '#f1f5f9' : '#0f172a';
+        const labelTextCol = effectiveDark ? '#cbd5e1' : '#334155';
+        const valNeutralCol = effectiveDark ? '#f8fafc' : '#0f172a';
+
+        ctx.save();
+        for (let sIdx = 0; sIdx < summaries.length; sIdx++) {
+          const s = summaries[sIdx];
+          if (curY + totalTableH > height - 18) break;
+
+          const lastSigCol =
+            s.lastSignal === 'None'
+              ? effectiveDark ? '#94a3b8' : '#64748b'
+              : getLastSignalColor(s.lastSignal);
+
+          const tRect = snapFillRect(tableX, curY, tableW, totalTableH, activeDpr);
+          ctx.fillStyle = surfaceBg;
+          ctx.fillRect(tRect.x, tRect.y, tRect.w, tRect.h);
+
+          // Subtle header row band
+          const hRect = snapFillRect(tableX, curY, tableW, headerH, activeDpr);
+          ctx.fillStyle = headerBg;
+          ctx.fillRect(hRect.x, hRect.y, hRect.w, hRect.h);
+
+          const tfLabel = s.timeframeStr ? s.timeframeStr.toUpperCase() : '';
+          const headerTitle = tfLabel ? `RSI DIV · ${tfLabel}` : 'RSI DIV';
+
+          const rows: Array<{ label: string; value: string; valColor: string; isHeader?: boolean }> = [
+            { label: headerTitle, value: 'COUNT', valColor: headTextCol, isHeader: true },
+            {
+              label: `RSI (${s.rsiLength})`,
+              value: s.currentRsi !== null && Number.isFinite(s.currentRsi) ? s.currentRsi.toFixed(1) : 'n/a',
+              valColor: valNeutralCol,
+            },
+            { label: 'Bullish', value: String(s.regularBullCount), valColor: RSI_DIV_COLORS.BULL_COLOR },
+            { label: 'Hidden Bull', value: String(s.hiddenBullCount), valColor: RSI_DIV_COLORS.HIDDEN_BULL_COLOR },
+            { label: 'Bearish', value: String(s.regularBearCount), valColor: RSI_DIV_COLORS.BEAR_COLOR },
+            { label: 'Hidden Bear', value: String(s.hiddenBearCount), valColor: RSI_DIV_COLORS.HIDDEN_BEAR_COLOR },
+            { label: 'Last Signal', value: s.lastSignal, valColor: lastSigCol },
+          ];
+
+          const lineW = snapHairlineWidth(1, activeDpr).width;
+          ctx.lineWidth = lineW;
+
+          // Symmetrical horizontal dividers
+          let ry = curY;
+          for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+            const row = rows[rIdx];
+            const h = row.isHeader ? headerH : rowH;
+            if (rIdx > 0) {
+              const sy = snapStrokeCoord(ry, activeDpr, 1);
+              ctx.strokeStyle = rIdx === 1 ? borderCol : dividerCol;
+              ctx.beginPath();
+              ctx.moveTo(tableX, sy);
+              ctx.lineTo(tableX + tableW, sy);
+              ctx.stroke();
+            }
+
+            const centerY = snapTextCoord(ry + h * 0.5, activeDpr);
+            ctx.textBaseline = 'middle';
+
+            ctx.font = row.isHeader
+              ? '700 8.5px "Plus Jakarta Sans", system-ui, sans-serif'
+              : '500 8.5px "Plus Jakarta Sans", system-ui, sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillStyle = row.isHeader ? headTextCol : labelTextCol;
+            ctx.fillText(row.label, snapTextCoord(tableX + padX, activeDpr), centerY);
+
+            ctx.font = row.isHeader
+              ? '700 8.5px "JetBrains Mono", monospace'
+              : '600 8.5px "JetBrains Mono", monospace';
+            ctx.textAlign = 'right';
+            ctx.fillStyle = row.valColor;
+            ctx.fillText(row.value, snapTextCoord(tableX + tableW - padX, activeDpr), centerY);
+
+            ry += h;
+          }
+
+          // Vertical divider between Label and Value columns
+          const colLineX = snapStrokeCoord(tableX + colWLeft, activeDpr, 1);
+          ctx.strokeStyle = dividerCol;
+          ctx.beginPath();
+          ctx.moveTo(colLineX, curY + headerH);
+          ctx.lineTo(colLineX, curY + totalTableH);
+          ctx.stroke();
+
+          // Outer crisp symmetrical hairline border
+          ctx.strokeStyle = borderCol;
+          ctx.lineWidth = lineW;
+          ctx.strokeRect(
+            snapStrokeCoord(tableX, activeDpr, 1),
+            snapStrokeCoord(curY, activeDpr, 1),
+            tableW,
+            totalTableH
+          );
+
+          // Institutional right-edge accent rule (matching BBMA/Daily Bias/Rally dashboards)
+          const ruleX = snapStrokeCoord(tableX + tableW - 1, activeDpr, 2);
+          ctx.strokeStyle = hexToRgba(lastSigCol, 0.85);
+          ctx.lineWidth = snapLineWidth(2, activeDpr).width;
+          ctx.beginPath();
+          ctx.moveTo(ruleX, curY);
+          ctx.lineTo(ruleX, curY + totalTableH);
+          ctx.stroke();
+
+          curY += totalTableH + 6;
+          topRightSummaryNextY = Math.max(topRightSummaryNextY, curY + 2);
+        }
+        ctx.restore();
+      }
     };
 
     const renderLayerCandlePatterns = () => {

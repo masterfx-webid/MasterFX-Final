@@ -18,6 +18,8 @@ import {
   SmcObOsSeriesItem,
   SmcButterflyVertex,
   SmcButterflyPatternItem,
+  SmcRsiDivergenceItem,
+  SmcRsiDivergenceSummary,
   SmcOclItem,
   SmcDailyBiasItem,
   DailyBiasDirection,
@@ -35,7 +37,7 @@ import {
 } from '../types';
 import { aggregateCandlesToTimeframe, getTimeframeBucket, loadCandlesCache } from '../utils/cache';
 import { calculateIctKillzones } from './ictKillzonesEngine';
-import { detectPatternsForTimeframe } from './patternEngine';
+import { detectPatternsForTimeframe, detectRsiDivergencesForTimeframe } from './patternEngine';
 import { detectInstitutionalCandlePatterns } from './candlePatternEngine';
 import {
   calculateMovingAverageSeriesForTimeframe,
@@ -5490,18 +5492,28 @@ export function calculateBbmaEngine(
  * - Continuation (6): Pennant, Falling/Rising Wedge, Flag (Bull & Bear)
  * Semua pola terkonfirmasi tetap tersimpan permanen di chart (tidak hilang saat candle baru muncul).
  */
-export function calculateButterflyPatterns(
+export function calculateButterflyWithRsiDivergence(
   baseCandles: Candle[],
   currentGranularity: number,
   settings: SmcMtfSettings,
   symbolId?: string,
   cacheMap?: Map<string, { candles: Candle[]; tfSeconds: number; label: string }>
-): SmcButterflyPatternItem[] {
-  if (!settings.showButterfly) return [];
-  if (!baseCandles || baseCandles.length < 14) return [];
+): {
+  patterns: SmcButterflyPatternItem[];
+  rsiDivergences: SmcRsiDivergenceItem[];
+  rsiDivergenceSummaries: SmcRsiDivergenceSummary[];
+} {
+  if (!settings.showButterfly) {
+    return { patterns: [], rsiDivergences: [], rsiDivergenceSummaries: [] };
+  }
+  if (!baseCandles || baseCandles.length < 14) {
+    return { patterns: [], rsiDivergences: [], rsiDivergenceSummaries: [] };
+  }
 
   const timeframes = resolveIndicatorTimeframeSlots(settings, 'butterfly');
-  if (timeframes.length === 0) return [];
+  if (timeframes.length === 0) {
+    return { patterns: [], rsiDivergences: [], rsiDivergenceSummaries: [] };
+  }
 
   const baseGran = currentGranularity > 0 ? currentGranularity : 60;
 
@@ -5535,10 +5547,11 @@ export function calculateButterflyPatterns(
     return found ? { time: bestTime, price: bestPrice } : { time: node.time, price: node.price };
   };
 
-  const results: SmcButterflyPatternItem[] = [];
+  const patterns: SmcButterflyPatternItem[] = [];
+  const rsiDivergences: SmcRsiDivergenceItem[] = [];
+  const rsiDivergenceSummaries: SmcRsiDivergenceSummary[] = [];
 
   timeframes.forEach(({ tfStr, slot }) => {
-
     const { candles: rawTfCandles, label: tfLabel, tfSeconds } = getCandlesForTimeframe(
       baseCandles,
       tfStr,
@@ -5559,7 +5572,8 @@ export function calculateButterflyPatterns(
     );
     if (tfCandles.length < 10) return;
 
-    const detected = detectPatternsForTimeframe({
+    // Multi-Timeframe RSI Divergence mengikuti persis timeframe Patterns
+    const divResult = detectRsiDivergencesForTimeframe({
       tfCandles,
       tfLabel,
       tfSeconds,
@@ -5567,11 +5581,39 @@ export function calculateButterflyPatterns(
       settings,
       mapVertexToBase,
     });
+    rsiDivergences.push(...divResult.divergences);
+    rsiDivergenceSummaries.push(divResult.summary);
 
-    results.push(...detected);
+    const detected = detectPatternsForTimeframe({
+      tfCandles,
+      tfLabel,
+      tfSeconds,
+      slot,
+      settings,
+      mapVertexToBase,
+      rsiDivergences: divResult.divergences,
+    });
+
+    patterns.push(...detected);
   });
 
-  return results;
+  return { patterns, rsiDivergences, rsiDivergenceSummaries };
+}
+
+export function calculateButterflyPatterns(
+  baseCandles: Candle[],
+  currentGranularity: number,
+  settings: SmcMtfSettings,
+  symbolId?: string,
+  cacheMap?: Map<string, { candles: Candle[]; tfSeconds: number; label: string }>
+): SmcButterflyPatternItem[] {
+  return calculateButterflyWithRsiDivergence(
+    baseCandles,
+    currentGranularity,
+    settings,
+    symbolId,
+    cacheMap
+  ).patterns;
 }
 
 export const calculatePatterns = calculateButterflyPatterns;
@@ -7329,6 +7371,8 @@ export function calculateSmcMtf(
       volumeProfileBoxes: [],
       obOsSignals: [],
       butterflyPatterns: [],
+      rsiDivergences: [],
+      rsiDivergenceSummaries: [],
       oclLevels: [],
       dailyBiases: [],
       candlePatterns: [],
@@ -7361,8 +7405,17 @@ export function calculateSmcMtf(
     calculateVolumeProfileBoxes(targetCandles, currentGranularity, settings, symbolId, tfCacheMap);
   const obOsSignals =
     calculateObOsEngine(targetCandles, currentGranularity, settings, symbolId, tfCacheMap);
-  const butterflyPatterns =
-    calculateButterflyPatterns(targetCandles, currentGranularity, settings, symbolId, tfCacheMap);
+  const {
+    patterns: butterflyPatterns,
+    rsiDivergences,
+    rsiDivergenceSummaries,
+  } = calculateButterflyWithRsiDivergence(
+    targetCandles,
+    currentGranularity,
+    settings,
+    symbolId,
+    tfCacheMap
+  );
   const oclLevels =
     calculateOclLevels(targetCandles, currentGranularity, settings, symbolId, tfCacheMap);
   const dailyBiases =
@@ -7459,6 +7512,8 @@ export function calculateSmcMtf(
     volumeProfileBoxes,
     obOsSignals,
     butterflyPatterns,
+    rsiDivergences,
+    rsiDivergenceSummaries,
     oclLevels,
     dailyBiases,
     candlePatterns,
