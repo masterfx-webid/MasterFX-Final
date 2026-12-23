@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ChevronLeft,
   HandHeart,
@@ -9,13 +9,25 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
+  Minus,
+  Plus,
+  Loader2,
+  CheckCircle2,
+  CreditCard,
+  ShieldCheck,
 } from 'lucide-react';
 import {
-  triggerTrakteerDonation,
+  createTrakteerCheckout,
   fetchTrakteerSummary,
-  TrakteerSummaryResponse,
-  TRAKTEER_MODAL_CLOSED_EVENT,
+  isValidTrakteerCheckoutUrl,
+  TRAKTEER_PAYMENT_METHODS,
+  TRAKTEER_UNIT_NAME,
+  TRAKTEER_UNIT_PRICE_IDR,
+  type TrakteerCheckoutResponse,
+  type TrakteerPaymentMethodId,
+  type TrakteerSummaryResponse,
 } from '../services/trakteerService';
+import { useAuth } from '../contexts/AuthContext';
 import {
   BTN_INACTIVE_FINTECH,
   BTN_PRIMARY_FINTECH,
@@ -32,6 +44,7 @@ export interface DonationViewProps {
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const QUANTITY_PRESETS = [1, 5, 10, 25, 50, 100];
 const INDONESIAN_SHORT_MONTHS = [
   'Jan',
   'Feb',
@@ -165,6 +178,9 @@ const ALLOCATION_ITEMS = [
 ];
 
 export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack }) => {
+  const { user } = useAuth();
+  const gatewayCardRef = useRef<HTMLElement | null>(null);
+
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [sharedStatus, setSharedStatus] = useState<'idle' | 'copied' | 'shared'>('idle');
   const [hideBalance, setHideBalance] = useState(false);
@@ -172,6 +188,26 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
   const [isLoadingSummary, setIsLoadingSummary] = useState<boolean>(true);
   const [isRefreshingSummary, setIsRefreshingSummary] = useState<boolean>(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
+
+  // Inline Trakteer Payment Gateway state
+  const [quantity, setQuantity] = useState<number>(1);
+  const [supporterName, setSupporterName] = useState<string>(() => user?.fullName || user?.username || '');
+  const [supportMessage, setSupportMessage] = useState<string>('');
+  const [paymentMethod, setPaymentMethod] = useState<TrakteerPaymentMethodId>('qris');
+  const [checkoutBusy, setCheckoutBusy] = useState<boolean>(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [activeCheckout, setActiveCheckout] = useState<TrakteerCheckoutResponse | null>(null);
+  const [knownOrderIdsBeforeCheckout, setKnownOrderIdsBeforeCheckout] = useState<string[]>([]);
+  const [verifyState, setVerifyState] = useState<'idle' | 'checking' | 'found' | 'pending'>('idle');
+  const [verifiedMessage, setVerifiedMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supporterName && (user?.fullName || user?.username)) {
+      setSupporterName(user.fullName || user.username);
+    }
+    // Only fill once when user loads and input is empty
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.fullName, user?.username]);
 
   const fallbackWeek = useMemo(() => getWibWeekMeta(), []);
   const hasMatchingWeekPeriod = Boolean(
@@ -226,10 +262,12 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
         setConfiguredAppOrigin(data.configuredOrigin, data.platformOrigin);
         setSummary(data);
       }
+      return data;
     } catch (err: any) {
       if (!signal?.aborted) {
         setSummaryError(err?.message || 'Data ringkasan belum dapat dimuat.');
       }
+      return null;
     } finally {
       if (!signal?.aborted) {
         setIsLoadingSummary(false);
@@ -241,15 +279,8 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
   useEffect(() => {
     const controller = new AbortController();
     void loadSummary(false, controller.signal);
-
-    const handleModalClosed = () => {
-      void loadSummary(true);
-    };
-
-    window.addEventListener(TRAKTEER_MODAL_CLOSED_EVENT, handleModalClosed);
     return () => {
       controller.abort();
-      window.removeEventListener(TRAKTEER_MODAL_CLOSED_EVENT, handleModalClosed);
     };
   }, [loadSummary]);
 
@@ -269,9 +300,84 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
   );
   const donationShareUrl = `${appOrigin}/donasi`;
 
-  const handleOpenTrakteer = () => {
+  const scrollToGateway = () => {
     triggerHaptic();
-    triggerTrakteerDonation();
+    gatewayCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const updateQuantity = (next: number) => {
+    const clamped = Math.max(1, Math.min(500, Math.round(next || 1)));
+    setQuantity(clamped);
+  };
+
+  const selectedMethodLabel = useMemo(
+    () => TRAKTEER_PAYMENT_METHODS.find((m) => m.id === paymentMethod)?.label || 'QRIS',
+    [paymentMethod]
+  );
+
+  const totalAmountPreview = quantity * TRAKTEER_UNIT_PRICE_IDR;
+
+  const handleCreateCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    triggerHaptic();
+    setCheckoutError(null);
+    setVerifyState('idle');
+    setVerifiedMessage(null);
+    setCheckoutBusy(true);
+
+    try {
+      const priorIds = (summary?.recentSupports || []).map((item) => item.orderId);
+      const res = await createTrakteerCheckout({
+        quantity,
+        supporterName: supporterName.trim() || undefined,
+        supportMessage: supportMessage.trim() || undefined,
+        paymentMethod,
+      });
+      setKnownOrderIdsBeforeCheckout(priorIds);
+      setActiveCheckout(res);
+    } catch (err: any) {
+      setCheckoutError(err?.message || 'Gagal menyiapkan pembayaran Trakteer.');
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
+  const handleVerifyPayment = async () => {
+    if (!activeCheckout) return;
+    triggerHaptic();
+    setVerifyState('checking');
+    setVerifiedMessage(null);
+
+    const latest = await loadSummary(true);
+    if (!latest) {
+      setVerifyState('pending');
+      setVerifiedMessage('Gagal memeriksa transaksi sementara. Silakan coba beberapa saat lagi.');
+      return;
+    }
+
+    const beforeSet = new Set(knownOrderIdsBeforeCheckout);
+    const newlyReceived = latest.recentSupports.find((item) => !beforeSet.has(item.orderId));
+
+    if (newlyReceived) {
+      setVerifyState('found');
+      setVerifiedMessage(
+        `Terima kasih, ${newlyReceived.supporterName}! Donasi Rp ${formatNumericIdr(newlyReceived.amountIdr)} telah tercatat.`
+      );
+      return;
+    }
+
+    setVerifyState('pending');
+    setVerifiedMessage(
+      'Transaksi baru belum tercatat di API/Webhook Trakteer. Jika baru saja membayar, tunggu beberapa detik lalu tekan Cek Status lagi.'
+    );
+  };
+
+  const handleResetCheckout = () => {
+    triggerHaptic();
+    setActiveCheckout(null);
+    setCheckoutError(null);
+    setVerifyState('idle');
+    setVerifiedMessage(null);
   };
 
   const handleCopyLink = async () => {
@@ -315,6 +421,10 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
     }
   };
 
+  const inputCls =
+    'w-full h-11 px-3.5 rounded-xl text-sm bg-neutral-50 dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:border-[#ea580c] dark:focus:border-[#fb923c] transition-colors outline-none';
+  const labelCls = 'block text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-1.5';
+
   return (
     <div
       id="donation_full_view"
@@ -352,7 +462,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
             <button
               id="btn_donation_header_cta"
               type="button"
-              onClick={handleOpenTrakteer}
+              onClick={scrollToGateway}
               className={`h-[48px] rounded-full px-4 flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all whitespace-nowrap ${BTN_PRIMARY_FINTECH}`}
             >
               <HandHeart className="w-4 h-4 shrink-0" />
@@ -364,15 +474,14 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
         </div>
       </header>
 
-      {/* Scrollable Main Content — horizontal padding matches header px-3 sm:px-6 */}
+      {/* Scrollable Main Content */}
       <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] pb-24">
         <div className="max-w-3xl mx-auto w-full space-y-4">
-          {/* 1. BANK BALANCE STYLE HERO CARD + TOP DONATION CTA */}
+          {/* 1. BANK BALANCE STYLE HERO CARD */}
           <section
             aria-labelledby="donation-balance-heading"
             className="fintech-card rounded-2xl p-4 sm:p-6 space-y-5"
           >
-            {/* Card Header: Account Label & Uniform 32px Controls */}
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p
@@ -432,7 +541,6 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
               </div>
             ) : (
               <>
-                {/* Huge Bank-Balance Typography */}
                 <div className="py-1 flex flex-col items-center text-center">
                   <div className="inline-flex items-baseline justify-center gap-2 max-w-full">
                     <span className="text-lg sm:text-2xl font-extrabold font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
@@ -447,7 +555,6 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                   </div>
                 </div>
 
-                {/* Symmetrical 2-Column Bank Account Sub-Metrics */}
                 <div className="grid grid-cols-2 divide-x divide-[#e5e5e5] dark:divide-[#2a2e39] border-y border-[#e5e5e5] dark:border-[#2a2e39] py-3">
                   <div className="px-2 text-center min-w-0">
                     <span className="block text-[10px] font-mono-num uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
@@ -469,66 +576,337 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
               </>
             )}
 
-            {/* Primary CTA Right at the Top Card — Single Balanced Line */}
-            <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
-                id="btn_donation_open_trakteer"
+                id="btn_donation_copy_link"
                 type="button"
-                onClick={handleOpenTrakteer}
-                className={`w-full min-h-[48px] rounded-xl px-4 py-3 flex items-center justify-center gap-2 text-xs sm:text-[13px] font-extrabold uppercase tracking-wider whitespace-nowrap cursor-pointer active:scale-[0.99] transition-all ${BTN_PRIMARY_FINTECH}`}
+                onClick={handleCopyLink}
+                className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer active:scale-[0.98] transition-all ${BTN_INACTIVE_FINTECH}`}
               >
-                <HandHeart className="w-4 h-4 shrink-0" />
-                <span>Donasi via Trakteer</span>
-                <ArrowUpRight className="w-4 h-4 shrink-0" />
+                {copiedUrl ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#059669] dark:text-[#34d399] shrink-0" />
+                    <span>Tautan Tersalin</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    <span>Salin Tautan</span>
+                  </>
+                )}
               </button>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  id="btn_donation_copy_link"
-                  type="button"
-                  onClick={handleCopyLink}
-                  className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer active:scale-[0.98] transition-all ${BTN_INACTIVE_FINTECH}`}
-                >
-                  {copiedUrl ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-[#059669] dark:text-[#34d399] shrink-0" />
-                      <span>Tautan Tersalin</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5 shrink-0" />
-                      <span>Salin Tautan</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  id="btn_donation_share"
-                  type="button"
-                  onClick={handleSharePage}
-                  className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer active:scale-[0.98] transition-all ${BTN_INACTIVE_FINTECH}`}
-                >
-                  {sharedStatus !== 'idle' ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-[#059669] dark:text-[#34d399] shrink-0" />
-                      <span>{sharedStatus === 'shared' ? 'Dibagikan' : 'Pesan Tersalin'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Share2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>Bagikan</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <p className="text-[11px] leading-relaxed text-[#737373] dark:text-[#8a8a8a] text-center">
-                QRIS · GoPay · OVO · DANA · ShopeePay · Transfer Bank
-              </p>
+              <button
+                id="btn_donation_share"
+                type="button"
+                onClick={handleSharePage}
+                className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer active:scale-[0.98] transition-all ${BTN_INACTIVE_FINTECH}`}
+              >
+                {sharedStatus !== 'idle' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#059669] dark:text-[#34d399] shrink-0" />
+                    <span>{sharedStatus === 'shared' ? 'Dibagikan' : 'Pesan Tersalin'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Bagikan</span>
+                  </>
+                )}
+              </button>
             </div>
           </section>
 
-          {/* 2. MUTASI DONASI MINGGU INI ONLY */}
+          {/* 2. INLINE TRAKTEER PAYMENT GATEWAY CARD (REPLACES POPUP OVERLAY) */}
+          <section
+            ref={gatewayCardRef}
+            id="donation_gateway_card"
+            aria-labelledby="donation-gateway-heading"
+            className="fintech-card rounded-2xl p-4 sm:p-6 space-y-5 scroll-mt-20"
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+              <div className="flex items-center gap-2 min-w-0">
+                <CreditCard className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
+                <div className="min-w-0">
+                  <h2
+                    id="donation-gateway-heading"
+                    className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200 truncate"
+                  >
+                    Pembayaran Donasi · Trakteer
+                  </h2>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                    {TRAKTEER_UNIT_NAME} · Rp {formatNumericIdr(TRAKTEER_UNIT_PRICE_IDR)} / unit
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-neutral-500 dark:text-neutral-400 shrink-0">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#059669] dark:text-[#34d399]" />
+                <span>Resmi</span>
+              </span>
+            </div>
+
+            {!activeCheckout ? (
+              <form onSubmit={handleCreateCheckout} className="space-y-4">
+                {/* Total Preview + Unit Stepper */}
+                <div className="rounded-2xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 p-4 space-y-3.5">
+                  <div className="text-center">
+                    <span className="block text-[10px] font-mono-num uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                      Total Donasi
+                    </span>
+                    <div className="mt-1 inline-flex items-baseline gap-1.5">
+                      <span className="text-base font-bold font-mono-num text-neutral-500 dark:text-neutral-400">
+                        Rp
+                      </span>
+                      <span className="text-3xl sm:text-4xl font-black font-mono-num tabular-nums tracking-tight text-[#131722] dark:text-white">
+                        {formatNumericIdr(totalAmountPreview)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => updateQuantity(quantity - 1)}
+                      disabled={quantity <= 1}
+                      aria-label="Kurangi jumlah unit"
+                      className="w-10 h-10 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-white dark:bg-[#131722] flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <input
+                      id="donation_qty_input"
+                      type="number"
+                      min={1}
+                      max={500}
+                      inputMode="numeric"
+                      value={quantity}
+                      onChange={(e) => updateQuantity(parseInt(e.target.value, 10))}
+                      aria-label="Jumlah unit donasi"
+                      className="w-24 h-10 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-center text-base font-black font-mono-num tabular-nums outline-none focus:border-[#ea580c] dark:focus:border-[#fb923c]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => updateQuantity(quantity + 1)}
+                      disabled={quantity >= 500}
+                      aria-label="Tambah jumlah unit"
+                      className="w-10 h-10 rounded-xl bg-[#ea580c] hover:bg-[#dc4e07] text-white flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                    {QUANTITY_PRESETS.map((preset) => {
+                      const selected = quantity === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic();
+                            setQuantity(preset);
+                          }}
+                          className={`h-8 rounded-lg border text-[11px] font-bold font-mono-num transition-colors cursor-pointer whitespace-nowrap ${
+                            selected
+                              ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                              : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-neutral-600 dark:text-neutral-300 hover:border-neutral-400 dark:hover:border-neutral-500'
+                          }`}
+                        >
+                          {preset} Unit
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Payment Method Picker */}
+                <div>
+                  <span className={labelCls}>Metode Pembayaran</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {TRAKTEER_PAYMENT_METHODS.map((method) => {
+                      const active = paymentMethod === method.id;
+                      return (
+                        <button
+                          key={method.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            triggerHaptic();
+                            setPaymentMethod(method.id);
+                          }}
+                          className={`px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer min-w-0 ${
+                            active
+                              ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#131722] dark:text-white'
+                              : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-bold truncate">{method.label}</span>
+                            {active && <Check className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />}
+                          </div>
+                          <span className="block text-[10px] opacity-65 truncate mt-0.5">
+                            {method.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Supporter Name & Message */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="donation_supporter_name" className={labelCls}>
+                      Nama Pendukung (Opsional)
+                    </label>
+                    <input
+                      id="donation_supporter_name"
+                      type="text"
+                      maxLength={60}
+                      value={supporterName}
+                      onChange={(e) => setSupporterName(e.target.value)}
+                      placeholder="Nama Anda atau Hamba Allah"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="donation_support_message" className={labelCls}>
+                      Pesan Dukungan (Opsional)
+                    </label>
+                    <input
+                      id="donation_support_message"
+                      type="text"
+                      maxLength={250}
+                      value={supportMessage}
+                      onChange={(e) => setSupportMessage(e.target.value)}
+                      placeholder="Semangat terus MasterFX!"
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                {checkoutError && (
+                  <div
+                    role="alert"
+                    className="px-3.5 py-2.5 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs font-medium text-red-700 dark:text-red-300"
+                  >
+                    {checkoutError}
+                  </div>
+                )}
+
+                <button
+                  id="btn_donation_create_checkout"
+                  type="submit"
+                  disabled={checkoutBusy}
+                  className={`w-full min-h-[48px] rounded-xl px-4 py-3 flex items-center justify-center gap-2 text-xs sm:text-[13px] font-extrabold uppercase tracking-wider whitespace-nowrap cursor-pointer active:scale-[0.99] transition-all disabled:opacity-60 ${BTN_PRIMARY_FINTECH}`}
+                >
+                  {checkoutBusy ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      <span>Menyiapkan Pembayaran...</span>
+                    </>
+                  ) : (
+                    <>
+                      <HandHeart className="w-4 h-4 shrink-0" />
+                      <span>Lanjutkan Pembayaran · Rp {formatNumericIdr(totalAmountPreview)}</span>
+                    </>
+                  )}
+                </button>
+
+                <p className="text-[11px] leading-relaxed text-[#737373] dark:text-[#8a8a8a] text-center">
+                  Pembayaran diproses aman melalui halaman resmi Trakteer ({selectedMethodLabel}) dan
+                  otomatis tersinkron ke daftar mutasi melalui API & Webhook Trakteer.
+                </p>
+              </form>
+            ) : (
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-[#ea580c]/30 bg-[#ea580c]/5 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-neutral-500 dark:text-neutral-400">Nominal</span>
+                    <span className="font-black font-mono-num text-sm text-[#131722] dark:text-white">
+                      {activeCheckout.quantity} Unit · Rp {formatNumericIdr(activeCheckout.amountIdr)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-neutral-500 dark:text-neutral-400">Metode Pilihan</span>
+                    <span className="font-bold text-[#131722] dark:text-white">
+                      {TRAKTEER_PAYMENT_METHODS.find((m) => m.id === activeCheckout.paymentMethod)?.label ||
+                        activeCheckout.paymentMethod.toUpperCase()}
+                    </span>
+                  </div>
+                  {activeCheckout.supporterName && (
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-neutral-500 dark:text-neutral-400">Nama</span>
+                      <span className="font-bold text-[#131722] dark:text-white truncate max-w-[60%]">
+                        {activeCheckout.supporterName}
+                      </span>
+                    </div>
+                  )}
+                  {activeCheckout.supportMessage && (
+                    <div className="flex items-start justify-between gap-2 text-xs">
+                      <span className="text-neutral-500 dark:text-neutral-400 shrink-0">Pesan</span>
+                      <span className="font-medium text-[#131722] dark:text-white text-right">
+                        “{activeCheckout.supportMessage}”
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {verifyState === 'found' && verifiedMessage && (
+                  <div className="px-3.5 py-3 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-xs font-medium text-emerald-700 dark:text-emerald-300 flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{verifiedMessage}</span>
+                  </div>
+                )}
+
+                {verifyState === 'pending' && verifiedMessage && (
+                  <div className="px-3.5 py-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-xs font-medium text-amber-800 dark:text-amber-300">
+                    {verifiedMessage}
+                  </div>
+                )}
+
+                <div className="space-y-2.5">
+                  {isValidTrakteerCheckoutUrl(activeCheckout.checkoutUrl) && (
+                    <a
+                      id="btn_donation_open_trakteer_checkout"
+                      href={activeCheckout.checkoutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`w-full min-h-[48px] rounded-xl px-4 py-3 flex items-center justify-center gap-2 text-xs sm:text-[13px] font-extrabold uppercase tracking-wider whitespace-nowrap active:scale-[0.99] transition-all ${BTN_PRIMARY_FINTECH}`}
+                    >
+                      <span>Bayar di Trakteer Sekarang</span>
+                      <ArrowUpRight className="w-4 h-4 shrink-0" />
+                    </a>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      id="btn_donation_verify_payment"
+                      type="button"
+                      disabled={verifyState === 'checking'}
+                      onClick={() => void handleVerifyPayment()}
+                      className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer active:scale-[0.98] transition-all disabled:opacity-60 ${BTN_INACTIVE_FINTECH}`}
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 shrink-0 ${verifyState === 'checking' ? 'animate-spin' : ''}`}
+                      />
+                      <span>{verifyState === 'checking' ? 'Memeriksa...' : 'Cek Status'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleResetCheckout}
+                      className={`min-h-[44px] rounded-xl px-3 flex items-center justify-center text-xs font-bold cursor-pointer active:scale-[0.98] transition-all ${BTN_INACTIVE_FINTECH}`}
+                    >
+                      Ubah Nominal
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 3. MUTASI DONASI MINGGU INI */}
           <section
             aria-labelledby="donation-mutations-heading"
             className="fintech-card rounded-2xl p-4 sm:p-6 space-y-3"
@@ -594,7 +972,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
             )}
           </section>
 
-          {/* 3. COMMUNITY STATEMENT & OPERATIONAL ALLOCATION */}
+          {/* 4. COMMUNITY STATEMENT & OPERATIONAL ALLOCATION */}
           <section
             aria-labelledby="donation-hero-heading"
             className="fintech-card rounded-2xl p-4 sm:p-6 space-y-4"

@@ -24,7 +24,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { checkIsAppInstalled } from '../hooks/usePWAInstall';
-import { triggerTrakteerDonation } from '../services/trakteerService';
 import { getUnifiedLayerTokens, normalizeSmcLayerId, SmcLayerId } from '../utils/objectLayerOrder';
 import { isChartMtfIndicatorActive } from '../utils/chartTimeframeUtils';
 import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
@@ -508,24 +507,20 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
             )}
           </AnimatePresence>
 
-          {/* Trakteer Donation Action Button (flat TradingView minimalist) */}
-          <button
-            id="btn_header_trakteer_donasi"
-            type="button"
-            onClick={() => {
-              if (onOpenDonation) {
-                onOpenDonation();
-              } else {
-                triggerTrakteerDonation();
-              }
-            }}
-            title="Buka Halaman Donasi Komunitas MasterFX"
-            aria-label="Buka Halaman Donasi Komunitas MasterFX"
-            className={`h-[28px] flex items-center justify-center gap-1 px-2.5 cursor-pointer active:scale-95 rounded-full font-bold text-[10px] font-mono-num transition-all shrink-0 whitespace-nowrap select-none ${BTN_PRIMARY_FINTECH}`}
-          >
-            <HandHeart className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span className="font-mono-num uppercase tracking-tight">DONASI</span>
-          </button>
+          {/* Donation Menu Action Button */}
+          {onOpenDonation && (
+            <button
+              id="btn_header_trakteer_donasi"
+              type="button"
+              onClick={onOpenDonation}
+              title="Buka Halaman Donasi Komunitas MasterFX"
+              aria-label="Buka Halaman Donasi Komunitas MasterFX"
+              className={`h-[28px] flex items-center justify-center gap-1 px-2.5 cursor-pointer active:scale-95 rounded-full font-bold text-[10px] font-mono-num transition-all shrink-0 whitespace-nowrap select-none ${BTN_PRIMARY_FINTECH}`}
+            >
+              <HandHeart className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span className="font-mono-num uppercase tracking-tight">DONASI</span>
+            </button>
+          )}
         </div>
 
         {/* MT5 One-Click Buy / Sell Quick Trade Bar at Top of Chart */}

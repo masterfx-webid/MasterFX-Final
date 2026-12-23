@@ -114,6 +114,7 @@ import {
   handleSendTestNotification,
 } from './routes/notifications';
 import {
+  handleTrakteerCheckout,
   handleTrakteerSummary,
   handleTrakteerWebhook,
 } from './routes/trakteer';
@@ -494,6 +495,9 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   }
   if (pathname === '/api/trakteer/webhook' && method === 'POST') {
     return handleTrakteerWebhook(req, env, ctx);
+  }
+  if (pathname === '/api/trakteer/checkout' && method === 'POST') {
+    return handleTrakteerCheckout(req, env);
   }
 
   // Cloudflare GraphQL Analytics Usage & Remaining Credit Integration

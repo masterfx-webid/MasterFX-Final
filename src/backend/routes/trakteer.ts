@@ -970,3 +970,100 @@ export async function handleTrakteerWebhook(
     'no-store'
   );
 }
+
+const TRAKTEER_CREATOR_HANDLE = 'master_fx';
+const TRAKTEER_UNIT_NAME = 'Donasi';
+const TRAKTEER_UNIT_PRICE_IDR = 5000;
+const TRAKTEER_CHECKOUT_BASE_URL = `https://trakteer.id/${TRAKTEER_CREATOR_HANDLE}/tip`;
+const MAX_CHECKOUT_BODY_BYTES = 8 * 1024;
+const ALLOWED_PAYMENT_METHODS = new Set([
+  'qris',
+  'gopay',
+  'ovo',
+  'dana',
+  'shopeepay',
+  'linkaja',
+  'va',
+]);
+
+export async function handleTrakteerCheckout(
+  req: Request,
+  env?: Env
+): Promise<Response> {
+  if (req.method.toUpperCase() !== 'POST') {
+    return errorResponse('Method not allowed', 405);
+  }
+
+  let rawBody = '';
+  try {
+    rawBody = await req.text();
+  } catch {
+    return errorResponse('Gagal membaca permintaan pembayaran.', 400);
+  }
+
+  if (rawBody.length > MAX_CHECKOUT_BODY_BYTES) {
+    return errorResponse('Ukuran permintaan terlalu besar.', 413);
+  }
+
+  let body: any = null;
+  try {
+    body = JSON.parse(rawBody || '{}');
+  } catch {
+    return errorResponse('Format permintaan harus JSON valid.', 400);
+  }
+
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return errorResponse('Struktur permintaan tidak valid.', 400);
+  }
+
+  const rawQty = Number(body.quantity);
+  if (!Number.isFinite(rawQty) || !Number.isInteger(rawQty) || rawQty < 1 || rawQty > 500) {
+    return errorResponse('Jumlah unit harus bilangan bulat antara 1 sampai 500.', 400);
+  }
+
+  const quantity = rawQty;
+  const supporterName = sanitizeOptionalText(body.supporterName, 60);
+  const supportMessage = sanitizeOptionalText(body.supportMessage, 250);
+  const rawMethod = sanitizeText(body.paymentMethod, 24).toLowerCase();
+  const paymentMethod = ALLOWED_PAYMENT_METHODS.has(rawMethod) ? rawMethod : 'qris';
+
+  const checkoutUrl = new URL(TRAKTEER_CHECKOUT_BASE_URL);
+  checkoutUrl.searchParams.set('quantity', String(quantity));
+  if (supporterName) {
+    checkoutUrl.searchParams.set('display_name', supporterName);
+  }
+  if (supportMessage) {
+    checkoutUrl.searchParams.set('supporter_message', supportMessage);
+  }
+  if (paymentMethod) {
+    checkoutUrl.searchParams.set('payment_method', paymentMethod);
+  }
+
+  const amountIdr = quantity * TRAKTEER_UNIT_PRICE_IDR;
+  const apiKeyConfigured = Boolean(getEnvVar('TRAKTEER_API_KEY', env));
+  const webhookConfigured = Boolean(getEnvVar('TRAKTEER_WEBHOOK_TOKEN', env));
+
+  return jsonResponse(
+    {
+      ok: true,
+      creatorHandle: TRAKTEER_CREATOR_HANDLE,
+      unitName: TRAKTEER_UNIT_NAME,
+      unitPriceIdr: TRAKTEER_UNIT_PRICE_IDR,
+      quantity,
+      amountIdr,
+      paymentMethod,
+      supporterName,
+      supportMessage,
+      checkoutUrl: checkoutUrl.toString(),
+      verification: {
+        apiConfigured: apiKeyConfigured,
+        webhookConfigured,
+        mode: 'redirect_and_verify',
+      },
+      createdAt: new Date().toISOString(),
+    },
+    200,
+    'no-store'
+  );
+}
+

@@ -1,15 +1,40 @@
 /**
- * Trakteer Donation Overlay Integration & Live Summary Client
+ * Trakteer Payment Gateway & Live Summary Client
  *
- * - Membuka langsung popup JS resmi Trakteer (#trbtn-overlay-0) tanpa box kustom.
- * - Mengambil ringkasan donasi & daftar pendukung real-time dari backend /api/trakteer/summary.
+ * - Tanpa popup embed/modal (#trbtn-overlay-0).
+ * - Membuat tautan checkout resmi Trakteer via backend /api/trakteer/checkout.
+ * - Memverifikasi dan memuat ringkasan donasi real-time dari /api/trakteer/summary
+ *   (terhubung dengan Trakteer Public API & Webhook resmi).
  */
 
-const TRAKTEER_MODAL_URL = 'https://trakteer.id/v1/master_fx/tip/embed/modal';
-const TRAKTEER_OVERLAY_ID = 'trbtn-overlay-0';
-export const TRAKTEER_MODAL_CLOSED_EVENT = 'masterfx:trakteer-modal-closed';
+export const TRAKTEER_UNIT_PRICE_IDR = 5000;
+export const TRAKTEER_UNIT_NAME = 'Donasi';
+export const TRAKTEER_CREATOR_HANDLE = 'master_fx';
 
-let isListenerRegistered = false;
+export type TrakteerPaymentMethodId =
+  | 'qris'
+  | 'gopay'
+  | 'ovo'
+  | 'dana'
+  | 'shopeepay'
+  | 'linkaja'
+  | 'va';
+
+export interface TrakteerPaymentMethodOption {
+  id: TrakteerPaymentMethodId;
+  label: string;
+  desc: string;
+}
+
+export const TRAKTEER_PAYMENT_METHODS: TrakteerPaymentMethodOption[] = [
+  { id: 'qris', label: 'QRIS', desc: 'Scan semua e-wallet & bank' },
+  { id: 'gopay', label: 'GoPay', desc: 'Instan dari aplikasi Gojek' },
+  { id: 'ovo', label: 'OVO', desc: 'Saldo OVO' },
+  { id: 'dana', label: 'DANA', desc: 'Saldo DANA' },
+  { id: 'shopeepay', label: 'ShopeePay', desc: 'Saldo ShopeePay' },
+  { id: 'linkaja', label: 'LinkAja', desc: 'Saldo LinkAja' },
+  { id: 'va', label: 'Transfer Bank', desc: 'Virtual Account' },
+];
 
 export interface TrakteerSupportItem {
   orderId: string;
@@ -54,96 +79,66 @@ export interface TrakteerSummaryResponse {
   syncWarning: string | null;
 }
 
-function notifyModalClosed(): void {
+export interface TrakteerCheckoutRequest {
+  quantity: number;
+  supporterName?: string;
+  supportMessage?: string;
+  paymentMethod: TrakteerPaymentMethodId;
+}
+
+export interface TrakteerCheckoutResponse {
+  ok: true;
+  creatorHandle: string;
+  unitName: string;
+  unitPriceIdr: number;
+  quantity: number;
+  amountIdr: number;
+  paymentMethod: TrakteerPaymentMethodId;
+  supporterName: string | null;
+  supportMessage: string | null;
+  checkoutUrl: string;
+  verification: {
+    apiConfigured: boolean;
+    webhookConfigured: boolean;
+    mode: 'redirect_and_verify';
+  };
+  createdAt: string;
+}
+
+export function isValidTrakteerCheckoutUrl(url: string): boolean {
   try {
-    window.dispatchEvent(new CustomEvent(TRAKTEER_MODAL_CLOSED_EVENT));
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'trakteer.id' &&
+      parsed.pathname.startsWith(`/${TRAKTEER_CREATOR_HANDLE}`)
+    );
   } catch {
-    // ignore
+    return false;
   }
 }
 
 /**
- * Membuka langsung popup JS resmi Trakteer tanpa box belakang kustom
+ * Membuat sesi pembayaran donasi tervalidasi melalui backend /api/trakteer/checkout
  */
-export function triggerTrakteerDonation(): void {
-  if (typeof window === 'undefined') return;
+export async function createTrakteerCheckout(
+  input: TrakteerCheckoutRequest
+): Promise<TrakteerCheckoutResponse> {
+  const res = await fetch('/api/trakteer/checkout', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(input),
+  });
 
-  // 1. Cek jika tombol resmi .trbtn ada di DOM, picu langsung
-  const trbtn = document.querySelector('.trbtn') as HTMLElement;
-  if (trbtn) {
-    try {
-      trbtn.click();
-      return;
-    } catch {}
+  const payload = await res.json().catch(() => null);
+  if (!res.ok || !payload || !payload.ok || !isValidTrakteerCheckoutUrl(String(payload.checkoutUrl || ''))) {
+    throw new Error(payload?.error || payload?.message || `Gagal menyiapkan pembayaran (HTTP ${res.status})`);
   }
 
-  // 2. Buat atau tampilkan elemen overlay resmi Trakteer (#trbtn-overlay-0)
-  let overlay = document.getElementById(TRAKTEER_OVERLAY_ID);
-
-  if (!overlay) {
-    overlay = document.createElement('div');
-    overlay.id = TRAKTEER_OVERLAY_ID;
-    overlay.style.cssText = 'display:none;position:fixed;top:0;left:0;width:100%;height:100%;z-index:9999999;border:0;margin:0;padding:0;background:transparent;';
-
-    const currentRef = encodeURIComponent(window.location.href);
-    const iframe = document.createElement('iframe');
-    iframe.src = `${TRAKTEER_MODAL_URL}?embedId=0&ref=${currentRef}`;
-    iframe.setAttribute('allowtransparency', 'true');
-    iframe.setAttribute('allow', 'payment');
-    iframe.setAttribute('title', 'Trakteer Tip Modal');
-    iframe.style.cssText = 'width:100%;height:100%;border:0;display:block;background:transparent;';
-
-    iframe.onload = () => {
-      try {
-        iframe.contentWindow?.postMessage({ type: 'embed.openModal' }, '*');
-      } catch {}
-    };
-
-    overlay.appendChild(iframe);
-    document.body.appendChild(overlay);
-
-    // Daftarkan listener pesan resmi Trakteer (tombol X di dalam modal)
-    if (!isListenerRegistered) {
-      window.addEventListener('message', (event: MessageEvent) => {
-        if (
-          event.data &&
-          (event.data.type === 'embed.modalClosed' ||
-            event.data.type === 'trbtn.close' ||
-            event.data.type === 'trakteer.close')
-        ) {
-          const el = document.getElementById(TRAKTEER_OVERLAY_ID);
-          if (el) {
-            setTimeout(() => {
-              el.style.display = 'none';
-              notifyModalClosed();
-            }, 200);
-          }
-        }
-      });
-
-      // Shortcut ESC keyboard
-      window.addEventListener('keydown', (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-          const el = document.getElementById(TRAKTEER_OVERLAY_ID);
-          if (el && el.style.display !== 'none') {
-            el.style.display = 'none';
-            notifyModalClosed();
-          }
-        }
-      });
-
-      isListenerRegistered = true;
-    }
-  }
-
-  // Tampilkan popup langsung dan kirim sinyal openModal
-  overlay.style.display = 'block';
-  const iframe = overlay.querySelector('iframe');
-  if (iframe?.contentWindow) {
-    try {
-      iframe.contentWindow.postMessage({ type: 'embed.openModal' }, '*');
-    } catch {}
-  }
+  return payload as TrakteerCheckoutResponse;
 }
 
 /**
@@ -172,8 +167,3 @@ export async function fetchTrakteerSummary(
 
   return payload as TrakteerSummaryResponse;
 }
-
-/**
- * Alias kompatibilitas
- */
-export const openTrakteerDonationModal = triggerTrakteerDonation;
