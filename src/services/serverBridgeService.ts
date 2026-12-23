@@ -1188,33 +1188,6 @@ export function notifyChildAuthLogoutToHost(): void {
   }
 }
 
-export function reportChildServerDownToHost(payload: {
-  domain: string;
-  httpStatus?: number | null;
-  errorCode?: string | number | null;
-  reason?: string;
-  creditExhausted?: boolean;
-}): void {
-  if (typeof window === 'undefined' || !isRunningInHostBridgeIframe()) return;
-  const targetOrigin = getTrustedChildParentOrigin();
-  if (!targetOrigin) return;
-  try {
-    window.parent.postMessage(
-      {
-        type: 'MFX_BRIDGE_REPORT_SERVER_DOWN',
-        domain: payload.domain,
-        httpStatus: payload.httpStatus ?? null,
-        errorCode: payload.errorCode ?? null,
-        reason: payload.reason || 'Limit Cloudflare Workers',
-        creditExhausted: Boolean(payload.creditExhausted),
-      },
-      targetOrigin
-    );
-  } catch {
-    // ignore
-  }
-}
-
 export function waitForHostBridgeHandshake(timeoutMs = 1800): Promise<boolean> {
   if (typeof window === 'undefined' || !isRunningInHostBridgeIframe()) {
     return Promise.resolve(false);

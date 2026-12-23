@@ -1,11 +1,5 @@
 import { Env, ExecutionContext } from '../types';
 import { errorResponse, isCloudflareWorkerRuntime, jsonResponse } from '../utils';
-import {
-  getServerDomainById,
-  getServerLabelById,
-  resolveServerIdFromRequest,
-  upsertServerStatusToDb,
-} from './serverStatus';
 
 const CLOUDFLARE_GRAPHQL_ENDPOINT = 'https://api.cloudflare.com/client/v4/graphql';
 const USAGE_CACHE_TTL_MS = 30_000;
@@ -944,35 +938,6 @@ export async function handleCloudflareUsage(
       (forceRefresh && ageMs < FORCE_REFRESH_COOLDOWN_MS))
   ) {
     const enrichedHit = enrichUsageHealth(cachedUsage.payload);
-    if (enrichedHit.isDown) {
-      const serverId = resolveServerIdFromRequest(req, url);
-      const domain = getServerDomainById(serverId);
-      const dbWrite = upsertServerStatusToDb(
-        {
-          serverId,
-          domain,
-          label: getServerLabelById(serverId),
-          status: 'down',
-          isDown: true,
-          creditExhausted: Boolean(enrichedHit.creditExhausted),
-          remainingCount: enrichedHit.remainingCount,
-          usedCount: enrichedHit.usedCount,
-          quotaLimit: enrichedHit.quotaLimit,
-          remainingPercent: enrichedHit.remainingPercent,
-          httpStatus: 200,
-          reason: enrichedHit.creditExhausted ? `Limit Cloudflare Workers (${domain})` : 'Down',
-          latencyMs: null,
-          downUntil: enrichedHit.creditExhausted ? enrichedHit.window?.resetsAtIso || null : null,
-          checkedAt: enrichedHit.syncedAt || new Date().toISOString(),
-        },
-        env
-      );
-      if (ctx && typeof ctx.waitUntil === 'function') {
-        ctx.waitUntil(dbWrite.catch(() => {}));
-      } else {
-        await dbWrite.catch(() => {});
-      }
-    }
     const hitRes = jsonResponse(
       enrichedHit,
       200,
@@ -1000,35 +965,6 @@ export async function handleCloudflareUsage(
               : edgeJson.window.startIso === expectedFreeStartIso);
           if (validWindow && edgeJson) {
             const enrichedEdge = enrichUsageHealth(edgeJson);
-            if (enrichedEdge.isDown) {
-              const serverId = resolveServerIdFromRequest(req, url);
-              const domain = getServerDomainById(serverId);
-              const dbWrite = upsertServerStatusToDb(
-                {
-                  serverId,
-                  domain,
-                  label: getServerLabelById(serverId),
-                  status: 'down',
-                  isDown: true,
-                  creditExhausted: Boolean(enrichedEdge.creditExhausted),
-                  remainingCount: enrichedEdge.remainingCount,
-                  usedCount: enrichedEdge.usedCount,
-                  quotaLimit: enrichedEdge.quotaLimit,
-                  remainingPercent: enrichedEdge.remainingPercent,
-                  httpStatus: 200,
-                  reason: enrichedEdge.creditExhausted ? `Limit Cloudflare Workers (${domain})` : 'Down',
-                  latencyMs: null,
-                  downUntil: enrichedEdge.creditExhausted ? enrichedEdge.window?.resetsAtIso || null : null,
-                  checkedAt: enrichedEdge.syncedAt || new Date().toISOString(),
-                },
-                env
-              );
-              if (ctx && typeof ctx.waitUntil === 'function') {
-                ctx.waitUntil(dbWrite.catch(() => {}));
-              } else {
-                await dbWrite.catch(() => {});
-              }
-            }
             cachedUsage = {
               cacheKey: cfg.configKey,
               windowStartIso: enrichedEdge.window.startIso,
@@ -1077,34 +1013,6 @@ export async function handleCloudflareUsage(
         fetchedAt: Date.now(),
         payload,
       };
-
-      const serverId = resolveServerIdFromRequest(req, url);
-      const domain = getServerDomainById(serverId);
-      const dbWritePromise = upsertServerStatusToDb(
-        {
-          serverId,
-          domain,
-          label: getServerLabelById(serverId),
-          status: payload.isDown ? 'down' : 'online',
-          isDown: Boolean(payload.isDown),
-          creditExhausted: Boolean(payload.creditExhausted),
-          remainingCount: payload.remainingCount,
-          usedCount: payload.usedCount,
-          quotaLimit: payload.quotaLimit,
-          remainingPercent: payload.remainingPercent,
-          httpStatus: 200,
-          reason: payload.creditExhausted ? `Limit Cloudflare Workers (${domain})` : 'Normal',
-          latencyMs: null,
-          downUntil: payload.creditExhausted ? payload.window?.resetsAtIso || null : null,
-          checkedAt: payload.syncedAt || new Date().toISOString(),
-        },
-        env
-      );
-      if (ctx && typeof ctx.waitUntil === 'function') {
-        ctx.waitUntil(dbWritePromise.catch(() => {}));
-      } else {
-        await dbWritePromise.catch(() => {});
-      }
     }
 
     const clientCacheControl = !payload.configured || forceRefresh
@@ -1140,43 +1048,6 @@ export async function handleCloudflareUsage(
     const plan: 'free' | 'paid' = cfg.rawPlan === 'paid' ? 'paid' : 'free';
     const defaultLimit = plan === 'paid' ? DEFAULT_PAID_MONTHLY_LIMIT : DEFAULT_FREE_DAILY_LIMIT;
     const quotaLimit = cfg.explicitLimit ?? defaultLimit;
-
-    const errMsg = String(err?.message || '').toLowerCase();
-    const isQuotaErr =
-      errMsg.includes('429') ||
-      errMsg.includes('1027') ||
-      errMsg.includes('rate limit') ||
-      errMsg.includes('quota') ||
-      errMsg.includes('exceeded');
-    if (isQuotaErr) {
-      const serverId = resolveServerIdFromRequest(req, url);
-      const domain = getServerDomainById(serverId);
-      const dbWrite = upsertServerStatusToDb(
-        {
-          serverId,
-          domain,
-          label: getServerLabelById(serverId),
-          status: 'down',
-          isDown: true,
-          creditExhausted: true,
-          remainingCount: 0,
-          usedCount: null,
-          quotaLimit,
-          remainingPercent: 0,
-          httpStatus: 429,
-          reason: `Limit Cloudflare Workers (${domain})`,
-          latencyMs: null,
-          downUntil: null,
-          checkedAt: new Date().toISOString(),
-        },
-        env
-      );
-      if (ctx && typeof ctx.waitUntil === 'function') {
-        ctx.waitUntil(dbWrite.catch(() => {}));
-      } else {
-        await dbWrite.catch(() => {});
-      }
-    }
 
     if (isSameCacheWindow && cachedUsage) {
       const staleRes = jsonResponse(

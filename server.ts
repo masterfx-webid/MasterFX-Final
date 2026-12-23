@@ -13,10 +13,6 @@ import type { ViteDevServer } from 'vite';
 import { WebSocketServer, WebSocket as WsClient } from 'ws';
 import type { Env } from './src/backend/types';
 import type { VpsOrchestrator } from './src/backend/vps/vpsOrchestrator';
-import {
-  startServerStatusMonitor,
-  stopServerStatusMonitor,
-} from './src/backend/routes/serverStatus';
 
 async function expressToWebRequest(req: express.Request, signal?: AbortSignal): Promise<Request> {
   const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
@@ -458,7 +454,6 @@ Sitemap: ${baseUrl}/sitemap.xml
       daemonStartTimer = setTimeout(() => {
         daemonStartTimer = null;
         void getBackend().catch(() => {});
-        startServerStatusMonitor(env);
       }, 2000);
       daemonStartTimer.unref?.();
     };
@@ -797,7 +792,6 @@ Sitemap: ${baseUrl}/sitemap.xml
       clearTimeout(daemonStartTimer);
       daemonStartTimer = null;
     }
-    stopServerStatusMonitor();
     if (backendInstance) {
       try {
         backendInstance.stopCommunityDaemon();

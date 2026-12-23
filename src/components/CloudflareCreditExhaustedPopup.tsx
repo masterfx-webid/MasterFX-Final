@@ -1,14 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Home, RefreshCw, Server, X } from 'lucide-react';
-import {
-  CloudflareUsageData,
-  fetchServerStatuses,
-  isServerItemDown,
-  mergeServerStatusMap,
-  SERVER_STATUS_UPDATED_EVENT,
-  type ServerStatusItem,
-  type ServerStatusResponse,
-} from '../services/cloudflareAnalyticsService';
+import { CloudflareUsageData } from '../services/cloudflareAnalyticsService';
 import {
   getCurrentBridgeServerId,
   MASTERFX_SERVERS,
@@ -62,7 +54,6 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
   React.memo(({ usage, isRefreshing = false, onRefresh }) => {
     const [nowMs, setNowMs] = useState<number>(() => Date.now());
     const [isPickerOpen, setIsPickerOpen] = useState(false);
-    const [serverStatusMap, setServerStatusMap] = useState<Record<string, ServerStatusItem>>({});
     const lastAutoRefreshRef = useRef<number>(0);
     const onRefreshRef = useRef(onRefresh);
 
@@ -91,35 +82,9 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
       return () => window.clearInterval(id);
     }, [targetMs]);
 
-    useEffect(() => {
-      if (!isPickerOpen) return;
-      let active = true;
-      const apply = (items: ServerStatusItem[]) => {
-        if (!active) return;
-        setServerStatusMap((prev) => mergeServerStatusMap(prev, items));
-      };
-      void fetchServerStatuses(false)
-        .then((res) => {
-          if (Array.isArray(res?.servers)) apply(res.servers);
-        })
-        .catch(() => {});
-
-      const onUpdated = (evt: Event) => {
-        const detail = (evt as CustomEvent<ServerStatusResponse>)?.detail;
-        if (detail && Array.isArray(detail.servers)) apply(detail.servers);
-      };
-      window.addEventListener(SERVER_STATUS_UPDATED_EVENT, onUpdated);
-      return () => {
-        active = false;
-        window.removeEventListener(SERVER_STATUS_UPDATED_EVENT, onUpdated);
-      };
-    }, [isPickerOpen]);
-
     const remainingMs = Math.max(0, targetMs - nowMs);
     const { hours, minutes, seconds } = splitDuration(remainingMs);
     const currentServerId = getCurrentBridgeServerId();
-    const homeStatus = serverStatusMap.home;
-    const isHomeDown = isServerItemDown(homeStatus);
 
     return (
       <div
@@ -258,9 +223,6 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
 
               <div className="grid grid-cols-2 gap-2.5">
                 {MASTERFX_SERVERS.map((srv) => {
-                  const st = serverStatusMap[srv.id];
-                  const isDown = isServerItemDown(st);
-                  const isOnline = !isDown && st?.status === 'online';
                   const isCurrent = currentServerId === srv.id;
 
                   return (
@@ -272,34 +234,14 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
                         requestSwitchServer(srv);
                       }}
                       className={`h-[62px] px-3 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer active:scale-[0.98] ${
-                        isDown
-                          ? 'border-red-500/45 bg-red-500/5 hover:border-red-500'
-                          : isCurrent
-                            ? 'border-[#ea580c] bg-[#ea580c]/10'
-                            : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 hover:border-[#ea580c]'
+                        isCurrent
+                          ? 'border-[#ea580c] bg-[#ea580c]/10'
+                          : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 hover:border-[#ea580c]'
                       }`}
                     >
                       <span className="text-xs font-bold leading-none">{srv.label}</span>
-                      <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-semibold leading-none ${
-                          isDown
-                            ? 'text-red-600 dark:text-red-400'
-                            : isOnline
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-neutral-400'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            isDown
-                              ? 'bg-red-500'
-                              : isOnline
-                                ? 'bg-emerald-500'
-                                : 'bg-neutral-400'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span>{isDown ? 'Down' : isOnline ? 'Online' : 'Memeriksa...'}</span>
+                      <span className="text-[10px] font-medium text-neutral-500 dark:text-neutral-400 leading-none">
+                        {srv.host}
                       </span>
                     </button>
                   );
@@ -312,14 +254,10 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
                   setIsPickerOpen(false);
                   requestSwitchServer(null);
                 }}
-                className={`w-full h-10 rounded-full border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                  isHomeDown
-                    ? 'border-red-500/40 bg-red-500/5 text-red-600 dark:text-red-400 hover:bg-red-500/10'
-                    : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 hover:border-[#ea580c]'
-                }`}
+                className="w-full h-10 rounded-full border border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 hover:border-[#ea580c] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Home className="w-3.5 h-3.5" />
-                <span>{isHomeDown ? 'Server Utama · Down' : 'Server Utama (Home)'}</span>
+                <span>Server Utama (Home)</span>
               </button>
             </div>
           </div>

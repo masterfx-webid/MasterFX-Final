@@ -1,7 +1,5 @@
 import { connect as cfTcpConnect } from 'cloudflare:sockets';
 import { routeRequest } from './backend/router';
-import { runWithMysqlRequestScope } from './backend/db/mysqlClient';
-import { probeAllAndPersistServerStatuses } from './backend/routes/serverStatus';
 import { setCloudflareSocketConnector } from './backend/routes/vps';
 import { Env, ExecutionContext } from './backend/types';
 
@@ -324,17 +322,6 @@ try {
     }
 
     return routeRequest(request, env, ctx);
-  },
-
-  async scheduled(_event: unknown, env: Env, ctx: ExecutionContext): Promise<void> {
-    const task = runWithMysqlRequestScope(ctx, async () => {
-      await probeAllAndPersistServerStatuses(env, { forceRefresh: true });
-    });
-    if (ctx && typeof ctx.waitUntil === 'function') {
-      ctx.waitUntil(task.catch(() => {}));
-    } else {
-      await task.catch(() => {});
-    }
   },
 };
 

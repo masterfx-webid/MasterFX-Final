@@ -13,7 +13,6 @@ import {
   Monitor,
   Moon,
   Palette,
-  RefreshCw,
   Server,
   ShieldCheck,
   Sun,
@@ -30,14 +29,6 @@ import {
   subscribeActiveIframeServer,
   subscribePreloadingIframeServer,
 } from '../services/serverBridgeService';
-import {
-  fetchServerStatuses,
-  getLatestServerSyncIso,
-  mergeServerStatusMap,
-  SERVER_STATUS_UPDATED_EVENT,
-  type ServerStatusItem,
-  type ServerStatusResponse,
-} from '../services/cloudflareAnalyticsService';
 import { isAdminRole } from '../types/auth';
 import type { ChartSettings, NavigationTab } from '../types';
 
@@ -135,9 +126,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [preloadServer, setPreloadServer] = useState<MasterFxServerItem | null>(() =>
     getPreloadingIframeServer()
   );
-  const [serverStatusMap, setServerStatusMap] = useState<Record<string, ServerStatusItem>>({});
-  const [lastServerSyncAt, setLastServerSyncAt] = useState<string | null>(null);
-  const [isCheckingServers, setIsCheckingServers] = useState(false);
 
   useEffect(() => {
     const unsubActive = subscribeActiveIframeServer(() => {
@@ -147,76 +135,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     return () => {
       unsubActive();
       unsubPreload();
-    };
-  }, []);
-
-  const serverStatusMapRef = React.useRef<Record<string, ServerStatusItem>>({});
-  const lastServerSyncAtRef = React.useRef<string | null>(null);
-
-  const applyServerStatusUpdate = (
-    items: ServerStatusItem[],
-    fallbackSyncIso?: string | null
-  ) => {
-    const nextMap = mergeServerStatusMap(serverStatusMapRef.current, items);
-    serverStatusMapRef.current = nextMap;
-    setServerStatusMap(nextMap);
-
-    const nextSync = getLatestServerSyncIso(nextMap, fallbackSyncIso);
-    if (nextSync) {
-      const curMs = lastServerSyncAtRef.current ? Date.parse(lastServerSyncAtRef.current) || 0 : 0;
-      const nextMs = Date.parse(nextSync) || 0;
-      if (nextMs >= curMs) {
-        lastServerSyncAtRef.current = nextSync;
-        setLastServerSyncAt(nextSync);
-      }
-    }
-  };
-
-  const refreshServerStatuses = async (forceRefresh = false) => {
-    if (forceRefresh) setIsCheckingServers(true);
-    try {
-      const res = await fetchServerStatuses(forceRefresh);
-      if (Array.isArray(res?.servers)) {
-        applyServerStatusUpdate(res.servers, res.lastDbSyncAt || res.updatedAt);
-      }
-    } catch {
-      // Keep last known status on transient fetch errors
-    } finally {
-      if (forceRefresh) setIsCheckingServers(false);
-    }
-  };
-
-  useEffect(() => {
-    void refreshServerStatuses(false);
-
-    const intervalId = window.setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        void refreshServerStatuses(false);
-      }
-    }, 10_000);
-
-    const handleVisibilityOrFocus = () => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        void refreshServerStatuses(false);
-      }
-    };
-
-    const handleStatusUpdated = (evt: Event) => {
-      const detail = (evt as CustomEvent<ServerStatusResponse>)?.detail;
-      if (detail && Array.isArray(detail.servers)) {
-        applyServerStatusUpdate(detail.servers, detail.lastDbSyncAt || detail.updatedAt);
-      }
-    };
-
-    window.addEventListener('focus', handleVisibilityOrFocus);
-    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
-    window.addEventListener(SERVER_STATUS_UPDATED_EVENT, handleStatusUpdated);
-
-    return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener('focus', handleVisibilityOrFocus);
-      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
-      window.removeEventListener(SERVER_STATUS_UPDATED_EVENT, handleStatusUpdated);
     };
   }, []);
 
@@ -482,15 +400,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           {/* SECTION 2B: SERVER SWITCHER */}
           {(() => {
-            const currentId = activeServerId || 'home';
-            const currentStatus = serverStatusMap[currentId];
-            const isCurrentDown = Boolean(
-              currentStatus && (currentStatus.isDown || currentStatus.status === 'down' || currentStatus.creditExhausted)
-            );
-            const homeStatus = serverStatusMap.home;
-            const isHomeDown = Boolean(
-              homeStatus && (homeStatus.isDown || homeStatus.status === 'down' || homeStatus.creditExhausted)
-            );
             const activeLabel =
               MASTERFX_SERVERS.find((s) => s.id === activeServerId)?.label ||
               (isEn ? 'Home (Primary)' : 'Utama (Home)');
@@ -504,24 +413,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       Server
                     </h3>
                   </div>
-                  <span
-                    className={`inline-flex items-center gap-1.5 text-[11px] font-semibold shrink-0 ${
-                      isCurrentDown
-                        ? 'text-red-600 dark:text-red-400'
-                        : 'text-neutral-600 dark:text-neutral-300'
-                    }`}
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        isCurrentDown
-                          ? 'bg-red-500'
-                          : currentStatus?.status === 'online'
-                            ? 'bg-emerald-500'
-                            : 'bg-neutral-400'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>{isCurrentDown ? `${activeLabel} · Down` : activeLabel}</span>
+                  <span className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 shrink-0">
+                    {activeLabel}
                   </span>
                 </div>
 
@@ -529,18 +422,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   {MASTERFX_SERVERS.map((srv) => {
                     const isActive = activeServerId === srv.id;
                     const isPreparing = !isActive && preloadServer?.id === srv.id;
-                    const st = serverStatusMap[srv.id];
-                    const isDown = Boolean(
-                      st && (st.isDown || st.status === 'down' || st.creditExhausted)
-                    );
-                    const isOnline = !isDown && st?.status === 'online';
 
                     return (
                       <button
                         key={srv.id}
                         type="button"
                         aria-pressed={isActive}
-                        title={`${srv.label} (${st?.domain || srv.host})${isDown && st?.reason ? ` · ${st.reason}` : ''}`}
+                        title={`${srv.label} (${srv.host})`}
                         onClick={() => {
                           if (isActive) {
                             window.location.reload();
@@ -550,50 +438,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         }}
                         className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 min-w-0 ${
                           isActive
-                            ? isDown
-                              ? 'border-red-500/80 bg-red-500/10 text-[#131722] dark:text-white'
-                              : 'border-[#ea580c] bg-[#ea580c]/10 text-[#131722] dark:text-white'
-                            : isDown
-                              ? 'border-red-500/40 bg-red-500/5 text-neutral-700 dark:text-neutral-300 hover:border-red-500/70'
-                              : isPreparing
-                                ? 'border-[#ea580c]/60 bg-[#ea580c]/5 text-[#ea580c] dark:text-[#fb923c]'
-                                : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
+                            ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#131722] dark:text-white'
+                            : isPreparing
+                              ? 'border-[#ea580c]/60 bg-[#ea580c]/5 text-[#ea580c] dark:text-[#fb923c]'
+                              : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
                         }`}
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold leading-tight truncate">{srv.label}</div>
-                          <div
-                            className={`text-[10px] font-semibold mt-0.5 flex items-center gap-1 truncate ${
-                              isDown
-                                ? 'text-red-600 dark:text-red-400'
-                                : isOnline
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'opacity-65'
-                            }`}
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                isDown
-                                  ? 'bg-red-500'
-                                  : isOnline
-                                    ? 'bg-emerald-500'
-                                    : 'bg-neutral-400'
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <span className="truncate">
-                              {isDown ? 'Down' : isOnline ? 'Online' : isEn ? 'Checking...' : 'Memeriksa...'}
-                            </span>
+                          <div className="text-[10px] font-medium opacity-65 mt-0.5 truncate">
+                            {srv.host}
                           </div>
                         </div>
                         {isActive ? (
-                          <Check
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              isDown
-                                ? 'text-red-600 dark:text-red-400'
-                                : 'text-[#ea580c] dark:text-[#fb923c]'
-                            }`}
-                          />
+                          <Check className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                         ) : isPreparing ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                         ) : null}
@@ -602,56 +460,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   })}
                 </div>
 
-                <div className="flex items-center gap-2 pt-1">
+                <div className="pt-1">
                   <button
                     type="button"
                     onClick={() => requestSwitchServer(null)}
                     disabled={!activeServerId}
-                    className={`flex-1 h-9 px-3.5 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                    className={`w-full h-9 px-3.5 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                       !activeServerId
-                        ? isHomeDown
-                          ? 'border border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400 cursor-default'
-                          : 'border border-[#ea580c]/40 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c] cursor-default'
-                        : isHomeDown
-                          ? 'border border-red-500/40 bg-red-500/5 text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer'
-                          : 'fintech-pill-inactive cursor-pointer'
+                        ? 'border border-[#ea580c]/40 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c] cursor-default'
+                        : 'fintech-pill-inactive cursor-pointer'
                     }`}
                   >
                     <Home className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {isHomeDown
-                        ? isEn
-                          ? 'Primary Server · Down'
-                          : 'Server Utama · Down'
-                        : isEn
-                          ? 'Primary Server (Home)'
-                          : 'Server Utama (Home)'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void refreshServerStatuses(true)}
-                    disabled={isCheckingServers}
-                    aria-label={isEn ? 'Check server status' : 'Cek status server'}
-                    title={isEn ? 'Check server status' : 'Cek status server'}
-                    className="h-9 w-9 rounded-full fintech-pill-inactive inline-flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-colors disabled:opacity-60 disabled:cursor-wait"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 shrink-0 ${isCheckingServers ? 'animate-spin' : ''}`}
-                    />
+                    <span>{isEn ? 'Primary Server (Home)' : 'Server Utama (Home)'}</span>
                   </button>
                 </div>
-
-                {lastServerSyncAt && (
-                  <p className="text-[10px] font-mono-num text-neutral-400 dark:text-neutral-500 text-right">
-                    {isEn ? 'Database sync · ' : 'Sinkron database · '}
-                    {new Date(lastServerSyncAt).toLocaleTimeString(isEn ? 'en-US' : 'id-ID', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })}
-                  </p>
-                )}
               </section>
             );
           })()}

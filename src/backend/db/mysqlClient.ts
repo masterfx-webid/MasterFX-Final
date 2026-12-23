@@ -128,26 +128,6 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     KEY idx_mfx_user_state_updated (updated_at),
     CONSTRAINT fk_mfx_user_state_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
-
-  `CREATE TABLE IF NOT EXISTS mfx_server_status (
-    server_id VARCHAR(32) NOT NULL PRIMARY KEY,
-    domain VARCHAR(120) NULL,
-    label VARCHAR(64) NOT NULL,
-    status ENUM('online','down','unknown') NOT NULL DEFAULT 'unknown',
-    is_down TINYINT(1) NOT NULL DEFAULT 0,
-    credit_exhausted TINYINT(1) NOT NULL DEFAULT 0,
-    remaining_count INT NULL,
-    used_count INT NULL,
-    quota_limit INT NULL,
-    remaining_percent DECIMAL(5,2) NULL,
-    http_status INT NULL,
-    reason VARCHAR(120) NULL,
-    latency_ms INT NULL,
-    down_until DATETIME(3) NULL,
-    checked_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-    KEY idx_mfx_server_status_down (is_down, updated_at)
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 export const MYSQL_SCHEMA_SQL = `-- MasterFX Platform Schema for Mantahost MySQL 8.0\n-- Karakter set: utf8mb4 / InnoDB\n\n${MYSQL_SCHEMA_STATEMENTS.join('\n\n')}\n`;
@@ -193,7 +173,6 @@ export interface LocalFallbackState {
   announcements: AppAnnouncement[];
   auditLogs: AuditLogEntry[];
   userStates: Record<string, LocalUserStateRecord>;
-  serverStatuses?: Record<string, any>;
 }
 
 interface ResolvedMysqlConfig {
@@ -611,22 +590,6 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
       }
     }
 
-    const [statusDomainColRows] = await pool.query(
-      `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
-       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_server_status' AND COLUMN_NAME = 'domain'`
-    );
-    if (Array.isArray(statusDomainColRows) && Number((statusDomainColRows[0] as any)?.cnt || 0) === 0) {
-      await pool.query(`ALTER TABLE mfx_server_status ADD COLUMN domain VARCHAR(120) NULL AFTER server_id`);
-    }
-
-    const [statusDownUntilColRows] = await pool.query(
-      `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
-       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_server_status' AND COLUMN_NAME = 'down_until'`
-    );
-    if (Array.isArray(statusDownUntilColRows) && Number((statusDownUntilColRows[0] as any)?.cnt || 0) === 0) {
-      await pool.query(`ALTER TABLE mfx_server_status ADD COLUMN down_until DATETIME(3) NULL AFTER latency_ms`);
-    }
-
     const [roleColRows] = await pool.query(
       `SELECT COLUMN_TYPE AS col_type FROM INFORMATION_SCHEMA.COLUMNS
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_users' AND COLUMN_NAME = 'role'`
@@ -716,7 +679,6 @@ function defaultFallbackState(): LocalFallbackState {
     ],
     auditLogs: [],
     userStates: {},
-    serverStatuses: {},
   };
 }
 
@@ -760,10 +722,6 @@ function normalizeParsedFallbackState(parsed: any): LocalFallbackState {
     userStates:
       parsed?.userStates && typeof parsed.userStates === 'object' && !Array.isArray(parsed.userStates)
         ? parsed.userStates
-        : {},
-    serverStatuses:
-      parsed?.serverStatuses && typeof parsed.serverStatuses === 'object' && !Array.isArray(parsed.serverStatuses)
-        ? parsed.serverStatuses
         : {},
   };
 }
@@ -881,7 +839,6 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
       'mfx_community_signal_states',
       'mfx_community_deleted_keys',
       'mfx_user_state',
-      'mfx_server_status',
     ];
     const tables: Array<{ name: string; rowCount: number }> = [];
     for (const table of tableNames) {
@@ -929,7 +886,6 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
       { name: 'mfx_announcements', rowCount: state.announcements.length },
       { name: 'mfx_audit_logs', rowCount: state.auditLogs.length },
       { name: 'mfx_user_state', rowCount: Object.keys(state.userStates || {}).length },
-      { name: 'mfx_server_status', rowCount: Object.keys(state.serverStatuses || {}).length },
     ],
   };
 }

@@ -2,7 +2,6 @@ import { Env, ExecutionContext } from './types';
 import {
   corsHeaders,
   corsHeadersForRequest,
-  corsHeadersForStatusReport,
   jsonResponse,
   errorResponse,
 } from './utils';
@@ -119,7 +118,6 @@ import {
   handleTrakteerWebhook,
 } from './routes/trakteer';
 import { handleCloudflareUsage } from './routes/cloudflareAnalytics';
-import { handleGetServerStatuses, handleReportServerStatus } from './routes/serverStatus';
 import {
   handleAuthMe,
   handleAuthStatus,
@@ -184,12 +182,6 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
       return new Response(null, {
         status: 204,
         headers: new Headers(corsHeadersForRequest(req, 'text/plain; charset=utf-8')),
-      });
-    }
-    if (pathname === '/api/servers/status/report') {
-      return new Response(null, {
-        status: 204,
-        headers: new Headers(corsHeadersForStatusReport(req, 'text/plain; charset=utf-8')),
       });
     }
     return new Response(null, {
@@ -507,17 +499,6 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   // Cloudflare GraphQL Analytics Usage & Remaining Credit Integration
   if (pathname === '/api/cloudflare/usage' && (method === 'GET' || method === 'HEAD')) {
     return handleCloudflareUsage(req, url, env, ctx);
-  }
-
-  // Real-time Server Status & Credit Exhaustion Monitor (synced to Mantahost MySQL)
-  if (pathname === '/api/servers/status' && (method === 'GET' || method === 'HEAD')) {
-    return handleGetServerStatuses(req, url, env, ctx);
-  }
-  if (pathname === '/api/servers/status/check' && method === 'POST') {
-    return handleGetServerStatuses(req, url, env, ctx);
-  }
-  if (pathname === '/api/servers/status/report' && method === 'POST') {
-    return handleReportServerStatus(req, url, env, ctx);
   }
 
   // Biquote OHLC & Real-Time Feeds

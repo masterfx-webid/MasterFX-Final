@@ -43,43 +43,6 @@ export function corsHeadersForRequest(
   return base;
 }
 
-const TRUSTED_MFX_HOSTNAMES = new Set<string>([
-  'masterfx.web.id',
-  'www.masterfx.web.id',
-  '1mfx.my.id',
-  '2mfx.my.id',
-  '3mfx.my.id',
-  '4mfx.my.id',
-  'localhost',
-  '127.0.0.1',
-]);
-
-export function isTrustedMasterFxRequestOrigin(req: Request): boolean {
-  const origin = (req.headers.get('origin') || '').trim();
-  if (!origin) return isSameOriginRequest(req);
-  if (isSameOriginRequest(req)) return true;
-  try {
-    const hostname = new URL(origin).hostname.toLowerCase();
-    return TRUSTED_MFX_HOSTNAMES.has(hostname);
-  } catch {
-    return false;
-  }
-}
-
-export function corsHeadersForStatusReport(
-  req: Request,
-  contentType = 'application/json; charset=utf-8',
-  extraHeaders: Record<string, string> = {}
-): Record<string, string> {
-  const base = corsHeaders(contentType, extraHeaders);
-  const origin = (req.headers.get('origin') || '').trim();
-  if (origin && isTrustedMasterFxRequestOrigin(req)) {
-    base['Access-Control-Allow-Origin'] = origin;
-    base['Vary'] = 'Origin';
-  }
-  return base;
-}
-
 export function getCorsHeaders(contentType = 'application/json; charset=utf-8', extraHeaders: Record<string, string> = {}): Headers {
   const headers = new Headers();
   const obj = corsHeaders(contentType, extraHeaders);
