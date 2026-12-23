@@ -1,6 +1,34 @@
 export const MASTERFX_DEFAULT_MODEL = 'gemini';
+export const DEATCODE_CONSOLE_URL = 'https://console.deatcode.com';
+export const DEATCODE_DEFAULT_MODEL = 'claude-sonnet-4.6';
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
+
+export type AiEngineProvider = 'masterfx' | 'deatcode';
+
+export interface DeatcodeModelMeta {
+  id: string;
+  name: string;
+  vendor: string;
+  apiType: string;
+  tier: string;
+  priceInput: number;
+  priceOutput: number;
+  maxInput: number;
+  maxOutput: number;
+  free: boolean;
+  blurb: string;
+}
+
+export interface DeatcodeBalanceInfo {
+  balanceUsd: number;
+  rupiah: number;
+  tokens: number;
+  rateRp: number;
+  plan: string;
+  hasPaid: boolean;
+  checkedAt: number;
+}
 
 export interface ModelHealthEntry {
   status: 'checking' | 'ok' | 'error';
@@ -170,11 +198,20 @@ export interface MasterfxUsageStats {
 }
 
 export interface AiConfigState {
+  provider: AiEngineProvider;
   masterfxModel: string;
   masterfxModels: MasterfxPrexzyModel[];
   masterfxCatalogMeta: MasterfxCatalogMeta;
   modelHealth: Record<string, ModelHealthEntry>;
   masterfxUsage: MasterfxUsageStats;
+  deatcodeModel: string;
+  deatcodeModels: DeatcodeModelMeta[];
+  deatcodeCatalogSource: 'live' | 'cache' | 'fallback';
+  deatcodeCatalogFetchedAt: number | null;
+  deatcodeRateRp: number;
+  deatcodeConnected: boolean;
+  deatcodeMaskedKey: string | null;
+  deatcodeBalance: DeatcodeBalanceInfo | null;
 }
 
 function sanitizeMasterfxModelDisplay(m: MasterfxPrexzyModel): MasterfxPrexzyModel {
@@ -295,28 +332,48 @@ function persistMasterfxCatalogCache(
   }
 }
 
-function loadMasterfxModelPref(): string {
-  if (typeof window === 'undefined') return MASTERFX_DEFAULT_MODEL;
+function loadAiPrefs(): { provider: AiEngineProvider; masterfxModel: string; deatcodeModel: string } {
+  const defaults = {
+    provider: 'masterfx' as AiEngineProvider,
+    masterfxModel: MASTERFX_DEFAULT_MODEL,
+    deatcodeModel: DEATCODE_DEFAULT_MODEL,
+  };
+  if (typeof window === 'undefined') return defaults;
   try {
     const raw = window.localStorage.getItem(UI_PREF_STORAGE_KEY);
-    if (!raw) return MASTERFX_DEFAULT_MODEL;
+    if (!raw) return defaults;
     const parsed = JSON.parse(raw);
-    return normalizeMasterfxModelId(parsed?.masterfxModel);
+    return {
+      provider: parsed?.provider === 'deatcode' ? 'deatcode' : 'masterfx',
+      masterfxModel: normalizeMasterfxModelId(parsed?.masterfxModel),
+      deatcodeModel:
+        typeof parsed?.deatcodeModel === 'string' && parsed.deatcodeModel.trim()
+          ? parsed.deatcodeModel.trim()
+          : DEATCODE_DEFAULT_MODEL,
+    };
   } catch {
-    return MASTERFX_DEFAULT_MODEL;
+    return defaults;
   }
 }
 
-function persistMasterfxModelPref(masterfxModel: string) {
+function persistAiPrefs(prefs: { provider: AiEngineProvider; masterfxModel: string; deatcodeModel: string }) {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(
       UI_PREF_STORAGE_KEY,
-      JSON.stringify({ masterfxModel })
+      JSON.stringify({
+        provider: prefs.provider,
+        masterfxModel: prefs.masterfxModel,
+        deatcodeModel: prefs.deatcodeModel,
+      })
     );
   } catch {
     // ignore storage errors
   }
+}
+
+function persistMasterfxModelPref(masterfxModel: string, provider: AiEngineProvider = 'masterfx', deatcodeModel = DEATCODE_DEFAULT_MODEL) {
+  persistAiPrefs({ provider, masterfxModel, deatcodeModel });
 }
 
 type Listener = () => void;
@@ -331,15 +388,28 @@ class AiConfigService {
   }> | null = null;
   private modelCheckSeqMap = new Map<string, number>();
   private bulkCheckInFlight: Promise<void> | null = null;
+  // Opaque server session token kept strictly in JS memory (never written to localStorage/sessionStorage)
+  private deatcodeSessionToken: string | null = null;
+  private deatcodeCatalogPromise: Promise<DeatcodeModelMeta[]> | null = null;
 
   constructor() {
     const cachedCatalog = loadMasterfxCatalogCache();
+    const prefs = loadAiPrefs();
     this.state = {
-      masterfxModel: loadMasterfxModelPref(),
+      provider: prefs.provider,
+      masterfxModel: prefs.masterfxModel,
       masterfxModels: cachedCatalog.models,
       masterfxCatalogMeta: cachedCatalog.meta,
       modelHealth: {},
       masterfxUsage: loadMasterfxUsage(),
+      deatcodeModel: prefs.deatcodeModel,
+      deatcodeModels: [],
+      deatcodeCatalogSource: 'fallback',
+      deatcodeCatalogFetchedAt: null,
+      deatcodeRateRp: 1000,
+      deatcodeConnected: false,
+      deatcodeMaskedKey: null,
+      deatcodeBalance: null,
     };
 
     if (typeof window !== 'undefined') {
@@ -369,23 +439,228 @@ class AiConfigService {
   }
 
   public getRequestHeaders(extra: Record<string, string> = {}): Record<string, string> {
-    return {
+    const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
+      'X-MasterFX-AI-Provider': this.state.provider || 'masterfx',
       'X-MasterFX-Model': this.state.masterfxModel || MASTERFX_DEFAULT_MODEL,
+      'X-Deatcode-Model': this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
       ...extra,
     };
+    if (this.deatcodeSessionToken) {
+      headers['X-Deatcode-Session'] = this.deatcodeSessionToken;
+    }
+    return headers;
+  }
+
+  public setProvider(provider: AiEngineProvider): AiConfigState {
+    const nextProvider: AiEngineProvider = provider === 'deatcode' ? 'deatcode' : 'masterfx';
+    persistAiPrefs({
+      provider: nextProvider,
+      masterfxModel: this.state.masterfxModel,
+      deatcodeModel: this.state.deatcodeModel,
+    });
+    this.state = {
+      ...this.state,
+      provider: nextProvider,
+    };
+    this.emit();
+    return this.state;
   }
 
   public setMasterfxModel(modelId: string): { ok: boolean; state: AiConfigState } {
     const nextModel = normalizeMasterfxModelId(modelId);
-    persistMasterfxModelPref(nextModel);
+    persistMasterfxModelPref(nextModel, this.state.provider, this.state.deatcodeModel);
     this.state = {
       ...this.state,
       masterfxModel: nextModel,
     };
     this.emit();
     return { ok: true, state: this.state };
+  }
+
+  public setDeatcodeModel(modelId: string): { ok: boolean; state: AiConfigState } {
+    const clean = (modelId || '').trim() || DEATCODE_DEFAULT_MODEL;
+    persistAiPrefs({
+      provider: this.state.provider,
+      masterfxModel: this.state.masterfxModel,
+      deatcodeModel: clean,
+    });
+    this.state = {
+      ...this.state,
+      deatcodeModel: clean,
+    };
+    this.emit();
+    return { ok: true, state: this.state };
+  }
+
+  public applyDeatcodeBalance(balance: DeatcodeBalanceInfo | null | undefined) {
+    if (!balance || typeof balance !== 'object') return;
+    this.state = {
+      ...this.state,
+      deatcodeBalance: balance,
+    };
+    this.emit();
+  }
+
+  public async fetchDeatcodeModels(forceRefresh = false): Promise<DeatcodeModelMeta[]> {
+    if (this.deatcodeCatalogPromise && !forceRefresh) {
+      return this.deatcodeCatalogPromise;
+    }
+    const run = (async () => {
+      try {
+        const res = await fetch(`/api/ai/deatcode/models${forceRefresh ? '?refresh=true' : ''}`, {
+          method: 'GET',
+          headers: this.getRequestHeaders(),
+        });
+        if (!res.ok) return this.state.deatcodeModels;
+        const data = await res.json();
+        const models: DeatcodeModelMeta[] = Array.isArray(data?.models) ? data.models : [];
+        let nextModel = this.state.deatcodeModel;
+        if (models.length > 0 && !models.some((m) => m.id === nextModel)) {
+          const balanced = models.find((m) => m.tier === 'balanced');
+          nextModel = (balanced || models[0]).id;
+          persistAiPrefs({
+            provider: this.state.provider,
+            masterfxModel: this.state.masterfxModel,
+            deatcodeModel: nextModel,
+          });
+        }
+        this.state = {
+          ...this.state,
+          deatcodeModel: nextModel,
+          deatcodeModels: models.length > 0 ? models : this.state.deatcodeModels,
+          deatcodeCatalogSource:
+            data?.source === 'live' ? 'live' : data?.source === 'cache' ? 'cache' : 'fallback',
+          deatcodeCatalogFetchedAt: Number(data?.fetchedAt) || Date.now(),
+          deatcodeRateRp: Number(data?.rateRp) > 0 ? Number(data.rateRp) : 1000,
+        };
+        this.emit();
+        return this.state.deatcodeModels;
+      } catch {
+        return this.state.deatcodeModels;
+      }
+    })().finally(() => {
+      if (this.deatcodeCatalogPromise === run) {
+        this.deatcodeCatalogPromise = null;
+      }
+    });
+    this.deatcodeCatalogPromise = run;
+    return run;
+  }
+
+  public async loginDeatcode(apiKey: string): Promise<{
+    ok: boolean;
+    error?: string;
+    balance?: DeatcodeBalanceInfo | null;
+  }> {
+    const cleanKey = (apiKey || '').trim();
+    if (!cleanKey) {
+      return { ok: false, error: 'Masukkan API key Deatcode terlebih dahulu.' };
+    }
+    try {
+      const res = await fetch('/api/ai/deatcode/login', {
+        method: 'POST',
+        headers: this.getRequestHeaders(),
+        body: JSON.stringify({ apiKey: cleanKey }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data?.sessionToken) {
+        return {
+          ok: false,
+          error: data?.error || data?.message || 'API key Deatcode gagal diverifikasi.',
+        };
+      }
+      this.deatcodeSessionToken = String(data.sessionToken);
+      const balance: DeatcodeBalanceInfo | null = data?.balance || null;
+      persistAiPrefs({
+        provider: 'deatcode',
+        masterfxModel: this.state.masterfxModel,
+        deatcodeModel: this.state.deatcodeModel,
+      });
+      this.state = {
+        ...this.state,
+        provider: 'deatcode',
+        deatcodeConnected: true,
+        deatcodeMaskedKey: typeof data?.maskedKey === 'string' ? data.maskedKey : 'dc_live_••••',
+        deatcodeBalance: balance,
+      };
+      this.emit();
+      void this.fetchDeatcodeModels(false);
+      return { ok: true, balance };
+    } catch {
+      return { ok: false, error: 'Gagal terhubung ke server untuk login Deatcode.' };
+    }
+  }
+
+  public async refreshDeatcodeBalance(): Promise<{
+    ok: boolean;
+    balance?: DeatcodeBalanceInfo | null;
+    error?: string;
+  }> {
+    if (!this.deatcodeSessionToken) {
+      return { ok: false, error: 'Belum login Deatcode.' };
+    }
+    try {
+      const res = await fetch('/api/ai/deatcode/status', {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403 || data?.connected === false) {
+        this.deatcodeSessionToken = null;
+        this.state = {
+          ...this.state,
+          deatcodeConnected: false,
+          deatcodeMaskedKey: null,
+          deatcodeBalance: null,
+        };
+        this.emit();
+        return { ok: false, error: data?.error || 'Sesi Deatcode berakhir. Silakan login ulang.' };
+      }
+      const balance: DeatcodeBalanceInfo | null = data?.balance || this.state.deatcodeBalance;
+      this.state = {
+        ...this.state,
+        deatcodeConnected: true,
+        deatcodeMaskedKey: data?.maskedKey || this.state.deatcodeMaskedKey,
+        deatcodeBalance: balance,
+      };
+      this.emit();
+      return { ok: true, balance };
+    } catch {
+      return { ok: false, error: 'Gagal menyegarkan sisa token Deatcode.' };
+    }
+  }
+
+  public async logoutDeatcode(): Promise<void> {
+    const token = this.deatcodeSessionToken;
+    this.deatcodeSessionToken = null;
+    persistAiPrefs({
+      provider: 'masterfx',
+      masterfxModel: this.state.masterfxModel,
+      deatcodeModel: this.state.deatcodeModel,
+    });
+    this.state = {
+      ...this.state,
+      provider: 'masterfx',
+      deatcodeConnected: false,
+      deatcodeMaskedKey: null,
+      deatcodeBalance: null,
+    };
+    this.emit();
+    if (token) {
+      try {
+        await fetch('/api/ai/deatcode/logout', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Deatcode-Session': token,
+          },
+        });
+      } catch {
+        // ignore network errors on logout
+      }
+    }
   }
 
   private pickBestOnlineModel(excludeId?: string): MasterfxPrexzyModel | null {

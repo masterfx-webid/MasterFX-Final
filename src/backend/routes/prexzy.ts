@@ -12,6 +12,7 @@ import {
   isMasterfxEndpointCoolingDown,
   getMasterfxEndpointLatency,
 } from './aiConfig';
+import { generateWithDeatcode } from './deatcode';
 
 /**
  * In-memory cache for recent AI responses to prevent duplicate calls and timeouts
@@ -400,6 +401,8 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
     let analysisType = '';
     let userMessage = '';
     let requestedMasterfxModelParam = '';
+    let requestedAiProviderParam = '';
+    let requestedDeatcodeModelParam = '';
 
     if (req.method === 'POST') {
       try {
@@ -410,6 +413,10 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
         userMessage = (body.userMessage || body.message || body.query || '').trim();
         requestedMasterfxModelParam =
           typeof body.masterfxModel === 'string' ? body.masterfxModel.trim() : '';
+        requestedAiProviderParam =
+          typeof body.aiProvider === 'string' ? body.aiProvider.trim().toLowerCase() : '';
+        requestedDeatcodeModelParam =
+          typeof body.deatcodeModel === 'string' ? body.deatcodeModel.trim() : '';
       } catch {
         // Fallback to query params
       }
@@ -424,6 +431,47 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
 
     if (!prompt || typeof prompt !== 'string' || prompt.trim().length === 0) {
       return errorResponse('Parameter prompt diperlukan', 400);
+    }
+
+    const activeProvider = (
+      requestedAiProviderParam ||
+      req.headers.get('x-masterfx-ai-provider') ||
+      'masterfx'
+    )
+      .trim()
+      .toLowerCase();
+
+    if (activeProvider === 'deatcode') {
+      const dcModel =
+        requestedDeatcodeModelParam || (req.headers.get('x-deatcode-model') || '').trim();
+      const dcRes = await generateWithDeatcode(req, prompt.trim(), dcModel);
+      if (!dcRes.ok) {
+        const fail = dcRes as { ok: false; status: number; error: string };
+        return errorResponse(fail.error, fail.status);
+      }
+      const cleanedDc = cleanAiResponseText(dcRes.text) || dcRes.text.trim();
+      return jsonResponse(
+        {
+          status: true,
+          engine: 'deatcode',
+          provider: 'deatcode',
+          service: `Deatcode AI (${dcRes.modelName})`,
+          model: dcRes.model,
+          modelName: dcRes.modelName,
+          latencyMs: dcRes.elapsedMs,
+          response: cleanedDc,
+          deatcodeBalance: dcRes.balance,
+          usage: {
+            promptTokens: dcRes.promptTokens,
+            completionTokens: dcRes.completionTokens,
+          },
+          symbol,
+          analysisType,
+          timestamp: new Date().toISOString(),
+        },
+        200,
+        'no-cache, no-store, must-revalidate'
+      );
     }
 
     const selectedMasterfxModel = normalizeMasterfxModelId(

@@ -153,12 +153,29 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     masterfxCatalog.find(
       (m) => m.id === normalizeMasterfxModelId(aiEngineCfg.masterfxModel)
     ) || masterfxCatalog[0];
+  const isDeatcodeActive = aiEngineCfg.provider === 'deatcode';
+  const activeDeatcodeModelObj = aiEngineCfg.deatcodeModels?.find(
+    (m) => m.id === aiEngineCfg.deatcodeModel
+  );
+  const activeDeatcodeModelName =
+    activeDeatcodeModelObj?.name || aiEngineCfg.deatcodeModel || 'Deatcode AI';
+  const deatcodeTokenShort = (() => {
+    const t = aiEngineCfg.deatcodeBalance?.tokens;
+    if (typeof t !== 'number' || !Number.isFinite(t)) return null;
+    if (t >= 1_000_000) return `${(t / 1_000_000).toFixed(1)}M tok`;
+    if (t >= 1_000) return `${(t / 1_000).toFixed(1)}K tok`;
+    return `${Math.round(t)} tok`;
+  })();
   const activeMasterfxModelName = activeMasterfxModelObj?.name || 'Google Gemini';
   const activeModelHealth = activeMasterfxModelObj
     ? aiEngineCfg.modelHealth[`masterfx:${activeMasterfxModelObj.id}`]
     : undefined;
-  const isActiveModelOnline = activeModelHealth?.status === 'ok';
-  const isActiveModelOffline = activeModelHealth?.status === 'error';
+  const isActiveModelOnline = isDeatcodeActive
+    ? aiEngineCfg.deatcodeConnected
+    : activeModelHealth?.status === 'ok';
+  const isActiveModelOffline = isDeatcodeActive
+    ? !aiEngineCfg.deatcodeConnected
+    : activeModelHealth?.status === 'error';
 
   // Track active symbol ID to detect pair switches immediately
   const lastSymbolIdRef = useRef<string>(currentSymbol.id);
@@ -1172,15 +1189,23 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 className="relative flex-1 min-h-0 flex flex-col items-center justify-between pt-1 pb-2 px-2.5 sm:px-4 overflow-hidden"
               >
                 {/* Symmetrical Top Sub-bar aligned flush with header capsule */}
-                <div className="relative z-10 w-full flex items-center justify-between gap-2 shrink-0">
+                <div className="relative z-10 w-full flex items-center justify-between gap-1.5 sm:gap-2 shrink-0">
                   <button
                     type="button"
                     id="btn_active_ai_model_pill"
                     onClick={() => onOpenAiSettings?.()}
                     disabled={!onOpenAiSettings}
-                    title={`${activeMasterfxModelName} • ${
-                      isActiveModelOnline ? 'Online' : isActiveModelOffline ? 'Offline' : 'Mengecek'
-                    }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`}
+                    title={
+                      isDeatcodeActive
+                        ? `${activeDeatcodeModelName} • ${
+                            aiEngineCfg.deatcodeConnected
+                              ? deatcodeTokenShort || 'Terhubung'
+                              : 'Belum login Deatcode'
+                          }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
+                        : `${activeMasterfxModelName} • ${
+                            isActiveModelOnline ? 'Online' : isActiveModelOffline ? 'Offline' : 'Mengecek'
+                          }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
+                    }
                     className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[65%] transition-colors ${
                       onOpenAiSettings ? 'cursor-pointer hover:border-[#ea580c]/50 active:scale-[0.98]' : 'cursor-default'
                     }`}
@@ -1199,11 +1224,19 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       }`}
                     />
                     <AiBrandIcon
-                      brand={`${activeMasterfxModelObj?.id || ''} ${activeMasterfxModelObj?.name || ''} ${activeMasterfxModelObj?.provider || ''}`}
+                      brand={
+                        isDeatcodeActive
+                          ? `${activeDeatcodeModelObj?.id || ''} ${activeDeatcodeModelName} ${activeDeatcodeModelObj?.vendor || ''}`
+                          : `${activeMasterfxModelObj?.id || ''} ${activeMasterfxModelObj?.name || ''} ${activeMasterfxModelObj?.provider || ''}`
+                      }
                       className="w-3.5 h-3.5 shrink-0"
                     />
                     <span className="truncate">
-                      {activeMasterfxModelName}
+                      {isDeatcodeActive
+                        ? aiEngineCfg.deatcodeConnected
+                          ? `${activeDeatcodeModelName}${deatcodeTokenShort ? ` · ${deatcodeTokenShort}` : ''}`
+                          : 'Deatcode · Login'
+                        : activeMasterfxModelName}
                     </span>
                   </button>
 
@@ -1602,10 +1635,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     onClick={() => setIsModelMenuOpen((open) => !open)}
                     aria-haspopup="listbox"
                     aria-expanded={isModelMenuOpen}
-                    title={`Ganti model AI (aktif: ${activeMasterfxModelName})`}
-                    className="h-[36px] px-2.5 rounded-full flex items-center gap-1 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[132px] sm:max-w-[168px]"
+                    title={`Ganti model AI (aktif: ${isDeatcodeActive ? activeDeatcodeModelName : activeMasterfxModelName})`}
+                    className="h-[36px] px-2.5 rounded-full flex items-center gap-1 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[140px] sm:max-w-[180px]"
                   >
-                    <span className="truncate">{activeMasterfxModelName}</span>
+                    <span className="truncate">
+                      {isDeatcodeActive ? activeDeatcodeModelName : activeMasterfxModelName}
+                    </span>
                     <ChevronDown
                       className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
                         isModelMenuOpen ? 'rotate-180 text-[#ea580c] dark:text-[#fb923c]' : ''
@@ -1625,55 +1660,99 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         className="absolute bottom-[calc(100%+10px)] right-0 w-[228px] sm:w-[248px] max-h-[260px] overflow-y-auto no-scrollbar rounded-2xl fintech-card border border-[#e5e5e5] dark:border-[#363a45] shadow-xl p-1.5 z-50"
                       >
                         <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                          Pilih Model AI
+                          {isDeatcodeActive ? 'Model Deatcode AI' : 'Pilih Model AI'}
                         </div>
-                        {masterfxCatalog.map((model) => {
-                          const isSelected =
-                            normalizeMasterfxModelId(aiEngineCfg.masterfxModel) === model.id;
-                          const health = aiEngineCfg.modelHealth[`masterfx:${model.id}`];
-                          const dotClass =
-                            health?.status === 'ok'
-                              ? 'bg-[#059669]'
-                              : health?.status === 'error'
-                              ? 'bg-[#dc2626]'
-                              : health?.status === 'checking'
-                              ? 'bg-[#d97706] animate-pulse'
-                              : 'bg-[#a3a3a3] dark:bg-[#525252]';
-                          return (
-                            <button
-                              key={model.id}
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected}
-                              onClick={() => {
-                                aiConfigService.setMasterfxModel(model.id);
-                                setIsModelMenuOpen(false);
-                              }}
-                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
-                                isSelected
-                                  ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
-                                  : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
-                                <div className="min-w-0">
-                                  <div className="text-[12.5px] font-semibold leading-tight truncate">
-                                    {model.name}
-                                  </div>
-                                  {model.tier && (
-                                    <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
-                                      {model.tier}
+                        {isDeatcodeActive
+                          ? (aiEngineCfg.deatcodeModels || []).map((model) => {
+                              const isSelected = aiEngineCfg.deatcodeModel === model.id;
+                              return (
+                                <button
+                                  key={model.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={isSelected}
+                                  onClick={() => {
+                                    aiConfigService.setDeatcodeModel(model.id);
+                                    setIsModelMenuOpen(false);
+                                  }}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                                      : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className={`w-2 h-2 rounded-full shrink-0 ${
+                                        aiEngineCfg.deatcodeConnected
+                                          ? 'bg-[#059669]'
+                                          : 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                      }`}
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="text-[12.5px] font-semibold leading-tight truncate">
+                                        {model.name}
+                                      </div>
+                                      {model.vendor && (
+                                        <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
+                                          {model.vendor}
+                                        </div>
+                                      )}
                                     </div>
+                                  </div>
+                                  {isSelected && (
+                                    <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
                                   )}
-                                </div>
-                              </div>
-                              {isSelected && (
-                                <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
-                              )}
-                            </button>
-                          );
-                        })}
+                                </button>
+                              );
+                            })
+                          : masterfxCatalog.map((model) => {
+                              const isSelected =
+                                normalizeMasterfxModelId(aiEngineCfg.masterfxModel) === model.id;
+                              const health = aiEngineCfg.modelHealth[`masterfx:${model.id}`];
+                              const dotClass =
+                                health?.status === 'ok'
+                                  ? 'bg-[#059669]'
+                                  : health?.status === 'error'
+                                  ? 'bg-[#dc2626]'
+                                  : health?.status === 'checking'
+                                  ? 'bg-[#d97706] animate-pulse'
+                                  : 'bg-[#a3a3a3] dark:bg-[#525252]';
+                              return (
+                                <button
+                                  key={model.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={isSelected}
+                                  onClick={() => {
+                                    aiConfigService.setMasterfxModel(model.id);
+                                    setIsModelMenuOpen(false);
+                                  }}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                                      : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+                                    <div className="min-w-0">
+                                      <div className="text-[12.5px] font-semibold leading-tight truncate">
+                                        {model.name}
+                                      </div>
+                                      {model.tier && (
+                                        <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
+                                          {model.tier}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {isSelected && (
+                                    <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
+                                  )}
+                                </button>
+                              );
+                            })}
                       </motion.div>
                     )}
                   </AnimatePresence>

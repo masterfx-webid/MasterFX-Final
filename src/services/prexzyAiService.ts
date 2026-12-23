@@ -37,6 +37,7 @@ import { getSymbolPipInfo } from '../utils/formatters';
 import { loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
+  DeatcodeBalanceInfo,
   MASTERFX_DEFAULT_MODEL,
   MASTERFX_PREXZY_MODELS,
   normalizeMasterfxModelId,
@@ -151,13 +152,14 @@ export function humanTf(tfStr?: string, defaultGranularity?: number): string {
 
 export interface PrexzyAiResponse {
   status: boolean;
-  engine?: 'masterfx';
+  engine?: 'masterfx' | 'deatcode';
   provider: string;
   service?: string;
   model?: string;
   response: string;
   timestamp: string;
   error?: string;
+  deatcodeBalance?: DeatcodeBalanceInfo | null;
 }
 
 export interface ChatMessage {
@@ -2160,6 +2162,95 @@ ${appMenuGuideSection}`;
     const inv = getActiveIndicatorsInventory(context.smcSettings || DEFAULT_SMC_MTF_SETTINGS, context.granularity);
 
     const aiCfg = aiConfigService.getState();
+
+    // Explicit Deatcode AI provider — never silently fall back to MasterFX/Prexzy
+    if (aiCfg.provider === 'deatcode') {
+      if (!aiCfg.deatcodeConnected) {
+        throw new Error(
+          'Belum login Deatcode. Buka Pengaturan AI lalu masukkan API key Deatcode Anda.'
+        );
+      }
+
+      const selectedDeatcodeModel = (aiCfg.deatcodeModel || '').trim() || 'claude-sonnet-4.6';
+      const deatcodeCacheKey = `deatcode:${selectedDeatcodeModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
+      const cachedDc = aiResponseCache.get(deatcodeCacheKey);
+      if (cachedDc && Date.now() - cachedDc.time < CACHE_TTL_MS) {
+        if (!isDegenerateAiResponse(cachedDc.data.response)) {
+          return cachedDc.data;
+        }
+        aiResponseCache.delete(deatcodeCacheKey);
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      if (signal) {
+        signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
+
+      try {
+        const resp = await fetch('/api/prexzy/ask', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders(),
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: 'deatcode',
+            aiProvider: 'deatcode',
+            deatcodeModel: selectedDeatcodeModel,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
+        const data = await resp.json().catch(() => ({}));
+
+        if (!resp.ok || data?.status !== true || !data?.response) {
+          if (resp.status === 401) {
+            void aiConfigService.refreshDeatcodeBalance();
+          }
+          throw new Error(
+            data?.error ||
+              data?.message ||
+              (resp.status === 402
+                ? 'Saldo token Deatcode habis. Silakan top up di console.deatcode.com.'
+                : resp.status === 401
+                  ? 'API key atau sesi Deatcode tidak valid. Silakan login ulang di Pengaturan AI.'
+                  : `Deatcode AI gagal merespons (HTTP ${resp.status}).`)
+          );
+        }
+
+        const finalResponse = ensureMentorPersonaAndTraderName(data.response, targetTraderName);
+        if (isDegenerateAiResponse(finalResponse)) {
+          throw new Error('Respon Deatcode AI tidak valid atau terlalu singkat.');
+        }
+
+        const balance: DeatcodeBalanceInfo | null = data?.deatcodeBalance || null;
+        if (balance) {
+          aiConfigService.applyDeatcodeBalance(balance);
+        } else {
+          void aiConfigService.refreshDeatcodeBalance();
+        }
+
+        const dcSuccess: PrexzyAiResponse = {
+          status: true,
+          engine: 'deatcode',
+          provider: 'deatcode',
+          service: data.service || `Deatcode AI (${data.modelName || data.model || selectedDeatcodeModel})`,
+          model: String(data.model || selectedDeatcodeModel),
+          response: finalResponse,
+          timestamp: data.timestamp || new Date().toISOString(),
+          deatcodeBalance: balance,
+        };
+        aiResponseCache.set(deatcodeCacheKey, { data: dcSuccess, time: Date.now() });
+        return dcSuccess;
+      } catch (err: any) {
+        clearTimeout(timeoutId);
+        throw err;
+      }
+    }
+
     const masterfxList =
       aiCfg.masterfxModels && aiCfg.masterfxModels.length > 0
         ? aiCfg.masterfxModels
@@ -2203,6 +2294,7 @@ ${appMenuGuideSection}`;
           symbol: symCode,
           userMessage: userMessage.trim(),
           analysisType: 'masterfx',
+          aiProvider: 'masterfx',
           masterfxModel: selectedMasterfxModel,
         }),
         signal: controller.signal,

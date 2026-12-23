@@ -33,6 +33,13 @@ import {
   handleMasterfxModels,
   handleAiCheckModel,
 } from './routes/aiConfig';
+import {
+  handleDeatcodeModels,
+  handleDeatcodeLogin,
+  handleDeatcodeStatus,
+  handleDeatcodeLogout,
+  handleDeatcodeCheckModel,
+} from './routes/deatcode';
 import { handleTts } from './routes/tts';
 import {
   handleGetSocialLinks,
@@ -352,6 +359,23 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   }
   if (pathname === '/api/ai/check-model' && (method === 'POST' || method === 'OPTIONS')) {
     return handleAiCheckModel(req, url);
+  }
+
+  // Deatcode AI Proxy & Session Routes
+  if (pathname === '/api/ai/deatcode/models') {
+    return handleDeatcodeModels(req, url);
+  }
+  if (pathname === '/api/ai/deatcode/login' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleDeatcodeLogin(req);
+  }
+  if (pathname === '/api/ai/deatcode/status' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleDeatcodeStatus(req);
+  }
+  if (pathname === '/api/ai/deatcode/logout' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleDeatcodeLogout(req);
+  }
+  if (pathname === '/api/ai/deatcode/check-model' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleDeatcodeCheckModel(req);
   }
 
   // MasterFX AI Chat Endpoint
