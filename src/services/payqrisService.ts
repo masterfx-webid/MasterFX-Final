@@ -115,7 +115,7 @@ export async function fetchPayqrisSummary(
 
   const data = await res.json().catch(() => null);
   if (!res.ok || !data || data.ok !== true) {
-    throw new Error(data?.error || 'Gagal memuat ringkasan donasi PayQRIS.');
+    throw new Error(data?.error || 'Gagal memuat ringkasan donasi.');
   }
   return data as PayqrisSummaryResponse;
 }

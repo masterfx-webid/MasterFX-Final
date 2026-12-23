@@ -998,7 +998,7 @@ export async function handlePayqrisSummary(
     } catch {
       stale = true;
       cacheHit = hasEntries;
-      syncWarning = 'Sinkronisasi transaksi PayQRIS tertunda sementara.';
+      syncWarning = 'Sinkronisasi transaksi tertunda sementara.';
     }
   }
 
@@ -1047,7 +1047,7 @@ export async function handlePayqrisCreateInvoice(
   const apiKey = getEnvVar('PAYQRIS_API_KEY', env);
   if (!apiKey) {
     return errorResponse(
-      'PAYQRIS_API_KEY belum dikonfigurasi pada server. Tambahkan PAYQRIS_API_KEY di pengaturan environment/secrets untuk mengaktifkan pembayaran QRIS otomatis.',
+      'Layanan pembayaran QRIS sedang tidak tersedia. Silakan coba kembali beberapa saat lagi.',
       503
     );
   }
@@ -1120,7 +1120,7 @@ export async function handlePayqrisCreateInvoice(
       const upstreamError = sanitizeText(json?.error || json?.message, 200);
       const httpStatus = status === 429 ? 429 : status >= 400 && status < 500 ? status : 502;
       return errorResponse(
-        upstreamError || `Gagal membuat invoice QRIS di PayQRIS (HTTP ${status}).`,
+        upstreamError || `Gagal membuat pembayaran QRIS (HTTP ${status}).`,
         httpStatus
       );
     }
@@ -1131,7 +1131,7 @@ export async function handlePayqrisCreateInvoice(
       supportMessage,
     });
     if (!mapped) {
-      return errorResponse('Respons invoice PayQRIS tidak lengkap.', 502);
+      return errorResponse('Respons pembayaran QRIS tidak lengkap.', 502);
     }
 
     const saved = upsertInvoice(mapped);
@@ -1148,8 +1148,8 @@ export async function handlePayqrisCreateInvoice(
   } catch (err: any) {
     const msg =
       err?.name === 'AbortError'
-        ? 'Koneksi ke gateway PayQRIS melebihi batas waktu. Silakan coba lagi.'
-        : 'Gagal menghubungi gateway pembayaran PayQRIS. Silakan coba lagi.';
+        ? 'Koneksi ke layanan pembayaran melebihi batas waktu. Silakan coba lagi.'
+        : 'Gagal menghubungi layanan pembayaran. Silakan coba lagi.';
     return errorResponse(msg, 502);
   }
 }
@@ -1250,7 +1250,7 @@ export async function handlePayqrisInvoiceStatus(
 
     const mapped = mapUpstreamInvoiceData(upstreamData, 'api');
     if (!mapped) {
-      return errorResponse('Data status PayQRIS tidak valid.', 502);
+      return errorResponse('Data status pembayaran tidak valid.', 502);
     }
 
     const saved = upsertInvoice({
@@ -1282,7 +1282,7 @@ export async function handlePayqrisInvoiceStatus(
         'no-store'
       );
     }
-    return errorResponse('Gagal memeriksa status pembayaran PayQRIS.', 502);
+    return errorResponse('Gagal memeriksa status pembayaran.', 502);
   }
 }
 
@@ -1298,7 +1298,7 @@ export async function handlePayqrisCancelInvoice(
 
   const apiKey = getEnvVar('PAYQRIS_API_KEY', env);
   if (!apiKey) {
-    return errorResponse('PAYQRIS_API_KEY belum dikonfigurasi pada server.', 503);
+    return errorResponse('Layanan pembayaran QRIS sedang tidak tersedia.', 503);
   }
 
   let invoiceId = sanitizePayqrisId(pathInvoiceId || url.searchParams.get('invoiceId') || '');
@@ -1359,7 +1359,7 @@ export async function handlePayqrisCancelInvoice(
       'no-store'
     );
   } catch {
-    return errorResponse('Gagal menghubungi PayQRIS untuk membatalkan invoice.', 502);
+    return errorResponse('Gagal menghubungi layanan pembayaran untuk membatalkan transaksi.', 502);
   }
 }
 
@@ -1421,7 +1421,7 @@ export async function handlePayqrisWebhook(
 
   const webhookSecret = getEnvVar('PAYQRIS_WEBHOOK_SECRET', env);
   if (!webhookSecret) {
-    return errorResponse('PAYQRIS_WEBHOOK_SECRET belum dikonfigurasi di server.', 503);
+    return errorResponse('Webhook belum tersedia di server.', 503);
   }
 
   let rawBuffer: ArrayBuffer;
