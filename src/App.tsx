@@ -64,6 +64,7 @@ import {
   isRunningInHostBridgeIframe,
   MasterFxServerItem,
   notifyHostBridgeAppReady,
+  openServerSwitcherPanel,
   subscribeActiveIframeServer,
   subscribePreloadingIframeServer,
 } from './services/serverBridgeService';
@@ -7489,8 +7490,7 @@ export default function App() {
           onSwitchServer={
             canSwitchServer
               ? () => {
-                  const handleBtn = document.getElementById('btn_server_iframe_edge_handle');
-                  handleBtn?.click();
+                  openServerSwitcherPanel();
                 }
               : undefined
           }
@@ -8539,7 +8539,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Persistent Server Switcher Right-Edge Button & Server Iframe Host */}
+      {/* Server Iframe Host & Switcher Drawer (opened from Profile menu) */}
       {!isRunningInHostBridgeIframe() && (
         <ServerIframeOverlay
           activeServer={activeIframeServer}

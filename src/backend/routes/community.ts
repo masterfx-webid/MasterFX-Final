@@ -15,7 +15,6 @@ import {
 import type { UserRole } from '../../types/auth';
 import type { Env, ExecutionContext } from '../types';
 import { forwardCommunityEventToRemoteVps } from './vps';
-import staticCommunityRooms from '../../../data/community_rooms.json';
 import {
   evaluateSignal1mCandles,
   evaluateSignalLiveTick,
@@ -370,11 +369,6 @@ async function loadDb(env?: Env): Promise<CommunityDb> {
     } catch (err) {
       console.warn('[Community] Failed to read community_rooms.json, starting fresh:', err);
     }
-  }
-
-  if (staticCommunityRooms && typeof staticCommunityRooms === 'object' && !Array.isArray(staticCommunityRooms)) {
-    communityMemoryStore = JSON.parse(JSON.stringify(staticCommunityRooms)) as CommunityDb;
-    return communityMemoryStore;
   }
 
   communityMemoryStore = {};

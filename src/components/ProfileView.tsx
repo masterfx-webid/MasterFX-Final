@@ -6,17 +6,30 @@ import {
   ChevronLeft,
   ChevronRight,
   Globe,
+  Home,
   KeyRound,
+  Loader2,
   LogOut,
   Monitor,
   Moon,
   Palette,
+  RefreshCw,
+  Server,
   ShieldCheck,
   Sun,
   User,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { authApi } from '../services/authService';
+import {
+  getCurrentBridgeServerId,
+  getPreloadingIframeServer,
+  MASTERFX_SERVERS,
+  MasterFxServerItem,
+  requestSwitchServer,
+  subscribeActiveIframeServer,
+  subscribePreloadingIframeServer,
+} from '../services/serverBridgeService';
 import { isAdminRole } from '../types/auth';
 import type { ChartSettings, NavigationTab } from '../types';
 
@@ -108,6 +121,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   // Password Change
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+
+  // Server Switcher state (replaces the old floating right-edge blinking button)
+  const [activeServerId, setActiveServerId] = useState<string | null>(() =>
+    getCurrentBridgeServerId()
+  );
+  const [preloadServer, setPreloadServer] = useState<MasterFxServerItem | null>(() =>
+    getPreloadingIframeServer()
+  );
+
+  useEffect(() => {
+    const unsubActive = subscribeActiveIframeServer(() => {
+      setActiveServerId(getCurrentBridgeServerId());
+    });
+    const unsubPreload = subscribePreloadingIframeServer(setPreloadServer);
+    return () => {
+      unsubActive();
+      unsubPreload();
+    };
+  }, []);
 
   const showToast = (msg: string, tone: 'success' | 'error' = 'success') => {
     setToast({ msg, tone });
@@ -397,6 +429,90 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </section>
+
+          {/* SECTION 2B: SERVER SWITCHER */}
+          <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Server className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
+                <h3 className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200 truncate">
+                  {isEn ? 'Server' : 'Server'}
+                </h3>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 shrink-0">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+                <span>
+                  {MASTERFX_SERVERS.find((s) => s.id === activeServerId)?.label ||
+                    (isEn ? 'Home (Primary)' : 'Utama (Home)')}
+                </span>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {MASTERFX_SERVERS.map((srv) => {
+                const isActive = activeServerId === srv.id;
+                const isPreparing = !isActive && preloadServer?.id === srv.id;
+                return (
+                  <button
+                    key={srv.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      if (isActive) {
+                        window.location.reload();
+                        return;
+                      }
+                      requestSwitchServer(srv);
+                    }}
+                    className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 min-w-0 ${
+                      isActive
+                        ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#131722] dark:text-white'
+                        : isPreparing
+                          ? 'border-[#ea580c]/60 bg-[#ea580c]/5 text-[#ea580c] dark:text-[#fb923c]'
+                          : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold leading-tight truncate">{srv.label}</div>
+                      <div className="text-[10px] opacity-70 font-mono-num mt-0.5 truncate">
+                        {srv.host}
+                      </div>
+                    </div>
+                    {isActive ? (
+                      <Check className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
+                    ) : isPreparing ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => requestSwitchServer(null)}
+                disabled={!activeServerId}
+                className={`flex-1 h-9 px-3.5 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                  !activeServerId
+                    ? 'border border-[#ea580c]/40 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c] cursor-default'
+                    : 'fintech-pill-inactive cursor-pointer'
+                }`}
+              >
+                <Home className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? 'Primary Server (Home)' : 'Server Utama (Home)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                aria-label={isEn ? 'Reload server' : 'Muat ulang server'}
+                title={isEn ? 'Reload server' : 'Muat ulang server'}
+                className="h-9 w-9 rounded-full fintech-pill-inactive inline-flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              </button>
             </div>
           </section>
 

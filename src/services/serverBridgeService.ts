@@ -442,6 +442,49 @@ function notifyPreloadServerListeners() {
   });
 }
 
+export const OPEN_SERVER_SWITCHER_EVENT = 'masterfx:open-server-switcher';
+
+export function openServerSwitcherPanel(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(OPEN_SERVER_SWITCHER_EVENT));
+}
+
+export function getCurrentBridgeServerId(): string | null {
+  if (typeof window === 'undefined') return activeIframeServerState?.id ?? null;
+  if (isRunningInHostBridgeIframe()) {
+    try {
+      const sid = sessionStorage.getItem(SS_HOST_BRIDGE_SERVER_KEY);
+      if (sid && MASTERFX_SERVERS.some((s) => s.id === sid)) return sid;
+    } catch {
+      // ignore
+    }
+    const host = window.location.hostname.toLowerCase();
+    const matched = MASTERFX_SERVERS.find((s) => host === s.host.toLowerCase());
+    if (matched) return matched.id;
+  }
+  return activeIframeServerState?.id ?? null;
+}
+
+export function requestSwitchServer(server: MasterFxServerItem | null): void {
+  if (typeof window === 'undefined') return;
+  if (isRunningInHostBridgeIframe()) {
+    try {
+      if (server) {
+        window.parent.postMessage(
+          { type: 'MFX_BRIDGE_SWITCH_SERVER', serverId: server.id },
+          '*'
+        );
+      } else {
+        window.parent.postMessage({ type: 'MFX_BRIDGE_EXIT_IFRAME' }, '*');
+      }
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  setActiveIframeServer(server);
+}
+
 export function setActiveIframeServer(server: MasterFxServerItem | null): void {
   activeIframeServerState = server;
   if (server && preloadingIframeServerState?.id === server.id) {

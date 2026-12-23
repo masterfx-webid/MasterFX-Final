@@ -23,6 +23,7 @@ import {
   MASTERFX_SERVERS,
   MasterFxServerItem,
   mergeBridgeStorageValue,
+  OPEN_SERVER_SWITCHER_EVENT,
   postHostKeyUpdateToTabs,
   preconnectServerOrigins,
   RightEdgeObstructionBand,
@@ -34,7 +35,6 @@ import {
   subscribeHostKeyUpdates,
   subscribeServerPreloadStatus,
 } from '../services/serverBridgeService';
-import { collectRightEdgeObstructions, solveSafeRightEdgeTop } from '../utils/rightEdgeLayout';
 import { notificationService } from '../services/notificationService';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 
@@ -45,7 +45,6 @@ const NO_BLUR_STYLE: React.CSSProperties = {
 
 const PAINT_SETTLE_FALLBACK_MS = 650;
 const SWITCH_TIMEOUT_MS = 9500;
-const EDGE_HANDLE_HEIGHT_PX = 44;
 
 interface ServerIframeOverlayProps {
   activeServer: MasterFxServerItem | null;
@@ -598,15 +597,17 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
   const [isPanelOpen, setIsPanelOpen] = useState<boolean>(false);
   const [reloadNonceMap, setReloadNonceMap] = useState<Record<string, number>>({});
   const [frameStatusMap, setFrameStatusMap] = useState<Record<string, ServerFrameStatus>>({});
-  const [iframeObstructionsMap, setIframeObstructionsMap] = useState<
+  const [, setIframeObstructionsMap] = useState<
     Record<string, RightEdgeObstructionBand[]>
   >({});
 
-  const [safeEdgeTop, setSafeEdgeTop] = useState<number>(() =>
-    typeof window !== 'undefined'
-      ? Math.max(12, Math.round(window.innerHeight * 0.44 - EDGE_HANDLE_HEIGHT_PX / 2))
-      : 280
-  );
+  // Allow Profile menu or alerts to open the server switcher drawer without any floating edge handle
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOpen = () => setIsPanelOpen(true);
+    window.addEventListener(OPEN_SERVER_SWITCHER_EVENT, handleOpen);
+    return () => window.removeEventListener(OPEN_SERVER_SWITCHER_EVENT, handleOpen);
+  }, []);
 
   // Bounded warm pool (max 1 recently active inactive server while in server mode, 0 when on Home)
   const [warmInactiveServer, setWarmInactiveServer] = useState<MasterFxServerItem | null>(null);
@@ -893,87 +894,6 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isPanelOpen, handleCancelPendingSwitch]);
 
-  // Continuously compute a collision-free vertical position along the right edge
-  const activeIframeObstructions = activeServer
-    ? iframeObstructionsMap[activeServer.id] || []
-    : [];
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
-
-    let rafId = 0;
-
-    const recomputeNow = () => {
-      rafId = 0;
-      const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
-      if (vh <= 0) return;
-
-      const hostBands = collectRightEdgeObstructions(document, {
-        ignoreIds: ['btn_server_iframe_edge_handle'],
-      });
-      const combined = [...hostBands, ...activeIframeObstructions];
-      const nextTop = solveSafeRightEdgeTop({
-        viewportHeight: vh,
-        buttonHeight: EDGE_HANDLE_HEIGHT_PX,
-        preferredRatio: 0.44,
-        obstructions: combined,
-        minMarginTop: 12,
-        minMarginBottom: 12,
-      });
-
-      setSafeEdgeTop((prev) => (Math.abs(prev - nextTop) >= 1 ? nextTop : prev));
-    };
-
-    const scheduleRecompute = () => {
-      if (rafId) return;
-      rafId = window.requestAnimationFrame(recomputeNow);
-    };
-
-    scheduleRecompute();
-
-    const mutationObserver = new MutationObserver((mutations) => {
-      const hasRelevant = mutations.some((m) => {
-        const target = m.target as Element | null;
-        return !(
-          target &&
-          (target.id === 'btn_server_iframe_edge_handle' ||
-            target.closest?.('#btn_server_iframe_edge_handle'))
-        );
-      });
-      if (hasRelevant) {
-        scheduleRecompute();
-      }
-    });
-
-    if (document.body) {
-      mutationObserver.observe(document.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['style', 'class', 'aria-hidden', 'hidden'],
-      });
-    }
-
-    let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined' && document.body) {
-      resizeObserver = new ResizeObserver(() => scheduleRecompute());
-      resizeObserver.observe(document.body);
-    }
-
-    window.addEventListener('resize', scheduleRecompute);
-    window.addEventListener('scroll', scheduleRecompute, { passive: true, capture: true });
-    const intervalId = window.setInterval(scheduleRecompute, 350);
-
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      mutationObserver.disconnect();
-      resizeObserver?.disconnect();
-      window.removeEventListener('resize', scheduleRecompute);
-      window.removeEventListener('scroll', scheduleRecompute, true);
-      window.clearInterval(intervalId);
-    };
-  }, [activeServer?.id, isPanelOpen, activeIframeObstructions]);
-
   const frames = useMemo(() => {
     const list: Array<{ server: MasterFxServerItem; visible: boolean }> = [];
     const seen = new Set<string>();
@@ -1011,16 +931,6 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
   const pendingTargetServer = pendingSwitchServer || (!activeServer ? preloadServer : null);
   const pendingTargetLabel = pendingTargetServer?.label ?? null;
 
-  const statusDotColorClass = activeServer
-    ? activeStatus?.loadTimedOut
-      ? 'bg-rose-500'
-      : activeStatus?.isAppReady
-        ? 'bg-emerald-500'
-        : 'bg-[#ea580c]'
-    : pendingTargetServer
-      ? 'bg-[#ea580c]'
-      : 'bg-emerald-500';
-
   const activeLabel = activeServer ? activeServer.label : 'HOME (UTAMA)';
 
   return createPortal(
@@ -1045,30 +955,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
         />
       ))}
 
-      {/* Persistent Blinking Right-Edge Handle (always visible & collision-aware) */}
-      <button
-        id="btn_server_iframe_edge_handle"
-        type="button"
-        onClick={() => setIsPanelOpen((prev) => !prev)}
-        style={{
-          ...NO_BLUR_STYLE,
-          top: `${safeEdgeTop}px`,
-        }}
-        title={`${activeLabel} · Ketuk untuk ganti server`}
-        aria-label={`Kontrol ${activeLabel}`}
-        aria-expanded={isPanelOpen}
-        className="fixed right-0 z-[10010] h-11 pl-2.5 pr-2 rounded-l-2xl fintech-capsule border-r-0 flex flex-col items-center justify-center gap-1 cursor-pointer opacity-90 hover:opacity-100 hover:border-[#ea580c] active:scale-95 transition-[top,opacity,border-color,transform] duration-200 ease-out"
-      >
-        <span className="relative flex h-2 w-2 items-center justify-center" aria-hidden="true">
-          <span
-            className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${statusDotColorClass}`}
-          />
-          <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${statusDotColorClass}`} />
-        </span>
-        <Server className="w-3.5 h-3.5 text-[#131722] dark:text-[#e5e5e5]" strokeWidth={1.5} />
-      </button>
-
-      {/* Quick Server Switcher Bottom Sheet — Exact light Design */}
+      {/* Quick Server Switcher Bottom Sheet (opened from Profile menu) */}
       <AnimatePresence>
         {isPanelOpen && (
           <div

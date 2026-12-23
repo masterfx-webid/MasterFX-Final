@@ -1289,7 +1289,23 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       return prev;
     });
 
-    const filteredPrev = filterOutDeletedMessages(messagesRef.current, deletedSet);
+    const serverKeySet = new Set<string>();
+    for (const m of serverMsgsFiltered) {
+      if (m.clientMsgId) serverKeySet.add(`cid:${m.clientMsgId}`);
+      if (m.id) serverKeySet.add(`id:${String(m.id)}`);
+    }
+    const oldestServerMs =
+      serverMsgsFiltered.length >= 280 ? Date.parse(serverMsgsFiltered[0].createdAt) || 0 : 0;
+    const filteredPrev = filterOutDeletedMessages(messagesRef.current, deletedSet).filter((m) => {
+      if (m.pending || m.sendFailed) return true;
+      if (m.clientMsgId && serverKeySet.has(`cid:${m.clientMsgId}`)) return true;
+      if (m.id && serverKeySet.has(`id:${String(m.id)}`)) return true;
+      if (oldestServerMs > 0) {
+        const msgMs = Date.parse(m.createdAt);
+        if (Number.isFinite(msgMs) && msgMs < oldestServerMs) return true;
+      }
+      return false;
+    });
     const merged = mergeChatMessages(filteredPrev, serverMsgsFiltered, true);
     const withStatesRaw = merged.map((m) => {
       if (!m.signal) return m;
