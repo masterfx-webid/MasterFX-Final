@@ -515,6 +515,56 @@ function parsePrexzyAiEndpoints(rawJson: any): {
   return { models: discovered, totalRawAiEndpoints, excludedNonChatCount };
 }
 
+const MASTERFX_CATALOG_EDGE_CACHE_URL = 'https://edge-cache.masterfx.internal/prexzy/catalog-v1';
+
+function getMasterfxEdgeCache(): Cache | null {
+  try {
+    const c = (globalThis as any).caches?.default;
+    if (c && typeof c.match === 'function' && typeof c.put === 'function') {
+      return c as Cache;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+async function saveMasterfxCatalogToEdge(snapshot: MasterfxCatalogSnapshot): Promise<void> {
+  const cache = getMasterfxEdgeCache();
+  if (!cache || snapshot.source !== 'live' || snapshot.models.length === 0) return;
+  try {
+    await cache.put(
+      new Request(MASTERFX_CATALOG_EDGE_CACHE_URL, { method: 'GET' }),
+      new Response(JSON.stringify(snapshot), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'public, max-age=604800',
+        },
+      })
+    );
+  } catch {
+    // ignore edge cache errors
+  }
+}
+
+async function loadMasterfxCatalogFromEdge(): Promise<MasterfxCatalogSnapshot | null> {
+  const cache = getMasterfxEdgeCache();
+  if (!cache) return null;
+  try {
+    const match = await cache.match(new Request(MASTERFX_CATALOG_EDGE_CACHE_URL, { method: 'GET' }));
+    if (!match) return null;
+    const data = (await match.json().catch(() => null)) as MasterfxCatalogSnapshot | null;
+    if (!data || !Array.isArray(data.models) || data.models.length === 0) return null;
+    return {
+      ...data,
+      source: 'cache',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchMasterfxPrexzyCatalog(
   forceRefresh = false
 ): Promise<MasterfxCatalogSnapshot> {
@@ -534,68 +584,75 @@ export async function fetchMasterfxPrexzyCatalog(
   }
 
   const doFetch = (async (): Promise<MasterfxCatalogSnapshot> => {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000);
-      const res = await fetch(PREXZY_ENDPOINTS_URL, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'MasterFX-Gateway/1.0',
-        },
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), attempt === 0 ? 8000 : 10000);
+        const res = await fetch(PREXZY_ENDPOINTS_URL, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'MasterFX-Gateway/1.0',
+          },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
 
-      if (res.ok) {
-        const rawJson = await res.json();
-        const parsed = parsePrexzyAiEndpoints(rawJson);
-        if (parsed.models.length > 0) {
-          const prevMap = lastKnownPrexzyModelsById;
-          const isFirstLiveSync = !cachedMasterfxCatalog;
-          const nextIds = new Set(parsed.models.map((m) => m.id));
+        if (res.ok) {
+          const rawJson = await res.json();
+          const parsed = parsePrexzyAiEndpoints(rawJson);
+          if (parsed.models.length > 0) {
+            const prevMap = lastKnownPrexzyModelsById;
+            const isFirstLiveSync = !cachedMasterfxCatalog;
+            const nextIds = new Set(parsed.models.map((m) => m.id));
 
-          const addedIds = isFirstLiveSync
-            ? []
-            : parsed.models.filter((m) => !prevMap.has(m.id)).map((m) => m.id);
-          const removedIds: string[] = [];
-          const removedNames: string[] = [];
-          if (!isFirstLiveSync) {
-            for (const [oldId, oldName] of prevMap.entries()) {
-              if (!nextIds.has(oldId)) {
-                removedIds.push(oldId);
-                removedNames.push(oldName);
+            const addedIds = isFirstLiveSync
+              ? []
+              : parsed.models.filter((m) => !prevMap.has(m.id)).map((m) => m.id);
+            const removedIds: string[] = [];
+            const removedNames: string[] = [];
+            if (!isFirstLiveSync) {
+              for (const [oldId, oldName] of prevMap.entries()) {
+                if (!nextIds.has(oldId)) {
+                  removedIds.push(oldId);
+                  removedNames.push(oldName);
+                }
               }
             }
+
+            const addedSet = new Set(addedIds);
+            const modelsWithFlags = parsed.models.map((m) =>
+              addedSet.has(m.id) ? { ...m, isNew: true } : m
+            );
+
+            VALID_MASTERFX_MODELS.clear();
+            lastKnownPrexzyModelsById = new Map();
+            for (const m of modelsWithFlags) {
+              VALID_MASTERFX_MODELS.add(m.id);
+              lastKnownPrexzyModelsById.set(m.id, m.name);
+            }
+
+            cachedMasterfxCatalog = {
+              models: modelsWithFlags,
+              fetchedAt: Date.now(),
+              source: 'live',
+              totalRawAiEndpoints: parsed.totalRawAiEndpoints,
+              excludedNonChatCount: parsed.excludedNonChatCount,
+              addedIds,
+              removedIds,
+              removedNames,
+            };
+            void saveMasterfxCatalogToEdge(cachedMasterfxCatalog);
+            return cachedMasterfxCatalog;
           }
-
-          const addedSet = new Set(addedIds);
-          const modelsWithFlags = parsed.models.map((m) =>
-            addedSet.has(m.id) ? { ...m, isNew: true } : m
-          );
-
-          VALID_MASTERFX_MODELS.clear();
-          lastKnownPrexzyModelsById = new Map();
-          for (const m of modelsWithFlags) {
-            VALID_MASTERFX_MODELS.add(m.id);
-            lastKnownPrexzyModelsById.set(m.id, m.name);
-          }
-
-          cachedMasterfxCatalog = {
-            models: modelsWithFlags,
-            fetchedAt: Date.now(),
-            source: 'live',
-            totalRawAiEndpoints: parsed.totalRawAiEndpoints,
-            excludedNonChatCount: parsed.excludedNonChatCount,
-            addedIds,
-            removedIds,
-            removedNames,
-          };
-          return cachedMasterfxCatalog;
         }
+        // Do not retry on client errors; retry once on 5xx / 523 / transient errors
+        if (res.status >= 400 && res.status < 500) {
+          break;
+        }
+      } catch {
+        // Retry once on transient network/timeout error
       }
-    } catch {
-      // Fallback below
     }
 
     if (cachedMasterfxCatalog) {
@@ -603,6 +660,18 @@ export async function fetchMasterfxPrexzyCatalog(
         ...cachedMasterfxCatalog,
         source: 'cache',
       };
+    }
+
+    const edgeCached = await loadMasterfxCatalogFromEdge();
+    if (edgeCached) {
+      cachedMasterfxCatalog = edgeCached;
+      VALID_MASTERFX_MODELS.clear();
+      lastKnownPrexzyModelsById = new Map();
+      for (const m of edgeCached.models) {
+        VALID_MASTERFX_MODELS.add(m.id);
+        lastKnownPrexzyModelsById.set(m.id, m.name);
+      }
+      return edgeCached;
     }
 
     return {

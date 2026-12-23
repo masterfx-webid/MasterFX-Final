@@ -1020,6 +1020,15 @@ class AiConfigService {
                   ? 'cache'
                   : 'fallback';
 
+            // Never wipe a previously synced live/cached Prexzy catalog with the 8-model fallback list
+            if (source === 'fallback' && hadPreviousLiveList) {
+              return {
+                models: this.state.masterfxModels,
+                meta: this.state.masterfxCatalogMeta,
+                fallbackFromRemovedModel: null,
+              };
+            }
+
             const currentIds = new Set(rawModels.map((m) => m.id));
             const addedIds: string[] =
               hadPreviousLiveList && source !== 'fallback'
@@ -1082,7 +1091,9 @@ class AiConfigService {
               masterfxCatalogMeta: meta,
               modelHealth: nextHealth,
             };
-            persistMasterfxCatalogCache(modelsWithFlags, meta);
+            if (source !== 'fallback') {
+              persistMasterfxCatalogCache(modelsWithFlags, meta);
+            }
             this.emit();
 
             return {
