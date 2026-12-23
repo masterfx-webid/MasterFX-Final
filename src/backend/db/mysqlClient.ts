@@ -20,8 +20,6 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     status ENUM('active','suspended','banned') NOT NULL DEFAULT 'active',
     avatar_url VARCHAR(512) NULL,
     bio VARCHAR(500) NULL,
-    phone VARCHAR(40) NULL,
-    country VARCHAR(80) NULL,
     email_verified TINYINT(1) NOT NULL DEFAULT 0,
     last_login_at DATETIME(3) NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -162,8 +160,6 @@ export interface LocalUserRecord {
   status: 'active' | 'suspended' | 'banned';
   avatar_url: string | null;
   bio: string | null;
-  phone: string | null;
-  country: string | null;
   email_verified: number;
   last_login_at: string | null;
   created_at: string;
@@ -602,6 +598,17 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
       await pool.query(`ALTER TABLE mfx_users DROP COLUMN plan`);
     }
 
+    for (const legacyCol of ['phone', 'country'] as const) {
+      const [legacyColRows] = await pool.query(
+        `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_users' AND COLUMN_NAME = ?`,
+        [legacyCol]
+      );
+      if (Array.isArray(legacyColRows) && Number((legacyColRows[0] as any)?.cnt || 0) > 0) {
+        await pool.query(`ALTER TABLE mfx_users DROP COLUMN ${legacyCol}`);
+      }
+    }
+
     const [roleColRows] = await pool.query(
       `SELECT COLUMN_TYPE AS col_type FROM INFORMATION_SCHEMA.COLUMNS
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_users' AND COLUMN_NAME = 'role'`
@@ -710,7 +717,7 @@ function normalizeParsedFallbackState(parsed: any): LocalFallbackState {
   return {
     users: Array.isArray(parsed?.users)
       ? parsed.users.map((u: any) => {
-          const { plan: _removedPlan, ...rest } = u || {};
+          const { plan: _removedPlan, phone: _removedPhone, country: _removedCountry, ...rest } = u || {};
           const rawRole = String(rest.role || '').toLowerCase();
           return {
             ...rest,

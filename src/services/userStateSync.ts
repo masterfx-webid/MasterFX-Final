@@ -1,4 +1,8 @@
 import { getAuthMemoryToken } from './authService';
+import {
+  isRunningInHostBridgeIframe,
+  subscribeBridgeFlushRequest,
+} from './serverBridgeService';
 
 export const USER_STATE_HYDRATED_EVENT = 'masterfx:user-state-hydrated';
 export const ACTIVE_NAV_TAB_STORAGE_KEY = 'masterfx_active_nav_tab_v1';
@@ -104,6 +108,7 @@ function applyThemeFromStoredSettings(): void {
 
 let activeUserId: string | null = null;
 let installed = false;
+let flushSubInstalled = false;
 let suppressCapture = false;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushInFlight: Promise<void> | null = null;
@@ -360,6 +365,12 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
   }
 
   installStorageInterceptor();
+  if (!flushSubInstalled) {
+    flushSubInstalled = true;
+    subscribeBridgeFlushRequest(() => {
+      handleVisibilityOrHide();
+    });
+  }
   activeUserId = userId;
   dirtySetMap.clear();
   dirtyRemovedSet.clear();
@@ -410,18 +421,22 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
           if (switchingUser) {
             clearLocalUserScopedState();
           }
-          // Replace local user-scoped keys with exact cloud snapshot
+          // Replace local user-scoped keys with exact cloud snapshot (unless inside a bridged server
+          // iframe switching for the same user, where fresh unsaved keys from the previous server take precedence)
+          const preserveBridgedKeys = !switchingUser && isRunningInHostBridgeIframe();
           const existingLocalKeys: string[] = [];
           for (let i = 0; i < window.localStorage.length; i += 1) {
             const k = window.localStorage.key(i);
             if (k && isSyncableUserStateKey(k)) existingLocalKeys.push(k);
           }
-          for (const k of existingLocalKeys) {
-            if (!(k in serverState)) {
-              if (originalLocalRemoveItem) {
-                originalLocalRemoveItem.call(window.localStorage, k);
-              } else {
-                window.localStorage.removeItem(k);
+          if (!preserveBridgedKeys) {
+            for (const k of existingLocalKeys) {
+              if (!(k in serverState)) {
+                if (originalLocalRemoveItem) {
+                  originalLocalRemoveItem.call(window.localStorage, k);
+                } else {
+                  window.localStorage.removeItem(k);
+                }
               }
             }
           }

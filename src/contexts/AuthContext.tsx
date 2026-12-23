@@ -1,9 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { authApi } from '../services/authService';
+import { authApi, getAuthMemoryToken, setAuthMemoryToken } from '../services/authService';
 import {
   hydrateUserStateForLogin,
   stopAndFlushUserStateOnLogout,
 } from '../services/userStateSync';
+import {
+  isRunningInHostBridgeIframe,
+  notifyChildAuthLogoutToHost,
+  subscribeBridgeAuthLogout,
+  subscribeBridgeAuthToken,
+} from '../services/serverBridgeService';
 import {
   DEFAULT_APP_SETTINGS,
   isAdminRole,
@@ -145,6 +151,56 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void refreshAppConfig();
   }, [refreshAuth, refreshAppConfig]);
 
+  // Warm in-memory bridge token on the host origin so server switches hand off the session immediately
+  useEffect(() => {
+    if (!user?.id || isRunningInHostBridgeIframe()) return;
+    if (getAuthMemoryToken()) return;
+    void authApi.getBridgeToken().catch(() => {});
+  }, [user?.id]);
+
+  // React to auth session handed off from the trusted parent host or a sibling server iframe
+  useEffect(() => {
+    const unsubToken = subscribeBridgeAuthToken((token) => {
+      if (!token || token.length < 20) return;
+      setAuthMemoryToken(token);
+      void (async () => {
+        try {
+          const exchanged = await authApi.exchangeBridgeToken(token);
+          if (exchanged.user) {
+            await ensureUserStateHydrated(exchanged.user);
+            setUser(exchanged.user);
+            setIsLoading(false);
+            return;
+          }
+        } catch {
+          // Fall back to regular status check using in-memory Bearer token
+        }
+        await refreshAuth({ retryOnFailure: true });
+      })();
+    });
+
+    const unsubLogout = subscribeBridgeAuthLogout(() => {
+      void (async () => {
+        await stopAndFlushUserStateOnLogout();
+        try {
+          await authApi.logout();
+        } catch {
+          // ignore network error during relayed logout
+        }
+        setAuthMemoryToken(null);
+        hydratingUserIdRef.current = null;
+        setHydratedUserId(null);
+        userRef.current = null;
+        setUser(null);
+      })();
+    });
+
+    return () => {
+      unsubToken();
+      unsubLogout();
+    };
+  }, [ensureUserStateHydrated, refreshAuth]);
+
   // Also hydrate immediately if setUser(res.user) is called directly by login/register form
   useEffect(() => {
     if (user?.id && hydratedUserId !== user.id) {
@@ -172,6 +228,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = useCallback(async () => {
     await stopAndFlushUserStateOnLogout();
     await authApi.logout();
+    notifyChildAuthLogoutToHost();
     hydratingUserIdRef.current = null;
     setHydratedUserId(null);
     userRef.current = null;

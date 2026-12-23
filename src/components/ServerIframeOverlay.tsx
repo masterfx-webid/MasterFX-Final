@@ -16,6 +16,7 @@ import {
   collectBrowserBridgeSnapshot,
   detectHostStandalonePwa,
   dispatchBridgeStorageUpdated,
+  getBridgeAuthTokenInMemory,
   installHostStorageBridge,
   isCriticalAccountKey,
   isSyncableStorageKey,
@@ -23,6 +24,8 @@ import {
   MASTERFX_SERVERS,
   MasterFxServerItem,
   mergeBridgeStorageValue,
+  notifyBridgeAuthLogoutLocal,
+  notifyBridgeAuthTokenLocal,
   OPEN_SERVER_SWITCHER_EVENT,
   postHostKeyUpdateToTabs,
   preconnectServerOrigins,
@@ -35,6 +38,8 @@ import {
   subscribeHostKeyUpdates,
   subscribeServerPreloadStatus,
 } from '../services/serverBridgeService';
+import { authApi, getAuthMemoryToken } from '../services/authService';
+import { flushDirtyUserState } from '../services/userStateSync';
 import { notificationService } from '../services/notificationService';
 import {
   fetchServerStatuses,
@@ -79,6 +84,8 @@ interface ServerIframeInstanceProps {
     sourceServerId: string,
     payload: { storage: 'local' | 'session'; key: string; value: string | null }
   ) => void;
+  onRelayAuthUpdate?: (sourceServerId: string, token: string) => void;
+  onRelayAuthLogout?: (sourceServerId: string) => void;
   registerContentWindow?: (serverId: string, win: Window | null) => void;
 }
 
@@ -95,6 +102,8 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
   onFrameStatusChange,
   onIframeObstructionsChange,
   onRelayKeyUpdate,
+  onRelayAuthUpdate,
+  onRelayAuthLogout,
   registerContentWindow,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -115,6 +124,13 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
   } | null>(null);
 
   const isStandalonePwa = useMemo(() => detectHostStandalonePwa(), []);
+  const serverOrigin = useMemo(() => {
+    try {
+      return new URL(server.url).origin;
+    } catch {
+      return '';
+    }
+  }, [server.url]);
 
   const iframeSrc = useMemo(() => {
     const base = buildServerIframeUrl(server, isStandalonePwa);
@@ -166,35 +182,56 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
   }, []);
 
   const postSnapshotToIframe = useCallback(
-    (forceFresh = false) => {
+    async (forceFresh = false, explicitOrigin?: string) => {
       const win = iframeRef.current?.contentWindow;
       if (!win) return;
+      const targetOrigin =
+        explicitOrigin && isTrustedMasterFxOrigin(explicitOrigin)
+          ? explicitOrigin
+          : serverOrigin && isTrustedMasterFxOrigin(serverOrigin)
+            ? serverOrigin
+            : '';
+      if (!targetOrigin) return;
+
+      let authToken = getAuthMemoryToken() || getBridgeAuthTokenInMemory();
+      if (!authToken) {
+        try {
+          const bridge = await authApi.getBridgeToken();
+          authToken = bridge.token || null;
+        } catch {
+          // User may not be logged in yet (e.g., AuthGate fallback)
+          authToken = null;
+        }
+      }
+
       const { snapshot } = buildCurrentSnapshot(forceFresh);
       try {
         win.postMessage(
           {
             type: 'MFX_BRIDGE_SYNC_STATE',
             snapshot,
+            ...(authToken ? { authToken } : {}),
           },
-          '*'
+          targetOrigin
         );
       } catch {
         // ignore
       }
     },
-    [buildCurrentSnapshot]
+    [buildCurrentSnapshot, serverOrigin]
   );
 
-  // Re-sync the latest Home state whenever a warm/preloaded iframe becomes visible
+  // Re-sync the latest Home state & auth session whenever a warm/preloaded iframe becomes visible
   const prevVisibleRef = useRef<boolean>(visible);
   useEffect(() => {
     const becameVisible = visible && !prevVisibleRef.current;
     prevVisibleRef.current = visible;
     if (becameVisible && isBridgeConnectedRef.current) {
       cachedSnapRef.current = null;
-      postSnapshotToIframe(true);
+      void flushDirtyUserState({ keepalive: true });
+      void postSnapshotToIframe(true, serverOrigin);
     }
-  }, [visible, postSnapshotToIframe]);
+  }, [visible, postSnapshotToIframe, serverOrigin]);
 
   const handleExit = useCallback(() => {
     onClosePanel();
@@ -288,8 +325,32 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
         setIsLoaded(true);
         setIsBridgeConnected(true);
         setLoadTimedOut(false);
-        postSnapshotToIframe(true);
+        const replyOrigin =
+          event.origin && event.origin === serverOrigin && isTrustedMasterFxOrigin(event.origin)
+            ? event.origin
+            : undefined;
+        void postSnapshotToIframe(true, replyOrigin);
         schedulePaintFallback();
+        return;
+      }
+
+      if (data.type === 'MFX_BRIDGE_AUTH_UPDATE') {
+        if (
+          event.origin &&
+          event.origin === serverOrigin &&
+          isTrustedMasterFxOrigin(event.origin) &&
+          typeof data.authToken === 'string' &&
+          data.authToken.length >= 20
+        ) {
+          onRelayAuthUpdate?.(server.id, data.authToken);
+        }
+        return;
+      }
+
+      if (data.type === 'MFX_BRIDGE_AUTH_LOGOUT') {
+        if (event.origin && event.origin === serverOrigin && isTrustedMasterFxOrigin(event.origin)) {
+          onRelayAuthLogout?.(server.id);
+        }
         return;
       }
 
@@ -448,10 +509,13 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
     onClosePanel,
     onForceOpenServer,
     onIframeObstructionsChange,
+    onRelayAuthLogout,
+    onRelayAuthUpdate,
     onRelayKeyUpdate,
     postSnapshotToIframe,
     schedulePaintFallback,
     server.id,
+    serverOrigin,
   ]);
 
   // Keep iframe synced if host push state updates
@@ -501,10 +565,10 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
           setIsLoaded(true);
           setLoadTimedOut(false);
           if (!isBridgeConnectedRef.current) {
-            postSnapshotToIframe();
+            void postSnapshotToIframe(false, serverOrigin);
             window.setTimeout(() => {
               if (!isBridgeConnectedRef.current) {
-                postSnapshotToIframe();
+                void postSnapshotToIframe(false, serverOrigin);
               }
             }, 350);
           }
@@ -662,6 +726,15 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
         setIsPanelOpen(false);
       }
     } else if (prev && prev.id !== activeServer.id) {
+      // Ask the leaving server iframe to flush any pending unsaved state immediately
+      const prevWin = frameWindowsRef.current.get(prev.id);
+      if (prevWin) {
+        try {
+          prevWin.postMessage({ type: 'MFX_BRIDGE_FLUSH_REQUEST' }, new URL(prev.url).origin);
+        } catch {
+          // ignore
+        }
+      }
       setWarmInactiveServer(prev);
       setPendingSwitchServer((cur) => (cur?.id === activeServer.id ? null : cur));
       setIsPanelOpen(false);
@@ -715,6 +788,37 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
     },
     []
   );
+
+  const handleRelayAuthUpdate = useCallback((sourceServerId: string, token: string) => {
+    notifyBridgeAuthTokenLocal(token);
+    frameWindowsRef.current.forEach((win, targetServerId) => {
+      if (!win || targetServerId === sourceServerId) return;
+      const targetSrv = MASTERFX_SERVERS.find((s) => s.id === targetServerId);
+      if (!targetSrv) return;
+      try {
+        win.postMessage(
+          { type: 'MFX_BRIDGE_AUTH_UPDATE', authToken: token },
+          new URL(targetSrv.url).origin
+        );
+      } catch {
+        // ignore
+      }
+    });
+  }, []);
+
+  const handleRelayAuthLogout = useCallback((sourceServerId: string) => {
+    notifyBridgeAuthLogoutLocal();
+    frameWindowsRef.current.forEach((win, targetServerId) => {
+      if (!win || targetServerId === sourceServerId) return;
+      const targetSrv = MASTERFX_SERVERS.find((s) => s.id === targetServerId);
+      if (!targetSrv) return;
+      try {
+        win.postMessage({ type: 'MFX_BRIDGE_AUTH_LOGOUT' }, new URL(targetSrv.url).origin);
+      } catch {
+        // ignore
+      }
+    });
+  }, []);
 
   // Sync changes made directly on Home (or another same-origin tab) to all mounted server iframes
   useEffect(() => {
@@ -834,6 +938,11 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
   }, []);
 
   const handleRequestSwitchServer = useCallback((nextServer: MasterFxServerItem) => {
+    // Flush dirty host state and ensure in-memory bridge token is ready before switching
+    void flushDirtyUserState({ keepalive: true });
+    if (!getAuthMemoryToken()) {
+      void authApi.getBridgeToken().catch(() => {});
+    }
     if (readyMapRef.current[nextServer.id]) {
       setIsPanelOpen(false);
       setPendingSwitchServer(null);
@@ -845,6 +954,10 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
   }, []);
 
   const handleForceOpenServer = useCallback((nextServer: MasterFxServerItem) => {
+    void flushDirtyUserState({ keepalive: true });
+    if (!getAuthMemoryToken()) {
+      void authApi.getBridgeToken().catch(() => {});
+    }
     setIsPanelOpen(false);
     setPendingSwitchServer(null);
     setActiveIframeServer(nextServer);
@@ -986,6 +1099,8 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
           onFrameStatusChange={handleFrameStatusChange}
           onIframeObstructionsChange={handleIframeObstructionsChange}
           onRelayKeyUpdate={handleRelayKeyUpdate}
+          onRelayAuthUpdate={handleRelayAuthUpdate}
+          onRelayAuthLogout={handleRelayAuthLogout}
           registerContentWindow={registerContentWindow}
         />
       ))}

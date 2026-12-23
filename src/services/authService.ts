@@ -11,14 +11,28 @@ import type {
   UserStatus,
 } from '../types/auth';
 
+import {
+  getBridgeAuthTokenInMemory,
+  isRunningInHostBridgeIframe,
+  notifyChildAuthLoginToHost,
+  setBridgeAuthTokenInMemory,
+} from './serverBridgeService';
+
 // Session token is kept strictly in memory (never written to localStorage/sessionStorage).
 let memoryBearerToken: string | null = null;
 
 export function setAuthMemoryToken(token: string | null): void {
   memoryBearerToken = token && token.length > 0 ? token : null;
+  setBridgeAuthTokenInMemory(memoryBearerToken);
 }
 
 export function getAuthMemoryToken(): string | null {
+  if (!memoryBearerToken) {
+    const bridged = getBridgeAuthTokenInMemory();
+    if (bridged && bridged.length >= 20) {
+      memoryBearerToken = bridged;
+    }
+  }
   return memoryBearerToken;
 }
 
@@ -31,11 +45,15 @@ interface ApiEnvelope<T> {
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers || {});
   headers.set('X-Requested-With', 'MasterFX');
+  if (isRunningInHostBridgeIframe()) {
+    headers.set('X-MFX-Bridge', '1');
+  }
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (memoryBearerToken) {
-    headers.set('Authorization', `Bearer ${memoryBearerToken}`);
+  const activeToken = getAuthMemoryToken();
+  if (activeToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${activeToken}`);
   }
 
   const res = await fetch(path, {
@@ -95,14 +113,15 @@ export const authApi = {
     username: string;
     email: string;
     password: string;
-    phone?: string;
-    country?: string;
   }): Promise<{ user: AuthUser; token: string; expiresAt: string }> {
     const data = await apiRequest<{ user: AuthUser; token: string; expiresAt: string }>(
       '/api/auth/register',
       { method: 'POST', body: JSON.stringify(input) }
     );
-    if (data.token) setAuthMemoryToken(data.token);
+    if (data.token) {
+      setAuthMemoryToken(data.token);
+      notifyChildAuthLoginToHost(data.token);
+    }
     return data;
   },
 
@@ -114,7 +133,39 @@ export const authApi = {
       '/api/auth/login',
       { method: 'POST', body: JSON.stringify(input) }
     );
-    if (data.token) setAuthMemoryToken(data.token);
+    if (data.token) {
+      setAuthMemoryToken(data.token);
+      notifyChildAuthLoginToHost(data.token);
+    }
+    return data;
+  },
+
+  async getBridgeToken(): Promise<{ user: AuthUser; token: string; expiresAt: string }> {
+    const data = await apiRequest<{ user: AuthUser; token: string; expiresAt: string }>(
+      '/api/auth/bridge-token',
+      { method: 'POST' }
+    );
+    if (data.token) {
+      setAuthMemoryToken(data.token);
+    }
+    return data;
+  },
+
+  async exchangeBridgeToken(
+    token: string
+  ): Promise<{ user: AuthUser; token: string; expiresAt: string }> {
+    const data = await apiRequest<{ user: AuthUser; token: string; expiresAt: string }>(
+      '/api/auth/bridge-exchange',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+    if (data.token) {
+      setAuthMemoryToken(data.token);
+    }
     return data;
   },
 
@@ -128,8 +179,6 @@ export const authApi = {
 
   async updateProfile(patch: {
     fullName?: string;
-    phone?: string | null;
-    country?: string | null;
     bio?: string | null;
     avatarUrl?: string | null;
   }): Promise<{ user: AuthUser }> {
@@ -178,8 +227,6 @@ export const adminApi = {
     password: string;
     role: UserRole;
     status: UserStatus;
-    phone?: string;
-    country?: string;
     bio?: string;
     emailVerified?: boolean;
   }): Promise<{ user: AuthUser }> {
@@ -195,8 +242,6 @@ export const adminApi = {
       password: string;
       role: UserRole;
       status: UserStatus;
-      phone: string | null;
-      country: string | null;
       bio: string | null;
       emailVerified: boolean;
     }>

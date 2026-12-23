@@ -212,8 +212,6 @@ export async function handleRegister(req: Request, env?: Env): Promise<Response>
   const username = String(body?.username || '').trim();
   const email = String(body?.email || '').trim().toLowerCase();
   const password = String(body?.password || '');
-  const phone = body?.phone ? String(body.phone).trim().slice(0, 40) : null;
-  const country = body?.country ? String(body.country).trim().slice(0, 80) : null;
 
   if (fullName.length < 2 || fullName.length > 120) {
     return authError(req, 'Nama lengkap minimal 2 karakter.', 400);
@@ -248,8 +246,6 @@ export async function handleRegister(req: Request, env?: Env): Promise<Response>
       password,
       role: settings.authPolicy.defaultRole,
       status: 'active',
-      phone,
-      country,
       emailVerified: !settings.authPolicy.requireEmailVerification,
     });
 
@@ -392,12 +388,6 @@ export async function handleUpdateProfile(req: Request, env?: Env): Promise<Resp
     }
     patch.fullName = clean;
   }
-  if (typeof body?.phone === 'string' || body?.phone === null) {
-    patch.phone = body.phone;
-  }
-  if (typeof body?.country === 'string' || body?.country === null) {
-    patch.country = body.country;
-  }
   if (typeof body?.bio === 'string' || body?.bio === null) {
     patch.bio = body.bio;
   }
@@ -454,4 +444,77 @@ export async function handleChangePassword(req: Request, env?: Env): Promise<Res
   });
 
   return authJson(req, { status: 'success', data: { ok: true } });
+}
+
+// POST /api/auth/bridge-token (returns current verified session token to keep in JS memory for trusted server iframe handoff)
+export async function handleBridgeToken(req: Request, env?: Env): Promise<Response> {
+  const result = await getAuthenticatedUserDetailed(req, env);
+  if (!result.auth) {
+    if (result.transientError) {
+      return authError(req, 'Gagal memverifikasi sesi sementara.', 503);
+    }
+    return authError(req, 'Silakan masuk terlebih dahulu.', 401);
+  }
+  if (!isTrustedMutationRequest(req, result.auth.source)) {
+    return authError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
+  }
+  const settings = await getPlatformSettings(env);
+  const renewal = await refreshSessionIfExpiringSoon(
+    env,
+    result.auth,
+    settings.authPolicy.sessionTtlHours
+  );
+  const expiresAtIso = new Date(
+    result.auth.expiresAtMs || Date.now() + settings.authPolicy.sessionTtlHours * 3600 * 1000
+  ).toISOString();
+
+  return authJson(
+    req,
+    {
+      status: 'success',
+      data: {
+        user: result.auth.user,
+        token: result.auth.token,
+        expiresAt: expiresAtIso,
+      },
+    },
+    200,
+    renewal.renewed ? buildSessionCookie(result.auth.token, renewal.maxAgeSeconds, req) : undefined
+  );
+}
+
+// POST /api/auth/bridge-exchange (verifies a bridged Bearer session token and sets a partitioned HttpOnly cookie on the target server)
+export async function handleBridgeExchange(req: Request, env?: Env): Promise<Response> {
+  const { token, source } = extractRequestToken(req);
+  if (!token || source !== 'bearer') {
+    return authError(req, 'Token sesi tidak tersedia.', 401);
+  }
+  const result = await getAuthenticatedUserDetailed(req, env);
+  if (!result.auth) {
+    if (result.transientError) {
+      return authError(req, 'Database sedang sibuk, coba lagi sebentar.', 503);
+    }
+    return authError(req, 'Sesi tidak valid atau telah berakhir.', 401);
+  }
+  const settings = await getPlatformSettings(env);
+  const totalSec = Math.max(3600, Math.floor(settings.authPolicy.sessionTtlHours * 3600));
+  const remainingSec =
+    typeof result.auth.expiresAtMs === 'number'
+      ? Math.max(60, Math.min(totalSec, Math.floor((result.auth.expiresAtMs - Date.now()) / 1000)))
+      : totalSec;
+  const expiresAtIso = new Date(Date.now() + remainingSec * 1000).toISOString();
+
+  return authJson(
+    req,
+    {
+      status: 'success',
+      data: {
+        user: result.auth.user,
+        token: result.auth.token,
+        expiresAt: expiresAtIso,
+      },
+    },
+    200,
+    buildSessionCookie(result.auth.token, remainingSec, req)
+  );
 }

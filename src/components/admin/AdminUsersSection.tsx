@@ -71,8 +71,6 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
   const [formPassword, setFormPassword] = useState('');
   const [formRole, setFormRole] = useState<UserRole>('user');
   const [formStatus, setFormStatus] = useState<UserStatus>('active');
-  const [formPhone, setFormPhone] = useState('');
-  const [formCountry, setFormCountry] = useState('');
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -108,8 +106,6 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
     setFormPassword('');
     setFormRole('user');
     setFormStatus('active');
-    setFormPhone('');
-    setFormCountry('Indonesia');
     setEditorMode('create');
   };
 
@@ -121,8 +117,6 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
     setFormPassword('');
     setFormRole(u.role);
     setFormStatus(u.status);
-    setFormPhone(u.phone || '');
-    setFormCountry(u.country || '');
     setEditorMode('edit');
   };
 
@@ -138,8 +132,6 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
           password: formPassword,
           role: formRole,
           status: formStatus,
-          phone: formPhone.trim() || undefined,
-          country: formCountry.trim() || undefined,
           emailVerified: true,
         });
         onNotify('User baru berhasil ditambahkan.', 'success');
@@ -151,8 +143,6 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
           ...(formPassword.trim() ? { password: formPassword } : {}),
           role: formRole,
           status: formStatus,
-          phone: formPhone.trim() || null,
-          country: formCountry.trim() || null,
         });
         onNotify(`Data user @${formUsername} diperbarui.`, 'success');
       }
@@ -504,27 +494,6 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
                     </option>
                   ))}
                 </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium mb-1">Telepon</label>
-                <input
-                  type="text"
-                  value={formPhone}
-                  onChange={(e) => setFormPhone(e.target.value)}
-                  className={`${inputCls} w-full`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Negara</label>
-                <input
-                  type="text"
-                  value={formCountry}
-                  onChange={(e) => setFormCountry(e.target.value)}
-                  className={`${inputCls} w-full`}
-                />
               </div>
             </div>
 

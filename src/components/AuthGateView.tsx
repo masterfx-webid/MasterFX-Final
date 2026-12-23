@@ -11,14 +11,18 @@ import {
   type ServerStatusResponse,
 } from '../services/cloudflareAnalyticsService';
 import {
+  detectHostStandalonePwa,
   getActiveIframeServer,
   getCurrentHostServerId,
+  getHostCapabilities,
   isRunningInHostBridgeIframe,
   MASTERFX_SERVERS,
   type MasterFxServerItem,
   requestSwitchServer,
   setActiveIframeServer,
+  subscribeHostCapabilities,
 } from '../services/serverBridgeService';
+import { checkIsAppInstalled } from '../hooks/usePWAInstall';
 import { OnboardingLandingPage } from './OnboardingLandingPage';
 import { ServerIframeOverlay } from './ServerIframeOverlay';
 
@@ -64,7 +68,21 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setUser,
   } = useAuth();
 
-  const [view, setView] = useState<'landing' | 'auth'>('landing');
+  const [isPwaApp, setIsPwaApp] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (isRunningInHostBridgeIframe()) {
+      const caps = getHostCapabilities();
+      if (caps) return Boolean(caps.isStandalonePwa);
+    }
+    return detectHostStandalonePwa() || checkIsAppInstalled();
+  });
+  const [view, setView] = useState<'landing' | 'auth'>(() => {
+    if (typeof window === 'undefined') return 'landing';
+    const inPwa = isRunningInHostBridgeIframe()
+      ? Boolean(getHostCapabilities()?.isStandalonePwa) || detectHostStandalonePwa()
+      : detectHostStandalonePwa() || checkIsAppInstalled();
+    return inPwa ? 'auth' : 'landing';
+  });
   const [tab, setTab] = useState<AuthGateTab>('login');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -79,8 +97,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [country, setCountry] = useState('Indonesia');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -91,6 +107,47 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   useEffect(() => {
     applyStoredThemeToDocument();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncPwaMode = (standalone: boolean) => {
+      setIsPwaApp(standalone);
+      if (standalone) {
+        setView('auth');
+      }
+    };
+
+    const unsubHostCaps = isRunningInHostBridgeIframe()
+      ? subscribeHostCapabilities((caps) => {
+          if (caps) syncPwaMode(Boolean(caps.isStandalonePwa));
+        })
+      : null;
+
+    let mq: MediaQueryList | null = null;
+    const onMqChange = (e: MediaQueryListEvent | MediaQueryList) => {
+      if (e.matches) syncPwaMode(true);
+    };
+    try {
+      mq = window.matchMedia('(display-mode: standalone)');
+      if (mq.matches) syncPwaMode(true);
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', onMqChange as EventListener);
+      }
+    } catch {
+      // ignore
+    }
+
+    return () => {
+      unsubHostCaps?.();
+      try {
+        if (mq && typeof mq.removeEventListener === 'function') {
+          mq.removeEventListener('change', onMqChange as EventListener);
+        }
+      } catch {
+        // ignore
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -288,12 +345,12 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   useEffect(() => {
     const currentId = user?.id || null;
     if (prevUserIdRef.current && !currentId) {
-      setView('landing');
+      setView(isPwaApp ? 'auth' : 'landing');
       setTab('login');
       setErrorMsg(null);
     }
     prevUserIdRef.current = currentId;
-  }, [user]);
+  }, [user, isPwaApp]);
 
   if (isLoading || (user && !isStateReady)) {
     return (
@@ -324,7 +381,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setView('auth');
   };
 
-  if (view === 'landing') {
+  if (!isPwaApp && view === 'landing') {
     return (
       <OnboardingLandingPage
         isOpen
@@ -375,8 +432,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
         username: username.trim(),
         email: email.trim(),
         password,
-        phone: phone.trim() || undefined,
-        country: country.trim() || undefined,
       });
       setPassword('');
       setConfirmPassword('');
@@ -402,24 +457,29 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <div className="fixed inset-0 pointer-events-none opacity-40 editorial-halftone z-0" />
       <div className="fixed inset-0 pointer-events-none opacity-15 editorial-ledger-lines z-0" />
 
-      <div
-        className="fixed top-0 left-0 z-20 px-3 sm:px-6"
-        style={{ paddingTop: 'max(12px, env(safe-area-inset-top, 12px))' }}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            setErrorMsg(null);
-            setView('landing');
-          }}
-          className="h-10 px-3.5 rounded-full fintech-capsule text-xs font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] inline-flex items-center gap-1 cursor-pointer active:scale-95 transition-colors"
+      {!isPwaApp && (
+        <div
+          className="sticky top-0 z-20 shrink-0 w-full px-3 sm:px-6 pb-2 bg-[#ffffff]/90 dark:bg-[#131722]/90 backdrop-blur-md"
+          style={{ paddingTop: 'max(12px, env(safe-area-inset-top, 12px))' }}
         >
-          <ChevronLeft className="w-4 h-4" />
-          <span>Kembali</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => {
+              setErrorMsg(null);
+              setView('landing');
+            }}
+            className="h-10 px-3.5 rounded-full fintech-capsule text-xs font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] inline-flex items-center gap-1 cursor-pointer active:scale-95 transition-colors"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span>Kembali</span>
+          </button>
+        </div>
+      )}
 
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 pt-16 pb-8 sm:px-6">
+      <div
+        className={`relative z-10 flex-1 flex flex-col items-center justify-center px-4 pb-8 sm:px-6 ${isPwaApp ? 'pt-8' : 'pt-2'}`}
+        style={isPwaApp ? { paddingTop: 'max(32px, env(safe-area-inset-top, 32px))' } : undefined}
+      >
         <div className="w-full max-w-[440px] space-y-5">
           {/* Brand Heading */}
           <div className="flex flex-col items-center text-center gap-2.5">
@@ -583,35 +643,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     placeholder="nama@domain.com"
                     className={inputCls}
                   />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="gate_reg_phone" className={labelCls}>
-                      WhatsApp (Opsional)
-                    </label>
-                    <input
-                      id="gate_reg_phone"
-                      type="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+62..."
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="gate_reg_country" className={labelCls}>
-                      Negara
-                    </label>
-                    <input
-                      id="gate_reg_country"
-                      type="text"
-                      value={country}
-                      onChange={(e) => setCountry(e.target.value)}
-                      placeholder="Indonesia"
-                      className={inputCls}
-                    />
-                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -74,8 +74,6 @@ interface SignedSessionPayload {
   st: UserStatus;
   av: string | null;
   bio: string | null;
-  ph: string | null;
-  co: string | null;
   ev: 0 | 1;
   exp: number;
   iat: number;
@@ -123,8 +121,6 @@ function verifySignedSessionToken(
       st: USER_STATUSES.includes(parsed.st as UserStatus) ? (parsed.st as UserStatus) : 'active',
       av: typeof parsed.av === 'string' ? parsed.av : null,
       bio: typeof parsed.bio === 'string' ? parsed.bio : null,
-      ph: typeof parsed.ph === 'string' ? parsed.ph : null,
-      co: typeof parsed.co === 'string' ? parsed.co : null,
       ev: parsed.ev ? 1 : 0,
       exp: parsed.exp,
       iat: typeof parsed.iat === 'number' ? parsed.iat : nowMs,
@@ -226,8 +222,6 @@ export function mapDbUserToAuthUser(row: Record<string, any>): AuthUser {
     status: USER_STATUSES.includes(row.status) ? row.status : 'active',
     avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
     bio: row.bio ? String(row.bio) : null,
-    phone: row.phone ? String(row.phone) : null,
-    country: row.country ? String(row.country) : null,
     emailVerified: Boolean(Number(row.email_verified || 0)),
     lastLoginAt: toIso(row.last_login_at),
     createdAt: toIso(row.created_at) || new Date().toISOString(),
@@ -291,6 +285,7 @@ export function isHttpsRequest(req?: Request): boolean {
 
 export function isCrossSiteIframeRequest(req?: Request): boolean {
   if (!req) return false;
+  if (req.headers.get('x-mfx-bridge') === '1') return true;
   const dest = (req.headers.get('sec-fetch-dest') || '').trim().toLowerCase();
   const site = (req.headers.get('sec-fetch-site') || '').trim().toLowerCase();
   return dest === 'iframe' || site === 'cross-site';
@@ -300,10 +295,7 @@ function getCookieAttributes(req?: Request): string {
   if (!isHttpsRequest(req)) {
     return 'Path=/; HttpOnly; SameSite=Lax';
   }
-  if (isCrossSiteIframeRequest(req)) {
-    return 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned';
-  }
-  return 'Path=/; HttpOnly; Secure; SameSite=Lax';
+  return 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned';
 }
 
 export function buildSessionCookie(token: string, maxAgeSeconds: number, req?: Request): string {
@@ -573,8 +565,6 @@ export async function createUserRecord(
     password: string;
     role: UserRole;
     status: UserStatus;
-    phone?: string | null;
-    country?: string | null;
     bio?: string | null;
     avatarUrl?: string | null;
     emailVerified?: boolean;
@@ -591,8 +581,6 @@ export async function createUserRecord(
     status: input.status,
     avatar_url: sanitizeUrl(input.avatarUrl) || null,
     bio: input.bio ? input.bio.trim().slice(0, 500) : null,
-    phone: input.phone ? input.phone.trim().slice(0, 40) : null,
-    country: input.country ? input.country.trim().slice(0, 80) : null,
     email_verified: input.emailVerified ? 1 : 0,
     last_login_at: null,
     created_at: toMysqlDateTime(now),
@@ -604,8 +592,8 @@ export async function createUserRecord(
     await pool.execute(
       `INSERT INTO mfx_users (
         id, username, email, full_name, password_hash, role, status,
-        avatar_url, bio, phone, country, email_verified, last_login_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        avatar_url, bio, email_verified, last_login_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         record.id,
         record.username,
@@ -616,8 +604,6 @@ export async function createUserRecord(
         record.status,
         record.avatar_url,
         record.bio,
-        record.phone,
-        record.country,
         record.email_verified,
         null,
         record.created_at,
@@ -649,8 +635,6 @@ export async function updateUserRecord(
     status?: UserStatus;
     avatarUrl?: string | null;
     bio?: string | null;
-    phone?: string | null;
-    country?: string | null;
     emailVerified?: boolean;
     lastLoginAt?: Date;
   }
@@ -670,14 +654,6 @@ export async function updateUserRecord(
     avatar_url:
       patch.avatarUrl !== undefined ? sanitizeUrl(patch.avatarUrl) : existing.avatar_url,
     bio: patch.bio !== undefined ? (patch.bio ? patch.bio.trim().slice(0, 500) : null) : existing.bio,
-    phone:
-      patch.phone !== undefined ? (patch.phone ? patch.phone.trim().slice(0, 40) : null) : existing.phone,
-    country:
-      patch.country !== undefined
-        ? patch.country
-          ? patch.country.trim().slice(0, 80)
-          : null
-        : existing.country,
     email_verified:
       patch.emailVerified !== undefined ? (patch.emailVerified ? 1 : 0) : existing.email_verified,
     last_login_at: patch.lastLoginAt ? toMysqlDateTime(patch.lastLoginAt) : existing.last_login_at,
@@ -689,7 +665,7 @@ export async function updateUserRecord(
     await pool.execute(
       `UPDATE mfx_users SET
         username = ?, email = ?, full_name = ?, password_hash = ?, role = ?, status = ?,
-        avatar_url = ?, bio = ?, phone = ?, country = ?, email_verified = ?, last_login_at = ?, updated_at = ?
+        avatar_url = ?, bio = ?, email_verified = ?, last_login_at = ?, updated_at = ?
        WHERE id = ?`,
       [
         next.username,
@@ -700,8 +676,6 @@ export async function updateUserRecord(
         next.status,
         next.avatar_url,
         next.bio,
-        next.phone,
-        next.country,
         next.email_verified,
         next.last_login_at,
         next.updated_at,
@@ -765,8 +739,6 @@ export async function createSession(
         st: userSnapshot.status,
         av: userSnapshot.avatarUrl,
         bio: userSnapshot.bio,
-        ph: userSnapshot.phone,
-        co: userSnapshot.country,
         ev: userSnapshot.emailVerified ? 1 : 0,
         exp: expiresAt.getTime(),
         iat: now.getTime(),
@@ -886,8 +858,6 @@ function mapVerifiedPayloadToUser(verified: SignedSessionPayload): AuthUser {
     status: verified.st,
     avatarUrl: verified.av,
     bio: verified.bio,
-    phone: verified.ph,
-    country: verified.co,
     emailVerified: Boolean(verified.ev),
     lastLoginAt: createdIso,
     createdAt: createdIso,

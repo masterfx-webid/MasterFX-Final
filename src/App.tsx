@@ -1039,29 +1039,19 @@ export default function App() {
   }, [showBacktestToast]);
 
   // Modern Multi-Step Onboarding Landing Page state (Welcome → Fitur → Keunggulan → Terakhir)
-  // Aturan Khusus: Hanya di aplikasi PWA (Standalone / Home Screen) landingpage muncul sekali lalu tersimpan agar tidak muncul lagi.
-  // Sedangkan di Browser reguler, tetap aktif / muncul seperti biasa.
+  // Aturan Khusus: Di aplikasi PWA (Standalone / Home Screen) landingpage dihilangkan sepenuhnya.
+  // Landingpage hanya muncul di website (browser reguler).
   const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     if (isRunningInHostBridgeIframe()) return false;
     try {
-      const isPwa = checkIsPwaStandalone();
-      // Khusus jika sedang berjalan di Aplikasi PWA (Standalone / Home Screen App)
-      if (isPwa) {
-        const hasCompletedPwa =
-          localStorage.getItem(STORAGE_KEY_PWA_ONBOARDING_COMPLETED) === 'true' ||
-          localStorage.getItem('masterfx_pwa_launched_once') === 'true';
-
-        if (hasCompletedPwa) {
-          return false; // Di aplikasi PWA: sudah tersimpan, tidak muncul lagi
-        }
-        return true; // Di aplikasi PWA: baru pertama kali, muncul sekali
+      if (checkIsPwaStandalone()) {
+        return false; // Di aplikasi PWA: landingpage dihilangkan sepenuhnya
       }
-
-      // Di Browser biasa: tetap aktif / muncul seperti biasa
+      // Di website/browser biasa: tetap tampil seperti biasa
       return true;
     } catch {
-      return true;
+      return false;
     }
   });
 

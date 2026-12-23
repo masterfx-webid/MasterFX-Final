@@ -119,8 +119,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   // Signed-in Profile Edit
   const [profileName, setProfileName] = useState('');
-  const [profilePhone, setProfilePhone] = useState('');
-  const [profileCountry, setProfileCountry] = useState('');
   const [profileBio, setProfileBio] = useState('');
   const [editingAccount, setEditingAccount] = useState(false);
 
@@ -216,8 +214,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   useEffect(() => {
     if (user) {
       setProfileName(user.fullName || '');
-      setProfilePhone(user.phone || '');
-      setProfileCountry(user.country || '');
       setProfileBio(user.bio || '');
     }
   }, [user]);
@@ -241,8 +237,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     try {
       const res = await authApi.updateProfile({
         fullName: profileName.trim(),
-        phone: profilePhone.trim() || null,
-        country: profileCountry.trim() || null,
         bio: profileBio.trim() || null,
       });
       setUser(res.user);
@@ -392,43 +386,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   onSubmit={handleSaveProfile}
                   className="pt-4 border-t border-neutral-200/70 dark:border-[#2a2e39] space-y-3"
                 >
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor="pv_name" className={labelCls}>
-                        {isEn ? 'Full Name' : 'Nama Lengkap'}
-                      </label>
-                      <input
-                        id="pv_name"
-                        type="text"
-                        required
-                        value={profileName}
-                        onChange={(e) => setProfileName(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="pv_phone" className={labelCls}>
-                        Telepon / WhatsApp
-                      </label>
-                      <input
-                        id="pv_phone"
-                        type="text"
-                        value={profilePhone}
-                        onChange={(e) => setProfilePhone(e.target.value)}
-                        placeholder="+62..."
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
                   <div>
-                    <label htmlFor="pv_country" className={labelCls}>
-                      {isEn ? 'Country' : 'Negara'}
+                    <label htmlFor="pv_name" className={labelCls}>
+                      {isEn ? 'Full Name' : 'Nama Lengkap'}
                     </label>
                     <input
-                      id="pv_country"
+                      id="pv_name"
                       type="text"
-                      value={profileCountry}
-                      onChange={(e) => setProfileCountry(e.target.value)}
+                      required
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
                       className={inputCls}
                     />
                   </div>

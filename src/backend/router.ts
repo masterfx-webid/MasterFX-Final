@@ -118,6 +118,8 @@ import {
   handleAuthMe,
   handleAuthStatus,
   handleBootstrapAdmin,
+  handleBridgeExchange,
+  handleBridgeToken,
   handleChangePassword,
   handleGetPublicAppConfig,
   handleLogin,
@@ -224,6 +226,12 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   }
   if (pathname === '/api/auth/password' && method === 'POST') {
     return handleChangePassword(req, env);
+  }
+  if (pathname === '/api/auth/bridge-token' && method === 'POST') {
+    return handleBridgeToken(req, env);
+  }
+  if (pathname === '/api/auth/bridge-exchange' && method === 'POST') {
+    return handleBridgeExchange(req, env);
   }
 
   // Per-User Cloud App State Sync (Encrypted in Mantahost MySQL mfx_user_state)

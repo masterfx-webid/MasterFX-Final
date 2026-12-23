@@ -225,8 +225,6 @@ export async function handleAdminCreateUser(req: Request, env?: Env): Promise<Re
     password,
     role,
     status,
-    phone: body?.phone || null,
-    country: body?.country || null,
     bio: body?.bio || null,
     emailVerified: Boolean(body?.emailVerified ?? true),
   });
@@ -297,8 +295,6 @@ export async function handleAdminUpdateUser(req: Request, userId: string, env?: 
   }
   if (nextRole) patch.role = nextRole;
   if (nextStatus) patch.status = nextStatus;
-  if (body?.phone !== undefined) patch.phone = body.phone;
-  if (body?.country !== undefined) patch.country = body.country;
   if (body?.bio !== undefined) patch.bio = body.bio;
   if (body?.emailVerified !== undefined) patch.emailVerified = Boolean(body.emailVerified);
 
