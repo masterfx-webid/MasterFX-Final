@@ -54,25 +54,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const refreshAuth = useCallback(async () => {
-    try {
+  const refreshAuth = useCallback(async (opts?: { retryOnFailure?: boolean }) => {
+    const attempt = async () => {
       const status = await authApi.getStatus();
       setNeedsAdminSetup(status.needsAdminSetup);
       setAllowRegistration(status.allowRegistration);
       setDbEngine(status.dbEngine);
       setDbConnected(status.dbConnected);
       setUser(status.user);
+    };
+    try {
+      await attempt();
     } catch {
-      // ignore initial offline error
+      if (opts?.retryOnFailure) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        try {
+          await attempt();
+        } catch {
+          // keep existing user state on transient network/5xx error
+        }
+      }
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void refreshAuth();
+    void refreshAuth({ retryOnFailure: true });
     void refreshAppConfig();
   }, [refreshAuth, refreshAppConfig]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshAuth();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [refreshAuth]);
 
   const logout = useCallback(async () => {
     await authApi.logout();

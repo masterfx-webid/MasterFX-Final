@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, Lock } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, Eye, EyeOff, Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { authApi } from '../services/authService';
+import { OnboardingLandingPage } from './OnboardingLandingPage';
 
 type AuthGateTab = 'login' | 'register';
 
@@ -42,10 +43,12 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setUser,
   } = useAuth();
 
+  const [view, setView] = useState<'landing' | 'auth'>('landing');
   const [tab, setTab] = useState<AuthGateTab>('login');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const prevUserIdRef = useRef<string | null>(null);
 
   // Login form
   const [identifier, setIdentifier] = useState('');
@@ -70,6 +73,16 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     }
   }, [allowRegistration, tab]);
 
+  useEffect(() => {
+    const currentId = user?.id || null;
+    if (prevUserIdRef.current && !currentId) {
+      setView('landing');
+      setTab('login');
+      setErrorMsg(null);
+    }
+    prevUserIdRef.current = currentId;
+  }, [user]);
+
   if (isLoading) {
     return (
       <div className="w-full h-full min-h-screen bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] flex flex-col items-center justify-center p-6 font-['Plus_Jakarta_Sans',sans-serif] relative overflow-hidden">
@@ -91,6 +104,26 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   if (user) {
     return <>{children}</>;
+  }
+
+  const openAuthView = (targetTab: AuthGateTab) => {
+    setErrorMsg(null);
+    setTab(targetTab === 'register' && !allowRegistration ? 'login' : targetTab);
+    setView('auth');
+  };
+
+  if (view === 'landing') {
+    return (
+      <OnboardingLandingPage
+        isOpen
+        authMode
+        allowRegistration={allowRegistration}
+        onComplete={() => openAuthView('login')}
+        onSkip={() => openAuthView('login')}
+        onOpenLogin={() => openAuthView('login')}
+        onOpenRegister={() => openAuthView('register')}
+      />
+    );
   }
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -149,7 +182,24 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <div className="fixed inset-0 pointer-events-none opacity-40 editorial-halftone z-0" />
       <div className="fixed inset-0 pointer-events-none opacity-15 editorial-ledger-lines z-0" />
 
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-8 sm:px-6">
+      <div
+        className="fixed top-0 left-0 z-20 px-3 sm:px-6"
+        style={{ paddingTop: 'max(12px, env(safe-area-inset-top, 12px))' }}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setErrorMsg(null);
+            setView('landing');
+          }}
+          className="h-10 px-3.5 rounded-full fintech-capsule text-xs font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] inline-flex items-center gap-1 cursor-pointer active:scale-95 transition-colors"
+        >
+          <ChevronLeft className="w-4 h-4" />
+          <span>Kembali</span>
+        </button>
+      </div>
+
+      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 pt-16 pb-8 sm:px-6">
         <div className="w-full max-w-[440px] space-y-5">
           {/* Brand Heading */}
           <div className="flex flex-col items-center text-center gap-2.5">

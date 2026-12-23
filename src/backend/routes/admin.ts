@@ -132,7 +132,7 @@ export async function handleAdminOverview(req: Request, env?: Env): Promise<Resp
       auditLogsCount = Number((audCntRows[0] as any).cnt || 0);
     }
   } else {
-    const state = await loadFallbackState();
+    const state = await loadFallbackState(env);
     const sevenDaysAgo = Date.now() - 7 * 86_400_000;
     totalUsers = state.users.length;
     auditLogsCount = state.auditLogs.length;
