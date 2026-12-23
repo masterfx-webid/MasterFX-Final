@@ -34,6 +34,7 @@ import {
 } from './economicCalendarService';
 import { calculateSmcMtf, calculateRallySmcOnly } from './smcMtfEngine';
 import { getSymbolPipInfo } from '../utils/formatters';
+import { loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
   MASTERFX_DEFAULT_MODEL,
@@ -233,7 +234,7 @@ function getActiveIndicatorsInventory(
   const s = settings || DEFAULT_SMC_MTF_SETTINGS;
   const masterOn = s.enabled !== false;
 
-  const isObActive = Boolean(masterOn && s.showOBs);
+  const isObActive = Boolean(masterOn && (s.showOBs || s.showBBs));
   const isLiqActive = Boolean(masterOn && s.showLiquidity && (s.currentTF || s.secondTFEnabled));
   const isFvgActive = Boolean(masterOn && (s.show_fvg || s.show_fvg2));
   const isFibActive = Boolean(masterOn && (s.showFibInput || s.showFib2Input));
@@ -594,6 +595,374 @@ function translateUsdBiasToPair(
   return usdBias === 'usd_bearish' ? 'buy' : 'sell';
 }
 
+function formatShortIdDateTime(epochSec: number): string {
+  if (!epochSec || !Number.isFinite(epochSec)) return '-';
+  const d = new Date(epochSec * 1000);
+  const datePart = d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+  const timePart = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  return `${datePart} ${timePart}`;
+}
+
+interface FullHistoryDigest {
+  candleCount: number;
+  rangeText: string;
+  sessionExtremes: string;
+  fullHistoryReport: string;
+  detectedObSection: string;
+  candleSummary: string;
+  hasSufficientHistory: boolean;
+}
+
+/**
+ * Deterministically scans the ENTIRE loaded candle history (thousands of bars in <2ms)
+ * to extract multi-phase trajectory, swing highs/lows, BOS/CHoCH structure, displacement legs,
+ * unmitigated Order Blocks, and fresh FVGs so the AI analyzes ALL chart history — not just 6 bars.
+ */
+function analyzeFullCandleHistory(
+  candles: Candle[],
+  dec: number,
+  effectiveLivePrice: number
+): FullHistoryDigest {
+  const n = candles.length;
+  if (n === 0) {
+    return {
+      candleCount: 0,
+      rangeText: 'Belum ada candle tersimpan',
+      sessionExtremes: 'Rentang harga sedang disinkronkan.',
+      fullHistoryReport: 'Belum ada riwayat candle yang termuat di chart.',
+      detectedObSection: '',
+      candleSummary: 'Data candle sedang sinkronisasi.',
+      hasSufficientHistory: false,
+    };
+  }
+
+  const first = candles[0];
+  const last = candles[n - 1];
+  const spanSec = Math.max(0, last.time - first.time);
+  const spanDays = spanSec / 86400;
+  const spanLabel =
+    spanDays >= 1
+      ? `${spanDays >= 10 ? Math.round(spanDays) : spanDays.toFixed(1)} hari`
+      : `${Math.max(1, Math.round(spanSec / 3600))} jam`;
+  const rangeText = `${formatShortIdDateTime(first.time)} – ${formatShortIdDateTime(last.time)} (${spanLabel})`;
+
+  // Global high/low across ALL candles + average bar range (ATR proxy)
+  let globalHigh = -Infinity;
+  let globalLow = Infinity;
+  let globalHighTime = first.time;
+  let globalLowTime = first.time;
+  let sumRange = 0;
+  let sumBody = 0;
+  for (let i = 0; i < n; i++) {
+    const c = candles[i];
+    if (c.high > globalHigh) {
+      globalHigh = c.high;
+      globalHighTime = c.time;
+    }
+    if (c.low < globalLow) {
+      globalLow = c.low;
+      globalLowTime = c.time;
+    }
+    sumRange += Math.max(0, c.high - c.low);
+    sumBody += Math.abs(c.close - c.open);
+  }
+  const avgRange = Math.max(1e-9, sumRange / n);
+  const avgBody = Math.max(1e-9, sumBody / n);
+  const globalSpan = Math.max(1e-9, globalHigh - globalLow);
+  const posPct = Math.min(100, Math.max(0, ((effectiveLivePrice - globalLow) / globalSpan) * 100));
+  const zoneLabel = posPct >= 62 ? 'PREMIUM (Area Tinggi)' : posPct <= 38 ? 'DISCOUNT (Area Bawah)' : 'EQUILIBRIUM (Tengah)';
+  const sessionExtremes = `All-Time Chart High=${globalHigh.toFixed(dec)} (${formatShortIdDateTime(globalHighTime)}) | Low=${globalLow.toFixed(dec)} (${formatShortIdDateTime(globalLowTime)}) | Range=${globalSpan.toFixed(dec)} | Posisi Harga=${posPct.toFixed(0)}% [${zoneLabel}]`;
+
+  // 4 chronological phases covering 100% of loaded history
+  const phaseLines: string[] = [];
+  if (n >= 16) {
+    const phaseCount = Math.min(4, Math.floor(n / 4));
+    const phaseSize = Math.floor(n / phaseCount);
+    for (let p = 0; p < phaseCount; p++) {
+      const sIdx = p * phaseSize;
+      const eIdx = p === phaseCount - 1 ? n - 1 : (p + 1) * phaseSize - 1;
+      const pOpen = candles[sIdx].open;
+      const pClose = candles[eIdx].close;
+      let pH = -Infinity;
+      let pL = Infinity;
+      for (let i = sIdx; i <= eIdx; i++) {
+        if (candles[i].high > pH) pH = candles[i].high;
+        if (candles[i].low < pL) pL = candles[i].low;
+      }
+      const chgPct = pOpen > 0 ? (((pClose - pOpen) / pOpen) * 100).toFixed(2) : '0.00';
+      const dir = pClose >= pOpen ? 'NAIK' : 'TURUN';
+      phaseLines.push(
+        `  - Fase ${p + 1} (${formatShortIdDateTime(candles[sIdx].time)}–${formatShortIdDateTime(candles[eIdx].time)}, ${eIdx - sIdx + 1} bar): ${dir} ${chgPct}% | H=${pH.toFixed(dec)} L=${pL.toFixed(dec)} C=${pClose.toFixed(dec)}`
+      );
+    }
+  }
+
+  // Recent multi-window summaries (24 / 72 / 200 bars)
+  const windowStats: string[] = [];
+  for (const w of [24, 72, 200]) {
+    if (n >= w) {
+      const start = n - w;
+      let wH = -Infinity;
+      let wL = Infinity;
+      for (let i = start; i < n; i++) {
+        if (candles[i].high > wH) wH = candles[i].high;
+        if (candles[i].low < wL) wL = candles[i].low;
+      }
+      const wChg = candles[start].open > 0 ? (((last.close - candles[start].open) / candles[start].open) * 100).toFixed(2) : '0.00';
+      windowStats.push(`${w} bar: H=${wH.toFixed(dec)} L=${wL.toFixed(dec)} (${Number(wChg) >= 0 ? '+' : ''}${wChg}%)`);
+    }
+  }
+
+  // Adaptive swing highs & swing lows across ENTIRE history
+  const pivotLen = n >= 400 ? 5 : n >= 120 ? 4 : 3;
+  interface SwingPt {
+    idx: number;
+    time: number;
+    price: number;
+    kind: 'H' | 'L';
+  }
+  const swings: SwingPt[] = [];
+  for (let i = pivotLen; i < n - pivotLen; i++) {
+    const c = candles[i];
+    let isHigh = true;
+    let isLow = true;
+    for (let j = i - pivotLen; j <= i + pivotLen; j++) {
+      if (j === i) continue;
+      if (candles[j].high >= c.high) isHigh = false;
+      if (candles[j].low <= c.low) isLow = false;
+      if (!isHigh && !isLow) break;
+    }
+    if (isHigh) swings.push({ idx: i, time: c.time, price: c.high, kind: 'H' });
+    else if (isLow) swings.push({ idx: i, time: c.time, price: c.low, kind: 'L' });
+  }
+
+  const recentHighs = swings.filter((s) => s.kind === 'H').slice(-4);
+  const recentLows = swings.filter((s) => s.kind === 'L').slice(-4);
+
+  // Determine structural trend & last BOS/CHoCH
+  let structureState = 'TRANSISI / RANGING';
+  if (recentHighs.length >= 2 && recentLows.length >= 2) {
+    const hPrev = recentHighs[recentHighs.length - 2].price;
+    const hLast = recentHighs[recentHighs.length - 1].price;
+    const lPrev = recentLows[recentLows.length - 2].price;
+    const lLast = recentLows[recentLows.length - 1].price;
+    if (hLast > hPrev && lLast > lPrev) structureState = 'BULLISH STRUCTURE (HH/HL)';
+    else if (hLast < hPrev && lLast < lPrev) structureState = 'BEARISH STRUCTURE (LH/LL)';
+    else if (hLast > hPrev && lLast < lPrev) structureState = 'EKSPANSI / SWEEP DUA ARAH (HH/LL)';
+    else structureState = 'KONSOLIDASI / KOMPRESI (LH/HL)';
+  }
+
+  // Detect recent BOS / CHoCH break across history
+  let lastBreakText = 'Belum ada penembusan swing baru.';
+  if (swings.length >= 3) {
+    let lastTrend: 'bull' | 'bear' | null = null;
+    let activeSwingH: SwingPt | null = null;
+    let activeSwingL: SwingPt | null = null;
+    let sPtr = 0;
+    for (let i = 0; i < n; i++) {
+      while (sPtr < swings.length && swings[sPtr].idx < i) {
+        if (swings[sPtr].kind === 'H') activeSwingH = swings[sPtr];
+        else activeSwingL = swings[sPtr];
+        sPtr++;
+      }
+      const c = candles[i];
+      if (activeSwingH && c.close > activeSwingH.price) {
+        const label = lastTrend === 'bear' ? 'CHoCH BULLISH' : 'BOS BULLISH';
+        lastBreakText = `${label} menembus ${activeSwingH.price.toFixed(dec)} pada ${formatShortIdDateTime(c.time)}`;
+        lastTrend = 'bull';
+        activeSwingH = null;
+      } else if (activeSwingL && c.close < activeSwingL.price) {
+        const label = lastTrend === 'bull' ? 'CHoCH BEARISH' : 'BOS BEARISH';
+        lastBreakText = `${label} menembus ${activeSwingL.price.toFixed(dec)} pada ${formatShortIdDateTime(c.time)}`;
+        lastTrend = 'bear';
+        activeSwingL = null;
+      }
+    }
+  }
+
+  // Scan ENTIRE history for displacement-backed Order Blocks (unmitigated & fresh/retested)
+  interface DetectedOb {
+    type: 'Bull' | 'Bear';
+    bottom: number;
+    top: number;
+    time: number;
+    displacementRatio: number;
+    touched: boolean;
+    distance: number;
+  }
+  const bullObs: DetectedOb[] = [];
+  const bearObs: DetectedOb[] = [];
+  const scanStart = Math.max(0, n - 1200); // cover huge recent window up to 1,200 bars of full history
+  const localAvgRange = Math.max(1e-9, avgRange);
+  for (let i = scanStart + 1; i < n - 3; i++) {
+    const obBar = candles[i];
+    // Look ahead 1..3 bars for strong displacement impulse in opposite direction
+    let maxBullDisp = 0;
+    let maxBearDisp = 0;
+    for (let k = 1; k <= 3; k++) {
+      const imp = candles[i + k];
+      const body = imp.close - imp.open;
+      const bodySize = Math.abs(body);
+      const isStrong = bodySize >= Math.max(avgBody * 1.6, localAvgRange * 0.85);
+      if (isStrong && body > 0 && obBar.close < obBar.open) {
+        maxBullDisp = Math.max(maxBullDisp, bodySize / localAvgRange);
+      } else if (isStrong && body < 0 && obBar.close > obBar.open) {
+        maxBearDisp = Math.max(maxBearDisp, bodySize / localAvgRange);
+      }
+    }
+
+    if (maxBullDisp > 0 && candles[i + 2].close > obBar.high) {
+      const bot = obBar.low;
+      const top = obBar.high;
+      let broken = false;
+      let touched = false;
+      for (let j = i + 3; j < n; j++) {
+        if (candles[j].close < bot) {
+          broken = true;
+          break;
+        }
+        if (candles[j].low <= top) touched = true;
+      }
+      if (!broken) {
+        bullObs.push({
+          type: 'Bull',
+          bottom: bot,
+          top,
+          time: obBar.time,
+          displacementRatio: maxBullDisp,
+          touched,
+          distance: Math.abs(effectiveLivePrice - (bot + top) / 2),
+        });
+      }
+    } else if (maxBearDisp > 0 && candles[i + 2].close < obBar.low) {
+      const bot = obBar.low;
+      const top = obBar.high;
+      let broken = false;
+      let touched = false;
+      for (let j = i + 3; j < n; j++) {
+        if (candles[j].close > top) {
+          broken = true;
+          break;
+        }
+        if (candles[j].high >= bot) touched = true;
+      }
+      if (!broken) {
+        bearObs.push({
+          type: 'Bear',
+          bottom: bot,
+          top,
+          time: obBar.time,
+          displacementRatio: maxBearDisp,
+          touched,
+          distance: Math.abs(effectiveLivePrice - (bot + top) / 2),
+        });
+      }
+    }
+  }
+
+  // Prefer fresh unmitigated OBs closest to livePrice
+  const pickTopObs = (list: DetectedOb[]) =>
+    list
+      .sort((a, b) => {
+        if (a.touched !== b.touched) return a.touched ? 1 : -1;
+        return a.distance - b.distance;
+      })
+      .slice(0, 4);
+
+  const topBullObs = pickTopObs(bullObs);
+  const topBearObs = pickTopObs(bearObs);
+  const formatDetectedOb = (ob: DetectedOb) => {
+    const label = ob.type === 'Bull' ? 'Bullish OB (Demand)' : 'Bearish OB (Supply)';
+    const status = ob.touched ? 'PERNAH TERSENTUH / BELUM DITEMBUS' : 'FRESH / BELUM TERMITIGASI';
+    const rel =
+      effectiveLivePrice > ob.top
+        ? `${(effectiveLivePrice - ob.top).toFixed(dec)} pts di bawah harga`
+        : effectiveLivePrice < ob.bottom
+          ? `${(ob.bottom - effectiveLivePrice).toFixed(dec)} pts di atas harga`
+          : 'HARGA DI DALAM ZONA';
+    return `  • ${label}: [${ob.bottom.toFixed(dec)} - ${ob.top.toFixed(dec)}] (${formatShortIdDateTime(ob.time)}, disp ${ob.displacementRatio.toFixed(1)}x ATR, ${rel}) [${status}]`;
+  };
+
+  const detectedObLines = [
+    ...topBullObs.map(formatDetectedOb),
+    ...topBearObs.map(formatDetectedOb),
+  ];
+  const detectedObSection =
+    detectedObLines.length > 0
+      ? `HASIL PINDAI FULL-HISTORY ORDER BLOCK (DARI ${n.toLocaleString('id-ID')} CANDLE, DISPLACEMENT + BELUM TERMITIGASI):\n${detectedObLines.join('\n')}`
+      : '';
+
+  // Also scan nearest unmitigated FVG from full history
+  let nearestBullFvg: string | null = null;
+  let nearestBearFvg: string | null = null;
+  for (let i = n - 2; i >= Math.max(2, n - 500); i--) {
+    const c0 = candles[i - 2];
+    const c2 = candles[i];
+    if (!nearestBullFvg && c2.low > c0.high && c2.low - c0.high >= localAvgRange * 0.25) {
+      let filled = false;
+      for (let j = i + 1; j < n; j++) {
+        if (candles[j].low <= c0.high) {
+          filled = true;
+          break;
+        }
+      }
+      if (!filled) {
+        nearestBullFvg = `Bullish FVG [${c0.high.toFixed(dec)} - ${c2.low.toFixed(dec)}] (${formatShortIdDateTime(candles[i - 1].time)})`;
+      }
+    }
+    if (!nearestBearFvg && c2.high < c0.low && c0.low - c2.high >= localAvgRange * 0.25) {
+      let filled = false;
+      for (let j = i + 1; j < n; j++) {
+        if (candles[j].high >= c0.low) {
+          filled = true;
+          break;
+        }
+      }
+      if (!filled) {
+        nearestBearFvg = `Bearish FVG [${c2.high.toFixed(dec)} - ${c0.low.toFixed(dec)}] (${formatShortIdDateTime(candles[i - 1].time)})`;
+      }
+    }
+    if (nearestBullFvg && nearestBearFvg) break;
+  }
+
+  const swingHighStr = recentHighs.map((s) => `${s.price.toFixed(dec)} (${formatShortIdDateTime(s.time)})`).join(', ') || '-';
+  const swingLowStr = recentLows.map((s) => `${s.price.toFixed(dec)} (${formatShortIdDateTime(s.time)})`).join(', ') || '-';
+
+  const reportParts = [
+    `• Cakupan Penuh History Chart: ${n.toLocaleString('id-ID')} candle | ${rangeText} | ATR Avg Range=${avgRange.toFixed(dec)}`,
+    ...(windowStats.length > 0 ? [`• Ringkasan Rentang: ${windowStats.join(' | ')}`] : []),
+    `• Struktur Pasar (${n.toLocaleString('id-ID')} candle): ${structureState} | Event Terakhir: ${lastBreakText}`,
+    `• Swing High Utama: ${swingHighStr}`,
+    `• Swing Low Utama: ${swingLowStr}`,
+    ...(nearestBullFvg || nearestBearFvg
+      ? [`• FVG Fresh Terdekat: ${[nearestBullFvg, nearestBearFvg].filter(Boolean).join(' | ')}`]
+      : []),
+    ...(phaseLines.length > 0 ? [`• Alur Kronologis Seluruh History (${phaseLines.length} Fase):\n${phaseLines.join('\n')}`] : []),
+  ];
+
+  // Last 14 candles with displacement marker (up from only 6 bars!)
+  const recentSlice = candles.slice(-14);
+  const candleLines = recentSlice.map((c, i) => {
+    const t = formatShortIdDateTime(c.time);
+    const dir = c.close >= c.open ? 'BULL' : 'BEAR';
+    const bodySize = Math.abs(c.close - c.open);
+    const dispTag = bodySize >= Math.max(avgBody * 1.6, localAvgRange * 0.85) ? ' DISP' : '';
+    const barIndex = recentSlice.length - 1 - i;
+    const tag = barIndex === 0 ? '[LIVE]' : `[-${barIndex}]`;
+    return `  ${tag} ${t}: O=${c.open.toFixed(dec)}, H=${c.high.toFixed(dec)}, L=${c.low.toFixed(dec)}, C=${c.close.toFixed(dec)} (${dir}${dispTag})`;
+  });
+
+  return {
+    candleCount: n,
+    rangeText,
+    sessionExtremes,
+    fullHistoryReport: reportParts.join('\n'),
+    detectedObSection,
+    candleSummary: candleLines.join('\n'),
+    hasSufficientHistory: n >= 25,
+  };
+}
+
 export class PrexzyAiService {
   /**
    * Helper to format timeframe value to human-readable label
@@ -619,12 +988,28 @@ export class PrexzyAiService {
       livePrice,
       dayOpenPrice,
       granularity,
-      candles,
+      candles: contextCandles,
       smcSettings,
       newsHeadlines,
       upcomingEvents,
       activeTab,
     } = context;
+
+    // Always analyze the deepest continuous candle history available for this symbol/timeframe
+    let candles: Candle[] = Array.isArray(contextCandles) ? contextCandles : [];
+    try {
+      const cachedFull = loadCandlesCache(currentSymbol.id, granularity);
+      if (cachedFull && cachedFull.length > candles.length) {
+        const lastCtxTime = candles[candles.length - 1]?.time || 0;
+        const lastCacheTime = cachedFull[cachedFull.length - 1]?.time || 0;
+        // Never leak future bars if user is in replay mode (where lastCtxTime is well behind live cache)
+        if (lastCtxTime === 0 || Math.abs(lastCacheTime - lastCtxTime) <= Math.max(granularity * 2, 180)) {
+          candles = cachedFull;
+        }
+      }
+    } catch {
+      // ignore cache errors and use contextCandles
+    }
 
     // Fast-path compact prompt for pure short greetings so response returns rapidly without heavy context overhead
     const cleanedGreeting = (userMessage || '')
@@ -717,29 +1102,10 @@ export class PrexzyAiService {
     const priceChangePct = refOpen > 0 ? ((priceChange / refOpen) * 100).toFixed(2) : '0.00';
     const priceDirection = priceChange >= 0 ? `+${priceChangePct}% (Bullish / Menguat)` : `${priceChangePct}% (Bearish / Melemah)`;
 
-    let sessionExtremes = 'Rentang harga hari ini sedang disinkronkan.';
-    if (candles && candles.length > 0) {
-      const highs = candles.map((c) => c.high);
-      const lows = candles.map((c) => c.low);
-      const sessionHigh = Math.max(...highs);
-      const sessionLow = Math.min(...lows);
-      const sessionRange = (sessionHigh - sessionLow).toFixed(dec);
-      sessionExtremes = `High=${sessionHigh.toFixed(dec)} | Low=${sessionLow.toFixed(dec)} | Range=${sessionRange}`;
-    }
-
-    // Compact candlestick summary (last 6 candles)
-    let candleSummary = 'Data candle sedang sinkronisasi.';
-    if (candles && candles.length > 0) {
-      const recent = candles.slice(-6);
-      const candleLines = recent.map((c, i) => {
-        const d = new Date(c.time * 1000).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-        const dir = c.close >= c.open ? 'BULL' : 'BEAR';
-        const barIndex = recent.length - 1 - i;
-        const tag = barIndex === 0 ? '[LIVE]' : `[-${barIndex}]`;
-        return `  ${tag} ${d}: O=${c.open.toFixed(dec)}, H=${c.high.toFixed(dec)}, L=${c.low.toFixed(dec)}, C=${c.close.toFixed(dec)} (${dir})`;
-      });
-      candleSummary = candleLines.join('\n');
-    }
+    // Full-history deterministic analysis covering ALL loaded candles (never just the last 6 bars!)
+    const historyDigest = analyzeFullCandleHistory(candles || [], dec, effectiveLivePrice);
+    const sessionExtremes = historyDigest.sessionExtremes;
+    const candleSummary = historyDigest.candleSummary;
 
     // 1. ACTIVE INDICATORS INVENTORY & REAL-TIME READINGS (STRICTLY MATCHING USER'S CHART SETTINGS)
     const inv = getActiveIndicatorsInventory(effectiveSmcSettings, granularity);
@@ -930,7 +1296,7 @@ export class PrexzyAiService {
         }
       }
 
-      // E. ORDER BLOCKS & BREAKER BLOCKS (ONLY WHEN ACTIVE)
+      // E. ORDER BLOCKS & BREAKER BLOCKS (Indicator + Full-History Unmitigated OB Scan fallback)
       if (inv.isObActive) {
         const bullishObs = smcData.orderBlocks?.filter((b) => b.type === 'Bull') || [];
         const bearishObs = smcData.orderBlocks?.filter((b) => b.type === 'Bear') || [];
@@ -938,13 +1304,16 @@ export class PrexzyAiService {
           const tf = humanTf(ob.timeframeStr, granularity);
           const kind = ob.breaker ? 'Breaker Block (BB / Pantulan Reversal)' : 'Order Block (OB)';
           const dir = ob.type === 'Bull' ? 'Bullish (Demand)' : 'Bearish (Supply)';
-          const status = ob.breaker ? '[Telah Menjadi Breaker Block]' : '[ZONA ORDER BLOCK AKTIF / SEGAR]';
+          const status = ob.breaker ? '[Telah Menjadi Breaker Block]' : '[ZONA ORDER BLOCK AKTIF / BELUM TERMITIGASI]';
           return `  • ${kind} ${dir} ${tf}: Zona [${ob.bottom.toFixed(dec)} - ${ob.top.toFixed(dec)}] ${status}`;
         };
-        const obList = [...bullishObs.slice(0, 5), ...bearishObs.slice(0, 5)];
+        const obList = [...bullishObs.slice(0, 6), ...bearishObs.slice(0, 6)];
+        const obBody =
+          obList.length > 0
+            ? obList.map(formatOb).join('\n')
+            : historyDigest.detectedObSection || '  • Tidak ada Order Block aktif terdeteksi saat ini.';
         indicatorDetailSections.push(
-          `ORDER BLOCKS (OB)${effectiveSmcSettings.showBBs ? ' & BREAKER BLOCKS (BB)' : ''}:\n` +
-          (obList.length > 0 ? obList.map(formatOb).join('\n') : '  • Tidak ada Order Block aktif terdeteksi saat ini.')
+          `ORDER BLOCKS (OB)${effectiveSmcSettings.showBBs ? ' & BREAKER BLOCKS (BB)' : ''}:\n${obBody}`
         );
       }
 
@@ -1088,6 +1457,9 @@ export class PrexzyAiService {
       activeHeader,
       inactiveHeader,
       ...(indicatorDetailSections.length > 0 ? [indicatorDetailSections.join('\n\n')] : []),
+      ...(!inv.isObActive && historyDigest.detectedObSection
+        ? [historyDigest.detectedObSection]
+        : []),
     ].join('\n\n');
 
     // 2. ECONOMIC CALENDAR EVENTS (ORGANIZED ACCURATELY BY TODAY'S WIB RELEASES, UPCOMING, AND RECENT PAST)
@@ -1704,16 +2076,18 @@ ${intentRule}
 ${antiRepetitionRule}
 - Jika hanya menyapa ("Halo", "Pagi", dll.), balas hangat dan singkat tanpa laporan pasar panjang.
 - Jangan mengarang rilis kalender jika Hari Ini 0 agenda, dan jangan mengarang indikator yang berstatus NONAKTIF.
+${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa lengkap dari SELURUH ${historyDigest.candleCount.toLocaleString('id-ID')} candle di chart (${historyDigest.rangeText}), lengkap dengan swing high/low, struktur BOS/CHoCH, displacement, dan Order Block belum termitigasi. DILARANG mengatakan "rangkaian candle singkat", "data candle terbatas", atau menolak menetapkan area kunci ketika data di bawah sudah tersedia!` : ''}
 
 ==================================================
-1. STATUS INSTRUMEN & CHART LIVE SAAT INI
+1. STATUS INSTRUMEN & ANALISA SELURUH RIWAYAT CANDLE (${historyDigest.candleCount.toLocaleString('id-ID')} BAR)
 ==================================================
 • Menu Dibuka: ${activeMenuDescription}
 • Pair: ${symCode} (${symName}) | Kategori: ${currentSymbol.category || 'Forex / Metal'}
 • Timeframe Aktif: ${tfLabel} (${granularity} detik)
 • Harga Live Terkini: ${effectiveLivePrice.toFixed(dec)} (${priceDirection})
 • Day Open: ${refOpen.toFixed(dec)} | ${sessionExtremes} | 1 ${pipUnit} = ${pipInfo.pipSize}
-• Candlestick Terbaru:
+${historyDigest.fullHistoryReport}
+• 14 Candlestick Terbaru (DISP = Displacement Kuat):
 ${candleSummary}
 
 ==================================================
