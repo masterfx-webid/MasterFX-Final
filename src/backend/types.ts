@@ -34,6 +34,14 @@ export interface Env {
   MYSQL_PASSWORD?: string;
   MYSQL_SSL?: string;
   MYSQL_CA_CERT?: string;
+  HYPERDRIVE?: {
+    connectionString: string;
+    host: string;
+    port: number;
+    user: string;
+    password: string;
+    database: string;
+  };
   AUTH_KV?: {
     get: (key: string, type?: 'text' | 'json') => Promise<any>;
     put: (key: string, value: string) => Promise<void>;

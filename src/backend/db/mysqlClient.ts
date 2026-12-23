@@ -1,5 +1,6 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Env } from '../types';
-import { getNodeBuiltin, isNodeRuntime } from '../utils';
+import { getNodeBuiltin, isCloudflareWorkerRuntime, isNodeRuntime } from '../utils';
 import type {
   AppAnnouncement,
   AppPlatformSettings,
@@ -189,9 +190,57 @@ interface ResolvedMysqlConfig {
   caCert: string;
 }
 
+interface RequestMysqlScope {
+  conn: any | null;
+  configKey: string;
+  closed: boolean;
+}
+
+const mysqlRequestAls = new AsyncLocalStorage<RequestMysqlScope>();
+
+export async function runWithMysqlRequestScope<T>(
+  ctx: { waitUntil?: (promise: Promise<any>) => void } | undefined,
+  fn: () => Promise<T>
+): Promise<T> {
+  if (isNodeRuntime()) {
+    return fn();
+  }
+  const scope: RequestMysqlScope = {
+    conn: null,
+    configKey: '',
+    closed: false,
+  };
+  return mysqlRequestAls.run(scope, async () => {
+    try {
+      return await fn();
+    } finally {
+      scope.closed = true;
+      const activeConn = scope.conn;
+      scope.conn = null;
+      if (activeConn && typeof activeConn.end === 'function') {
+        const closeTask = Promise.resolve()
+          .then(() => activeConn.end())
+          .catch(() => {
+            try {
+              activeConn.destroy?.();
+            } catch {
+              // ignore
+            }
+          });
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(closeTask);
+        } else {
+          await closeTask;
+        }
+      }
+    }
+  });
+}
+
 let mysqlPool: any = null;
 let mysqlConfigKey = '';
 let mysqlSchemaReady = false;
+let mysqlSchemaReadyKey = '';
 let lastMysqlError: string | null = null;
 let lastMysqlServerVersion: string | null = null;
 let lastMysqlLatencyMs: number | null = null;
@@ -212,7 +261,7 @@ function readEnvVal(key: string, env?: Env): string {
 }
 
 export function resolveMysqlConfig(env?: Env): ResolvedMysqlConfig {
-  const rawUrl = readEnvVal('MYSQL_URL', env) || readEnvVal('DATABASE_URL', env);
+  const hyperdrive = env?.HYPERDRIVE;
   const sslEnv = (readEnvVal('MYSQL_SSL', env) || 'preferred').toLowerCase();
   const sslMode: 'preferred' | 'required' | 'disabled' =
     sslEnv === 'true' || sslEnv === '1' || sslEnv === 'required' || sslEnv === 'require'
@@ -221,6 +270,21 @@ export function resolveMysqlConfig(env?: Env): ResolvedMysqlConfig {
         ? 'disabled'
         : 'preferred';
   const caCert = readEnvVal('MYSQL_CA_CERT', env);
+
+  if (hyperdrive && hyperdrive.host && hyperdrive.database && hyperdrive.user) {
+    return {
+      configured: true,
+      host: String(hyperdrive.host).trim(),
+      port: Number(hyperdrive.port) || 3306,
+      database: String(hyperdrive.database).trim(),
+      user: String(hyperdrive.user).trim(),
+      password: String(hyperdrive.password || ''),
+      sslMode: sslMode === 'disabled' ? 'disabled' : 'preferred',
+      caCert,
+    };
+  }
+
+  const rawUrl = readEnvVal('MYSQL_URL', env) || readEnvVal('DATABASE_URL', env);
 
   if (rawUrl && /^mysql2?:\/\//i.test(rawUrl)) {
     try {
@@ -319,6 +383,7 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
     keepAliveInitialDelay: 10_000,
     timezone: 'Z',
     dateStrings: true,
+    disableEval: isCloudflareWorkerRuntime(),
     ssl: buildSslOption(cfg, forcePlain),
   });
 
@@ -337,22 +402,111 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
   return pool;
 }
 
+async function createAndVerifyWorkerConnection(
+  cfg: ResolvedMysqlConfig,
+  forcePlain: boolean
+): Promise<any> {
+  const mysql2 = await import(/* @vite-ignore */ 'mysql2/promise');
+  const conn = await mysql2.createConnection({
+    host: cfg.host,
+    port: cfg.port,
+    database: cfg.database,
+    user: cfg.user,
+    password: cfg.password,
+    connectTimeout: 6_000,
+    timezone: 'Z',
+    dateStrings: true,
+    // Cloudflare Workers blocks eval()/new Function() — static parser required
+    disableEval: true,
+    ssl: buildSslOption(cfg, forcePlain),
+  });
+
+  const start = Date.now();
+  const [rows] = await conn.query('SELECT VERSION() AS version');
+  lastMysqlLatencyMs = Date.now() - start;
+  if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
+    lastMysqlServerVersion = String((rows[0] as any).version);
+  }
+  return conn;
+}
+
 export async function getMysqlPool(
   env?: Env,
   options: { forceRetry?: boolean } = {}
 ): Promise<any | null> {
-  if (!isNodeRuntime()) return null;
-
   const cfg = resolveMysqlConfig(env);
   if (!cfg.configured) {
     mysqlAvailable = false;
     lastMysqlError =
-      'Variabel MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD belum dikonfigurasi di server.';
+      'Variabel MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD (atau HYPERDRIVE) belum dikonfigurasi di server.';
     lastMysqlCheckedAt = new Date().toISOString();
     return null;
   }
 
   const key = `${cfg.host}:${cfg.port}/${cfg.database}:${cfg.user}:${cfg.sslMode}`;
+
+  // Cloudflare Workers path: never reuse TCP sockets across requests
+  if (!isNodeRuntime()) {
+    const scope = mysqlRequestAls.getStore();
+    if (scope && !scope.closed && scope.conn && scope.configKey === key && !options.forceRetry) {
+      return scope.conn;
+    }
+
+    if (!options.forceRetry && Date.now() < retryBlockedUntil && mysqlConfigKey === key) {
+      return null;
+    }
+
+    if (scope && scope.conn && (scope.configKey !== key || options.forceRetry)) {
+      try {
+        await scope.conn.end();
+      } catch {
+        // ignore
+      }
+      scope.conn = null;
+    }
+
+    mysqlConfigKey = key;
+    lastMysqlCheckedAt = new Date().toISOString();
+
+    try {
+      let conn: any;
+      try {
+        conn = await createAndVerifyWorkerConnection(cfg, false);
+      } catch (sslErr) {
+        if (cfg.sslMode === 'preferred') {
+          conn = await createAndVerifyWorkerConnection(cfg, true);
+        } else {
+          throw sslErr;
+        }
+      }
+
+      mysqlAvailable = true;
+      lastMysqlError = null;
+      retryBlockedUntil = 0;
+
+      if (mysqlSchemaReadyKey !== key) {
+        try {
+          await ensureMysqlSchema(conn);
+          mysqlSchemaReadyKey = key;
+        } catch (ddlErr) {
+          console.warn('[MySQL][Worker] Schema sync skipped or partially failed:', sanitizeDbError(ddlErr));
+          mysqlSchemaReadyKey = key;
+        }
+      }
+
+      if (scope && !scope.closed) {
+        scope.conn = conn;
+        scope.configKey = key;
+      }
+      return conn;
+    } catch (err) {
+      mysqlAvailable = false;
+      lastMysqlError = sanitizeDbError(err);
+      retryBlockedUntil = Date.now() + 10_000;
+      return null;
+    }
+  }
+
   if (mysqlPool && mysqlAvailable && mysqlConfigKey === key && !options.forceRetry) {
     return mysqlPool;
   }
@@ -369,6 +523,7 @@ export async function getMysqlPool(
     }
     mysqlPool = null;
     mysqlSchemaReady = false;
+    mysqlSchemaReadyKey = '';
   }
 
   mysqlConfigKey = key;
@@ -391,8 +546,9 @@ export async function getMysqlPool(
     lastMysqlError = null;
     retryBlockedUntil = 0;
 
-    if (!mysqlSchemaReady) {
+    if (!mysqlSchemaReady || mysqlSchemaReadyKey !== key) {
       await ensureMysqlSchema(pool);
+      mysqlSchemaReadyKey = key;
     }
     return mysqlPool;
   } catch (err) {
@@ -638,7 +794,13 @@ export async function saveFallbackState(env?: Env): Promise<void> {
 
 export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> {
   const cfg = resolveMysqlConfig(env);
-  if (mysqlPool && mysqlAvailable) {
+  const activePool =
+    mysqlPool && mysqlAvailable
+      ? mysqlPool
+      : !isNodeRuntime() && cfg.configured
+        ? await getMysqlPool(env)
+        : null;
+  if (activePool && mysqlAvailable) {
     const tableNames = [
       'mfx_users',
       'mfx_sessions',
@@ -653,7 +815,7 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
     const tables: Array<{ name: string; rowCount: number }> = [];
     for (const table of tableNames) {
       try {
-        const [rows] = await mysqlPool.query(`SELECT COUNT(*) AS cnt FROM ${table}`);
+        const [rows] = await activePool.query(`SELECT COUNT(*) AS cnt FROM ${table}`);
         const cnt = Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
         tables.push({ name: table, rowCount: cnt });
       } catch {

@@ -1,5 +1,6 @@
 import { Env, ExecutionContext } from './types';
 import { corsHeaders, corsHeadersForRequest, jsonResponse, errorResponse } from './utils';
+import { runWithMysqlRequestScope } from './db/mysqlClient';
 
 import {
   handleBiquoteOhlc,
@@ -150,6 +151,10 @@ import {
 } from './routes/admin';
 
 export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionContext): Promise<Response> {
+  return runWithMysqlRequestScope(ctx, () => routeRequestInner(req, env, ctx));
+}
+
+async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext): Promise<Response> {
 
   const url = new URL(req.url);
   const pathname = url.pathname;

@@ -1080,6 +1080,13 @@ export async function verifyRoomSignals(
   roomId: string,
   options?: { force?: boolean; env?: Env }
 ): Promise<boolean> {
+  if (!isNodeRuntime()) {
+    return verifyRoomSignalsInternal(roomId, options).catch((err) => {
+      console.warn(`[SignalTracker][Worker] verifyRoomSignals error for ${roomId}:`, err);
+      return false;
+    });
+  }
+
   const existing = roomVerifyInFlight.get(roomId);
   if (existing) return existing;
 
@@ -1096,8 +1103,8 @@ export async function verifyRoomSignals(
   return task;
 }
 
-export async function verifyAllActiveRoomsSignals(): Promise<void> {
-  const pool = await getMysqlPool();
+export async function verifyAllActiveRoomsSignals(env?: Env): Promise<void> {
+  const pool = await getMysqlPool(env);
   const roomIds = [DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID];
   if (pool) {
     for (const roomId of roomIds) {
@@ -1111,7 +1118,7 @@ export async function verifyAllActiveRoomsSignals(): Promise<void> {
           return status !== 'tp' && status !== 'sl';
         });
         if (hasUnresolved) {
-          await verifyRoomSignals(roomId);
+          await verifyRoomSignals(roomId, { env });
         }
       } catch {
         // ignore transient DB error in background loop
@@ -1134,7 +1141,7 @@ export async function verifyAllActiveRoomsSignals(): Promise<void> {
       return status !== 'tp' && status !== 'sl';
     });
     if (hasUnresolved) {
-      await verifyRoomSignals(roomId);
+      await verifyRoomSignals(roomId, { env });
     }
   }
 }
@@ -1169,11 +1176,17 @@ export async function handleGetCommunityMessages(
 ): Promise<Response> {
   const roomId = sanitizeCommunityRoomId(url.searchParams.get('room'));
 
-  // Run authoritative backend verification before serving room state (non-blocking timeout 3.2s)
+  // Run authoritative backend verification before serving room state (non-blocking timeout 3.2s on Node; bounded 2s on Workers)
+  const verifyTimeoutMs = isNodeRuntime() ? 3200 : 2000;
+  let verifyTimer: ReturnType<typeof setTimeout> | null = null;
   await Promise.race([
     verifyRoomSignals(roomId, { env }),
-    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3200)),
-  ]);
+    new Promise<boolean>((resolve) => {
+      verifyTimer = setTimeout(() => resolve(false), verifyTimeoutMs);
+    }),
+  ]).finally(() => {
+    if (verifyTimer) clearTimeout(verifyTimer);
+  });
 
   const pool = await getMysqlPool(env);
   let room: CommunityRoomStore;

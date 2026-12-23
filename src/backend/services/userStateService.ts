@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import type { Env } from '../types';
 import { getNodeBuiltin, isNodeRuntime } from '../utils';
 import { getMysqlPool, loadFallbackState, saveFallbackState } from '../db/mysqlClient';
@@ -8,6 +7,10 @@ const MAX_STATE_KEYS = 260;
 const MAX_KEY_LENGTH = 120;
 const MAX_SINGLE_VALUE_BYTES = 700_000;
 const SCHEMA_VERSION = 1;
+const GCM_TAG_BYTES = 16;
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 const BLOCKED_KEY_EXACT = new Set<string>([
   'mfx_session',
@@ -46,9 +49,51 @@ export function isAllowedUserStateKey(rawKey: string): boolean {
   );
 }
 
-let cachedMasterKey: Buffer | null = null;
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
 
-async function resolveEncryptionKey(env?: Env): Promise<Buffer> {
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+let cachedFallbackRawKey: Uint8Array | null = null;
+let warnedMissingSecret = false;
+
+async function resolveRawKeyBytes(env?: Env): Promise<Uint8Array> {
   const envSecret =
     env?.VPS_CREDENTIAL_SECRET ||
     env?.AUTH_SESSION_SECRET ||
@@ -63,10 +108,14 @@ async function resolveEncryptionKey(env?: Env): Promise<Buffer> {
     '';
 
   if (typeof envSecret === 'string' && envSecret.trim().length >= 16) {
-    return crypto.createHash('sha256').update(`mfx-user-state:${envSecret.trim()}`, 'utf8').digest();
+    const digest = await globalThis.crypto.subtle.digest(
+      'SHA-256',
+      toArrayBuffer(textEncoder.encode(`mfx-user-state:${envSecret.trim()}`))
+    );
+    return new Uint8Array(digest);
   }
 
-  if (cachedMasterKey) return cachedMasterKey;
+  if (cachedFallbackRawKey) return cachedFallbackRawKey;
 
   if (isNodeRuntime()) {
     try {
@@ -78,27 +127,42 @@ async function resolveEncryptionKey(env?: Env): Promise<Buffer> {
         if (fs.existsSync(keyFile)) {
           const hex = String(fs.readFileSync(keyFile, 'utf8')).trim();
           if (/^[0-9a-f]{64}$/i.test(hex)) {
-            cachedMasterKey = Buffer.from(hex, 'hex');
-            return cachedMasterKey;
+            cachedFallbackRawKey = hexToBytes(hex);
+            return cachedFallbackRawKey;
           }
         }
         if (!fs.existsSync(dataDir)) {
           fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
         }
-        const generated = crypto.randomBytes(32);
+        const generated = globalThis.crypto.getRandomValues(new Uint8Array(32));
         const tmp = `${keyFile}.tmp.${process.pid}`;
-        fs.writeFileSync(tmp, generated.toString('hex'), { mode: 0o600 });
+        fs.writeFileSync(tmp, bytesToHex(generated), { mode: 0o600 });
         fs.renameSync(tmp, keyFile);
-        cachedMasterKey = generated;
-        return cachedMasterKey;
+        cachedFallbackRawKey = generated;
+        return cachedFallbackRawKey;
       }
     } catch {
-      // fall through to in-memory key
+      // fall through to volatile key
     }
+  } else if (!warnedMissingSecret) {
+    warnedMissingSecret = true;
+    console.warn(
+      '[UserState] AUTH_SESSION_SECRET / VPS_CREDENTIAL_SECRET belum diset di Cloudflare Workers; atur secret agar enkripsi state tetap konsisten antar deploy.'
+    );
   }
 
-  cachedMasterKey = crypto.randomBytes(32);
-  return cachedMasterKey;
+  cachedFallbackRawKey = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  return cachedFallbackRawKey;
+}
+
+async function importAesKey(rawKey: Uint8Array, usage: KeyUsage[]): Promise<CryptoKey> {
+  return globalThis.crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(rawKey),
+    { name: 'AES-GCM', length: 256 },
+    false,
+    usage
+  );
 }
 
 interface EncryptedEnvelope {
@@ -113,18 +177,24 @@ async function encryptStateMap(
   stateMap: Record<string, string>,
   env?: Env
 ): Promise<string> {
-  const key = await resolveEncryptionKey(env);
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const plaintext = Buffer.from(JSON.stringify(stateMap), 'utf8');
-  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  const tag = cipher.getAuthTag();
+  const rawKey = await resolveRawKeyBytes(env);
+  const cryptoKey = await importAesKey(rawKey, ['encrypt']);
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const plaintext = textEncoder.encode(JSON.stringify(stateMap));
+  const encryptedBuf = await globalThis.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: toArrayBuffer(iv), tagLength: GCM_TAG_BYTES * 8 },
+    cryptoKey,
+    toArrayBuffer(plaintext)
+  );
+  const combined = new Uint8Array(encryptedBuf);
+  const cipherBytes = combined.subarray(0, combined.length - GCM_TAG_BYTES);
+  const tagBytes = combined.subarray(combined.length - GCM_TAG_BYTES);
   const envelope: EncryptedEnvelope = {
     v: 1,
     alg: 'aes-256-gcm',
-    iv: iv.toString('base64'),
-    tag: tag.toString('base64'),
-    data: encrypted.toString('base64'),
+    iv: bytesToBase64(iv),
+    tag: bytesToBase64(tagBytes),
+    data: bytesToBase64(cipherBytes),
   };
   return JSON.stringify(envelope);
 }
@@ -138,20 +208,22 @@ async function decryptStateMap(
     const parsed = JSON.parse(ciphertext);
     if (!parsed || typeof parsed !== 'object') return {};
 
-    // Support encrypted envelope
+    // Support encrypted envelope (100% compatible with both Node node:crypto and Web Crypto AES-256-GCM)
     if (parsed.alg === 'aes-256-gcm' && parsed.iv && parsed.tag && parsed.data) {
-      const key = await resolveEncryptionKey(env);
-      const decipher = crypto.createDecipheriv(
-        'aes-256-gcm',
-        key,
-        Buffer.from(String(parsed.iv), 'base64')
+      const rawKey = await resolveRawKeyBytes(env);
+      const cryptoKey = await importAesKey(rawKey, ['decrypt']);
+      const iv = base64ToBytes(String(parsed.iv));
+      const cipherBytes = base64ToBytes(String(parsed.data));
+      const tagBytes = base64ToBytes(String(parsed.tag));
+      const combined = new Uint8Array(cipherBytes.length + tagBytes.length);
+      combined.set(cipherBytes, 0);
+      combined.set(tagBytes, cipherBytes.length);
+      const decryptedBuf = await globalThis.crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: toArrayBuffer(iv), tagLength: GCM_TAG_BYTES * 8 },
+        cryptoKey,
+        toArrayBuffer(combined)
       );
-      decipher.setAuthTag(Buffer.from(String(parsed.tag), 'base64'));
-      const decrypted = Buffer.concat([
-        decipher.update(Buffer.from(String(parsed.data), 'base64')),
-        decipher.final(),
-      ]).toString('utf8');
-      const obj = JSON.parse(decrypted);
+      const obj = JSON.parse(textDecoder.decode(new Uint8Array(decryptedBuf)));
       return sanitizeIncomingStateMap(obj).state;
     }
 
@@ -177,7 +249,7 @@ export function sanitizeIncomingStateMap(raw: unknown): {
     if (count >= MAX_STATE_KEYS) break;
     if (!isAllowedUserStateKey(rawKey)) continue;
     if (typeof rawVal !== 'string') continue;
-    const byteLen = Buffer.byteLength(rawVal, 'utf8');
+    const byteLen = textEncoder.encode(rawVal).byteLength;
     if (byteLen > MAX_SINGLE_VALUE_BYTES) continue;
     if (totalBytes + byteLen > MAX_TOTAL_STATE_BYTES) break;
     out[rawKey] = rawVal;
