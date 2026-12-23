@@ -43,6 +43,7 @@ import { flushDirtyUserState } from '../services/userStateSync';
 import { notificationService } from '../services/notificationService';
 import {
   fetchServerStatuses,
+  reportServerLimitDown,
   SERVER_STATUS_UPDATED_EVENT,
   type ServerStatusItem,
   type ServerStatusResponse,
@@ -350,6 +351,20 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
       if (data.type === 'MFX_BRIDGE_AUTH_LOGOUT') {
         if (event.origin && event.origin === serverOrigin && isTrustedMasterFxOrigin(event.origin)) {
           onRelayAuthLogout?.(server.id);
+        }
+        return;
+      }
+
+      if (data.type === 'MFX_BRIDGE_REPORT_SERVER_DOWN') {
+        if (event.origin && event.origin === serverOrigin && isTrustedMasterFxOrigin(event.origin)) {
+          void reportServerLimitDown({
+            domain: server.host,
+            httpStatus: typeof data.httpStatus === 'number' ? data.httpStatus : 429,
+            errorCode: data.errorCode ?? null,
+            reason: typeof data.reason === 'string' ? data.reason : `Limit Cloudflare Workers (${server.host})`,
+            creditExhausted: data.creditExhausted !== false,
+            viaHostRelay: true,
+          });
         }
         return;
       }

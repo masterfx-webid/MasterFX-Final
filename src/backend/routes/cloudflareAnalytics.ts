@@ -1,8 +1,9 @@
 import { Env, ExecutionContext } from '../types';
 import { errorResponse, isCloudflareWorkerRuntime, jsonResponse } from '../utils';
 import {
+  getServerDomainById,
   getServerLabelById,
-  resolveServerIdFromHostname,
+  resolveServerIdFromRequest,
   upsertServerStatusToDb,
 } from './serverStatus';
 
@@ -944,10 +945,12 @@ export async function handleCloudflareUsage(
   ) {
     const enrichedHit = enrichUsageHealth(cachedUsage.payload);
     if (enrichedHit.isDown) {
-      const serverId = resolveServerIdFromHostname(url.hostname);
+      const serverId = resolveServerIdFromRequest(req, url);
+      const domain = getServerDomainById(serverId);
       const dbWrite = upsertServerStatusToDb(
         {
           serverId,
+          domain,
           label: getServerLabelById(serverId),
           status: 'down',
           isDown: true,
@@ -957,7 +960,7 @@ export async function handleCloudflareUsage(
           quotaLimit: enrichedHit.quotaLimit,
           remainingPercent: enrichedHit.remainingPercent,
           httpStatus: 200,
-          reason: enrichedHit.creditExhausted ? 'Kredit habis' : 'Down',
+          reason: enrichedHit.creditExhausted ? `Limit Cloudflare Workers (${domain})` : 'Down',
           latencyMs: null,
           checkedAt: enrichedHit.syncedAt || new Date().toISOString(),
         },
@@ -997,10 +1000,12 @@ export async function handleCloudflareUsage(
           if (validWindow && edgeJson) {
             const enrichedEdge = enrichUsageHealth(edgeJson);
             if (enrichedEdge.isDown) {
-              const serverId = resolveServerIdFromHostname(url.hostname);
+              const serverId = resolveServerIdFromRequest(req, url);
+              const domain = getServerDomainById(serverId);
               const dbWrite = upsertServerStatusToDb(
                 {
                   serverId,
+                  domain,
                   label: getServerLabelById(serverId),
                   status: 'down',
                   isDown: true,
@@ -1010,7 +1015,7 @@ export async function handleCloudflareUsage(
                   quotaLimit: enrichedEdge.quotaLimit,
                   remainingPercent: enrichedEdge.remainingPercent,
                   httpStatus: 200,
-                  reason: enrichedEdge.creditExhausted ? 'Kredit habis' : 'Down',
+                  reason: enrichedEdge.creditExhausted ? `Limit Cloudflare Workers (${domain})` : 'Down',
                   latencyMs: null,
                   checkedAt: enrichedEdge.syncedAt || new Date().toISOString(),
                 },
@@ -1071,10 +1076,12 @@ export async function handleCloudflareUsage(
         payload,
       };
 
-      const serverId = resolveServerIdFromHostname(url.hostname);
+      const serverId = resolveServerIdFromRequest(req, url);
+      const domain = getServerDomainById(serverId);
       const dbWritePromise = upsertServerStatusToDb(
         {
           serverId,
+          domain,
           label: getServerLabelById(serverId),
           status: payload.isDown ? 'down' : 'online',
           isDown: Boolean(payload.isDown),
@@ -1084,7 +1091,7 @@ export async function handleCloudflareUsage(
           quotaLimit: payload.quotaLimit,
           remainingPercent: payload.remainingPercent,
           httpStatus: 200,
-          reason: payload.creditExhausted ? 'Kredit habis' : 'Normal',
+          reason: payload.creditExhausted ? `Limit Cloudflare Workers (${domain})` : 'Normal',
           latencyMs: null,
           checkedAt: payload.syncedAt || new Date().toISOString(),
         },
@@ -1139,10 +1146,12 @@ export async function handleCloudflareUsage(
       errMsg.includes('quota') ||
       errMsg.includes('exceeded');
     if (isQuotaErr) {
-      const serverId = resolveServerIdFromHostname(url.hostname);
+      const serverId = resolveServerIdFromRequest(req, url);
+      const domain = getServerDomainById(serverId);
       const dbWrite = upsertServerStatusToDb(
         {
           serverId,
+          domain,
           label: getServerLabelById(serverId),
           status: 'down',
           isDown: true,
@@ -1152,7 +1161,7 @@ export async function handleCloudflareUsage(
           quotaLimit,
           remainingPercent: 0,
           httpStatus: 429,
-          reason: 'Kredit habis',
+          reason: `Limit Cloudflare Workers (${domain})`,
           latencyMs: null,
           checkedAt: new Date().toISOString(),
         },

@@ -131,6 +131,7 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
 
   `CREATE TABLE IF NOT EXISTS mfx_server_status (
     server_id VARCHAR(32) NOT NULL PRIMARY KEY,
+    domain VARCHAR(120) NULL,
     label VARCHAR(64) NOT NULL,
     status ENUM('online','down','unknown') NOT NULL DEFAULT 'unknown',
     is_down TINYINT(1) NOT NULL DEFAULT 0,
@@ -607,6 +608,14 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
       if (Array.isArray(legacyColRows) && Number((legacyColRows[0] as any)?.cnt || 0) > 0) {
         await pool.query(`ALTER TABLE mfx_users DROP COLUMN ${legacyCol}`);
       }
+    }
+
+    const [statusDomainColRows] = await pool.query(
+      `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_server_status' AND COLUMN_NAME = 'domain'`
+    );
+    if (Array.isArray(statusDomainColRows) && Number((statusDomainColRows[0] as any)?.cnt || 0) === 0) {
+      await pool.query(`ALTER TABLE mfx_server_status ADD COLUMN domain VARCHAR(120) NULL AFTER server_id`);
     }
 
     const [roleColRows] = await pool.query(

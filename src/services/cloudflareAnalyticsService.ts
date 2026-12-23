@@ -1,3 +1,9 @@
+import {
+  isRunningInHostBridgeIframe,
+  MASTERFX_SERVERS,
+  reportChildServerDownToHost,
+} from './serverBridgeService';
+
 export interface CloudflareUsageData {
   ok: boolean;
   configured: boolean;
@@ -34,6 +40,7 @@ export interface CloudflareUsageData {
 
 export interface ServerStatusItem {
   serverId: 'home' | 'server-1' | 'server-2' | 'server-3' | 'server-4';
+  domain?: string;
   label: string;
   status: 'online' | 'down' | 'unknown';
   isDown: boolean;
@@ -100,11 +107,227 @@ function isRateLimitBody(text: string): boolean {
   return (
     lower.includes('temporarily rate limited') ||
     lower.includes('error 1027') ||
+    lower.includes('code":1027') ||
+    lower.includes('error 1101') ||
+    lower.includes('error 1102') ||
     lower.includes('daily request limit') ||
     lower.includes('exceeded the daily') ||
+    lower.includes('exceeded resource') ||
+    lower.includes('exceeded cpu') ||
+    lower.includes('worker threw exception') ||
     lower.includes('worker exceeded') ||
+    lower.includes('quota exceeded') ||
     lower.includes('kredit habis')
   );
+}
+
+function extractCloudflareErrorCode(text: string): string | null {
+  const match = text.match(/\b(?:error\s*|code["']?\s*:\s*)(1027|1101|1102)\b/i);
+  return match ? match[1] : null;
+}
+
+const REPORT_ENDPOINT_ORIGINS = [
+  'https://masterfx.web.id',
+  ...MASTERFX_SERVERS.map((s) => s.url),
+];
+
+const reportCooldownByDomain = new Map<string, number>();
+let rawFetchRef: typeof window.fetch | null = null;
+let fetchObserverInstalled = false;
+
+function normalizeClientDomain(raw: string | null | undefined): string {
+  const cleaned = String(raw || '').trim().toLowerCase().replace(/^www\./, '');
+  if (!cleaned) return '';
+  try {
+    if (cleaned.includes('://')) {
+      return new URL(cleaned).hostname.toLowerCase().replace(/^www\./, '');
+    }
+  } catch {
+    return '';
+  }
+  return cleaned.split('/')[0].split(':')[0];
+}
+
+function isKnownMasterFxDomain(domain: string): boolean {
+  if (!domain) return false;
+  if (domain === 'masterfx.web.id') return true;
+  return MASTERFX_SERVERS.some((s) => s.host.toLowerCase() === domain);
+}
+
+export interface ReportServerLimitPayload {
+  domain: string;
+  httpStatus?: number | null;
+  errorCode?: string | number | null;
+  reason?: string;
+  creditExhausted?: boolean;
+  viaHostRelay?: boolean;
+}
+
+export async function reportServerLimitDown(
+  payload: ReportServerLimitPayload
+): Promise<ServerStatusResponse | null> {
+  if (typeof window === 'undefined') return null;
+  const domain = normalizeClientDomain(payload.domain || window.location.hostname);
+  if (!domain || !isKnownMasterFxDomain(domain)) return null;
+
+  const now = Date.now();
+  const prevMs = reportCooldownByDomain.get(domain) || 0;
+  if (now - prevMs < 15_000) return null;
+  reportCooldownByDomain.set(domain, now);
+
+  const creditExhausted = payload.creditExhausted !== false;
+  const reason =
+    payload.reason ||
+    (creditExhausted
+      ? `Limit Cloudflare Workers (${domain})`
+      : `Server down (${domain})`);
+
+  // If running inside a bridged iframe and this report is for the iframe's own domain,
+  // relay immediately to the healthy parent host so it can persist to DB even if this Worker is blocked.
+  if (
+    !payload.viaHostRelay &&
+    isRunningInHostBridgeIframe() &&
+    domain === normalizeClientDomain(window.location.hostname)
+  ) {
+    reportChildServerDownToHost({
+      domain,
+      httpStatus: payload.httpStatus ?? null,
+      errorCode: payload.errorCode ?? null,
+      reason,
+      creditExhausted,
+    });
+  }
+
+  // Immediately update local UI if the failing domain is the current domain
+  if (domain === normalizeClientDomain(window.location.hostname) && creditExhausted) {
+    const downPayload = buildDownUsageFallback(
+      `Limit Cloudflare Workers pada ${domain}. Silakan pindah ke server lain yang Online.`
+    );
+    window.dispatchEvent(new CustomEvent(CLOUDFLARE_USAGE_UPDATED_EVENT, { detail: downPayload }));
+  }
+
+  const doFetch = rawFetchRef || window.fetch.bind(window);
+  const bodyJson = JSON.stringify({
+    domain,
+    httpStatus: payload.httpStatus ?? null,
+    errorCode: payload.errorCode ?? null,
+    reason,
+    creditExhausted,
+  });
+
+  // Try same-origin first unless we already know the current domain itself is blocked by Workers
+  const currentDomain = normalizeClientDomain(window.location.hostname);
+  const candidateUrls: string[] = [];
+  if (domain !== currentDomain || payload.httpStatus !== 429) {
+    candidateUrls.push('/api/servers/status/report');
+  }
+  for (const origin of REPORT_ENDPOINT_ORIGINS) {
+    const originHost = normalizeClientDomain(origin);
+    if (!originHost || originHost === domain) continue;
+    candidateUrls.push(`${origin}/api/servers/status/report`);
+  }
+  if (domain === currentDomain && payload.httpStatus === 429) {
+    candidateUrls.push('/api/servers/status/report');
+  }
+
+  for (const targetUrl of candidateUrls) {
+    try {
+      const res = await doFetch(targetUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: bodyJson,
+        cache: 'no-store',
+      });
+      if (!res.ok) continue;
+      const data = (await res.json().catch(() => null)) as ServerStatusResponse | null;
+      if (data && Array.isArray(data.servers)) {
+        window.dispatchEvent(new CustomEvent(SERVER_STATUS_UPDATED_EVENT, { detail: data }));
+        return data;
+      }
+    } catch {
+      // Try next healthy server origin
+    }
+  }
+
+  return null;
+}
+
+export function installCloudflareLimitFetchObserver(): void {
+  if (typeof window === 'undefined' || fetchObserverInstalled) return;
+  if (typeof window.fetch !== 'function') return;
+  fetchObserverInstalled = true;
+  const originalFetch = window.fetch.bind(window);
+  rawFetchRef = originalFetch;
+
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const response = await originalFetch(input, init);
+    try {
+      const rawUrl =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      const parsed = new URL(rawUrl, window.location.origin);
+      const isSameOriginApi =
+        parsed.origin === window.location.origin &&
+        parsed.pathname.startsWith('/api/') &&
+        !parsed.pathname.startsWith('/api/servers/status/report');
+
+      if (isSameOriginApi) {
+        const currentDomain = normalizeClientDomain(window.location.hostname);
+        if (response.status === 429) {
+          void response
+            .clone()
+            .text()
+            .then((text) => {
+              const code = extractCloudflareErrorCode(text);
+              void reportServerLimitDown({
+                domain: currentDomain,
+                httpStatus: 429,
+                errorCode: code,
+                reason: code
+                  ? `Limit Cloudflare Workers Error ${code} (${currentDomain})`
+                  : `Limit Cloudflare Workers HTTP 429 (${currentDomain})`,
+                creditExhausted: true,
+              });
+            })
+            .catch(() => {
+              void reportServerLimitDown({
+                domain: currentDomain,
+                httpStatus: 429,
+                reason: `Limit Cloudflare Workers HTTP 429 (${currentDomain})`,
+                creditExhausted: true,
+              });
+            });
+        } else if (response.status >= 500 || response.status === 403 || response.status === 530) {
+          void response
+            .clone()
+            .text()
+            .then((text) => {
+              if (!isRateLimitBody(text)) return;
+              const code = extractCloudflareErrorCode(text);
+              void reportServerLimitDown({
+                domain: currentDomain,
+                httpStatus: response.status,
+                errorCode: code,
+                reason: code
+                  ? `Limit Cloudflare Workers Error ${code} (${currentDomain})`
+                  : `Limit Cloudflare Workers (${currentDomain})`,
+                creditExhausted: true,
+              });
+            })
+            .catch(() => {});
+        }
+      }
+    } catch {
+      // Never break normal fetches
+    }
+    return response;
+  };
 }
 
 export function isCloudflareCreditExhausted(
@@ -149,6 +372,17 @@ export async function fetchCloudflareUsage(
   if (!res.ok) {
     const raw = await res.text().catch(() => '');
     if (res.status === 429 || isRateLimitBody(raw)) {
+      const domain = typeof window !== 'undefined' ? window.location.hostname : '';
+      const code = extractCloudflareErrorCode(raw);
+      void reportServerLimitDown({
+        domain,
+        httpStatus: res.status,
+        errorCode: code,
+        reason: code
+          ? `Limit Cloudflare Workers Error ${code} (${domain})`
+          : `Limit Cloudflare Workers (${domain})`,
+        creditExhausted: true,
+      });
       const downPayload = buildDownUsageFallback('Kredit habis / server sedang down.');
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(CLOUDFLARE_USAGE_UPDATED_EVENT, { detail: downPayload }));
@@ -164,6 +398,17 @@ export async function fetchCloudflareUsage(
     data = JSON.parse(rawText) as CloudflareUsageData;
   } catch {
     if (isRateLimitBody(rawText)) {
+      const domain = typeof window !== 'undefined' ? window.location.hostname : '';
+      const code = extractCloudflareErrorCode(rawText);
+      void reportServerLimitDown({
+        domain,
+        httpStatus: res.status,
+        errorCode: code,
+        reason: code
+          ? `Limit Cloudflare Workers Error ${code} (${domain})`
+          : `Limit Cloudflare Workers (${domain})`,
+        creditExhausted: true,
+      });
       const downPayload = buildDownUsageFallback('Kredit habis / server sedang down.');
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(CLOUDFLARE_USAGE_UPDATED_EVENT, { detail: downPayload }));
@@ -171,6 +416,15 @@ export async function fetchCloudflareUsage(
       return downPayload;
     }
     throw new Error('Respons analitik penggunaan tidak valid');
+  }
+
+  if (isCloudflareCreditExhausted(data) && typeof window !== 'undefined') {
+    void reportServerLimitDown({
+      domain: window.location.hostname,
+      httpStatus: 200,
+      reason: `Limit Cloudflare Workers (${window.location.hostname})`,
+      creditExhausted: true,
+    });
   }
 
   if (typeof window !== 'undefined') {

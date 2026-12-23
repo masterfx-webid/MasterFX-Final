@@ -8,6 +8,7 @@ import {
   isRunningInHostBridgeIframe,
   waitForHostBridgeHandshake,
 } from './services/serverBridgeService';
+import { installCloudflareLimitFetchObserver } from './services/cloudflareAnalyticsService';
 import './index.css';
 
 // Register unified synchronous Service Worker (works in both DEV with hmr:false and PROD IIFE)
@@ -106,6 +107,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 
 async function bootstrap() {
   if (typeof window !== 'undefined') {
+    installCloudflareLimitFetchObserver();
     if (isRunningInHostBridgeIframe()) {
       await waitForHostBridgeHandshake(1800);
       installChildStorageBridge();

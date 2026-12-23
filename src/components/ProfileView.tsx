@@ -526,6 +526,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         key={srv.id}
                         type="button"
                         aria-pressed={isActive}
+                        title={`${srv.label} (${st?.domain || srv.host})${isDown && st?.reason ? ` · ${st.reason}` : ''}`}
                         onClick={() => {
                           if (isActive) {
                             window.location.reload();

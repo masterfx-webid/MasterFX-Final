@@ -1,6 +1,13 @@
 import type { Env, ExecutionContext } from '../types';
 import { getMysqlPool, loadFallbackState, saveFallbackState } from '../db/mysqlClient';
-import { errorResponse, isNodeRuntime, jsonResponse } from '../utils';
+import {
+  corsHeadersForStatusReport,
+  errorResponse,
+  isNodeRuntime,
+  isTrustedMasterFxRequestOrigin,
+  jsonResponse,
+} from '../utils';
+import { getAuthenticatedUserDetailed } from '../services/authService';
 
 export type ServerId = 'home' | 'server-1' | 'server-2' | 'server-3' | 'server-4';
 export type ServerHealthState = 'online' | 'down' | 'unknown';
@@ -53,13 +60,20 @@ const SERVER_LABEL_BY_ID = new Map<string, string>(
   SERVER_TARGETS.map((t) => [t.id, t.label])
 );
 
-const PROBE_TIMEOUT_MS = 5_000;
+const SERVER_DOMAIN_BY_ID = new Map<ServerId, string>(
+  SERVER_TARGETS.map((t) => [t.id, t.probeHost])
+);
+
+const PROBE_TIMEOUT_MS = 6_000;
 const DB_FRESH_TTL_MS = 10_000;
 const FORCE_REFRESH_COOLDOWN_MS = 3_000;
+const REPORT_COOLDOWN_MS = 4_000;
 const MONITOR_INTERVAL_MS = 15_000;
+const CONSECUTIVE_TRANSIENT_FAILURES_FOR_DOWN = 2;
 
 export interface ServerStatusRecord {
   serverId: ServerId;
+  domain: string;
   label: string;
   status: ServerHealthState;
   isDown: boolean;
@@ -77,6 +91,7 @@ export interface ServerStatusRecord {
 
 const CREATE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS mfx_server_status (
   server_id VARCHAR(32) NOT NULL PRIMARY KEY,
+  domain VARCHAR(120) NULL,
   label VARCHAR(64) NOT NULL,
   status ENUM('online','down','unknown') NOT NULL DEFAULT 'unknown',
   is_down TINYINT(1) NOT NULL DEFAULT 0,
@@ -95,6 +110,7 @@ const CREATE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS mfx_server_status (
 
 const UPSERT_SQL = `INSERT INTO mfx_server_status (
   server_id,
+  domain,
   label,
   status,
   is_down,
@@ -108,8 +124,9 @@ const UPSERT_SQL = `INSERT INTO mfx_server_status (
   latency_ms,
   checked_at,
   updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
+  domain = VALUES(domain),
   label = VALUES(label),
   status = VALUES(status),
   is_down = VALUES(is_down),
@@ -127,6 +144,8 @@ ON DUPLICATE KEY UPDATE
 // Plain JSON in-memory mirror used only as fallback if MySQL is briefly unreachable
 // or to enforce short force-refresh cooldown inside a single isolate (no I/O handles).
 const memoryStatusMap = new Map<ServerId, ServerStatusRecord>();
+const consecutiveTransientFailures = new Map<ServerId, number>();
+const lastReportAtByKey = new Map<string, number>();
 let lastBulkProbeAtMs = 0;
 let lastDbSyncAtIso: string | null = null;
 let tableEnsured = false;
@@ -136,10 +155,48 @@ let monitorTimer: ReturnType<typeof setInterval> | null = null;
 let monitorRunning = false;
 let monitorTick = 0;
 
+export function normalizeDomainHost(rawDomain: string | null | undefined): string {
+  const input = String(rawDomain || '').trim().toLowerCase();
+  if (!input) return '';
+  let candidate = input;
+  if (candidate.includes('://')) {
+    try {
+      candidate = new URL(candidate).hostname.toLowerCase();
+    } catch {
+      return '';
+    }
+  } else {
+    candidate = candidate.split('/')[0].split('?')[0].split('#')[0].split(':')[0];
+  }
+  candidate = candidate.replace(/^www\./, '').trim();
+  // Strict hostname characters only
+  if (!/^[a-z0-9.-]+$/.test(candidate) || candidate.length > 120) return '';
+  return candidate;
+}
+
+export function lookupServerTargetByDomain(rawDomain: string | null | undefined): ServerTarget | null {
+  const clean = normalizeDomainHost(rawDomain);
+  if (!clean) return null;
+  return SERVER_TARGETS.find((t) => t.probeHost === clean) || null;
+}
+
 export function resolveServerIdFromHostname(hostname: string | null | undefined): ServerId {
-  const clean = String(hostname || '').trim().toLowerCase().replace(/^www\./, '');
-  const matched = SERVER_TARGETS.find((t) => t.probeHost === clean);
+  const matched = lookupServerTargetByDomain(hostname);
   return matched ? matched.id : 'home';
+}
+
+export function resolveServerIdFromRequest(req: Request, url: URL): ServerId {
+  const forwardedHost = (req.headers.get('x-forwarded-host') || '').split(',')[0].trim();
+  const hostHeader = (req.headers.get('host') || '').trim();
+  for (const candidate of [forwardedHost, hostHeader, url.hostname]) {
+    const matched = lookupServerTargetByDomain(candidate);
+    if (matched) return matched.id;
+  }
+  return 'home';
+}
+
+export function getServerDomainById(serverId: ServerId): string {
+  return SERVER_DOMAIN_BY_ID.get(serverId) || 'masterfx.web.id';
 }
 
 export function getServerLabelById(serverId: ServerId): string {
@@ -224,6 +281,13 @@ async function ensureServerStatusTable(pool: any): Promise<void> {
   if (tableEnsured) return;
   try {
     await pool.query(CREATE_TABLE_SQL);
+    const [domainColRows] = await pool.query(
+      `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_server_status' AND COLUMN_NAME = 'domain'`
+    );
+    if (Array.isArray(domainColRows) && Number((domainColRows[0] as any)?.cnt || 0) === 0) {
+      await pool.query(`ALTER TABLE mfx_server_status ADD COLUMN domain VARCHAR(120) NULL AFTER server_id`);
+    }
     tableEnsured = true;
   } catch {
     // non-fatal if privileges restrict DDL after initial sync
@@ -234,8 +298,10 @@ export async function upsertServerStatusToDb(
   record: ServerStatusRecord,
   env?: Env
 ): Promise<boolean> {
+  const domain = normalizeDomainHost(record.domain) || getServerDomainById(record.serverId);
   const normalized: ServerStatusRecord = {
     serverId: record.serverId,
+    domain,
     label: getServerLabelById(record.serverId),
     status: record.status,
     isDown: Boolean(record.isDown || record.status === 'down' || record.creditExhausted),
@@ -268,6 +334,7 @@ export async function upsertServerStatusToDb(
     const nowMysql = toMysqlDateTimeUtc(nowIso);
     await pool.execute(UPSERT_SQL, [
       normalized.serverId,
+      normalized.domain,
       normalized.label,
       normalized.status,
       normalized.isDown ? 1 : 0,
@@ -312,7 +379,11 @@ async function upsertManyServerStatusesToDb(
   const nowIso = new Date().toISOString();
   const nowMysql = toMysqlDateTimeUtc(nowIso);
   for (const rec of records) {
-    memoryStatusMap.set(rec.serverId, { ...rec, updatedAt: nowIso });
+    memoryStatusMap.set(rec.serverId, {
+      ...rec,
+      domain: normalizeDomainHost(rec.domain) || getServerDomainById(rec.serverId),
+      updatedAt: nowIso,
+    });
   }
   try {
     const pool = await getMysqlPool(env);
@@ -325,6 +396,7 @@ async function upsertManyServerStatusesToDb(
       records.map((rec) =>
         pool.execute(UPSERT_SQL, [
           rec.serverId,
+          normalizeDomainHost(rec.domain) || getServerDomainById(rec.serverId),
           getServerLabelById(rec.serverId),
           rec.isDown ? 'down' : rec.status,
           rec.isDown ? 1 : 0,
@@ -358,7 +430,7 @@ async function readServerStatusesFromDb(env?: Env): Promise<{
     if (pool) {
       await ensureServerStatusTable(pool);
       const [dbRows] = await pool.query(
-        `SELECT server_id, label, status, is_down, credit_exhausted,
+        `SELECT server_id, domain, label, status, is_down, credit_exhausted,
                 remaining_count, used_count, quota_limit, remaining_percent,
                 http_status, reason, latency_ms, checked_at, updated_at
          FROM mfx_server_status`
@@ -371,6 +443,7 @@ async function readServerStatusesFromDb(env?: Env): Promise<{
           const isDown = Boolean(Number(row.is_down) || row.status === 'down' || Number(row.credit_exhausted));
           const rec: ServerStatusRecord = {
             serverId: id,
+            domain: normalizeDomainHost(row.domain) || getServerDomainById(id),
             label: getServerLabelById(id),
             status: isDown ? 'down' : row.status === 'online' ? 'online' : 'unknown',
             isDown,
@@ -407,6 +480,7 @@ async function readServerStatusesFromDb(env?: Env): Promise<{
           const isDown = Boolean((val as any).isDown || (val as any).status === 'down' || (val as any).creditExhausted);
           memoryStatusMap.set(id, {
             serverId: id,
+            domain: normalizeDomainHost((val as any).domain) || getServerDomainById(id),
             label: getServerLabelById(id),
             status: isDown ? 'down' : (val as any).status === 'online' ? 'online' : 'unknown',
             isDown,
@@ -434,10 +508,10 @@ async function readServerStatusesFromDb(env?: Env): Promise<{
   return { rows: fallback, engine: 'memory' };
 }
 
-async function probeSingleServer(
+async function probeSingleServerOnce(
   target: ServerTarget,
   forceRefresh: boolean
-): Promise<ServerStatusRecord> {
+): Promise<{ record: ServerStatusRecord; isConfirmedLimit: boolean; isConfigured: boolean }> {
   const checkedAt = new Date().toISOString();
   const startedAt = Date.now();
   const controller = new AbortController();
@@ -464,56 +538,73 @@ async function probeSingleServer(
 
     if (httpStatus === 429 || (isQuotaText && !rawText.trim().startsWith('{'))) {
       return {
-        serverId: target.id,
-        label: target.label,
-        status: 'down',
-        isDown: true,
-        creditExhausted: true,
-        remainingCount: 0,
-        usedCount: null,
-        quotaLimit: null,
-        remainingPercent: 0,
-        httpStatus,
-        reason: 'Kredit habis',
-        latencyMs,
-        checkedAt,
+        isConfirmedLimit: true,
+        isConfigured: false,
+        record: {
+          serverId: target.id,
+          domain: target.probeHost,
+          label: target.label,
+          status: 'down',
+          isDown: true,
+          creditExhausted: true,
+          remainingCount: 0,
+          usedCount: null,
+          quotaLimit: null,
+          remainingPercent: 0,
+          httpStatus,
+          reason: `Limit Cloudflare Workers (${target.probeHost})`,
+          latencyMs,
+          checkedAt,
+        },
       };
     }
 
     if (!res.ok) {
       return {
-        serverId: target.id,
-        label: target.label,
-        status: 'down',
-        isDown: true,
-        creditExhausted: isQuotaText,
-        remainingCount: isQuotaText ? 0 : null,
-        usedCount: null,
-        quotaLimit: null,
-        remainingPercent: isQuotaText ? 0 : null,
-        httpStatus,
-        reason: isQuotaText ? 'Kredit habis' : `Down (HTTP ${httpStatus})`,
-        latencyMs,
-        checkedAt,
+        isConfirmedLimit: isQuotaText,
+        isConfigured: false,
+        record: {
+          serverId: target.id,
+          domain: target.probeHost,
+          label: target.label,
+          status: 'down',
+          isDown: true,
+          creditExhausted: isQuotaText,
+          remainingCount: isQuotaText ? 0 : null,
+          usedCount: null,
+          quotaLimit: null,
+          remainingPercent: isQuotaText ? 0 : null,
+          httpStatus,
+          reason: isQuotaText
+            ? `Limit Cloudflare Workers (${target.probeHost})`
+            : `Down (HTTP ${httpStatus})`,
+          latencyMs,
+          checkedAt,
+        },
       };
     }
 
     const trimmedText = rawText.trim();
     if (!trimmedText) {
       return {
-        serverId: target.id,
-        label: target.label,
-        status: 'down',
-        isDown: true,
-        creditExhausted: true,
-        remainingCount: 0,
-        usedCount: null,
-        quotaLimit: null,
-        remainingPercent: 0,
-        httpStatus,
-        reason: 'Server blank / down',
-        latencyMs,
-        checkedAt,
+        isConfirmedLimit: true,
+        isConfigured: false,
+        record: {
+          serverId: target.id,
+          domain: target.probeHost,
+          label: target.label,
+          status: 'down',
+          isDown: true,
+          creditExhausted: true,
+          remainingCount: 0,
+          usedCount: null,
+          quotaLimit: null,
+          remainingPercent: 0,
+          httpStatus,
+          reason: `Server blank / down (${target.probeHost})`,
+          latencyMs,
+          checkedAt,
+        },
       };
     }
 
@@ -522,38 +613,52 @@ async function probeSingleServer(
       json = JSON.parse(trimmedText);
     } catch {
       return {
-        serverId: target.id,
-        label: target.label,
-        status: 'down',
-        isDown: true,
-        creditExhausted: isQuotaText,
-        remainingCount: isQuotaText ? 0 : null,
-        usedCount: null,
-        quotaLimit: null,
-        remainingPercent: isQuotaText ? 0 : null,
-        httpStatus,
-        reason: isQuotaText ? 'Kredit habis' : 'Server blank / down',
-        latencyMs,
-        checkedAt,
+        isConfirmedLimit: isQuotaText,
+        isConfigured: false,
+        record: {
+          serverId: target.id,
+          domain: target.probeHost,
+          label: target.label,
+          status: 'down',
+          isDown: true,
+          creditExhausted: isQuotaText,
+          remainingCount: isQuotaText ? 0 : null,
+          usedCount: null,
+          quotaLimit: null,
+          remainingPercent: isQuotaText ? 0 : null,
+          httpStatus,
+          reason: isQuotaText
+            ? `Limit Cloudflare Workers (${target.probeHost})`
+            : `Respons tidak valid (${target.probeHost})`,
+          latencyMs,
+          checkedAt,
+        },
       };
     }
 
     if (!json || typeof json !== 'object' || json.ok === false) {
       const jsonQuota = isQuotaText || isUsageCreditExhausted(json);
       return {
-        serverId: target.id,
-        label: target.label,
-        status: 'down',
-        isDown: true,
-        creditExhausted: jsonQuota,
-        remainingCount: jsonQuota ? 0 : null,
-        usedCount: toNullableInt(json?.usedCount),
-        quotaLimit: toNullableInt(json?.quotaLimit),
-        remainingPercent: jsonQuota ? 0 : null,
-        httpStatus,
-        reason: jsonQuota ? 'Kredit habis' : 'Server down',
-        latencyMs,
-        checkedAt,
+        isConfirmedLimit: jsonQuota,
+        isConfigured: Boolean(json?.configured),
+        record: {
+          serverId: target.id,
+          domain: target.probeHost,
+          label: target.label,
+          status: 'down',
+          isDown: true,
+          creditExhausted: jsonQuota,
+          remainingCount: jsonQuota ? 0 : null,
+          usedCount: toNullableInt(json?.usedCount),
+          quotaLimit: toNullableInt(json?.quotaLimit),
+          remainingPercent: jsonQuota ? 0 : null,
+          httpStatus,
+          reason: jsonQuota
+            ? `Limit Cloudflare Workers (${target.probeHost})`
+            : `Server down (${target.probeHost})`,
+          latencyMs,
+          checkedAt,
+        },
       };
     }
 
@@ -566,58 +671,124 @@ async function probeSingleServer(
 
     if (exhausted) {
       return {
-        serverId: target.id,
-        label: target.label,
-        status: 'down',
-        isDown: true,
-        creditExhausted: true,
-        remainingCount: 0,
-        usedCount,
-        quotaLimit,
-        remainingPercent: 0,
-        httpStatus,
-        reason: 'Kredit habis',
-        latencyMs,
-        checkedAt,
+        isConfirmedLimit: true,
+        isConfigured: configured,
+        record: {
+          serverId: target.id,
+          domain: target.probeHost,
+          label: target.label,
+          status: 'down',
+          isDown: true,
+          creditExhausted: true,
+          remainingCount: 0,
+          usedCount,
+          quotaLimit,
+          remainingPercent: 0,
+          httpStatus,
+          reason: `Limit Cloudflare Workers (${target.probeHost})`,
+          latencyMs,
+          checkedAt,
+        },
       };
     }
 
     return {
-      serverId: target.id,
-      label: target.label,
-      status: 'online',
-      isDown: false,
-      creditExhausted: false,
-      remainingCount,
-      usedCount,
-      quotaLimit,
-      remainingPercent,
-      httpStatus,
-      reason: 'Normal',
-      latencyMs,
-      checkedAt,
+      isConfirmedLimit: false,
+      isConfigured: configured,
+      record: {
+        serverId: target.id,
+        domain: target.probeHost,
+        label: target.label,
+        status: 'online',
+        isDown: false,
+        creditExhausted: false,
+        remainingCount,
+        usedCount,
+        quotaLimit,
+        remainingPercent,
+        httpStatus,
+        reason: 'Normal',
+        latencyMs,
+        checkedAt,
+      },
     };
   } catch (err: any) {
     const latencyMs = Math.max(0, Date.now() - startedAt);
     const isAbort = String(err?.name || '').toLowerCase() === 'aborterror';
     return {
-      serverId: target.id,
-      label: target.label,
-      status: 'down',
-      isDown: true,
-      creditExhausted: false,
-      remainingCount: null,
-      usedCount: null,
-      quotaLimit: null,
-      remainingPercent: null,
-      httpStatus: null,
-      reason: isAbort ? 'Timeout' : 'Server down',
-      latencyMs,
-      checkedAt,
+      isConfirmedLimit: false,
+      isConfigured: false,
+      record: {
+        serverId: target.id,
+        domain: target.probeHost,
+        label: target.label,
+        status: 'down',
+        isDown: true,
+        creditExhausted: false,
+        remainingCount: null,
+        usedCount: null,
+        quotaLimit: null,
+        remainingPercent: null,
+        httpStatus: null,
+        reason: isAbort ? 'Timeout' : `Server down (${target.probeHost})`,
+        latencyMs,
+        checkedAt,
+      },
     };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function probeSingleServer(
+  target: ServerTarget,
+  forceRefresh: boolean
+): Promise<ServerStatusRecord> {
+  const prev = memoryStatusMap.get(target.id);
+  let res = await probeSingleServerOnce(target, forceRefresh);
+
+  if (!res.record.isDown) {
+    consecutiveTransientFailures.set(target.id, 0);
+    return res.record;
+  }
+
+  // Confirmed Cloudflare Workers limit / blank down -> mark Down immediately
+  if (res.isConfirmedLimit) {
+    consecutiveTransientFailures.set(target.id, CONSECUTIVE_TRANSIENT_FAILURES_FOR_DOWN);
+    return res.record;
+  }
+
+  // Non-limit failure: retry once quickly before recording down
+  await new Promise((resolve) => setTimeout(resolve, 650));
+  res = await probeSingleServerOnce(target, true);
+  if (!res.record.isDown) {
+    consecutiveTransientFailures.set(target.id, 0);
+    return res.record;
+  }
+  if (res.isConfirmedLimit) {
+    consecutiveTransientFailures.set(target.id, CONSECUTIVE_TRANSIENT_FAILURES_FOR_DOWN);
+    return res.record;
+  }
+
+  const nextFailCount = (consecutiveTransientFailures.get(target.id) || 0) + 1;
+  consecutiveTransientFailures.set(target.id, nextFailCount);
+
+  // Guard against false flickering on a single transient timeout/5xx when server was healthy
+  if (
+    prev &&
+    !prev.isDown &&
+    prev.status === 'online' &&
+    nextFailCount < CONSECUTIVE_TRANSIENT_FAILURES_FOR_DOWN
+  ) {
+    return {
+      ...prev,
+      domain: target.probeHost,
+      latencyMs: res.record.latencyMs,
+      checkedAt: res.record.checkedAt,
+    };
+  }
+
+  return res.record;
 }
 
 function buildPublicPayload(
@@ -628,6 +799,7 @@ function buildPublicPayload(
 ) {
   const safeRows = rows.map((r) => ({
     serverId: r.serverId,
+    domain: normalizeDomainHost(r.domain) || getServerDomainById(r.serverId),
     label: r.label,
     status: r.status,
     isDown: r.isDown,
@@ -765,4 +937,163 @@ export async function handleGetServerStatuses(
   return method === 'HEAD'
     ? new Response(null, { status: res.status, headers: res.headers })
     : res;
+}
+
+function statusReportJson(
+  req: Request,
+  data: any,
+  status = 200
+): Response {
+  const headers = new Headers(corsHeadersForStatusReport(req, 'application/json; charset=utf-8'));
+  headers.set('Cache-Control', 'no-store');
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+export async function handleReportServerStatus(
+  req: Request,
+  url: URL,
+  env?: Env,
+  _ctx?: ExecutionContext
+): Promise<Response> {
+  if (req.method.toUpperCase() !== 'POST') {
+    return statusReportJson(req, { ok: false, message: 'Method not allowed' }, 405);
+  }
+
+  let body: Record<string, any> = {};
+  try {
+    const parsed = await req.json();
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      body = parsed;
+    }
+  } catch {
+    return statusReportJson(req, { ok: false, message: 'Body JSON tidak valid' }, 400);
+  }
+
+  const rawDomain = typeof body.domain === 'string' ? body.domain : '';
+  const target = lookupServerTargetByDomain(rawDomain);
+  if (!target) {
+    return statusReportJson(
+      req,
+      { ok: false, message: 'Domain server tidak dikenali.' },
+      400
+    );
+  }
+
+  const clientIp =
+    (req.headers.get('cf-connecting-ip') || '').trim() ||
+    (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() ||
+    'unknown';
+  const rateKey = `${target.id}:${clientIp}`;
+  const now = Date.now();
+  const prevReportMs = lastReportAtByKey.get(rateKey) || 0;
+  if (now - prevReportMs < REPORT_COOLDOWN_MS) {
+    const existing = await readServerStatusesFromDb(env);
+    const currentRecord =
+      existing.rows.find((r) => r.serverId === target.id) || memoryStatusMap.get(target.id) || null;
+    return statusReportJson(req, {
+      ok: true,
+      throttled: true,
+      serverId: target.id,
+      domain: target.probeHost,
+      label: target.label,
+      status: currentRecord?.status || 'unknown',
+      isDown: Boolean(currentRecord?.isDown),
+      creditExhausted: Boolean(currentRecord?.creditExhausted),
+      dbSynced: existing.engine === 'mysql',
+      record: currentRecord,
+      ...buildPublicPayload(existing.rows, existing.engine, 'mysql-cache', existing.engine === 'mysql'),
+    });
+  }
+  lastReportAtByKey.set(rateKey, now);
+  if (lastReportAtByKey.size > 400) {
+    const oldestKey = lastReportAtByKey.keys().next().value;
+    if (oldestKey) lastReportAtByKey.delete(oldestKey);
+  }
+
+  const httpStatusNum = toNullableInt(body.httpStatus);
+  const errorCodeRaw = body.errorCode !== undefined && body.errorCode !== null ? String(body.errorCode) : '';
+  const reportedReasonRaw = typeof body.reason === 'string' ? body.reason.trim().slice(0, 120) : '';
+  const reportedCreditExhausted =
+    body.creditExhausted === true ||
+    httpStatusNum === 429 ||
+    errorCodeRaw === '1027' ||
+    errorCodeRaw === '1101' ||
+    errorCodeRaw === '1102' ||
+    detectRateLimitOrQuotaText(`${reportedReasonRaw} ${errorCodeRaw}`);
+
+  // Independent live probe against the allowlisted server URL to prevent false/spoofed down states
+  const probe = await probeSingleServerOnce(target, true);
+
+  let recordToPersist: ServerStatusRecord = probe.record;
+  let verification: 'probe-down' | 'probe-online' | 'trusted-limit-report' | 'rejected-unverified' = 'probe-online';
+
+  if (probe.record.isDown || probe.isConfirmedLimit) {
+    verification = 'probe-down';
+    consecutiveTransientFailures.set(target.id, CONSECUTIVE_TRANSIENT_FAILURES_FOR_DOWN);
+    recordToPersist = {
+      ...probe.record,
+      domain: target.probeHost,
+      status: 'down',
+      isDown: true,
+      creditExhausted: probe.record.creditExhausted || reportedCreditExhausted,
+      httpStatus: probe.record.httpStatus ?? httpStatusNum,
+      reason:
+        probe.record.creditExhausted || reportedCreditExhausted
+          ? `Limit Cloudflare Workers (${target.probeHost})`
+          : probe.record.reason,
+    };
+  } else if (reportedCreditExhausted && !probe.isConfigured) {
+    // Allow marking down when the target server has no GraphQL token configured AND
+    // the report comes from a trusted MasterFX origin or authenticated user.
+    let trustedCaller = isTrustedMasterFxRequestOrigin(req);
+    if (!trustedCaller) {
+      const authCheck = await getAuthenticatedUserDetailed(req, env).catch(() => null);
+      trustedCaller = Boolean(authCheck?.auth?.user);
+    }
+    if (trustedCaller) {
+      verification = 'trusted-limit-report';
+      consecutiveTransientFailures.set(target.id, CONSECUTIVE_TRANSIENT_FAILURES_FOR_DOWN);
+      recordToPersist = {
+        serverId: target.id,
+        domain: target.probeHost,
+        label: target.label,
+        status: 'down',
+        isDown: true,
+        creditExhausted: true,
+        remainingCount: 0,
+        usedCount: null,
+        quotaLimit: null,
+        remainingPercent: 0,
+        httpStatus: httpStatusNum ?? 429,
+        reason: `Limit Cloudflare Workers (${target.probeHost})`,
+        latencyMs: probe.record.latencyMs,
+        checkedAt: new Date().toISOString(),
+      };
+    } else {
+      verification = 'rejected-unverified';
+    }
+  } else {
+    // Verified healthy online response with real credit remaining
+    consecutiveTransientFailures.set(target.id, 0);
+    verification = 'probe-online';
+  }
+
+  const savedToMysql = await upsertServerStatusToDb(recordToPersist, env);
+  const latest = await readServerStatusesFromDb(env);
+  const engine: 'mysql' | 'memory' = savedToMysql ? 'mysql' : latest.engine;
+
+  void url;
+  return statusReportJson(req, {
+    ok: true,
+    verification,
+    serverId: target.id,
+    domain: target.probeHost,
+    label: target.label,
+    status: recordToPersist.status,
+    isDown: recordToPersist.isDown,
+    creditExhausted: recordToPersist.creditExhausted,
+    dbSynced: savedToMysql,
+    record: recordToPersist,
+    ...buildPublicPayload(latest.rows, engine, 'live-probe', savedToMysql),
+  });
 }
