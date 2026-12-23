@@ -1,6 +1,6 @@
 import type { Env, ExecutionContext } from '../types';
 import { getMysqlPool } from '../db/mysqlClient';
-import { errorResponse, jsonResponse } from '../utils';
+import { errorResponse, isNodeRuntime, jsonResponse } from '../utils';
 
 export type ServerId = 'home' | 'server-1' | 'server-2' | 'server-3' | 'server-4';
 export type ServerHealthState = 'online' | 'down' | 'unknown';
@@ -54,8 +54,9 @@ const SERVER_LABEL_BY_ID = new Map<string, string>(
 );
 
 const PROBE_TIMEOUT_MS = 5_000;
-const DB_FRESH_TTL_MS = 15_000;
+const DB_FRESH_TTL_MS = 10_000;
 const FORCE_REFRESH_COOLDOWN_MS = 3_000;
+const MONITOR_INTERVAL_MS = 15_000;
 
 export interface ServerStatusRecord {
   serverId: ServerId;
@@ -105,8 +106,9 @@ const UPSERT_SQL = `INSERT INTO mfx_server_status (
   http_status,
   reason,
   latency_ms,
-  checked_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  checked_at,
+  updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
   label = VALUES(label),
   status = VALUES(status),
@@ -119,13 +121,20 @@ ON DUPLICATE KEY UPDATE
   http_status = VALUES(http_status),
   reason = VALUES(reason),
   latency_ms = VALUES(latency_ms),
-  checked_at = VALUES(checked_at)`;
+  checked_at = VALUES(checked_at),
+  updated_at = VALUES(updated_at)`;
 
 // Plain JSON in-memory mirror used only as fallback if MySQL is briefly unreachable
 // or to enforce short force-refresh cooldown inside a single isolate (no I/O handles).
 const memoryStatusMap = new Map<ServerId, ServerStatusRecord>();
 let lastBulkProbeAtMs = 0;
+let lastDbSyncAtIso: string | null = null;
 let tableEnsured = false;
+
+// Node.js-only real-time background monitor state (never started in Cloudflare Workers).
+let monitorTimer: ReturnType<typeof setInterval> | null = null;
+let monitorRunning = false;
+let monitorTick = 0;
 
 export function resolveServerIdFromHostname(hostname: string | null | undefined): ServerId {
   const clean = String(hostname || '').trim().toLowerCase();
@@ -244,6 +253,8 @@ export async function upsertServerStatusToDb(
     const pool = await getMysqlPool(env);
     if (!pool) return false;
     await ensureServerStatusTable(pool);
+    const nowIso = new Date().toISOString();
+    const nowMysql = toMysqlDateTimeUtc(nowIso);
     await pool.execute(UPSERT_SQL, [
       normalized.serverId,
       normalized.label,
@@ -258,7 +269,9 @@ export async function upsertServerStatusToDb(
       normalized.reason,
       normalized.latencyMs,
       toMysqlDateTimeUtc(normalized.checkedAt),
+      nowMysql,
     ]);
+    lastDbSyncAtIso = nowIso;
     return true;
   } catch {
     return false;
@@ -269,8 +282,10 @@ async function upsertManyServerStatusesToDb(
   records: ServerStatusRecord[],
   env?: Env
 ): Promise<boolean> {
+  const nowIso = new Date().toISOString();
+  const nowMysql = toMysqlDateTimeUtc(nowIso);
   for (const rec of records) {
-    memoryStatusMap.set(rec.serverId, rec);
+    memoryStatusMap.set(rec.serverId, { ...rec, updatedAt: nowIso });
   }
   try {
     const pool = await getMysqlPool(env);
@@ -292,9 +307,11 @@ async function upsertManyServerStatusesToDb(
           String(rec.reason || (rec.isDown ? 'Down' : 'Normal')).slice(0, 120),
           toNullableInt(rec.latencyMs),
           toMysqlDateTimeUtc(rec.checkedAt),
+          nowMysql,
         ])
       )
     );
+    lastDbSyncAtIso = nowIso;
     return true;
   } catch {
     return false;
@@ -505,7 +522,8 @@ async function probeSingleServer(
 function buildPublicPayload(
   rows: ServerStatusRecord[],
   engine: 'mysql' | 'memory',
-  source: 'mysql-cache' | 'live-probe'
+  source: 'mysql-cache' | 'live-probe',
+  dbSynced: boolean
 ) {
   const safeRows = rows.map((r) => ({
     serverId: r.serverId,
@@ -523,14 +541,66 @@ function buildPublicPayload(
     updatedAt: r.updatedAt || r.checkedAt,
   }));
 
+  const latestSyncMs = safeRows.reduce((max, r) => {
+    const ms = Date.parse(r.updatedAt || r.checkedAt || '') || 0;
+    return ms > max ? ms : max;
+  }, 0);
+
   return {
     ok: true,
     dbEngine: engine,
+    dbSynced,
     source,
+    lastDbSyncAt: latestSyncMs > 0 ? new Date(latestSyncMs).toISOString() : lastDbSyncAtIso,
     updatedAt: new Date().toISOString(),
     downCount: safeRows.filter((r) => r.isDown).length,
     servers: safeRows,
   };
+}
+
+export async function probeAllAndPersistServerStatuses(
+  env?: Env,
+  options: { forceRefresh?: boolean } = {}
+): Promise<{
+  records: ServerStatusRecord[];
+  savedToMysql: boolean;
+}> {
+  const probed = await Promise.all(
+    SERVER_TARGETS.map((target) => probeSingleServer(target, Boolean(options.forceRefresh)))
+  );
+  lastBulkProbeAtMs = Date.now();
+  const savedToMysql = await upsertManyServerStatusesToDb(probed, env);
+  return { records: probed, savedToMysql };
+}
+
+export function startServerStatusMonitor(env?: Env): void {
+  if (!isNodeRuntime() || monitorTimer) return;
+  const runTick = async () => {
+    if (monitorRunning) return;
+    monitorRunning = true;
+    try {
+      const currentTick = monitorTick++;
+      // Force remote GraphQL refresh every 4th cycle (~60s) to bypass 30s edge caches accurately
+      const forceRefresh = currentTick % 4 === 0;
+      await probeAllAndPersistServerStatuses(env, { forceRefresh });
+    } catch {
+      // keep running on transient probe/DB failures
+    } finally {
+      monitorRunning = false;
+    }
+  };
+  void runTick();
+  monitorTimer = setInterval(() => {
+    void runTick();
+  }, MONITOR_INTERVAL_MS);
+  (monitorTimer as any).unref?.();
+}
+
+export function stopServerStatusMonitor(): void {
+  if (monitorTimer) {
+    clearInterval(monitorTimer);
+    monitorTimer = null;
+  }
 }
 
 export async function handleGetServerStatuses(
@@ -564,7 +634,7 @@ export async function handleGetServerStatuses(
 
   if ((!forceRefresh && isFreshCache) || inForceCooldown) {
     const res = jsonResponse(
-      buildPublicPayload(existing.rows, existing.engine, 'mysql-cache'),
+      buildPublicPayload(existing.rows, existing.engine, 'mysql-cache', existing.engine === 'mysql'),
       200,
       'no-store'
     );
@@ -574,16 +644,13 @@ export async function handleGetServerStatuses(
   }
 
   // Strictly request-scoped parallel probing (safe on Cloudflare Workers).
-  const probed = await Promise.all(
-    SERVER_TARGETS.map((target) => probeSingleServer(target, forceRefresh))
-  );
-  lastBulkProbeAtMs = Date.now();
-
-  const savedToMysql = await upsertManyServerStatusesToDb(probed, env);
+  const { records: probed, savedToMysql } = await probeAllAndPersistServerStatuses(env, {
+    forceRefresh,
+  });
   const engine: 'mysql' | 'memory' = savedToMysql ? 'mysql' : existing.engine;
 
   const res = jsonResponse(
-    buildPublicPayload(probed, engine, 'live-probe'),
+    buildPublicPayload(probed, engine, 'live-probe', savedToMysql),
     200,
     'no-store'
   );

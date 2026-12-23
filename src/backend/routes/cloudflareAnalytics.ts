@@ -942,8 +942,35 @@ export async function handleCloudflareUsage(
     ((!forceRefresh && ageMs < USAGE_CACHE_TTL_MS) ||
       (forceRefresh && ageMs < FORCE_REFRESH_COOLDOWN_MS))
   ) {
+    const enrichedHit = enrichUsageHealth(cachedUsage.payload);
+    if (enrichedHit.isDown) {
+      const serverId = resolveServerIdFromHostname(url.hostname);
+      const dbWrite = upsertServerStatusToDb(
+        {
+          serverId,
+          label: getServerLabelById(serverId),
+          status: 'down',
+          isDown: true,
+          creditExhausted: Boolean(enrichedHit.creditExhausted),
+          remainingCount: enrichedHit.remainingCount,
+          usedCount: enrichedHit.usedCount,
+          quotaLimit: enrichedHit.quotaLimit,
+          remainingPercent: enrichedHit.remainingPercent,
+          httpStatus: 200,
+          reason: enrichedHit.creditExhausted ? 'Kredit habis' : 'Down',
+          latencyMs: null,
+          checkedAt: enrichedHit.syncedAt || new Date().toISOString(),
+        },
+        env
+      );
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(dbWrite.catch(() => {}));
+      } else {
+        await dbWrite.catch(() => {});
+      }
+    }
     const hitRes = jsonResponse(
-      enrichUsageHealth(cachedUsage.payload),
+      enrichedHit,
       200,
       forceRefresh ? 'no-store' : 'public, max-age=15, s-maxage=30',
       { 'X-Cache': 'HIT' }

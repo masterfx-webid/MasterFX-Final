@@ -449,6 +449,22 @@ export function openServerSwitcherPanel(): void {
   window.dispatchEvent(new CustomEvent(OPEN_SERVER_SWITCHER_EVENT));
 }
 
+export function getCurrentHostServerId():
+  | 'home'
+  | 'server-1'
+  | 'server-2'
+  | 'server-3'
+  | 'server-4'
+  | null {
+  if (typeof window === 'undefined') return null;
+  const host = window.location.hostname.toLowerCase();
+  if (host === 'masterfx.web.id' || host === 'www.masterfx.web.id') {
+    return 'home';
+  }
+  const matched = MASTERFX_SERVERS.find((s) => host === s.host.toLowerCase());
+  return matched ? matched.id : null;
+}
+
 export function getCurrentBridgeServerId(): string | null {
   if (typeof window === 'undefined') return activeIframeServerState?.id ?? null;
   if (isRunningInHostBridgeIframe()) {

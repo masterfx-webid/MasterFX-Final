@@ -51,7 +51,9 @@ export interface ServerStatusItem {
 export interface ServerStatusResponse {
   ok: boolean;
   dbEngine: 'mysql' | 'memory';
+  dbSynced?: boolean;
   source: 'mysql-cache' | 'live-probe';
+  lastDbSyncAt?: string | null;
   updatedAt: string;
   downCount: number;
   servers: ServerStatusItem[];
@@ -202,3 +204,73 @@ export async function fetchServerStatuses(
   return data;
 }
 
+export function isServerItemDown(item: ServerStatusItem | null | undefined): boolean {
+  if (!item) return false;
+  return Boolean(item.isDown || item.status === 'down' || item.creditExhausted);
+}
+
+export function pickBestOnlineServer(
+  servers: ServerStatusItem[],
+  excludeIds: string[] = [],
+  options: { allowHome?: boolean } = {}
+): ServerStatusItem | null {
+  const allowHome = options.allowHome ?? true;
+  const exclude = new Set(excludeIds);
+  const candidates = servers.filter(
+    (s) =>
+      !exclude.has(s.serverId) &&
+      (allowHome || s.serverId !== 'home') &&
+      !isServerItemDown(s) &&
+      s.status === 'online'
+  );
+  if (candidates.length === 0) return null;
+
+  candidates.sort((a, b) => {
+    const remA = typeof a.remainingCount === 'number' ? a.remainingCount : -1;
+    const remB = typeof b.remainingCount === 'number' ? b.remainingCount : -1;
+    if (remA !== remB) return remB - remA;
+
+    const pctA = typeof a.remainingPercent === 'number' ? a.remainingPercent : -1;
+    const pctB = typeof b.remainingPercent === 'number' ? b.remainingPercent : -1;
+    if (pctA !== pctB) return pctB - pctA;
+
+    const latA = typeof a.latencyMs === 'number' ? a.latencyMs : Number.POSITIVE_INFINITY;
+    const latB = typeof b.latencyMs === 'number' ? b.latencyMs : Number.POSITIVE_INFINITY;
+    return latA - latB;
+  });
+
+  return candidates[0] || null;
+}
+
+export function resolveOnlineTargetServer(
+  servers: ServerStatusItem[],
+  currentServerId: string | null | undefined,
+  options: { allowHome?: boolean } = {}
+): {
+  shouldSwitch: boolean;
+  currentIsDown: boolean;
+  target: ServerStatusItem | null;
+} {
+  if (!Array.isArray(servers) || servers.length === 0) {
+    return { shouldSwitch: false, currentIsDown: false, target: null };
+  }
+  const current = currentServerId
+    ? servers.find((s) => s.serverId === currentServerId)
+    : undefined;
+  const currentIsDown = isServerItemDown(current);
+
+  if (current && !currentIsDown && current.status === 'online') {
+    return { shouldSwitch: false, currentIsDown: false, target: current };
+  }
+
+  const best = pickBestOnlineServer(
+    servers,
+    currentServerId ? [currentServerId] : [],
+    options
+  );
+  if (!best) {
+    return { shouldSwitch: false, currentIsDown, target: null };
+  }
+
+  return { shouldSwitch: currentIsDown, currentIsDown, target: best };
+}

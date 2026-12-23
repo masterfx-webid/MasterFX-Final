@@ -58,13 +58,16 @@ import { ServerIframeOverlay } from './components/ServerIframeOverlay';
 import {
   BRIDGE_STORAGE_UPDATED_EVENT,
   getActiveIframeServer,
+  getCurrentHostServerId,
   getHostCapabilities,
   getPreloadingIframeServer,
   installChildRightEdgeObstacleReporter,
   isRunningInHostBridgeIframe,
+  MASTERFX_SERVERS,
   MasterFxServerItem,
   notifyHostBridgeAppReady,
   openServerSwitcherPanel,
+  requestSwitchServer,
   subscribeActiveIframeServer,
   subscribePreloadingIframeServer,
 } from './services/serverBridgeService';
@@ -148,7 +151,9 @@ import { useAuth } from './contexts/AuthContext';
 import { CloudflareCreditExhaustedPopup } from './components/CloudflareCreditExhaustedPopup';
 import {
   fetchCloudflareUsage,
+  fetchServerStatuses,
   isCloudflareCreditExhausted,
+  pickBestOnlineServer,
   CLOUDFLARE_USAGE_UPDATED_EVENT,
   CloudflareUsageData,
 } from './services/cloudflareAnalyticsService';
@@ -1374,6 +1379,44 @@ export default function App() {
       window.removeEventListener(CLOUDFLARE_USAGE_UPDATED_EVENT, handleUsageUpdated);
     };
   }, [refreshCfUsageState]);
+
+  // Auto-failover once when the active server runs out of credit / goes down
+  const autoFailoverTriggeredRef = useRef(false);
+  useEffect(() => {
+    const down = isCloudflareCreditExhausted(cfUsageState);
+    if (!down) {
+      autoFailoverTriggeredRef.current = false;
+      return;
+    }
+    if (autoFailoverTriggeredRef.current) return;
+    if (!isRunningInHostBridgeIframe() && activeIframeServer) return;
+
+    autoFailoverTriggeredRef.current = true;
+    const hostId = getCurrentHostServerId();
+    void fetchServerStatuses(false)
+      .then((res) => {
+        if (!Array.isArray(res?.servers)) return;
+        const best = pickBestOnlineServer(
+          res.servers,
+          hostId ? [hostId] : [],
+          { allowHome: isRunningInHostBridgeIframe() }
+        );
+        if (!best) return;
+        if (best.serverId === 'home') {
+          if (isRunningInHostBridgeIframe()) {
+            requestSwitchServer(null);
+          }
+          return;
+        }
+        const target = MASTERFX_SERVERS.find((s) => s.id === best.serverId);
+        if (target) {
+          requestSwitchServer(target);
+        }
+      })
+      .catch(() => {
+        // Leave user on Down screen with manual switch option if status check fails
+      });
+  }, [cfUsageState, activeIframeServer]);
 
   // Dynamic SEO metadata synchronization for active tab (deferred so tab switch frame stays instant)
   useEffect(() => {
@@ -7487,13 +7530,9 @@ export default function App() {
           onRefresh={() => {
             void refreshCfUsageState(true);
           }}
-          onSwitchServer={
-            canSwitchServer
-              ? () => {
-                  openServerSwitcherPanel();
-                }
-              : undefined
-          }
+          onSwitchServer={() => {
+            openServerSwitcherPanel();
+          }}
         />
         {canSwitchServer && (
           <ServerIframeOverlay

@@ -136,6 +136,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     getPreloadingIframeServer()
   );
   const [serverStatusMap, setServerStatusMap] = useState<Record<string, ServerStatusItem>>({});
+  const [lastServerSyncAt, setLastServerSyncAt] = useState<string | null>(null);
   const [isCheckingServers, setIsCheckingServers] = useState(false);
 
   useEffect(() => {
@@ -159,6 +160,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           nextMap[item.serverId] = item;
         }
         setServerStatusMap(nextMap);
+        setLastServerSyncAt(res.lastDbSyncAt || res.updatedAt || new Date().toISOString());
       }
     } catch {
       // Keep last known status on transient fetch errors
@@ -174,7 +176,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
         void refreshServerStatuses(false);
       }
-    }, 15_000);
+    }, 10_000);
 
     const handleVisibilityOrFocus = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
@@ -190,6 +192,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           nextMap[item.serverId] = item;
         }
         setServerStatusMap(nextMap);
+        setLastServerSyncAt(detail.lastDbSyncAt || detail.updatedAt || new Date().toISOString());
       }
     };
 
@@ -656,6 +659,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     />
                   </button>
                 </div>
+
+                {lastServerSyncAt && (
+                  <p className="text-[10px] font-mono-num text-neutral-400 dark:text-neutral-500 text-right">
+                    {isEn ? 'Database sync · ' : 'Sinkron database · '}
+                    {new Date(lastServerSyncAt).toLocaleTimeString(isEn ? 'en-US' : 'id-ID', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
+                  </p>
+                )}
               </section>
             );
           })()}

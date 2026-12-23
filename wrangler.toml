@@ -9,6 +9,9 @@ keep_vars = true
 directory = "./dist"
 binding = "ASSETS"
 
+[triggers]
+crons = ["* * * * *"]
+
 # Non-secret environment variables and secrets are managed via Cloudflare Dashboard (preserved by keep_vars = true).
 # - CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_R2_ENDPOINT
 # - DEFAULT_VPS_HOST, DEFAULT_VPS_PORT (default 3847), DEFAULT_VPS_TOKEN  (optional shared persistent Node.js VPS for 24/7 Web Push & community push forwarding)
