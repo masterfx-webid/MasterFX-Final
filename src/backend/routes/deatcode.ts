@@ -1,4 +1,8 @@
-import { jsonResponse, errorResponse, getCorsHeaders } from '../utils';
+import { Env } from '../types';
+import {
+  corsHeadersForRequest,
+  isSameOriginRequest,
+} from '../utils';
 
 export const DEATCODE_CONSOLE_URL = 'https://console.deatcode.com';
 export const DEATCODE_MODELS_API_URL = `${DEATCODE_CONSOLE_URL}/api/models`;
@@ -11,11 +15,19 @@ export const DEATCODE_DEFAULT_RATE_RP = 1000;
  * => tokens = balance_usd * (rate_rp / 3300 * 1_000_000) (~303,030.30 tokens/USD at rate_rp=1000)
  */
 export const DEATCODE_RUPIAH_PER_MILLION_TOKENS = 3300;
-export const DEATCODE_TOKENS_PER_USD = (DEATCODE_DEFAULT_RATE_RP / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000;
+export const DEATCODE_TOKENS_PER_USD =
+  (DEATCODE_DEFAULT_RATE_RP / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000;
 
-export function calcDeatcodeTokensFromUsd(balanceUsd: number, rateRp = DEATCODE_DEFAULT_RATE_RP): number {
-  const safeRate = Number.isFinite(rateRp) && rateRp > 0 ? rateRp : DEATCODE_DEFAULT_RATE_RP;
-  return Math.max(0, Number(balanceUsd) || 0) * ((safeRate / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000);
+export function calcDeatcodeTokensFromUsd(
+  balanceUsd: number,
+  rateRp = DEATCODE_DEFAULT_RATE_RP
+): number {
+  const safeRate =
+    Number.isFinite(rateRp) && rateRp > 0 ? rateRp : DEATCODE_DEFAULT_RATE_RP;
+  return (
+    Math.max(0, Number(balanceUsd) || 0) *
+    ((safeRate / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000)
+  );
 }
 
 export interface DeatcodeModelMeta {
@@ -69,7 +81,23 @@ interface DeatcodeCatalogSnapshot {
   source: 'live' | 'cache' | 'fallback';
 }
 
+interface DeatcodeSessionPayload {
+  /** Session ID used strictly for cache scoping (not a secret key). */
+  s: string;
+  /** Raw Deatcode API key — encrypted at rest via AES-256-GCM. */
+  k: string;
+  /** Masked display key (safe to expose to UI). */
+  m: string;
+  /** Creation epoch ms. */
+  t: number;
+  /** Last active epoch ms. */
+  u: number;
+  /** Last known balance snapshot. */
+  b: DeatcodeBalanceInfo | null;
+}
+
 interface DeatcodeSessionRecord {
+  sessionId: string;
   apiKey: string;
   maskedKey: string;
   createdAt: number;
@@ -78,46 +106,417 @@ interface DeatcodeSessionRecord {
   tokscaleLogs: DeatcodeTokscaleSessionEntry[];
 }
 
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
-const CATALOG_TTL_MS = 5 * 60 * 1000;
-const ALLOWED_GATEWAY_HOSTS = new Set<string>(['copilot.api-github.com', 'deatcode.com', 'console.deatcode.com', 'api.deatcode.com']);
+interface DeatcodeModelHealthState {
+  latencyMs: number;
+  failCount: number;
+  cooldownUntil: number;
+  lastSuccessAt: number;
+}
 
-const deatcodeSessions = new Map<string, DeatcodeSessionRecord>();
+const DEATCODE_COOKIE_NAME = 'mfx_dc_session';
+const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days sliding
+const SESSION_TTL_MS = SESSION_MAX_AGE_SECONDS * 1000;
+const CATALOG_TTL_MS = 5 * 60 * 1000;
+const TOKEN_PREFIX = 'dc1.';
+const ALLOWED_GATEWAY_HOSTS = new Set<string>([
+  'copilot.api-github.com',
+  'deatcode.com',
+  'console.deatcode.com',
+  'api.deatcode.com',
+]);
+const DEATCODE_BACKUP_PREFERRED_IDS = [
+  'claude-sonnet-4.6',
+  'claude-sonnet-4.5',
+  'gpt-4o-mini',
+  'gpt-4.1-mini',
+  'gemini-2.5-flash',
+  'claude-haiku-4.5',
+];
+
+const MASTERFX_MENTOR_SYSTEM_PROMPT =
+  'Kamu adalah Mentor Trading MasterFX yang profesional, ramah, analitis, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks menggunakan metode Smart Money Concepts (SMC), struktur pasar, likuiditas, serta manajemen risiko ketat. Jawab selalu dalam bahasa Indonesia yang rapi, terstruktur, jelas, dan mudah dipahami tanpa menggunakan tag HTML atau menyebutkan bahwa kamu adalah AI/model bahasa/bot. Gunakan data harga, indikator, dan konteks pasar real-time yang diberikan user secara akurat dan konsisten.';
+
+// Warm-isolate caches (supplemented by stateless AES-256-GCM cookie + CF Edge Cache)
+const deatcodeTokscaleCache = new Map<string, DeatcodeTokscaleSessionEntry[]>();
+const deatcodeModelHealth = new Map<string, DeatcodeModelHealthState>();
 let cachedCatalog: DeatcodeCatalogSnapshot | null = null;
 let catalogInFlight: Promise<DeatcodeCatalogSnapshot> | null = null;
 
-function optionsPreflight(): Response {
+function isHttpsRequest(req: Request): boolean {
+  const proto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (proto === 'http') return false;
+  return req.url.toLowerCase().startsWith('https://');
+}
+
+function buildDeatcodeJsonResponse(
+  req: Request,
+  data: any,
+  status = 200,
+  extraHeaders: Record<string, string> = {}
+): Response {
+  const headers = new Headers(
+    corsHeadersForRequest(req, 'application/json; charset=utf-8', extraHeaders)
+  );
+  headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function buildDeatcodeErrorResponse(
+  req: Request,
+  message: string,
+  status = 500,
+  extraHeaders: Record<string, string> = {}
+): Response {
+  return buildDeatcodeJsonResponse(
+    req,
+    { status: 'error', message },
+    status,
+    extraHeaders
+  );
+}
+
+function optionsPreflight(req: Request): Response {
   return new Response(null, {
     status: 204,
-    headers: getCorsHeaders('text/plain; charset=utf-8'),
+    headers: new Headers(corsHeadersForRequest(req, 'text/plain; charset=utf-8')),
   });
 }
 
-function generateOpaqueSessionToken(): string {
-  const bytes = new Uint8Array(24);
-  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
+function isCsrfSafeMutation(req: Request): boolean {
+  // Custom header requests cannot be forged cross-site without CORS approval
+  const hasCustomHeader =
+    Boolean(req.headers.get('x-requested-with')) ||
+    Boolean(req.headers.get('x-deatcode-session')) ||
+    Boolean(req.headers.get('x-masterfx-ai-provider'));
+  if (hasCustomHeader) return true;
+  return isSameOriginRequest(req);
+}
+
+function generateSessionId(): string {
+  const bytes = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function pruneExpiredSessions() {
-  const now = Date.now();
-  for (const [sid, rec] of deatcodeSessions.entries()) {
-    if (now - rec.lastUsedAt > SESSION_TTL_MS) {
-      deatcodeSessions.delete(sid);
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(input: string): Uint8Array {
+  const padLen = (4 - (input.length % 4)) % 4;
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(padLen);
+  const bin = atob(normalized);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+async function deriveDeatcodeCryptoKey(env?: Env): Promise<CryptoKey | null> {
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return null;
+    const procEnv = typeof process !== 'undefined' ? process.env : undefined;
+    // Matches the repository's Cloudflare Workers session pattern (journal.ts)
+    // so encrypted sessions survive Worker cold starts & cross-PoP routing.
+    const entropy = [
+      env?.DEATCODE_SESSION_SECRET,
+      env?.AI_SESSION_SECRET,
+      env?.JOURNAL_SESSION_SECRET,
+      env?.VPS_CREDENTIAL_SECRET,
+      procEnv?.DEATCODE_SESSION_SECRET,
+      procEnv?.AI_SESSION_SECRET,
+      procEnv?.JOURNAL_SESSION_SECRET,
+      procEnv?.VPS_CREDENTIAL_SECRET,
+      'mfx-deatcode-session-v1',
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .join('|');
+    const raw = new TextEncoder().encode(entropy);
+    const digest = await subtle.digest('SHA-256', raw);
+    return await subtle.importKey(
+      'raw',
+      digest,
+      { name: 'AES-GCM' },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function sealDeatcodeSessionToken(
+  payload: DeatcodeSessionPayload,
+  env?: Env
+): Promise<string | null> {
+  const key = await deriveDeatcodeCryptoKey(env);
+  if (!key) return null;
+  try {
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const plain = new TextEncoder().encode(JSON.stringify(payload));
+    const ct = await globalThis.crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      key,
+      plain
+    );
+    return `${TOKEN_PREFIX}${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ct))}`;
+  } catch {
+    return null;
+  }
+}
+
+async function openDeatcodeSessionToken(
+  token: string,
+  env?: Env
+): Promise<DeatcodeSessionPayload | null> {
+  if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
+  const parts = token.slice(TOKEN_PREFIX.length).split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  const key = await deriveDeatcodeCryptoKey(env);
+  if (!key) return null;
+  try {
+    const iv = base64UrlToBytes(parts[0]);
+    const ct = base64UrlToBytes(parts[1]);
+    if (iv.length !== 12 || ct.length < 16) return null;
+    const decrypted = await globalThis.crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      key,
+      ct as BufferSource
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as DeatcodeSessionPayload;
+    if (!parsed || typeof parsed.k !== 'string' || parsed.k.trim().length < 8) {
+      return null;
+    }
+    if (typeof parsed.u === 'number' && Date.now() - parsed.u > SESSION_TTL_MS) {
+      return null;
+    }
+    return {
+      s: typeof parsed.s === 'string' && parsed.s ? parsed.s : generateSessionId(),
+      k: parsed.k.trim(),
+      m: typeof parsed.m === 'string' && parsed.m ? parsed.m : maskDeatcodeKey(parsed.k),
+      t: Number(parsed.t) || Date.now(),
+      u: Number(parsed.u) || Date.now(),
+      b: parsed.b && typeof parsed.b === 'object' ? parsed.b : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildSessionCookieHeader(req: Request, token: string): string {
+  const base = `${DEATCODE_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
+  if (isHttpsRequest(req)) {
+    return `${base}; SameSite=None; Secure; Partitioned`;
+  }
+  return `${base}; SameSite=Lax`;
+}
+
+function buildClearSessionCookieHeader(req: Request): string {
+  const base = `${DEATCODE_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0`;
+  if (isHttpsRequest(req)) {
+    return `${base}; SameSite=None; Secure; Partitioned`;
+  }
+  return `${base}; SameSite=Lax`;
+}
+
+function parseCookieHeader(cookieHeader: string | null, name: string): string {
+  if (!cookieHeader) return '';
+  const pairs = cookieHeader.split(';');
+  for (const part of pairs) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return part.slice(eq + 1).trim();
+      }
     }
   }
+  return '';
+}
+
+function extractRawSessionTokensFromRequest(req: Request): string[] {
+  const candidates: string[] = [];
+  const fromHeader = (req.headers.get('x-deatcode-session') || '').trim();
+  if (fromHeader.startsWith(TOKEN_PREFIX)) candidates.push(fromHeader);
+
+  const auth = (req.headers.get('authorization') || '').trim();
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    const bearer = auth.slice(7).trim();
+    if (bearer.startsWith(TOKEN_PREFIX)) candidates.push(bearer);
+  }
+
+  const fromCookie = parseCookieHeader(req.headers.get('cookie'), DEATCODE_COOKIE_NAME);
+  if (fromCookie.startsWith(TOKEN_PREFIX) && !candidates.includes(fromCookie)) {
+    candidates.push(fromCookie);
+  }
+  return candidates;
+}
+
+function getEdgeCache(): Cache | null {
+  try {
+    const c = (globalThis as any).caches?.default;
+    if (c && typeof c.match === 'function' && typeof c.put === 'function') {
+      return c as Cache;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function getTokscaleCacheUrl(sessionId: string): string {
+  return `https://edge-cache.masterfx.internal/deatcode/tokscale/${encodeURIComponent(sessionId)}`;
+}
+
+async function loadTokscaleLogs(
+  sessionId: string,
+  env?: Env
+): Promise<DeatcodeTokscaleSessionEntry[]> {
+  const warm = deatcodeTokscaleCache.get(sessionId);
+  if (warm) return warm;
+
+  const cache = getEdgeCache();
+  if (!cache) return [];
+  try {
+    const match = await cache.match(new Request(getTokscaleCacheUrl(sessionId), { method: 'GET' }));
+    if (!match) return [];
+    const envJson = (await match.json().catch(() => null)) as { iv?: string; ct?: string } | null;
+    if (!envJson?.iv || !envJson?.ct) return [];
+    const key = await deriveDeatcodeCryptoKey(env);
+    if (!key) return [];
+    const decrypted = await globalThis.crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: base64UrlToBytes(envJson.iv) as BufferSource },
+      key,
+      base64UrlToBytes(envJson.ct) as BufferSource
+    );
+    const logs = JSON.parse(new TextDecoder().decode(decrypted));
+    if (Array.isArray(logs)) {
+      deatcodeTokscaleCache.set(sessionId, logs);
+      return logs;
+    }
+  } catch {
+    // ignore edge cache read errors
+  }
+  return [];
+}
+
+async function saveTokscaleLogs(
+  sessionId: string,
+  logs: DeatcodeTokscaleSessionEntry[],
+  env?: Env
+): Promise<void> {
+  const trimmed = logs.slice(-500);
+  deatcodeTokscaleCache.set(sessionId, trimmed);
+  const cache = getEdgeCache();
+  if (!cache) return;
+  try {
+    const key = await deriveDeatcodeCryptoKey(env);
+    if (!key) return;
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const plain = new TextEncoder().encode(JSON.stringify(trimmed));
+    const ct = await globalThis.crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      key,
+      plain
+    );
+    const body = JSON.stringify({
+      iv: bytesToBase64Url(iv),
+      ct: bytesToBase64Url(new Uint8Array(ct)),
+    });
+    await cache.put(
+      new Request(getTokscaleCacheUrl(sessionId), { method: 'GET' }),
+      new Response(body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'public, max-age=604800',
+        },
+      })
+    );
+  } catch {
+    // ignore edge cache write errors
+  }
+}
+
+async function deleteTokscaleLogs(sessionId: string): Promise<void> {
+  deatcodeTokscaleCache.delete(sessionId);
+  const cache = getEdgeCache();
+  if (!cache) return;
+  try {
+    await cache.delete(new Request(getTokscaleCacheUrl(sessionId), { method: 'GET' }));
+  } catch {
+    // ignore
+  }
+}
+
+async function resolveSessionFromRequest(
+  req: Request,
+  env?: Env,
+  includeLogs = false
+): Promise<{ token: string; record: DeatcodeSessionRecord } | null> {
+  const candidates = extractRawSessionTokensFromRequest(req);
+  for (const token of candidates) {
+    const payload = await openDeatcodeSessionToken(token, env);
+    if (payload) {
+      const tokscaleLogs = includeLogs ? await loadTokscaleLogs(payload.s, env) : [];
+      return {
+        token,
+        record: {
+          sessionId: payload.s,
+          apiKey: payload.k,
+          maskedKey: payload.m,
+          createdAt: payload.t,
+          lastUsedAt: Date.now(),
+          lastBalance: payload.b,
+          tokscaleLogs,
+        },
+      };
+    }
+  }
+  return null;
+}
+
+async function reSealSessionResponseHeaders(
+  req: Request,
+  record: DeatcodeSessionRecord,
+  env?: Env
+): Promise<{ sessionToken: string | null; setCookieHeader?: string }> {
+  const sealed = await sealDeatcodeSessionToken(
+    {
+      s: record.sessionId,
+      k: record.apiKey,
+      m: record.maskedKey,
+      t: record.createdAt,
+      u: Date.now(),
+      b: record.lastBalance,
+    },
+    env
+  );
+  if (!sealed) return { sessionToken: null };
+  return {
+    sessionToken: sealed,
+    setCookieHeader: buildSessionCookieHeader(req, sealed),
+  };
 }
 
 export function maskDeatcodeKey(rawKey: string): string {
   const k = rawKey.trim();
   if (k.length <= 10) return '••••';
-  const prefix = k.startsWith('dc_live_') ? 'dc_live_' : k.startsWith('dc_') ? k.slice(0, 6) : k.slice(0, 4);
+  const prefix = k.startsWith('dc_live_')
+    ? 'dc_live_'
+    : k.startsWith('dc_')
+      ? k.slice(0, 6)
+      : k.slice(0, 4);
   const suffix = k.slice(-4);
   return `${prefix}••••${suffix}`;
 }
@@ -142,28 +541,43 @@ function sanitizeModelId(raw: unknown): string {
   return /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,120}$/.test(s) ? s : '';
 }
 
-function extractSessionTokenFromRequest(req: Request): string {
-  const fromHeader = (req.headers.get('x-deatcode-session') || '').trim();
-  if (/^[a-f0-9]{32,96}$/i.test(fromHeader)) return fromHeader;
-  const auth = (req.headers.get('authorization') || '').trim();
-  if (auth.toLowerCase().startsWith('bearer ')) {
-    const candidate = auth.slice(7).trim();
-    if (/^[a-f0-9]{32,96}$/i.test(candidate)) return candidate;
+function recordDeatcodeModelSuccess(modelId: string, latencyMs: number) {
+  deatcodeModelHealth.set(modelId, {
+    latencyMs: Math.max(1, latencyMs),
+    failCount: 0,
+    cooldownUntil: 0,
+    lastSuccessAt: Date.now(),
+  });
+}
+
+function recordDeatcodeModelFailure(modelId: string, cooldownMs = 60_000) {
+  const prev = deatcodeModelHealth.get(modelId);
+  const failCount = (prev?.failCount || 0) + 1;
+  deatcodeModelHealth.set(modelId, {
+    latencyMs: prev?.latencyMs || Number.POSITIVE_INFINITY,
+    failCount,
+    cooldownUntil: Date.now() + Math.min(cooldownMs * failCount, 5 * 60_000),
+    lastSuccessAt: prev?.lastSuccessAt || 0,
+  });
+}
+
+function isDeatcodeModelCoolingDown(modelId: string, nowMs = Date.now()): boolean {
+  const state = deatcodeModelHealth.get(modelId);
+  return Boolean(state && state.cooldownUntil > nowMs);
+}
+
+function isDegenerateDeatcodeResponse(text: string): boolean {
+  const trimmed = (text || '').trim();
+  if (trimmed.length < 4) return true;
+  if (/^(?:ok|error|null|undefined|bad gateway|rate limit|quota exceeded)\.?$/i.test(trimmed)) {
+    return true;
   }
-  return '';
+  return false;
 }
 
-function getSessionRecord(req: Request): { token: string; record: DeatcodeSessionRecord } | null {
-  pruneExpiredSessions();
-  const token = extractSessionTokenFromRequest(req);
-  if (!token) return null;
-  const record = deatcodeSessions.get(token);
-  if (!record) return null;
-  record.lastUsedAt = Date.now();
-  return { token, record };
-}
-
-export async function fetchDeatcodeCatalog(forceRefresh = false): Promise<DeatcodeCatalogSnapshot> {
+export async function fetchDeatcodeCatalog(
+  forceRefresh = false
+): Promise<DeatcodeCatalogSnapshot> {
   if (!forceRefresh && cachedCatalog && Date.now() - cachedCatalog.fetchedAt < CATALOG_TTL_MS) {
     return { ...cachedCatalog, source: 'cache' };
   }
@@ -192,7 +606,8 @@ export async function fetchDeatcodeCatalog(forceRefresh = false): Promise<Deatco
           Number.isFinite(Number(data?.rate_rp)) && Number(data.rate_rp) > 0
             ? Number(data.rate_rp)
             : DEATCODE_DEFAULT_RATE_RP;
-        const billingMode = typeof data?.billing_mode === 'string' ? data.billing_mode : 'per_token';
+        const billingMode =
+          typeof data?.billing_mode === 'string' ? data.billing_mode : 'per_token';
         const rawModels = Array.isArray(data?.models) ? data.models : [];
         const models: DeatcodeModelMeta[] = rawModels
           .map((m: any) => {
@@ -201,8 +616,10 @@ export async function fetchDeatcodeCatalog(forceRefresh = false): Promise<Deatco
             return {
               id,
               name: typeof m?.name === 'string' && m.name.trim() ? m.name.trim() : id,
-              vendor: typeof m?.vendor === 'string' && m.vendor.trim() ? m.vendor.trim() : 'AI',
-              apiType: typeof m?.api_type === 'string' ? m.api_type : 'chat-completions',
+              vendor:
+                typeof m?.vendor === 'string' && m.vendor.trim() ? m.vendor.trim() : 'AI',
+              apiType:
+                typeof m?.api_type === 'string' ? m.api_type : 'chat-completions',
               tier: typeof m?.tier === 'string' ? m.tier : 'balanced',
               priceInput: Number(m?.price_input) || 0,
               priceOutput: Number(m?.price_output) || 0,
@@ -260,7 +677,10 @@ export async function fetchDeatcodeBalance(
   apiKey: string,
   gatewayUrl?: string,
   rateRp = DEATCODE_DEFAULT_RATE_RP
-): Promise<{ ok: true; balance: DeatcodeBalanceInfo } | { ok: false; status: number; error: string }> {
+): Promise<
+  | { ok: true; balance: DeatcodeBalanceInfo }
+  | { ok: false; status: number; error: string }
+> {
   const safeBase = validateGatewayUrl(gatewayUrl);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
@@ -287,10 +707,18 @@ export async function fetchDeatcodeBalance(
     clearTimeout(timer);
 
     if (res.status === 401) {
-      return { ok: false, status: 401, error: 'API key Deatcode tidak valid atau sudah dicabut.' };
+      return {
+        ok: false,
+        status: 401,
+        error: 'API key Deatcode tidak valid atau sudah dicabut.',
+      };
     }
     if (res.status === 403) {
-      return { ok: false, status: 403, error: 'API key Deatcode tidak memiliki izin untuk mengecek saldo.' };
+      return {
+        ok: false,
+        status: 403,
+        error: 'API key Deatcode tidak memiliki izin untuk mengecek saldo.',
+      };
     }
     if (!res.ok) {
       return {
@@ -342,8 +770,13 @@ export async function fetchDeatcodeBalance(
         clearTimeout(meTimer);
         if (meRes.ok) {
           const meData = (await meRes.json()) as Record<string, any>;
-          const meUser = meData?.user && typeof meData.user === 'object' ? meData.user : meData;
-          const meUsd = pickNumber(meUser?.balance_usd, meData?.balance_usd, meData?.kredit?.sisa_usd);
+          const meUser =
+            meData?.user && typeof meData.user === 'object' ? meData.user : meData;
+          const meUsd = pickNumber(
+            meUser?.balance_usd,
+            meData?.balance_usd,
+            meData?.kredit?.sisa_usd
+          );
           if (meUsd !== null && meUsd > 0) {
             balanceUsd = meUsd;
           }
@@ -374,159 +807,216 @@ export async function fetchDeatcodeBalance(
   } catch (err: any) {
     clearTimeout(timer);
     if (err?.name === 'AbortError') {
-      return { ok: false, status: 504, error: 'Koneksi ke server Deatcode timeout. Coba lagi.' };
+      return {
+        ok: false,
+        status: 504,
+        error: 'Koneksi ke server Deatcode timeout. Coba lagi.',
+      };
     }
-    return { ok: false, status: 502, error: 'Tidak dapat terhubung ke server Deatcode.' };
+    return {
+      ok: false,
+      status: 502,
+      error: 'Tidak dapat terhubung ke server Deatcode.',
+    };
   }
 }
 
 export async function handleDeatcodeModels(req: Request, url: URL): Promise<Response> {
-  if (req.method === 'OPTIONS') return optionsPreflight();
+  if (req.method === 'OPTIONS') return optionsPreflight(req);
   const force = url.searchParams.get('refresh') === 'true';
   const catalog = await fetchDeatcodeCatalog(force);
-  return jsonResponse(
-    {
-      status: true,
-      source: catalog.source,
-      fetchedAt: catalog.fetchedAt,
-      consoleUrl: DEATCODE_CONSOLE_URL,
-      gatewayUrl: catalog.gatewayUrl,
-      billingMode: catalog.billingMode,
-      rateRp: catalog.rateRp,
-      tokensPerUsd: Math.round((catalog.rateRp / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000),
-      rupiahPerMillionTokens: DEATCODE_RUPIAH_PER_MILLION_TOKENS,
-      totalModels: catalog.models.length,
-      models: catalog.models,
-    },
-    200,
-    'no-cache, no-store, must-revalidate'
-  );
+  return buildDeatcodeJsonResponse(req, {
+    status: true,
+    source: catalog.source,
+    fetchedAt: catalog.fetchedAt,
+    consoleUrl: DEATCODE_CONSOLE_URL,
+    gatewayUrl: catalog.gatewayUrl,
+    billingMode: catalog.billingMode,
+    rateRp: catalog.rateRp,
+    tokensPerUsd: Math.round(
+      (catalog.rateRp / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000
+    ),
+    rupiahPerMillionTokens: DEATCODE_RUPIAH_PER_MILLION_TOKENS,
+    totalModels: catalog.models.length,
+    models: catalog.models,
+  });
 }
 
-export async function handleDeatcodeLogin(req: Request): Promise<Response> {
-  if (req.method === 'OPTIONS') return optionsPreflight();
+export async function handleDeatcodeLogin(req: Request, env?: Env): Promise<Response> {
+  if (req.method === 'OPTIONS') return optionsPreflight(req);
+  if (!isCsrfSafeMutation(req)) {
+    return buildDeatcodeErrorResponse(req, 'Permintaan lintas origin ditolak.', 403);
+  }
   let apiKey = '';
   try {
     const body = (await req.json()) as Record<string, any>;
     apiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
   } catch {
-    return errorResponse('Payload login Deatcode tidak valid.', 400);
+    return buildDeatcodeErrorResponse(req, 'Payload login Deatcode tidak valid.', 400);
   }
 
   if (!apiKey || apiKey.length < 8 || apiKey.length > 256 || /\s/.test(apiKey)) {
-    return errorResponse('Format API key Deatcode tidak valid.', 400);
+    return buildDeatcodeErrorResponse(req, 'Format API key Deatcode tidak valid.', 400);
   }
 
   const catalog = await fetchDeatcodeCatalog(false);
   const balRes = await fetchDeatcodeBalance(apiKey, catalog.gatewayUrl, catalog.rateRp);
   if (!balRes.ok) {
     const fail = balRes as { ok: false; status: number; error: string };
-    return errorResponse(fail.error, fail.status);
+    return buildDeatcodeErrorResponse(req, fail.error, fail.status);
   }
 
-  const previous = getSessionRecord(req);
+  const previous = await resolveSessionFromRequest(req, env, false);
   if (previous) {
-    deatcodeSessions.delete(previous.token);
+    await deleteTokscaleLogs(previous.record.sessionId);
   }
 
-  const sessionToken = generateOpaqueSessionToken();
+  const now = Date.now();
   const maskedKey = maskDeatcodeKey(apiKey);
-  deatcodeSessions.set(sessionToken, {
+  const record: DeatcodeSessionRecord = {
+    sessionId: generateSessionId(),
     apiKey,
     maskedKey,
-    createdAt: Date.now(),
-    lastUsedAt: Date.now(),
+    createdAt: now,
+    lastUsedAt: now,
     lastBalance: balRes.balance,
     tokscaleLogs: [],
-  });
+  };
 
-  return jsonResponse(
+  const sealed = await reSealSessionResponseHeaders(req, record, env);
+  if (!sealed.sessionToken) {
+    return buildDeatcodeErrorResponse(
+      req,
+      'Gagal mengenkripsi sesi Deatcode pada server.',
+      500
+    );
+  }
+
+  const extraHeaders: Record<string, string> = {};
+  if (sealed.setCookieHeader) {
+    extraHeaders['Set-Cookie'] = sealed.setCookieHeader;
+  }
+
+  return buildDeatcodeJsonResponse(
+    req,
     {
       status: true,
       ok: true,
       connected: true,
-      sessionToken,
+      sessionToken: sealed.sessionToken,
       maskedKey,
       balance: balRes.balance,
       consoleUrl: DEATCODE_CONSOLE_URL,
       gatewayUrl: catalog.gatewayUrl,
     },
     200,
-    'no-cache, no-store, must-revalidate'
+    extraHeaders
   );
 }
 
-export async function handleDeatcodeStatus(req: Request): Promise<Response> {
-  if (req.method === 'OPTIONS') return optionsPreflight();
-  const session = getSessionRecord(req);
+export async function handleDeatcodeStatus(req: Request, env?: Env): Promise<Response> {
+  if (req.method === 'OPTIONS') return optionsPreflight(req);
+  const session = await resolveSessionFromRequest(req, env, false);
   if (!session) {
-    return jsonResponse(
-      {
-        status: true,
-        connected: false,
-        maskedKey: null,
-        balance: null,
-        consoleUrl: DEATCODE_CONSOLE_URL,
-      },
-      200,
-      'no-cache, no-store, must-revalidate'
-    );
+    return buildDeatcodeJsonResponse(req, {
+      status: true,
+      connected: false,
+      reason: 'no_session',
+      maskedKey: null,
+      balance: null,
+      consoleUrl: DEATCODE_CONSOLE_URL,
+    });
   }
 
   const catalog = await fetchDeatcodeCatalog(false);
-  const balRes = await fetchDeatcodeBalance(session.record.apiKey, catalog.gatewayUrl, catalog.rateRp);
+  const balRes = await fetchDeatcodeBalance(
+    session.record.apiKey,
+    catalog.gatewayUrl,
+    catalog.rateRp
+  );
   if (!balRes.ok) {
     const fail = balRes as { ok: false; status: number; error: string };
-    if (fail.status === 401 || fail.status === 403) {
-      deatcodeSessions.delete(session.token);
-      return errorResponse(fail.error, fail.status);
+    // Only disconnect on explicit 401 (invalid/revoked API key).
+    // Keep session alive across 403/429/5xx/network timeouts!
+    if (fail.status === 401) {
+      await deleteTokscaleLogs(session.record.sessionId);
+      return buildDeatcodeJsonResponse(
+        req,
+        {
+          status: false,
+          connected: false,
+          reason: 'invalid_key',
+          error: fail.error,
+          message: fail.error,
+          consoleUrl: DEATCODE_CONSOLE_URL,
+        },
+        401,
+        { 'Set-Cookie': buildClearSessionCookieHeader(req) }
+      );
     }
-    return jsonResponse(
+    const kept = await reSealSessionResponseHeaders(req, session.record, env);
+    return buildDeatcodeJsonResponse(
+      req,
       {
         status: true,
         connected: true,
+        sessionToken: kept.sessionToken || session.token,
         maskedKey: session.record.maskedKey,
         balance: session.record.lastBalance,
         warning: fail.error,
         consoleUrl: DEATCODE_CONSOLE_URL,
       },
       200,
-      'no-cache, no-store, must-revalidate'
+      kept.setCookieHeader ? { 'Set-Cookie': kept.setCookieHeader } : {}
     );
   }
 
   session.record.lastBalance = balRes.balance;
-  return jsonResponse(
+  const refreshed = await reSealSessionResponseHeaders(req, session.record, env);
+  return buildDeatcodeJsonResponse(
+    req,
     {
       status: true,
       connected: true,
+      sessionToken: refreshed.sessionToken || session.token,
       maskedKey: session.record.maskedKey,
       balance: balRes.balance,
       consoleUrl: DEATCODE_CONSOLE_URL,
     },
     200,
-    'no-cache, no-store, must-revalidate'
+    refreshed.setCookieHeader ? { 'Set-Cookie': refreshed.setCookieHeader } : {}
   );
 }
 
-export async function handleDeatcodeLogout(req: Request): Promise<Response> {
-  if (req.method === 'OPTIONS') return optionsPreflight();
-  const session = getSessionRecord(req);
-  if (session) {
-    deatcodeSessions.delete(session.token);
+export async function handleDeatcodeLogout(req: Request, env?: Env): Promise<Response> {
+  if (req.method === 'OPTIONS') return optionsPreflight(req);
+  if (!isCsrfSafeMutation(req)) {
+    return buildDeatcodeErrorResponse(req, 'Permintaan lintas origin ditolak.', 403);
   }
-  return jsonResponse(
+  const session = await resolveSessionFromRequest(req, env, false);
+  if (session) {
+    await deleteTokscaleLogs(session.record.sessionId);
+  }
+  return buildDeatcodeJsonResponse(
+    req,
     { status: true, ok: true, connected: false },
     200,
-    'no-cache, no-store, must-revalidate'
+    { 'Set-Cookie': buildClearSessionCookieHeader(req) }
   );
 }
 
-export async function handleDeatcodeCheckModel(req: Request): Promise<Response> {
-  if (req.method === 'OPTIONS') return optionsPreflight();
-  const session = getSessionRecord(req);
+export async function handleDeatcodeCheckModel(req: Request, env?: Env): Promise<Response> {
+  if (req.method === 'OPTIONS') return optionsPreflight(req);
+  if (!isCsrfSafeMutation(req)) {
+    return buildDeatcodeErrorResponse(req, 'Permintaan lintas origin ditolak.', 403);
+  }
+  const session = await resolveSessionFromRequest(req, env, false);
   if (!session) {
-    return errorResponse('Silakan login dengan API key Deatcode terlebih dahulu.', 401);
+    return buildDeatcodeErrorResponse(
+      req,
+      'Silakan login dengan API key Deatcode terlebih dahulu.',
+      401
+    );
   }
 
   let requestedModel = '';
@@ -555,40 +1045,32 @@ export async function handleDeatcodeCheckModel(req: Request): Promise<Response> 
     clearTimeout(timer);
     const latencyMs = Math.max(1, Date.now() - startedAt);
     const ok = res.ok;
-    if (res.status === 401) {
-      deatcodeSessions.delete(session.token);
+    if (ok) {
+      recordDeatcodeModelSuccess(targetModel, latencyMs);
     }
-    return jsonResponse(
-      {
-        status: ok,
-        ok,
-        model: targetModel,
-        latencyMs,
-        message: ok ? 'Online' : 'Offline',
-      },
-      200,
-      'no-cache, no-store, must-revalidate'
-    );
+    return buildDeatcodeJsonResponse(req, {
+      status: ok,
+      ok,
+      model: targetModel,
+      latencyMs,
+      message: ok ? 'Online' : 'Offline',
+    });
   } catch {
     clearTimeout(timer);
-    return jsonResponse(
-      {
-        status: false,
-        ok: false,
-        model: targetModel,
-        latencyMs: Math.max(1, Date.now() - startedAt),
-        message: 'Offline',
-      },
-      200,
-      'no-cache, no-store, must-revalidate'
-    );
+    return buildDeatcodeJsonResponse(req, {
+      status: false,
+      ok: false,
+      model: targetModel,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      message: 'Offline',
+    });
   }
 }
 
-function toDateKeyLocal(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
+function toDateKeyUtc(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 
@@ -629,22 +1111,28 @@ function aggregateSessionTokscale(
 /**
  * Proxies Deatcode's Tokscale usage report endpoint:
  *   GET https://console.deatcode.com/api/usage/tokscale?since=YYYY-MM-DD&until=YYYY-MM-DD
- * Sends both Authorization: Bearer and X-DeatCode-API-Key (matching console CORS allow-list).
- * If console.deatcode.com rejects the dc_live_ API key (requires console JWT), cleanly falls back
- * to real per-session usage recorded from Deatcode chat completions (no mock data).
+ * Falls back cleanly to real per-session usage stored in memory / Cloudflare Edge Cache.
  */
-export async function handleDeatcodeTokscale(req: Request, url: URL): Promise<Response> {
-  if (req.method === 'OPTIONS') return optionsPreflight();
-  const session = getSessionRecord(req);
+export async function handleDeatcodeTokscale(
+  req: Request,
+  url: URL,
+  env?: Env
+): Promise<Response> {
+  if (req.method === 'OPTIONS') return optionsPreflight(req);
+  const session = await resolveSessionFromRequest(req, env, true);
   if (!session) {
-    return errorResponse('Silakan login dengan API key Deatcode terlebih dahulu.', 401);
+    return buildDeatcodeErrorResponse(
+      req,
+      'Silakan login dengan API key Deatcode terlebih dahulu.',
+      401
+    );
   }
 
   const now = new Date();
-  const defaultUntil = toDateKeyLocal(now);
+  const defaultUntil = toDateKeyUtc(now);
   const startDefault = new Date(now);
-  startDefault.setDate(startDefault.getDate() - 29);
-  const defaultSince = toDateKeyLocal(startDefault);
+  startDefault.setUTCDate(startDefault.getUTCDate() - 29);
+  const defaultSince = toDateKeyUtc(startDefault);
 
   const since = sanitizeDateParam(url.searchParams.get('since'), defaultSince);
   const until = sanitizeDateParam(url.searchParams.get('until'), defaultUntil);
@@ -701,7 +1189,8 @@ export async function handleDeatcodeTokscale(req: Request, url: URL): Promise<Re
   } catch {
     rows = aggregateSessionTokscale(session.record.tokscaleLogs, safeSince, safeUntil);
     source = 'session';
-    note = 'Tidak dapat memuat riwayat penuh dari console.deatcode.com. Menampilkan pemakaian sesi aktif.';
+    note =
+      'Tidak dapat memuat riwayat penuh dari console.deatcode.com. Menampilkan pemakaian sesi aktif.';
   }
 
   const totals = rows.reduce(
@@ -712,48 +1201,297 @@ export async function handleDeatcodeTokscale(req: Request, url: URL): Promise<Re
       total_tokens: acc.total_tokens + r.prompt_tokens + r.completion_tokens,
       cost_usd: acc.cost_usd + r.cost_usd,
     }),
-    { requests: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cost_usd: 0 }
+    {
+      requests: 0,
+      prompt_tokens: 0,
+      completion_tokens: 0,
+      total_tokens: 0,
+      cost_usd: 0,
+    }
   );
 
-  return jsonResponse(
-    {
-      status: true,
-      source,
-      note,
-      since: safeSince,
-      until: safeUntil,
-      rateRp,
-      tokensPerUsd: Math.round(tokensPerUsd),
-      rows,
-      totals: {
-        ...totals,
-        saldo_tokens: Math.round(calcDeatcodeTokensFromUsd(totals.cost_usd, rateRp)),
-      },
-      checkedAt: Date.now(),
+  return buildDeatcodeJsonResponse(req, {
+    status: true,
+    source,
+    note,
+    since: safeSince,
+    until: safeUntil,
+    rateRp,
+    tokensPerUsd: Math.round(tokensPerUsd),
+    rows,
+    totals: {
+      ...totals,
+      saldo_tokens: Math.round(calcDeatcodeTokensFromUsd(totals.cost_usd, rateRp)),
     },
-    200,
-    'no-cache, no-store, must-revalidate'
-  );
+    checkedAt: Date.now(),
+  });
+}
+
+function buildDeatcodeCandidateModels(
+  catalog: DeatcodeCatalogSnapshot,
+  requestedModelId: string
+): DeatcodeModelMeta[] {
+  const byId = new Map<string, DeatcodeModelMeta>();
+  for (const m of catalog.models) byId.set(m.id, m);
+
+  const primary: DeatcodeModelMeta = byId.get(requestedModelId) || {
+    id: requestedModelId,
+    name: requestedModelId,
+    vendor: 'Deatcode',
+    apiType: 'chat-completions',
+    tier: 'balanced',
+    priceInput: 0,
+    priceOutput: 0,
+    maxInput: 0,
+    maxOutput: 0,
+    free: false,
+    blurb: '',
+  };
+
+  const backups: DeatcodeModelMeta[] = [];
+  const seen = new Set<string>([primary.id]);
+
+  // Prefer reliable, low-latency fast/balanced backup models from the live catalog
+  const nowMs = Date.now();
+  const addBackup = (m?: DeatcodeModelMeta) => {
+    if (!m || seen.has(m.id)) return;
+    if (isDeatcodeModelCoolingDown(m.id, nowMs)) return;
+    seen.add(m.id);
+    backups.push(m);
+  };
+
+  for (const id of DEATCODE_BACKUP_PREFERRED_IDS) {
+    addBackup(byId.get(id));
+  }
+
+  const healthyCatalog = catalog.models
+    .filter((m) => !seen.has(m.id) && !isDeatcodeModelCoolingDown(m.id, nowMs))
+    .sort((a, b) => {
+      const latA = deatcodeModelHealth.get(a.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
+      const latB = deatcodeModelHealth.get(b.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
+      if (Number.isFinite(latA) !== Number.isFinite(latB)) {
+        return Number.isFinite(latA) ? -1 : 1;
+      }
+      if (Number.isFinite(latA) && Number.isFinite(latB) && Math.abs(latA - latB) > 250) {
+        return latA - latB;
+      }
+      const tierScore = (t: string) =>
+        t === 'fast' ? 0 : t === 'balanced' ? 1 : 2;
+      return tierScore(a.tier.toLowerCase()) - tierScore(b.tier.toLowerCase());
+    });
+
+  for (const m of healthyCatalog) {
+    if (backups.length >= 2) break;
+    addBackup(m);
+  }
+
+  return [primary, ...backups.slice(0, 2)];
+}
+
+async function callDeatcodeCompletionOnce(params: {
+  gatewayUrl: string;
+  apiKey: string;
+  model: DeatcodeModelMeta;
+  prompt: string;
+  systemPrompt: string;
+  parentSignal?: AbortSignal;
+  timeoutMs: number;
+}): Promise<
+  | {
+      ok: true;
+      text: string;
+      resolvedModel: string;
+      promptTokens: number;
+      completionTokens: number;
+      elapsedMs: number;
+    }
+  | { ok: false; status: number; error: string; fatalAuthOrBilling?: boolean; retryable?: boolean }
+> {
+  const { gatewayUrl, apiKey, model, prompt, systemPrompt, parentSignal, timeoutMs } = params;
+  const startedAt = Date.now();
+  const isReasoningModel = /^(?:o1|o3|o4)(?:[-.]|$)/i.test(model.id);
+
+  const attempt = async (useSystemRole: boolean) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onAbort = () => controller.abort();
+    parentSignal?.addEventListener('abort', onAbort, { once: true });
+
+    const messages = useSystemRole
+      ? [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: prompt },
+        ]
+      : [{ role: 'user', content: `${systemPrompt}\n\n${prompt}` }];
+
+    const body: Record<string, any> = {
+      model: model.id,
+      messages,
+    };
+    if (useSystemRole && !isReasoningModel) {
+      body.temperature = 0.45;
+    }
+
+    try {
+      const res = await fetch(`${gatewayUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', onAbort);
+      return { res };
+    } catch (err: any) {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', onAbort);
+      return { err };
+    }
+  };
+
+  let out = await attempt(!isReasoningModel);
+  if ('res' in out && out.res.status === 400 && !isReasoningModel) {
+    // Some gateway models reject system role or temperature — retry cleanly with plain user message
+    out = await attempt(false);
+  }
+
+  if ('err' in out) {
+    const isAbort = out.err?.name === 'AbortError';
+    if (parentSignal?.aborted) {
+      return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
+    }
+    recordDeatcodeModelFailure(model.id, 30_000);
+    return {
+      ok: false,
+      status: isAbort ? 504 : 502,
+      error: isAbort
+        ? 'Permintaan ke Deatcode timeout. Silakan coba lagi.'
+        : 'Koneksi ke server Deatcode gagal.',
+      retryable: true,
+    };
+  }
+
+  const { res } = out;
+  if (res.status === 401) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'API key Deatcode tidak valid atau sudah dicabut. Silakan login ulang di Pengaturan AI.',
+      fatalAuthOrBilling: true,
+    };
+  }
+  if (res.status === 402) {
+    return {
+      ok: false,
+      status: 402,
+      error: 'Saldo / token Deatcode tidak mencukupi. Silakan top up di console.deatcode.com.',
+      fatalAuthOrBilling: true,
+    };
+  }
+  if (res.status === 403) {
+    recordDeatcodeModelFailure(model.id, 120_000);
+    return {
+      ok: false,
+      status: 403,
+      error: 'Akses model Deatcode ditolak untuk API key ini.',
+      retryable: true,
+    };
+  }
+  if (res.status === 404 || res.status === 429 || res.status >= 500) {
+    recordDeatcodeModelFailure(model.id, res.status === 429 ? 45_000 : 90_000);
+    return {
+      ok: false,
+      status: res.status >= 500 ? 502 : res.status,
+      error:
+        res.status === 404
+          ? `Model Deatcode "${model.id}" tidak tersedia.`
+          : res.status === 429
+            ? 'Batas permintaan Deatcode tercapai sementara. Coba lagi sebentar.'
+            : `Server Deatcode gagal merespons (HTTP ${res.status}).`,
+      retryable: true,
+    };
+  }
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error: `Server Deatcode gagal merespons (HTTP ${res.status}).`,
+      retryable: false,
+    };
+  }
+
+  const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+  const rawContent = data?.choices?.[0]?.message?.content;
+  const text =
+    typeof rawContent === 'string'
+      ? rawContent.trim()
+      : Array.isArray(rawContent)
+        ? rawContent
+            .map((part: any) =>
+              typeof part === 'string'
+                ? part
+                : typeof part?.text === 'string'
+                  ? part.text
+                  : ''
+            )
+            .join('')
+            .trim()
+        : '';
+
+  if (!text || isDegenerateDeatcodeResponse(text)) {
+    recordDeatcodeModelFailure(model.id, 45_000);
+    return {
+      ok: false,
+      status: 502,
+      error: 'Respons dari Deatcode kosong atau terlalu singkat. Coba model lain.',
+      retryable: true,
+    };
+  }
+
+  const elapsedMs = Math.max(1, Date.now() - startedAt);
+  recordDeatcodeModelSuccess(model.id, elapsedMs);
+
+  return {
+    ok: true,
+    text,
+    resolvedModel:
+      typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : model.id,
+    promptTokens: Number(data?.usage?.prompt_tokens) || 0,
+    completionTokens: Number(data?.usage?.completion_tokens) || 0,
+    elapsedMs,
+  };
 }
 
 export async function generateWithDeatcode(
   req: Request,
   prompt: string,
-  requestedModel?: string
+  requestedModel?: string,
+  options: { env?: Env; systemPrompt?: string } = {}
 ): Promise<
   | {
       ok: true;
       text: string;
       model: string;
       modelName: string;
+      fallbackFrom?: string;
       elapsedMs: number;
       balance: DeatcodeBalanceInfo | null;
       promptTokens?: number;
       completionTokens?: number;
+      setCookieHeader?: string;
+      sessionToken?: string | null;
     }
-  | { ok: false; status: number; error: string }
+  | { ok: false; status: number; error: string; setCookieHeader?: string }
 > {
-  const session = getSessionRecord(req);
+  if (!isCsrfSafeMutation(req)) {
+    return { ok: false, status: 403, error: 'Permintaan lintas origin ditolak.' };
+  }
+
+  const session = await resolveSessionFromRequest(req, options.env, true);
   if (!session) {
     return {
       ok: false,
@@ -764,143 +1502,104 @@ export async function generateWithDeatcode(
 
   const catalog = await fetchDeatcodeCatalog(false);
   const safeRequested = sanitizeModelId(requestedModel);
-  const matchedModel =
-    (safeRequested ? catalog.models.find((m) => m.id === safeRequested) : undefined) ||
-    catalog.models.find((m) => m.tier === 'balanced') ||
-    catalog.models[0];
-  const targetModelId = safeRequested || matchedModel?.id || 'claude-sonnet-4.6';
-  const targetModelName = matchedModel?.name || targetModelId;
+  const defaultModelId =
+    catalog.models.find((m) => m.tier === 'balanced')?.id ||
+    catalog.models[0]?.id ||
+    'claude-sonnet-4.6';
+  const primaryModelId = safeRequested || defaultModelId;
+  const candidateModels = buildDeatcodeCandidateModels(catalog, primaryModelId);
+  const systemPrompt = (options.systemPrompt || MASTERFX_MENTOR_SYSTEM_PROMPT).trim();
 
-  const startedAt = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
-  const onAbort = () => controller.abort();
-  req.signal?.addEventListener('abort', onAbort, { once: true });
+  let lastError: { status: number; error: string } = {
+    status: 502,
+    error: 'Server Deatcode gagal merespons. Silakan coba lagi.',
+  };
 
-  try {
-    const res = await fetch(`${catalog.gatewayUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${session.record.apiKey}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        model: targetModelId,
-        messages: [{ role: 'user', content: prompt }],
-      }),
-      signal: controller.signal,
+  for (let i = 0; i < candidateModels.length; i++) {
+    const candidate = candidateModels[i];
+    const result = await callDeatcodeCompletionOnce({
+      gatewayUrl: catalog.gatewayUrl,
+      apiKey: session.record.apiKey,
+      model: candidate,
+      prompt,
+      systemPrompt,
+      parentSignal: req.signal,
+      timeoutMs: i === 0 ? 22_000 : 16_000,
     });
-    clearTimeout(timer);
-    req.signal?.removeEventListener('abort', onAbort);
 
-    if (res.status === 401) {
-      deatcodeSessions.delete(session.token);
-      return {
-        ok: false,
-        status: 401,
-        error: 'API key Deatcode tidak valid atau sudah dicabut. Silakan login ulang di Pengaturan AI.',
-      };
-    }
-    if (res.status === 402) {
-      return {
-        ok: false,
-        status: 402,
-        error: 'Saldo / token Deatcode tidak mencukupi. Silakan top up di console.deatcode.com.',
-      };
-    }
-    if (res.status === 403) {
-      return {
-        ok: false,
-        status: 403,
-        error: 'Akses model Deatcode ditolak untuk API key ini.',
-      };
-    }
-    if (res.status === 404) {
-      return {
-        ok: false,
-        status: 404,
-        error: `Model Deatcode "${targetModelId}" tidak ditemukan.`,
-      };
-    }
-    if (res.status === 429) {
-      return {
-        ok: false,
-        status: 429,
-        error: 'Batas permintaan Deatcode tercapai sementara. Coba lagi sebentar.',
-      };
-    }
-    if (!res.ok) {
-      return {
-        ok: false,
-        status: res.status >= 500 ? 502 : res.status,
-        error: `Server Deatcode gagal merespons (HTTP ${res.status}).`,
-      };
-    }
+    if (result.ok) {
+      const priceIn = candidate.priceInput || 0;
+      const priceOut = candidate.priceOutput || 0;
+      const costUsd =
+        (result.promptTokens / 1_000_000) * priceIn +
+        (result.completionTokens / 1_000_000) * priceOut;
 
-    const data = (await res.json()) as Record<string, any>;
-    const rawContent = data?.choices?.[0]?.message?.content;
-    const text =
-      typeof rawContent === 'string'
-        ? rawContent.trim()
-        : Array.isArray(rawContent)
-          ? rawContent
-              .map((part: any) => (typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : ''))
-              .join('')
-              .trim()
-          : '';
-
-    if (!text) {
-      return {
-        ok: false,
-        status: 502,
-        error: 'Respons dari Deatcode kosong. Coba model lain.',
-      };
-    }
-
-    const promptTokens = Number(data?.usage?.prompt_tokens) || 0;
-    const completionTokens = Number(data?.usage?.completion_tokens) || 0;
-    const resolvedModel = typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : targetModelId;
-    const priceIn = matchedModel?.priceInput || 0;
-    const priceOut = matchedModel?.priceOutput || 0;
-    const costUsd = (promptTokens / 1_000_000) * priceIn + (completionTokens / 1_000_000) * priceOut;
-
-    if (promptTokens > 0 || completionTokens > 0) {
-      session.record.tokscaleLogs.push({
-        dateKey: toDateKeyLocal(new Date()),
-        model: targetModelId,
-        resolved: resolvedModel,
-        promptTokens,
-        completionTokens,
-        costUsd,
-      });
-      if (session.record.tokscaleLogs.length > 500) {
-        session.record.tokscaleLogs = session.record.tokscaleLogs.slice(-500);
+      if (result.promptTokens > 0 || result.completionTokens > 0) {
+        session.record.tokscaleLogs.push({
+          dateKey: toDateKeyUtc(new Date()),
+          model: candidate.id,
+          resolved: result.resolvedModel,
+          promptTokens: result.promptTokens,
+          completionTokens: result.completionTokens,
+          costUsd,
+        });
+        await saveTokscaleLogs(
+          session.record.sessionId,
+          session.record.tokscaleLogs,
+          options.env
+        );
       }
+
+      const balRes = await fetchDeatcodeBalance(
+        session.record.apiKey,
+        catalog.gatewayUrl,
+        catalog.rateRp
+      );
+      if (balRes.ok) {
+        session.record.lastBalance = balRes.balance;
+      }
+
+      const refreshed = await reSealSessionResponseHeaders(req, session.record, options.env);
+
+      return {
+        ok: true,
+        text: result.text,
+        model: candidate.id,
+        modelName: candidate.name || candidate.id,
+        ...(candidate.id !== primaryModelId ? { fallbackFrom: primaryModelId } : {}),
+        elapsedMs: result.elapsedMs,
+        balance: balRes.ok ? balRes.balance : session.record.lastBalance,
+        promptTokens: result.promptTokens || undefined,
+        completionTokens: result.completionTokens || undefined,
+        setCookieHeader: refreshed.setCookieHeader,
+        sessionToken: refreshed.sessionToken,
+      };
     }
 
-    const elapsedMs = Math.max(1, Date.now() - startedAt);
-    const balRes = await fetchDeatcodeBalance(session.record.apiKey, catalog.gatewayUrl, catalog.rateRp);
-    if (balRes.ok) {
-      session.record.lastBalance = balRes.balance;
-    }
-
-    return {
-      ok: true,
-      text,
-      model: targetModelId,
-      modelName: targetModelName,
-      elapsedMs,
-      balance: balRes.ok ? balRes.balance : session.record.lastBalance,
-      promptTokens: promptTokens || undefined,
-      completionTokens: completionTokens || undefined,
+    const fail = result as {
+      ok: false;
+      status: number;
+      error: string;
+      fatalAuthOrBilling?: boolean;
+      retryable?: boolean;
     };
-  } catch (err: any) {
-    clearTimeout(timer);
-    req.signal?.removeEventListener('abort', onAbort);
-    if (err?.name === 'AbortError') {
-      return { ok: false, status: 504, error: 'Permintaan ke Deatcode timeout. Silakan coba lagi.' };
+    lastError = { status: fail.status, error: fail.error };
+    if (fail.fatalAuthOrBilling) {
+      if (fail.status === 401) {
+        await deleteTokscaleLogs(session.record.sessionId);
+        return {
+          ok: false,
+          status: 401,
+          error: fail.error,
+          setCookieHeader: buildClearSessionCookieHeader(req),
+        };
+      }
+      return { ok: false, status: fail.status, error: fail.error };
     }
-    return { ok: false, status: 502, error: 'Koneksi ke server Deatcode gagal.' };
+    if (!fail.retryable || req.signal?.aborted) {
+      return { ok: false, status: fail.status, error: fail.error };
+    }
   }
+
+  return { ok: false, status: lastError.status, error: lastError.error };
 }

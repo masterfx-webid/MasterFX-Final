@@ -445,9 +445,11 @@ class AiConfigService {
   }> | null = null;
   private modelCheckSeqMap = new Map<string, number>();
   private bulkCheckInFlight: Promise<void> | null = null;
-  // Opaque server session token kept strictly in JS memory (never written to localStorage/sessionStorage)
+  // Opaque encrypted session token kept strictly in JS memory (never written to localStorage/sessionStorage).
+  // Long-lived persistence across refreshes & Cloudflare Workers isolates uses the server's HttpOnly AES-256-GCM cookie.
   private deatcodeSessionToken: string | null = null;
   private deatcodeCatalogPromise: Promise<DeatcodeModelMeta[]> | null = null;
+  private deatcodeRestorePromise: Promise<boolean> | null = null;
 
   constructor() {
     const cachedCatalog = loadMasterfxCatalogCache();
@@ -471,6 +473,7 @@ class AiConfigService {
 
     if (typeof window !== 'undefined') {
       void this.fetchMasterfxModels(false);
+      void this.restoreDeatcodeSession();
     }
   }
 
@@ -499,6 +502,7 @@ class AiConfigService {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
+      'X-Requested-With': 'MasterFX',
       'X-MasterFX-AI-Provider': this.state.provider || 'masterfx',
       'X-MasterFX-Model': this.state.masterfxModel || MASTERFX_DEFAULT_MODEL,
       'X-Deatcode-Model': this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
@@ -551,12 +555,47 @@ class AiConfigService {
     return { ok: true, state: this.state };
   }
 
+  public applyDeatcodeSessionToken(token: string | null | undefined) {
+    if (typeof token === 'string' && token.startsWith('dc1.')) {
+      this.deatcodeSessionToken = token;
+    }
+  }
+
   public applyDeatcodeBalance(balance: DeatcodeBalanceInfo | null | undefined) {
     if (!balance || typeof balance !== 'object') return;
     this.state = {
       ...this.state,
       deatcodeBalance: balance,
     };
+    this.emit();
+  }
+
+  public recordDeatcodeCompletionMetadata(params: {
+    model: string;
+    latencyMs?: number;
+    switchToModel?: boolean;
+  }) {
+    const modelId = (params.model || '').trim();
+    if (!modelId) return;
+    const nextHealth = { ...this.state.modelHealth };
+    nextHealth[`deatcode:${modelId}`] = {
+      status: 'ok',
+      latencyMs: params.latencyMs,
+      checkedAt: Date.now(),
+      message: AI_MODEL_READY_MESSAGE,
+    };
+    this.state = {
+      ...this.state,
+      modelHealth: nextHealth,
+      ...(params.switchToModel ? { deatcodeModel: modelId } : {}),
+    };
+    if (params.switchToModel) {
+      persistAiPrefs({
+        provider: this.state.provider,
+        masterfxModel: this.state.masterfxModel,
+        deatcodeModel: modelId,
+      });
+    }
     this.emit();
   }
 
@@ -569,6 +608,7 @@ class AiConfigService {
         const res = await fetch(`/api/ai/deatcode/models${forceRefresh ? '?refresh=true' : ''}`, {
           method: 'GET',
           headers: this.getRequestHeaders(),
+          credentials: 'include',
         });
         if (!res.ok) return this.state.deatcodeModels;
         const data = await res.json();
@@ -606,6 +646,59 @@ class AiConfigService {
     return run;
   }
 
+  public async restoreDeatcodeSession(): Promise<boolean> {
+    if (this.deatcodeRestorePromise) {
+      return this.deatcodeRestorePromise;
+    }
+    const run = (async () => {
+      try {
+        const res = await fetch('/api/ai/deatcode/status', {
+          method: 'GET',
+          headers: this.getRequestHeaders(),
+          credentials: 'include',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401 || data?.reason === 'invalid_key') {
+          this.deatcodeSessionToken = null;
+          if (this.state.deatcodeConnected) {
+            this.state = {
+              ...this.state,
+              deatcodeConnected: false,
+              deatcodeMaskedKey: null,
+              deatcodeBalance: null,
+            };
+            this.emit();
+          }
+          return false;
+        }
+        if (data?.connected === true) {
+          this.applyDeatcodeSessionToken(data?.sessionToken);
+          this.state = {
+            ...this.state,
+            deatcodeConnected: true,
+            deatcodeMaskedKey: data?.maskedKey || this.state.deatcodeMaskedKey || 'dc_live_••••',
+            deatcodeBalance: data?.balance || this.state.deatcodeBalance,
+          };
+          this.emit();
+          if (this.state.deatcodeModels.length === 0) {
+            void this.fetchDeatcodeModels(false);
+          }
+          return true;
+        }
+        return this.state.deatcodeConnected;
+      } catch {
+        // Keep current connected state intact across transient network errors
+        return this.state.deatcodeConnected;
+      }
+    })().finally(() => {
+      if (this.deatcodeRestorePromise === run) {
+        this.deatcodeRestorePromise = null;
+      }
+    });
+    this.deatcodeRestorePromise = run;
+    return run;
+  }
+
   public async loginDeatcode(apiKey: string): Promise<{
     ok: boolean;
     error?: string;
@@ -619,16 +712,17 @@ class AiConfigService {
       const res = await fetch('/api/ai/deatcode/login', {
         method: 'POST',
         headers: this.getRequestHeaders(),
+        credentials: 'include',
         body: JSON.stringify({ apiKey: cleanKey }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.ok || !data?.sessionToken) {
+      if (!res.ok || !data?.ok) {
         return {
           ok: false,
           error: data?.error || data?.message || 'API key Deatcode gagal diverifikasi.',
         };
       }
-      this.deatcodeSessionToken = String(data.sessionToken);
+      this.applyDeatcodeSessionToken(data?.sessionToken);
       const balance: DeatcodeBalanceInfo | null = data?.balance || null;
       persistAiPrefs({
         provider: 'deatcode',
@@ -655,16 +749,15 @@ class AiConfigService {
     balance?: DeatcodeBalanceInfo | null;
     error?: string;
   }> {
-    if (!this.deatcodeSessionToken) {
-      return { ok: false, error: 'Belum login Deatcode.' };
-    }
     try {
       const res = await fetch('/api/ai/deatcode/status', {
         method: 'GET',
         headers: this.getRequestHeaders(),
+        credentials: 'include',
       });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 401 || res.status === 403 || data?.connected === false) {
+      // Only log out when server confirms explicit invalid/revoked key or missing session without warning
+      if (res.status === 401 || data?.reason === 'invalid_key') {
         this.deatcodeSessionToken = null;
         this.state = {
           ...this.state,
@@ -673,8 +766,15 @@ class AiConfigService {
           deatcodeBalance: null,
         };
         this.emit();
-        return { ok: false, error: data?.error || 'Sesi Deatcode berakhir. Silakan login ulang.' };
+        return { ok: false, error: data?.error || data?.message || 'Sesi Deatcode berakhir. Silakan login ulang.' };
       }
+      if (data?.connected === false) {
+        if (!this.state.deatcodeConnected) {
+          return { ok: false, error: 'Belum login Deatcode.' };
+        }
+        return { ok: false, error: 'Sesi Deatcode tidak ditemukan. Silakan masuk kembali.' };
+      }
+      this.applyDeatcodeSessionToken(data?.sessionToken);
       const balance: DeatcodeBalanceInfo | null = data?.balance || this.state.deatcodeBalance;
       this.state = {
         ...this.state,
@@ -685,7 +785,7 @@ class AiConfigService {
       this.emit();
       return { ok: true, balance };
     } catch {
-      return { ok: false, error: 'Gagal menyegarkan sisa token Deatcode.' };
+      return { ok: false, error: 'Gagal menyegarkan sisa token Deatcode sementara.' };
     }
   }
 
@@ -693,9 +793,6 @@ class AiConfigService {
     since?: string,
     until?: string
   ): Promise<{ ok: boolean; report?: DeatcodeTokscaleReport; error?: string }> {
-    if (!this.deatcodeSessionToken) {
-      return { ok: false, error: 'Belum login Deatcode.' };
-    }
     try {
       const qs = new URLSearchParams();
       if (since) qs.set('since', since);
@@ -704,13 +801,14 @@ class AiConfigService {
       const res = await fetch(`/api/ai/deatcode/tokscale${suffix}`, {
         method: 'GET',
         headers: this.getRequestHeaders(),
+        credentials: 'include',
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
-        return { ok: false, error: data?.error || 'Sesi Deatcode berakhir. Silakan login ulang.' };
+        return { ok: false, error: data?.error || data?.message || 'Sesi Deatcode berakhir. Silakan login ulang.' };
       }
       if (!res.ok || data?.status !== true) {
-        return { ok: false, error: data?.error || 'Gagal memuat laporan Tokscale.' };
+        return { ok: false, error: data?.error || data?.message || 'Gagal memuat laporan Tokscale.' };
       }
       const report: DeatcodeTokscaleReport = {
         source: data.source === 'live' ? 'live' : 'session',
@@ -752,18 +850,21 @@ class AiConfigService {
       deatcodeBalance: null,
     };
     this.emit();
-    if (token) {
-      try {
-        await fetch('/api/ai/deatcode/logout', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Deatcode-Session': token,
-          },
-        });
-      } catch {
-        // ignore network errors on logout
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'MasterFX',
+      };
+      if (token) {
+        headers['X-Deatcode-Session'] = token;
       }
+      await fetch('/api/ai/deatcode/logout', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+      });
+    } catch {
+      // ignore network errors on logout
     }
   }
 

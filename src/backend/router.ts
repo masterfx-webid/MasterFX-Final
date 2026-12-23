@@ -1,5 +1,5 @@
 import { Env, ExecutionContext } from './types';
-import { corsHeaders, jsonResponse, errorResponse } from './utils';
+import { corsHeaders, corsHeadersForRequest, jsonResponse, errorResponse } from './utils';
 
 import {
   handleBiquoteOhlc,
@@ -122,6 +122,16 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
 
   // Handle CORS preflight
   if (method === 'OPTIONS') {
+    if (
+      pathname.startsWith('/api/ai/deatcode/') ||
+      pathname.startsWith('/api/prexzy') ||
+      pathname === '/api/ai/chat'
+    ) {
+      return new Response(null, {
+        status: 204,
+        headers: new Headers(corsHeadersForRequest(req, 'text/plain; charset=utf-8')),
+      });
+    }
     return new Response(null, {
       status: 204,
       headers: corsHeaders(),
@@ -367,19 +377,19 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     return handleDeatcodeModels(req, url);
   }
   if (pathname === '/api/ai/deatcode/login' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleDeatcodeLogin(req);
+    return handleDeatcodeLogin(req, env);
   }
   if (pathname === '/api/ai/deatcode/status' && (method === 'GET' || method === 'OPTIONS')) {
-    return handleDeatcodeStatus(req);
+    return handleDeatcodeStatus(req, env);
   }
   if (pathname === '/api/ai/deatcode/logout' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleDeatcodeLogout(req);
+    return handleDeatcodeLogout(req, env);
   }
   if (pathname === '/api/ai/deatcode/check-model' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleDeatcodeCheckModel(req);
+    return handleDeatcodeCheckModel(req, env);
   }
   if (pathname === '/api/ai/deatcode/tokscale' && (method === 'GET' || method === 'OPTIONS')) {
-    return handleDeatcodeTokscale(req, url);
+    return handleDeatcodeTokscale(req, url, env);
   }
 
   // MasterFX AI Chat Endpoint

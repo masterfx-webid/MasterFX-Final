@@ -131,9 +131,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
 
     void runAutoSync(false);
     void aiConfigService.fetchDeatcodeModels(false);
-    if (aiConfigService.getState().deatcodeConnected) {
-      void aiConfigService.refreshDeatcodeBalance();
-    }
+    void aiConfigService.restoreDeatcodeSession();
     const intervalId = window.setInterval(() => {
       void runAutoSync(true);
       void aiConfigService.fetchDeatcodeModels(false);
@@ -620,10 +618,11 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     >
       {/* Subtle Editorial Grid */}
 
-      {/* Symmetrical Frosted Top Header — prevents scrolling content from clashing behind capsules */}
-      <header className="relative z-30 shrink-0 px-3 sm:px-6 py-2.5 bg-[#ffffff]/95 dark:bg-[#131722]/95 backdrop-blur-md border-b border-[#e5e5e5] dark:border-[#2a2e39] select-none">
-        <div className="max-w-3xl lg:max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* Floating Capsule Header — matches other MasterFX full-page menus */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
+        <div className="pointer-events-none max-w-3xl lg:max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
+          {/* Left Floating Capsule */}
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0 text-left">
             <button
               type="button"
               id="btn_back_from_ai_settings"
@@ -644,6 +643,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             </div>
           </div>
 
+          {/* Right Floating Capsule */}
           <button
             type="button"
             id="btn_sync_masterfx_models"
@@ -655,7 +655,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             }
             aria-label={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
             title={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
-            className="h-[38px] px-3.5 rounded-full fintech-pill-inactive hover:border-[#ea580c]/50 flex items-center gap-1.5 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
+            className="pointer-events-auto relative h-[50px] px-4 rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center gap-1.5 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0 ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
             <span className="whitespace-nowrap">{isAutoSyncingModels ? 'Mengecek' : 'Sinkron'}</span>
@@ -664,9 +664,9 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       </header>
 
       {/* Scrollable Body */}
-      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-3.5 pb-12">
+      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-[72px] pb-12">
         <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-3.5">
-          {/* Top Provider Switcher — strictly 2 symmetrical tabs with brand symbols */}
+          {/* Top Provider Switcher — strictly 2 symmetrical tabs with vivid symbols inside white boxes */}
           <nav
             aria-label="Pilih penyedia AI"
             className="fintech-card rounded-2xl p-1.5 grid grid-cols-2 gap-1.5"
@@ -679,20 +679,22 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 setSuccessMsg(null);
                 aiConfigService.setProvider('masterfx');
               }}
-              className={`h-10 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-11 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'masterfx'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
               }`}
             >
-              <MasterFxBrandLogo
-                size="xs"
-                tight
-                showBg={false}
-                primaryColor={activeProvider === 'masterfx' ? '#ffffff' : 'currentColor'}
-                accentColor={activeProvider === 'masterfx' ? '#ffffff' : '#ea580c'}
-                className="w-5 h-3.5 shrink-0"
-              />
+              <span className="w-6 h-6 rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
+                <MasterFxBrandLogo
+                  size="xs"
+                  tight
+                  showBg={false}
+                  primaryColor="#131722"
+                  accentColor="#ea580c"
+                  className="w-4 h-3 shrink-0"
+                />
+              </span>
               <span>MasterFX AI</span>
             </button>
 
@@ -704,25 +706,22 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 setSuccessMsg(null);
                 aiConfigService.setProvider('deatcode');
                 void aiConfigService.fetchDeatcodeModels(false);
-                if (aiConfigService.getState().deatcodeConnected) {
-                  void aiConfigService.refreshDeatcodeBalance();
-                }
+                void aiConfigService.restoreDeatcodeSession();
               }}
-              className={`h-10 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-11 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'deatcode'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
               }`}
             >
-              <DeatcodeBrandIcon
-                className="w-4 h-4 shrink-0"
-                inverted={activeProvider === 'deatcode'}
-              />
+              <span className="w-6 h-6 rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
+                <DeatcodeBrandIcon className="w-4 h-4 shrink-0" />
+              </span>
               <span>Deatcode AI</span>
               {aiState.deatcodeConnected && (
                 <span
                   aria-label="Terhubung"
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  className={`w-2 h-2 rounded-full shrink-0 ${
                     activeProvider === 'deatcode'
                       ? 'bg-[#ffffff]'
                       : 'bg-[#3f8f5a] dark:bg-[#6ec089]'
@@ -731,21 +730,6 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               )}
             </button>
           </nav>
-
-          {/* Single standalone link to console.deatcode.com (separated from provider tabs) */}
-          <a
-            id="link_deatcode_console"
-            href={DEATCODE_CONSOLE_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="fintech-card rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-bold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 transition-all active:scale-[0.99]"
-          >
-            <span className="inline-flex items-center gap-2 min-w-0">
-              <DeatcodeBrandIcon className="w-4 h-4 shrink-0" />
-              <span className="whitespace-nowrap">console.deatcode.com</span>
-            </span>
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-          </a>
 
           {/* Status Alerts */}
           {errorMsg && (
@@ -898,7 +882,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                   Filter &amp; Status
                 </span>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {masterfxFilterGroups.statusTabs.map((tab) => {
                     const active = masterfxCategoryFilter === tab.id;
                     return (
@@ -906,13 +890,13 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         key={tab.id}
                         type="button"
                         onClick={() => setMasterfxCategoryFilter(tab.id)}
-                        className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer ${
+                        className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
                           active
                             ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
                             : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
                         }`}
                       >
-                        <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5" inverted={active} />
+                        <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5 shrink-0" inverted={active} />
                         <span className="font-mono-num">{tab.label}</span>
                       </button>
                     );
@@ -925,7 +909,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                   Penyedia Model AI
                 </span>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                   {masterfxFilterGroups.providerTabs.map((tab) => {
                     const active = masterfxCategoryFilter === tab.id;
                     return (
@@ -933,13 +917,13 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         key={tab.id}
                         type="button"
                         onClick={() => setMasterfxCategoryFilter(tab.id)}
-                        className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer ${
+                        className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
                           active
                             ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
                             : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
                         }`}
                       >
-                        <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5" inverted={active} />
+                        <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5 shrink-0" inverted={active} />
                         <span className="font-mono-num">{tab.label}</span>
                       </button>
                     );
@@ -1064,10 +1048,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   </div>
                   <div className="min-w-0 flex-1">
                     <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
-                      Login dengan API Key Deatcode
+                      Hubungkan Akun Deatcode AI
                     </h2>
                     <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-1 leading-relaxed">
-                      Masukkan key <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">dc_live_...</span> dari console.deatcode.com untuk mengaktifkan model Deatcode dan memantau sisa token.
+                      Masukkan API key <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">dc_live_...</span> untuk mengakses seluruh katalog model dan memantau saldo token Anda secara real-time.
                     </p>
                   </div>
                 </div>
@@ -1094,12 +1078,12 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-2">
                     <button
                       type="submit"
                       id="btn_deatcode_login"
                       disabled={isDeatcodeLoggingIn}
-                      className="h-10 px-5 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-65"
+                      className="flex-1 min-w-0 h-11 px-4 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer disabled:opacity-65"
                     >
                       {isDeatcodeLoggingIn ? (
                         <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -1108,11 +1092,29 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       )}
                       <span>{isDeatcodeLoggingIn ? 'Memverifikasi...' : 'Masuk & Cek Token'}</span>
                     </button>
+
+                    <a
+                      id="link_deatcode_console"
+                      href={DEATCODE_CONSOLE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Buka console.deatcode.com"
+                      aria-label="Buka console.deatcode.com"
+                      className="h-11 px-3.5 sm:px-4 rounded-xl border border-[#ea580c]/30 bg-[#fff7ed] dark:bg-[#2a2018] hover:border-[#ea580c]/60 text-[#ea580c] dark:text-[#fb923c] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
+                    >
+                      <DeatcodeBrandIcon className="w-4 h-4 shrink-0" />
+                      <span className="hidden sm:inline">console.deatcode.com</span>
+                      <span className="sm:hidden">Deatcode</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    </a>
                   </div>
 
-                  <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
-                    Demi keamanan, API key hanya disimpan sementara di memori server untuk sesi aktif ini dan tidak disimpan di browser Anda.
-                  </p>
+                  <div className="pt-2 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex items-start gap-2 text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#2f6b43] dark:text-[#6ec089] shrink-0 mt-0.5" />
+                    <span>
+                      Keamanan terenkripsi AES-256 dengan sesi server HttpOnly. API key Anda tidak pernah disimpan di penyimpanan browser.
+                    </span>
+                  </div>
                 </form>
               </section>
             ) : (
@@ -1205,9 +1207,22 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       </span>
                     </div>
                   </div>
-                  <p className="mt-2.5 text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
-                    Konversi resmi Deatcode: 1 juta token = Rp3.300 · Token tidak hangus.
-                  </p>
+                  <div className="mt-3 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex items-center justify-between gap-2">
+                    <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
+                      1 juta token = Rp3.300 · Token tidak hangus.
+                    </p>
+                    <a
+                      id="link_deatcode_console_account"
+                      href={DEATCODE_CONSOLE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline whitespace-nowrap shrink-0"
+                    >
+                      <DeatcodeBrandIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>console.deatcode.com</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  </div>
                 </section>
 
                 {/* Perhitungan by TOKSCALE (Deatcode Console Spec) */}
@@ -1270,12 +1285,12 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       </label>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="grid grid-cols-4 gap-2">
                       <button
                         type="button"
                         disabled={tokscaleLoading}
                         onClick={() => void loadTokscaleReport(tokscaleSince, tokscaleUntil)}
-                        className="h-8 px-3.5 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-[11px] font-bold cursor-pointer active:scale-95 disabled:opacity-60 whitespace-nowrap"
+                        className="h-9 px-2 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-[11px] font-bold cursor-pointer active:scale-[0.97] disabled:opacity-60 whitespace-nowrap flex items-center justify-center"
                       >
                         {tokscaleLoading ? 'Memuat...' : 'Tampilkan'}
                       </button>
@@ -1285,7 +1300,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                           type="button"
                           disabled={tokscaleLoading}
                           onClick={() => handleApplyTokscalePreset(days)}
-                          className="h-8 px-3 rounded-full bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/50 text-[11px] font-bold text-[#404040] dark:text-[#e5e5e5] cursor-pointer active:scale-95 disabled:opacity-60 whitespace-nowrap"
+                          className="h-9 px-2 rounded-xl bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/50 text-[11px] font-bold text-[#404040] dark:text-[#e5e5e5] cursor-pointer active:scale-[0.97] disabled:opacity-60 whitespace-nowrap flex items-center justify-center"
                         >
                           {days} hari
                         </button>
@@ -1402,210 +1417,209 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     {tokscaleReport?.note ? ` ${tokscaleReport.note}` : ''}
                   </p>
                 </section>
-              </>
-            )}
-
-            {/* Deatcode Model Catalog & Picker */}
-            <section id="section_deatcode_models" className="fintech-card rounded-2xl p-4 sm:p-5">
-              <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
-                <div className="min-w-0">
-                  <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
-                    Pilih Model Deatcode AI
-                  </h2>
-                  <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5">
-                    {deatcodeModels.length} model tersedia
-                    <span aria-hidden="true"> · </span>
-                    {deatcodeSyncTimeLabel ? `Sinkron ${deatcodeSyncTimeLabel}` : 'Katalog console.deatcode.com'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-3.5 mb-4">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    id="input_search_deatcode_models"
-                    value={deatcodeSearch}
-                    onChange={(e) => setDeatcodeSearch(e.target.value)}
-                    placeholder="Cari model atau vendor Deatcode..."
-                    className="w-full h-10 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-9 pr-9 rounded-xl text-[13px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
-                  />
-                  {deatcodeSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setDeatcodeSearch('')}
-                      aria-label="Hapus pencarian"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Group 1: Filter & Tier */}
-                <div className="space-y-2">
-                  <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                    Filter &amp; Tier
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {deatcodeFilterGroups.tierTabs.map((tab) => {
-                      const active = deatcodeFilter === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setDeatcodeFilter(tab.id)}
-                          className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer ${
-                            active
-                              ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
-                              : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
-                          }`}
-                        >
-                          <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5" inverted={active} />
-                          <span className="font-mono-num">{tab.label}</span>
-                        </button>
-                      );
-                    })}
+                {/* Deatcode Model Catalog & Picker — shown ONLY after login */}
+                <section id="section_deatcode_models" className="fintech-card rounded-2xl p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <div className="min-w-0">
+                      <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
+                        Pilih Model Deatcode AI
+                      </h2>
+                      <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5">
+                        {deatcodeModels.length} model tersedia
+                        <span aria-hidden="true"> · </span>
+                        {deatcodeSyncTimeLabel ? `Sinkron ${deatcodeSyncTimeLabel}` : 'Katalog console.deatcode.com'}
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                {/* Group 2: Penyedia Model */}
-                {deatcodeFilterGroups.vendorTabs.length > 0 && (
-                  <div className="space-y-2 pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
-                    <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                      Penyedia Model
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {deatcodeFilterGroups.vendorTabs.map((tab) => {
-                        const active = deatcodeFilter === tab.id;
+                  <div className="space-y-3.5 mb-4">
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        id="input_search_deatcode_models"
+                        value={deatcodeSearch}
+                        onChange={(e) => setDeatcodeSearch(e.target.value)}
+                        placeholder="Cari model atau vendor Deatcode..."
+                        className="w-full h-10 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-9 pr-9 rounded-xl text-[13px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
+                      />
+                      {deatcodeSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setDeatcodeSearch('')}
+                          aria-label="Hapus pencarian"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Group 1: Filter & Tier (Symmetrical Grid) */}
+                    <div className="space-y-2">
+                      <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                        Filter &amp; Tier
+                      </span>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {deatcodeFilterGroups.tierTabs.map((tab) => {
+                          const active = deatcodeFilter === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setDeatcodeFilter(tab.id)}
+                              className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                                active
+                                  ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                                  : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
+                              }`}
+                            >
+                              <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5 shrink-0" inverted={active} />
+                              <span className="font-mono-num">{tab.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Group 2: Penyedia Model (Symmetrical Grid) */}
+                    {deatcodeFilterGroups.vendorTabs.length > 0 && (
+                      <div className="space-y-2 pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                        <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                          Penyedia Model
+                        </span>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                          {deatcodeFilterGroups.vendorTabs.map((tab) => {
+                            const active = deatcodeFilter === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setDeatcodeFilter(tab.id)}
+                                className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                                  active
+                                    ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                                    : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
+                                }`}
+                              >
+                                <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5 shrink-0" inverted={active} />
+                                <span className="font-mono-num">{tab.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {deatcodeModels.length === 0 ? (
+                    <div className="py-8 px-4 text-center space-y-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                      <p className="text-xs font-medium text-[#404040] dark:text-[#8a8a8a]">
+                        Belum ada daftar model Deatcode. Tekan Sinkron untuk memuat katalog terbaru.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleManualSyncDeatcode()}
+                        className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 cursor-pointer"
+                      >
+                        Muat Katalog Deatcode
+                      </button>
+                    </div>
+                  ) : filteredDeatcodeModels.length === 0 ? (
+                    <div className="py-8 px-4 text-center space-y-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                      <p className="text-xs font-medium text-[#404040] dark:text-[#8a8a8a]">
+                        Tidak ada model Deatcode yang cocok dengan pencarian ini.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeatcodeSearch('');
+                          setDeatcodeFilter('ALL');
+                        }}
+                        className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 cursor-pointer"
+                      >
+                        Tampilkan Semua ({deatcodeModels.length})
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {filteredDeatcodeModels.map((m) => {
+                        const isSelected = (aiState.deatcodeModel || DEATCODE_DEFAULT_MODEL) === m.id;
+                        const ctxLabel = formatContextLimit(m.maxInput);
                         return (
                           <button
-                            key={tab.id}
+                            key={m.id}
                             type="button"
-                            onClick={() => setDeatcodeFilter(tab.id)}
-                            className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer ${
-                              active
-                                ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
-                                : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
+                            onClick={() => {
+                              aiConfigService.setDeatcodeModel(m.id);
+                              setSuccessMsg(`Model Deatcode aktif: ${m.name}.`);
+                              setErrorMsg(null);
+                            }}
+                            className={`w-full rounded-2xl border p-3.5 text-left transition-all active:scale-[0.988] cursor-pointer flex flex-col gap-2.5 ${
+                              isSelected
+                                ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#ea580c]'
+                                : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
                             }`}
                           >
-                            <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5" inverted={active} />
-                            <span className="font-mono-num">{tab.label}</span>
+                            <div className="flex items-center justify-between gap-2.5 w-full">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="w-9 h-9 rounded-xl bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0">
+                                  <AiBrandIcon brand={`${m.id} ${m.name} ${m.vendor}`} className="w-4.5 h-4.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <span className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug block break-words">
+                                    {m.name}
+                                  </span>
+                                  <span className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug block break-all">
+                                    {m.id}
+                                  </span>
+                                </div>
+                              </div>
+                              {isSelected ? (
+                                <span className="w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center shrink-0">
+                                  <Check className="w-3 h-3" />
+                                </span>
+                              ) : (
+                                <span className="w-5 h-5 rounded-full border border-[#e5e5e5] dark:border-[#404040] bg-[#ffffff] dark:bg-transparent shrink-0" />
+                              )}
+                            </div>
+
+                            {m.blurb && (
+                              <p className="text-xs text-[#404040] dark:text-[#8a8a8a] leading-relaxed line-clamp-2">
+                                {m.blurb}
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full text-[11px] text-[#737373] dark:text-[#8a8a8a]">
+                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] whitespace-nowrap">
+                                  {m.vendor || 'Deatcode'}
+                                </span>
+                                {m.tier && (
+                                  <>
+                                    <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                                    <span className="capitalize whitespace-nowrap">{m.tier}</span>
+                                  </>
+                                )}
+                                {ctxLabel && (
+                                  <>
+                                    <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                                    <span className="font-mono-num whitespace-nowrap">{ctxLabel}</span>
+                                  </>
+                                )}
+                              </div>
+                              <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
+                                ${m.priceInput} / ${m.priceOutput}
+                              </span>
+                            </div>
                           </button>
                         );
                       })}
                     </div>
-                  </div>
-                )}
-              </div>
-
-              {deatcodeModels.length === 0 ? (
-                <div className="py-8 px-4 text-center space-y-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
-                  <p className="text-xs font-medium text-[#404040] dark:text-[#8a8a8a]">
-                    Belum ada daftar model Deatcode. Tekan Sinkron untuk memuat katalog terbaru.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void handleManualSyncDeatcode()}
-                    className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 cursor-pointer"
-                  >
-                    Muat Katalog Deatcode
-                  </button>
-                </div>
-              ) : filteredDeatcodeModels.length === 0 ? (
-                <div className="py-8 px-4 text-center space-y-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
-                  <p className="text-xs font-medium text-[#404040] dark:text-[#8a8a8a]">
-                    Tidak ada model Deatcode yang cocok dengan pencarian ini.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDeatcodeSearch('');
-                      setDeatcodeFilter('ALL');
-                    }}
-                    className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 cursor-pointer"
-                  >
-                    Tampilkan Semua ({deatcodeModels.length})
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {filteredDeatcodeModels.map((m) => {
-                    const isSelected = (aiState.deatcodeModel || DEATCODE_DEFAULT_MODEL) === m.id;
-                    const ctxLabel = formatContextLimit(m.maxInput);
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          aiConfigService.setDeatcodeModel(m.id);
-                          setSuccessMsg(`Model Deatcode aktif: ${m.name}.`);
-                          setErrorMsg(null);
-                        }}
-                        className={`w-full rounded-2xl border p-3.5 text-left transition-all active:scale-[0.988] cursor-pointer flex flex-col gap-2.5 ${
-                          isSelected
-                            ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#ea580c]'
-                            : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2.5 w-full">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="w-9 h-9 rounded-xl bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0">
-                              <AiBrandIcon brand={`${m.id} ${m.name} ${m.vendor}`} className="w-4.5 h-4.5" />
-                            </span>
-                            <div className="min-w-0">
-                              <span className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug block break-words">
-                                {m.name}
-                              </span>
-                              <span className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug block break-all">
-                                {m.id}
-                              </span>
-                            </div>
-                          </div>
-                          {isSelected ? (
-                            <span className="w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center shrink-0">
-                              <Check className="w-3 h-3" />
-                            </span>
-                          ) : (
-                            <span className="w-5 h-5 rounded-full border border-[#e5e5e5] dark:border-[#404040] bg-[#ffffff] dark:bg-transparent shrink-0" />
-                          )}
-                        </div>
-
-                        {m.blurb && (
-                          <p className="text-xs text-[#404040] dark:text-[#8a8a8a] leading-relaxed line-clamp-2">
-                            {m.blurb}
-                          </p>
-                        )}
-
-                        <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full text-[11px] text-[#737373] dark:text-[#8a8a8a]">
-                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                            <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] whitespace-nowrap">
-                              {m.vendor || 'Deatcode'}
-                            </span>
-                            {m.tier && (
-                              <>
-                                <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
-                                <span className="capitalize whitespace-nowrap">{m.tier}</span>
-                              </>
-                            )}
-                            {ctxLabel && (
-                              <>
-                                <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
-                                <span className="font-mono-num whitespace-nowrap">{ctxLabel}</span>
-                              </>
-                            )}
-                          </div>
-                          <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
-                            ${m.priceInput} / ${m.priceOutput}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+                  )}
+                </section>
+              </>
+            )}
           </>
           )}
         </div>

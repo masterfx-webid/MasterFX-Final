@@ -3,13 +3,44 @@ export function corsHeaders(contentType?: string, extraHeaders: Record<string, s
   const base: Record<string, string> = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS, HEAD',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, Range, Accept, x-journal-session-auth, x-vps-host, x-vps-port, x-vps-token, x-vps-userid, X-AI-Session, X-AI-Engine-Preference, X-MasterFX-Model, Cache-Control, Pragma',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, Range, Accept, x-journal-session-auth, x-vps-host, x-vps-port, x-vps-token, x-vps-userid, X-AI-Session, X-AI-Engine-Preference, X-MasterFX-AI-Provider, X-MasterFX-Model, X-Deatcode-Model, X-Deatcode-Session, Cache-Control, Pragma',
     'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Content-Type, X-Cache, x-journal-mtapi-id',
   };
   if (contentType) {
     base['Content-Type'] = contentType;
   }
   return { ...base, ...extraHeaders };
+}
+
+export function isSameOriginRequest(req: Request): boolean {
+  const origin = (req.headers.get('origin') || '').trim();
+  if (!origin) return true;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const forwardedHost = (req.headers.get('x-forwarded-host') || '').split(',')[0].trim().toLowerCase();
+    const headerHost = (req.headers.get('host') || '').trim().toLowerCase();
+    const urlHost = new URL(req.url).host.toLowerCase();
+    return originHost === forwardedHost || originHost === headerHost || originHost === urlHost;
+  } catch {
+    return false;
+  }
+}
+
+export function corsHeadersForRequest(
+  req: Request,
+  contentType = 'application/json; charset=utf-8',
+  extraHeaders: Record<string, string> = {}
+): Record<string, string> {
+  const base = corsHeaders(contentType, extraHeaders);
+  const origin = (req.headers.get('origin') || '').trim();
+  if (origin && isSameOriginRequest(req)) {
+    base['Access-Control-Allow-Origin'] = origin;
+    base['Access-Control-Allow-Credentials'] = 'true';
+    base['Vary'] = 'Origin';
+  } else {
+    delete base['Access-Control-Allow-Origin'];
+  }
+  return base;
 }
 
 export function getCorsHeaders(contentType = 'application/json; charset=utf-8', extraHeaders: Record<string, string> = {}): Headers {

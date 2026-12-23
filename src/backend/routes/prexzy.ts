@@ -1,4 +1,4 @@
-import { jsonResponse, errorResponse } from '../utils';
+import { jsonResponse, errorResponse, corsHeadersForRequest } from '../utils';
 import { Env } from '../types';
 import {
   fetchMasterfxPrexzyCatalog,
@@ -444,23 +444,43 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
     if (activeProvider === 'deatcode') {
       const dcModel =
         requestedDeatcodeModelParam || (req.headers.get('x-deatcode-model') || '').trim();
-      const dcRes = await generateWithDeatcode(req, prompt.trim(), dcModel);
+      const dcRes = await generateWithDeatcode(req, prompt.trim(), dcModel, { env });
       if (!dcRes.ok) {
-        const fail = dcRes as { ok: false; status: number; error: string };
-        return errorResponse(fail.error, fail.status);
+        const fail = dcRes as { ok: false; status: number; error: string; setCookieHeader?: string };
+        const errHeaders: Record<string, string> = fail.setCookieHeader
+          ? { 'Set-Cookie': fail.setCookieHeader }
+          : {};
+        return new Response(
+          JSON.stringify({ status: 'error', message: fail.error }),
+          {
+            status: fail.status,
+            headers: {
+              ...corsHeadersForRequest(req, 'application/json; charset=utf-8', errHeaders),
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+            },
+          }
+        );
       }
       const cleanedDc = cleanAiResponseText(dcRes.text) || dcRes.text.trim();
-      return jsonResponse(
-        {
+      if (isDegenerateAiResponse(cleanedDc)) {
+        return errorResponse('Respons Deatcode AI terlalu singkat. Silakan coba lagi.', 502);
+      }
+      const okHeaders: Record<string, string> = dcRes.setCookieHeader
+        ? { 'Set-Cookie': dcRes.setCookieHeader }
+        : {};
+      return new Response(
+        JSON.stringify({
           status: true,
           engine: 'deatcode',
           provider: 'deatcode',
-          service: `Deatcode AI (${dcRes.modelName})`,
+          service: `Mentor Trading MasterFX (${dcRes.modelName})`,
           model: dcRes.model,
           modelName: dcRes.modelName,
+          ...(dcRes.fallbackFrom ? { fallbackFrom: dcRes.fallbackFrom } : {}),
           latencyMs: dcRes.elapsedMs,
           response: cleanedDc,
           deatcodeBalance: dcRes.balance,
+          ...(dcRes.sessionToken ? { deatcodeSessionToken: dcRes.sessionToken } : {}),
           usage: {
             promptTokens: dcRes.promptTokens,
             completionTokens: dcRes.completionTokens,
@@ -468,9 +488,14 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
           symbol,
           analysisType,
           timestamp: new Date().toISOString(),
-        },
-        200,
-        'no-cache, no-store, must-revalidate'
+        }),
+        {
+          status: 200,
+          headers: {
+            ...corsHeadersForRequest(req, 'application/json; charset=utf-8', okHeaders),
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+          },
+        }
       );
     }
 
