@@ -4953,130 +4953,170 @@ export function renderSmcOverlay(
       });
       }
 
-      // 9B. RSI Divergence Summary Table (symmetrical, theme-adaptive, clears header/HUD via resolveTopRightSummaryOrigin)
+      // 9B. RSI Divergence Summary Readout (transparent, compact, exact Rally SMC Pro style)
       if (showRsiTable && summaries.length > 0 && maxRenderX >= 170) {
-        const tableW = Math.min(164, Math.max(138, maxRenderX - 24));
-        const colWLeft = Math.round(tableW * 0.58);
-        const padX = 8;
-        const headerH = 20;
-        const rowH = 16;
-        const totalTableH = headerH + rowH * 6;
-        const { startY } = resolveTopRightSummaryOrigin(tableW + 8);
-        const tableX = Math.max(8, Math.round(maxRenderX - tableW - 8));
-        let curY = Math.round(startY);
+        const headerFont = 9;
+        const rowFont = 8.5;
+        const rowGap = 13;
+        const anchorX = maxRenderX - 10;
 
-        const surfaceBg = effectiveDark ? 'rgba(18, 20, 26, 0.90)' : 'rgba(255, 255, 255, 0.93)';
-        const headerBg = effectiveDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.045)';
-        const borderCol = effectiveDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.13)';
-        const dividerCol = effectiveDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.075)';
-        const headTextCol = effectiveDark ? '#f1f5f9' : '#0f172a';
-        const labelTextCol = effectiveDark ? '#cbd5e1' : '#334155';
-        const valNeutralCol = effectiveDark ? '#f8fafc' : '#0f172a';
+        const formatSigFull = (sig: string) =>
+          sig === 'Bullish'
+            ? 'BULLISH'
+            : sig === 'Hidden bull'
+              ? 'H.BULL'
+              : sig === 'Bearish'
+                ? 'BEARISH'
+                : sig === 'Hidden bear'
+                  ? 'H.BEAR'
+                  : 'NONE';
 
-        ctx.save();
-        for (let sIdx = 0; sIdx < summaries.length; sIdx++) {
-          const s = summaries[sIdx];
-          if (curY + totalTableH > height - 18) break;
+        const formatSigShort = (sig: string) =>
+          sig === 'Bullish'
+            ? 'BULL'
+            : sig === 'Hidden bull'
+              ? 'HB'
+              : sig === 'Bearish'
+                ? 'BEAR'
+                : sig === 'Hidden bear'
+                  ? 'HS'
+                  : '-';
 
-          const lastSigCol =
-            s.lastSignal === 'None'
-              ? effectiveDark ? '#94a3b8' : '#64748b'
-              : getLastSignalColor(s.lastSignal);
+        const getSigColor = (sig: string) =>
+          sig === 'None' ? themePalette.subtleInk : getLastSignalColor(sig);
 
-          const tRect = snapFillRect(tableX, curY, tableW, totalTableH, activeDpr);
-          ctx.fillStyle = surfaceBg;
-          ctx.fillRect(tRect.x, tRect.y, tRect.w, tRect.h);
-
-          // Subtle header row band
-          const hRect = snapFillRect(tableX, curY, tableW, headerH, activeDpr);
-          ctx.fillStyle = headerBg;
-          ctx.fillRect(hRect.x, hRect.y, hRect.w, hRect.h);
-
+        if (summaries.length === 1) {
+          const s = summaries[0];
           const tfLabel = s.timeframeStr ? s.timeframeStr.toUpperCase() : '';
-          const headerTitle = tfLabel ? `RSI DIV · ${tfLabel}` : 'RSI DIV';
+          const rsiStr =
+            s.currentRsi !== null && Number.isFinite(s.currentRsi) ? s.currentRsi.toFixed(1) : 'n/a';
+          const sigCol = getSigColor(s.lastSignal);
 
-          const rows: Array<{ label: string; value: string; valColor: string; isHeader?: boolean }> = [
-            { label: headerTitle, value: 'COUNT', valColor: headTextCol, isHeader: true },
-            {
-              label: `RSI (${s.rsiLength})`,
-              value: s.currentRsi !== null && Number.isFinite(s.currentRsi) ? s.currentRsi.toFixed(1) : 'n/a',
-              valColor: valNeutralCol,
-            },
-            { label: 'Bullish', value: String(s.regularBullCount), valColor: RSI_DIV_COLORS.BULL_COLOR },
-            { label: 'Hidden Bull', value: String(s.hiddenBullCount), valColor: RSI_DIV_COLORS.HIDDEN_BULL_COLOR },
-            { label: 'Bearish', value: String(s.regularBearCount), valColor: RSI_DIV_COLORS.BEAR_COLOR },
-            { label: 'Hidden Bear', value: String(s.hiddenBearCount), valColor: RSI_DIV_COLORS.HIDDEN_BEAR_COLOR },
-            { label: 'Last Signal', value: s.lastSignal, valColor: lastSigCol },
-          ];
+          const headerFull = tfLabel
+            ? `RSI DIV · ${tfLabel} · ${formatSigFull(s.lastSignal)}`
+            : `RSI DIV · ${formatSigFull(s.lastSignal)}`;
+          const headerCompact = tfLabel
+            ? `RSI ${tfLabel} · ${formatSigFull(s.lastSignal)}`
+            : `RSI · ${formatSigFull(s.lastSignal)}`;
+          const rsiFull = `RSI (${s.rsiLength}) · ${rsiStr}`;
+          const rsiCompact = `RSI · ${rsiStr}`;
+          const countsFull = `B ${s.regularBullCount} · HB ${s.hiddenBullCount} · S ${s.regularBearCount} · HS ${s.hiddenBearCount}`;
 
-          const lineW = snapHairlineWidth(1, activeDpr).width;
-          ctx.lineWidth = lineW;
+          ctx.save();
+          ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
+          let estMaxW = ctx.measureText(headerFull).width;
+          ctx.font = `600 ${rowFont}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
+          estMaxW = Math.max(estMaxW, ctx.measureText(rsiFull).width, ctx.measureText(countsFull).width);
 
-          // Symmetrical horizontal dividers
-          let ry = curY;
-          for (let rIdx = 0; rIdx < rows.length; rIdx++) {
-            const row = rows[rIdx];
-            const h = row.isHeader ? headerH : rowH;
-            if (rIdx > 0) {
-              const sy = snapStrokeCoord(ry, activeDpr, 1);
-              ctx.strokeStyle = rIdx === 1 ? borderCol : dividerCol;
-              ctx.beginPath();
-              ctx.moveTo(tableX, sy);
-              ctx.lineTo(tableX + tableW, sy);
-              ctx.stroke();
+          const { startY, minSafeX } = resolveTopRightSummaryOrigin(estMaxW + 14);
+          const maxAllowedW = Math.max(60, anchorX - minSafeX);
+
+          ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
+          const hTxt = ctx.measureText(headerFull).width <= maxAllowedW ? headerFull : headerCompact;
+          ctx.font = `600 ${rowFont}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
+          const rTxt = ctx.measureText(rsiFull).width <= maxAllowedW ? rsiFull : rsiCompact;
+
+          const curYStart = startY + 4;
+          const ruleTop = curYStart - headerFont * 0.5 - 2;
+          const ruleBot = curYStart + rowGap * 2 + rowFont * 0.5 + 2;
+
+          if (ruleBot < height - 20) {
+            const ruleX = snapStrokeCoord(maxRenderX - 5, activeDpr, 2);
+            ctx.strokeStyle = hexToRgba(sigCol, 0.56);
+            ctx.lineWidth = snapLineWidth(1.5, activeDpr).width;
+            ctx.beginPath();
+            ctx.moveTo(ruleX, ruleTop);
+            ctx.lineTo(ruleX, ruleBot);
+            ctx.stroke();
+
+            let curY = curYStart;
+            ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
+            drawIctCleanLabel(ctx, hTxt, anchorX, curY, 'right', sigCol, activeDpr, 0.94);
+
+            curY += rowGap;
+            ctx.font = `600 ${rowFont}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
+            drawIctCleanLabel(ctx, rTxt, anchorX, curY, 'right', themePalette.neutralInk, activeDpr, 0.9);
+
+            curY += rowGap;
+            // Colored concise count tokens drawn right-to-left cleanly on transparent canvas
+            const sepTxt = ' · ';
+            const sepW = ctx.measureText(sepTxt).width;
+            const tokens: Array<{ txt: string; col: string }> = [
+              { txt: `B ${s.regularBullCount}`, col: RSI_DIV_COLORS.BULL_COLOR },
+              { txt: `HB ${s.hiddenBullCount}`, col: RSI_DIV_COLORS.HIDDEN_BULL_COLOR },
+              { txt: `S ${s.regularBearCount}`, col: RSI_DIV_COLORS.BEAR_COLOR },
+              { txt: `HS ${s.hiddenBearCount}`, col: RSI_DIV_COLORS.HIDDEN_BEAR_COLOR },
+            ];
+            let cursorX = anchorX;
+            for (let t = tokens.length - 1; t >= 0; t--) {
+              const tok = tokens[t];
+              const tokW = ctx.measureText(tok.txt).width;
+              if (cursorX - tokW < minSafeX) break;
+              drawIctCleanLabel(ctx, tok.txt, cursorX, curY, 'right', tok.col, activeDpr, 0.92);
+              cursorX -= tokW;
+              if (t > 0 && cursorX - sepW >= minSafeX) {
+                drawIctCleanLabel(ctx, sepTxt, cursorX, curY, 'right', themePalette.mutedInk, activeDpr, 0.55);
+                cursorX -= sepW;
+              }
             }
 
-            const centerY = snapTextCoord(ry + h * 0.5, activeDpr);
-            ctx.textBaseline = 'middle';
+            topRightSummaryNextY = Math.max(topRightSummaryNextY, ruleBot + 6);
+          }
+          ctx.restore();
+        } else {
+          // Multi-Timeframe transparent compact readout
+          const refLen = summaries[0].rsiLength;
+          const mtfHeader = `RSI DIV · MTF (${refLen})`;
+          const formattedRows = summaries.map((s) => {
+            const tfLabel = s.timeframeStr ? s.timeframeStr.toUpperCase() : '';
+            const rsiStr =
+              s.currentRsi !== null && Number.isFinite(s.currentRsi) ? s.currentRsi.toFixed(1) : 'n/a';
+            const full = `${tfLabel} · ${rsiStr} · B${s.regularBullCount} HB${s.hiddenBullCount} S${s.regularBearCount} HS${s.hiddenBearCount} · ${formatSigFull(s.lastSignal)}`;
+            const compact = `${tfLabel} · ${rsiStr} · ${formatSigShort(s.lastSignal)}`;
+            return { full, compact, col: getSigColor(s.lastSignal) };
+          });
 
-            ctx.font = row.isHeader
-              ? '700 8.5px "Plus Jakarta Sans", system-ui, sans-serif'
-              : '500 8.5px "Plus Jakarta Sans", system-ui, sans-serif';
-            ctx.textAlign = 'left';
-            ctx.fillStyle = row.isHeader ? headTextCol : labelTextCol;
-            ctx.fillText(row.label, snapTextCoord(tableX + padX, activeDpr), centerY);
-
-            ctx.font = row.isHeader
-              ? '700 8.5px "JetBrains Mono", monospace'
-              : '600 8.5px "JetBrains Mono", monospace';
-            ctx.textAlign = 'right';
-            ctx.fillStyle = row.valColor;
-            ctx.fillText(row.value, snapTextCoord(tableX + tableW - padX, activeDpr), centerY);
-
-            ry += h;
+          ctx.save();
+          ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
+          let estMaxW = ctx.measureText(mtfHeader).width;
+          ctx.font = `600 ${rowFont}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
+          for (const fr of formattedRows) {
+            estMaxW = Math.max(estMaxW, ctx.measureText(fr.full).width);
           }
 
-          // Vertical divider between Label and Value columns
-          const colLineX = snapStrokeCoord(tableX + colWLeft, activeDpr, 1);
-          ctx.strokeStyle = dividerCol;
-          ctx.beginPath();
-          ctx.moveTo(colLineX, curY + headerH);
-          ctx.lineTo(colLineX, curY + totalTableH);
-          ctx.stroke();
+          const { startY, minSafeX } = resolveTopRightSummaryOrigin(estMaxW + 14);
+          const maxAllowedW = Math.max(60, anchorX - minSafeX);
 
-          // Outer crisp symmetrical hairline border
-          ctx.strokeStyle = borderCol;
-          ctx.lineWidth = lineW;
-          ctx.strokeRect(
-            snapStrokeCoord(tableX, activeDpr, 1),
-            snapStrokeCoord(curY, activeDpr, 1),
-            tableW,
-            totalTableH
-          );
+          const curYStart = startY + 4;
+          const ruleTop = curYStart - headerFont * 0.5 - 2;
+          const ruleBot = curYStart + rowGap * formattedRows.length + rowFont * 0.5 + 2;
 
-          // Institutional right-edge accent rule (matching BBMA/Daily Bias/Rally dashboards)
-          const ruleX = snapStrokeCoord(tableX + tableW - 1, activeDpr, 2);
-          ctx.strokeStyle = hexToRgba(lastSigCol, 0.85);
-          ctx.lineWidth = snapLineWidth(2, activeDpr).width;
-          ctx.beginPath();
-          ctx.moveTo(ruleX, curY);
-          ctx.lineTo(ruleX, curY + totalTableH);
-          ctx.stroke();
+          if (ruleBot < height - 20) {
+            const primaryAccent = formattedRows[0]?.col || themePalette.subtleInk;
+            const ruleX = snapStrokeCoord(maxRenderX - 5, activeDpr, 2);
+            ctx.strokeStyle = hexToRgba(primaryAccent, 0.56);
+            ctx.lineWidth = snapLineWidth(1.5, activeDpr).width;
+            ctx.beginPath();
+            ctx.moveTo(ruleX, ruleTop);
+            ctx.lineTo(ruleX, ruleBot);
+            ctx.stroke();
 
-          curY += totalTableH + 6;
-          topRightSummaryNextY = Math.max(topRightSummaryNextY, curY + 2);
+            ctx.font = `700 ${headerFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
+            const hTxt = ctx.measureText(mtfHeader).width <= maxAllowedW ? mtfHeader : 'RSI DIV MTF';
+            drawIctCleanLabel(ctx, hTxt, anchorX, curYStart, 'right', themePalette.neutralInk, activeDpr, 0.92);
+
+            let curY = curYStart;
+            ctx.font = `600 ${rowFont}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
+            for (const fr of formattedRows) {
+              curY += rowGap;
+              const txt = ctx.measureText(fr.full).width <= maxAllowedW ? fr.full : fr.compact;
+              drawIctCleanLabel(ctx, txt, anchorX, curY, 'right', fr.col, activeDpr, 0.9);
+            }
+
+            topRightSummaryNextY = Math.max(topRightSummaryNextY, ruleBot + 6);
+          }
+          ctx.restore();
         }
-        ctx.restore();
       }
     };
 
