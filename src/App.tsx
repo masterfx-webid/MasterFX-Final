@@ -6873,18 +6873,31 @@ export default function App() {
 
   const handleCloseBacktestPartial = useCallback(
     async (positionId: string, lots: number) => {
+      const cleanLots = Math.round(lots * 10000) / 10000;
       if (tradingMode === 'metatrader') {
         const target = activeAccount.openPositions.find((p) => p.id === positionId);
         if (!target) return;
-        const isPartial = lots > 0 && lots < target.lots - 0.0001;
+        const isPartial = cleanLots > 0 && cleanLots < target.lots - 0.0001;
         const closePromise = journalService.closeOrder({
           ticket: target.brokerTicket ?? target.ticket,
-          lots: isPartial ? lots : undefined,
+          lots: isPartial ? cleanLots : undefined,
         });
-        showBacktestToast(`Order MetaTrader ditutup (${lots.toFixed(2)} lot)`, 'profit');
+        showBacktestToast(
+          isPartial
+            ? `Menutup sebagian ${cleanLots.toFixed(2)} lot di MetaTrader...`
+            : `Menutup posisi ${cleanLots.toFixed(2)} lot di MetaTrader...`,
+          'neutral'
+        );
         void closePromise.then((res) => {
           if (!res.success) {
             showBacktestToast(res.error || 'Gagal menutup posisi MetaTrader.', 'loss');
+          } else {
+            showBacktestToast(
+              isPartial
+                ? `Penutupan sebagian ${cleanLots.toFixed(2)} lot berhasil`
+                : `Order MetaTrader ditutup (${cleanLots.toFixed(2)} lot)`,
+              'profit'
+            );
           }
         });
         return;

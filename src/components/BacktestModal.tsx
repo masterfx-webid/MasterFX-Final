@@ -358,7 +358,8 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
   const [modTpInput, setModTpInput] = useState<string>('');
   const [modSlInput, setModSlInput] = useState<string>('');
   const [modEntryInput, setModEntryInput] = useState<string>('');
-  const [partialLots, setPartialLots] = useState<number>(0.1);
+  const [partialLots, setPartialLots] = useState<number>(0.01);
+  const [partialLotsInput, setPartialLotsInput] = useState<string>('0.01');
   const [selectedOppositeId, setSelectedOppositeId] = useState<string | null>(null);
 
   // Settings & Reset states
@@ -423,7 +424,12 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
       selectedOrder.stopLoss ? selectedOrder.stopLoss.toFixed(selectedOrder.decimals) : ''
     );
     setModEntryInput(selectedOrder.entryPrice.toFixed(selectedOrder.decimals));
-    setPartialLots(selectedOrder.lots);
+    const initPartial =
+      selectedOrder.lots >= 0.02
+        ? Math.max(0.01, Math.min(selectedOrder.lots, Math.round((selectedOrder.lots / 2) * 100) / 100))
+        : selectedOrder.lots;
+    setPartialLots(initPartial);
+    setPartialLotsInput(initPartial.toFixed(2));
     setSelectedOppositeId(null);
   }, [selectedOrder?.id]);
 
@@ -3121,78 +3127,136 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                   )}
 
                   {/* SUB-TAB 2: PENUTUPAN SEBAGIAN */}
-                  {selectedOrder.status === 'open' && orderSheetTab === 'partial' && (
-                    <div className="space-y-4">
-                      <div className="space-y-1.5">
-                        <label className={`text-xs font-medium ${textMuted}`}>
-                          Volume Penutupan (Lot)
-                        </label>
-                        <div className={`flex items-center rounded-xl overflow-hidden border ${surfaceBg} ${borderCol}`}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPartialLots((l) => Math.max(0.01, Number((l - 0.01).toFixed(2))))
-                            }
-                            className="w-11 h-10 flex items-center justify-center cursor-pointer"
-                          >
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <input
-                            type="number"
-                            min="0.01"
-                            max={selectedOrder.lots}
-                            step="0.01"
-                            value={partialLots}
-                            onChange={(e) => {
-                              const v = parseFloat(e.target.value);
-                              if (Number.isFinite(v)) {
-                                setPartialLots(Math.max(0.01, Math.min(selectedOrder.lots, v)));
-                              }
-                            }}
-                            className="flex-1 bg-transparent text-center font-mono-num text-sm font-black focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPartialLots((l) =>
-                                Math.min(selectedOrder.lots, Number((l + 0.01).toFixed(2)))
-                              )
-                            }
-                            className="w-11 h-10 flex items-center justify-center cursor-pointer"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
-                        <div className={`text-xs font-mono-num ${textMuted}`}>
-                          0.01 – {selectedOrder.lots.toFixed(2)} lot
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between pt-2 border-t border-dashed border-[#e5e5e5]/60 dark:border-[#2a2e39]">
-                        {(() => {
-                          const estPnl = calculatePositionPnl(
+                  {selectedOrder.status === 'open' && orderSheetTab === 'partial' && (() => {
+                    const maxLots = Math.round(selectedOrder.lots * 10000) / 10000;
+                    const minLot = Math.min(0.01, maxLots);
+                    const canSplit = maxLots >= 0.02 - 0.0001;
+                    const remainingLots = Math.max(0, Math.round((maxLots - partialLots) * 10000) / 10000);
+                    const isPartialActive = partialLots < maxLots - 0.0001;
+                    const applyPartialLots = (val: number) => {
+                      const clamped = Math.max(minLot, Math.min(maxLots, Math.round(val * 100) / 100));
+                      setPartialLots(clamped);
+                      setPartialLotsInput(clamped.toFixed(2));
+                    };
+                    const estPnl =
+                      isMtConnected && typeof selectedOrder.unrealizedPnl === 'number' && maxLots > 0
+                        ? selectedOrder.unrealizedPnl * Math.max(0, Math.min(1, partialLots / maxLots))
+                        : calculatePositionPnl(
                             { ...selectedOrder, lots: partialLots },
                             selectedOrderLivePrice,
                             accountCurrency
                           );
-                          return (
-                            <>
-                              <span className={`text-xs ${textMuted}`}>
-                                {estPnl >= 0 ? 'Perkiraan Keuntungan:' : 'Perkiraan Kerugian:'}
-                              </span>
-                              <span
-                                className={`text-sm font-black font-mono-num tabular-nums ${
-                                  estPnl >= 0 ? 'text-[#089981]' : 'text-[#f23645]'
-                                }`}
-                              >
-                                {formatMoneySigned(estPnl)}
-                              </span>
-                            </>
-                          );
-                        })()}
+
+                    return (
+                    <div className="space-y-4">
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className={`text-xs font-medium ${textMuted}`}>
+                            Volume Penutupan (Lot)
+                          </label>
+                          {isPartialActive && (
+                            <span className={`text-[11px] font-mono-num font-semibold ${textMuted}`}>
+                              Sisa terbuka: {remainingLots.toFixed(2)} lot
+                            </span>
+                          )}
+                        </div>
+                        <div className={`flex items-center rounded-xl overflow-hidden border ${surfaceBg} ${borderCol}`}>
+                          <button
+                            type="button"
+                            disabled={partialLots <= minLot + 0.0001}
+                            onClick={() => applyPartialLots(partialLots - 0.01)}
+                            className="w-11 h-10 flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                          >
+                            <Minus className="w-4 h-4" />
+                          </button>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={partialLotsInput}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (!/^[0-9.,]*$/.test(raw)) return;
+                              setPartialLotsInput(raw);
+                              const v = parseAmountInput(raw);
+                              if (Number.isFinite(v) && v >= minLot) {
+                                setPartialLots(Math.min(maxLots, Math.round(v * 100) / 100));
+                              }
+                            }}
+                            onBlur={() => {
+                              const v = parseAmountInput(partialLotsInput);
+                              if (Number.isFinite(v) && v > 0) {
+                                applyPartialLots(v);
+                              } else {
+                                setPartialLotsInput(partialLots.toFixed(2));
+                              }
+                            }}
+                            className="flex-1 bg-transparent text-center font-mono-num text-sm font-black focus:outline-none tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={partialLots >= maxLots - 0.0001}
+                            onClick={() => applyPartialLots(partialLots + 0.01)}
+                            className="w-11 h-10 flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {canSplit ? (
+                          <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                            {[
+                              { label: '25%', pct: 0.25 },
+                              { label: '50%', pct: 0.5 },
+                              { label: '75%', pct: 0.75 },
+                              { label: '100%', pct: 1 },
+                            ].map((opt) => {
+                              const targetLot =
+                                opt.pct === 1
+                                  ? maxLots
+                                  : Math.max(minLot, Math.min(maxLots, Math.round(maxLots * opt.pct * 100) / 100));
+                              const isSelected = Math.abs(partialLots - targetLot) < 0.0001;
+                              return (
+                                <button
+                                  key={opt.label}
+                                  type="button"
+                                  onClick={() => applyPartialLots(targetLot)}
+                                  className={`h-8 rounded-lg border text-[11px] font-mono-num font-bold cursor-pointer transition-colors ${
+                                    isSelected
+                                      ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                                      : `${surfaceBg} ${borderCol} ${textMuted} hover:text-[#131722] dark:hover:text-[#e5e5e5]`
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className={`text-[11px] leading-snug ${textMuted}`}>
+                            Minimum lot broker ({minLot.toFixed(2)} lot). Posisi ini hanya dapat ditutup penuh.
+                          </div>
+                        )}
+
+                        <div className={`text-xs font-mono-num ${textMuted}`}>
+                          {minLot.toFixed(2)} – {maxLots.toFixed(2)} lot
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2 border-t border-dashed border-[#e5e5e5]/60 dark:border-[#2a2e39]">
+                        <span className={`text-xs ${textMuted}`}>
+                          {estPnl >= 0 ? 'Perkiraan Keuntungan:' : 'Perkiraan Kerugian:'}
+                        </span>
+                        <span
+                          className={`text-sm font-black font-mono-num tabular-nums ${
+                            estPnl >= 0 ? 'text-[#089981]' : 'text-[#f23645]'
+                          }`}
+                        >
+                          {formatMoneySigned(estPnl)}
+                        </span>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* SUB-TAB 3: CLOSE BY */}
                   {selectedOrder.status === 'open' && orderSheetTab === 'close_by' && (
@@ -3354,14 +3418,24 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                               return;
                             }
                           }
+                          const maxLots = Math.round(selectedOrder.lots * 10000) / 10000;
+                          const minLot = Math.min(0.01, maxLots);
+                          const parsedInput = parseAmountInput(partialLotsInput);
+                          const effectivePartialLots =
+                            orderSheetTab === 'partial'
+                              ? Math.max(
+                                  minLot,
+                                  Math.min(
+                                    maxLots,
+                                    Math.round((Number.isFinite(parsedInput) && parsedInput > 0 ? parsedInput : partialLots) * 100) / 100
+                                  )
+                                )
+                              : maxLots;
                           setCloseConfirm({
                             payload: {
                               kind: 'single_close',
                               order: selectedOrder,
-                              lots:
-                                orderSheetTab === 'partial'
-                                  ? partialLots
-                                  : selectedOrder.lots,
+                              lots: effectivePartialLots,
                             },
                             closeSelectedSheet: true,
                           });

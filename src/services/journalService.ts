@@ -165,6 +165,7 @@ class JournalService {
       stopLoss?: number;
       takeProfit?: number;
       openPrice?: number;
+      lots?: number;
     }
   > = new Map();
   private pendingTempTicketResolvers: Map<string, Promise<string | number | null>> = new Map();
@@ -2301,15 +2302,18 @@ class JournalService {
                 freshOpenTrades = freshOpenTrades.filter((t) => String(t.ticket) !== key);
                 freshPendingOrders = freshPendingOrders.filter((p) => String(p.ticket) !== key);
               } else if (op.action === 'modify') {
-                freshOpenTrades = freshOpenTrades.map((t) =>
-                  String(t.ticket) === key
-                    ? {
-                        ...t,
-                        ...(op.stopLoss !== undefined ? { stopLoss: op.stopLoss } : {}),
-                        ...(op.takeProfit !== undefined ? { takeProfit: op.takeProfit } : {}),
-                      }
-                    : t
-                );
+                freshOpenTrades = freshOpenTrades.map((t) => {
+                  if (String(t.ticket) !== key) return t;
+                  if (typeof op.lots === 'number' && op.lots > 0 && Math.abs(t.lots - op.lots) < 0.0001) {
+                    this.recentOptimisticOps.delete(key);
+                  }
+                  return {
+                    ...t,
+                    ...(op.stopLoss !== undefined ? { stopLoss: op.stopLoss } : {}),
+                    ...(op.takeProfit !== undefined ? { takeProfit: op.takeProfit } : {}),
+                    ...(typeof op.lots === 'number' && op.lots > 0 ? { lots: op.lots } : {}),
+                  };
+                });
                 freshPendingOrders = freshPendingOrders.map((p) =>
                   String(p.ticket) === key
                     ? {
@@ -3062,6 +3066,11 @@ class JournalService {
 
     const initialKey = String(params.ticket);
     const initialOppKey = params.oppositeTicket ? String(params.oppositeTicket) : '';
+    const requestedLots =
+      typeof params.lots === 'number' && Number.isFinite(params.lots) && params.lots > 0
+        ? Math.round(params.lots * 10000) / 10000
+        : 0;
+    const isPartialRequest = requestedLots > 0 && !params.isPending && !params.oppositeTicket;
     const prevOpenTradesSnapshot = [...this.latestOpenTrades];
     const prevPendingOrdersSnapshot = [...this.latestPendingOrders];
 
@@ -3070,15 +3079,16 @@ class JournalService {
     if (params.isPending) {
       this.recentOptimisticOps.set(initialKey, { at: Date.now(), action: 'remove' });
       this.latestPendingOrders = this.latestPendingOrders.filter((p) => String(p.ticket) !== initialKey);
-    } else if (typeof params.lots === 'number' && params.lots > 0) {
+    } else if (isPartialRequest) {
       this.latestOpenTrades = this.latestOpenTrades
         .map((t) => {
           if (String(t.ticket) !== initialKey) return t;
-          const rem = Number((t.lots - params.lots!).toFixed(2));
+          const rem = Math.round((t.lots - requestedLots) * 10000) / 10000;
           if (rem <= 0.0001) {
             this.recentOptimisticOps.set(initialKey, { at: Date.now(), action: 'remove' });
             return null;
           }
+          this.recentOptimisticOps.set(initialKey, { at: Date.now(), action: 'modify', lots: rem });
           return { ...t, lots: rem };
         })
         .filter((t): t is JournalTrade => t !== null);
@@ -3106,8 +3116,14 @@ class JournalService {
 
     const ticketKey = String(resolvedTicket);
     const oppKey = resolvedOpposite ? String(resolvedOpposite) : '';
-    if (ticketKey !== initialKey && !(typeof params.lots === 'number' && params.lots > 0 && !params.isPending)) {
-      this.recentOptimisticOps.set(ticketKey, { at: Date.now(), action: 'remove' });
+    if (ticketKey !== initialKey) {
+      const prevOp = this.recentOptimisticOps.get(initialKey);
+      if (prevOp) {
+        this.recentOptimisticOps.delete(initialKey);
+        this.recentOptimisticOps.set(ticketKey, { ...prevOp, at: Date.now() });
+      } else if (!isPartialRequest) {
+        this.recentOptimisticOps.set(ticketKey, { at: Date.now(), action: 'remove' });
+      }
     }
     if (oppKey && oppKey !== initialOppKey) {
       this.recentOptimisticOps.set(oppKey, { at: Date.now(), action: 'remove' });
@@ -3158,7 +3174,7 @@ class JournalService {
             body: JSON.stringify({
               sessionId: sessId,
               ticket: resolvedTicket,
-              lots: params.lots,
+              lots: requestedLots > 0 ? requestedLots : undefined,
               oppositeTicket: resolvedOpposite ?? undefined,
               isPending: params.isPending,
             }),
@@ -3193,9 +3209,17 @@ class JournalService {
       }
 
       this.markSessionTradingConfirmed();
-      // Background non-blocking refresh for live equity & closed history
+      // Background non-blocking refresh for live equity & closed history (plus brief follow-up for partial close replica lag)
       this.fetchLiveState(true).catch(() => {});
       this.fetchOrders(undefined, undefined, true).catch(() => {});
+      if (isPartialRequest) {
+        setTimeout(() => {
+          if (this.activeSession) {
+            this.fetchLiveState(true).catch(() => {});
+            this.fetchOrders(undefined, undefined, true).catch(() => {});
+          }
+        }, 1200);
+      }
 
       return { success: true, ticket: data.ticket ?? resolvedTicket, price: data.price };
     } catch (err: any) {

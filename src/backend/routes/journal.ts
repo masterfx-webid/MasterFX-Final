@@ -5076,7 +5076,19 @@ export async function handleJournalOrderClose(req: Request, env?: Env): Promise<
     const ticketStr = String(ticket).trim();
     const oppositeTicket = body.oppositeTicket;
     const isPending = Boolean(body.isPending);
-    const lots = body.lots !== undefined && body.lots !== null && body.lots !== '' ? Number(body.lots) : 0;
+    const rawLotsInput = body.lots !== undefined && body.lots !== null && body.lots !== '' ? body.lots : body.volume;
+    let lots = 0;
+    if (rawLotsInput !== undefined && rawLotsInput !== null && rawLotsInput !== '') {
+      if (typeof rawLotsInput === 'boolean' || typeof rawLotsInput === 'object') {
+        return errorResponse('Volume lot penutupan tidak valid', 400);
+      }
+      const normalizedLotStr = String(rawLotsInput).trim().replace(',', '.');
+      const parsedLots = Number(normalizedLotStr);
+      if (!Number.isFinite(parsedLots)) {
+        return errorResponse('Volume lot penutupan tidak valid', 400);
+      }
+      lots = Math.round(parsedLots * 10000) / 10000;
+    }
 
     if (lots !== 0 && !isValidPositiveTradeNumber(lots, 0.01, 500)) {
       return errorResponse('Volume lot penutupan tidak valid', 400);
@@ -5084,6 +5096,16 @@ export async function handleJournalOrderClose(req: Request, env?: Env): Promise<
     if (oppositeTicket && !isValidTicketValue(oppositeTicket)) {
       return errorResponse('Nomor tiket lawan (Close By) tidak valid', 400);
     }
+
+    const lotsStr = lots > 0 ? String(lots) : '';
+    const closeSlippage = '50';
+    const mtapiClosePath = isPending
+      ? session.platform === 'mt5'
+        ? '/OrderCloseSafe'
+        : '/OrderDelete'
+      : session.platform === 'mt5'
+        ? '/OrderCloseSafe'
+        : '/OrderClose';
 
     session.priorityOrderUntil = Date.now() + 8000;
     let res;
@@ -5111,9 +5133,9 @@ export async function handleJournalOrderClose(req: Request, env?: Env): Promise<
           '/OrderClose',
           [
             ['ticket', ticketStr],
-            ['slippage', '20'],
+            ['slippage', closeSlippage],
           ],
-          '/OrderClose',
+          '/OrderCloseSafe',
           { ticket: ticketStr },
           env,
           14000,
@@ -5125,9 +5147,9 @@ export async function handleJournalOrderClose(req: Request, env?: Env): Promise<
             '/OrderClose',
             [
               ['ticket', oppStr],
-              ['slippage', '20'],
+              ['slippage', closeSlippage],
             ],
-            '/OrderClose',
+            '/OrderCloseSafe',
             { ticket: oppStr },
             env,
             12000,
@@ -5153,11 +5175,11 @@ export async function handleJournalOrderClose(req: Request, env?: Env): Promise<
           '/OrderClose',
           [
             ['ticket', ticketStr],
-            ...(lots > 0 ? [['volume', String(lots)] as [string, string]] : []),
-            ['slippage', '20'],
+            ...(lotsStr ? [['volume', lotsStr] as [string, string]] : []),
+            ['slippage', closeSlippage],
           ],
-          isPending ? '/OrderDelete' : '/OrderClose',
-          { ticket: ticketStr, ...(lots > 0 ? { lots: String(lots) } : {}) },
+          mtapiClosePath,
+          { ticket: ticketStr, ...(lotsStr ? { lots: lotsStr } : {}), slippage: closeSlippage },
           env,
           14000,
           true
@@ -5168,11 +5190,11 @@ export async function handleJournalOrderClose(req: Request, env?: Env): Promise<
           '/OrderCloseDelete',
           [
             ['orderTicket', ticketStr],
-            ...(lots > 0 ? [['lots', String(lots)] as [string, string]] : []),
-            ['slippage', '20'],
+            ...(lotsStr ? [['lots', lotsStr] as [string, string]] : []),
+            ['slippage', closeSlippage],
           ],
-          isPending ? '/OrderDelete' : '/OrderClose',
-          { ticket: ticketStr, ...(lots > 0 ? { lots: String(lots) } : {}) },
+          mtapiClosePath,
+          { ticket: ticketStr, ...(lotsStr ? { lots: lotsStr } : {}), slippage: closeSlippage },
           env,
           14000,
           true
@@ -5183,19 +5205,19 @@ export async function handleJournalOrderClose(req: Request, env?: Env): Promise<
         session,
         '/OrderClose',
         [],
-        isPending ? '/OrderDelete' : '/OrderClose',
-        { ticket: ticketStr, ...(lots > 0 ? { lots: String(lots) } : {}), slippage: '20' },
+        mtapiClosePath,
+        { ticket: ticketStr, ...(lotsStr ? { lots: lotsStr } : {}), slippage: closeSlippage },
         env,
         14000,
         true
       );
-      if (!res.ok && isPending) {
+      if (!res.ok && isPending && session.platform !== 'mt5') {
         res = await fetchUpstreamFlex(
           session,
           '/OrderClose',
           [],
           '/OrderClose',
-          { ticket: ticketStr, slippage: '20' },
+          { ticket: ticketStr, slippage: closeSlippage },
           env,
           10000,
           true
@@ -5217,16 +5239,16 @@ export async function handleJournalOrderClose(req: Request, env?: Env): Promise<
             session.platform === 'mt5'
               ? [
                   ['ticket', ticketStr],
-                  ...(lots > 0 ? [['volume', String(lots)] as [string, string]] : []),
-                  ['slippage', '20'],
+                  ...(lotsStr ? [['volume', lotsStr] as [string, string]] : []),
+                  ['slippage', closeSlippage],
                 ]
               : [
                   ['orderTicket', ticketStr],
-                  ...(lots > 0 ? [['lots', String(lots)] as [string, string]] : []),
-                  ['slippage', '20'],
+                  ...(lotsStr ? [['lots', lotsStr] as [string, string]] : []),
+                  ['slippage', closeSlippage],
                 ],
-            isPending ? '/OrderDelete' : '/OrderClose',
-            { ticket: ticketStr, ...(lots > 0 ? { lots: String(lots) } : {}) },
+            mtapiClosePath,
+            { ticket: ticketStr, ...(lotsStr ? { lots: lotsStr } : {}), slippage: closeSlippage },
             env,
             12000,
             true
@@ -5236,8 +5258,8 @@ export async function handleJournalOrderClose(req: Request, env?: Env): Promise<
             session,
             '/OrderClose',
             [],
-            isPending ? '/OrderDelete' : '/OrderClose',
-            { ticket: ticketStr, ...(lots > 0 ? { lots: String(lots) } : {}), slippage: '20' },
+            mtapiClosePath,
+            { ticket: ticketStr, ...(lotsStr ? { lots: lotsStr } : {}), slippage: closeSlippage },
             env,
             12000,
             true
@@ -5270,7 +5292,18 @@ export async function handleJournalOrderClose(req: Request, env?: Env): Promise<
     }
 
     markSessionTradingConfirmed(session, env);
-    return jsonResponse({ success: true, ticket: ticketStr });
+    const replyData = res.data?.data ?? res.data ?? {};
+    const closedLotsNum = toNum(replyData?.volume ?? replyData?.lots, lots > 0 ? lots : 0);
+    const closePriceNum = toNum(replyData?.price ?? replyData?.closePrice, 0);
+    const retCode = typeof replyData?.returnedCode === 'number' ? replyData.returnedCode : undefined;
+    return jsonResponse({
+      success: true,
+      ticket: ticketStr,
+      ...(closedLotsNum > 0 ? { closedLots: Math.round(closedLotsNum * 10000) / 10000 } : {}),
+      ...(closePriceNum > 0 ? { price: closePriceNum } : {}),
+      ...(retCode !== undefined ? { returnedCode: retCode } : {}),
+      ...(replyData?.closeMode ? { closeMode: String(replyData.closeMode) } : {}),
+    });
   } catch (err: any) {
     return jsonResponse({ success: false, error: err?.message || 'Gagal menutup order' }, 500);
   }
@@ -5842,10 +5875,10 @@ export async function handleJournalOrderCloseAll(req: Request, env?: Env): Promi
                     '/OrderClose',
                     [
                       ['ticket', ticketStr],
-                      ['slippage', '20'],
+                      ['slippage', '50'],
                     ],
-                    '/OrderClose',
-                    { ticket: ticketStr },
+                    '/OrderCloseSafe',
+                    { ticket: ticketStr, slippage: '50' },
                     env,
                     15000,
                     true
@@ -5855,10 +5888,10 @@ export async function handleJournalOrderCloseAll(req: Request, env?: Env): Promi
                     '/OrderCloseDelete',
                     [
                       ['orderTicket', ticketStr],
-                      ['slippage', '20'],
+                      ['slippage', '50'],
                     ],
                     '/OrderClose',
-                    { ticket: ticketStr },
+                    { ticket: ticketStr, slippage: '50' },
                     env,
                     15000,
                     true
@@ -5867,8 +5900,8 @@ export async function handleJournalOrderCloseAll(req: Request, env?: Env): Promi
                   session,
                   '/OrderClose',
                   [],
-                  '/OrderClose',
-                  { ticket: ticketStr, slippage: '20' },
+                  session.platform === 'mt5' ? '/OrderCloseSafe' : '/OrderClose',
+                  { ticket: ticketStr, slippage: '50' },
                   env,
                   15000,
                   true

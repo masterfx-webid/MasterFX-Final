@@ -282,6 +282,14 @@ export const CloseOrderConfirmSheet: React.FC<CloseOrderConfirmSheetProps> = ({
               {formatMoneySigned(estPnl)}
             </span>
           </div>
+          {isPartial && (
+            <div className="flex items-center justify-between text-xs">
+              <span className={textMuted}>Sisa Posisi Terbuka</span>
+              <span className="font-mono-num font-bold tabular-nums">
+                {Math.max(0, Math.round((liveOrd.lots - payload.lots) * 10000) / 10000).toFixed(2)} lot
+              </span>
+            </div>
+          )}
 
           <p className={`text-[11px] leading-relaxed pt-1.5 border-t border-dashed ${borderCol} ${textMuted}`}>
             {isPartial
