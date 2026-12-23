@@ -291,7 +291,30 @@ export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 export const MASTERFX_INVALID_RESPONSE_REGEX =
   /rate\s*limit|too\s*many\s*requests|quota\s*exceeded|ip\s*limit|ip\s*blocked|bad\s*gateway|502\s*bad\s*gateway|daily\s*usage\s*limit|could\s*not\s*extract\s*response|failed\s*to\s*get\s*response|experiencing\s*technical\s*difficulties|content\s*safety\s*screening\s*is\s*temporarily\s*unavailable|all\s*model\s*providers\s*are\s*rate-limited|service\s*is\s*temporarily\s*unavailable|please\s*try\s*again\s*in\s*a\s*moment|tidak\s*dapat\s*memberikan\s*analisis\s*pasar\s*keuangan|belum\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memberikan\s*sinyal\s*entry\s*otomatis|\bAIW3claw\b/i;
 
-export function extractPrexzyResponseText(rawBody: string, epId?: string): string | null {
+export function isDegenerateAiResponse(
+  raw: string,
+  options: { isProbe?: boolean } = {}
+): boolean {
+  const text = (raw || '').trim();
+  if (!text) return true;
+  if (/^(?:null|undefined|nan|true|false|error|failed|none|n\/a|\[\]|\{\})$/i.test(text)) {
+    return true;
+  }
+  const letters = text.match(/\p{L}/gu) || [];
+  if (letters.length === 0) return true;
+  if (options.isProbe) {
+    return letters.length < 2;
+  }
+  if (text.length < 8) return true;
+  if (letters.length < 5) return true;
+  return false;
+}
+
+export function extractPrexzyResponseText(
+  rawBody: string,
+  epId?: string,
+  options: { isProbe?: boolean } = {}
+): string | null {
   if (!rawBody || typeof rawBody !== 'string') return null;
   if (MASTERFX_INVALID_RESPONSE_REGEX.test(rawBody)) return null;
 
@@ -324,6 +347,9 @@ export function extractPrexzyResponseText(rawBody: string, epId?: string): strin
   try {
     const data = JSON.parse(rawBody);
     if (data?.status === false) return null;
+    const chunksText = Array.isArray(data?.chunks)
+      ? data.chunks.filter((v: unknown) => typeof v === 'string').join('').trim()
+      : null;
     let text =
       extractFromUnknown(data?.response) ||
       extractFromUnknown(data?.result) ||
@@ -331,7 +357,7 @@ export function extractPrexzyResponseText(rawBody: string, epId?: string): strin
       extractFromUnknown(data?.answer) ||
       extractFromUnknown(data?.output) ||
       extractFromUnknown(data?.content) ||
-      (Array.isArray(data?.chunks) ? data.chunks.join('') : null) ||
+      (chunksText && chunksText.length > 0 ? chunksText : null) ||
       extractFromUnknown(data?.data);
 
     if (epId === 'aiw3' && typeof text === 'string' && text.includes('\n---\n')) {
@@ -339,7 +365,7 @@ export function extractPrexzyResponseText(rawBody: string, epId?: string): strin
     }
     if (
       text &&
-      text.trim().length > 0 &&
+      !isDegenerateAiResponse(text, options) &&
       !MASTERFX_INVALID_RESPONSE_REGEX.test(text) &&
       !text.includes('<html') &&
       !text.includes('<!DOCTYPE')
@@ -347,12 +373,14 @@ export function extractPrexzyResponseText(rawBody: string, epId?: string): strin
       return text.trim();
     }
   } catch {
+    const trimmedRaw = rawBody.trim();
     if (
-      rawBody.trim().length > 10 &&
-      !rawBody.includes('<html') &&
-      !rawBody.includes('<!DOCTYPE')
+      trimmedRaw.length > 10 &&
+      !isDegenerateAiResponse(trimmedRaw, options) &&
+      !trimmedRaw.includes('<html') &&
+      !trimmedRaw.includes('<!DOCTYPE')
     ) {
-      return rawBody.trim();
+      return trimmedRaw;
     }
   }
   return null;
@@ -775,7 +803,7 @@ export async function handleAiCheckModel(req: Request, _url: URL): Promise<Respo
     }
 
     const rawBody = await resp.text().catch(() => '');
-    const extracted = extractPrexzyResponseText(rawBody, ep.id);
+    const extracted = extractPrexzyResponseText(rawBody, ep.id, { isProbe: true });
     const isOk = Boolean(extracted && extracted.length > 0);
 
     if (isOk) {

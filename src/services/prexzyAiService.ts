@@ -1805,7 +1805,10 @@ ${appMenuGuideSection}`;
     const cacheKey = `masterfx:${selectedMasterfxModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
     const cached = aiResponseCache.get(cacheKey);
     if (cached && Date.now() - cached.time < CACHE_TTL_MS) {
-      return cached.data;
+      if (!isDegenerateAiResponse(cached.data.response)) {
+        return cached.data;
+      }
+      aiResponseCache.delete(cacheKey);
     }
 
     let lastError: Error | null = null;
@@ -1838,6 +1841,10 @@ ${appMenuGuideSection}`;
       if (resp.ok) {
         const result = await resp.json();
         if (result && result.status === true && result.response) {
+          const finalResponse = ensureMentorPersonaAndTraderName(result.response, targetTraderName);
+          if (isDegenerateAiResponse(finalResponse)) {
+            throw new Error('Respon AI tidak valid atau terlalu singkat.');
+          }
           const resolvedMasterfxModel = normalizeMasterfxModelId(
             result.model || selectedMasterfxModel
           );
@@ -1852,7 +1859,6 @@ ${appMenuGuideSection}`;
             cached: Boolean(result.cached),
             switchToModel: resolvedMasterfxModel !== selectedMasterfxModel,
           });
-          const finalResponse = ensureMentorPersonaAndTraderName(result.response, targetTraderName);
           const successData: PrexzyAiResponse = {
             status: true,
             engine: 'masterfx',
@@ -1911,6 +1917,9 @@ ${appMenuGuideSection}`;
         }
         return '';
       };
+      const chunksText = Array.isArray(data?.chunks)
+        ? data.chunks.filter((x: unknown) => typeof x === 'string').join('').trim()
+        : '';
       let text =
         readAny(data?.response) ||
         readAny(data?.result) ||
@@ -1918,7 +1927,7 @@ ${appMenuGuideSection}`;
         readAny(data?.answer) ||
         readAny(data?.output) ||
         readAny(data?.content) ||
-        (Array.isArray(data?.chunks) ? data.chunks.join('') : '') ||
+        chunksText ||
         readAny(data?.data);
       if (epId === 'aiw3' && text.includes('\n---\n')) {
         text = text.split('\n---\n').slice(1).join('\n').trim();
@@ -1932,7 +1941,7 @@ ${appMenuGuideSection}`;
         m.id !== activeMasterfxMeta.id &&
         latestAiCfg.modelHealth[`masterfx:${m.id}`]?.status === 'ok'
     );
-    const reliableOrder = ['chatpro', 'ark', 'concise', 'powerbrain', 'gemini'];
+    const reliableOrder = ['chatpro', 'ark', 'powerbrain', 'ai-seek', 'gemini'];
     const orderedBackups = reliableOrder
       .filter((id) => id !== activeMasterfxMeta.id && !knownOnlineCandidates.some((m) => m.id === id))
       .map((id) => masterfxList.find((m) => m.id === id))
@@ -1993,27 +2002,29 @@ ${appMenuGuideSection}`;
                 const text = extractFallbackText(data, epMeta.id);
                 if (
                   text &&
-                  text.length > 0 &&
+                  !isDegenerateAiResponse(text) &&
                   !invalidResponseRegex.test(text) &&
                   !text.includes('<html') &&
                   !text.includes('<!DOCTYPE')
                 ) {
-                  aiConfigService.recordCompletionMetadata({
-                    model: epMeta.id,
-                    switchToModel: epMeta.id !== selectedMasterfxModel,
-                  });
                   const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(text), targetTraderName);
-                  const successData: PrexzyAiResponse = {
-                    status: true,
-                    engine: 'masterfx',
-                    provider: 'masterfx',
-                    service: `Mentor Trading MasterFX (${epMeta.name})`,
-                    model: epMeta.id,
-                    response: finalResponse,
-                    timestamp: new Date().toISOString(),
-                  };
-                  finish(successData);
-                  return;
+                  if (!isDegenerateAiResponse(finalResponse)) {
+                    aiConfigService.recordCompletionMetadata({
+                      model: epMeta.id,
+                      switchToModel: epMeta.id !== selectedMasterfxModel,
+                    });
+                    const successData: PrexzyAiResponse = {
+                      status: true,
+                      engine: 'masterfx',
+                      provider: 'masterfx',
+                      service: `Mentor Trading MasterFX (${epMeta.name})`,
+                      model: epMeta.id,
+                      response: finalResponse,
+                      timestamp: new Date().toISOString(),
+                    };
+                    finish(successData);
+                    return;
+                  }
                 }
               }
             }
@@ -2065,27 +2076,29 @@ ${appMenuGuideSection}`;
           if (
             text &&
             typeof text === 'string' &&
-            text.trim().length > 0 &&
+            !isDegenerateAiResponse(text) &&
             !invalidResponseRegex.test(text) &&
             !text.includes('<html') &&
             !text.includes('<!DOCTYPE')
           ) {
-            aiConfigService.recordCompletionMetadata({
-              model: getEndpoint.id,
-              switchToModel: getEndpoint.id !== selectedMasterfxModel,
-            });
             const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(text), targetTraderName);
-            const successData: PrexzyAiResponse = {
-              status: true,
-              engine: 'masterfx',
-              provider: 'masterfx',
-              service: `Mentor Trading MasterFX (${getEndpoint.name})`,
-              model: getEndpoint.id,
-              response: finalResponse,
-              timestamp: new Date().toISOString(),
-            };
-            aiResponseCache.set(cacheKey, { data: successData, time: Date.now() });
-            return successData;
+            if (!isDegenerateAiResponse(finalResponse)) {
+              aiConfigService.recordCompletionMetadata({
+                model: getEndpoint.id,
+                switchToModel: getEndpoint.id !== selectedMasterfxModel,
+              });
+              const successData: PrexzyAiResponse = {
+                status: true,
+                engine: 'masterfx',
+                provider: 'masterfx',
+                service: `Mentor Trading MasterFX (${getEndpoint.name})`,
+                model: getEndpoint.id,
+                response: finalResponse,
+                timestamp: new Date().toISOString(),
+              };
+              aiResponseCache.set(cacheKey, { data: successData, time: Date.now() });
+              return successData;
+            }
           }
         }
       }
@@ -2102,6 +2115,19 @@ ${appMenuGuideSection}`;
   public clearCache() {
     aiResponseCache.clear();
   }
+}
+
+export function isDegenerateAiResponse(raw: string): boolean {
+  const text = (raw || '').trim();
+  if (!text) return true;
+  if (/^(?:null|undefined|nan|true|false|error|failed|none|n\/a|\[\]|\{\})$/i.test(text)) {
+    return true;
+  }
+  const letters = text.match(/\p{L}/gu) || [];
+  if (letters.length === 0) return true;
+  if (text.length < 8) return true;
+  if (letters.length < 5) return true;
+  return false;
 }
 
 export function cleanAiResponseText(raw: string): string {

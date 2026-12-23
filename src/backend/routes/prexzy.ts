@@ -3,6 +3,7 @@ import { Env } from '../types';
 import {
   fetchMasterfxPrexzyCatalog,
   extractPrexzyResponseText,
+  isDegenerateAiResponse,
   MASTERFX_DEFAULT_MODEL,
   MasterfxEndpointMeta,
   normalizeMasterfxModelId,
@@ -171,7 +172,7 @@ export async function generateWithPrexzyOnline(
     masterfxCatalog.find((c) => c.id === MASTERFX_DEFAULT_MODEL) ||
     masterfxCatalog[0];
 
-  const baselineFastOrder = ['chatpro', 'ark', 'concise', 'powerbrain', 'gemini', 'openindex', 'ai-seek', 'aiw3'];
+  const baselineFastOrder = ['chatpro', 'ark', 'powerbrain', 'ai-seek', 'openindex', 'gemini', 'aiw3', 'concise'];
   const baselineRank = (id: string) => {
     const idx = baselineFastOrder.indexOf(id);
     return idx === -1 ? 99 : idx;
@@ -273,9 +274,7 @@ export async function generateWithPrexzyOnline(
       const rawBody = await resp.text();
       const text = extractPrexzyResponseText(rawBody, ep.id);
       if (!text) {
-        if (/"status"\s*:\s*false/.test(rawBody)) {
-          recordMasterfxEndpointFailure(ep.id);
-        }
+        recordMasterfxEndpointFailure(ep.id, 60 * 1000);
         return null;
       }
 
@@ -338,7 +337,7 @@ export async function generateWithPrexzyOnline(
         void callSingleEndpoint(ep, preferredMethod, timeoutMs, raceController.signal).then((res) => {
           completedCount += 1;
           if (settled) return;
-          if (res && res.text.trim().length > 0) {
+          if (res && !isDegenerateAiResponse(res.text)) {
             finish(res);
             return;
           }
@@ -442,23 +441,27 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
     // Check cache
     const cached = aiResponseCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-      return jsonResponse(
-        {
-          status: true,
-          engine: 'masterfx',
-          provider: 'masterfx',
-          service: `Mentor Trading MasterFX (${cached.modelName})`,
-          model: cached.model,
-          modelName: cached.modelName,
-          response: cleanAiResponseText(cached.response),
-          symbol,
-          analysisType,
-          cached: true,
-          timestamp: new Date(cached.timestamp).toISOString(),
-        },
-        200,
-        'no-cache, no-store, must-revalidate'
-      );
+      const cleanedCached = cleanAiResponseText(cached.response);
+      if (!isDegenerateAiResponse(cleanedCached)) {
+        return jsonResponse(
+          {
+            status: true,
+            engine: 'masterfx',
+            provider: 'masterfx',
+            service: `Mentor Trading MasterFX (${cached.modelName})`,
+            model: cached.model,
+            modelName: cached.modelName,
+            response: cleanedCached,
+            symbol,
+            analysisType,
+            cached: true,
+            timestamp: new Date(cached.timestamp).toISOString(),
+          },
+          200,
+          'no-cache, no-store, must-revalidate'
+        );
+      }
+      aiResponseCache.delete(cacheKey);
     }
 
     // Check if client already aborted
@@ -477,9 +480,10 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
       return errorResponse('Permintaan dibatalkan oleh klien', 499);
     }
 
-    if (winner && winner.text.trim().length > 0) {
+    const cleanedWinner = winner ? cleanAiResponseText(winner.text) : '';
+    if (winner && !isDegenerateAiResponse(cleanedWinner)) {
       aiResponseCache.set(cacheKey, {
-        response: winner.text,
+        response: cleanedWinner,
         model: winner.model,
         modelName: winner.modelName,
         timestamp: Date.now(),
@@ -494,7 +498,7 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
           model: winner.model,
           modelName: winner.modelName,
           latencyMs: winner.elapsedMs,
-          response: cleanAiResponseText(winner.text),
+          response: cleanedWinner,
           symbol,
           analysisType,
           timestamp: new Date().toISOString(),
@@ -502,6 +506,10 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
         200,
         'no-cache, no-store, must-revalidate'
       );
+    }
+
+    if (winner) {
+      recordMasterfxEndpointFailure(winner.model, 60 * 1000);
     }
 
     // Server response fallback
