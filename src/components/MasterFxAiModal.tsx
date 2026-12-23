@@ -23,6 +23,7 @@ import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOut
 import { prexzyAiService, ChatMessage, AppMarketContext } from '../services/prexzyAiService';
 import {
   aiConfigService,
+  formatDeatcodeTokens,
   MASTERFX_PREXZY_MODELS,
   normalizeMasterfxModelId,
 } from '../services/aiConfigService';
@@ -162,9 +163,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const deatcodeTokenShort = (() => {
     const t = aiEngineCfg.deatcodeBalance?.tokens;
     if (typeof t !== 'number' || !Number.isFinite(t)) return null;
-    if (t >= 1_000_000) return `${(t / 1_000_000).toFixed(1)}M tok`;
-    if (t >= 1_000) return `${(t / 1_000).toFixed(1)}K tok`;
-    return `${Math.round(t)} tok`;
+    return `${formatDeatcodeTokens(t)} token`;
   })();
   const activeMasterfxModelName = activeMasterfxModelObj?.name || 'Google Gemini';
   const activeModelHealth = activeMasterfxModelObj
@@ -907,6 +906,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
     const ensureOnlineModel = async () => {
       const state = aiConfigService.getState();
+      if (state.provider === 'deatcode' && state.deatcodeConnected) {
+        const lastCheck = state.deatcodeBalance?.checkedAt || 0;
+        if (!lastCheck || Date.now() - lastCheck > 30 * 1000) {
+          void aiConfigService.refreshDeatcodeBalance();
+        }
+        return;
+      }
       const activeId = normalizeMasterfxModelId(state.masterfxModel);
       const entry = state.modelHealth[`masterfx:${activeId}`];
       const isStale = !entry || Date.now() - entry.checkedAt > 60 * 1000;
@@ -1206,7 +1212,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                             isActiveModelOnline ? 'Online' : isActiveModelOffline ? 'Offline' : 'Mengecek'
                           }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
                     }
-                    className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[65%] transition-colors ${
+                    className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[74%] transition-colors ${
                       onOpenAiSettings ? 'cursor-pointer hover:border-[#ea580c]/50 active:scale-[0.98]' : 'cursor-default'
                     }`}
                   >
@@ -1231,13 +1237,21 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       }
                       className="w-3.5 h-3.5 shrink-0"
                     />
-                    <span className="truncate">
+                    <span className="truncate min-w-0">
                       {isDeatcodeActive
                         ? aiEngineCfg.deatcodeConnected
-                          ? `${activeDeatcodeModelName}${deatcodeTokenShort ? ` · ${deatcodeTokenShort}` : ''}`
+                          ? activeDeatcodeModelName
                           : 'Deatcode · Login'
                         : activeMasterfxModelName}
                     </span>
+                    {isDeatcodeActive && aiEngineCfg.deatcodeConnected && deatcodeTokenShort && (
+                      <>
+                        <span aria-hidden="true" className="text-[#a3a3a3] dark:text-[#525252] shrink-0">·</span>
+                        <span className="whitespace-nowrap shrink-0 text-[#ea580c] dark:text-[#fb923c]">
+                          {deatcodeTokenShort}
+                        </span>
+                      </>
+                    )}
                   </button>
 
                   {/* Riwayat Button on the right */}
@@ -1682,13 +1696,19 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                   }`}
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
-                                    <span
-                                      className={`w-2 h-2 rounded-full shrink-0 ${
-                                        aiEngineCfg.deatcodeConnected
-                                          ? 'bg-[#059669]'
-                                          : 'bg-[#a3a3a3] dark:bg-[#525252]'
-                                      }`}
-                                    />
+                                    <div className="relative shrink-0 w-6 h-6 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] flex items-center justify-center">
+                                      <AiBrandIcon
+                                        brand={model.vendor || model.name || model.id}
+                                        className="w-3.5 h-3.5"
+                                      />
+                                      <span
+                                        className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1e222d] ${
+                                          aiEngineCfg.deatcodeConnected
+                                            ? 'bg-[#059669]'
+                                            : 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                        }`}
+                                      />
+                                    </div>
                                     <div className="min-w-0">
                                       <div className="text-[12.5px] font-semibold leading-tight truncate">
                                         {model.name}
@@ -1735,7 +1755,15 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                   }`}
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
-                                    <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+                                    <div className="relative shrink-0 w-6 h-6 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] flex items-center justify-center">
+                                      <AiBrandIcon
+                                        brand={model.name || model.id}
+                                        className="w-3.5 h-3.5"
+                                      />
+                                      <span
+                                        className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1e222d] ${dotClass}`}
+                                      />
+                                    </div>
                                     <div className="min-w-0">
                                       <div className="text-[12.5px] font-semibold leading-tight truncate">
                                         {model.name}

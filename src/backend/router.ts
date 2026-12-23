@@ -39,6 +39,7 @@ import {
   handleDeatcodeStatus,
   handleDeatcodeLogout,
   handleDeatcodeCheckModel,
+  handleDeatcodeTokscale,
 } from './routes/deatcode';
 import { handleTts } from './routes/tts';
 import {
@@ -376,6 +377,9 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   }
   if (pathname === '/api/ai/deatcode/check-model' && (method === 'POST' || method === 'OPTIONS')) {
     return handleDeatcodeCheckModel(req);
+  }
+  if (pathname === '/api/ai/deatcode/tokscale' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleDeatcodeTokscale(req, url);
   }
 
   // MasterFX AI Chat Endpoint

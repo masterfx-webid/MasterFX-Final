@@ -20,6 +20,35 @@ export interface DeatcodeModelMeta {
   blurb: string;
 }
 
+export const DEATCODE_RUPIAH_PER_MILLION_TOKENS = 3300;
+
+/**
+ * Formats a token count identically to console.deatcode.com:
+ * miliar / juta / ribu (Indonesian locale)
+ */
+export function formatDeatcodeTokens(tokens: number): string {
+  const t = Number(tokens) || 0;
+  const sign = t < 0 ? '−' : '';
+  const abs = Math.abs(t);
+  const fmt = (val: number, maxDec: number) =>
+    `${sign}${val.toLocaleString('id-ID', { maximumFractionDigits: maxDec })}`;
+  if (abs >= 999_500_000) return `${fmt(abs / 1_000_000_000, 2)} miliar`;
+  if (abs >= 99_950_000) return `${fmt(abs / 1_000_000, 0)} juta`;
+  if (abs >= 9_995_000) return `${fmt(abs / 1_000_000, 1)} juta`;
+  if (abs >= 999_500) return `${fmt(abs / 1_000_000, 2)} juta`;
+  if (abs >= 99_950) return `${fmt(abs / 1_000, 0)} ribu`;
+  return `${sign}${Math.round(abs).toLocaleString('id-ID')}`;
+}
+
+export function calcDeatcodeTokensFromUsd(balanceUsd: number, rateRp = 1000): number {
+  const safeRate = Number.isFinite(rateRp) && rateRp > 0 ? rateRp : 1000;
+  return Math.max(0, Number(balanceUsd) || 0) * ((safeRate / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000);
+}
+
+export function formatDeatcodeTokensFromUsd(balanceUsd: number, rateRp = 1000): string {
+  return `${formatDeatcodeTokens(calcDeatcodeTokensFromUsd(balanceUsd, rateRp))} token`;
+}
+
 export interface DeatcodeBalanceInfo {
   balanceUsd: number;
   rupiah: number;
@@ -27,6 +56,34 @@ export interface DeatcodeBalanceInfo {
   rateRp: number;
   plan: string;
   hasPaid: boolean;
+  checkedAt: number;
+}
+
+export interface DeatcodeTokscaleRow {
+  model: string;
+  resolved: string;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cost_usd: number;
+}
+
+export interface DeatcodeTokscaleReport {
+  source: 'live' | 'session';
+  note: string | null;
+  since: string;
+  until: string;
+  rateRp: number;
+  tokensPerUsd: number;
+  rows: DeatcodeTokscaleRow[];
+  totals: {
+    requests: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    cost_usd: number;
+    saldo_tokens: number;
+  };
   checkedAt: number;
 }
 
@@ -629,6 +686,53 @@ class AiConfigService {
       return { ok: true, balance };
     } catch {
       return { ok: false, error: 'Gagal menyegarkan sisa token Deatcode.' };
+    }
+  }
+
+  public async fetchDeatcodeTokscale(
+    since?: string,
+    until?: string
+  ): Promise<{ ok: boolean; report?: DeatcodeTokscaleReport; error?: string }> {
+    if (!this.deatcodeSessionToken) {
+      return { ok: false, error: 'Belum login Deatcode.' };
+    }
+    try {
+      const qs = new URLSearchParams();
+      if (since) qs.set('since', since);
+      if (until) qs.set('until', until);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`/api/ai/deatcode/tokscale${suffix}`, {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        return { ok: false, error: data?.error || 'Sesi Deatcode berakhir. Silakan login ulang.' };
+      }
+      if (!res.ok || data?.status !== true) {
+        return { ok: false, error: data?.error || 'Gagal memuat laporan Tokscale.' };
+      }
+      const report: DeatcodeTokscaleReport = {
+        source: data.source === 'live' ? 'live' : 'session',
+        note: typeof data.note === 'string' && data.note.trim() ? data.note.trim() : null,
+        since: String(data.since || since || ''),
+        until: String(data.until || until || ''),
+        rateRp: Number(data.rateRp) > 0 ? Number(data.rateRp) : this.state.deatcodeRateRp || 1000,
+        tokensPerUsd: Number(data.tokensPerUsd) || 0,
+        rows: Array.isArray(data.rows) ? data.rows : [],
+        totals: {
+          requests: Number(data?.totals?.requests) || 0,
+          prompt_tokens: Number(data?.totals?.prompt_tokens) || 0,
+          completion_tokens: Number(data?.totals?.completion_tokens) || 0,
+          total_tokens: Number(data?.totals?.total_tokens) || 0,
+          cost_usd: Number(data?.totals?.cost_usd) || 0,
+          saldo_tokens: Number(data?.totals?.saldo_tokens) || 0,
+        },
+        checkedAt: Number(data.checkedAt) || Date.now(),
+      };
+      return { ok: true, report };
+    } catch {
+      return { ok: false, error: 'Gagal memuat laporan Tokscale dari server.' };
     }
   }
 

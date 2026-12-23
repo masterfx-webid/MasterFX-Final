@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  Activity,
   AlertCircle,
   Check,
   CheckCircle2,
   ChevronLeft,
-  Coins,
   ExternalLink,
   Eye,
   EyeOff,
@@ -22,13 +22,40 @@ import {
   AI_MODEL_READY_MESSAGE,
   AI_MODEL_UNREACHABLE_MESSAGE,
   AiConfigState,
+  calcDeatcodeTokensFromUsd,
   DEATCODE_CONSOLE_URL,
   DEATCODE_DEFAULT_MODEL,
   DeatcodeModelMeta,
+  DeatcodeTokscaleReport,
+  formatDeatcodeTokens,
   MASTERFX_DEFAULT_MODEL,
   MASTERFX_PREXZY_MODELS,
 } from '../services/aiConfigService';
-import { AiBrandIcon } from './AiBrandIcon';
+import { AiBrandIcon, DeatcodeBrandIcon } from './AiBrandIcon';
+import { MasterFxBrandLogo } from './MasterFxBrandLogo';
+
+function toLocalDateInput(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getDefaultTokscaleRange(): { since: string; until: string; maxDate: string } {
+  const today = new Date();
+  const start = new Date(today);
+  start.setDate(start.getDate() - 29);
+  const maxDate = toLocalDateInput(today);
+  return { since: toLocalDateInput(start), until: maxDate, maxDate };
+}
+
+function formatDeatcodeModelLabel(modelId: string): string {
+  return String(modelId || '')
+    .replace(/^deatcode-/, '')
+    .split('-')
+    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ''))
+    .join(' ');
+}
 
 interface AiSettingsPageProps {
   isOpen: boolean;
@@ -48,6 +75,12 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const [isRefreshingBalance, setIsRefreshingBalance] = useState<boolean>(false);
   const [deatcodeSearch, setDeatcodeSearch] = useState<string>('');
   const [deatcodeFilter, setDeatcodeFilter] = useState<string>('ALL');
+  const defaultTokRange = useMemo(() => getDefaultTokscaleRange(), []);
+  const [tokscaleSince, setTokscaleSince] = useState<string>(defaultTokRange.since);
+  const [tokscaleUntil, setTokscaleUntil] = useState<string>(defaultTokRange.until);
+  const [tokscaleReport, setTokscaleReport] = useState<DeatcodeTokscaleReport | null>(null);
+  const [tokscaleLoading, setTokscaleLoading] = useState<boolean>(false);
+  const [tokscaleError, setTokscaleError] = useState<string | null>(null);
   const activeClickSeqRef = useRef<number>(0);
 
   const activeProvider = aiState.provider === 'deatcode' ? 'deatcode' : 'masterfx';
@@ -111,6 +144,28 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       window.clearInterval(intervalId);
     };
   }, [isOpen]);
+
+  const loadTokscaleReport = useCallback(async (since: string, until: string) => {
+    if (!aiConfigService.getState().deatcodeConnected) return;
+    setTokscaleLoading(true);
+    setTokscaleError(null);
+    try {
+      const res = await aiConfigService.fetchDeatcodeTokscale(since, until);
+      if (!res.ok || !res.report) {
+        setTokscaleError(res.error || 'Gagal memuat data Tokscale.');
+        return;
+      }
+      setTokscaleReport(res.report);
+    } finally {
+      setTokscaleLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || activeProvider !== 'deatcode' || !aiState.deatcodeConnected) return;
+    void loadTokscaleReport(tokscaleSince, tokscaleUntil);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, activeProvider, aiState.deatcodeConnected]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -324,8 +379,9 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       let balanceSuffix = '';
       if (aiConfigService.getState().deatcodeConnected) {
         const balRes = await aiConfigService.refreshDeatcodeBalance();
+        void loadTokscaleReport(tokscaleSince, tokscaleUntil);
         if (balRes.ok && balRes.balance) {
-          balanceSuffix = ` · Sisa ${Math.round(balRes.balance.tokens).toLocaleString('id-ID')} token`;
+          balanceSuffix = ` · Sisa ${formatDeatcodeTokens(balRes.balance.tokens)} token`;
         } else if (!balRes.ok && balRes.error) {
           setErrorMsg(balRes.error);
           return;
@@ -356,9 +412,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       setDeatcodeKeyInput('');
       setShowDeatcodeKey(false);
       const tokenStr = res.balance
-        ? ` Sisa ${Math.round(res.balance.tokens).toLocaleString('id-ID')} token.`
+        ? ` Sisa ${formatDeatcodeTokens(res.balance.tokens)} token.`
         : '';
       setSuccessMsg(`Berhasil masuk ke Deatcode AI.${tokenStr}`);
+      void loadTokscaleReport(tokscaleSince, tokscaleUntil);
     } finally {
       setIsDeatcodeLoggingIn(false);
     }
@@ -370,13 +427,14 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     setIsRefreshingBalance(true);
     try {
       const res = await aiConfigService.refreshDeatcodeBalance();
+      void loadTokscaleReport(tokscaleSince, tokscaleUntil);
       if (!res.ok) {
         setErrorMsg(res.error || 'Gagal menyegarkan sisa token Deatcode.');
         return;
       }
       if (res.balance) {
         setSuccessMsg(
-          `Saldo diperbarui: ${Math.round(res.balance.tokens).toLocaleString('id-ID')} token ($${res.balance.balanceUsd.toFixed(2)}).`
+          `Saldo diperbarui: ${formatDeatcodeTokens(res.balance.tokens)} token ($${res.balance.balanceUsd.toFixed(2)}).`
         );
       }
     } finally {
@@ -384,9 +442,22 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     }
   };
 
+  const handleApplyTokscalePreset = (days: number) => {
+    const end = new Date();
+    const start = new Date(end);
+    start.setDate(start.getDate() - (days - 1));
+    const nextSince = toLocalDateInput(start);
+    const nextUntil = toLocalDateInput(end);
+    setTokscaleSince(nextSince);
+    setTokscaleUntil(nextUntil);
+    void loadTokscaleReport(nextSince, nextUntil);
+  };
+
   const handleLogoutDeatcode = async () => {
     setErrorMsg(null);
     setSuccessMsg(null);
+    setTokscaleReport(null);
+    setTokscaleError(null);
     await aiConfigService.logoutDeatcode();
     setSuccessMsg('Berhasil keluar dari Deatcode AI. Kembali ke MasterFX AI.');
   };
@@ -398,28 +469,38 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     [deatcodeModels, aiState.deatcodeModel]
   );
 
-  const deatcodeFilterTabs = useMemo(() => {
+  const deatcodeFilterGroups = useMemo(() => {
     const vendors = new Map<string, number>();
     let flagshipCount = 0;
     let balancedCount = 0;
+    let fastCount = 0;
     for (const m of deatcodeModels) {
       const t = String(m.tier || '').toLowerCase();
       if (t === 'flagship') flagshipCount++;
       if (t === 'balanced') balancedCount++;
+      if (t === 'fast') fastCount++;
       const v = (m.vendor || 'Other').trim();
       vendors.set(v, (vendors.get(v) || 0) + 1);
     }
-    const tabs: Array<{ id: string; label: string }> = [
-      { id: 'ALL', label: `Semua (${deatcodeModels.length})` },
+    const tierTabs: Array<{ id: string; label: string; brand: string }> = [
+      { id: 'ALL', label: `Semua (${deatcodeModels.length})`, brand: 'all' },
     ];
-    if (flagshipCount > 0) tabs.push({ id: 'tier:flagship', label: `Flagship (${flagshipCount})` });
-    if (balancedCount > 0) tabs.push({ id: 'tier:balanced', label: `Balanced (${balancedCount})` });
+    if (flagshipCount > 0) {
+      tierTabs.push({ id: 'tier:flagship', label: `Flagship (${flagshipCount})`, brand: 'flagship' });
+    }
+    if (balancedCount > 0) {
+      tierTabs.push({ id: 'tier:balanced', label: `Balanced (${balancedCount})`, brand: 'balanced' });
+    }
+    if (fastCount > 0) {
+      tierTabs.push({ id: 'tier:fast', label: `Fast (${fastCount})`, brand: 'fast' });
+    }
+    const vendorTabs: Array<{ id: string; label: string; brand: string }> = [];
     Array.from(vendors.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .forEach(([vendor, count]) => {
-        tabs.push({ id: `vendor:${vendor}`, label: `${vendor} (${count})` });
+        vendorTabs.push({ id: `vendor:${vendor}`, label: `${vendor} (${count})`, brand: vendor });
       });
-    return tabs;
+    return { tierTabs, vendorTabs };
   }, [deatcodeModels]);
 
   const filteredDeatcodeModels = useMemo(() => {
@@ -429,6 +510,9 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
         return false;
       }
       if (deatcodeFilter === 'tier:balanced' && String(m.tier || '').toLowerCase() !== 'balanced') {
+        return false;
+      }
+      if (deatcodeFilter === 'tier:fast' && String(m.tier || '').toLowerCase() !== 'fast') {
         return false;
       }
       if (deatcodeFilter.startsWith('vendor:')) {
@@ -536,10 +620,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     >
       {/* Subtle Editorial Grid */}
 
-      {/* Floating Split-Capsule Header */}
-      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
-        <div className="pointer-events-none max-w-3xl lg:max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
-          <div className="pointer-events-auto relative rounded-full fintech-capsule h-[50px] pl-1.5 pr-4 py-[5px] flex items-center gap-2.5 min-w-0">
+      {/* Symmetrical Frosted Top Header — prevents scrolling content from clashing behind capsules */}
+      <header className="relative z-30 shrink-0 px-3 sm:px-6 py-2.5 bg-[#ffffff]/95 dark:bg-[#131722]/95 backdrop-blur-md border-b border-[#e5e5e5] dark:border-[#2a2e39] select-none">
+        <div className="max-w-3xl lg:max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               id="btn_back_from_ai_settings"
@@ -551,10 +635,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               <ChevronLeft className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
             </button>
             <div className="min-w-0 text-left">
-              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
-                MASTERFX AI
+              <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5">
+                {activeProvider === 'deatcode' ? 'DEATCODE AI' : 'MASTERFX AI'}
               </span>
-              <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight truncate">
+              <h1 className="text-[13.5px] sm:text-[15px] font-black font-sans tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight whitespace-nowrap">
                 PENGATURAN AI
               </h1>
             </div>
@@ -571,18 +655,18 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             }
             aria-label={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
             title={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
-            className="pointer-events-auto relative h-[50px] px-4 rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center gap-2 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
+            className="h-[38px] px-3.5 rounded-full fintech-pill-inactive hover:border-[#ea580c]/50 flex items-center gap-1.5 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
           >
-            <RefreshCw className={`w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0 ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0 ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
             <span className="whitespace-nowrap">{isAutoSyncingModels ? 'Mengecek' : 'Sinkron'}</span>
           </button>
         </div>
       </header>
 
       {/* Scrollable Body */}
-      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] pb-12">
-        <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-4">
-          {/* Top Provider Switcher — strictly 2 tabs */}
+      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-3.5 pb-12">
+        <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-3.5">
+          {/* Top Provider Switcher — strictly 2 symmetrical tabs with brand symbols */}
           <nav
             aria-label="Pilih penyedia AI"
             className="fintech-card rounded-2xl p-1.5 grid grid-cols-2 gap-1.5"
@@ -595,12 +679,20 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 setSuccessMsg(null);
                 aiConfigService.setProvider('masterfx');
               }}
-              className={`h-9 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-10 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'masterfx'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
               }`}
             >
+              <MasterFxBrandLogo
+                size="xs"
+                tight
+                showBg={false}
+                primaryColor={activeProvider === 'masterfx' ? '#ffffff' : 'currentColor'}
+                accentColor={activeProvider === 'masterfx' ? '#ffffff' : '#ea580c'}
+                className="w-5 h-3.5 shrink-0"
+              />
               <span>MasterFX AI</span>
             </button>
 
@@ -616,14 +708,20 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   void aiConfigService.refreshDeatcodeBalance();
                 }
               }}
-              className={`h-9 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-10 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'deatcode'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
               }`}
             >
+              <DeatcodeBrandIcon
+                className="w-4 h-4 shrink-0"
+                inverted={activeProvider === 'deatcode'}
+              />
+              <span>Deatcode AI</span>
               {aiState.deatcodeConnected && (
                 <span
+                  aria-label="Terhubung"
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                     activeProvider === 'deatcode'
                       ? 'bg-[#ffffff]'
@@ -631,7 +729,6 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   }`}
                 />
               )}
-              <span>Deatcode AI</span>
             </button>
           </nav>
 
@@ -643,7 +740,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             rel="noopener noreferrer"
             className="fintech-card rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-bold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 transition-all active:scale-[0.99]"
           >
-            <span className="truncate">console.deatcode.com</span>
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <DeatcodeBrandIcon className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">console.deatcode.com</span>
+            </span>
             <ExternalLink className="w-3.5 h-3.5 shrink-0" />
           </a>
 
@@ -909,21 +1009,21 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       </p>
 
                       {/* Row 3: Unboxed Metadata & Inline Live Status */}
-                      <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full">
-                        <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-[#737373] dark:text-[#8a8a8a] truncate">
-                          <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] truncate">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full">
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#737373] dark:text-[#8a8a8a]">
+                          <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] whitespace-nowrap">
                             {cleanProvider}
                           </span>
                           {showTier && (
                             <>
-                              <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
-                              <span className="truncate">{m.tier}</span>
+                              <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                              <span className="whitespace-nowrap">{m.tier}</span>
                             </>
                           )}
                           {m.isNew && (
                             <>
-                              <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
-                              <span className="font-semibold text-[#ea580c] dark:text-[#fb923c] shrink-0">Baru</span>
+                              <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                              <span className="font-semibold text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap">Baru</span>
                             </>
                           )}
                         </div>
@@ -960,7 +1060,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               <section id="section_deatcode_login" className="fintech-card rounded-2xl p-4 sm:p-5">
                 <div className="flex items-start gap-3 mb-4">
                   <div className="w-10 h-10 rounded-xl bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
-                    <KeyRound className="w-5 h-5 text-[#ea580c] dark:text-[#fb923c]" />
+                    <DeatcodeBrandIcon className="w-6 h-6" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
@@ -1016,94 +1116,303 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 </form>
               </section>
             ) : (
-              <section id="section_deatcode_account" className="fintech-card rounded-2xl p-4 sm:p-5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-11 h-11 rounded-xl bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
-                      <Coins className="w-5 h-5 text-[#ea580c] dark:text-[#fb923c]" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 mb-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#3f8f5a] dark:bg-[#6ec089] shrink-0" />
-                        <span className="text-[11px] font-semibold text-[#2f6b43] dark:text-[#6ec089]">
-                          Terhubung
-                        </span>
-                        {aiState.deatcodeBalance?.plan && (
-                          <>
-                            <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
-                            <span className="text-[11px] font-semibold text-[#ea580c] dark:text-[#fb923c] uppercase">
-                              {aiState.deatcodeBalance.plan}
-                            </span>
-                          </>
-                        )}
+              <>
+                <section id="section_deatcode_account" className="fintech-card rounded-2xl p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-xl bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
+                        <DeatcodeBrandIcon className="w-6 h-6" />
                       </div>
-                      <h2 className="text-lg sm:text-xl font-extrabold font-mono-num tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none">
-                        {aiState.deatcodeBalance
-                          ? `${Math.round(aiState.deatcodeBalance.tokens).toLocaleString('id-ID')} Token`
-                          : 'Memuat token...'}
-                      </h2>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#3f8f5a] dark:bg-[#6ec089] shrink-0" />
+                          <span className="text-[11px] font-semibold text-[#2f6b43] dark:text-[#6ec089] whitespace-nowrap">
+                            Terhubung
+                          </span>
+                        </div>
+                        <h2 className="text-lg sm:text-xl font-extrabold font-mono-num tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight whitespace-nowrap">
+                          {aiState.deatcodeBalance
+                            ? `${formatDeatcodeTokens(aiState.deatcodeBalance.tokens)} token`
+                            : 'Memuat token...'}
+                        </h2>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        id="btn_refresh_deatcode_balance"
+                        disabled={isRefreshingBalance}
+                        onClick={() => void handleRefreshDeatcodeBalance()}
+                        title="Cek Saldo Deatcode"
+                        aria-label="Cek Saldo Deatcode"
+                        className="h-9 px-2.5 sm:px-3 rounded-xl fintech-pill-inactive text-xs font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] ${isRefreshingBalance ? 'animate-spin' : ''}`} />
+                        <span className="hidden sm:inline whitespace-nowrap">Cek Saldo</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn_deatcode_logout"
+                        onClick={() => void handleLogoutDeatcode()}
+                        className="h-9 px-3 rounded-xl border border-[#e5e5e5] dark:border-[#363a45] bg-[#f5f5f5] dark:bg-[#2a2e39] hover:border-[#b04b36]/50 text-xs font-bold text-[#b04b36] dark:text-[#f29d89] flex items-center gap-1.5 cursor-pointer active:scale-95"
+                      >
+                        <LogOut className="w-3.5 h-3.5 shrink-0" />
+                        <span className="whitespace-nowrap">Keluar</span>
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  {/* Symmetrical 2x2 Account Detail Grid */}
+                  <div className="mt-4 pt-3.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] grid grid-cols-2 gap-2.5">
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
+                        API Key
+                      </span>
+                      <span className="block text-xs font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] break-all">
+                        {aiState.deatcodeMaskedKey || 'dc_live_••••'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
+                        Saldo USD
+                      </span>
+                      <span className="block text-xs font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5]">
+                        {aiState.deatcodeBalance
+                          ? `$${aiState.deatcodeBalance.balanceUsd.toFixed(2)}`
+                          : '$0.00'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
+                        Estimasi Rupiah
+                      </span>
+                      <span className="block text-xs font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5]">
+                        {aiState.deatcodeBalance
+                          ? `Rp ${Math.round(aiState.deatcodeBalance.rupiah).toLocaleString('id-ID')}`
+                          : 'Rp 0'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
+                        Model Aktif
+                      </span>
+                      <span className="block text-xs font-bold text-[#ea580c] dark:text-[#fb923c] leading-snug">
+                        {activeDeatcodeModelObj?.name || aiState.deatcodeModel}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="mt-2.5 text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
+                    Konversi resmi Deatcode: 1 juta token = Rp3.300 · Token tidak hangus.
+                  </p>
+                </section>
+
+                {/* Perhitungan by TOKSCALE (Deatcode Console Spec) */}
+                <section id="section_deatcode_tokscale" className="fintech-card rounded-2xl p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-2.5 pb-3 mb-3.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
+                        <Activity className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="text-[13px] sm:text-[14px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight">
+                          Perhitungan by TOKSCALE
+                        </h2>
+                        <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-tight mt-0.5">
+                          {tokscaleReport?.source === 'live'
+                            ? 'Tersinkron langsung dari console.deatcode.com'
+                            : 'Statistik pemakaian sesi aktif'}
+                        </p>
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      id="btn_refresh_deatcode_balance"
-                      disabled={isRefreshingBalance}
-                      onClick={() => void handleRefreshDeatcodeBalance()}
-                      className="h-9 px-3 rounded-xl fintech-pill-inactive text-xs font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-60"
+                      id="btn_refresh_tokscale"
+                      disabled={tokscaleLoading}
+                      onClick={() => void loadTokscaleReport(tokscaleSince, tokscaleUntil)}
+                      className="h-8 px-2.5 rounded-lg fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1 cursor-pointer active:scale-95 shrink-0 disabled:opacity-60"
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] ${isRefreshingBalance ? 'animate-spin' : ''}`} />
-                      <span className="hidden sm:inline">Cek Saldo</span>
-                    </button>
-                    <button
-                      type="button"
-                      id="btn_deatcode_logout"
-                      onClick={() => void handleLogoutDeatcode()}
-                      className="h-9 px-3 rounded-xl border border-[#e5e5e5] dark:border-[#363a45] bg-[#f5f5f5] dark:bg-[#2a2e39] hover:border-[#b04b36]/50 text-xs font-bold text-[#b04b36] dark:text-[#f29d89] flex items-center gap-1.5 cursor-pointer active:scale-95"
-                    >
-                      <LogOut className="w-3.5 h-3.5 shrink-0" />
-                      <span>Keluar</span>
+                      <RefreshCw className={`w-3 h-3 text-[#ea580c] dark:text-[#fb923c] ${tokscaleLoading ? 'animate-spin' : ''}`} />
+                      <span className="whitespace-nowrap">{tokscaleLoading ? 'Memuat' : 'Muat'}</span>
                     </button>
                   </div>
-                </div>
 
-                <div className="mt-3.5 pt-3.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#404040] dark:text-[#8a8a8a]">
-                  <span className="font-mono-num">
-                    Key: <strong className="text-[#131722] dark:text-[#e5e5e5]">{aiState.deatcodeMaskedKey || 'dc_live_••••'}</strong>
-                  </span>
-                  {aiState.deatcodeBalance && (
-                    <>
-                      <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
-                      <span className="font-mono-num">
-                        Saldo: <strong className="text-[#131722] dark:text-[#e5e5e5]">${aiState.deatcodeBalance.balanceUsd.toFixed(2)}</strong>
+                  {/* Date Filters & Quick Presets */}
+                  <div className="space-y-2.5 mb-3.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-1">
+                          Dari
+                        </span>
+                        <input
+                          type="date"
+                          value={tokscaleSince}
+                          max={tokscaleUntil}
+                          onChange={(e) => setTokscaleSince(e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-1">
+                          Sampai
+                        </span>
+                        <input
+                          type="date"
+                          value={tokscaleUntil}
+                          min={tokscaleSince}
+                          max={defaultTokRange.maxDate}
+                          onChange={(e) => setTokscaleUntil(e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={tokscaleLoading}
+                        onClick={() => void loadTokscaleReport(tokscaleSince, tokscaleUntil)}
+                        className="h-8 px-3.5 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-[11px] font-bold cursor-pointer active:scale-95 disabled:opacity-60 whitespace-nowrap"
+                      >
+                        {tokscaleLoading ? 'Memuat...' : 'Tampilkan'}
+                      </button>
+                      {[7, 30, 90].map((days) => (
+                        <button
+                          key={days}
+                          type="button"
+                          disabled={tokscaleLoading}
+                          onClick={() => handleApplyTokscalePreset(days)}
+                          className="h-8 px-3 rounded-full bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/50 text-[11px] font-bold text-[#404040] dark:text-[#e5e5e5] cursor-pointer active:scale-95 disabled:opacity-60 whitespace-nowrap"
+                        >
+                          {days} hari
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Symmetrical 4-cell Summary Totals */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3.5">
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
+                      <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Request</span>
+                      <span className="block text-xs font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                        {(tokscaleReport?.totals.requests || 0).toLocaleString('id-ID')}×
                       </span>
-                      <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
-                      <span className="font-mono-num">
-                        Estimasi: <strong className="text-[#131722] dark:text-[#e5e5e5]">Rp {Math.round(aiState.deatcodeBalance.rupiah).toLocaleString('id-ID')}</strong>
+                    </div>
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
+                      <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Input</span>
+                      <span className="block text-xs font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                        {(tokscaleReport?.totals.prompt_tokens || 0).toLocaleString('id-ID')}
                       </span>
-                    </>
+                    </div>
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
+                      <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Output</span>
+                      <span className="block text-xs font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                        {(tokscaleReport?.totals.completion_tokens || 0).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
+                      <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Saldo Terpotong</span>
+                      <span className="block text-xs font-extrabold font-mono-num text-[#ea580c] dark:text-[#fb923c] mt-0.5">
+                        {formatDeatcodeTokens(tokscaleReport?.totals.saldo_tokens || 0)} token
+                      </span>
+                    </div>
+                  </div>
+
+                  {tokscaleError ? (
+                    <div className="rounded-xl px-3 py-2.5 bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] text-xs font-semibold text-[#b04b36] dark:text-[#f29d89]">
+                      {tokscaleError}
+                    </div>
+                  ) : tokscaleLoading && !tokscaleReport ? (
+                    <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#737373] dark:text-[#8a8a8a]">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" />
+                      <span>Memuat data Tokscale...</span>
+                    </div>
+                  ) : !tokscaleReport || tokscaleReport.rows.length === 0 ? (
+                    <div className="py-5 px-3 text-center rounded-xl border border-dashed border-[#e5e5e5] dark:border-[#363a45]">
+                      <p className="text-xs font-medium text-[#737373] dark:text-[#8a8a8a]">
+                        Tidak ada pemakaian pada rentang tanggal ini.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <table className="w-full text-[11px] border-collapse">
+                        <thead>
+                          <tr className="bg-[#f8f8f8] dark:bg-[#252936] text-[#737373] dark:text-[#8a8a8a] border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                            <th className="text-left font-bold px-2.5 py-2 whitespace-nowrap">Model</th>
+                            <th className="text-left font-bold px-2.5 py-2 whitespace-nowrap">Resolved</th>
+                            <th className="text-right font-bold px-2.5 py-2 whitespace-nowrap">Input</th>
+                            <th className="text-right font-bold px-2.5 py-2 whitespace-nowrap">Output</th>
+                            <th className="text-right font-bold px-2.5 py-2 whitespace-nowrap">Total</th>
+                            <th className="text-right font-bold px-2.5 py-2 whitespace-nowrap">Saldo</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#f0f0f0] dark:divide-[#2a2e39]">
+                          {tokscaleReport.rows.map((row, idx) => (
+                            <tr key={`${row.model}-${idx}`} className="text-[#131722] dark:text-[#e5e5e5]">
+                              <td className="px-2.5 py-2 font-semibold whitespace-nowrap">
+                                {formatDeatcodeModelLabel(row.model)}
+                              </td>
+                              <td className="px-2.5 py-2 font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
+                                {row.resolved || '—'}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono-num whitespace-nowrap">
+                                {Number(row.prompt_tokens || 0).toLocaleString('id-ID')}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono-num whitespace-nowrap">
+                                {Number(row.completion_tokens || 0).toLocaleString('id-ID')}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono-num whitespace-nowrap">
+                                {(Number(row.prompt_tokens || 0) + Number(row.completion_tokens || 0)).toLocaleString('id-ID')}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono-num font-semibold text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap">
+                                {formatDeatcodeTokens(calcDeatcodeTokensFromUsd(row.cost_usd, tokscaleReport.rateRp))} token
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#f8f8f8] dark:bg-[#252936] border-t border-[#e5e5e5] dark:border-[#2a2e39] font-bold text-[#131722] dark:text-[#e5e5e5]">
+                            <td className="px-2.5 py-2 whitespace-nowrap">Total</td>
+                            <td className="px-2.5 py-2 font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
+                              {tokscaleReport.rows.length} model · {tokscaleReport.totals.requests.toLocaleString('id-ID')}×
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-mono-num whitespace-nowrap">
+                              {tokscaleReport.totals.prompt_tokens.toLocaleString('id-ID')}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-mono-num whitespace-nowrap">
+                              {tokscaleReport.totals.completion_tokens.toLocaleString('id-ID')}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-mono-num whitespace-nowrap">
+                              {tokscaleReport.totals.total_tokens.toLocaleString('id-ID')}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-mono-num text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap">
+                              {formatDeatcodeTokens(tokscaleReport.totals.saldo_tokens)} token
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
                   )}
-                  {activeDeatcodeModelObj && (
-                    <>
-                      <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
-                      <span>
-                        Model aktif: <strong className="text-[#ea580c] dark:text-[#fb923c]">{activeDeatcodeModelObj.name}</strong>
-                      </span>
-                    </>
-                  )}
-                </div>
-              </section>
+
+                  <p className="mt-2.5 text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
+                    Input/Output/Total = token teks diproses per model · <strong className="text-[#131722] dark:text-[#e5e5e5]">Resolved</strong> = ID model kanonik · <strong className="text-[#131722] dark:text-[#e5e5e5]">Saldo</strong> = token terpotong.
+                    {tokscaleReport?.note ? ` ${tokscaleReport.note}` : ''}
+                  </p>
+                </section>
+              </>
             )}
 
             {/* Deatcode Model Catalog & Picker */}
             <section id="section_deatcode_models" className="fintech-card rounded-2xl p-4 sm:p-5">
               <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                 <div className="min-w-0">
-                  <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
+                  <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
                     Pilih Model Deatcode AI
                   </h2>
-                  <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
+                  <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5">
                     {deatcodeModels.length} model tersedia
                     <span aria-hidden="true"> · </span>
                     {deatcodeSyncTimeLabel ? `Sinkron ${deatcodeSyncTimeLabel}` : 'Katalog console.deatcode.com'}
@@ -1134,25 +1443,59 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   )}
                 </div>
 
-                {deatcodeFilterTabs.length > 1 && (
+                {/* Group 1: Filter & Tier */}
+                <div className="space-y-2">
+                  <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                    Filter &amp; Tier
+                  </span>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {deatcodeFilterTabs.map((tab) => {
+                    {deatcodeFilterGroups.tierTabs.map((tab) => {
                       const active = deatcodeFilter === tab.id;
                       return (
                         <button
                           key={tab.id}
                           type="button"
                           onClick={() => setDeatcodeFilter(tab.id)}
-                          className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer font-mono-num ${
+                          className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer ${
                             active
                               ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
                               : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
                           }`}
                         >
-                          {tab.label}
+                          <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5" inverted={active} />
+                          <span className="font-mono-num">{tab.label}</span>
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                {/* Group 2: Penyedia Model */}
+                {deatcodeFilterGroups.vendorTabs.length > 0 && (
+                  <div className="space-y-2 pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                    <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                      Penyedia Model
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {deatcodeFilterGroups.vendorTabs.map((tab) => {
+                        const active = deatcodeFilter === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setDeatcodeFilter(tab.id)}
+                            className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all active:scale-[0.96] cursor-pointer ${
+                              active
+                                ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                                : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
+                            }`}
+                          >
+                            <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5" inverted={active} />
+                            <span className="font-mono-num">{tab.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1208,14 +1551,14 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       >
                         <div className="flex items-center justify-between gap-2.5 w-full">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="w-8 h-8 rounded-lg bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0">
-                              <AiBrandIcon brand={`${m.id} ${m.name} ${m.vendor}`} className="w-4 h-4" />
+                            <span className="w-9 h-9 rounded-xl bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0">
+                              <AiBrandIcon brand={`${m.id} ${m.name} ${m.vendor}`} className="w-4.5 h-4.5" />
                             </span>
                             <div className="min-w-0">
-                              <span className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate block">
+                              <span className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug block break-words">
                                 {m.name}
                               </span>
-                              <span className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] truncate block">
+                              <span className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug block break-all">
                                 {m.id}
                               </span>
                             </div>
@@ -1235,28 +1578,26 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                           </p>
                         )}
 
-                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full text-[11px] text-[#737373] dark:text-[#8a8a8a]">
-                          <div className="flex items-center gap-1.5 min-w-0 truncate">
-                            <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] truncate">
+                        <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full text-[11px] text-[#737373] dark:text-[#8a8a8a]">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                            <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] whitespace-nowrap">
                               {m.vendor || 'Deatcode'}
                             </span>
                             {m.tier && (
                               <>
-                                <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
-                                <span className="capitalize truncate">{m.tier}</span>
+                                <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                                <span className="capitalize whitespace-nowrap">{m.tier}</span>
                               </>
                             )}
                             {ctxLabel && (
                               <>
-                                <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
-                                <span className="font-mono-num shrink-0">{ctxLabel}</span>
+                                <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                                <span className="font-mono-num whitespace-nowrap">{ctxLabel}</span>
                               </>
                             )}
                           </div>
-                          <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5] shrink-0">
-                            {m.free
-                              ? 'Gratis'
-                              : `$${m.priceInput} / $${m.priceOutput}`}
+                          <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
+                            ${m.priceInput} / ${m.priceOutput}
                           </span>
                         </div>
                       </button>

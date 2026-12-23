@@ -3,10 +3,13 @@ import {
   Brain,
   CheckCircle2,
   Compass,
+  Crown,
   Flame,
+  Globe,
   Layers,
   LayoutGrid,
   MessageSquare,
+  Scale,
   Search,
   Shield,
   Sparkles,
@@ -14,6 +17,7 @@ import {
 } from 'lucide-react';
 
 export type AiBrandKey =
+  | 'deatcode'
   | 'google'
   | 'openai'
   | 'anthropic'
@@ -29,6 +33,9 @@ export type AiBrandKey =
   | 'laguna'
   | 'meta'
   | 'xai'
+  | 'moonshot'
+  | 'microsoft'
+  | 'lintas'
   | 'swift'
   | 'powerbrain'
   | 'aiw3'
@@ -38,6 +45,9 @@ export type AiBrandKey =
   | 'seek'
   | 'all'
   | 'featured'
+  | 'flagship'
+  | 'balanced'
+  | 'fast'
   | 'ready'
   | 'new'
   | 'chat';
@@ -46,24 +56,31 @@ export function resolveAiBrandKey(input?: string | null): AiBrandKey {
   const raw = String(input || '').trim().toLowerCase();
   if (!raw) return 'chat';
 
+  if (raw === 'deatcode' || raw.includes('deatcode')) return 'deatcode';
   if (raw === 'all' || raw === 'semua') return 'all';
   if (raw === '__featured__' || raw === 'utama' || raw === 'featured') return 'featured';
+  if (raw === 'tier:flagship' || raw === 'flagship') return 'flagship';
+  if (raw === 'tier:balanced' || raw === 'balanced' || raw === 'seimbang') return 'balanced';
+  if (raw === 'tier:fast' || raw === 'fast' || raw === 'cepat') return 'fast';
   if (raw === '__ready__' || raw === 'siap' || raw === 'ready') return 'ready';
   if (raw === '__new__' || raw === 'baru' || raw === 'new') return 'new';
 
-  if (/(claude|anthropic|sonnet|opus|haiku)/i.test(raw)) return 'anthropic';
+  if (/(claude|anthropic|sonnet|opus|haiku|fable)/i.test(raw)) return 'anthropic';
   if (/(gemini|jemini|gemma|google)/i.test(raw)) return 'google';
   if (/(openai|gpt|chatgpt|aiserv|aiwriter|\bo[134][-_ ])/i.test(raw)) return 'openai';
   if (/deepseek/i.test(raw)) return 'deepseek';
   if (/(nvidia|nemotron)/i.test(raw)) return 'nvidia';
   if (/(qwen|qwq|alibaba)/i.test(raw)) return 'qwen';
   if (/(mistral|mixtral|codestral)/i.test(raw)) return 'mistral';
-  if (/(zhipu|chatglm|\bglm\b|glm-)/i.test(raw)) return 'glm';
+  if (/(zhipu|chatglm|\bglm\b|glm-|z\.ai|\bzai\b)/i.test(raw)) return 'glm';
   if (/minimax/i.test(raw)) return 'minimax';
   if (/(openbmb|minicpm)/i.test(raw)) return 'openbmb';
   if (/(xiaomi|mimo)/i.test(raw)) return 'xiaomi';
   if (/(stepfun|step-\d|step\s+\d)/i.test(raw)) return 'stepfun';
   if (/laguna/i.test(raw)) return 'laguna';
+  if (/(moonshot|kimi)/i.test(raw)) return 'moonshot';
+  if (/(microsoft|\bphi\b|phi-\d|phi\d)/i.test(raw)) return 'microsoft';
+  if (/lintas/i.test(raw)) return 'lintas';
   if (/(meta|llama)/i.test(raw)) return 'meta';
   if (/(xai|x\.ai|grok)/i.test(raw)) return 'xai';
 
@@ -84,6 +101,50 @@ interface AiBrandIconProps {
   inverted?: boolean;
 }
 
+export const DeatcodeBrandIcon: React.FC<{ className?: string; inverted?: boolean }> = ({
+  className = 'w-4 h-4',
+  inverted = false,
+}) => {
+  const strokeColor = inverted ? '#FFFFFF' : '#d97757';
+  const fillColor = inverted ? '#FFFFFF' : '#d97757';
+  const bodyFill = inverted ? 'rgba(255,255,255,0.18)' : '#131722';
+
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      fill="none"
+      className={`${className} shrink-0`}
+      aria-hidden="true"
+    >
+      <g
+        fill="none"
+        stroke={strokeColor}
+        strokeWidth="6.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <line x1="16" y1="50" x2="84" y2="86" strokeWidth="8.5" />
+        <line x1="84" y1="50" x2="16" y2="86" strokeWidth="8.5" />
+        <circle cx="12.5" cy="45" r="4.5" fill={fillColor} stroke="none" />
+        <circle cx="20.5" cy="54" r="4.5" fill={fillColor} stroke="none" />
+        <circle cx="87.5" cy="45" r="4.5" fill={fillColor} stroke="none" />
+        <circle cx="79.5" cy="54" r="4.5" fill={fillColor} stroke="none" />
+        <circle cx="12.5" cy="91" r="4.5" fill={fillColor} stroke="none" />
+        <circle cx="20.5" cy="82" r="4.5" fill={fillColor} stroke="none" />
+        <circle cx="87.5" cy="91" r="4.5" fill={fillColor} stroke="none" />
+        <circle cx="79.5" cy="82" r="4.5" fill={fillColor} stroke="none" />
+        <path
+          fill={bodyFill}
+          d="M27 46 C27 28 37 17 50 17 C63 17 73 28 73 46 C73 54 70 59 65 61 L65 69 C65 73 62 76 58 76 L42 76 C38 76 35 73 35 69 L35 61 C30 59 27 54 27 46 Z"
+        />
+        <ellipse cx="40" cy="45" rx="6.4" ry="8" />
+        <ellipse cx="60" cy="45" rx="6.4" ry="8" />
+        <path d="M50 53 L45 62 Q50 65.5 55 62 Z" />
+      </g>
+    </svg>
+  );
+};
+
 export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   brand,
   className = 'w-4 h-4',
@@ -93,10 +154,18 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   const cls = `${className} shrink-0`;
 
   switch (key) {
+    case 'deatcode':
+      return <DeatcodeBrandIcon className={className} inverted={inverted} />;
     case 'all':
       return <LayoutGrid className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
     case 'featured':
       return <Sparkles className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#d97706] dark:text-[#fbbf24]'}`} />;
+    case 'flagship':
+      return <Crown className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#d97706] dark:text-[#fbbf24]'}`} />;
+    case 'balanced':
+      return <Scale className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#0284c7] dark:text-[#38bdf8]'}`} />;
+    case 'fast':
+      return <Zap className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#059669] dark:text-[#34d399]'}`} />;
     case 'ready':
       return <CheckCircle2 className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#3a6b49] dark:text-[#7bc491]'}`} />;
     case 'new':
@@ -305,6 +374,33 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
           />
         </svg>
       );
+
+    case 'moonshot':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M19.2 14.8A7.8 7.8 0 0 1 9.2 4.8a8.4 8.4 0 1 0 10 10Z"
+            fill={inverted ? 'currentColor' : '#1E293B'}
+            stroke={inverted ? 'currentColor' : '#475569'}
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+          <circle cx="16.5" cy="7.5" r="1.4" fill={inverted ? 'currentColor' : '#38BDF8'} />
+        </svg>
+      );
+
+    case 'microsoft':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <rect x="3" y="3" width="8.2" height="8.2" rx="1" fill={inverted ? 'currentColor' : '#F25022'} />
+          <rect x="12.8" y="3" width="8.2" height="8.2" rx="1" fill={inverted ? 'currentColor' : '#7FBA00'} />
+          <rect x="3" y="12.8" width="8.2" height="8.2" rx="1" fill={inverted ? 'currentColor' : '#00A4EF'} />
+          <rect x="12.8" y="12.8" width="8.2" height="8.2" rx="1" fill={inverted ? 'currentColor' : '#FFB900'} />
+        </svg>
+      );
+
+    case 'lintas':
+      return <Globe className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#0ea5e9] dark:text-[#38bdf8]'}`} />;
 
     case 'meta':
       return (

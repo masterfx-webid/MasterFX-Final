@@ -2,9 +2,21 @@ import { jsonResponse, errorResponse, getCorsHeaders } from '../utils';
 
 export const DEATCODE_CONSOLE_URL = 'https://console.deatcode.com';
 export const DEATCODE_MODELS_API_URL = `${DEATCODE_CONSOLE_URL}/api/models`;
+export const DEATCODE_TOKSCALE_API_URL = `${DEATCODE_CONSOLE_URL}/api/usage/tokscale`;
 export const DEATCODE_DEFAULT_GATEWAY_URL = 'https://copilot.api-github.com/v1';
 export const DEATCODE_DEFAULT_RATE_RP = 1000;
-export const DEATCODE_TOKENS_PER_USD = 10000;
+/**
+ * Official Deatcode console formula (verified from console.deatcode.com):
+ * 1 juta token = Rp3.300, rupiah = balance_usd * rate_rp
+ * => tokens = balance_usd * (rate_rp / 3300 * 1_000_000) (~303,030.30 tokens/USD at rate_rp=1000)
+ */
+export const DEATCODE_RUPIAH_PER_MILLION_TOKENS = 3300;
+export const DEATCODE_TOKENS_PER_USD = (DEATCODE_DEFAULT_RATE_RP / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000;
+
+export function calcDeatcodeTokensFromUsd(balanceUsd: number, rateRp = DEATCODE_DEFAULT_RATE_RP): number {
+  const safeRate = Number.isFinite(rateRp) && rateRp > 0 ? rateRp : DEATCODE_DEFAULT_RATE_RP;
+  return Math.max(0, Number(balanceUsd) || 0) * ((safeRate / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000);
+}
 
 export interface DeatcodeModelMeta {
   id: string;
@@ -30,6 +42,24 @@ export interface DeatcodeBalanceInfo {
   checkedAt: number;
 }
 
+export interface DeatcodeTokscaleRow {
+  model: string;
+  resolved: string;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cost_usd: number;
+}
+
+interface DeatcodeTokscaleSessionEntry {
+  dateKey: string;
+  model: string;
+  resolved: string;
+  promptTokens: number;
+  completionTokens: number;
+  costUsd: number;
+}
+
 interface DeatcodeCatalogSnapshot {
   gatewayUrl: string;
   billingMode: string;
@@ -45,6 +75,7 @@ interface DeatcodeSessionRecord {
   createdAt: number;
   lastUsedAt: number;
   lastBalance: DeatcodeBalanceInfo | null;
+  tokscaleLogs: DeatcodeTokscaleSessionEntry[];
 }
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -221,7 +252,9 @@ export async function fetchDeatcodeCatalog(forceRefresh = false): Promise<Deatco
 
 /**
  * Queries Deatcode's documented balance endpoint: GET {gatewayUrl}/kredit
- * Official conversion: rupiah = balance_usd * rate_rp, tokens = balance_usd * 10,000
+ * Official console conversion (console.deatcode.com):
+ *   rupiah = balance_usd * rate_rp
+ *   tokens = balance_usd * (rate_rp / 3300 * 1_000_000)  (1 juta token = Rp3.300)
  */
 export async function fetchDeatcodeBalance(
   apiKey: string,
@@ -231,6 +264,16 @@ export async function fetchDeatcodeBalance(
   const safeBase = validateGatewayUrl(gatewayUrl);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
+
+  const pickNumber = (...candidates: unknown[]): number | null => {
+    for (const c of candidates) {
+      const n = Number(c);
+      if (Number.isFinite(n) && c !== null && c !== undefined && c !== '') {
+        return n;
+      }
+    }
+    return null;
+  };
 
   try {
     const res = await fetch(`${safeBase}/kredit`, {
@@ -258,18 +301,70 @@ export async function fetchDeatcodeBalance(
     }
 
     const data = (await res.json()) as Record<string, any>;
-    const userObj = data?.user && typeof data.user === 'object' ? data.user : data;
-    const balanceUsd = Math.max(0, Number(userObj?.balance_usd ?? data?.balance_usd ?? 0) || 0);
-    const plan = typeof userObj?.plan === 'string' ? userObj.plan.trim() : '';
-    const hasPaid = Boolean(userObj?.has_paid);
-    const safeRateRp = Number.isFinite(rateRp) && rateRp > 0 ? rateRp : DEATCODE_DEFAULT_RATE_RP;
+    const userObj = data?.user && typeof data.user === 'object' ? data.user : {};
+    const kreditObj = data?.kredit && typeof data.kredit === 'object' ? data.kredit : {};
+
+    let balanceUsd = Math.max(
+      0,
+      pickNumber(
+        userObj.balance_usd,
+        kreditObj.sisa_usd,
+        data?.balance_usd,
+        data?.sisa_usd,
+        kreditObj.balance_usd,
+        userObj.balance,
+        data?.balance
+      ) ?? 0
+    );
+
+    const apiRateRp = pickNumber(data?.rupiah_per_usd, data?.rate_rp);
+    const safeRateRp =
+      apiRateRp && apiRateRp > 0
+        ? apiRateRp
+        : Number.isFinite(rateRp) && rateRp > 0
+          ? rateRp
+          : DEATCODE_DEFAULT_RATE_RP;
+
+    // Fallback: if gateway /kredit returns 0, double-check console /api/me with X-DeatCode-API-Key
+    if (balanceUsd === 0) {
+      try {
+        const meCtrl = new AbortController();
+        const meTimer = setTimeout(() => meCtrl.abort(), 5000);
+        const meRes = await fetch(`${DEATCODE_CONSOLE_URL}/api/me`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'X-DeatCode-API-Key': apiKey,
+            Accept: 'application/json',
+          },
+          signal: meCtrl.signal,
+        });
+        clearTimeout(meTimer);
+        if (meRes.ok) {
+          const meData = (await meRes.json()) as Record<string, any>;
+          const meUser = meData?.user && typeof meData.user === 'object' ? meData.user : meData;
+          const meUsd = pickNumber(meUser?.balance_usd, meData?.balance_usd, meData?.kredit?.sisa_usd);
+          if (meUsd !== null && meUsd > 0) {
+            balanceUsd = meUsd;
+          }
+        }
+      } catch {
+        // Keep /kredit result if console /api/me is unavailable or rejects API key auth
+      }
+    }
+
+    const rawPlan = typeof userObj?.plan === 'string' ? userObj.plan.trim() : '';
+    const plan = /^free$/i.test(rawPlan) ? '' : rawPlan;
+    const hasPaid = Boolean(userObj?.has_paid ?? data?.has_paid);
+    const rupiah = Math.round(balanceUsd * safeRateRp);
+    const tokens = Math.round(calcDeatcodeTokensFromUsd(balanceUsd, safeRateRp));
 
     return {
       ok: true,
       balance: {
         balanceUsd,
-        rupiah: Math.round(balanceUsd * safeRateRp),
-        tokens: Math.round(balanceUsd * DEATCODE_TOKENS_PER_USD),
+        rupiah,
+        tokens,
         rateRp: safeRateRp,
         plan,
         hasPaid,
@@ -298,7 +393,8 @@ export async function handleDeatcodeModels(req: Request, url: URL): Promise<Resp
       gatewayUrl: catalog.gatewayUrl,
       billingMode: catalog.billingMode,
       rateRp: catalog.rateRp,
-      tokensPerUsd: DEATCODE_TOKENS_PER_USD,
+      tokensPerUsd: Math.round((catalog.rateRp / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000),
+      rupiahPerMillionTokens: DEATCODE_RUPIAH_PER_MILLION_TOKENS,
       totalModels: catalog.models.length,
       models: catalog.models,
     },
@@ -341,6 +437,7 @@ export async function handleDeatcodeLogin(req: Request): Promise<Response> {
     createdAt: Date.now(),
     lastUsedAt: Date.now(),
     lastBalance: balRes.balance,
+    tokscaleLogs: [],
   });
 
   return jsonResponse(
@@ -488,6 +585,157 @@ export async function handleDeatcodeCheckModel(req: Request): Promise<Response> 
   }
 }
 
+function toDateKeyLocal(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function sanitizeDateParam(raw: string | null, fallback: string): string {
+  const v = (raw || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : fallback;
+}
+
+function aggregateSessionTokscale(
+  logs: DeatcodeTokscaleSessionEntry[],
+  since: string,
+  until: string
+): DeatcodeTokscaleRow[] {
+  const grouped = new Map<string, DeatcodeTokscaleRow>();
+  for (const item of logs) {
+    if (item.dateKey < since || item.dateKey > until) continue;
+    const key = `${item.model}::${item.resolved}`;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.requests += 1;
+      existing.prompt_tokens += item.promptTokens;
+      existing.completion_tokens += item.completionTokens;
+      existing.cost_usd += item.costUsd;
+    } else {
+      grouped.set(key, {
+        model: item.model,
+        resolved: item.resolved,
+        requests: 1,
+        prompt_tokens: item.promptTokens,
+        completion_tokens: item.completionTokens,
+        cost_usd: item.costUsd,
+      });
+    }
+  }
+  return Array.from(grouped.values()).sort((a, b) => b.cost_usd - a.cost_usd);
+}
+
+/**
+ * Proxies Deatcode's Tokscale usage report endpoint:
+ *   GET https://console.deatcode.com/api/usage/tokscale?since=YYYY-MM-DD&until=YYYY-MM-DD
+ * Sends both Authorization: Bearer and X-DeatCode-API-Key (matching console CORS allow-list).
+ * If console.deatcode.com rejects the dc_live_ API key (requires console JWT), cleanly falls back
+ * to real per-session usage recorded from Deatcode chat completions (no mock data).
+ */
+export async function handleDeatcodeTokscale(req: Request, url: URL): Promise<Response> {
+  if (req.method === 'OPTIONS') return optionsPreflight();
+  const session = getSessionRecord(req);
+  if (!session) {
+    return errorResponse('Silakan login dengan API key Deatcode terlebih dahulu.', 401);
+  }
+
+  const now = new Date();
+  const defaultUntil = toDateKeyLocal(now);
+  const startDefault = new Date(now);
+  startDefault.setDate(startDefault.getDate() - 29);
+  const defaultSince = toDateKeyLocal(startDefault);
+
+  const since = sanitizeDateParam(url.searchParams.get('since'), defaultSince);
+  const until = sanitizeDateParam(url.searchParams.get('until'), defaultUntil);
+  const safeSince = since <= until ? since : until;
+  const safeUntil = since <= until ? until : since;
+
+  const catalog = await fetchDeatcodeCatalog(false);
+  const rateRp = catalog.rateRp || DEATCODE_DEFAULT_RATE_RP;
+  const tokensPerUsd = (rateRp / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000;
+
+  let rows: DeatcodeTokscaleRow[] = [];
+  let source: 'live' | 'session' = 'session';
+  let note: string | null = null;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    const res = await fetch(
+      `${DEATCODE_TOKSCALE_API_URL}?since=${encodeURIComponent(safeSince)}&until=${encodeURIComponent(safeUntil)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${session.record.apiKey}`,
+          'X-DeatCode-API-Key': session.record.apiKey,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+
+    if (res.ok) {
+      const data = (await res.json()) as Record<string, any>;
+      const rawRows = Array.isArray(data?.rows) ? data.rows : [];
+      rows = rawRows.map((r: any) => ({
+        model: String(r?.model || ''),
+        resolved: String(r?.resolved || ''),
+        requests: Math.max(0, Number(r?.requests) || 0),
+        prompt_tokens: Math.max(0, Number(r?.prompt_tokens) || 0),
+        completion_tokens: Math.max(0, Number(r?.completion_tokens) || 0),
+        cost_usd: Math.max(0, Number(r?.cost_usd) || 0),
+      }));
+      source = 'live';
+    } else if (res.status === 401 || res.status === 403) {
+      rows = aggregateSessionTokscale(session.record.tokscaleLogs, safeSince, safeUntil);
+      source = 'session';
+      note =
+        'Menampilkan pemakaian Tokscale sesi aktif ini. Riwayat historis lengkap dapat dilihat di console.deatcode.com.';
+    } else {
+      rows = aggregateSessionTokscale(session.record.tokscaleLogs, safeSince, safeUntil);
+      source = 'session';
+      note = `Laporan server Deatcode sementara tidak tersedia (HTTP ${res.status}). Menampilkan pemakaian sesi aktif.`;
+    }
+  } catch {
+    rows = aggregateSessionTokscale(session.record.tokscaleLogs, safeSince, safeUntil);
+    source = 'session';
+    note = 'Tidak dapat memuat riwayat penuh dari console.deatcode.com. Menampilkan pemakaian sesi aktif.';
+  }
+
+  const totals = rows.reduce(
+    (acc, r) => ({
+      requests: acc.requests + r.requests,
+      prompt_tokens: acc.prompt_tokens + r.prompt_tokens,
+      completion_tokens: acc.completion_tokens + r.completion_tokens,
+      total_tokens: acc.total_tokens + r.prompt_tokens + r.completion_tokens,
+      cost_usd: acc.cost_usd + r.cost_usd,
+    }),
+    { requests: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cost_usd: 0 }
+  );
+
+  return jsonResponse(
+    {
+      status: true,
+      source,
+      note,
+      since: safeSince,
+      until: safeUntil,
+      rateRp,
+      tokensPerUsd: Math.round(tokensPerUsd),
+      rows,
+      totals: {
+        ...totals,
+        saldo_tokens: Math.round(calcDeatcodeTokensFromUsd(totals.cost_usd, rateRp)),
+      },
+      checkedAt: Date.now(),
+    },
+    200,
+    'no-cache, no-store, must-revalidate'
+  );
+}
+
 export async function generateWithDeatcode(
   req: Request,
   prompt: string,
@@ -610,6 +858,27 @@ export async function generateWithDeatcode(
       };
     }
 
+    const promptTokens = Number(data?.usage?.prompt_tokens) || 0;
+    const completionTokens = Number(data?.usage?.completion_tokens) || 0;
+    const resolvedModel = typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : targetModelId;
+    const priceIn = matchedModel?.priceInput || 0;
+    const priceOut = matchedModel?.priceOutput || 0;
+    const costUsd = (promptTokens / 1_000_000) * priceIn + (completionTokens / 1_000_000) * priceOut;
+
+    if (promptTokens > 0 || completionTokens > 0) {
+      session.record.tokscaleLogs.push({
+        dateKey: toDateKeyLocal(new Date()),
+        model: targetModelId,
+        resolved: resolvedModel,
+        promptTokens,
+        completionTokens,
+        costUsd,
+      });
+      if (session.record.tokscaleLogs.length > 500) {
+        session.record.tokscaleLogs = session.record.tokscaleLogs.slice(-500);
+      }
+    }
+
     const elapsedMs = Math.max(1, Date.now() - startedAt);
     const balRes = await fetchDeatcodeBalance(session.record.apiKey, catalog.gatewayUrl, catalog.rateRp);
     if (balRes.ok) {
@@ -623,8 +892,8 @@ export async function generateWithDeatcode(
       modelName: targetModelName,
       elapsedMs,
       balance: balRes.ok ? balRes.balance : session.record.lastBalance,
-      promptTokens: Number(data?.usage?.prompt_tokens) || undefined,
-      completionTokens: Number(data?.usage?.completion_tokens) || undefined,
+      promptTokens: promptTokens || undefined,
+      completionTokens: completionTokens || undefined,
     };
   } catch (err: any) {
     clearTimeout(timer);
