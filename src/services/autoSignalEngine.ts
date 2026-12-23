@@ -21,6 +21,7 @@ import {
   DEFAULT_SMC_MTF_SETTINGS,
   EconomicEvent,
   GridDirectionMode,
+  GridModelMode,
   GridRangeMode,
   GridSpacingMode,
   JournalAccountSession,
@@ -624,6 +625,8 @@ export function normalizeIndicatorSettings(
     ...(fallback?.botRules || {}),
     autoCloseOnOppositeSignal: false,
   };
+  const gridModel: GridModelMode =
+    rawGrid?.gridModel === 'stop_breakout' ? 'stop_breakout' : 'limit_flip';
   const gridSpacing: GridSpacingMode =
     rawGrid?.gridSpacing === 'geometric' ? 'geometric' : 'arithmetic';
   const gridDirection: GridDirectionMode =
@@ -698,6 +701,7 @@ export function normalizeIndicatorSettings(
         rawGrid?.signalTimeframes,
         def.grid.signalTimeframes
       ),
+      gridModel,
       gridSpacing,
       gridDirection,
       gridRangeMode,
@@ -732,6 +736,32 @@ export function normalizeIndicatorSettings(
           ? Math.max(0, Math.min(10, Math.round(rawGrid.gridCooldownBars)))
           : def.grid.gridCooldownBars,
       gridShowPreviewLines: rawGrid?.gridShowPreviewLines ?? def.grid.gridShowPreviewLines,
+      gridStopLayers:
+        typeof rawGrid?.gridStopLayers === 'number' && Number.isFinite(rawGrid.gridStopLayers)
+          ? Math.max(2, Math.min(10, Math.round(rawGrid.gridStopLayers)))
+          : def.grid.gridStopLayers ?? 4,
+      gridStopStepPips:
+        typeof rawGrid?.gridStopStepPips === 'number' && Number.isFinite(rawGrid.gridStopStepPips)
+          ? Math.max(1, Math.min(500, Math.round(rawGrid.gridStopStepPips * 10) / 10))
+          : def.grid.gridStopStepPips ?? 8,
+      gridStopSlPips:
+        typeof rawGrid?.gridStopSlPips === 'number' && Number.isFinite(rawGrid.gridStopSlPips)
+          ? Math.max(2, Math.min(2000, Math.round(rawGrid.gridStopSlPips * 10) / 10))
+          : def.grid.gridStopSlPips ?? 20,
+      gridStopTpPips:
+        typeof rawGrid?.gridStopTpPips === 'number' && Number.isFinite(rawGrid.gridStopTpPips)
+          ? Math.max(5, Math.min(5000, Math.round(rawGrid.gridStopTpPips * 10) / 10))
+          : def.grid.gridStopTpPips ?? 150,
+      gridStopTrailTriggerPips:
+        typeof rawGrid?.gridStopTrailTriggerPips === 'number' &&
+        Number.isFinite(rawGrid.gridStopTrailTriggerPips)
+          ? Math.max(0, Math.min(2000, Math.round(rawGrid.gridStopTrailTriggerPips * 10) / 10))
+          : def.grid.gridStopTrailTriggerPips ?? 25,
+      gridStopTrailDistancePips:
+        typeof rawGrid?.gridStopTrailDistancePips === 'number' &&
+        Number.isFinite(rawGrid.gridStopTrailDistancePips)
+          ? Math.max(1, Math.min(1000, Math.round(rawGrid.gridStopTrailDistancePips * 10) / 10))
+          : def.grid.gridStopTrailDistancePips ?? 15,
     },
   };
 }
@@ -758,15 +788,20 @@ export function isIndicatorActiveOnTimeframe(
     }
   } else if (key === 'grid') {
     const g = cfg.grid;
-    if (!g || g.gridCount < 4) return false;
-    if (g.gridRangeMode === 'manual') {
-      if (
-        typeof g.gridManualUpper !== 'number' ||
-        typeof g.gridManualLower !== 'number' ||
-        g.gridManualLower <= 0 ||
-        g.gridManualUpper <= g.gridManualLower
-      ) {
-        return false;
+    if (!g) return false;
+    if (g.gridModel === 'stop_breakout') {
+      if ((g.gridStopLayers ?? 4) < 2) return false;
+    } else {
+      if (g.gridCount < 4) return false;
+      if (g.gridRangeMode === 'manual') {
+        if (
+          typeof g.gridManualUpper !== 'number' ||
+          typeof g.gridManualLower !== 'number' ||
+          g.gridManualLower <= 0 ||
+          g.gridManualUpper <= g.gridManualLower
+        ) {
+          return false;
+        }
       }
     }
   }
@@ -1635,6 +1670,7 @@ export function areIndicatorSubConfigsEqual(
     const ga = a.grid;
     const gb = b.grid;
     return (
+      (ga.gridModel ?? 'limit_flip') === (gb.gridModel ?? 'limit_flip') &&
       ga.gridSpacing === gb.gridSpacing &&
       ga.gridDirection === gb.gridDirection &&
       ga.gridRangeMode === gb.gridRangeMode &&
@@ -1649,7 +1685,13 @@ export function areIndicatorSubConfigsEqual(
       ga.gridAutoFlipEnabled === gb.gridAutoFlipEnabled &&
       ga.gridFeePct === gb.gridFeePct &&
       ga.gridMinProfitPct === gb.gridMinProfitPct &&
-      ga.gridCooldownBars === gb.gridCooldownBars
+      ga.gridCooldownBars === gb.gridCooldownBars &&
+      (ga.gridStopLayers ?? 4) === (gb.gridStopLayers ?? 4) &&
+      (ga.gridStopStepPips ?? 8) === (gb.gridStopStepPips ?? 8) &&
+      (ga.gridStopSlPips ?? 20) === (gb.gridStopSlPips ?? 20) &&
+      (ga.gridStopTpPips ?? 150) === (gb.gridStopTpPips ?? 150) &&
+      (ga.gridStopTrailTriggerPips ?? 25) === (gb.gridStopTrailTriggerPips ?? 25) &&
+      (ga.gridStopTrailDistancePips ?? 15) === (gb.gridStopTrailDistancePips ?? 15)
     );
   }
 
@@ -4306,8 +4348,236 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
     }
   }
 
-  // 3. Causal Grid Trading Bot ladder state machine (matching video: Neutral/Long/Short symmetric Buy/Sell ladder + instant flip)
-  if (gridActiveOnTf && closedCandles.length >= 35) {
+  // 3. Causal Grid Trading Bot state machine (Limit Grid + Flip OR Stop Breakout Ladder + Trailing SL Lock)
+  if (gridActiveOnTf && closedCandles.length >= 35 && effectiveIndicatorConfig.grid.gridModel === 'stop_breakout') {
+    const gCfg: AutoSignalGridConfig = effectiveIndicatorConfig.grid;
+    const stopLayers = Math.max(2, Math.min(10, Math.round(gCfg.gridStopLayers ?? 4)));
+    const stepPips = Math.max(1, Math.min(500, Number(gCfg.gridStopStepPips ?? 8)));
+    const slPipsCfg = Math.max(2, Math.min(2000, Number(gCfg.gridStopSlPips ?? 20)));
+    const tpPipsCfg = Math.max(5, Math.min(5000, Number(gCfg.gridStopTpPips ?? 150)));
+    const trailTrigPips = Math.max(0, Math.min(2000, Number(gCfg.gridStopTrailTriggerPips ?? 25)));
+    const trailDistPips = Math.max(1, Math.min(1000, Number(gCfg.gridStopTrailDistancePips ?? 15)));
+    const cooldownBars = Math.max(0, Math.min(10, Math.round(gCfg.gridCooldownBars)));
+    const allowBuyDir = gCfg.gridDirection !== 'short';
+    const allowSellDir = gCfg.gridDirection !== 'long';
+    const initBarIdx = 30;
+    let lastStopFillBar = -100;
+
+    for (let i = initBarIdx; i < closedCandles.length; i++) {
+      if (i - lastStopFillBar < Math.max(1, cooldownBars)) continue;
+      const bar = closedCandles[i];
+      const prevBar = closedCandles[i - 1];
+      const anchor = prevBar.close;
+      if (!Number.isFinite(anchor) || anchor <= 0) continue;
+
+      const pipUnit = getPipMultiplier(symbol.code, symbol.decimals, symbol.pipSize, undefined, anchor);
+      if (!Number.isFinite(pipUnit) || pipUnit <= 0) continue;
+      const atrVal = atrs[i] > 0 ? atrs[i] : Math.max(pipUnit * 10, anchor * 0.002);
+      const stepDist = stepPips * pipUnit;
+      const slDist = slPipsCfg * pipUnit;
+      const tpDist = tpPipsCfg * pipUnit;
+      const isBullBar = bar.close > bar.open;
+      const isBearBar = bar.close < bar.open;
+
+      const buyLevels: number[] = [];
+      const sellLevels: number[] = [];
+      for (let k = 0; k < stopLayers; k++) {
+        buyLevels.push(roundPriceToDecimals(anchor + (k + 1) * stepDist, symbol.decimals));
+        sellLevels.push(roundPriceToDecimals(anchor - (k + 1) * stepDist, symbol.decimals));
+      }
+
+      const sellTriggered =
+        allowSellDir && isBearBar && bar.low <= sellLevels[0] && bar.close <= sellLevels[0];
+      const buyTriggered =
+        allowBuyDir && isBullBar && bar.high >= buyLevels[0] && bar.close >= buyLevels[0];
+      if (!sellTriggered && !buyTriggered) continue;
+
+      const side: 'BUY' | 'SELL' = sellTriggered && !buyTriggered
+        ? 'SELL'
+        : buyTriggered && !sellTriggered
+          ? 'BUY'
+          : isBullBar
+            ? 'BUY'
+            : 'SELL';
+      const isBuy = side === 'BUY';
+      const activeLadder = isBuy ? buyLevels : sellLevels;
+      let triggeredCount = 0;
+      for (let k = 0; k < activeLadder.length; k++) {
+        if (isBuy ? bar.high >= activeLadder[k] : bar.low <= activeLadder[k]) {
+          triggeredCount++;
+        }
+      }
+      if (triggeredCount < 1) continue;
+
+      const entryPrice = roundPriceToDecimals(bar.close, symbol.decimals);
+      const slPrice = roundPriceToDecimals(entryPrice + (isBuy ? -1 : 1) * slDist, symbol.decimals);
+      const tp1Price = roundPriceToDecimals(entryPrice + (isBuy ? 1 : -1) * tpDist, symbol.decimals);
+      if (isBuy ? (slPrice >= entryPrice || tp1Price <= entryPrice) : (slPrice <= entryPrice || tp1Price >= entryPrice)) {
+        continue;
+      }
+
+      const trailActive = trailTrigPips > 0;
+      const trailTrigDist = trailTrigPips * pipUnit;
+      const trailLockOffset = Math.max(pipUnit * 2, (trailTrigPips - trailDistPips) * pipUnit);
+      const beTriggerPrice = trailActive
+        ? roundPriceToDecimals(entryPrice + (isBuy ? 1 : -1) * trailTrigDist, symbol.decimals)
+        : 0;
+      const beLockPrice = trailActive
+        ? roundPriceToDecimals(entryPrice + (isBuy ? 1 : -1) * Math.min(trailTrigDist * 0.9, trailLockOffset), symbol.decimals)
+        : 0;
+
+      const candCreatedAtSec = bar.time + tfSec;
+      const candId = `autosig_${symbol.code}_${tfSec}_gridstop_${bar.time}_${side}`;
+
+      if (
+        isProtectionBlockingSignal({
+          barIdx: i,
+          createdAtSec: candCreatedAtSec,
+          candId,
+          indKey: 'grid',
+          entryPrice,
+          stopLoss: slPrice,
+        })
+      ) {
+        continue;
+      }
+
+      const loBand = roundPriceToDecimals(Math.min(...activeLadder, slPrice), symbol.decimals);
+      const hiBand = roundPriceToDecimals(Math.max(...activeLadder, slPrice), symbol.decimals);
+      const levelsSnapshot: AutoSignalGridLevelSnapshot[] = activeLadder.map((price, idx) => ({
+        index: idx,
+        price,
+        side,
+        orderType: isBuy ? 'BUY_STOP' : 'SELL_STOP',
+        isFilled: idx < triggeredCount,
+      }));
+      const estNetPct = entryPrice > 0 ? (tpDist / entryPrice) * 100 : 0;
+      const gridSnapshot: AutoSignalGridSnapshot = {
+        model: 'stop_breakout',
+        spacing: 'arithmetic',
+        direction: gCfg.gridDirection,
+        rangeMode: 'auto',
+        lower: loBand,
+        upper: hiBand,
+        gridCount: stopLayers,
+        stepValue: roundPriceToDecimals(stepDist, symbol.decimals),
+        profitPerGridPct: Math.round(estNetPct * 1000) / 1000,
+        filledLevelIndex: Math.max(0, triggeredCount - 1),
+        filledLevelPrice: activeLadder[Math.max(0, triggeredCount - 1)],
+        pairedTpPrice: tp1Price,
+        stopLayers,
+        triggeredLayers: triggeredCount,
+        ...(trailActive ? { trailTriggerPrice: beTriggerPrice, trailLockPrice: beLockPrice } : {}),
+        levels: levelsSnapshot,
+      };
+
+      const orderTypeLabel = isBuy ? 'BUY STOP' : 'SELL STOP';
+      const dirLabel =
+        gCfg.gridDirection === 'long'
+          ? 'Buy Stop'
+          : gCfg.gridDirection === 'short'
+            ? 'Sell Stop'
+            : 'Straddle Stop';
+
+      const baseSignal: AutoSignalItem = {
+        id: candId,
+        symbolId: symbol.id,
+        symbolCode: symbol.code,
+        symbolName: symbol.name,
+        decimals: symbol.decimals,
+        pipSize: symbol.pipSize,
+        timeframeSec: tfSec,
+        timeframeLabel,
+        side,
+        zoneTouchTime: bar.time,
+        confirmCandleTime: bar.time,
+        createdAtSec: candCreatedAtSec,
+        entryPrice,
+        slPrice,
+        autoSlPrice: slPrice,
+        autoTpPrice: tp1Price,
+        slEnabled: true,
+        tp1Enabled: true,
+        tp2Enabled: false,
+        tp3Enabled: false,
+        customSlPips: slPipsCfg,
+        customTp1Pips: tpPipsCfg,
+        customTp2Pips: null,
+        customTp3Pips: null,
+        customTpPips: null,
+        beEnabled: trailActive,
+        beTriggerMode: 'pips',
+        beTriggerPrice,
+        beLockPrice,
+        beOffsetPips: trailActive ? Math.max(2, Math.round((trailTrigPips - trailDistPips) * 10) / 10) : 0,
+        beTriggerRuleLabel: trailActive ? `Trail +${trailTrigPips}p · Lock +${Math.max(2, Math.round(trailLockOffset / pipUnit))}p` : 'Trail Off',
+        atrValue: atrVal,
+        rrRatio: Math.max(1, Math.round((tpPipsCfg / slPipsCfg) * 10) / 10) as AutoSignalRiskReward,
+        tp1Price,
+        tp2Price: tp1Price,
+        tp3Price: tp1Price,
+        zoneTop: hiBand,
+        zoneBottom: loBand,
+        primaryIndicator: 'grid',
+        indicators: ['grid'],
+        zonesUsed: [
+          {
+            indicator: 'grid',
+            label: `Grid ${orderTypeLabel} ${triggeredCount}/${stopLayers}L ${timeframeLabel}`,
+            timeframeStr: secondsToMtfParam(tfSec),
+            top: hiBand,
+            bottom: loBand,
+            formedAtSec: bar.time,
+          },
+        ],
+        reasons: [
+          `Grid Stop Breakout (${dirLabel}) · ${triggeredCount}/${stopLayers} layer ${orderTypeLabel} terpicu @ ${activeLadder[0].toFixed(symbol.decimals)} (jarak ${stepPips}p)`,
+          `SL Awal ${slPipsCfg}p (${slPrice.toFixed(symbol.decimals)}) · TP ${tpPipsCfg}p (${tp1Price.toFixed(symbol.decimals)})`,
+          trailActive
+            ? `Trailing SL Aktif: trigger +${trailTrigPips}p → kunci profit di ${beLockPrice.toFixed(symbol.decimals)}`
+            : `Eksekusi Momentum Breakout (${timeframeLabel})`,
+        ],
+        status: 'PENDING',
+        isClosed: false,
+        resultPips: 0,
+        resultR: 0,
+        verificationMethod: 'tf_candles',
+        isHistoricalReconstruction: true,
+        lastEvaluatedAtSec: maxAllowedCloseTime,
+        configSnapshot: {
+          ...getSnapshotTemplateForInd('grid'),
+          capturedAtSec: candCreatedAtSec,
+        },
+        gridSnapshot,
+      };
+
+      let evaluated = evaluateHistoricalSignalFromCandles(
+        baseSignal,
+        closedCandles,
+        closedLowerTfCandles,
+        maxAllowedCloseTime
+      );
+      if (
+        !isHistoricalMode &&
+        !evaluated.isClosed &&
+        typeof livePrice === 'number' &&
+        Number.isFinite(livePrice) &&
+        livePrice > 0
+      ) {
+        evaluated = evaluateLiveSignalUpdate(evaluated, livePrice, effectiveEvalSec);
+      }
+      const isExpiredPending =
+        evaluated.status === 'PENDING' &&
+        !evaluated.isClosed &&
+        (isHistoricalMode
+          ? lastClosedBar.time > evaluated.confirmCandleTime + tfSec * 2
+          : isStaleUnfilledPendingSignal(evaluated, livePrice, effectiveEvalSec, lastClosedBar.time));
+      if (!isExpiredPending) {
+        generatedSignals.push(evaluated);
+      }
+      lastStopFillBar = i;
+    }
+  } else if (gridActiveOnTf && closedCandles.length >= 35) {
     const gCfg: AutoSignalGridConfig = effectiveIndicatorConfig.grid;
     const lookback = Math.max(12, Math.min(300, Math.round(gCfg.gridLookbackBars)));
     const gridCount = Math.max(4, Math.min(40, Math.round(gCfg.gridCount)));

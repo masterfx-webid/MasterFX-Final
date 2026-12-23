@@ -2799,6 +2799,7 @@ export interface AutoSignalBbmaConfig {
   bbmaRequireMtf?: boolean;
 }
 
+export type GridModelMode = 'limit_flip' | 'stop_breakout';
 export type GridSpacingMode = 'arithmetic' | 'geometric';
 export type GridDirectionMode = 'neutral' | 'long' | 'short';
 export type GridRangeMode = 'auto' | 'manual';
@@ -2808,9 +2809,11 @@ export interface AutoSignalGridLevelSnapshot {
   price: number;
   side: 'BUY' | 'SELL' | 'IDLE';
   isFilled?: boolean;
+  orderType?: 'BUY_LIMIT' | 'SELL_LIMIT' | 'BUY_STOP' | 'SELL_STOP';
 }
 
 export interface AutoSignalGridSnapshot {
+  model?: GridModelMode;
   spacing: GridSpacingMode;
   direction: GridDirectionMode;
   rangeMode: GridRangeMode;
@@ -2822,6 +2825,10 @@ export interface AutoSignalGridSnapshot {
   filledLevelIndex: number;
   filledLevelPrice: number;
   pairedTpPrice: number;
+  stopLayers?: number;
+  triggeredLayers?: number;
+  trailTriggerPrice?: number;
+  trailLockPrice?: number;
   levels: AutoSignalGridLevelSnapshot[];
 }
 
@@ -2831,9 +2838,11 @@ export interface AutoSignalGridConfig {
   slTpConfig?: AutoSignalSlTpConfig;
   botRules?: AutoSignalBotExecutionRules;
   signalTimeframes: number[];
+  /** Model strategi grid: Limit Grid (mean-reversion + auto flip) atau Stop Breakout (tumpuk BUY/SELL STOP + trailing SL lock) */
+  gridModel?: GridModelMode;
   /** Metode jarak grid: Arithmetic (selisih harga tetap) atau Geometric (rasio % tetap) */
   gridSpacing: GridSpacingMode;
-  /** Arah bot: Neutral (Buy bawah + Sell atas seperti video), Long, atau Short */
+  /** Arah bot: Neutral (dua arah), Long (Buy saja), atau Short (Sell saja) */
   gridDirection: GridDirectionMode;
   /** Mode rentang harga: Auto (lookback kausal) atau Manual (Upper/Lower) */
   gridRangeMode: GridRangeMode;
@@ -2863,6 +2872,18 @@ export interface AutoSignalGridConfig {
   gridCooldownBars: number;
   /** Tampilkan garis tangga Buy/Sell dashed pada preview chart sinyal */
   gridShowPreviewLines: boolean;
+  /** Jumlah layer pending STOP bertumpuk pada model Stop Breakout (default 4) */
+  gridStopLayers?: number;
+  /** Jarak antar layer STOP (pips) pada model Stop Breakout (default 8) */
+  gridStopStepPips?: number;
+  /** SL awal ketat (pips) per layer pada model Stop Breakout (default 20) */
+  gridStopSlPips?: number;
+  /** TP target momentum (pips) pada model Stop Breakout (default 150) */
+  gridStopTpPips?: number;
+  /** Jarak profit (pips) untuk mengaktifkan Trailing SL / Lock Profit (0 = nonaktif, default 25) */
+  gridStopTrailTriggerPips?: number;
+  /** Jarak Trailing SL (pips) di belakang harga terbaik saat profit terkunci (default 15) */
+  gridStopTrailDistancePips?: number;
 }
 
 export interface AutoSignalIndicatorSettings {
@@ -2911,6 +2932,7 @@ export const DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS: AutoSignalIndicatorSettings
       autoCloseOnOppositeSignal: false,
     },
     signalTimeframes: [900],
+    gridModel: 'limit_flip',
     gridSpacing: 'arithmetic',
     gridDirection: 'neutral',
     gridRangeMode: 'auto',
@@ -2927,6 +2949,12 @@ export const DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS: AutoSignalIndicatorSettings
     gridMinProfitPct: 0.02,
     gridCooldownBars: 1,
     gridShowPreviewLines: true,
+    gridStopLayers: 4,
+    gridStopStepPips: 8,
+    gridStopSlPips: 20,
+    gridStopTpPips: 150,
+    gridStopTrailTriggerPips: 25,
+    gridStopTrailDistancePips: 15,
   },
 };
 

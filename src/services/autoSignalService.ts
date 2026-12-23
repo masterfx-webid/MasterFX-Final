@@ -495,7 +495,7 @@ class AutoSignalService {
       }
       case 'grid': {
         const g = cfg.grid;
-        corePart = `grid:${symPart}:${g.enabled ? 1 : 0}:${fmtTfs(g.signalTimeframes)}:${g.gridSpacing}:${g.gridDirection}:${g.gridRangeMode}:${g.gridCount}:${g.gridLookbackBars}:${g.gridRangeAtrMult}:${g.gridManualUpper ?? 'auto'}:${g.gridManualLower ?? 'auto'}:${g.gridStopBelowLower ? 1 : 0}:${g.gridStopAboveUpper ? 1 : 0}:${g.gridTrailEnabled ? 1 : 0}:${g.gridAutoFlipEnabled ? 1 : 0}:${g.gridFeePct}:${g.gridMinProfitPct}:${g.gridCooldownBars}`;
+        corePart = `grid:${symPart}:${g.enabled ? 1 : 0}:${fmtTfs(g.signalTimeframes)}:${g.gridModel ?? 'limit_flip'}:${g.gridSpacing}:${g.gridDirection}:${g.gridRangeMode}:${g.gridCount}:${g.gridLookbackBars}:${g.gridRangeAtrMult}:${g.gridManualUpper ?? 'auto'}:${g.gridManualLower ?? 'auto'}:${g.gridStopBelowLower ? 1 : 0}:${g.gridStopAboveUpper ? 1 : 0}:${g.gridTrailEnabled ? 1 : 0}:${g.gridAutoFlipEnabled ? 1 : 0}:${g.gridFeePct}:${g.gridMinProfitPct}:${g.gridCooldownBars}:${g.gridStopLayers ?? 4}:${g.gridStopStepPips ?? 8}:${g.gridStopSlPips ?? 20}:${g.gridStopTpPips ?? 150}:${g.gridStopTrailTriggerPips ?? 25}:${g.gridStopTrailDistancePips ?? 15}`;
         break;
       }
     }
@@ -504,7 +504,7 @@ class AutoSignalService {
 
   private getIndicatorConfigKey(cfg: AutoSignalIndicatorSettings = this.indicatorConfig): string {
     return [
-      `bbma_grid_v23`,
+      `bbma_grid_v24`,
       ...AUTO_SIGNAL_INDICATOR_KEYS.map((k) => this.getStrategyDetectionPart(k, cfg)),
     ].join('|');
   }
