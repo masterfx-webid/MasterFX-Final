@@ -1,5 +1,10 @@
 import { Env, ExecutionContext } from '../types';
 import { errorResponse, isCloudflareWorkerRuntime, jsonResponse } from '../utils';
+import {
+  getServerLabelById,
+  resolveServerIdFromHostname,
+  upsertServerStatusToDb,
+} from './serverStatus';
 
 const CLOUDFLARE_GRAPHQL_ENDPOINT = 'https://api.cloudflare.com/client/v4/graphql';
 const USAGE_CACHE_TTL_MS = 30_000;
@@ -39,6 +44,9 @@ export interface CloudflareUsageSummary {
   subrequestsCount: number | null;
   syncedAt: string | null;
   runtime: 'cloudflare-worker' | 'node';
+  status?: 'online' | 'down' | 'unknown';
+  isDown?: boolean;
+  creditExhausted?: boolean;
   warning: string | null;
 }
 
@@ -209,7 +217,35 @@ function buildUnconfiguredPayload(
     subrequestsCount: null,
     syncedAt: null,
     runtime: getRuntimeLabel(),
+    status: 'unknown',
+    isDown: false,
+    creditExhausted: false,
     warning,
+  };
+}
+
+function enrichUsageHealth(summary: CloudflareUsageSummary): CloudflareUsageSummary {
+  if (!summary.configured) {
+    return {
+      ...summary,
+      status: summary.isDown ? 'down' : 'unknown',
+      isDown: Boolean(summary.isDown),
+      creditExhausted: Boolean(summary.creditExhausted),
+    };
+  }
+  const creditExhausted =
+    (typeof summary.remainingCount === 'number' && summary.remainingCount <= 0) ||
+    (typeof summary.remainingPercent === 'number' && summary.remainingPercent <= 0) ||
+    (typeof summary.usedCount === 'number' &&
+      typeof summary.quotaLimit === 'number' &&
+      summary.quotaLimit > 0 &&
+      summary.usedCount >= summary.quotaLimit);
+  const isDown = creditExhausted;
+  return {
+    ...summary,
+    status: isDown ? 'down' : 'online',
+    isDown,
+    creditExhausted,
   };
 }
 
@@ -824,6 +860,12 @@ async function fetchLiveCloudflareUsage(
   const { remainingCount, usedPercent, remainingPercent } = computePercentages(usedCount, quotaLimit);
   const includesPagesFunctions = !scriptName && pagesRes.available;
 
+  const creditExhausted =
+    remainingCount <= 0 ||
+    remainingPercent <= 0 ||
+    (quotaLimit > 0 && usedCount >= quotaLimit);
+  const isDown = creditExhausted;
+
   return {
     ok: true,
     configured: true,
@@ -852,6 +894,9 @@ async function fetchLiveCloudflareUsage(
     subrequestsCount,
     syncedAt: formatRfc3339Utc(Date.now()),
     runtime: getRuntimeLabel(),
+    status: isDown ? 'down' : 'online',
+    isDown,
+    creditExhausted,
     warning: null,
   };
 }
@@ -898,7 +943,7 @@ export async function handleCloudflareUsage(
       (forceRefresh && ageMs < FORCE_REFRESH_COOLDOWN_MS))
   ) {
     const hitRes = jsonResponse(
-      cachedUsage.payload,
+      enrichUsageHealth(cachedUsage.payload),
       200,
       forceRefresh ? 'no-store' : 'public, max-age=15, s-maxage=30',
       { 'X-Cache': 'HIT' }
@@ -923,13 +968,14 @@ export async function handleCloudflareUsage(
               ? Date.parse(edgeJson.window.resetsAtIso) > now
               : edgeJson.window.startIso === expectedFreeStartIso);
           if (validWindow && edgeJson) {
+            const enrichedEdge = enrichUsageHealth(edgeJson);
             cachedUsage = {
               cacheKey: cfg.configKey,
-              windowStartIso: edgeJson.window.startIso,
-              fetchedAt: edgeJson.syncedAt ? Math.min(now, Date.parse(edgeJson.syncedAt) || now) : now,
-              payload: edgeJson,
+              windowStartIso: enrichedEdge.window.startIso,
+              fetchedAt: enrichedEdge.syncedAt ? Math.min(now, Date.parse(enrichedEdge.syncedAt) || now) : now,
+              payload: enrichedEdge,
             };
-            const hitRes = jsonResponse(edgeJson, 200, 'public, max-age=15, s-maxage=30', {
+            const hitRes = jsonResponse(enrichedEdge, 200, 'public, max-age=15, s-maxage=30', {
               'X-Cache': 'EDGE-HIT',
             });
             return method === 'HEAD'
@@ -962,6 +1008,8 @@ export async function handleCloudflareUsage(
       payload = await nodeInFlightFetch.promise;
     }
 
+    payload = enrichUsageHealth(payload);
+
     if (payload.configured) {
       cachedUsage = {
         cacheKey: cfg.configKey,
@@ -969,6 +1017,31 @@ export async function handleCloudflareUsage(
         fetchedAt: Date.now(),
         payload,
       };
+
+      const serverId = resolveServerIdFromHostname(url.hostname);
+      const dbWritePromise = upsertServerStatusToDb(
+        {
+          serverId,
+          label: getServerLabelById(serverId),
+          status: payload.isDown ? 'down' : 'online',
+          isDown: Boolean(payload.isDown),
+          creditExhausted: Boolean(payload.creditExhausted),
+          remainingCount: payload.remainingCount,
+          usedCount: payload.usedCount,
+          quotaLimit: payload.quotaLimit,
+          remainingPercent: payload.remainingPercent,
+          httpStatus: 200,
+          reason: payload.creditExhausted ? 'Kredit habis' : 'Normal',
+          latencyMs: null,
+          checkedAt: payload.syncedAt || new Date().toISOString(),
+        },
+        env
+      );
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(dbWritePromise.catch(() => {}));
+      } else {
+        await dbWritePromise.catch(() => {});
+      }
     }
 
     const clientCacheControl = !payload.configured || forceRefresh

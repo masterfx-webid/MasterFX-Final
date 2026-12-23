@@ -113,6 +113,7 @@ import {
   handleTrakteerWebhook,
 } from './routes/trakteer';
 import { handleCloudflareUsage } from './routes/cloudflareAnalytics';
+import { handleGetServerStatuses } from './routes/serverStatus';
 import {
   handleAuthMe,
   handleAuthStatus,
@@ -486,6 +487,14 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   // Cloudflare GraphQL Analytics Usage & Remaining Credit Integration
   if (pathname === '/api/cloudflare/usage' && (method === 'GET' || method === 'HEAD')) {
     return handleCloudflareUsage(req, url, env, ctx);
+  }
+
+  // Real-time Server Status & Credit Exhaustion Monitor (synced to Mantahost MySQL)
+  if (pathname === '/api/servers/status' && (method === 'GET' || method === 'HEAD')) {
+    return handleGetServerStatuses(req, url, env, ctx);
+  }
+  if (pathname === '/api/servers/status/check' && method === 'POST') {
+    return handleGetServerStatuses(req, url, env, ctx);
   }
 
   // Biquote OHLC & Real-Time Feeds

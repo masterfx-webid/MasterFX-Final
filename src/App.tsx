@@ -1348,7 +1348,7 @@ export default function App() {
 
     const intervalId = window.setInterval(() => {
       void refreshCfUsageState(false);
-    }, 60_000);
+    }, 30_000);
 
     const handleVisibilityOrFocus = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {

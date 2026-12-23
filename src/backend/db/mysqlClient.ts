@@ -130,6 +130,24 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     KEY idx_mfx_user_state_updated (updated_at),
     CONSTRAINT fk_mfx_user_state_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  `CREATE TABLE IF NOT EXISTS mfx_server_status (
+    server_id VARCHAR(32) NOT NULL PRIMARY KEY,
+    label VARCHAR(64) NOT NULL,
+    status ENUM('online','down','unknown') NOT NULL DEFAULT 'unknown',
+    is_down TINYINT(1) NOT NULL DEFAULT 0,
+    credit_exhausted TINYINT(1) NOT NULL DEFAULT 0,
+    remaining_count INT NULL,
+    used_count INT NULL,
+    quota_limit INT NULL,
+    remaining_percent DECIMAL(5,2) NULL,
+    http_status INT NULL,
+    reason VARCHAR(120) NULL,
+    latency_ms INT NULL,
+    checked_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_mfx_server_status_down (is_down, updated_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 export const MYSQL_SCHEMA_SQL = `-- MasterFX Platform Schema for Mantahost MySQL 8.0\n-- Karakter set: utf8mb4 / InnoDB\n\n${MYSQL_SCHEMA_STATEMENTS.join('\n\n')}\n`;
@@ -811,6 +829,7 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
       'mfx_community_signal_states',
       'mfx_community_deleted_keys',
       'mfx_user_state',
+      'mfx_server_status',
     ];
     const tables: Array<{ name: string; rowCount: number }> = [];
     for (const table of tableNames) {

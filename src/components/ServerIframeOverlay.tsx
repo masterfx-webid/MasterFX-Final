@@ -36,6 +36,12 @@ import {
   subscribeServerPreloadStatus,
 } from '../services/serverBridgeService';
 import { notificationService } from '../services/notificationService';
+import {
+  fetchServerStatuses,
+  SERVER_STATUS_UPDATED_EVENT,
+  type ServerStatusItem,
+  type ServerStatusResponse,
+} from '../services/cloudflareAnalyticsService';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 
 const NO_BLUR_STYLE: React.CSSProperties = {
@@ -601,6 +607,8 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
     Record<string, RightEdgeObstructionBand[]>
   >({});
 
+  const [serverStatusMap, setServerStatusMap] = useState<Record<string, ServerStatusItem>>({});
+
   // Allow Profile menu or alerts to open the server switcher drawer without any floating edge handle
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -608,6 +616,33 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
     window.addEventListener(OPEN_SERVER_SWITCHER_EVENT, handleOpen);
     return () => window.removeEventListener(OPEN_SERVER_SWITCHER_EVENT, handleOpen);
   }, []);
+
+  // Load real-time server status from DB whenever the switcher drawer opens
+  useEffect(() => {
+    if (!isPanelOpen) return;
+    let active = true;
+    const apply = (items: ServerStatusItem[]) => {
+      if (!active) return;
+      const next: Record<string, ServerStatusItem> = {};
+      for (const item of items) next[item.serverId] = item;
+      setServerStatusMap(next);
+    };
+    void fetchServerStatuses(false)
+      .then((res) => {
+        if (Array.isArray(res?.servers)) apply(res.servers);
+      })
+      .catch(() => {});
+
+    const onUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<ServerStatusResponse>)?.detail;
+      if (detail && Array.isArray(detail.servers)) apply(detail.servers);
+    };
+    window.addEventListener(SERVER_STATUS_UPDATED_EVENT, onUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener(SERVER_STATUS_UPDATED_EVENT, onUpdated);
+    };
+  }, [isPanelOpen]);
 
   // Bounded warm pool (max 1 recently active inactive server while in server mode, 0 when on Home)
   const [warmInactiveServer, setWarmInactiveServer] = useState<MasterFxServerItem | null>(null);
@@ -1076,6 +1111,11 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                     const isPreparing =
                       pendingSwitchServer?.id === srv.id ||
                       (!activeServer && preloadServer?.id === srv.id);
+                    const st = serverStatusMap[srv.id];
+                    const isDown = Boolean(
+                      st && (st.isDown || st.status === 'down' || st.creditExhausted)
+                    );
+                    const isOnline = !isDown && st?.status === 'online';
 
                     return (
                       <button
@@ -1084,22 +1124,53 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                         title={
                           isPreparing
                             ? `Menyiapkan ${srv.label}... ketuk lagi untuk langsung buka`
-                            : `Pilih ${srv.label}`
+                            : isDown
+                              ? `${srv.label} (Down)`
+                              : `Pilih ${srv.label}`
                         }
-                        aria-label={srv.label}
+                        aria-label={isDown ? `${srv.label} Down` : srv.label}
                         aria-pressed={active || isPreparing}
                         onClick={() => handleSelectServerFromPanel(srv)}
-                        className={`h-[60px] px-3 rounded-2xl border flex items-center justify-center gap-1.5 transition-colors select-none cursor-pointer active:scale-[0.98] ${
+                        className={`h-[64px] px-3 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-colors select-none cursor-pointer active:scale-[0.98] ${
                           active
-                            ? 'fintech-pill-active'
-                            : isPreparing
-                              ? 'bg-[#ea580c]/10 border-[#ea580c] text-[#ea580c] dark:text-[#fb923c]'
-                              : 'fintech-subcard hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5]'
+                            ? isDown
+                              ? 'border-red-500 bg-red-500/15 text-[#131722] dark:text-white'
+                              : 'fintech-pill-active'
+                            : isDown
+                              ? 'border-red-500/45 bg-red-500/5 hover:border-red-500 text-[#131722] dark:text-[#e5e5e5]'
+                              : isPreparing
+                                ? 'bg-[#ea580c]/10 border-[#ea580c] text-[#ea580c] dark:text-[#fb923c]'
+                                : 'fintech-subcard hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5]'
                         }`}
                       >
-                        {isPreparing && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
-                        <span className="text-[13.5px] font-bold tracking-tight whitespace-nowrap leading-none">
-                          {srv.label}
+                        <span className="inline-flex items-center gap-1.5 text-[13.5px] font-bold tracking-tight whitespace-nowrap leading-none">
+                          {isPreparing && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
+                          <span>{srv.label}</span>
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold leading-none ${
+                            isDown
+                              ? 'text-red-600 dark:text-red-400'
+                              : isOnline
+                                ? active
+                                  ? 'opacity-90'
+                                  : 'text-emerald-600 dark:text-emerald-400'
+                                : 'opacity-65'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              isDown
+                                ? 'bg-red-500'
+                                : isOnline
+                                  ? active
+                                    ? 'bg-current'
+                                    : 'bg-emerald-500'
+                                  : 'bg-neutral-400'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span>{isDown ? 'Down' : isOnline ? 'Online' : 'Memeriksa...'}</span>
                         </span>
                       </button>
                     );
