@@ -735,40 +735,78 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
       }
     }
 
+    // Verified linear price affine for O(1) Y projection when many order lines are open
+    let orderPriceAffine: { p0: number; y0: number; slope: number } | null = null;
+    const anchorP1 = activeOrd?.entryPrice || passiveList[0]?.entryPrice || refPrice;
+    if (anchorP1 > 0) {
+      try {
+        const anchorP2 = anchorP1 * 1.005 + 0.01;
+        const y1 = series.priceToCoordinate(anchorP1);
+        const y2 = series.priceToCoordinate(anchorP2);
+        if (typeof y1 === 'number' && typeof y2 === 'number' && Number.isFinite(y1) && Number.isFinite(y2)) {
+          const slope = (y2 - y1) / (anchorP2 - anchorP1);
+          const pCheck = anchorP1 * 0.9963 - 0.005;
+          const yCheck = series.priceToCoordinate(pCheck);
+          const yPred = y1 + (pCheck - anchorP1) * slope;
+          if (typeof yCheck === 'number' && Number.isFinite(yCheck) && Math.abs(yCheck - yPred) < 0.15) {
+            orderPriceAffine = { p0: anchorP1, y0: y1, slope };
+          }
+        }
+      } catch {
+        orderPriceAffine = null;
+      }
+    }
+    const fastPriceToY = (px: number): number | null => {
+      if (orderPriceAffine) {
+        return orderPriceAffine.y0 + (px - orderPriceAffine.p0) * orderPriceAffine.slope;
+      }
+      try {
+        const y = series.priceToCoordinate(px);
+        return typeof y === 'number' && Number.isFinite(y) ? y : null;
+      } catch {
+        return null;
+      }
+    };
+
     // 5. Passive Order Labels + Unified Left-Side Non-Overlapping Placement
     const passiveCoords: Array<{ key: string; y: number }> = [];
     if (passiveList.length > 0) {
-      const passiveItemsList: Array<{ key: string; price: number }> = [];
-      for (const pOrd of passiveList) {
-        passiveItemsList.push({ key: `${pOrd.id}:entry`, price: pOrd.entryPrice });
+      for (let pi = 0; pi < passiveList.length; pi++) {
+        const pOrd = passiveList[pi];
+        const entryPy = fastPriceToY(pOrd.entryPrice);
+        if (entryPy !== null && entryPy >= 16 && entryPy <= plotHeight - 4) {
+          const key = `${pOrd.id}:entry`;
+          passiveCoords.push({ key, y: entryPy });
+          allLeftItems.push({ id: key, y: entryPy, locked: false });
+        } else {
+          const el = passiveLabelRefs.current.get(`${pOrd.id}:entry`);
+          if (el && el.style.display !== 'none') el.style.display = 'none';
+        }
         if (typeof pOrd.takeProfit === 'number' && pOrd.takeProfit > 0) {
-          passiveItemsList.push({ key: `${pOrd.id}:tp`, price: pOrd.takeProfit });
+          const tpPy = fastPriceToY(pOrd.takeProfit);
+          const key = `${pOrd.id}:tp`;
+          if (tpPy !== null && tpPy >= 16 && tpPy <= plotHeight - 4) {
+            passiveCoords.push({ key, y: tpPy });
+            allLeftItems.push({ id: key, y: tpPy, locked: false });
+          } else {
+            const el = passiveLabelRefs.current.get(key);
+            if (el && el.style.display !== 'none') el.style.display = 'none';
+          }
         }
         if (typeof pOrd.stopLoss === 'number' && pOrd.stopLoss > 0) {
-          passiveItemsList.push({ key: `${pOrd.id}:sl`, price: pOrd.stopLoss });
+          const slPy = fastPriceToY(pOrd.stopLoss);
+          const key = `${pOrd.id}:sl`;
+          if (slPy !== null && slPy >= 16 && slPy <= plotHeight - 4) {
+            passiveCoords.push({ key, y: slPy });
+            allLeftItems.push({ id: key, y: slPy, locked: false });
+          } else {
+            const el = passiveLabelRefs.current.get(key);
+            if (el && el.style.display !== 'none') el.style.display = 'none';
+          }
         }
       }
 
-      for (const item of passiveItemsList) {
-        let py: number | null = null;
-        try {
-          const y = series.priceToCoordinate(item.price);
-          py = typeof y === 'number' && Number.isFinite(y) ? y : null;
-        } catch {
-          py = null;
-        }
-        if (py !== null && py >= 16 && py <= plotHeight - 4) {
-          passiveCoords.push({ key: item.key, y: py });
-          allLeftItems.push({ id: item.key, y: py, locked: false });
-        } else {
-          const el = passiveLabelRefs.current.get(item.key);
-          if (el) el.style.display = 'none';
-        }
-      }
-
-      const passivePnlSig = `${refPrice}|${cur}|${passiveList
-        .map((o) => `${o.id}:${o.entryPrice}:${o.takeProfit ?? ''}:${o.stopLoss ?? ''}:${o.lots}`)
-        .join(',')}`;
+      const passivePnlSig = `${refPrice}|${cur}|${passiveList.length}|${isDarkThemeRef.current ? 1 : 0}`;
       if (force || passivePnlSig !== lastPassivePnlSigRef.current) {
         lastPassivePnlSigRef.current = passivePnlSig;
         for (const pOrd of passiveList) {
@@ -866,31 +904,119 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
       for (const { key, y: rawY } of passiveCoords) {
         const labelEl = passiveLabelRefs.current.get(key);
         if (labelEl) {
-          labelEl.style.display = 'inline-flex';
-          labelEl.style.top = `${resolvedLeft[key] ?? rawY}px`;
+          if (labelEl.style.display !== 'inline-flex') labelEl.style.display = 'inline-flex';
+          const nextTop = `${resolvedLeft[key] ?? rawY}px`;
+          if (labelEl.style.top !== nextTop) labelEl.style.top = nextTop;
         }
       }
     }
   }, [seriesRef, containerRef]);
 
-  // Continuous lightweight animation-frame coordinate sync ONLY while any order overlay or passive order chip is active.
-  // Guarantees zero detachment during chart pan, pinch zoom, vertical axis drag, kinetic coast, and live auto-scale.
+  // Event-driven coordinate sync (replaces infinite 60fps idle RAF loop!).
+  // Locks order lines & P&L tags cleanly during pan, pinch zoom, vertical axis drag, kinetic coast, and live ticks
+  // with ZERO idle CPU usage when the chart is stationary.
   useEffect(() => {
     if (!ord && passiveOrders.length === 0) return;
 
     syncDomPositions(true);
 
-    let rafId = 0;
-    const tick = () => {
-      syncDomPositions(false);
-      rafId = requestAnimationFrame(tick);
+    const chart = chartRef.current;
+    const container = containerRef.current;
+    let rafId: number | null = null;
+    let settleRafId: number | null = null;
+
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        syncDomPositions(false);
+      });
     };
-    rafId = requestAnimationFrame(tick);
+
+    const startSettleBurst = () => {
+      if (settleRafId !== null) {
+        cancelAnimationFrame(settleRafId);
+        settleRafId = null;
+      }
+      const startTs = performance.now();
+      let stableFrames = 0;
+      let lastAnchorY: number | null = null;
+      const step = () => {
+        syncDomPositions(false);
+        const series = seriesRef.current;
+        const samplePx =
+          liveDraftRef.current?.entryPrice ??
+          ordRef.current?.entryPrice ??
+          passiveOrdersRef.current[0]?.entryPrice ??
+          livePriceRef.current ??
+          0;
+        let curAnchorY: number | null = null;
+        if (series && samplePx > 0) {
+          try {
+            const py = series.priceToCoordinate(samplePx);
+            if (typeof py === 'number' && Number.isFinite(py)) curAnchorY = py;
+          } catch {
+            // ignore
+          }
+        }
+        if (lastAnchorY !== null && curAnchorY !== null && Math.abs(curAnchorY - lastAnchorY) < 0.08) {
+          stableFrames += 1;
+        } else {
+          stableFrames = 0;
+        }
+        lastAnchorY = curAnchorY;
+        if (performance.now() - startTs < 480 && stableFrames < 4) {
+          settleRafId = requestAnimationFrame(step);
+        } else {
+          settleRafId = null;
+        }
+      };
+      settleRafId = requestAnimationFrame(step);
+    };
+
+    const timeScale = chart?.timeScale();
+    try {
+      timeScale?.subscribeVisibleLogicalRangeChange(scheduleSync);
+    } catch {
+      // ignore
+    }
+
+    const onContainerMove = () => scheduleSync();
+    const onContainerInteractEnd = () => startSettleBurst();
+    if (container) {
+      container.addEventListener('pointermove', onContainerMove, { passive: true });
+      container.addEventListener('touchmove', onContainerMove, { passive: true });
+      container.addEventListener('wheel', onContainerInteractEnd, { passive: true });
+      container.addEventListener('pointerup', onContainerInteractEnd, { passive: true });
+      container.addEventListener('touchend', onContainerInteractEnd, { passive: true });
+      container.addEventListener('pointercancel', onContainerInteractEnd, { passive: true });
+    }
+
+    let ro: ResizeObserver | null = null;
+    if (container && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(scheduleSync);
+      ro.observe(container);
+    }
 
     return () => {
-      cancelAnimationFrame(rafId);
+      try {
+        timeScale?.unsubscribeVisibleLogicalRangeChange(scheduleSync);
+      } catch {
+        // ignore
+      }
+      if (container) {
+        container.removeEventListener('pointermove', onContainerMove);
+        container.removeEventListener('touchmove', onContainerMove);
+        container.removeEventListener('wheel', onContainerInteractEnd);
+        container.removeEventListener('pointerup', onContainerInteractEnd);
+        container.removeEventListener('touchend', onContainerInteractEnd);
+        container.removeEventListener('pointercancel', onContainerInteractEnd);
+      }
+      ro?.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (settleRafId !== null) cancelAnimationFrame(settleRafId);
     };
-  }, [ord?.id, ord?.status, ord?.side, ord?.lots, ord?.decimals, draftValues, passiveOrders, priceScaleWidth, priceDecimals, bottomOffset, currency, isDarkTheme, orderLineStyle, isDraftEntryDraggable, isNewDraftOrder, syncDomPositions]);
+  }, [ord?.id, ord?.status, ord?.side, ord?.lots, ord?.decimals, draftValues, passiveOrders, livePrice, priceScaleWidth, priceDecimals, bottomOffset, currency, isDarkTheme, orderLineStyle, isDraftEntryDraggable, isNewDraftOrder, syncDomPositions, chartRef, containerRef, seriesRef]);
 
   const emitLiveDraftUpdate = useCallback(
     (targetOrd: BacktestPosition, target: DragTarget, nextPrice: number) => {

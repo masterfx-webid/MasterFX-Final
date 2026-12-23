@@ -165,25 +165,36 @@ export const ChartEconomicMarkersOverlay: React.FC<ChartEconomicMarkersOverlayPr
         const timeScale = chart.timeScale();
         const gran = Math.max(1, granularityRef.current || 300);
 
+        const vr = (timeScale as any).getVisibleLogicalRange?.();
+        let timeAffine: { i0: number; x0: number; barSpacing: number } | null = null;
+        if (vr && typeof vr.from === 'number' && typeof vr.to === 'number' && vr.to - vr.from >= 1) {
+          const span = vr.to - vr.from;
+          const i0 = Math.floor(vr.from + span * 0.2);
+          const i1 = Math.floor(vr.from + span * 0.8);
+          if (i1 > i0) {
+            const x0 = timeScale.logicalToCoordinate(i0 as any);
+            const x1 = timeScale.logicalToCoordinate(i1 as any);
+            if (typeof x0 === 'number' && typeof x1 === 'number' && Number.isFinite(x0) && Number.isFinite(x1)) {
+              const bs = (x1 - x0) / (i1 - i0);
+              if (Math.abs(bs) > 0.0001) timeAffine = { i0, x0, barSpacing: bs };
+            }
+          }
+        }
+
         const getCoordAtIndex = (idx: number): number | null => {
+          if (timeAffine) {
+            return timeAffine.x0 + (idx - timeAffine.i0) * timeAffine.barSpacing;
+          }
           const c = activeCandles[idx];
           if (!c) return null;
-          const direct = timeScale.timeToCoordinate(c.time as UTCTimestamp);
-          if (typeof direct === 'number' && Number.isFinite(direct)) return direct;
           const logical = timeScale.logicalToCoordinate(idx as any);
           if (typeof logical === 'number' && Number.isFinite(logical)) return logical;
+          const direct = timeScale.timeToCoordinate(c.time as UTCTimestamp);
+          if (typeof direct === 'number' && Number.isFinite(direct)) return direct;
           return null;
         };
 
-        let barSpacing = Number((timeScale.options() as any)?.barSpacing) || 8;
-        if (activeCandles.length >= 2) {
-          const lastIdx = activeCandles.length - 1;
-          const x1 = getCoordAtIndex(lastIdx);
-          const x0 = getCoordAtIndex(lastIdx - 1);
-          if (x1 !== null && x0 !== null && Math.abs(x1 - x0) > 0.05) {
-            barSpacing = Math.abs(x1 - x0);
-          }
-        }
+        const barSpacing = timeAffine ? Math.abs(timeAffine.barSpacing) : 8;
 
         const firstCandle = activeCandles[0];
         const lastCandle = activeCandles[activeCandles.length - 1];
@@ -261,7 +272,7 @@ export const ChartEconomicMarkersOverlay: React.FC<ChartEconomicMarkersOverlayPr
             prev.every(
               (p, idx) =>
                 p.key === nextClusters[idx].key &&
-                Math.abs(p.x - nextClusters[idx].x) < 0.08
+                Math.abs(p.x - nextClusters[idx].x) < 0.5
             )
           ) {
             return prev;
@@ -313,7 +324,6 @@ export const ChartEconomicMarkersOverlay: React.FC<ChartEconomicMarkersOverlayPr
       const handleRangeChange = () => scheduleRecompute();
       try {
         timeScale.subscribeVisibleLogicalRangeChange(handleRangeChange);
-        timeScale.subscribeVisibleTimeRangeChange(handleRangeChange);
       } catch {
         // ignore if chart already disposed
       }
@@ -330,7 +340,6 @@ export const ChartEconomicMarkersOverlay: React.FC<ChartEconomicMarkersOverlayPr
       return () => {
         try {
           timeScale.unsubscribeVisibleLogicalRangeChange(handleRangeChange);
-          timeScale.unsubscribeVisibleTimeRangeChange(handleRangeChange);
         } catch {
           // ignore if chart already disposed
         }
@@ -367,14 +376,15 @@ export const ChartEconomicMarkersOverlay: React.FC<ChartEconomicMarkersOverlayPr
               {showVerticalLine && (
                 <div
                   aria-hidden="true"
-                  className="absolute top-0 w-0 pointer-events-none -translate-x-1/2"
+                  className="absolute top-0 left-0 w-0 pointer-events-none"
                   style={{
-                    left: `${cluster.x}px`,
+                    transform: `translate3d(${cluster.x}px, 0, 0) translateX(-50%)`,
                     bottom: `${verticalLineBottom}px`,
                     borderLeftWidth: isSelected ? '1.5px' : '1px',
                     borderLeftStyle: verticalLineStyle,
                     borderLeftColor: verticalLineColor,
                     opacity: isSelected ? 0.92 : 0.52,
+                    willChange: 'transform',
                   }}
                 />
               )}
@@ -389,10 +399,11 @@ export const ChartEconomicMarkersOverlay: React.FC<ChartEconomicMarkersOverlayPr
                 title={titleText}
                 aria-label={titleText}
                 style={{
-                  left: `${cluster.x}px`,
+                  transform: `translate3d(${cluster.x}px, 0, 0) translateX(-50%)`,
                   bottom: `${markerBottom}px`,
+                  willChange: 'transform',
                 }}
-                className={`pointer-events-auto absolute -translate-x-1/2 h-[22px] min-w-[24px] px-1 rounded-md flex items-center justify-center cursor-pointer transition-colors active:scale-90 fintech-chip ${
+                className={`pointer-events-auto absolute left-0 h-[22px] min-w-[24px] px-1 rounded-md flex items-center justify-center cursor-pointer transition-colors active:scale-90 fintech-chip ${
                   isSelected
                     ? 'text-[#ea580c] dark:text-[#fb923c]'
                     : ''

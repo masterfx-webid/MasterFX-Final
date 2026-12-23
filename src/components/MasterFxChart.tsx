@@ -11716,10 +11716,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       } catch {
         // ignore
       }
-      try {
-        syncSpreadPriceLineRef.current?.();
-      } catch {
-        // ignore
+      if (!isUserDraggingRef.current) {
+        try {
+          syncSpreadPriceLineRef.current?.();
+        } catch {
+          // ignore
+        }
       }
       try {
         smcOverlayRenderRef.current?.();
@@ -12174,7 +12176,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           } catch {
             // ignore
           }
-          updatePriceBadgePosition();
+          schedulePriceBadgeSync();
         } catch {
           // ignore
         }
@@ -12246,7 +12248,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const handlePointerMove = (e: PointerEvent) => {
         if (e.buttons > 0 || isUserDraggingRef.current) {
           lastUserInteractAtMsRef.current = Date.now();
-          updatePriceBadgePosition();
+          schedulePriceBadgeSync();
         }
         if (
           chartPanOrigin &&
@@ -12300,7 +12302,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
       const handleTouchMoveSync = (te: TouchEvent) => {
         lastUserInteractAtMsRef.current = Date.now();
-        updatePriceBadgePosition();
+        schedulePriceBadgeSync();
         if (
           (te.target as HTMLElement | null)?.closest(
             'button, input, textarea, select, form, #drawing_floating_toolbar, #favorite_drawing_tools_bar'
@@ -12429,14 +12431,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         ) {
           setDrawingToolbarVisible(false);
         }
-        updatePriceBadgePosition();
+        schedulePriceBadgeSync();
         scheduleVerticalSettleSync();
       };
 
       const handleDblClick = () => {
         hasUserAdjustedZoomRef.current = false;
         lastUserInteractAtMsRef.current = Date.now();
-        updatePriceBadgePosition();
+        schedulePriceBadgeSync();
         scheduleVerticalSettleSync();
       };
 
@@ -12480,7 +12482,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         spreadPriceLineRef.current = null;
         spreadLineStateRef.current = null;
       };
-    }, [updatePriceBadgePosition]);
+    }, [updatePriceBadgePosition, schedulePriceBadgeSync]);
 
     // Helper to compute / transform sanitized candles for active chart type
     const getTransformedCandles = useCallback(
@@ -14361,9 +14363,18 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
       syncMeasuredContainerSize();
 
+      let hadKramatFlowPixels = false;
       const paintKramatFlow = (animTimeMs?: number) => {
         const flowCanvas = kramatFlowCanvasRef.current;
         if (!flowCanvas) return;
+        const batches = kramatFlowBatchesRef.current;
+        if (!batches || batches.length === 0) {
+          if (!hadKramatFlowPixels) return;
+          hadKramatFlowPixels = false;
+          const flowCtx = flowCanvas.getContext('2d');
+          flowCtx?.clearRect(0, 0, flowCanvas.width, flowCanvas.height);
+          return;
+        }
         const width = containerSizeRef.current.cssWidth;
         const height = containerSizeRef.current.cssHeight;
         if (width <= 0 || height <= 0) return;
@@ -14380,11 +14391,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         const flowCtx = flowCanvas.getContext('2d');
         if (!flowCtx) return;
-        const batches = kramatFlowBatchesRef.current;
-        if (!batches || batches.length === 0) {
-          flowCtx.clearRect(0, 0, targetW, targetH);
-          return;
-        }
+        hadKramatFlowPixels = true;
         renderKramatFlowLayer(flowCtx, width, height, batches, animTimeMs);
       };
 
@@ -14447,23 +14454,50 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const outFlowBatches: KramatFlowPolygonBatch[] = [];
 
         if (currentSettings?.enabled && currentData) {
-          const activeSmcIds = getActiveSmcLayerIds(currentSettings);
-          const hiddenSmcSet = new Set(currentSettings.hiddenLayerIds || []);
-          const visibleSmcIds = hideIndicatorsRef.current
-            ? []
-            : activeSmcIds.filter((id) => !hiddenSmcSet.has(id));
-          const unifiedTopToBottom = getUnifiedLayerTokens(
-            currentSettings.layerOrder,
-            activeSmcIds,
-            penStrokesRef.current.map((s) => s.id)
-          );
-          const { smcCanvasTokens } = splitRenderStacks(unifiedTopToBottom, visibleSmcIds);
-          const strokeById = new Map<string, PenStroke>(penStrokesRef.current.map((s) => [s.id, s]));
+          const curPenStrokes = penStrokesRef.current;
+          const curHiddenFlag = hideIndicatorsRef.current;
+          let metaCache = (render as any)._layerMetaCache as {
+            settings: typeof currentSettings;
+            penStrokes: typeof curPenStrokes;
+            hidden: boolean;
+            smcCanvasTokens: string[];
+            strokeById: Map<string, PenStroke>;
+            effectiveSmcSettings: typeof currentSettings;
+          } | undefined;
+          if (
+            !metaCache ||
+            metaCache.settings !== currentSettings ||
+            metaCache.penStrokes !== curPenStrokes ||
+            metaCache.hidden !== curHiddenFlag
+          ) {
+            const activeSmcIds = getActiveSmcLayerIds(currentSettings);
+            const hiddenSmcSet = new Set(currentSettings.hiddenLayerIds || []);
+            const visibleSmcIds = curHiddenFlag
+              ? []
+              : activeSmcIds.filter((id) => !hiddenSmcSet.has(id));
+            const unifiedTopToBottom = getUnifiedLayerTokens(
+              currentSettings.layerOrder,
+              activeSmcIds,
+              curPenStrokes.map((s) => s.id)
+            );
+            const { smcCanvasTokens } = splitRenderStacks(unifiedTopToBottom, visibleSmcIds);
+            const strokeById = new Map<string, PenStroke>(curPenStrokes.map((s) => [s.id, s]));
+            const effectiveSmcSettings = curHiddenFlag
+              ? { ...currentSettings, enabled: false }
+              : currentSettings;
+            metaCache = {
+              settings: currentSettings,
+              penStrokes: curPenStrokes,
+              hidden: curHiddenFlag,
+              smcCanvasTokens,
+              strokeById,
+              effectiveSmcSettings,
+            };
+            (render as any)._layerMetaCache = metaCache;
+          }
+          const { smcCanvasTokens, strokeById, effectiveSmcSettings } = metaCache;
           const smcAffine = getTimeScaleAffine(currentChart.timeScale());
           const smcDrawW = Math.max(0, width - rightMarginForSmc);
-          const effectiveSmcSettings = hideIndicatorsRef.current
-            ? { ...currentSettings, enabled: false }
-            : currentSettings;
 
           const liveTopHudClearance: SmcTopHudClearance | undefined =
             isPenDrawingActiveRef.current &&
@@ -14576,9 +14610,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
       try {
         chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange);
-        chart.timeScale().subscribeVisibleTimeRangeChange(onRangeChange);
-        // Crosshair move ONLY updates SMC overlay hover indicators, never re-renders pen drawings
-        chart.subscribeCrosshairMove(scheduledRender);
       } catch {
         // ignore subscription race
       }
@@ -14663,8 +14694,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         smcOverlayRenderRef.current = null;
         try {
           chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange);
-          chart.timeScale().unsubscribeVisibleTimeRangeChange(onRangeChange);
-          chart.unsubscribeCrosshairMove(scheduledRender);
         } catch {
           // ignore
         }

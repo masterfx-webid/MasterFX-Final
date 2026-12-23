@@ -666,6 +666,9 @@ export interface RenderSmcOverlayOptions {
   topHudClearance?: SmcTopHudClearance;
 }
 
+const smcTextWidthCache = new Map<string, number>();
+const MAX_SMC_TEXT_WIDTH_CACHE = 2400;
+
 export function renderSmcOverlay(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -913,15 +916,18 @@ export function renderSmcOverlay(
   };
   const timeAffine = computeTimeAffine();
   const logicalToX = (logical: number): number | null => {
+    if (timeAffine) {
+      return timeAffine.x0 + (logical - timeAffine.i0) * timeAffine.barSpacing;
+    }
     try {
       const native = timeScale.logicalToCoordinate(logical as any);
       if (native !== null && typeof native === 'number' && !isNaN(native)) {
         return native;
       }
     } catch {
-      // fallback to affine
+      // ignore
     }
-    return timeAffine ? timeAffine.x0 + (logical - timeAffine.i0) * timeAffine.barSpacing : null;
+    return null;
   };
 
   // Bar index + 10 / + 50 logical coordinate calculation for forward-projecting indicators
@@ -930,14 +936,17 @@ export function renderSmcOverlay(
   const barIndexPlus10X = logicalToX(barIndexPlus10Logical);
   const barIndexPlus50X = logicalToX(lastBarIndex + 50);
 
-  // Per-frame cache: shared timestamps across MA/BBMA/Rally/OB/FVG/Liq layers are projected once per frame
+  // Per-frame cache & monotonic candle cursor: O(1) amortized projection for sorted HTF/LTF series
   const xCache = new Map<number, number | null>();
+  let lastCandleSearchIdx = Math.max(0, lastBarIndex);
+  const firstTime = firstCandle.time;
+  const lastTime = lastCandle.time;
 
-  // Authoritative coordinate converter: perfectly locked to Lightweight Charts internal TimeScale
-  // Eliminates 1-frame lag, visual jitter, and coordinate drift during drag/zoom/kinetic scroll
+  // Authoritative O(1) affine + monotonic search coordinate converter locked to Lightweight Charts TimeScale
   const getX = (time: number): number | null => {
-    if (xCache.has(time)) {
-      return xCache.get(time)!;
+    const cached = xCache.get(time);
+    if (cached !== undefined) {
+      return cached;
     }
     const result = computeX(time);
     xCache.set(time, result);
@@ -946,123 +955,132 @@ export function renderSmcOverlay(
 
   const computeX = (time: number): number | null => {
     try {
-      if (!candles || candles.length === 0) return null;
+      const len = candles.length;
+      if (len === 0) return null;
 
-      // 1. Direct TimeScale lookup from Lightweight Charts engine
-      // This is the authoritative native API in Lightweight Charts.
-      // If the candle exists in the series, this returns its exact pixel center.
+      // Fast path with linear timeScale affine (eliminates 3x internal binary searches per MTF point)
+      if (timeAffine) {
+        if (time > lastTime) {
+          return timeAffine.x0 + (lastBarIndex + (time - lastTime) / gran - timeAffine.i0) * timeAffine.barSpacing;
+        }
+        if (time < firstTime) {
+          return timeAffine.x0 + (-(firstTime - time) / gran - timeAffine.i0) * timeAffine.barSpacing;
+        }
+        if (time === lastTime) {
+          return timeAffine.x0 + (lastBarIndex - timeAffine.i0) * timeAffine.barSpacing;
+        }
+        if (time === firstTime) {
+          return timeAffine.x0 + (0 - timeAffine.i0) * timeAffine.barSpacing;
+        }
+
+        // Monotonic cursor fast check (O(1) for sequential BBMA / MA / Kramat / ObOs / Rally points)
+        let leftIdx = -1;
+        let hint = lastCandleSearchIdx;
+        if (hint >= 0 && hint < len) {
+          if (candles[hint].time === time) {
+            leftIdx = hint;
+          } else if (hint + 1 < len && candles[hint].time < time && candles[hint + 1].time > time) {
+            leftIdx = hint;
+          } else if (hint + 1 < len && candles[hint + 1].time === time) {
+            leftIdx = hint + 1;
+          } else if (hint + 2 < len && candles[hint + 1].time < time && candles[hint + 2].time >= time) {
+            leftIdx = candles[hint + 2].time === time ? hint + 2 : hint + 1;
+          } else if (hint > 0 && candles[hint - 1].time === time) {
+            leftIdx = hint - 1;
+          } else if (hint > 0 && candles[hint - 1].time < time && candles[hint].time > time) {
+            leftIdx = hint - 1;
+          }
+        }
+
+        if (leftIdx === -1) {
+          let low = 0;
+          let high = len - 1;
+          leftIdx = 0;
+          while (low <= high) {
+            const mid = (low + high) >> 1;
+            if (candles[mid].time <= time) {
+              leftIdx = mid;
+              low = mid + 1;
+            } else {
+              high = mid - 1;
+            }
+          }
+        }
+        lastCandleSearchIdx = leftIdx;
+
+        const c1 = candles[leftIdx];
+        let logical = leftIdx;
+        if (c1.time !== time && leftIdx < len - 1) {
+          const c2 = candles[leftIdx + 1];
+          const span = c2.time - c1.time;
+          if (span > 0) {
+            const frac =
+              span <= gran * 1.5
+                ? Math.max(0, Math.min(1, (time - c1.time) / span))
+                : Math.max(0, Math.min(1, (time - c1.time) / gran));
+            logical = leftIdx + frac;
+          }
+        }
+        return timeAffine.x0 + (logical - timeAffine.i0) * timeAffine.barSpacing;
+      }
+
+      // Fallback to native API when affine cannot be computed
       const direct = timeScale.timeToCoordinate(time as UTCTimestamp);
       if (direct !== null && typeof direct === 'number' && !isNaN(direct)) {
         return direct;
       }
-
-      // 2. Beyond last candle: project forward into future bars
-      if (time > lastCandle.time) {
-        const barsAfter = (time - lastCandle.time) / gran;
-        const futureLogical = (candles.length - 1) + barsAfter;
-        const directFutureCoord = logicalToX(futureLogical);
-        if (directFutureCoord !== null && typeof directFutureCoord === 'number' && !isNaN(directFutureCoord)) {
-          return directFutureCoord;
-        }
-
-        const lastCoord = timeScale.timeToCoordinate(lastCandle.time as UTCTimestamp) ??
-          logicalToX(lastBarIndex);
-        if (lastCoord !== null && typeof lastCoord === 'number' && !isNaN(lastCoord)) {
-          let barSpacing = timeAffine?.barSpacing ?? 8;
-          const nextLogCoord = logicalToX(lastBarIndex + 1);
-          if (nextLogCoord !== null && typeof nextLogCoord === 'number' && !isNaN(nextLogCoord)) {
-            barSpacing = Math.max(1, nextLogCoord - lastCoord);
-          } else if (candles.length >= 2) {
-            const prevCoord = timeScale.timeToCoordinate(candles[candles.length - 2].time as UTCTimestamp);
-            if (prevCoord !== null && typeof prevCoord === 'number' && !isNaN(prevCoord)) {
-              barSpacing = Math.max(1, lastCoord - prevCoord);
-            }
-          }
-          return lastCoord + barsAfter * barSpacing;
-        }
-      }
-
-      // 3. Before first candle: project backward into past bars
-      if (time < firstCandle.time) {
-        const barsBefore = (firstCandle.time - time) / gran;
-        const pastCoord = logicalToX(-barsBefore);
-        if (pastCoord !== null && typeof pastCoord === 'number' && !isNaN(pastCoord)) {
-          return pastCoord;
-        }
-
-        const firstCoord = timeScale.timeToCoordinate(firstCandle.time as UTCTimestamp) ??
-          logicalToX(0);
-        if (firstCoord !== null && typeof firstCoord === 'number' && !isNaN(firstCoord)) {
-          let barSpacing = timeAffine?.barSpacing ?? 8;
-          if (candles.length >= 2) {
-            const nextCoord = timeScale.timeToCoordinate(candles[1].time as UTCTimestamp);
-            if (nextCoord !== null && typeof nextCoord === 'number' && !isNaN(nextCoord)) {
-              barSpacing = Math.max(2, nextCoord - firstCoord);
-            }
-          }
-          return firstCoord - barsBefore * barSpacing;
-        }
-      }
-
-      // 4. Binary search for exact candle or sub-bar linear interpolation between neighboring candles
-      let low = 0;
-      let high = candles.length - 1;
-      let leftIdx = 0;
-
-      while (low <= high) {
-        const mid = (low + high) >> 1;
-        if (candles[mid].time <= time) {
-          leftIdx = mid;
-          low = mid + 1;
-        } else {
-          high = mid - 1;
-        }
-      }
-
-      const c1 = candles[leftIdx];
-      if (c1.time === time) {
-        const matchCoord = timeScale.timeToCoordinate(c1.time as UTCTimestamp);
-        if (matchCoord !== null && typeof matchCoord === 'number' && !isNaN(matchCoord)) {
-          return matchCoord;
-        }
-        const logCoord = logicalToX(leftIdx);
-        if (logCoord !== null && typeof logCoord === 'number' && !isNaN(logCoord)) {
-          return logCoord;
-        }
-      }
-
-      const c2 = leftIdx < candles.length - 1 ? candles[leftIdx + 1] : null;
-      if (c2 && c2.time > c1.time) {
-        const x1 = timeScale.timeToCoordinate(c1.time as UTCTimestamp) ??
-          logicalToX(leftIdx);
-        const x2 = timeScale.timeToCoordinate(c2.time as UTCTimestamp) ??
-          logicalToX(leftIdx + 1);
-        if (x1 !== null && x2 !== null && typeof x1 === 'number' && typeof x2 === 'number') {
-          const span = c2.time - c1.time;
-          const frac = span <= gran * 1.5
-            ? Math.max(0, Math.min(1, (time - c1.time) / span))
-            : Math.max(0, Math.min(1, (time - c1.time) / gran));
-          return x1 + frac * (x2 - x1);
-        }
-      }
-
-      const fallbackCoord = timeScale.timeToCoordinate(c1.time as UTCTimestamp) ??
-        logicalToX(leftIdx);
-      if (fallbackCoord !== null && typeof fallbackCoord === 'number' && !isNaN(fallbackCoord)) {
-        return fallbackCoord;
-      }
-
       return null;
     } catch {
       return null;
     }
   };
 
-  // Helper to convert price to Y coordinate
+  // Verified linear price affine for O(1) price -> Y conversion (falls back cleanly in log/percent scale)
+  let priceAffine: { p0: number; y0: number; slope: number } | null = null;
+  try {
+    const pRef1 = lastCandle.high;
+    const pRef2 = lastCandle.low !== pRef1 ? lastCandle.low : pRef1 * 1.001 + 0.0001;
+    const yRef1 = series.priceToCoordinate(pRef1);
+    const yRef2 = series.priceToCoordinate(pRef2);
+    if (
+      typeof yRef1 === 'number' &&
+      typeof yRef2 === 'number' &&
+      Number.isFinite(yRef1) &&
+      Number.isFinite(yRef2) &&
+      Math.abs(pRef2 - pRef1) > 1e-12
+    ) {
+      const slope = (yRef2 - yRef1) / (pRef2 - pRef1);
+      const pCheck = (pRef1 + pRef2) * 0.5 + (pRef2 - pRef1) * 0.37;
+      const yCheck = series.priceToCoordinate(pCheck);
+      const yPred = yRef1 + (pCheck - pRef1) * slope;
+      if (
+        typeof yCheck === 'number' &&
+        Number.isFinite(yCheck) &&
+        Math.abs(yCheck - yPred) < 0.15
+      ) {
+        priceAffine = { p0: pRef1, y0: yRef1, slope };
+      }
+    }
+  } catch {
+    priceAffine = null;
+  }
+
+  const yCache = priceAffine ? null : new Map<number, number | null>();
+
+  // Helper to convert price to Y coordinate (O(1) arithmetic when linear scale is active)
   const getY = (price: number): number | null => {
+    if (!Number.isFinite(price)) return null;
+    if (priceAffine) {
+      return priceAffine.y0 + (price - priceAffine.p0) * priceAffine.slope;
+    }
+    const cached = yCache!.get(price);
+    if (cached !== undefined) return cached;
     try {
-      return series.priceToCoordinate(price);
+      const v = series.priceToCoordinate(price);
+      yCache!.set(price, v);
+      return v;
     } catch {
+      yCache!.set(price, null);
       return null;
     }
   };
@@ -1078,6 +1096,20 @@ export function renderSmcOverlay(
     rightMargin = 74;
   }
   const maxRenderX = width - rightMargin;
+
+  const nativeMeasureText = ctx.measureText.bind(ctx);
+  ctx.measureText = ((text: string): TextMetrics => {
+    const cacheKey = `${ctx.font}|${text}`;
+    let w = smcTextWidthCache.get(cacheKey);
+    if (w === undefined) {
+      w = nativeMeasureText(text).width;
+      if (smcTextWidthCache.size >= MAX_SMC_TEXT_WIDTH_CACHE) {
+        smcTextWidthCache.clear();
+      }
+      smcTextWidthCache.set(cacheKey, w);
+    }
+    return { width: w } as TextMetrics;
+  }) as typeof ctx.measureText;
 
   ctx.save();
   try {
@@ -5194,10 +5226,19 @@ export function renderSmcOverlay(
 
           for (let i = loopStart; i < pts.length; i++) {
             const pt = pts[i];
+            const isBoundaryPt = i === loopStart || i === pts.length - 1 || pt.time >= bbmaVisEndTime;
 
             if (drawAnyLine) {
               const x = getX(pt.time);
               if (x !== null && Number.isFinite(x)) {
+                // Sub-pixel decimation when zoomed far out over long candle history (preserves boundaries & signals)
+                const skipSubPixelLine =
+                  !isBoundaryPt &&
+                  hasStarted &&
+                  lastDrawnX !== null &&
+                  isUltraZoomedOut &&
+                  Math.abs(x - lastDrawnX) < 0.85;
+                if (!skipSubPixelLine) {
                 const yT = drawBands ? getY(pt.topBb) : 0;
                 const yM = drawBands ? getY(pt.midBb) : 0;
                 const yL = drawBands ? getY(pt.lowBb) : 0;
@@ -5286,6 +5327,7 @@ export function renderSmcOverlay(
                   if (drawEma) {
                     lastYEma50 = yE50;
                   }
+                }
                 }
               }
             }
@@ -5994,17 +6036,24 @@ export function renderSmcOverlay(
         for (let i = loopStart; i < pts.length; i++) {
           const pt = pts[i];
           const x = getX(pt.time);
-          const y = getY(pt.value);
-          if (x !== null && y !== null && Number.isFinite(x) && Number.isFinite(y)) {
-            if (!hasStarted) {
-              path.moveTo(x, y);
-              hasStarted = true;
-            } else {
-              path.lineTo(x, y);
+          const isBoundary = i === loopStart || i === pts.length - 1 || (maHasVisRange && pt.time >= maVisEndTime);
+          if (x !== null && Number.isFinite(x)) {
+            if (!isBoundary && hasStarted && lastDrawnX !== null && barSpacing < 2.2 && Math.abs(x - lastDrawnX) < 0.85) {
+              if (maHasVisRange && pt.time > maVisEndTime) break;
+              continue;
             }
-            lastDrawnX = x;
-            lastDrawnY = y;
-            lastDrawnIdx = i;
+            const y = getY(pt.value);
+            if (y !== null && Number.isFinite(y)) {
+              if (!hasStarted) {
+                path.moveTo(x, y);
+                hasStarted = true;
+              } else {
+                path.lineTo(x, y);
+              }
+              lastDrawnX = x;
+              lastDrawnY = y;
+              lastDrawnIdx = i;
+            }
           }
           if (maHasVisRange && pt.time > maVisEndTime) {
             break;
@@ -7548,6 +7597,7 @@ export function renderSmcOverlay(
       }
     }
   } finally {
+    ctx.measureText = nativeMeasureText;
     ctx.restore();
   }
 }
