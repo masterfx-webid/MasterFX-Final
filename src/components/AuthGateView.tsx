@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, Eye, EyeOff, Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { authApi } from '../services/authService';
@@ -84,8 +84,9 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  // Live DB-backed server health state (used to auto-select an online server on login/register)
+  // Live DB-backed server health state (used silently to auto-select an online server on login/register)
   const [serverStatuses, setServerStatuses] = useState<ServerStatusItem[]>([]);
+  const lastStatusFetchMsRef = useRef<number>(0);
   const [autoBridgeServer, setAutoBridgeServer] = useState<MasterFxServerItem | null>(null);
 
   useEffect(() => {
@@ -95,23 +96,32 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   useEffect(() => {
     if (user || view !== 'auth') return;
     let active = true;
-    fetchServerStatuses(false)
-      .then((res) => {
-        if (active && Array.isArray(res?.servers)) {
-          setServerStatuses(res.servers);
-        }
-      })
-      .catch(() => {});
+
+    const loadStatuses = () => {
+      fetchServerStatuses(false)
+        .then((res) => {
+          if (active && Array.isArray(res?.servers)) {
+            setServerStatuses(res.servers);
+            lastStatusFetchMsRef.current = Date.now();
+          }
+        })
+        .catch(() => {});
+    };
+
+    loadStatuses();
+    const pollTimer = window.setInterval(loadStatuses, 15_000);
 
     const onUpdated = (evt: Event) => {
       const detail = (evt as CustomEvent<ServerStatusResponse>)?.detail;
       if (active && detail && Array.isArray(detail.servers)) {
         setServerStatuses(detail.servers);
+        lastStatusFetchMsRef.current = Date.now();
       }
     };
     window.addEventListener(SERVER_STATUS_UPDATED_EVENT, onUpdated);
     return () => {
       active = false;
+      window.clearInterval(pollTimer);
       window.removeEventListener(SERVER_STATUS_UPDATED_EVENT, onUpdated);
     };
   }, [user, view]);
@@ -120,7 +130,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     if (!Array.isArray(statuses) || statuses.length === 0) {
       return {
         mode: 'unknown' as const,
-        label: null as string | null,
         targetItem: null as MasterFxServerItem | null,
         shouldClearIframe: false,
       };
@@ -137,12 +146,11 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     if (savedIframe && isServerItemDown(savedStatus)) {
       const best = pickBestOnlineServer(statuses, [savedIframe.id]);
       if (!best) {
-        return { mode: 'all-down' as const, label: 'Semua server sedang down', targetItem: null, shouldClearIframe: false };
+        return { mode: 'all-down' as const, targetItem: null, shouldClearIframe: false };
       }
       if (best.serverId === 'home' || (hostId && best.serverId === hostId)) {
         return {
           mode: 'auto-switch' as const,
-          label: `Otomatis pakai ${best.label}`,
           targetItem: null,
           shouldClearIframe: true,
         };
@@ -151,29 +159,27 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       if (mapped) {
         return {
           mode: 'auto-switch' as const,
-          label: `Otomatis pakai ${mapped.label}`,
           targetItem: mapped,
           shouldClearIframe: false,
         };
       }
-      return { mode: 'auto-switch' as const, label: `Otomatis pakai ${best.label}`, targetItem: null, shouldClearIframe: true };
+      return { mode: 'auto-switch' as const, targetItem: null, shouldClearIframe: true };
     }
 
     // 2. Saved iframe server is online -> keep it
     if (savedIframe && savedStatus?.status === 'online') {
-      return { mode: 'online' as const, label: `${savedIframe.label} · Online`, targetItem: null, shouldClearIframe: false };
+      return { mode: 'online' as const, targetItem: null, shouldClearIframe: false };
     }
 
     // 3. Running on a production MasterFX host that is down -> auto-switch to healthiest online server
     if (hostId && isServerItemDown(hostStatus)) {
       const best = pickBestOnlineServer(statuses, [hostId]);
       if (!best) {
-        return { mode: 'all-down' as const, label: 'Semua server sedang down', targetItem: null, shouldClearIframe: false };
+        return { mode: 'all-down' as const, targetItem: null, shouldClearIframe: false };
       }
       const mapped = MASTERFX_SERVERS.find((s) => s.id === best.serverId) || null;
       return {
         mode: 'auto-switch' as const,
-        label: `Otomatis pakai ${best.label}`,
         targetItem: mapped,
         shouldClearIframe: false,
       };
@@ -181,29 +187,25 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
     // 4. Running on a healthy production host
     if (hostId && hostStatus?.status === 'online') {
-      return { mode: 'online' as const, label: `${hostStatus.label} · Online`, targetItem: null, shouldClearIframe: false };
+      return { mode: 'online' as const, targetItem: null, shouldClearIframe: false };
     }
 
-    // 5. Dev/preview host: show best available online server without forcing cross-origin switch
+    // 5. Dev/preview host: keep current origin unless explicitly down
     const best = pickBestOnlineServer(statuses, [], { allowHome: true });
     if (best) {
-      return { mode: 'online' as const, label: `Server aktif: ${best.label} · Online`, targetItem: null, shouldClearIframe: false };
+      return { mode: 'online' as const, targetItem: null, shouldClearIframe: false };
     }
     const anyDown = statuses.some((s) => isServerItemDown(s));
     if (anyDown) {
-      return { mode: 'all-down' as const, label: 'Semua server sedang down', targetItem: null, shouldClearIframe: false };
+      return { mode: 'all-down' as const, targetItem: null, shouldClearIframe: false };
     }
-    return { mode: 'unknown' as const, label: null, targetItem: null, shouldClearIframe: false };
+    return { mode: 'unknown' as const, targetItem: null, shouldClearIframe: false };
   }, []);
-
-  const serverDecision = useMemo(
-    () => computeServerDecision(serverStatuses),
-    [computeServerDecision, serverStatuses]
-  );
 
   const ensureOnlineServerAfterAuth = useCallback(async () => {
     let statuses = serverStatuses;
-    if (statuses.length === 0) {
+    const isStale = statuses.length === 0 || Date.now() - lastStatusFetchMsRef.current > 15_000;
+    if (isStale) {
       try {
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), 2500);
@@ -212,6 +214,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
         if (Array.isArray(res?.servers)) {
           statuses = res.servers;
           setServerStatuses(res.servers);
+          lastStatusFetchMsRef.current = Date.now();
         }
       } catch {
         return;
@@ -471,24 +474,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 >
                   Daftar
                 </button>
-              </div>
-            )}
-
-            {serverDecision.label && (
-              <div
-                className={`px-3 py-2 rounded-2xl border text-[11px] font-semibold flex items-center gap-2 ${
-                  serverDecision.mode === 'all-down'
-                    ? 'border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300'
-                    : 'border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/80 dark:bg-emerald-950/25 text-emerald-700 dark:text-emerald-300'
-                }`}
-              >
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    serverDecision.mode === 'all-down' ? 'bg-red-500' : 'bg-emerald-500'
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className="truncate">{serverDecision.label}</span>
               </div>
             )}
 

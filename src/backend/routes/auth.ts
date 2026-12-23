@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { getDatabaseStatus } from '../db/mysqlClient';
+import { getDatabaseHealthSummary } from '../db/mysqlClient';
 import {
   buildClearSessionCookie,
   buildSessionCookie,
@@ -12,6 +12,7 @@ import {
   findUserRowByEmailOrUsername,
   findUserRowById,
   getAuthenticatedUser,
+  getAuthenticatedUserDetailed,
   getClientIp,
   getPlatformSettings,
   hasAnyAdmin,
@@ -22,6 +23,7 @@ import {
   logAudit,
   mapDbUserToAuthUser,
   recordFailedAttempt,
+  refreshSessionIfExpiringSoon,
   revokeSessionToken,
   updateUserRecord,
   verifyPassword,
@@ -65,24 +67,42 @@ export async function handleGetPublicAppConfig(req: Request, env?: Env): Promise
 
 // GET /api/auth/status
 export async function handleAuthStatus(req: Request, env?: Env): Promise<Response> {
-  const [hasAdmin, settings, dbStatus, auth] = await Promise.all([
-    hasAnyAdmin(env),
+  const [hasAdmin, settings, dbStatus, authResult] = await Promise.all([
+    hasAnyAdmin(env).catch(() => false),
     getPlatformSettings(env),
-    getDatabaseStatus(env),
-    getAuthenticatedUser(req, env),
+    getDatabaseHealthSummary(env),
+    getAuthenticatedUserDetailed(req, env),
   ]);
 
-  return authJson(req, {
-    status: 'success',
-    data: {
-      needsAdminSetup: !hasAdmin,
-      allowRegistration: settings.authPolicy.allowRegistration,
-      dbEngine: dbStatus.engine,
-      dbConnected: dbStatus.connected,
-      authenticated: Boolean(auth),
-      user: auth ? auth.user : null,
+  let setCookie: string | undefined;
+  if (authResult.auth && authResult.auth.source === 'cookie') {
+    const renewal = await refreshSessionIfExpiringSoon(
+      env,
+      authResult.auth,
+      settings.authPolicy.sessionTtlHours
+    );
+    if (renewal.renewed) {
+      setCookie = buildSessionCookie(authResult.auth.token, renewal.maxAgeSeconds, req);
+    }
+  }
+
+  return authJson(
+    req,
+    {
+      status: 'success',
+      data: {
+        needsAdminSetup: !hasAdmin,
+        allowRegistration: settings.authPolicy.allowRegistration,
+        dbEngine: dbStatus.engine,
+        dbConnected: dbStatus.connected,
+        authenticated: Boolean(authResult.auth),
+        sessionCheckError: authResult.transientError,
+        user: authResult.auth ? authResult.auth.user : null,
+      },
     },
-  });
+    200,
+    setCookie
+  );
 }
 
 // POST /api/auth/bootstrap-admin (one-time first-run claim when zero admins exist)

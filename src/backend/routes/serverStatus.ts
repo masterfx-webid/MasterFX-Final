@@ -1,5 +1,5 @@
 import type { Env, ExecutionContext } from '../types';
-import { getMysqlPool } from '../db/mysqlClient';
+import { getMysqlPool, loadFallbackState, saveFallbackState } from '../db/mysqlClient';
 import { errorResponse, isNodeRuntime, jsonResponse } from '../utils';
 
 export type ServerId = 'home' | 'server-1' | 'server-2' | 'server-3' | 'server-4';
@@ -137,7 +137,7 @@ let monitorRunning = false;
 let monitorTick = 0;
 
 export function resolveServerIdFromHostname(hostname: string | null | undefined): ServerId {
-  const clean = String(hostname || '').trim().toLowerCase();
+  const clean = String(hostname || '').trim().toLowerCase().replace(/^www\./, '');
   const matched = SERVER_TARGETS.find((t) => t.probeHost === clean);
   return matched ? matched.id : 'home';
 }
@@ -180,13 +180,21 @@ function detectRateLimitOrQuotaText(rawText: string): boolean {
   const text = rawText.toLowerCase();
   return (
     text.includes('temporarily rate limited') ||
+    text.includes('rate limit') ||
+    text.includes('too many requests') ||
     text.includes('error 1027') ||
     text.includes('code":1027') ||
+    text.includes('error 1101') ||
+    text.includes('error 1102') ||
     text.includes('exceeded the daily') ||
     text.includes('daily request limit') ||
     text.includes('exceeded resource') ||
-    text.includes('kredit habis') ||
-    text.includes('worker exceeded')
+    text.includes('exceeded cpu') ||
+    text.includes('exceeded memory') ||
+    text.includes('worker threw exception') ||
+    text.includes('worker exceeded') ||
+    text.includes('quota exceeded') ||
+    text.includes('kredit habis')
   );
 }
 
@@ -251,7 +259,10 @@ export async function upsertServerStatusToDb(
 
   try {
     const pool = await getMysqlPool(env);
-    if (!pool) return false;
+    if (!pool) {
+      await persistServerStatusesFallback(env);
+      return false;
+    }
     await ensureServerStatusTable(pool);
     const nowIso = new Date().toISOString();
     const nowMysql = toMysqlDateTimeUtc(nowIso);
@@ -274,7 +285,23 @@ export async function upsertServerStatusToDb(
     lastDbSyncAtIso = nowIso;
     return true;
   } catch {
+    await persistServerStatusesFallback(env);
     return false;
+  }
+}
+
+async function persistServerStatusesFallback(env?: Env): Promise<void> {
+  try {
+    const state = await loadFallbackState(env);
+    const next: Record<string, ServerStatusRecord> = {};
+    for (const [id, rec] of memoryStatusMap.entries()) {
+      next[id] = rec;
+    }
+    state.serverStatuses = next;
+    await saveFallbackState(env);
+    lastDbSyncAtIso = new Date().toISOString();
+  } catch {
+    // ignore fallback persistence errors
   }
 }
 
@@ -289,7 +316,10 @@ async function upsertManyServerStatusesToDb(
   }
   try {
     const pool = await getMysqlPool(env);
-    if (!pool) return false;
+    if (!pool) {
+      await persistServerStatusesFallback(env);
+      return false;
+    }
     await ensureServerStatusTable(pool);
     await Promise.all(
       records.map((rec) =>
@@ -314,6 +344,7 @@ async function upsertManyServerStatusesToDb(
     lastDbSyncAtIso = nowIso;
     return true;
   } catch {
+    await persistServerStatusesFallback(env);
     return false;
   }
 }
@@ -363,6 +394,38 @@ async function readServerStatusesFromDb(env?: Env): Promise<{
     }
   } catch {
     // fall through to in-memory mirror
+  }
+
+  if (memoryStatusMap.size === 0) {
+    try {
+      const state = await loadFallbackState(env);
+      const saved = state?.serverStatuses;
+      if (saved && typeof saved === 'object') {
+        for (const [key, val] of Object.entries(saved)) {
+          const id = String(key || '').trim() as ServerId;
+          if (!SERVER_ID_ORDER.has(id) || !val || typeof val !== 'object') continue;
+          const isDown = Boolean((val as any).isDown || (val as any).status === 'down' || (val as any).creditExhausted);
+          memoryStatusMap.set(id, {
+            serverId: id,
+            label: getServerLabelById(id),
+            status: isDown ? 'down' : (val as any).status === 'online' ? 'online' : 'unknown',
+            isDown,
+            creditExhausted: Boolean((val as any).creditExhausted),
+            remainingCount: toNullableInt((val as any).remainingCount),
+            usedCount: toNullableInt((val as any).usedCount),
+            quotaLimit: toNullableInt((val as any).quotaLimit),
+            remainingPercent: toNullablePercent((val as any).remainingPercent),
+            httpStatus: toNullableInt((val as any).httpStatus),
+            reason: String((val as any).reason || (isDown ? 'Down' : 'Normal')),
+            latencyMs: toNullableInt((val as any).latencyMs),
+            checkedAt: String((val as any).checkedAt || new Date().toISOString()),
+            updatedAt: String((val as any).updatedAt || (val as any).checkedAt || new Date().toISOString()),
+          });
+        }
+      }
+    } catch {
+      // ignore fallback read errors
+    }
   }
 
   const fallback = Array.from(memoryStatusMap.values()).sort(
@@ -435,9 +498,28 @@ async function probeSingleServer(
       };
     }
 
+    const trimmedText = rawText.trim();
+    if (!trimmedText) {
+      return {
+        serverId: target.id,
+        label: target.label,
+        status: 'down',
+        isDown: true,
+        creditExhausted: true,
+        remainingCount: 0,
+        usedCount: null,
+        quotaLimit: null,
+        remainingPercent: 0,
+        httpStatus,
+        reason: 'Server blank / down',
+        latencyMs,
+        checkedAt,
+      };
+    }
+
     let json: Record<string, any> | null = null;
     try {
-      json = JSON.parse(rawText);
+      json = JSON.parse(trimmedText);
     } catch {
       return {
         serverId: target.id,
@@ -450,7 +532,26 @@ async function probeSingleServer(
         quotaLimit: null,
         remainingPercent: isQuotaText ? 0 : null,
         httpStatus,
-        reason: isQuotaText ? 'Kredit habis' : 'Down',
+        reason: isQuotaText ? 'Kredit habis' : 'Server blank / down',
+        latencyMs,
+        checkedAt,
+      };
+    }
+
+    if (!json || typeof json !== 'object' || json.ok === false) {
+      const jsonQuota = isQuotaText || isUsageCreditExhausted(json);
+      return {
+        serverId: target.id,
+        label: target.label,
+        status: 'down',
+        isDown: true,
+        creditExhausted: jsonQuota,
+        remainingCount: jsonQuota ? 0 : null,
+        usedCount: toNullableInt(json?.usedCount),
+        quotaLimit: toNullableInt(json?.quotaLimit),
+        remainingPercent: jsonQuota ? 0 : null,
+        httpStatus,
+        reason: jsonQuota ? 'Kredit habis' : 'Server down',
         latencyMs,
         checkedAt,
       };
@@ -566,7 +667,14 @@ export async function probeAllAndPersistServerStatuses(
   savedToMysql: boolean;
 }> {
   const probed = await Promise.all(
-    SERVER_TARGETS.map((target) => probeSingleServer(target, Boolean(options.forceRefresh)))
+    SERVER_TARGETS.map((target) => {
+      const prev = memoryStatusMap.get(target.id);
+      const isLowCreditOrDown =
+        Boolean(prev?.isDown) ||
+        (prev?.remainingPercent !== null && prev?.remainingPercent !== undefined && prev.remainingPercent <= 5) ||
+        (prev?.remainingCount !== null && prev?.remainingCount !== undefined && prev.remainingCount <= 5000);
+      return probeSingleServer(target, Boolean(options.forceRefresh) || isLowCreditOrDown);
+    })
   );
   lastBulkProbeAtMs = Date.now();
   const savedToMysql = await upsertManyServerStatusesToDb(probed, env);

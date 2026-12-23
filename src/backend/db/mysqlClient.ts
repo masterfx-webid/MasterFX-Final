@@ -195,6 +195,7 @@ export interface LocalFallbackState {
   announcements: AppAnnouncement[];
   auditLogs: AuditLogEntry[];
   userStates: Record<string, LocalUserStateRecord>;
+  serverStatuses?: Record<string, any>;
 }
 
 interface ResolvedMysqlConfig {
@@ -690,6 +691,7 @@ function defaultFallbackState(): LocalFallbackState {
     ],
     auditLogs: [],
     userStates: {},
+    serverStatuses: {},
   };
 }
 
@@ -733,6 +735,10 @@ function normalizeParsedFallbackState(parsed: any): LocalFallbackState {
     userStates:
       parsed?.userStates && typeof parsed.userStates === 'object' && !Array.isArray(parsed.userStates)
         ? parsed.userStates
+        : {},
+    serverStatuses:
+      parsed?.serverStatuses && typeof parsed.serverStatuses === 'object' && !Array.isArray(parsed.serverStatuses)
+        ? parsed.serverStatuses
         : {},
   };
 }
@@ -810,6 +816,27 @@ export async function saveFallbackState(env?: Env): Promise<void> {
   }
 }
 
+export async function getDatabaseHealthSummary(env?: Env): Promise<{
+  engine: 'mysql' | 'local-fallback';
+  configured: boolean;
+  connected: boolean;
+}> {
+  const cfg = resolveMysqlConfig(env);
+  if (!cfg.configured) {
+    return { engine: 'local-fallback', configured: false, connected: false };
+  }
+  const activePool =
+    mysqlPool && mysqlAvailable
+      ? mysqlPool
+      : !isNodeRuntime()
+        ? await getMysqlPool(env)
+        : null;
+  if (activePool && mysqlAvailable) {
+    return { engine: 'mysql', configured: true, connected: true };
+  }
+  return { engine: 'local-fallback', configured: true, connected: false };
+}
+
 export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> {
   const cfg = resolveMysqlConfig(env);
   const activePool =
@@ -877,6 +904,7 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
       { name: 'mfx_announcements', rowCount: state.announcements.length },
       { name: 'mfx_audit_logs', rowCount: state.auditLogs.length },
       { name: 'mfx_user_state', rowCount: Object.keys(state.userStates || {}).length },
+      { name: 'mfx_server_status', rowCount: Object.keys(state.serverStatuses || {}).length },
     ],
   };
 }

@@ -3,6 +3,7 @@ import type { Env } from '../types';
 import {
   getMysqlPool,
   loadFallbackState,
+  resolveMysqlConfig,
   saveFallbackState,
   type LocalUserRecord,
 } from '../db/mysqlClient';
@@ -241,8 +242,13 @@ export function parseCookieHeader(cookieHeader: string | null): Record<string, s
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    if (key) out[key] = decodeURIComponent(val);
+    const rawVal = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(rawVal);
+    } catch {
+      out[key] = rawVal;
+    }
   }
   return out;
 }
@@ -864,17 +870,93 @@ export async function revokeAllUserSessions(env: Env | undefined, userId: string
   return count;
 }
 
-export async function getAuthenticatedUser(
+export interface AuthCheckResult {
+  auth: { user: AuthUser; token: string; source: 'bearer' | 'cookie'; expiresAtMs?: number } | null;
+  transientError: boolean;
+}
+
+function mapVerifiedPayloadToUser(verified: SignedSessionPayload): AuthUser {
+  const createdIso = new Date(verified.iat).toISOString();
+  return {
+    id: verified.uid,
+    username: verified.u,
+    email: verified.em,
+    fullName: verified.fn,
+    role: verified.r,
+    status: verified.st,
+    avatarUrl: verified.av,
+    bio: verified.bio,
+    phone: verified.ph,
+    country: verified.co,
+    emailVerified: Boolean(verified.ev),
+    lastLoginAt: createdIso,
+    createdAt: createdIso,
+    updatedAt: createdIso,
+  };
+}
+
+export async function refreshSessionIfExpiringSoon(
+  env: Env | undefined,
+  auth: { user: AuthUser; token: string; source: 'bearer' | 'cookie'; expiresAtMs?: number },
+  ttlHours: number
+): Promise<{ renewed: boolean; maxAgeSeconds: number }> {
+  const totalMs = Math.max(3600, Math.floor(ttlHours * 3600)) * 1000;
+  const now = Date.now();
+  const remainingMs = typeof auth.expiresAtMs === 'number' ? auth.expiresAtMs - now : totalMs;
+  if (remainingMs > totalMs * 0.5) {
+    return { renewed: false, maxAgeSeconds: Math.floor(totalMs / 1000) };
+  }
+
+  const maxAgeSeconds = Math.floor(totalMs / 1000);
+  const newExpiresAt = new Date(now + totalMs);
+  const tokenHash = hashSessionToken(auth.token);
+
+  try {
+    const pool = await getMysqlPool(env);
+    if (pool) {
+      await pool.execute(
+        `UPDATE mfx_sessions SET expires_at = ? WHERE token_hash = ? AND revoked_at IS NULL`,
+        [toMysqlDateTime(newExpiresAt), tokenHash]
+      );
+      return { renewed: true, maxAgeSeconds };
+    }
+    const state = await loadFallbackState(env);
+    const sess = state.sessions.find((s) => s.token_hash === tokenHash && !s.revoked_at);
+    if (sess) {
+      sess.expires_at = newExpiresAt.toISOString();
+      await saveFallbackState(env);
+      return { renewed: true, maxAgeSeconds };
+    }
+  } catch {
+    // non-fatal renewal failure
+  }
+  return { renewed: false, maxAgeSeconds };
+}
+
+export async function getAuthenticatedUserDetailed(
   req: Request,
   env?: Env
-): Promise<{ user: AuthUser; token: string; source: 'bearer' | 'cookie' } | null> {
+): Promise<AuthCheckResult> {
   const { token, source } = extractRequestToken(req);
-  if (!token || !source) return null;
+  if (!token || !source) return { auth: null, transientError: false };
   const tokenHash = hashSessionToken(token);
-  if (revokedTokenHashes.has(tokenHash)) return null;
+  if (revokedTokenHashes.has(tokenHash)) return { auth: null, transientError: false };
   const now = Date.now();
+  const verifiedSigned = verifySignedSessionToken(token, getSessionSigningSecret(env), now);
 
-  const pool = await getMysqlPool(env);
+  let pool: any = null;
+  try {
+    pool = await getMysqlPool(env);
+  } catch {
+    if (verifiedSigned && verifiedSigned.st === 'active') {
+      return {
+        auth: { user: mapVerifiedPayloadToUser(verifiedSigned), token, source, expiresAtMs: verifiedSigned.exp },
+        transientError: false,
+      };
+    }
+    return { auth: null, transientError: true };
+  }
+
   if (pool) {
     try {
       const [rows] = await pool.execute(
@@ -884,58 +966,118 @@ export async function getAuthenticatedUser(
          WHERE s.token_hash = ? LIMIT 1`,
         [tokenHash]
       );
-      if (!Array.isArray(rows) || !rows[0]) return null;
-      const row = rows[0] as Record<string, any>;
-      if (row.revoked_at) return null;
-      const exp = toIso(row.expires_at);
-      if (!exp || new Date(exp).getTime() <= now) return null;
-      if (row.status !== 'active') return null;
-      return { user: mapDbUserToAuthUser(row), token, source };
+      if (Array.isArray(rows) && rows[0]) {
+        const row = rows[0] as Record<string, any>;
+        if (row.revoked_at) return { auth: null, transientError: false };
+        const exp = toIso(row.expires_at);
+        const expMs = exp ? new Date(exp).getTime() : 0;
+        if (!exp || expMs <= now) return { auth: null, transientError: false };
+        if (row.status !== 'active') return { auth: null, transientError: false };
+        return {
+          auth: { user: mapDbUserToAuthUser(row), token, source, expiresAtMs: expMs },
+          transientError: false,
+        };
+      }
+
+      // Session row absent (e.g., created during brief fallback/isolate switch): accept valid signed token if user is active
+      if (verifiedSigned && verifiedSigned.st === 'active') {
+        const [userRows] = await pool.execute(
+          `SELECT * FROM mfx_users WHERE id = ? LIMIT 1`,
+          [verifiedSigned.uid]
+        );
+        if (Array.isArray(userRows) && userRows[0]) {
+          const uRow = userRows[0] as Record<string, any>;
+          if (uRow.status !== 'active') return { auth: null, transientError: false };
+          return {
+            auth: {
+              user: mapDbUserToAuthUser(uRow),
+              token,
+              source,
+              expiresAtMs: verifiedSigned.exp,
+            },
+            transientError: false,
+          };
+        }
+        return {
+          auth: {
+            user: mapVerifiedPayloadToUser(verifiedSigned),
+            token,
+            source,
+            expiresAtMs: verifiedSigned.exp,
+          },
+          transientError: false,
+        };
+      }
+
+      return { auth: null, transientError: false };
     } catch {
-      return null;
+      // Transient MySQL query/connection error — never falsely kick out a valid session
+      if (verifiedSigned && verifiedSigned.st === 'active') {
+        return {
+          auth: { user: mapVerifiedPayloadToUser(verifiedSigned), token, source, expiresAtMs: verifiedSigned.exp },
+          transientError: false,
+        };
+      }
+      return { auth: null, transientError: true };
     }
   }
 
-  const state = await loadFallbackState(env);
+  let state;
+  try {
+    state = await loadFallbackState(env);
+  } catch {
+    if (verifiedSigned && verifiedSigned.st === 'active') {
+      return {
+        auth: { user: mapVerifiedPayloadToUser(verifiedSigned), token, source, expiresAtMs: verifiedSigned.exp },
+        transientError: false,
+      };
+    }
+    return { auth: null, transientError: true };
+  }
+
   const sess = state.sessions.find((s) => s.token_hash === tokenHash);
   if (sess) {
-    if (sess.revoked_at) return null;
-    if (new Date(sess.expires_at).getTime() <= now) return null;
+    if (sess.revoked_at) return { auth: null, transientError: false };
+    const expMs = new Date(sess.expires_at).getTime();
+    if (!Number.isFinite(expMs) || expMs <= now) return { auth: null, transientError: false };
     const userRow = state.users.find((u) => u.id === sess.user_id);
-    if (!userRow || userRow.status !== 'active') return null;
-    return { user: mapDbUserToAuthUser(userRow), token, source };
+    if (!userRow || userRow.status !== 'active') return { auth: null, transientError: false };
+    return {
+      auth: { user: mapDbUserToAuthUser(userRow), token, source, expiresAtMs: expMs },
+      transientError: false,
+    };
   }
 
   // Stateless HMAC-SHA256 fallback for Cloudflare Workers isolate switches/cold starts
-  const verified = verifySignedSessionToken(token, getSessionSigningSecret(env), now);
-  if (!verified) return null;
-  const existingUser = state.users.find((u) => u.id === verified.uid);
-  if (existingUser) {
-    if (existingUser.status !== 'active') return null;
-    return { user: mapDbUserToAuthUser(existingUser), token, source };
+  if (!verifiedSigned) {
+    // If MySQL is configured but temporarily unreachable (pool === null),
+    // treat missing fallback session as transient error rather than kicking the user out.
+    if (resolveMysqlConfig(env).configured) {
+      return { auth: null, transientError: true };
+    }
+    return { auth: null, transientError: false };
   }
-  if (verified.st !== 'active') return null;
-  const createdIso = new Date(verified.iat).toISOString();
+  const existingUser = state.users.find((u) => u.id === verifiedSigned.uid);
+  if (existingUser) {
+    if (existingUser.status !== 'active') return { auth: null, transientError: false };
+    return {
+      auth: { user: mapDbUserToAuthUser(existingUser), token, source, expiresAtMs: verifiedSigned.exp },
+      transientError: false,
+    };
+  }
+  if (verifiedSigned.st !== 'active') return { auth: null, transientError: false };
   return {
-    user: {
-      id: verified.uid,
-      username: verified.u,
-      email: verified.em,
-      fullName: verified.fn,
-      role: verified.r,
-      status: verified.st,
-      avatarUrl: verified.av,
-      bio: verified.bio,
-      phone: verified.ph,
-      country: verified.co,
-      emailVerified: Boolean(verified.ev),
-      lastLoginAt: createdIso,
-      createdAt: createdIso,
-      updatedAt: createdIso,
-    },
-    token,
-    source,
+    auth: { user: mapVerifiedPayloadToUser(verifiedSigned), token, source, expiresAtMs: verifiedSigned.exp },
+    transientError: false,
   };
+}
+
+export async function getAuthenticatedUser(
+  req: Request,
+  env?: Env
+): Promise<{ user: AuthUser; token: string; source: 'bearer' | 'cookie' } | null> {
+  const { auth } = await getAuthenticatedUserDetailed(req, env);
+  return auth ? { user: auth.user, token: auth.token, source: auth.source } : null;
 }
 
 export async function listUsers(

@@ -996,6 +996,32 @@ export async function handleCloudflareUsage(
               : edgeJson.window.startIso === expectedFreeStartIso);
           if (validWindow && edgeJson) {
             const enrichedEdge = enrichUsageHealth(edgeJson);
+            if (enrichedEdge.isDown) {
+              const serverId = resolveServerIdFromHostname(url.hostname);
+              const dbWrite = upsertServerStatusToDb(
+                {
+                  serverId,
+                  label: getServerLabelById(serverId),
+                  status: 'down',
+                  isDown: true,
+                  creditExhausted: Boolean(enrichedEdge.creditExhausted),
+                  remainingCount: enrichedEdge.remainingCount,
+                  usedCount: enrichedEdge.usedCount,
+                  quotaLimit: enrichedEdge.quotaLimit,
+                  remainingPercent: enrichedEdge.remainingPercent,
+                  httpStatus: 200,
+                  reason: enrichedEdge.creditExhausted ? 'Kredit habis' : 'Down',
+                  latencyMs: null,
+                  checkedAt: enrichedEdge.syncedAt || new Date().toISOString(),
+                },
+                env
+              );
+              if (ctx && typeof ctx.waitUntil === 'function') {
+                ctx.waitUntil(dbWrite.catch(() => {}));
+              } else {
+                await dbWrite.catch(() => {});
+              }
+            }
             cachedUsage = {
               cacheKey: cfg.configKey,
               windowStartIso: enrichedEdge.window.startIso,
@@ -1104,6 +1130,40 @@ export async function handleCloudflareUsage(
     const plan: 'free' | 'paid' = cfg.rawPlan === 'paid' ? 'paid' : 'free';
     const defaultLimit = plan === 'paid' ? DEFAULT_PAID_MONTHLY_LIMIT : DEFAULT_FREE_DAILY_LIMIT;
     const quotaLimit = cfg.explicitLimit ?? defaultLimit;
+
+    const errMsg = String(err?.message || '').toLowerCase();
+    const isQuotaErr =
+      errMsg.includes('429') ||
+      errMsg.includes('1027') ||
+      errMsg.includes('rate limit') ||
+      errMsg.includes('quota') ||
+      errMsg.includes('exceeded');
+    if (isQuotaErr) {
+      const serverId = resolveServerIdFromHostname(url.hostname);
+      const dbWrite = upsertServerStatusToDb(
+        {
+          serverId,
+          label: getServerLabelById(serverId),
+          status: 'down',
+          isDown: true,
+          creditExhausted: true,
+          remainingCount: 0,
+          usedCount: null,
+          quotaLimit,
+          remainingPercent: 0,
+          httpStatus: 429,
+          reason: 'Kredit habis',
+          latencyMs: null,
+          checkedAt: new Date().toISOString(),
+        },
+        env
+      );
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(dbWrite.catch(() => {}));
+      } else {
+        await dbWrite.catch(() => {});
+      }
+    }
 
     if (isSameCacheWindow && cachedUsage) {
       const staleRes = jsonResponse(

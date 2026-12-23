@@ -41,14 +41,20 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const userRef = useRef<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hydratedUserId, setHydratedUserId] = useState<string | null>(null);
   const hydratingUserIdRef = useRef<string | null>(null);
+  const lastVisibilityCheckMsRef = useRef<number>(0);
   const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
   const [allowRegistration, setAllowRegistration] = useState(true);
   const [dbEngine, setDbEngine] = useState<'mysql' | 'local-fallback'>('local-fallback');
   const [dbConnected, setDbConnected] = useState(false);
   const [appConfig, setAppConfig] = useState<PublicAppConfig>(DEFAULT_PUBLIC_CONFIG);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const ensureUserStateHydrated = useCallback(async (targetUser: AuthUser | null) => {
     if (!targetUser?.id) {
@@ -80,20 +86,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const refreshAuth = useCallback(async (opts?: { retryOnFailure?: boolean }) => {
+  const refreshAuth = useCallback(async (opts?: { retryOnFailure?: boolean; confirmBeforeLogout?: boolean }) => {
     const attempt = async () => {
       const status = await authApi.getStatus();
       setNeedsAdminSetup(status.needsAdminSetup);
       setAllowRegistration(status.allowRegistration);
       setDbEngine(status.dbEngine);
       setDbConnected(status.dbConnected);
+
+      // Never kick the user out on a transient backend/DB session-check error
+      if (status.sessionCheckError && userRef.current) {
+        return;
+      }
+
       if (status.user) {
         await ensureUserStateHydrated(status.user);
-      } else {
-        hydratingUserIdRef.current = null;
-        setHydratedUserId(null);
+        setUser(status.user);
+        return;
       }
-      setUser(status.user);
+
+      // When a user is already logged in, double-check once before clearing session
+      // to avoid false logouts from cold starts, isolate switches, or brief DB blips.
+      if (opts?.confirmBeforeLogout && userRef.current) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        const confirmStatus = await authApi.getStatus();
+        if (confirmStatus.sessionCheckError) {
+          return;
+        }
+        if (confirmStatus.user) {
+          await ensureUserStateHydrated(confirmStatus.user);
+          setUser(confirmStatus.user);
+          return;
+        }
+      }
+
+      hydratingUserIdRef.current = null;
+      setHydratedUserId(null);
+      setUser(null);
     };
     try {
       await attempt();
@@ -128,10 +157,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
+    const MIN_VISIBILITY_CHECK_MS = 30_000;
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshAuth();
-      }
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastVisibilityCheckMsRef.current < MIN_VISIBILITY_CHECK_MS) return;
+      lastVisibilityCheckMsRef.current = now;
+      void refreshAuth({ retryOnFailure: true, confirmBeforeLogout: true });
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -142,6 +174,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await authApi.logout();
     hydratingUserIdRef.current = null;
     setHydratedUserId(null);
+    userRef.current = null;
     setUser(null);
     await refreshAuth();
   }, [refreshAuth]);

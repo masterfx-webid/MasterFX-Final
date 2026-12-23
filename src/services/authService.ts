@@ -70,6 +70,7 @@ export const authApi = {
     dbEngine: 'mysql' | 'local-fallback';
     dbConnected: boolean;
     authenticated: boolean;
+    sessionCheckError?: boolean;
     user: AuthUser | null;
   }> {
     return apiRequest('/api/auth/status');

@@ -19,7 +19,10 @@ import {
 } from './src/backend/routes/serverStatus';
 
 async function expressToWebRequest(req: express.Request, signal?: AbortSignal): Promise<Request> {
-  const protocol = req.protocol || 'http';
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const protocol = forwardedProto === 'https' || forwardedProto === 'http'
+    ? forwardedProto
+    : (req.protocol || 'http');
   const host = req.get('host') || '127.0.0.1:3000';
   const fullUrl = `${protocol}://${host}${req.originalUrl || req.url}`;
 
@@ -120,6 +123,7 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   
   // Port 3000 strictly required in development by AI Studio preview environment
   let PORT = 3000;
