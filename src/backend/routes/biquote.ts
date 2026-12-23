@@ -136,9 +136,11 @@ async function buildTradingViewHistoryPayload(url: URL) {
   const gran = Number(url.searchParams.get('granularity')) || intervalToGranularitySeconds(interval);
   const endParam = url.searchParams.get('end') || url.searchParams.get('to');
   const startParam = url.searchParams.get('start') || url.searchParams.get('from');
+  const forceParam = url.searchParams.get('force');
+  const force = forceParam === '1' || forceParam === 'true';
 
   const cacheKey = `${symbol}_${interval}_${gran}_${limit}_${startParam || '0'}_${endParam || 'latest'}`;
-  const cached = tvHistoryCache.get(cacheKey);
+  const cached = !force ? tvHistoryCache.get(cacheKey) : undefined;
   if (cached && Date.now() - cached.timestamp < 3000) {
     return cached.payload;
   }
@@ -159,7 +161,7 @@ async function buildTradingViewHistoryPayload(url: URL) {
     if (isNaN(endEpochNum) || endEpochNum <= 0) endEpochNum = undefined;
   }
 
-  let bars = await fetchTradingViewCandles(symbol, interval, limit, endEpochNum, gran);
+  let bars = await fetchTradingViewCandles(symbol, interval, limit, endEpochNum, gran, force);
 
   if (gran >= 86400 && bars.length > 0) {
     const step = getMedianBarStepSec(bars);

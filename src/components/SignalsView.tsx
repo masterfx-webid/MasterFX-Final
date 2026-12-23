@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import masterfxRobot104 from '../assets/images/masterfx_robot_mascot_104.png';
 import masterfxRobot156 from '../assets/images/masterfx_robot_mascot_156.png';
 import masterfxRobot208 from '../assets/images/masterfx_robot_mascot_208.png';
@@ -538,6 +538,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     useState<PeriodCoverageSnapshot | null>(null);
   const [periodCoverageRefreshTick, setPeriodCoverageRefreshTick] = useState(0);
   const periodCoverageForceRef = useRef(false);
+  const [loadingMoreHistoryKeys, setLoadingMoreHistoryKeys] = useState<string[]>([]);
+  const [isLoadingMoreAllHistory, setIsLoadingMoreAllHistory] = useState(false);
   const [expandedSignalId, setExpandedSignalId] = useState<string | null>(null);
   const [actionChoiceSignalId, setActionChoiceSignalId] = useState<string | null>(null);
   const [heroActionMode, setHeroActionMode] = useState<'idle' | 'choices' | 'detail'>('idle');
@@ -2379,6 +2381,105 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   ]);
 
   const isLoadingHistoryCoverage = Boolean(periodCoverageSnap?.isLoading);
+
+  const handleLoadMoreHistory = useCallback(
+    async (symbolId: string, timeframeSec: number) => {
+      const sym = selectedTargetSymbols.find((s) => s.id === symbolId);
+      if (!sym) return;
+      const key = `${symbolId}_${timeframeSec}`;
+      setLoadingMoreHistoryKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+      setPeriodCoverageSnap((prev) =>
+        prev
+          ? {
+              ...prev,
+              exhaustedKeys: prev.exhaustedKeys.filter((k) => k !== key),
+              errorKeys: prev.errorKeys.filter((k) => k !== key),
+              activeLabel: `Menarik history ${sym.code}...`,
+            }
+          : prev
+      );
+      try {
+        await autoSignalService.loadMoreHistoryForSymbolTimeframe(sym, timeframeSec, {
+          onProgress: (info) => {
+            const entries = autoSignalService.getCandleCoverageForSymbols(historyTargetSymbolIds);
+            setPeriodCoverageSnap((prev) => ({
+              isLoading: prev?.isLoading ?? false,
+              completedCount: prev?.completedCount ?? entries.length,
+              totalCount: prev?.totalCount ?? historyTargetSymbolIds.length * 9,
+              activeLabel: info.activeLabel,
+              entries,
+              exhaustedKeys: (prev?.exhaustedKeys ?? []).filter((k) => k !== key),
+              errorKeys: (prev?.errorKeys ?? []).filter((k) => k !== key),
+              targetStartSec: historyPeriodBoundsSec.startSec,
+              targetEndSec: historyPeriodBoundsSec.endSec,
+            }));
+          },
+        });
+      } finally {
+        setLoadingMoreHistoryKeys((prev) => prev.filter((k) => k !== key));
+        const finalEntries = autoSignalService.getCandleCoverageForSymbols(historyTargetSymbolIds);
+        setPeriodCoverageSnap((prev) =>
+          prev
+            ? {
+                ...prev,
+                activeLabel: '',
+                entries: finalEntries,
+              }
+            : prev
+        );
+      }
+    },
+    [
+      selectedTargetSymbols,
+      historyTargetSymbolIds,
+      historyPeriodBoundsSec.startSec,
+      historyPeriodBoundsSec.endSec,
+    ]
+  );
+
+  const handleLoadMoreAllHistory = useCallback(async () => {
+    if (selectedTargetSymbols.length === 0 || isLoadingMoreAllHistory) return;
+    setIsLoadingMoreAllHistory(true);
+    try {
+      const orderedTfs = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
+      const coverageByKey = new Map(
+        autoSignalService
+          .getCandleCoverageForSymbols(historyTargetSymbolIds)
+          .map((c) => [`${c.symbolId}_${c.timeframeSec}`, c])
+      );
+      const targets: Array<{ sym: SymbolInfo; tfSec: number }> = [];
+      for (const sym of selectedTargetSymbols) {
+        for (const tfSec of orderedTfs) {
+          const entry = coverageByKey.get(`${sym.id}_${tfSec}`);
+          const isComplete =
+            entry &&
+            entry.candleCount > 0 &&
+            entry.firstCandleSec > 0 &&
+            entry.firstCandleSec <= historyPeriodBoundsSec.startSec;
+          if (!isComplete) {
+            targets.push({ sym, tfSec });
+          }
+        }
+      }
+      // If every timeframe already covers the current filter window, load even deeper history for all timeframes
+      const queue =
+        targets.length > 0
+          ? targets
+          : selectedTargetSymbols.flatMap((sym) => orderedTfs.map((tfSec) => ({ sym, tfSec })));
+
+      for (const item of queue) {
+        await handleLoadMoreHistory(item.sym.id, item.tfSec);
+      }
+    } finally {
+      setIsLoadingMoreAllHistory(false);
+    }
+  }, [
+    selectedTargetSymbols,
+    isLoadingMoreAllHistory,
+    historyTargetSymbolIds,
+    historyPeriodBoundsSec.startSec,
+    handleLoadMoreHistory,
+  ]);
 
   // Active ordered list for the currently displayed view (Main = SINYAL HARI INI, History = RIWAYAT SIGNAL)
   const orderedSignals = useMemo(() => {
@@ -6448,6 +6549,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 periodMode={historyPeriodMode}
                 isScanning={isTargetSignalsLoading}
                 isLoadingCoverage={isLoadingHistoryCoverage}
+                isLoadingMoreAll={isLoadingMoreAllHistory}
+                loadingMoreKeys={loadingMoreHistoryKeys}
                 completedTfCount={periodCoverageSnap?.completedCount ?? 0}
                 totalTfCount={periodCoverageSnap?.totalCount ?? historyTargetSymbolIds.length * 9}
                 activeLoadLabel={periodCoverageSnap?.activeLabel ?? ''}
@@ -6455,6 +6558,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 errorKeys={periodCoverageSnap?.errorKeys ?? []}
                 defaultExpanded
                 lastScanCompletedAtMs={snapshot.lastScanCompletedAtMs}
+                onLoadMoreHistory={(symId, tfSec) => {
+                  void handleLoadMoreHistory(symId, tfSec);
+                }}
+                onLoadMoreAllHistory={() => {
+                  void handleLoadMoreAllHistory();
+                }}
                 onRefreshScan={() => {
                   periodCoverageForceRef.current = true;
                   setPeriodCoverageRefreshTick((t) => t + 1);

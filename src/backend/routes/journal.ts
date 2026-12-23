@@ -4179,9 +4179,9 @@ export async function handleJournalBars(req: Request, url: URL, env?: Env): Prom
     let rawBars = barsRes?.ok && barsRes.data ? extractRawBarsArray(barsRes.data) : [];
 
     // When paginating historical windows that span weekend/holiday closures or multiple pages,
-    // widen lookback up to 4x/12x if empty, and advance pageNumber if page 0 stopped before anchorSec.
+    // widen lookback up to 4x/12x/30x if empty, and advance up to 2 follow-up windows if page 0 stopped before anchorSec.
     if (isHistorical && rawBars.length === 0 && lookbackMultiplier === 1) {
-      for (const mult of [4, 12]) {
+      for (const mult of [4, 12, 30]) {
         const widerFromMs = Math.max(0, anchorMs - getMinimumLookbackMs(effectiveFetchTfSec, fetchCount, true) * mult);
         const widerFromDate = new Date(widerFromMs);
         const widerRes = await fetchUpstreamFlex(
@@ -4214,15 +4214,19 @@ export async function handleJournalBars(req: Request, url: URL, env?: Env): Prom
     }
 
     // Check whether paginated pageNumber=0 truncated before anchorSec (missing bars closest to anchorSec!)
-    let maxBarSec = 0;
-    for (let i = 0; i < rawBars.length; i++) {
-      const b = rawBars[i];
-      const t = parseBrokerBarTimestampSec(
-        b?.timeUtc ?? b?.openTimeUtc ?? b?.dateTimeUtc ?? b?.time ?? b?.openTime ?? b?.timestamp ?? b?.dateTime
-      );
-      if (t > maxBarSec) maxBarSec = t;
-    }
+    const getMaxBarSec = (arr: any[]): number => {
+      let maxT = 0;
+      for (let i = 0; i < arr.length; i++) {
+        const b = arr[i];
+        const t = parseBrokerBarTimestampSec(
+          b?.timeUtc ?? b?.openTimeUtc ?? b?.dateTimeUtc ?? b?.time ?? b?.openTime ?? b?.timestamp ?? b?.dateTime
+        );
+        if (t > maxT) maxT = t;
+      }
+      return maxT;
+    };
 
+    let maxBarSec = getMaxBarSec(rawBars);
     const recencyLagThresholdSec = Math.max(effectiveFetchTfSec * 8, 2400);
     const isPageTruncatedBeforeAnchor =
       rawBars.length >= Math.max(10, Math.floor(fetchCount * 0.6)) &&
@@ -4230,33 +4234,36 @@ export async function handleJournalBars(req: Request, url: URL, env?: Env): Prom
       maxBarSec < anchorSec - recencyLagThresholdSec;
 
     if (isHistorical && isPageTruncatedBeforeAnchor) {
-      // Shift fromTimeUtc forward right after maxBarSec so we capture the newest historical page before endEpochSec
-      const tightHistFromSec = Math.max(fromUnixSec, maxBarSec + 1);
-      const tightHistDate = new Date(tightHistFromSec * 1000);
-      const pageFollowRes = await fetchUpstreamFlex(
-        session,
-        '/QuoteHistory/Bars',
-        [
-          ['symbol', targetSymbol],
-          ['timeframe', mrpcBarsTf],
-          ['fromTimeUtc', String(tightHistFromSec)],
-          ['toTimeUtc', String(toUnixUtcSec)],
-          ['pageNumber', '0'],
-          ['pageSize', String(fetchCount)],
-        ],
-        mtapiBarsPath,
-        {
-          symbol: targetSymbol,
-          timeframe: String(Math.max(1, Math.round(effectiveFetchTfSec / 60))),
-          from: tightHistDate.toISOString(),
-          to: toDate.toISOString(),
-        },
-        env,
-        14000
-      ).catch(() => null);
-      const tailBars = pageFollowRes?.ok && pageFollowRes.data ? extractRawBarsArray(pageFollowRes.data) : [];
-      if (tailBars.length > 0) {
+      let cursorFromSec = Math.max(fromUnixSec, maxBarSec + 1);
+      for (let hop = 0; hop < 2 && cursorFromSec < anchorSec - recencyLagThresholdSec; hop++) {
+        const tightHistDate = new Date(cursorFromSec * 1000);
+        const pageFollowRes = await fetchUpstreamFlex(
+          session,
+          '/QuoteHistory/Bars',
+          [
+            ['symbol', targetSymbol],
+            ['timeframe', mrpcBarsTf],
+            ['fromTimeUtc', String(cursorFromSec)],
+            ['toTimeUtc', String(toUnixUtcSec)],
+            ['pageNumber', '0'],
+            ['pageSize', String(fetchCount)],
+          ],
+          mtapiBarsPath,
+          {
+            symbol: targetSymbol,
+            timeframe: String(Math.max(1, Math.round(effectiveFetchTfSec / 60))),
+            from: tightHistDate.toISOString(),
+            to: toDate.toISOString(),
+          },
+          env,
+          14000
+        ).catch(() => null);
+        const tailBars = pageFollowRes?.ok && pageFollowRes.data ? extractRawBarsArray(pageFollowRes.data) : [];
+        if (tailBars.length === 0) break;
+        const nextMax = getMaxBarSec(tailBars);
         rawBars = rawBars.concat(tailBars);
+        if (nextMax <= cursorFromSec) break;
+        cursorFromSec = nextMax + 1;
       }
     }
 

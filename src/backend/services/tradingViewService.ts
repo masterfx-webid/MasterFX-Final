@@ -511,7 +511,8 @@ export async function fetchCandlesForSingleTvSymbol(
   interval: string = '5m',
   limit?: number,
   endEpoch?: number,
-  granularitySec?: number
+  granularitySec?: number,
+  force: boolean = false
 ): Promise<TradingViewCandleBar[]> {
   const requestedLimit = typeof limit === 'number' && limit > 0 ? limit : 50000;
   const targetLimit = Math.max(10, Math.floor(requestedLimit));
@@ -525,13 +526,21 @@ export async function fetchCandlesForSingleTvSymbol(
       tvGlobalBarsCache.set(cacheKey, masterMap);
     }
 
+    if (force) {
+      tvExhaustedEndMap.delete(cacheKey);
+    }
+
     const lastFetch = tvLastFetchTime.get(cacheKey) || 0;
     const isFresh = Date.now() - lastFetch < CACHE_FRESH_MS;
     const exhaustMeta = tvExhaustedEndMap.get(cacheKey);
     const isExhausted = Boolean(
-      exhaustMeta && (exhaustMeta.permanent || Date.now() - exhaustMeta.atMs < SOFT_EXHAUST_TTL_MS)
+      !force &&
+        exhaustMeta &&
+        (exhaustMeta.permanent
+          ? Date.now() - exhaustMeta.atMs < 60_000
+          : Date.now() - exhaustMeta.atMs < SOFT_EXHAUST_TTL_MS)
     );
-    if (exhaustMeta && !exhaustMeta.permanent && !isExhausted) {
+    if (exhaustMeta && !isExhausted) {
       tvExhaustedEndMap.delete(cacheKey);
     }
 
@@ -549,10 +558,10 @@ export async function fetchCandlesForSingleTvSymbol(
     if (endEpoch && endEpoch > 0 && masterMap.size > 0) {
       const cachedRes = getCachedSlice();
       const sufficientCachedOlder = cachedRes.olderCount >= Math.min(targetLimit, 3000);
-      if (sufficientCachedOlder || isExhausted) {
+      if ((!force && sufficientCachedOlder) || isExhausted) {
         return cachedRes.slice;
       }
-    } else if (!endEpoch && masterMap.size > 0 && isFresh && masterMap.size >= Math.min(targetLimit, 1000)) {
+    } else if (!endEpoch && !force && masterMap.size > 0 && isFresh && masterMap.size >= Math.min(targetLimit, 1000)) {
       const cachedRes = getCachedSlice();
       if (cachedRes.slice.length > 0) {
         return cachedRes.slice;
@@ -628,7 +637,7 @@ export async function fetchCandlesForSingleTvSymbol(
       hardTimeout = setTimeout(() => {
         if (masterMap!.size > 0) finish();
         else finish(new Error(`Timeout loading TradingView history for ${tvSymbol}`));
-      }, 22000);
+      }, force ? 35000 : 22000);
 
       const triggerRequestMore = () => {
         if (done || sess.closed || !isTvWsOpen(sess.ws, sess.isReady)) {
@@ -651,7 +660,7 @@ export async function fetchCandlesForSingleTvSymbol(
         if (idleDebounce) clearTimeout(idleDebounce);
         idleDebounce = setTimeout(() => {
           finish();
-        }, 1500);
+        }, force ? 3000 : 2200);
       };
 
       sess.activeCloseHandler = (err?: any) => {
@@ -683,7 +692,7 @@ export async function fetchCandlesForSingleTvSymbol(
           const info = parsed.p?.[4] || {};
           const dataCompleted = info.data_completed;
           if (dataCompleted === 'end') {
-            tvExhaustedEndMap.set(cacheKey, { permanent: true, atMs: Date.now() });
+            tvExhaustedEndMap.set(cacheKey, { permanent: false, atMs: Date.now() });
             finish();
             return;
           }
@@ -763,8 +772,10 @@ export async function fetchTradingViewCandles(
   interval: string = '5m',
   limit?: number,
   endEpoch?: number,
-  granularitySec?: number
+  granularitySec?: number,
+  force: boolean = false
 ): Promise<TradingViewCandleBar[]> {
+  const clean = (symbolCode || 'XAUUSD').replace(/^bq_/, '').toUpperCase();
   const candidates = getTradingViewSymbolCandidates(symbolCode);
   let lastError: Error | null = null;
 
@@ -776,15 +787,18 @@ export async function fetchTradingViewCandles(
           interval,
           limit,
           endEpoch,
-          granularitySec
+          granularitySec,
+          force
         );
         if (bars && bars.length > 0) {
-          const clean = (symbolCode || 'XAUUSD').replace(/^bq_/, '').toUpperCase();
           verifiedSymbolCache.set(clean, tvSymbol);
           return bars;
         }
       } catch (err: any) {
         lastError = err;
+        if (verifiedSymbolCache.get(clean) === tvSymbol) {
+          verifiedSymbolCache.delete(clean);
+        }
         continue;
       }
     }

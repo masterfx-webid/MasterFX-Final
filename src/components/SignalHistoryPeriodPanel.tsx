@@ -12,6 +12,7 @@ import {
   ChevronUp,
   Clock,
   Database,
+  History,
   RefreshCw,
   X,
 } from 'lucide-react';
@@ -745,6 +746,8 @@ export interface DataSamplingInfoCardProps {
   periodMode: HistoryPeriodMode;
   isScanning: boolean;
   isLoadingCoverage?: boolean;
+  isLoadingMoreAll?: boolean;
+  loadingMoreKeys?: string[];
   completedTfCount?: number;
   totalTfCount?: number;
   activeLoadLabel?: string;
@@ -753,6 +756,8 @@ export interface DataSamplingInfoCardProps {
   defaultExpanded?: boolean;
   lastScanCompletedAtMs: number | null;
   onRefreshScan?: () => void;
+  onLoadMoreHistory?: (symbolId: string, timeframeSec: number) => void;
+  onLoadMoreAllHistory?: () => void;
 }
 
 export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.memo(
@@ -764,6 +769,8 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
     periodMode,
     isScanning,
     isLoadingCoverage = false,
+    isLoadingMoreAll = false,
+    loadingMoreKeys = [],
     completedTfCount = 0,
     totalTfCount = 0,
     activeLoadLabel = '',
@@ -772,10 +779,14 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
     defaultExpanded = false,
     lastScanCompletedAtMs,
     onRefreshScan,
+    onLoadMoreHistory,
+    onLoadMoreAllHistory,
   }) => {
     const [showAllRows, setShowAllRows] = useState(defaultExpanded);
 
-    const isBusy = isScanning || isLoadingCoverage;
+    const loadingMoreSet = useMemo(() => new Set(loadingMoreKeys), [loadingMoreKeys]);
+    const isLoadingMoreAny = isLoadingMoreAll || loadingMoreKeys.length > 0;
+    const isBusy = isScanning || isLoadingCoverage || isLoadingMoreAny;
 
     const summary = useMemo(() => {
       const exhaustedSet = new Set(exhaustedKeys);
@@ -908,7 +919,14 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
         ? Math.min(100, Math.round((completedTfCount / totalTfCount) * 100))
         : 0;
 
-    const statusBadge = isBusy
+    const statusBadge = isLoadingMoreAny
+      ? {
+          text: 'Muat History...',
+          wrapClass:
+            'bg-[#ea580c]/10 border-[#ea580c]/30 text-[#ea580c] dark:text-[#fb923c]',
+          dotClass: 'bg-[#ea580c] animate-pulse',
+        }
+      : isBusy
       ? {
           text: totalTfCount > 0 ? `Memuat ${completedTfCount}/${totalTfCount}` : 'Memuat...',
           wrapClass:
@@ -967,21 +985,32 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
           </span>
         </div>
 
-        {/* Live Loading Progress Bar while syncing 1m - 1w */}
-        {isLoadingCoverage && (
+        {/* Live Loading Progress Bar while syncing 1m - 1w or loading older history */}
+        {(isLoadingCoverage || isLoadingMoreAny) && (
           <div className="space-y-1.5 px-0.5">
             <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num">
               <span className="text-[#ea580c] dark:text-[#fb923c] font-bold truncate">
-                {activeLoadLabel || 'Menyinkronkan candle 1m – 1w...'}
+                {activeLoadLabel ||
+                  (isLoadingMoreAny
+                    ? 'Menarik riwayat candle lebih lama...'
+                    : 'Menyinkronkan candle 1m – 1w...')}
               </span>
-              <span className="text-[#737373] dark:text-[#8a8a8a] tabular-nums shrink-0">
-                {progressPct}%
-              </span>
+              {isLoadingCoverage && (
+                <span className="text-[#737373] dark:text-[#8a8a8a] tabular-nums shrink-0">
+                  {progressPct}%
+                </span>
+              )}
             </div>
             <div className="h-1.5 w-full rounded-full bg-[#f0f0f0] dark:bg-[#2a2e39] overflow-hidden">
               <div
-                className="h-full rounded-full bg-[#ea580c] transition-all duration-300"
-                style={{ width: `${Math.max(8, progressPct)}%` }}
+                className={`h-full rounded-full bg-[#ea580c] transition-all duration-300 ${
+                  isLoadingMoreAny && !isLoadingCoverage ? 'animate-pulse w-2/3' : ''
+                }`}
+                style={
+                  isLoadingCoverage
+                    ? { width: `${Math.max(8, progressPct)}%` }
+                    : undefined
+                }
               />
             </div>
           </div>
@@ -1085,8 +1114,19 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
           <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-1.5">
             {visibleRows.map((row) => {
               const pairCode = symbolLabelsById[row.symbolId];
-              const badge =
-                row.coverageState === 'loading'
+              const isRowLoadingMore = loadingMoreSet.has(row.key);
+              const isRowBusy = isRowLoadingMore || (row.coverageState === 'loading' && !isLoadingMoreAny);
+              const needsMore =
+                row.coverageState === 'exhausted' ||
+                row.coverageState === 'partial' ||
+                row.coverageState === 'error' ||
+                row.coverageState === 'empty';
+              const badge = isRowLoadingMore
+                ? {
+                    text: 'Memuat...',
+                    cls: 'text-[#ea580c] dark:text-[#fb923c]',
+                  }
+                : row.coverageState === 'loading'
                   ? {
                       text: 'Memuat...',
                       cls: 'text-[#ea580c] dark:text-[#fb923c]',
@@ -1098,7 +1138,7 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
                       }
                     : row.coverageState === 'exhausted'
                       ? {
-                          text: 'Maks. Data',
+                          text: 'Belum Lengkap',
                           cls: 'text-[#b45309] dark:text-[#fbbf24]',
                         }
                       : row.coverageState === 'partial'
@@ -1135,27 +1175,45 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
                         </span>
                       )}
                     </div>
-                    {row.coverageState === 'loading' && row.candleCount === 0 ? (
+                    {isRowBusy && row.candleCount === 0 ? (
                       <div className="mt-1 h-2.5 w-32 rounded bg-[#e5e5e5] dark:bg-[#2a2e39] animate-pulse" />
                     ) : (
-                      <div className="mt-0.5 text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums">
+                      <div className="mt-0.5 text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums truncate">
                         {row.candleCount > 0
                           ? formatDateRangeShort(row.firstCandleSec, row.lastCandleSec)
                           : 'Belum ada candle tersimpan'}
                       </div>
                     )}
                   </div>
-                  <div className="text-right shrink-0">
-                    {row.coverageState === 'loading' && row.candleCount === 0 ? (
-                      <div className="h-3 w-16 rounded bg-[#e5e5e5] dark:bg-[#2a2e39] animate-pulse ml-auto" />
-                    ) : (
-                      <div className="text-[11px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5]">
-                        {formatIndoInteger(row.candleCount)} candle
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right">
+                      {isRowBusy && row.candleCount === 0 ? (
+                        <div className="h-3 w-16 rounded bg-[#e5e5e5] dark:bg-[#2a2e39] animate-pulse ml-auto" />
+                      ) : (
+                        <div className="text-[11px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5]">
+                          {formatIndoInteger(row.candleCount)} candle
+                        </div>
+                      )}
+                      <div className={`text-[9.5px] font-mono-num font-bold tabular-nums ${badge.cls}`}>
+                        {badge.text}
                       </div>
-                    )}
-                    <div className={`text-[9.5px] font-mono-num font-bold tabular-nums ${badge.cls}`}>
-                      {badge.text}
                     </div>
+                    {onLoadMoreHistory && (
+                      <button
+                        type="button"
+                        onClick={() => onLoadMoreHistory(row.symbolId, row.timeframeSec)}
+                        disabled={isRowLoadingMore || isLoadingCoverage || isLoadingMoreAll}
+                        title={`Muat lebih banyak history candle ${row.timeframeLabel}`}
+                        className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-[10px] font-mono-num font-bold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                          needsMore
+                            ? 'bg-[#ea580c]/10 border-[#ea580c]/40 text-[#ea580c] dark:text-[#fb923c] hover:bg-[#ea580c]/20'
+                            : 'bg-white dark:bg-[#131722] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#a3a3a3] hover:border-[#ea580c]/40 hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                        }`}
+                      >
+                        <History className={`w-3 h-3 shrink-0 ${isRowLoadingMore ? 'animate-spin' : ''}`} />
+                        <span>{isRowLoadingMore ? 'Memuat' : 'Muat Lagi'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -1178,25 +1236,40 @@ export const DataSamplingInfoCard: React.FC<DataSamplingInfoCardProps> = React.m
           </div>
         )}
 
-        {/* Sync Action Footer */}
-        {onRefreshScan && (
-          <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-between gap-2">
-            <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
-              {isBusy
-                ? 'Menambah & menyinkronkan riwayat semua timeframe...'
-                : exhaustedKeys.length > 0
-                  ? 'Maks. Data = batas riwayat dari sumber TradingView/MT.'
-                  : 'Sinkron ulang untuk memperbarui sampel candle.'}
+        {/* Sync & Load More Action Footer */}
+        {(onRefreshScan || onLoadMoreAllHistory) && (
+          <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug flex-1 min-w-[140px]">
+              {isLoadingMoreAny
+                ? 'Menarik riwayat candle lebih lama...'
+                : isBusy
+                  ? 'Menambah & menyinkronkan riwayat semua timeframe...'
+                  : 'Gunakan Muat Lagi untuk menarik history candle lebih lama tanpa batas maks. data.'}
             </span>
-            <button
-              type="button"
-              onClick={onRefreshScan}
-              disabled={isBusy}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#f0f0f0] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[11px] font-sans font-semibold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 cursor-pointer shrink-0 disabled:opacity-60"
-            >
-              <RefreshCw className={`w-3 h-3 ${isBusy ? 'animate-spin text-[#ea580c]' : ''}`} />
-              <span>Ambil Data</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onLoadMoreAllHistory && (
+                <button
+                  type="button"
+                  onClick={onLoadMoreAllHistory}
+                  disabled={isBusy}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-[11px] font-sans font-semibold cursor-pointer shrink-0 disabled:opacity-60 transition-colors"
+                >
+                  <History className={`w-3 h-3 ${isLoadingMoreAll ? 'animate-spin' : ''}`} />
+                  <span>{isLoadingMoreAll ? 'Memuat...' : 'Muat Lagi'}</span>
+                </button>
+              )}
+              {onRefreshScan && (
+                <button
+                  type="button"
+                  onClick={onRefreshScan}
+                  disabled={isBusy}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#f0f0f0] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[11px] font-sans font-semibold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 cursor-pointer shrink-0 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isScanning || isLoadingCoverage ? 'animate-spin text-[#ea580c]' : ''}`} />
+                  <span>Ambil Data</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </section>

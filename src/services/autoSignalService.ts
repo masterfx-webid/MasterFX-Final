@@ -4444,11 +4444,19 @@ class AutoSignalService {
     });
   }
 
+  private getGapBridgeStepSec(timeframeSec: number): number {
+    if (timeframeSec <= 3600) return 54 * 3600;
+    if (timeframeSec <= 14400) return 7 * 86400;
+    if (timeframeSec <= 86400) return 14 * 86400;
+    return 45 * 86400;
+  }
+
   private async fetchOlderBarsPage(
     symbol: SymbolInfo,
     timeframeSec: number,
     endEpochSec: number,
-    limit: number
+    limit: number,
+    options?: { force?: boolean; signal?: AbortSignal }
   ): Promise<Candle[]> {
     // Connected MetaTrader broker feed: paginate historical OHLC directly from MT4/MT5 account
     if (this.isBrokerSymbol(symbol)) {
@@ -4494,11 +4502,17 @@ class AutoSignalService {
     const { fetchInterval } = mapGranularityToBiquoteInterval(timeframeSec);
     const queryCode = resolveCanonicalSymbolCode(symbol.brokerSymbol || symbol.code);
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const path = `/api/tradingview/history?symbol=${encodeURIComponent(queryCode)}&interval=${fetchInterval}&end=${Math.max(1, Math.floor(endEpochSec))}&limit=${limit}&granularity=${timeframeSec}`;
+    const forceQuery = options?.force ? '&force=1' : '';
+    const path = `/api/tradingview/history?symbol=${encodeURIComponent(queryCode)}&interval=${fetchInterval}&end=${Math.max(1, Math.floor(endEpochSec))}&limit=${limit}&granularity=${timeframeSec}${forceQuery}`;
     const url = origin ? `${origin}${path}` : path;
 
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(25000) });
+      const timeoutMs = options?.force ? 36000 : 25000;
+      const reqSignal =
+        options?.signal && typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).any === 'function'
+          ? (AbortSignal as any).any([options.signal, AbortSignal.timeout(timeoutMs)])
+          : options?.signal || AbortSignal.timeout(timeoutMs);
+      const res = await fetch(url, { signal: reqSignal });
       if (!res.ok) return [];
       const data: BiquoteOHLCResponse = await res.json();
       if (!data || !Array.isArray(data.bars) || data.bars.length === 0) return [];
@@ -4533,6 +4547,174 @@ class AutoSignalService {
     } catch {
       return [];
     }
+  }
+
+  public async loadMoreHistoryForSymbolTimeframe(
+    symbol: SymbolInfo,
+    timeframeSec: number,
+    options?: {
+      pages?: number;
+      signal?: AbortSignal;
+      onProgress?: (info: {
+        key: string;
+        addedCount: number;
+        totalCount: number;
+        firstCandleSec: number;
+        lastCandleSec: number;
+        activeLabel: string;
+      }) => void;
+    }
+  ): Promise<{
+    key: string;
+    addedCount: number;
+    totalCount: number;
+    firstCandleSec: number;
+    lastCandleSec: number;
+    attemptedGapBridge: boolean;
+  }> {
+    const key = `${symbol.id}_${timeframeSec}`;
+    const tfLabel = formatSignalTimeframeLabel(timeframeSec);
+    const isBroker = this.isBrokerSymbol(symbol);
+    const pages = Math.max(1, options?.pages ?? (isBroker ? 5 : 3));
+    const batchLimit = isBroker
+      ? 1000
+      : timeframeSec <= 60
+        ? 20000
+        : timeframeSec <= 300
+          ? 15000
+          : timeframeSec <= 1800
+            ? 10000
+            : timeframeSec <= 3600
+              ? 8000
+              : timeframeSec <= 14400
+                ? 6500
+                : timeframeSec <= 86400
+                  ? 4000
+                  : 1500;
+
+    // 1. Hydrate deepest existing candles from memory + IndexedDB
+    let merged: Candle[] = this.getCandleMemEntry(key)?.candles || [];
+    const syncMem = loadCandlesCache(symbol.id, timeframeSec);
+    const idbCached = await loadCandlesCacheAsync(symbol.id, timeframeSec);
+    if (idbCached && idbCached.length > 0 && isCandlesMatchingGranularity(idbCached, timeframeSec)) {
+      merged =
+        merged.length > 0
+          ? mergeCandleArrays(idbCached, merged, timeframeSec)
+          : [...idbCached];
+    } else if (syncMem && syncMem.length > 0 && isCandlesMatchingGranularity(syncMem, timeframeSec)) {
+      merged =
+        merged.length > 0
+          ? mergeCandleArrays(syncMem, merged, timeframeSec)
+          : [...syncMem];
+    }
+
+    const initialCount = merged.length;
+    let totalAdded = 0;
+    let attemptedGapBridge = false;
+    let emptyStreak = 0;
+
+    const emitState = (label: string) => {
+      const bounds = this.getCandleBounds(merged);
+      const prevProg = this.scanProgress.get(key);
+      this.setScanProgressEntry(key, {
+        timeframeSec,
+        timeframeLabel: tfLabel,
+        status: merged.length > 0 ? 'ready' : 'error',
+        candleCount: merged.length,
+        ...bounds,
+        signalsFound: prevProg?.signalsFound || 0,
+        lastScannedAtMs: Date.now(),
+      });
+      options?.onProgress?.({
+        key,
+        addedCount: totalAdded,
+        totalCount: merged.length,
+        firstCandleSec: bounds.firstCandleSec,
+        lastCandleSec: bounds.lastCandleSec,
+        activeLabel: label,
+      });
+    };
+
+    // 2. If completely empty, pull latest authoritative bars first
+    if (merged.length === 0) {
+      emitState(`Memuat awal ${symbol.code} ${tfLabel}...`);
+      const initialFetch = await this.fetchCandlesForTimeframeIsolated(symbol, timeframeSec, true);
+      if (initialFetch.length > 0) {
+        merged = [...initialFetch];
+        totalAdded = merged.length;
+        markCandlesVerifiedClean(merged, timeframeSec);
+        this.setCandleMemEntry(key, merged, Date.now());
+        saveCandlesCache(symbol.id, timeframeSec, merged);
+        emitState(`Memuat ${symbol.code} ${tfLabel} (${merged.length.toLocaleString('id-ID')} candle)...`);
+      }
+    }
+
+    // 3. Paginate strictly backwards with NO maximum total candle cap
+    for (let page = 0; page < pages; page++) {
+      if (options?.signal?.aborted) break;
+      const oldestTime = merged[0]?.time || 0;
+      if (oldestTime <= 0) break;
+
+      emitState(
+        `Menarik riwayat ${symbol.code} ${tfLabel} (batch ${page + 1}/${pages}, ${merged.length.toLocaleString('id-ID')} candle)...`
+      );
+
+      let older = await this.fetchOlderBarsPage(symbol, timeframeSec, oldestTime, batchLimit, {
+        force: true,
+        signal: options?.signal,
+      });
+      let nextMerged = older.length > 0 ? mergeCandleArrays(older, merged, timeframeSec) : merged;
+
+      // If no strictly older bar returned (often a weekend/holiday market closure), step back across the closure and retry once
+      if (older.length === 0 || nextMerged[0].time >= oldestTime) {
+        attemptedGapBridge = true;
+        const bridgeStep = this.getGapBridgeStepSec(timeframeSec);
+        const bridgedEnd = Math.max(1, oldestTime - bridgeStep);
+        if (bridgedEnd < oldestTime) {
+          emitState(`Melewati jeda pasar ${symbol.code} ${tfLabel}...`);
+          const bridgedOlder = await this.fetchOlderBarsPage(symbol, timeframeSec, bridgedEnd, batchLimit, {
+            force: true,
+            signal: options?.signal,
+          });
+          if (bridgedOlder.length > 0) {
+            older = bridgedOlder;
+            nextMerged = mergeCandleArrays(bridgedOlder, merged, timeframeSec);
+          }
+        }
+      }
+
+      if (nextMerged.length <= merged.length && (nextMerged[0]?.time ?? oldestTime) >= oldestTime) {
+        emptyStreak += 1;
+        if (emptyStreak >= 2) break;
+        continue;
+      }
+
+      emptyStreak = 0;
+      const pageAdded = Math.max(0, nextMerged.length - merged.length);
+      merged = nextMerged;
+      totalAdded = Math.max(0, merged.length - initialCount);
+
+      markCandlesVerifiedClean(merged, timeframeSec);
+      this.setCandleMemEntry(key, merged, Date.now());
+      saveCandlesCache(symbol.id, timeframeSec, merged);
+      emitState(
+        `+${pageAdded.toLocaleString('id-ID')} candle ${symbol.code} ${tfLabel} (total ${merged.length.toLocaleString('id-ID')})`
+      );
+      this.emitSnapshotThrottled();
+    }
+
+    const finalBounds = this.getCandleBounds(merged);
+    emitState('');
+    this.emitSnapshotThrottled();
+
+    return {
+      key,
+      addedCount: totalAdded,
+      totalCount: merged.length,
+      firstCandleSec: finalBounds.firstCandleSec,
+      lastCandleSec: finalBounds.lastCandleSec,
+      attemptedGapBridge,
+    };
   }
 
   public async ensurePeriodCoverageForSymbols(
@@ -4667,12 +4849,25 @@ class AutoSignalService {
           true,
           `Menambah ${sym.code} ${tfLabel} (hal. ${page + 1}, ${merged.length.toLocaleString('id-ID')} candle)...`
         );
-        const older = await this.fetchOlderBarsPage(sym, tfSec, oldestTime, batchLimit);
-        if (older.length === 0) {
-          exhaustedKeys.add(key);
-          break;
+        const older = await this.fetchOlderBarsPage(sym, tfSec, oldestTime, batchLimit, {
+          force: forceRefresh,
+          signal: options?.signal,
+        });
+        let nextMerged = older.length > 0 ? mergeCandleArrays(older, merged, tfSec) : merged;
+        if (older.length === 0 || nextMerged.length === 0 || nextMerged[0].time >= oldestTime) {
+          const bridgeStep = this.getGapBridgeStepSec(tfSec);
+          const bridgedEnd = Math.max(1, oldestTime - bridgeStep);
+          const bridgedOlder =
+            bridgedEnd < oldestTime
+              ? await this.fetchOlderBarsPage(sym, tfSec, bridgedEnd, batchLimit, {
+                  force: forceRefresh,
+                  signal: options?.signal,
+                })
+              : [];
+          if (bridgedOlder.length > 0) {
+            nextMerged = mergeCandleArrays(bridgedOlder, merged, tfSec);
+          }
         }
-        const nextMerged = mergeCandleArrays(older, merged, tfSec);
         if (nextMerged.length === 0 || nextMerged[0].time >= oldestTime) {
           exhaustedKeys.add(key);
           break;
