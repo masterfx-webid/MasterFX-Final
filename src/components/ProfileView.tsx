@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react';
 import {
   BadgeCheck,
-  Bookmark,
   Calendar,
   Camera,
+  Check,
   CheckCircle2,
   ChevronRight,
   Feather,
@@ -19,7 +19,6 @@ import {
   Menu,
   Moon,
   Server,
-  Settings,
   ShieldCheck,
   Sun,
   Trash2,
@@ -236,7 +235,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [viewMode, setViewMode] = useState<'overview' | 'edit'>('overview');
   const [activeTab, setActiveTab] = useState<ProfileTabId>('posts');
   const [showNavMenu, setShowNavMenu] = useState(false);
-  const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<{
     src: string;
     caption?: string;
@@ -1545,108 +1543,82 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         )}
       </div>
 
-      {/* Detached Floating Hamburger Navigation Menu (Centered with Margins on All Sides) */}
+      {/* Sliding Bottom Sheet Navigation Menu (Matching TimeframeModal) */}
       <AnimatePresence>
         {showNavMenu && (
-          <motion.div
-            key="profile_nav_backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            onClick={() => setShowNavMenu(false)}
-            className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[3px] flex items-center justify-center p-5 sm:p-8"
+          <div
+            id="profile_nav_modal_wrapper"
+            className="fixed inset-0 z-[100] flex flex-col justify-end select-none font-['Plus_Jakarta_Sans',sans-serif]"
           >
+            {/* Backdrop Overlay */}
+            <motion.div
+              id="profile_nav_backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setShowNavMenu(false)}
+              className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
+            />
+
+            {/* Sliding Bottom Sheet Drawer */}
             <motion.nav
-              key="profile_nav_card"
+              id="profile_nav_container"
               role="dialog"
               aria-modal="true"
-              aria-label={isEnUi ? 'Account navigation menu' : 'Menu navigasi akun'}
-              initial={{ opacity: 0, scale: 0.86 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+              aria-label={isEnUi ? 'Profile navigation menu' : 'Menu navigasi profil'}
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 30, stiffness: 350, mass: 0.9 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[360px] max-h-[calc(100dvh-48px)] overflow-y-auto rounded-3xl bg-white dark:bg-[#161a24] border border-neutral-200/90 dark:border-[#2a2e39] shadow-[0_24px_64px_rgba(0,0,0,0.28)]"
+              className="relative w-full max-w-xl md:max-w-2xl mx-auto fintech-sheet border-t border-x sm:border-b flex flex-col rounded-t-[20px] sm:rounded-[20px] sm:mb-4 max-h-[86dvh] overflow-hidden z-10"
             >
-              {/* Top Identity Header */}
-              <div className="p-5 pb-4 border-b border-neutral-100 dark:border-[#222631]">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    {user ? (
-                      <UserAvatar
-                        src={user.avatarUrl}
-                        name={displayName}
-                        seed={user.id}
-                        size="lg"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-full bg-orange-50 dark:bg-orange-500/15 border border-orange-200/70 dark:border-orange-500/30 flex items-center justify-center shrink-0">
-                        <UserIcon className="w-5 h-5 text-[#ea580c] dark:text-[#fb923c]" />
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1 min-w-0">
-                        <p className="text-[15.5px] font-extrabold text-[#131722] dark:text-white truncate">
-                          {user ? displayName : isEnUi ? 'MasterFX Account' : 'Akun MasterFX'}
-                        </p>
-                        {isAdmin && (
-                          <BadgeCheck className="w-4 h-4 text-[#1d9bf0] shrink-0 fill-[#1d9bf0]/15" />
-                        )}
-                      </div>
-                      <p className="text-[12.5px] text-neutral-500 dark:text-neutral-400 truncate">
-                        {user ? `@${usernameHandle}` : isEnUi ? 'Not signed in' : 'Belum masuk'}
-                      </p>
+              {/* Floating Split-Capsule Header (Matching TimeframeModal) */}
+              <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
+                <div className="pointer-events-auto relative h-[46px] pl-1.5 pr-4 rounded-full fintech-capsule flex items-center gap-2.5 min-w-0">
+                  {user ? (
+                    <UserAvatar
+                      src={user.avatarUrl}
+                      name={displayName}
+                      seed={user.id}
+                      size="sm"
+                    />
+                  ) : (
+                    <div className="w-[34px] h-[34px] rounded-full fintech-pill-inactive flex items-center justify-center shrink-0">
+                      <UserIcon className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
                     </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] tracking-tight truncate leading-tight">
+                        {user ? displayName : isEnUi ? 'MasterFX Account' : 'Akun MasterFX'}
+                      </span>
+                      {isAdmin && (
+                        <BadgeCheck className="w-3.5 h-3.5 text-[#1d9bf0] shrink-0 fill-[#1d9bf0]/15" />
+                      )}
+                    </div>
+                    <span className="text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate block leading-none mt-0.5">
+                      {user ? `@${usernameHandle}` : isEnUi ? 'Not signed in' : 'Belum masuk'}
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowNavMenu(false)}
-                    aria-label={isEnUi ? 'Close menu' : 'Tutup menu'}
-                    className="w-8 h-8 rounded-full bg-neutral-100 dark:bg-[#222735] hover:bg-neutral-200 dark:hover:bg-[#2d3344] text-neutral-600 dark:text-neutral-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
                 </div>
 
-                {user && (
-                  <div className="mt-3.5 flex items-center gap-4 text-[13px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowNavMenu(false);
-                        void openFollowGraph('following');
-                      }}
-                      className="hover:underline cursor-pointer"
-                    >
-                      <strong className="font-extrabold font-mono-num text-[#131722] dark:text-white">
-                        {followingCount.toLocaleString('id-ID')}
-                      </strong>{' '}
-                      <span className="text-neutral-500 dark:text-neutral-400">
-                        {isEnUi ? 'Following' : 'Mengikuti'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowNavMenu(false);
-                        void openFollowGraph('followers');
-                      }}
-                      className="hover:underline cursor-pointer"
-                    >
-                      <strong className="font-extrabold font-mono-num text-[#131722] dark:text-white">
-                        {followersCount.toLocaleString('id-ID')}
-                      </strong>{' '}
-                      <span className="text-neutral-500 dark:text-neutral-400">
-                        {isEnUi ? 'Followers' : 'Pengikut'}
-                      </span>
-                    </button>
-                  </div>
-                )}
-              </div>
+                <button
+                  id="btn_close_profile_nav"
+                  type="button"
+                  onClick={() => setShowNavMenu(false)}
+                  aria-label={isEnUi ? 'Close menu' : 'Tutup menu'}
+                  title={isEnUi ? 'Close menu' : 'Tutup menu'}
+                  className="pointer-events-auto relative w-[46px] h-[46px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#131722] dark:text-[#e5e5e5] hover:text-white hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </header>
 
-              {/* Navigation Items */}
-              <div className="p-2.5 space-y-1">
+              {/* Drawer Body */}
+              <div className="px-4 pt-[66px] pb-6 sm:pb-7 space-y-3.5 overflow-y-auto relative z-10">
+                {/* Admin Panel Entry (Admins Only) */}
                 {isAdmin && (
                   <button
                     type="button"
@@ -1654,9 +1626,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       setShowNavMenu(false);
                       onNavigate('admin');
                     }}
-                    className="w-full px-3.5 py-3 rounded-2xl bg-gradient-to-r from-[#ea580c]/10 via-[#ea580c]/5 to-transparent dark:from-[#fb923c]/15 dark:via-[#fb923c]/5 border border-[#ea580c]/20 dark:border-[#fb923c]/25 hover:border-[#ea580c]/45 flex items-center gap-3 text-left transition-all cursor-pointer mb-1.5"
+                    className="w-full px-3.5 py-3 rounded-2xl bg-gradient-to-r from-[#ea580c]/10 via-[#ea580c]/5 to-transparent dark:from-[#fb923c]/15 dark:via-[#fb923c]/5 border border-[#ea580c]/25 dark:border-[#fb923c]/30 hover:border-[#ea580c]/50 flex items-center gap-3 text-left transition-all cursor-pointer active:scale-[0.99]"
                   >
-                    <div className="w-9 h-9 rounded-xl bg-[#ea580c] text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <div className="w-9 h-9 rounded-xl bg-[#ea580c] text-white flex items-center justify-center shrink-0">
                       <ShieldCheck className="w-4.5 h-4.5" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -1676,136 +1648,148 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </button>
                 )}
 
-                {user && (
+                {/* Inline Server Switcher (1, 2, 3, 4 + Home — Always Visible) */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                      <Server className="w-3.5 h-3.5 text-[#ea580c]" />
+                      {isEnUi ? 'Select Server' : 'Pilih Server'}
+                    </span>
+                    <span className="text-[11.5px] font-bold text-[#ea580c] dark:text-[#fb923c]">
+                      {activeServerLabel}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2">
+                    {MASTERFX_SERVERS.map((srv) => {
+                      const isActive = activeServerId === srv.id;
+                      const isPreloading = preloadServer?.id === srv.id;
+                      const shortLabel = srv.label.replace(/^Server\s*/i, '') || srv.label;
+                      return (
+                        <button
+                          key={srv.id}
+                          id={`btn_nav_server_${shortLabel}`}
+                          type="button"
+                          onClick={() => {
+                            requestSwitchServer(srv);
+                            setShowNavMenu(false);
+                          }}
+                          style={{ borderWidth: '1px', borderStyle: 'solid' }}
+                          className={`group relative h-12 rounded-xl flex items-center justify-center text-[15px] font-black font-mono-num transition-all cursor-pointer active:scale-95 ${
+                            isActive
+                              ? 'fintech-pill-active text-white'
+                              : isPreloading
+                                ? 'bg-orange-50 dark:bg-orange-500/15 border-[#ea580c] text-[#ea580c]'
+                                : 'fintech-subcard text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/40'
+                          }`}
+                        >
+                          {isActive && (
+                            <span className="absolute top-1 right-1 text-white/90 pointer-events-none">
+                              <Check className="w-2.5 h-2.5 stroke-[2.5]" />
+                            </span>
+                          )}
+                          <span>{shortLabel}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   <button
+                    id="btn_nav_server_home"
                     type="button"
                     onClick={() => {
+                      requestSwitchServer(null);
                       setShowNavMenu(false);
-                      openEditPage();
                     }}
-                    className="w-full px-3.5 py-2.5 rounded-2xl hover:bg-neutral-100/90 dark:hover:bg-[#1f2433] flex items-center gap-3 text-left transition-colors cursor-pointer"
+                    disabled={!activeServerId}
+                    className={`w-full h-10 rounded-xl text-[12.5px] font-semibold flex items-center justify-center gap-2 transition-colors border ${
+                      !activeServerId
+                        ? 'fintech-subcard text-neutral-400 cursor-default opacity-75'
+                        : 'fintech-subcard text-[#131722] dark:text-white hover:border-[#ea580c]/50 cursor-pointer active:scale-[0.99]'
+                    }`}
                   >
-                    <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#222735] text-[#131722] dark:text-neutral-200 flex items-center justify-center shrink-0">
-                      <UserIcon className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[13.5px] font-bold text-[#131722] dark:text-white block">
-                        {isEnUi ? 'Edit Profile' : 'Edit Profil'}
-                      </span>
-                      <span className="text-[11.5px] text-neutral-500 dark:text-neutral-400 block truncate">
-                        {isEnUi ? 'Photo, banner, bio & links' : 'Foto, latar, bio & tautan'}
-                      </span>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                    <Home className="w-3.5 h-3.5 text-[#ea580c]" />
+                    <span>{isEnUi ? 'Primary Server (Home)' : 'Server Utama (Home)'}</span>
                   </button>
-                )}
+                </div>
 
-                {user && (
+                {/* Inline Preferences & Security */}
+                <div className="fintech-subcard rounded-2xl overflow-hidden divide-y divide-neutral-100 dark:divide-[#252a37]">
+                  {/* Language Toggle */}
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Globe className="w-4 h-4 text-[#ea580c] shrink-0" />
+                      <span className="text-[13.5px] font-bold text-[#131722] dark:text-white">
+                        {isEnUi ? 'Language' : 'Bahasa'}
+                      </span>
+                    </div>
+                    <div className="p-0.5 rounded-full bg-neutral-100 dark:bg-[#222735] flex items-center shrink-0">
+                      {(['id', 'en'] as const).map((lang) => (
+                        <button
+                          key={lang}
+                          type="button"
+                          onClick={() => updatePref('language', lang)}
+                          className={`px-3 h-7 rounded-full text-[11.5px] font-bold uppercase transition-all cursor-pointer ${
+                            prefs.language === lang
+                              ? 'bg-[#ea580c] text-white shadow-sm'
+                              : 'text-neutral-500 dark:text-neutral-400 hover:text-[#131722] dark:hover:text-white'
+                          }`}
+                        >
+                          {lang}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Theme Toggle */}
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowNavMenu(false);
-                      setActiveTab('bookmarks');
-                    }}
-                    className="w-full px-3.5 py-2.5 rounded-2xl hover:bg-neutral-100/90 dark:hover:bg-[#1f2433] flex items-center gap-3 text-left transition-colors cursor-pointer"
+                    onClick={onToggleAppTheme}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-neutral-50 dark:hover:bg-[#1f2433] transition-colors cursor-pointer text-left"
                   >
-                    <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#222735] text-[#131722] dark:text-neutral-200 flex items-center justify-center shrink-0">
-                      <Bookmark className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[13.5px] font-bold text-[#131722] dark:text-white block">
-                        {isEnUi ? 'Bookmarks' : 'Marka Tersimpan'}
-                      </span>
-                      <span className="text-[11.5px] text-neutral-500 dark:text-neutral-400 block truncate">
-                        {isEnUi
-                          ? `${feedBookmarks.length} saved posts`
-                          : `${feedBookmarks.length} postingan tersimpan`}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {appTheme === 'dark' ? (
+                        <Moon className="w-4 h-4 text-[#ea580c] shrink-0" />
+                      ) : (
+                        <Sun className="w-4 h-4 text-[#ea580c] shrink-0" />
+                      )}
+                      <span className="text-[13.5px] font-bold text-[#131722] dark:text-white">
+                        {isEnUi ? 'Appearance' : 'Tampilan'}
                       </span>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowNavMenu(false);
-                    setShowSettingsSheet(true);
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-2xl hover:bg-neutral-100/90 dark:hover:bg-[#1f2433] flex items-center gap-3 text-left transition-colors cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#222735] text-[#131722] dark:text-neutral-200 flex items-center justify-center shrink-0">
-                    <Settings className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <span className="text-[13.5px] font-bold text-[#131722] dark:text-white block">
-                      {isEnUi ? 'Server & Language' : 'Server & Bahasa'}
-                    </span>
-                    <span className="text-[11.5px] text-neutral-500 dark:text-neutral-400 block truncate">
-                      {activeServerLabel} · {prefs.language.toUpperCase()}
-                    </span>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onToggleAppTheme}
-                  className="w-full px-3.5 py-2.5 rounded-2xl hover:bg-neutral-100/90 dark:hover:bg-[#1f2433] flex items-center gap-3 text-left transition-colors cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#222735] text-[#131722] dark:text-neutral-200 flex items-center justify-center shrink-0">
-                    {appTheme === 'dark' ? (
-                      <Sun className="w-4 h-4 text-amber-400" />
-                    ) : (
-                      <Moon className="w-4 h-4 text-indigo-500" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <span className="text-[13.5px] font-bold text-[#131722] dark:text-white block">
-                      {isEnUi ? 'Appearance' : 'Tampilan'}
-                    </span>
-                    <span className="text-[11.5px] text-neutral-500 dark:text-neutral-400 block truncate">
+                    <span className="px-3 h-7 rounded-full bg-neutral-100 dark:bg-[#222735] text-[11.5px] font-bold text-[#131722] dark:text-neutral-200 flex items-center shrink-0">
                       {appTheme === 'dark'
                         ? isEnUi
-                          ? 'Dark mode'
-                          : 'Mode gelap'
+                          ? 'Dark'
+                          : 'Gelap'
                         : isEnUi
-                          ? 'Light mode'
-                          : 'Mode terang'}
+                          ? 'Light'
+                          : 'Terang'}
                     </span>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-full bg-neutral-100 dark:bg-[#222735] text-[11px] font-bold text-[#131722] dark:text-neutral-200 shrink-0">
-                    {appTheme === 'dark' ? (isEnUi ? 'Dark' : 'Gelap') : isEnUi ? 'Light' : 'Terang'}
-                  </span>
-                </button>
-
-                {user && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowNavMenu(false);
-                      openEditPage({ openSecurity: true });
-                    }}
-                    className="w-full px-3.5 py-2.5 rounded-2xl hover:bg-neutral-100/90 dark:hover:bg-[#1f2433] flex items-center gap-3 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#222735] text-[#131722] dark:text-neutral-200 flex items-center justify-center shrink-0">
-                      <KeyRound className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[13.5px] font-bold text-[#131722] dark:text-white block">
-                        {isEnUi ? 'Security & Password' : 'Keamanan & Password'}
-                      </span>
-                      <span className="text-[11.5px] text-neutral-500 dark:text-neutral-400 block truncate">
-                        {isEnUi ? 'Update account password' : 'Ubah kata sandi akun'}
-                      </span>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
                   </button>
-                )}
-              </div>
 
-              {/* Bottom Action (Logout or Sign In) */}
-              <div className="p-2.5 pt-1.5 border-t border-neutral-100 dark:border-[#222631]">
+                  {/* Security & Password */}
+                  {user && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNavMenu(false);
+                        openEditPage({ openSecurity: true });
+                      }}
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-neutral-50 dark:hover:bg-[#1f2433] transition-colors cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <KeyRound className="w-4 h-4 text-[#ea580c] shrink-0" />
+                        <span className="text-[13.5px] font-bold text-[#131722] dark:text-white">
+                          {isEnUi ? 'Security & Password' : 'Keamanan & Password'}
+                        </span>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Bottom Action (Logout or Sign In) */}
                 {user ? (
                   <button
                     type="button"
@@ -1813,14 +1797,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       setShowNavMenu(false);
                       void logout();
                     }}
-                    className="w-full px-3.5 py-2.5 rounded-2xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                    className="w-full h-11 rounded-2xl bg-rose-50 dark:bg-rose-950/35 hover:bg-rose-100 dark:hover:bg-rose-950/55 border border-rose-200/70 dark:border-rose-900/40 text-rose-600 dark:text-rose-400 text-[13.5px] font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer active:scale-[0.99]"
                   >
-                    <div className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/40 flex items-center justify-center shrink-0">
-                      <LogOut className="w-4 h-4" />
-                    </div>
-                    <span className="text-[13.5px] font-bold flex-1">
-                      {isEnUi ? 'Log out' : 'Keluar'}
-                    </span>
+                    <LogOut className="w-4 h-4" />
+                    <span>{isEnUi ? 'Log out' : 'Keluar'}</span>
                   </button>
                 ) : (
                   <button
@@ -1829,15 +1809,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       setShowNavMenu(false);
                       onNavigate('account');
                     }}
-                    className="w-full h-11 rounded-2xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-[13.5px] font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="w-full h-11 rounded-2xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-[13.5px] font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer active:scale-[0.99]"
                   >
                     <UserIcon className="w-4 h-4" />
-                    {isEnUi ? 'Sign In / Register' : 'Masuk / Daftar'}
+                    <span>{isEnUi ? 'Sign In / Register' : 'Masuk / Daftar'}</span>
                   </button>
                 )}
               </div>
             </motion.nav>
-          </motion.div>
+          </div>
         )}
       </AnimatePresence>
 
@@ -2000,154 +1980,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   });
                 })()
               )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Settings Modal Sheet (Server Switcher + Language + Theme) */}
-      {showSettingsSheet && (
-        <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setShowSettingsSheet(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#181c26] border border-neutral-200 dark:border-[#2a2e39] shadow-2xl overflow-hidden"
-          >
-            <div className="px-5 py-4 border-b border-neutral-100 dark:border-[#252a37] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Settings className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
-                <h2 className="text-[15px] font-bold">
-                  {isEnUi ? 'Server & Preferences' : 'Server & Preferensi'}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSettingsSheet(false)}
-                aria-label={isEnUi ? 'Close' : 'Tutup'}
-                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 dark:hover:bg-[#252a37] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-5">
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                    <Server className="w-3.5 h-3.5 text-[#ea580c]" />
-                    Server
-                  </span>
-                  <span className="text-[12px] font-semibold text-[#ea580c] dark:text-[#fb923c]">
-                    {activeServerLabel}
-                  </span>
-                </div>
-                <div className="grid grid-cols-4 gap-2.5">
-                  {MASTERFX_SERVERS.map((srv) => {
-                    const isActive = activeServerId === srv.id;
-                    const isPreloading = preloadServer?.id === srv.id;
-                    return (
-                      <button
-                        key={srv.id}
-                        type="button"
-                        onClick={() => {
-                          requestSwitchServer(srv);
-                          setShowSettingsSheet(false);
-                        }}
-                        className={`h-12 rounded-2xl text-[15px] font-bold transition-all cursor-pointer flex items-center justify-center ${
-                          isActive
-                            ? 'bg-[#ea580c] text-white shadow-sm'
-                            : isPreloading
-                              ? 'bg-orange-50 dark:bg-orange-500/15 border border-[#ea580c] text-[#ea580c]'
-                              : 'bg-neutral-50 dark:bg-[#222735] border border-neutral-200 dark:border-[#2e3445] text-[#131722] dark:text-white hover:border-[#ea580c]/50'
-                        }`}
-                      >
-                        {srv.label.replace(/^Server\s*/i, '') || srv.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    requestSwitchServer(null);
-                    setShowSettingsSheet(false);
-                  }}
-                  disabled={!activeServerId}
-                  className={`mt-2.5 w-full h-10 rounded-xl text-[13px] font-semibold flex items-center justify-center gap-2 transition-colors border ${
-                    !activeServerId
-                      ? 'bg-neutral-50 dark:bg-[#222735] border-neutral-200 dark:border-[#2e3445] text-neutral-400 cursor-default'
-                      : 'bg-white dark:bg-[#1e222d] border-neutral-300 dark:border-[#363c4d] text-[#131722] dark:text-white hover:border-[#ea580c] cursor-pointer'
-                  }`}
-                >
-                  <Home className="w-4 h-4" />
-                  {isEnUi ? 'Primary Server (Home)' : 'Server Utama (Home)'}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between pt-3 border-t border-neutral-100 dark:border-[#252a37]">
-                <div className="flex items-center gap-2.5">
-                  <Globe className="w-4 h-4 text-[#ea580c]" />
-                  <div>
-                    <p className="text-[13.5px] font-bold">{isEnUi ? 'Language' : 'Bahasa'}</p>
-                    <p className="text-[11.5px] text-neutral-500 dark:text-neutral-400">
-                      {isEnUi ? 'Preferred display language' : 'Bahasa tampilan aplikasi'}
-                    </p>
-                  </div>
-                </div>
-                <div className="p-1 rounded-full bg-neutral-100 dark:bg-[#222735] flex items-center">
-                  {(['id', 'en'] as const).map((lang) => (
-                    <button
-                      key={lang}
-                      type="button"
-                      onClick={() => updatePref('language', lang)}
-                      className={`px-3.5 h-7 rounded-full text-[12px] font-bold uppercase transition-all cursor-pointer ${
-                        prefs.language === lang
-                          ? 'bg-white dark:bg-[#131722] text-[#131722] dark:text-white shadow-sm'
-                          : 'text-neutral-500 dark:text-neutral-400'
-                      }`}
-                    >
-                      {lang}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-3 border-t border-neutral-100 dark:border-[#252a37]">
-                <div className="flex items-center gap-2.5">
-                  {appTheme === 'dark' ? (
-                    <Moon className="w-4 h-4 text-[#ea580c]" />
-                  ) : (
-                    <Sun className="w-4 h-4 text-[#ea580c]" />
-                  )}
-                  <div>
-                    <p className="text-[13.5px] font-bold">{isEnUi ? 'Appearance' : 'Tampilan'}</p>
-                    <p className="text-[11.5px] text-neutral-500 dark:text-neutral-400">
-                      {appTheme === 'dark'
-                        ? isEnUi
-                          ? 'Dark mode active'
-                          : 'Mode gelap aktif'
-                        : isEnUi
-                          ? 'Light mode active'
-                          : 'Mode terang aktif'}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={onToggleAppTheme}
-                  className="h-8 px-4 rounded-full border border-neutral-300 dark:border-[#363c4d] text-[12.5px] font-semibold hover:bg-neutral-50 dark:hover:bg-[#222735] cursor-pointer"
-                >
-                  {appTheme === 'dark'
-                    ? isEnUi
-                      ? 'Switch Light'
-                      : 'Ke Terang'
-                    : isEnUi
-                      ? 'Switch Dark'
-                      : 'Ke Gelap'}
-                </button>
-              </div>
             </div>
           </div>
         </div>
