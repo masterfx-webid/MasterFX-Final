@@ -8,6 +8,7 @@ import {
   MtAutoTradeRecord,
   SymbolInfo,
 } from '../types';
+import { robotVoiceService } from './robotVoiceService';
 import {
   buildBrokerSymbolInfo,
   findAnySymbol,
@@ -1289,6 +1290,7 @@ class MtAutoTradeService {
           manual: isManual,
         });
         this.emitNotification(`Gagal order MT ${sig.symbolCode}: ${errMsg}`, 'loss');
+        robotVoiceService.announceOrderFailed(sig.symbolCode);
         return { success: false, error: errMsg };
       }
 
@@ -1331,6 +1333,14 @@ class MtAutoTradeService {
         `${isManual ? 'MT Order' : 'MT Auto-Order'} ${sig.side} ${stratBotRules.lotSize.toFixed(2)} lot ${execSym} (${slLabel}, ${tpLabel})`,
         'profit'
       );
+      robotVoiceService.announceOrderOpened({
+        side: sig.side,
+        symbol: execSym,
+        lots: stratBotRules.lotSize,
+        price: execPx,
+        isManual,
+        ticket: confirmedTicket,
+      });
 
       return { success: true, ticket: confirmedTicket };
     } finally {
@@ -1356,6 +1366,11 @@ class MtAutoTradeService {
     const ok = await this.closeTicketSafely(rec.ticket, 'Ditutup manual dari Robot Trading');
     if (ok) {
       this.emitNotification(`Order MT ${rec.symbolCode} (#${rec.ticket}) ditutup`, 'profit');
+      robotVoiceService.announceOrderClosed({
+        symbol: rec.brokerSymbol || rec.symbolCode,
+        reason: 'Ditutup manual',
+        ticket: rec.ticket,
+      });
       return { success: true };
     }
     return { success: false, error: 'Gagal menutup posisi di MetaTrader.' };

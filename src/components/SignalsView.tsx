@@ -46,6 +46,8 @@ import {
 import { journalService, JournalLoadingState } from '../services/journalService';
 import { mtAutoTradeService, MtAutoTradeSnapshot } from '../services/mtAutoTradeService';
 import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTradeService';
+import { robotVoiceService } from '../services/robotVoiceService';
+import { AnimeRobotMasterFxButton } from './AnimeRobotMasterFxButton';
 import {
   areIndicatorSubConfigsEqual,
   collectStrategySymbolIds,
@@ -1551,7 +1553,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   };
 
   const handleToggleMtAutoTrade = () => {
+    robotVoiceService.unlockAudio();
     if (!isMtConnected || isMtInvestor) {
+      robotVoiceService.announceNeedMtConnection();
       openMetaTraderSettingsPage(screen === 'bot_settings' ? 'bot_settings' : 'main');
       return;
     }
@@ -1560,20 +1564,24 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       vpsAutoTradeService.clearError();
       mtAutoTradeService.updateConfig({ enabled: false });
       void vpsAutoTradeService.flushPendingSync();
+      robotVoiceService.announceBotDeactivated();
       return;
     }
     setShowRobotRiskConfirm(true);
   };
 
   const handleConfirmRobotRiskActivation = () => {
+    robotVoiceService.unlockAudio();
     setShowRobotRiskConfirm(false);
     if (!isMtConnected || isMtInvestor) {
+      robotVoiceService.announceNeedMtConnection();
       openMetaTraderSettingsPage(screen === 'bot_settings' ? 'bot_settings' : 'main');
       return;
     }
     vpsAutoTradeService.clearError();
     mtAutoTradeService.updateConfig({ enabled: true });
     void vpsAutoTradeService.flushPendingSync();
+    robotVoiceService.announceBotActivated(Boolean(vpsSnapshot.profile && vpsSnapshot.reachableExternally));
   };
 
   const handleManualMtOrder = async (sig: AutoSignalItem) => {
@@ -4645,45 +4653,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           </span>
         </div>
 
-        <div className="relative w-[112px] h-[112px] flex items-center justify-center mt-1">
-          {(mtAutoEnabled || isVpsRunningAuto) && (
-            <TaperedOrbitalRing radius={46.5} maxThickness={6.8} durationSec={2.3} />
-          )}
-          <button
-            type="button"
-            role="switch"
+        <div className="flex items-center justify-center mt-0.5">
+          <AnimeRobotMasterFxButton
             id="toggle_mt_autotrade_master"
-            aria-checked={mtAutoEnabled}
-            aria-label={
+            active={mtAutoEnabled}
+            isVpsActive={isVpsRunningAuto}
+            needsConnect={!isMtConnected || isMtInvestor}
+            ariaLabel={
               mtAutoEnabled
                 ? 'Matikan Bot Auto-Trade'
                 : 'Nyalakan Bot Auto-Trade'
             }
             onClick={handleToggleMtAutoTrade}
-            className={`relative w-24 h-24 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 border-2 ${
-              mtAutoEnabled
-                ? 'bg-[#089981] border-[#059669] text-[#ffffff]'
-                : !isMtConnected || isMtInvestor
-                  ? 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#ea580c]/45 text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]'
-                  : 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#363a45] text-[#525252] dark:text-[#e5e5e5] hover:border-[#089981]/55 hover:text-[#059669]'
-            }`}
-          >
-            <MasterFxBrandLogo
-              size="xl"
-              rounded="none"
-              showBg={false}
-              tight
-              primaryColor={mtAutoEnabled ? '#ffffff' : 'currentColor'}
-              accentColor={mtAutoEnabled ? '#fb923c' : '#ea580c'}
-              className={`transition-all duration-200 ${
-                mtAutoEnabled
-                  ? ''
-                  : !isMtConnected || isMtInvestor
-                    ? 'text-[#131722] dark:text-[#e5e5e5] opacity-95'
-                    : 'text-[#131722] dark:text-[#e5e5e5] opacity-75 grayscale-[25%]'
-              }`}
-            />
-          </button>
+          />
         </div>
 
         <div className="space-y-1 max-w-sm">
