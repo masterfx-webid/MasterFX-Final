@@ -162,13 +162,8 @@ export function resolveChartThemePalette(
   chartSettings: ChartSettings | undefined,
   isDarkTheme: boolean
 ): ChartThemePalette {
-  const themeIsDark =
-    isDarkTheme || chartSettings?.theme === 'dark' || chartSettings?.theme === 'black';
-  const fallbackBg = themeIsDark
-    ? chartSettings?.theme === 'black'
-      ? '#000000'
-      : '#131722'
-    : '#ffffff';
+  const themeIsDark = isDarkTheme || chartSettings?.theme === 'dark';
+  const fallbackBg = themeIsDark ? '#131722' : '#ffffff';
   const canvasBg =
     chartSettings?.backgroundColor && chartSettings.backgroundColor.trim()
       ? chartSettings.backgroundColor.trim()

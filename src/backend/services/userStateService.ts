@@ -50,6 +50,7 @@ function getStateKeyPriority(key: string): number {
   if (
     key === 'smc_mtf_settings' ||
     key === 'masterfx_settings' ||
+    key === 'masterfx_app_theme' ||
     key === 'masterfx_user_preferences' ||
     key === 'masterfx_ai_engine_pref_v1' ||
     key === 'masterfx_voice_playback_rate' ||

@@ -210,13 +210,13 @@ export function captureChartComposite(
   const ctx = finalCanvas.getContext('2d');
   if (!ctx) return null;
 
-  const isDark = theme === 'dark' || theme === 'black';
+  const isDark = theme === 'dark';
   const normalizedLightBg =
     backgroundColor && !['#f5f5f5', '#f5f5f5', '#f0f0f0'].includes(backgroundColor.toLowerCase()) && backgroundColor.toLowerCase() !== '#ffffff'
       ? (backgroundColor.toLowerCase() === '#f0f0f0' ? '#f0f0f0' : '#ffffff')
       : '#ffffff';
   const bgColor = isDark
-    ? (backgroundColor || (theme === 'black' ? '#000000' : '#131722'))
+    ? (backgroundColor || '#131722')
     : normalizedLightBg;
   const textColor = isDark ? '#f5f5f5' : '#131722';
   const subTextColor = isDark ? '#d4d4d4' : '#404040';
@@ -718,10 +718,7 @@ export function captureChartComposite(
       ctx.shadowOffsetY = Math.round(2 * scale);
       if (typeof ctx.createLinearGradient === 'function') {
         const grad = ctx.createLinearGradient(0, by, 0, by + badgeH);
-        if (theme === 'black') {
-          grad.addColorStop(0, 'rgba(22, 20, 18, 0.95)');
-          grad.addColorStop(1, 'rgba(12, 11, 10, 0.92)');
-        } else if (isDark) {
+        if (isDark) {
           grad.addColorStop(0, 'rgba(34, 30, 26, 0.95)');
           grad.addColorStop(1, 'rgba(24, 21, 18, 0.92)');
         } else {

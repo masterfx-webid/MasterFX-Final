@@ -546,7 +546,7 @@ export function createSeriesForChartType(
   const bearBorder = settings.bearishBorderColor || bearColor;
   const bullWick = settings.bullishWickColor || bullColor;
   const bearWick = settings.bearishWickColor || bearColor;
-  const isDark = settings.theme === 'dark' || settings.theme === 'black';
+  const isDark = settings.theme === 'dark';
 
   const effectiveDecimals = settings.precision >= 0 ? settings.precision : symbolDecimals;
   const priceFormat = {

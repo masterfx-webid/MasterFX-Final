@@ -1477,9 +1477,15 @@ export default function App() {
         } else {
           parsed.bullBearOpacity = Math.max(1, Math.min(100, parsed.bullBearOpacity));
         }
+        if (parsed.theme === 'black') {
+          parsed.theme = 'dark';
+          if (parsed.backgroundColor === '#000000') {
+            parsed.backgroundColor = '#131722';
+          }
+        }
         const merged = { ...DEFAULT_CHART_SETTINGS, ...parsed };
         if (!parsed._version || parsed._version < 7) {
-          const isDarkSaved = parsed.theme === 'dark' || parsed.theme === 'black';
+          const isDarkSaved = parsed.theme === 'dark';
           const bgLower = typeof parsed.backgroundColor === 'string' ? parsed.backgroundColor.toLowerCase() : '';
           const gridLower = typeof parsed.gridColor === 'string' ? parsed.gridColor.toLowerCase() : '';
           const bullLower = typeof parsed.bullishBodyColor === 'string' ? parsed.bullishBodyColor.toLowerCase() : '';
@@ -1558,8 +1564,35 @@ export default function App() {
     return DEFAULT_CHART_SETTINGS;
   });
 
-  // Global Theme Synchronization across entire application
-  const isDark = chartSettings.theme === 'dark' || chartSettings.theme === 'black';
+  // Global App Theme (Terang / Gelap) — independent from Chart-only theme settings
+  const [appTheme, setAppTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const savedApp = localStorage.getItem('masterfx_app_theme');
+      if (savedApp === 'dark' || savedApp === 'light') return savedApp;
+      const savedChart = localStorage.getItem(STORAGE_KEY_SETTINGS) || localStorage.getItem('master_scalping_settings');
+      if (savedChart) {
+        const parsed = JSON.parse(savedChart);
+        if (parsed?.theme === 'dark') return 'dark';
+      }
+    } catch {
+      // ignore
+    }
+    return 'light';
+  });
+
+  const handleToggleAppTheme = useCallback(() => {
+    setAppTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem('masterfx_app_theme', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const isDark = appTheme === 'dark';
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -1567,13 +1600,13 @@ export default function App() {
     if (isDark) {
       root.classList.add('dark');
       root.classList.remove('light');
-      root.setAttribute('data-theme', chartSettings.theme === 'black' ? 'black' : 'dark');
+      root.setAttribute('data-theme', 'dark');
       root.style.colorScheme = 'dark';
-      document.body.style.backgroundColor = chartSettings.theme === 'black' ? '#000000' : '#131722';
+      document.body.style.backgroundColor = '#131722';
       document.body.style.color = '#e5e5e5';
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        meta.setAttribute('content', chartSettings.theme === 'black' ? '#000000' : '#131722');
+        meta.setAttribute('content', '#131722');
       }
     } else {
       root.classList.add('light');
@@ -1587,7 +1620,7 @@ export default function App() {
         meta.setAttribute('content', '#ffffff');
       }
     }
-  }, [isDark, chartSettings.theme]);
+  }, [isDark]);
 
   const handleUpdateChartSettings = useCallback((newSettings: Partial<ChartSettings>) => {
     setChartSettings((prev) => {
@@ -7828,8 +7861,8 @@ export default function App() {
             <ProfileView
               onBack={() => handleSelectTab('chart')}
               onNavigate={handleSelectTab}
-              chartSettings={chartSettings}
-              onUpdateChartSettings={handleUpdateChartSettings}
+              appTheme={appTheme}
+              onToggleAppTheme={handleToggleAppTheme}
             />
           </div>
         )}

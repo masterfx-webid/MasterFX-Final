@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -9,9 +8,7 @@ import {
   KeyRound,
   Loader2,
   LogOut,
-  Monitor,
   Moon,
-  Palette,
   Server,
   ShieldCheck,
   Sun,
@@ -29,7 +26,7 @@ import {
   subscribePreloadingIframeServer,
 } from '../services/serverBridgeService';
 import { isAdminRole } from '../types/auth';
-import type { ChartSettings, NavigationTab } from '../types';
+import type { NavigationTab } from '../types';
 import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 
 export interface UserPreferences {
@@ -61,29 +58,18 @@ const ROLE_LABELS: Record<string, string> = {
   user: 'User',
 };
 
-const THEME_OPTIONS: Array<{
-  value: 'light' | 'dark' | 'black';
-  label: string;
-  desc: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { value: 'light', label: 'Terang', desc: 'Klasik bersih', icon: Sun },
-  { value: 'dark', label: 'Gelap', desc: 'Standar trading', icon: Moon },
-  { value: 'black', label: 'Hitam OLED', desc: 'Kontras penuh', icon: Monitor },
-];
-
 interface ProfileViewProps {
   onBack: () => void;
   onNavigate: (tab: NavigationTab) => void;
-  chartSettings: ChartSettings;
-  onUpdateChartSettings: (patch: Partial<ChartSettings>) => void;
+  appTheme: 'light' | 'dark';
+  onToggleAppTheme: () => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   onBack,
   onNavigate,
-  chartSettings,
-  onUpdateChartSettings,
+  appTheme,
+  onToggleAppTheme,
 }) => {
   const { user, setUser, logout } = useAuth();
 
@@ -221,17 +207,50 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           </div>
 
-          {user && (
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => void logout()}
-              aria-label={isEn ? 'Sign Out' : 'Keluar'}
-              className="pointer-events-auto h-[48px] w-[48px] sm:w-auto sm:px-4 rounded-full fintech-capsule inline-flex items-center justify-center gap-1.5 text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-red-600 dark:hover:text-red-400 cursor-pointer shrink-0 whitespace-nowrap active:scale-95 transition-colors"
+              id="btn_profile_toggle_theme"
+              onClick={onToggleAppTheme}
+              aria-label={
+                appTheme === 'dark'
+                  ? isEn
+                    ? 'Switch to Light Mode'
+                    : 'Ganti ke Mode Terang'
+                  : isEn
+                    ? 'Switch to Dark Mode'
+                    : 'Ganti ke Mode Gelap'
+              }
+              title={
+                appTheme === 'dark'
+                  ? isEn
+                    ? 'Switch to Light Mode'
+                    : 'Mode Terang'
+                  : isEn
+                    ? 'Switch to Dark Mode'
+                    : 'Mode Gelap'
+              }
+              className="pointer-events-auto h-[48px] w-[48px] rounded-full fintech-capsule inline-flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer shrink-0 active:scale-95 transition-colors"
             >
-              <LogOut className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">{isEn ? 'Sign Out' : 'Keluar'}</span>
+              {appTheme === 'dark' ? (
+                <Sun className="w-[18px] h-[18px] shrink-0" />
+              ) : (
+                <Moon className="w-[18px] h-[18px] shrink-0" />
+              )}
             </button>
-          )}
+
+            {user && (
+              <button
+                type="button"
+                onClick={() => void logout()}
+                aria-label={isEn ? 'Sign Out' : 'Keluar'}
+                className="pointer-events-auto h-[48px] w-[48px] sm:w-auto sm:px-4 rounded-full fintech-capsule inline-flex items-center justify-center gap-1.5 text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-red-600 dark:hover:text-red-400 cursor-pointer shrink-0 whitespace-nowrap active:scale-95 transition-colors"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">{isEn ? 'Sign Out' : 'Keluar'}</span>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -347,46 +366,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </section>
           ) : null}
 
-          {/* SECTION 2: APPEARANCE & THEME */}
-          <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-3">
-            <div className="flex items-center gap-2">
-              <Palette className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-              <h3 className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200">
-                {isEn ? 'Appearance & Theme' : 'Tampilan & Tema'}
-              </h3>
-            </div>
-            <div className="grid grid-cols-3 gap-2.5">
-              {THEME_OPTIONS.map((opt) => {
-                const Icon = opt.icon;
-                const active = chartSettings.theme === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => onUpdateChartSettings({ theme: opt.value })}
-                    className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer flex flex-col justify-between gap-2 min-w-0 ${
-                      active
-                        ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#131722] dark:text-white'
-                        : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 text-neutral-600 dark:text-neutral-400 hover:border-neutral-300 dark:hover:border-neutral-600'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#ea580c] dark:text-[#fb923c]' : ''}`} />
-                      {active && <Check className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[11px] sm:text-xs font-bold leading-tight truncate">
-                        {opt.label}
-                      </div>
-                      <div className="text-[10px] opacity-75 leading-tight mt-0.5 hidden sm:block truncate">
-                        {opt.desc}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
 
           {/* SECTION 2B: SERVER SWITCHER */}
           {(() => {

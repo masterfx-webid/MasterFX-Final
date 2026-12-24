@@ -78,7 +78,7 @@ export interface InstitutionalTheme {
   id: string;
   name: string;
   badge: string;
-  theme: 'light' | 'dark' | 'black';
+  theme: 'light' | 'dark';
   backgroundColor: string;
   gridColor: string;
   gridStyle?: 'dashed' | 'solid' | 'dotted';
@@ -115,22 +115,6 @@ export const INSTITUTIONAL_THEMES: InstitutionalTheme[] = [
     theme: 'dark',
     backgroundColor: '#131722',
     gridColor: '#242834',
-    gridStyle: 'solid',
-    bullishBodyColor: '#089981',
-    bearishBodyColor: '#f23645',
-    bullishBorderColor: '#089981',
-    bearishBorderColor: '#f23645',
-    bullishWickColor: '#089981',
-    bearishWickColor: '#f23645',
-    lastPriceLineColor: '#089981',
-  },
-  {
-    id: 'oled_black',
-    name: 'OLED Black',
-    badge: 'Hitam Murni',
-    theme: 'black',
-    backgroundColor: '#000000',
-    gridColor: '#1e222d',
     gridStyle: 'solid',
     bullishBodyColor: '#089981',
     bearishBodyColor: '#f23645',
@@ -374,15 +358,7 @@ export const ChartSettingsPage: React.FC<ChartSettingsPageProps> = ({
   };
 
   const getActiveThemeId = (): string => {
-    if (draftSettings.theme === 'black' || draftSettings.backgroundColor === '#000000') {
-      return 'oled_black';
-    }
-    if (
-      draftSettings.theme === 'dark' ||
-      draftSettings.backgroundColor === '#131722' ||
-      draftSettings.backgroundColor === '#131722' ||
-      draftSettings.backgroundColor === '#131722'
-    ) {
+    if (draftSettings.theme === 'dark' || draftSettings.backgroundColor === '#131722') {
       return 'dark_neon';
     }
     if (
@@ -1097,14 +1073,14 @@ export const ChartSettingsPage: React.FC<ChartSettingsPageProps> = ({
               <div className="p-3.5 rounded-2xl fintech-card space-y-3">
                 <div className="border-b border-[#131722]/10 dark:border-[#d4d4d4]/10 pb-1.5 flex items-center justify-between">
                   <span className="text-[10.5px] font-bold text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wider">
-                    Pilihan Tema Chart Institusi
+                    Pilihan Tema Chart
                   </span>
                   <span className="text-[9px] font-mono-num font-semibold uppercase fintech-badge rounded-md px-1.5 py-0.5">
                     Preset Lengkap
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-3 gap-2">
                   {INSTITUTIONAL_THEMES.map((preset) => {
                     const isSelected = getActiveThemeId() === preset.id;
                     return (

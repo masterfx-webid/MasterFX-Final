@@ -59,6 +59,7 @@ function getStateKeyPriority(key: string): number {
   if (
     key === 'smc_mtf_settings' ||
     key === 'masterfx_settings' ||
+    key === 'masterfx_app_theme' ||
     key === 'masterfx_user_preferences' ||
     key === 'masterfx_ai_engine_pref_v1' ||
     key === 'masterfx_voice_playback_rate' ||
@@ -155,21 +156,31 @@ function buildHeaders(): Record<string, string> {
 function applyThemeFromStoredSettings(): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   try {
-    const raw =
-      originalLocalGetItem?.call(window.localStorage, 'masterfx_settings') ??
-      window.localStorage.getItem('masterfx_settings');
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    const theme = parsed?.theme;
+    const savedApp =
+      originalLocalGetItem?.call(window.localStorage, 'masterfx_app_theme') ??
+      window.localStorage.getItem('masterfx_app_theme');
+    let isDark: boolean | null = null;
+    if (savedApp === 'dark' || savedApp === 'light') {
+      isDark = savedApp === 'dark';
+    } else {
+      const raw =
+        originalLocalGetItem?.call(window.localStorage, 'masterfx_settings') ??
+        window.localStorage.getItem('masterfx_settings');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.theme) isDark = parsed.theme === 'dark';
+      }
+    }
+    if (isDark === null) return;
     const root = document.documentElement;
-    if (theme === 'dark' || theme === 'black') {
+    if (isDark) {
       root.classList.remove('light');
       root.classList.add('dark');
-      root.setAttribute('data-theme', theme === 'black' ? 'black' : 'dark');
+      root.setAttribute('data-theme', 'dark');
       root.style.colorScheme = 'dark';
-      document.body.style.backgroundColor = theme === 'black' ? '#000000' : '#131722';
+      document.body.style.backgroundColor = '#131722';
       document.body.style.color = '#e5e5e5';
-    } else if (theme) {
+    } else {
       root.classList.remove('dark');
       root.classList.add('light');
       root.setAttribute('data-theme', 'light');

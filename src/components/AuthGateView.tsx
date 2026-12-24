@@ -26,18 +26,24 @@ type AuthGateTab = 'login' | 'register';
 function applyStoredThemeToDocument() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   try {
-    const raw =
-      window.localStorage.getItem('masterfx_settings') ||
-      window.localStorage.getItem('masterfx_chart_settings');
-    const parsed = raw ? JSON.parse(raw) : null;
-    const theme = parsed?.theme || 'light';
+    const savedAppTheme = window.localStorage.getItem('masterfx_app_theme');
+    let isDark = false;
+    if (savedAppTheme === 'dark' || savedAppTheme === 'light') {
+      isDark = savedAppTheme === 'dark';
+    } else {
+      const raw =
+        window.localStorage.getItem('masterfx_settings') ||
+        window.localStorage.getItem('masterfx_chart_settings');
+      const parsed = raw ? JSON.parse(raw) : null;
+      isDark = parsed?.theme === 'dark';
+    }
     const root = document.documentElement;
-    if (theme === 'dark' || theme === 'black') {
+    if (isDark) {
       root.classList.add('dark');
       root.classList.remove('light');
-      root.setAttribute('data-theme', theme === 'black' ? 'black' : 'dark');
+      root.setAttribute('data-theme', 'dark');
       root.style.colorScheme = 'dark';
-      document.body.style.backgroundColor = theme === 'black' ? '#000000' : '#131722';
+      document.body.style.backgroundColor = '#131722';
       document.body.style.color = '#e5e5e5';
     } else {
       root.classList.add('light');

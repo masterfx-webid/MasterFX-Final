@@ -595,23 +595,17 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
     const docDark =
       typeof document !== 'undefined' &&
       (document.documentElement.classList.contains('dark') ||
-        document.documentElement.getAttribute('data-theme') === 'dark' ||
-        document.documentElement.getAttribute('data-theme') === 'black');
-    const isDarkTheme = cs.theme === 'dark' || cs.theme === 'black' || docDark;
+        document.documentElement.getAttribute('data-theme') === 'dark');
+    const isDarkTheme = cs.theme === 'dark' || docDark;
     const themePalette = resolveChartThemePalette(cs, isDarkTheme);
 
-    const isBlack = cs.theme === 'black';
-    const canvasBg = isBlack
-      ? '#000000'
-      : themePalette.effectiveDark
+    const canvasBg = themePalette.effectiveDark
       ? cs.backgroundColor || '#131722'
-      : cs.backgroundColor && !['#000000', '#131722', '#131722'].includes(cs.backgroundColor.toLowerCase())
+      : cs.backgroundColor && !['#000000', '#131722'].includes(cs.backgroundColor.toLowerCase())
       ? cs.backgroundColor
       : '#ffffff';
 
-    const gridColor = isBlack
-      ? '#1e222d'
-      : themePalette.effectiveDark
+    const gridColor = themePalette.effectiveDark
       ? cs.gridColor || '#2a2e39'
       : cs.gridColor || '#e5e5e5';
 
@@ -631,7 +625,7 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
       bearBorder: cs.bearishBorderColor || cs.bearishBodyColor || '#f23645',
       bullWick: cs.bullishWickColor || cs.bullishBodyColor || '#089981',
       bearWick: cs.bearishWickColor || cs.bearishBodyColor || '#f23645',
-      axisBg: isBlack ? 'rgba(10,10,10,0.9)' : themePalette.effectiveDark ? 'rgba(19,23,34,0.92)' : 'rgba(255,255,255,0.94)',
+      axisBg: themePalette.effectiveDark ? 'rgba(19,23,34,0.92)' : 'rgba(255,255,255,0.94)',
     };
   }, [chartSettings]);
 
