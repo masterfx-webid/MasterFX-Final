@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Bell,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -35,24 +34,12 @@ import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 
 export interface UserPreferences {
   language: 'id' | 'en';
-  timezone: string;
-  priceFormat: 'standard' | 'compact' | 'pipettes';
-  orderConfirmation: boolean;
-  soundAlerts: boolean;
-  pushSignals: boolean;
-  uiDensity: 'comfortable' | 'compact';
 }
 
 const PREFS_STORAGE_KEY = 'masterfx_user_preferences';
 
 const DEFAULT_PREFS: UserPreferences = {
   language: 'id',
-  timezone: 'Asia/Jakarta',
-  priceFormat: 'standard',
-  orderConfirmation: true,
-  soundAlerts: true,
-  pushSignals: true,
-  uiDensity: 'comfortable',
 };
 
 function loadUserPreferences(): UserPreferences {
@@ -61,7 +48,9 @@ function loadUserPreferences(): UserPreferences {
     const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw);
-    return { ...DEFAULT_PREFS, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+    return {
+      language: parsed?.language === 'en' ? 'en' : 'id',
+    };
   } catch {
     return DEFAULT_PREFS;
   }
@@ -71,15 +60,6 @@ const ROLE_LABELS: Record<string, string> = {
   admin: 'Admin',
   user: 'User',
 };
-
-const TIMEZONE_OPTIONS = [
-  { value: 'Asia/Jakarta', label: 'WIB · Jakarta (UTC+7)' },
-  { value: 'Asia/Makassar', label: 'WITA · Makassar (UTC+8)' },
-  { value: 'Asia/Jayapura', label: 'WIT · Jayapura (UTC+9)' },
-  { value: 'UTC', label: 'UTC (London Winter)' },
-  { value: 'Europe/London', label: 'London (GMT/BST)' },
-  { value: 'America/New_York', label: 'New York (EST/EDT)' },
-];
 
 const THEME_OPTIONS: Array<{
   value: 'light' | 'dark' | 'black';
@@ -489,157 +469,36 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             );
           })()}
 
-          {/* SECTION 3: LANGUAGE & REGION */}
+          {/* SECTION 3: LANGUAGE */}
           <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-3.5">
             <div className="flex items-center gap-2">
               <Globe className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
               <h3 className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200">
-                {isEn ? 'Language & Region' : 'Bahasa & Wilayah'}
+                {isEn ? 'Language' : 'Bahasa'}
               </h3>
             </div>
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-3 pb-3 border-b border-neutral-200/70 dark:border-[#2a2e39]">
-                <div className="min-w-0">
-                  <div className="text-xs font-bold">{isEn ? 'Language' : 'Bahasa Aplikasi'}</div>
-                  <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                    {isEn ? 'Preferred display language' : 'Bahasa menu & profil'}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-neutral-100 dark:bg-[#1e222d] border border-neutral-200/70 dark:border-[#2a2e39] shrink-0">
-                  {(['id', 'en'] as const).map((lang) => (
-                    <button
-                      key={lang}
-                      type="button"
-                      onClick={() => updatePref('language', lang)}
-                      className={`h-7 px-3 rounded-full text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
-                        prefs.language === lang
-                          ? 'bg-white dark:bg-[#131722] text-[#ea580c] dark:text-[#fb923c] shadow-sm'
-                          : 'text-neutral-500 dark:text-neutral-400'
-                      }`}
-                    >
-                      {lang === 'id' ? 'ID' : 'EN'}
-                    </button>
-                  ))}
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold">{isEn ? 'Language' : 'Bahasa Aplikasi'}</div>
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                  {isEn ? 'Preferred display language' : 'Bahasa menu & profil'}
                 </div>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="pv_timezone" className={labelCls}>
-                    {isEn ? 'Timezone' : 'Zona Waktu'}
-                  </label>
-                  <select
-                    id="pv_timezone"
-                    value={prefs.timezone}
-                    onChange={(e) => updatePref('timezone', e.target.value)}
-                    className={inputCls}
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-neutral-100 dark:bg-[#1e222d] border border-neutral-200/70 dark:border-[#2a2e39] shrink-0">
+                {(['id', 'en'] as const).map((lang) => (
+                  <button
+                    key={lang}
+                    type="button"
+                    onClick={() => updatePref('language', lang)}
+                    className={`h-7 px-3 rounded-full text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                      prefs.language === lang
+                        ? 'bg-white dark:bg-[#131722] text-[#ea580c] dark:text-[#fb923c] shadow-sm'
+                        : 'text-neutral-500 dark:text-neutral-400'
+                    }`}
                   >
-                    {TIMEZONE_OPTIONS.map((tz) => (
-                      <option key={tz.value} value={tz.value}>
-                        {tz.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="pv_price_format" className={labelCls}>
-                    {isEn ? 'Price Format' : 'Format Harga'}
-                  </label>
-                  <select
-                    id="pv_price_format"
-                    value={prefs.priceFormat}
-                    onChange={(e) =>
-                      updatePref('priceFormat', e.target.value as UserPreferences['priceFormat'])
-                    }
-                    className={inputCls}
-                  >
-                    <option value="standard">Standar Broker (1.23456)</option>
-                    <option value="pipettes">Presisi Penuh / Pipettes</option>
-                    <option value="compact">Ringkas (Compact)</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* SECTION 4: TRADING & NOTIFICATION PREFERENCES */}
-          <section className="fintech-card rounded-2xl overflow-hidden">
-            <div className="px-4 sm:px-5 py-3.5 border-b border-neutral-200/70 dark:border-[#2a2e39] flex items-center gap-2">
-              <Bell className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-              <h3 className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200">
-                {isEn ? 'Preferences & Alerts' : 'Preferensi & Notifikasi'}
-              </h3>
-            </div>
-            <div className="divide-y divide-neutral-200/70 dark:divide-[#2a2e39]">
-              {[
-                {
-                  key: 'orderConfirmation' as const,
-                  title: isEn ? 'Order Confirmation' : 'Konfirmasi Order Cepat',
-                  desc: isEn ? 'Confirm before instant execution' : 'Dialog konfirmasi sebelum order dieksekusi',
-                },
-                {
-                  key: 'soundAlerts' as const,
-                  title: isEn ? 'Sound Effects' : 'Suara Notifikasi',
-                  desc: isEn ? 'Play sound on alerts & signals' : 'Putar suara saat sinyal atau alert aktif',
-                },
-                {
-                  key: 'pushSignals' as const,
-                  title: isEn ? 'Push Signal Alerts' : 'Notifikasi Push Sinyal',
-                  desc: isEn ? 'Receive market updates' : 'Pemberitahuan sinyal & berita penting',
-                },
-              ].map((item) => {
-                const enabled = prefs[item.key];
-                return (
-                  <div
-                    key={item.key}
-                    className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold">{item.title}</div>
-                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                        {item.desc}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={enabled}
-                      onClick={() => updatePref(item.key, !enabled)}
-                      className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer flex items-center ${
-                        enabled ? 'bg-[#ea580c] justify-end' : 'bg-neutral-300 dark:bg-[#2a2e39] justify-start'
-                      }`}
-                    >
-                      <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
-                    </button>
-                  </div>
-                );
-              })}
-
-              <div className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-xs font-bold">
-                    {isEn ? 'Interface Density' : 'Kepadatan Tampilan'}
-                  </div>
-                  <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                    {isEn ? 'Spacing for mobile or desktop' : 'Jarak elemen layar HP & desktop'}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-neutral-100 dark:bg-[#1e222d] border border-neutral-200/70 dark:border-[#2a2e39] shrink-0">
-                  {(['comfortable', 'compact'] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => updatePref('uiDensity', d)}
-                      className={`h-7 px-3 rounded-full text-[11px] font-bold cursor-pointer whitespace-nowrap ${
-                        prefs.uiDensity === d
-                          ? 'bg-white dark:bg-[#131722] text-[#ea580c] dark:text-[#fb923c] shadow-sm'
-                          : 'text-neutral-500 dark:text-neutral-400'
-                      }`}
-                    >
-                      {d === 'comfortable' ? 'Nyaman' : 'Padat'}
-                    </button>
-                  ))}
-                </div>
+                    {lang === 'id' ? 'ID' : 'EN'}
+                  </button>
+                ))}
               </div>
             </div>
           </section>
