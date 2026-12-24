@@ -814,7 +814,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
           /* ======================================================== */
           <div className="max-w-md mx-auto py-8 sm:py-14 mb-24">
             <div className="fintech-card rounded-3xl p-6 sm:p-8 text-center space-y-5">
-              <div className="w-14 h-14 rounded-2xl bg-[#fff7ed] dark:bg-[#ea580c]/15 border border-[#fed7aa] dark:border-[#ea580c]/30 flex items-center justify-center mx-auto">
+              <div className="w-14 h-14 rounded-2xl bg-neutral-100/80 dark:bg-white/[0.05] border border-neutral-200/80 dark:border-white/10 flex items-center justify-center mx-auto">
                 <BookOpen className="w-7 h-7 text-[#ea580c] dark:text-[#fb923c]" />
               </div>
 

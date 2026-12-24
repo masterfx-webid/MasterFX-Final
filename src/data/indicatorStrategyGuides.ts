@@ -1471,7 +1471,7 @@ export const INDICATOR_STRATEGY_GUIDES: Record<IndicatorPreviewId, IndicatorStra
       {
         phase: '04',
         title: 'Bidik Magnet Target BSL / SSL',
-        detail: 'Gunakan garis 🎯 Scalp (BSL/SSL) untuk TP parsial pertama dan 🚀 Target Intraday untuk target ekspansi.',
+        detail: 'Gunakan garis Scalp (BSL/SSL) untuk TP parsial pertama dan Target Intraday untuk target ekspansi.',
         badge: 'TARGET TP',
       },
     ],

@@ -334,7 +334,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <BadgeCheck className="w-[17px] h-[17px] text-[#1d9bf0] fill-[#1d9bf0]/15 shrink-0" />
               )}
               {(profile?.role === 'admin' || target.isAdmin) && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-50 dark:bg-orange-500/15 text-[#ea580c] dark:text-[#fb923c] text-[10px] font-bold uppercase tracking-wider">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-neutral-100/90 dark:bg-white/[0.08] text-[#ea580c] dark:text-[#fb923c] text-[10px] font-bold uppercase tracking-wider">
                   <ShieldCheck className="w-3 h-3" />
                   Admin
                 </span>

@@ -1245,7 +1245,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           ) : !user ? (
             <div className="px-6 py-16 text-center max-w-sm mx-auto">
-              <div className="w-16 h-16 rounded-full bg-orange-50 dark:bg-orange-500/10 border border-orange-200/70 dark:border-orange-500/30 flex items-center justify-center mx-auto mb-4">
+              <div className="w-16 h-16 rounded-full bg-neutral-100/80 dark:bg-white/[0.05] border border-neutral-200/80 dark:border-white/10 flex items-center justify-center mx-auto mb-4">
                 <UserIcon className="w-7 h-7 text-[#ea580c] dark:text-[#fb923c]" />
               </div>
               <h2 className="text-[19px] font-extrabold text-[#131722] dark:text-white">
@@ -1311,7 +1311,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <BadgeCheck className="w-[18px] h-[18px] text-[#1d9bf0] shrink-0 fill-[#1d9bf0]/15" />
                   )}
                   {isAdmin && (
-                    <span className="ml-0.5 px-2 py-0.5 rounded-md bg-orange-50 dark:bg-orange-500/15 text-[#ea580c] dark:text-[#fb923c] text-[10.5px] font-bold uppercase tracking-wider">
+                    <span className="ml-0.5 px-2 py-0.5 rounded-md bg-neutral-100/90 dark:bg-white/[0.08] text-[#ea580c] dark:text-[#fb923c] text-[10.5px] font-bold uppercase tracking-wider">
                       Admin
                     </span>
                   )}
@@ -1626,7 +1626,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       setShowNavMenu(false);
                       onNavigate('admin');
                     }}
-                    className="w-full px-3.5 py-3 rounded-2xl bg-gradient-to-r from-[#ea580c]/10 via-[#ea580c]/5 to-transparent dark:from-[#fb923c]/15 dark:via-[#fb923c]/5 border border-[#ea580c]/25 dark:border-[#fb923c]/30 hover:border-[#ea580c]/50 flex items-center gap-3 text-left transition-all cursor-pointer active:scale-[0.99]"
+                    className="w-full px-3.5 py-3 rounded-2xl fintech-subcard hover:border-neutral-300 dark:hover:border-[#363c4d] flex items-center gap-3 text-left transition-all cursor-pointer active:scale-[0.99]"
                   >
                     <div className="w-9 h-9 rounded-xl bg-[#ea580c] text-white flex items-center justify-center shrink-0">
                       <ShieldCheck className="w-4.5 h-4.5" />
@@ -1636,7 +1636,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <span className="text-[13.5px] font-extrabold text-[#131722] dark:text-white truncate">
                           {isEnUi ? 'Admin Console' : 'Panel Admin'}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-[#ea580c]/15 text-[#ea580c] dark:text-[#fb923c] text-[9.5px] font-bold uppercase tracking-wider shrink-0">
+                        <span className="px-1.5 py-0.5 rounded bg-neutral-200/75 dark:bg-white/[0.08] text-[#ea580c] dark:text-[#fb923c] text-[9.5px] font-bold uppercase tracking-wider shrink-0">
                           Admin
                         </span>
                       </div>
@@ -1679,7 +1679,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             isActive
                               ? 'fintech-pill-active text-white'
                               : isPreloading
-                                ? 'bg-orange-50 dark:bg-orange-500/15 border-[#ea580c] text-[#ea580c]'
+                                ? 'bg-neutral-100/90 dark:bg-white/[0.06] border-[#ea580c] text-[#ea580c]'
                                 : 'fintech-subcard text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/40'
                           }`}
                         >

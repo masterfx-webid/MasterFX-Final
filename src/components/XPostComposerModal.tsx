@@ -6,7 +6,6 @@ import {
   ImagePlus,
   Loader2,
   Megaphone,
-  Smile,
   TrendingDown,
   TrendingUp,
   X,
@@ -64,8 +63,6 @@ export interface XPostComposerModalProps {
   }) => Promise<boolean> | boolean;
 }
 
-const QUICK_EMOJIS = ['🚀', '🔥', '📈', '📉', '✅', '❌', '💎', '⚡', '🎯', '👀', '💰', '🤝'];
-
 export const XPostComposerModal: React.FC<XPostComposerModalProps> = ({
   isOpen,
   mode,
@@ -85,7 +82,6 @@ export const XPostComposerModal: React.FC<XPostComposerModalProps> = ({
   const [text, setText] = useState(initialText);
   const [pendingImage, setPendingImage] = useState<string | null>(null);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
-  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [internalSubmitting, setInternalSubmitting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -95,7 +91,6 @@ export const XPostComposerModal: React.FC<XPostComposerModalProps> = ({
     if (!isOpen) return;
     setText(initialText);
     setPendingImage(null);
-    setShowEmojiPicker(false);
     setLocalError(null);
     const t = setTimeout(() => {
       textareaRef.current?.focus();
@@ -409,7 +404,7 @@ export const XPostComposerModal: React.FC<XPostComposerModalProps> = ({
 
               {/* Signal Trading Card Builder Attachment */}
               {signalBuilder?.enabled && (
-                <div className="mt-3 rounded-2xl border border-orange-200/80 dark:border-orange-500/30 bg-orange-50/40 dark:bg-[#1a1f2e] p-3">
+                <div className="mt-3 rounded-2xl border border-neutral-200/80 dark:border-[#2a2e39] bg-neutral-100/60 dark:bg-[#1a1f2e]/75 p-3">
                   <div className="flex items-center justify-between gap-2 mb-2.5">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-num font-black uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c]">
                       <TrendingUp className="w-3.5 h-3.5" />
@@ -437,26 +432,7 @@ export const XPostComposerModal: React.FC<XPostComposerModalProps> = ({
           </div>
         </div>
 
-        {/* Emoji Quick Tray */}
-        {showEmojiPicker && (
-          <div className="shrink-0 px-4 py-2 border-t border-neutral-100 dark:border-[#222631] bg-neutral-50/70 dark:bg-[#181c26] flex items-center gap-1 overflow-x-auto no-scrollbar">
-            {QUICK_EMOJIS.map((em) => (
-              <button
-                key={em}
-                type="button"
-                onClick={() => {
-                  setText((prev) => `${prev}${em}`);
-                  textareaRef.current?.focus();
-                }}
-                className="w-9 h-9 rounded-full hover:bg-neutral-200/70 dark:hover:bg-[#2a2e39] text-lg flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-90"
-              >
-                {em}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* X.com Bottom Composer Toolbar */}
+        {/* Bottom Composer Toolbar */}
         <div className="shrink-0 px-3 py-2.5 border-t border-neutral-100 dark:border-[#222631] flex items-center justify-between gap-2 pb-[max(10px,env(safe-area-inset-bottom,10px))]">
           <div className="flex items-center gap-0.5">
             {allowImage && (
@@ -478,7 +454,7 @@ export const XPostComposerModal: React.FC<XPostComposerModalProps> = ({
                   onClick={() => fileInputRef.current?.click()}
                   title="Lampirkan gambar"
                   aria-label="Lampirkan gambar"
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] hover:bg-orange-50 dark:hover:bg-orange-500/10 cursor-pointer transition-colors disabled:opacity-40"
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] hover:bg-neutral-100 dark:hover:bg-white/[0.06] cursor-pointer transition-colors disabled:opacity-40"
                 >
                   <ImagePlus className="w-[19px] h-[19px]" />
                 </button>
@@ -493,28 +469,14 @@ export const XPostComposerModal: React.FC<XPostComposerModalProps> = ({
                 aria-label="Lampirkan sinyal trading"
                 className={`h-9 px-2.5 rounded-full flex items-center gap-1.5 text-[12px] font-bold cursor-pointer transition-colors ${
                   signalBuilder.enabled
-                    ? 'bg-[#ea580c]/15 text-[#ea580c] dark:text-[#fb923c]'
-                    : 'text-[#ea580c] dark:text-[#fb923c] hover:bg-orange-50 dark:hover:bg-orange-500/10'
+                    ? 'bg-neutral-200/75 dark:bg-white/[0.08] text-[#ea580c] dark:text-[#fb923c]'
+                    : 'text-[#ea580c] dark:text-[#fb923c] hover:bg-neutral-100 dark:hover:bg-white/[0.06]'
                 }`}
               >
                 <TrendingUp className="w-[18px] h-[18px]" />
                 <span className="hidden sm:inline">Sinyal</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => setShowEmojiPicker((v) => !v)}
-              title="Sisipkan emoji"
-              aria-label="Sisipkan emoji"
-              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                showEmojiPicker
-                  ? 'bg-orange-50 dark:bg-orange-500/15 text-[#ea580c] dark:text-[#fb923c]'
-                  : 'text-[#ea580c] dark:text-[#fb923c] hover:bg-orange-50 dark:hover:bg-orange-500/10'
-              }`}
-            >
-              <Smile className="w-[19px] h-[19px]" />
-            </button>
           </div>
 
           {/* Character Counter Ring */}

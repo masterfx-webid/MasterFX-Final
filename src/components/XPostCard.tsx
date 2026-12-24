@@ -311,7 +311,7 @@ export const XPostCard: React.FC<XPostCardProps> = React.memo(({
                 type="button"
                 onClick={() => setMenuOpen((v) => !v)}
                 aria-label="Opsi postingan"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-500 hover:text-[#ea580c] hover:bg-orange-50 dark:hover:bg-orange-500/10 cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-500 hover:text-[#ea580c] hover:bg-neutral-100 dark:hover:bg-white/[0.06] cursor-pointer"
               >
                 <MoreHorizontal className="w-[18px] h-[18px]" />
               </button>
@@ -597,8 +597,8 @@ export const XPostCard: React.FC<XPostCardProps> = React.memo(({
             aria-label="Marka"
             className={`w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
               bookmarked
-                ? 'text-[#ea580c] dark:text-[#fb923c] bg-orange-500/10'
-                : 'text-neutral-500 hover:text-[#ea580c] hover:bg-orange-500/10'
+                ? 'text-[#ea580c] dark:text-[#fb923c] bg-neutral-100/90 dark:bg-white/[0.08]'
+                : 'text-neutral-500 hover:text-[#ea580c] hover:bg-neutral-100 dark:hover:bg-white/[0.06]'
             }`}
           >
             <Bookmark className={`w-[19px] h-[19px] ${bookmarked ? 'fill-current' : ''}`} />
@@ -691,7 +691,7 @@ export const XPostCard: React.FC<XPostCardProps> = React.memo(({
                     setConfirmDelete(false);
                   }}
                   aria-label="Opsi postingan"
-                  className="w-7 h-7 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-neutral-400 hover:text-[#ea580c] hover:bg-orange-50 dark:hover:bg-orange-500/10 cursor-pointer transition-colors"
+                  className="w-7 h-7 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-neutral-400 hover:text-[#ea580c] hover:bg-neutral-100 dark:hover:bg-white/[0.06] cursor-pointer transition-colors"
                 >
                   <MoreHorizontal className="w-4 h-4" />
                 </button>
@@ -967,7 +967,7 @@ export const XPostCard: React.FC<XPostCardProps> = React.memo(({
               className={`inline-flex items-center gap-1 h-8 px-2 rounded-full cursor-pointer transition-colors ${
                 bookmarked
                   ? 'text-[#ea580c] dark:text-[#fb923c]'
-                  : 'text-neutral-500 dark:text-neutral-400 hover:text-[#ea580c] hover:bg-orange-500/10'
+                  : 'text-neutral-500 dark:text-neutral-400 hover:text-[#ea580c] hover:bg-neutral-100 dark:hover:bg-white/[0.06]'
               }`}
             >
               <Bookmark className={`w-[16px] h-[16px] ${bookmarked ? 'fill-current' : ''}`} />

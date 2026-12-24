@@ -1043,7 +1043,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             {!aiState.deatcodeConnected ? (
               <section id="section_deatcode_login" className="fintech-card rounded-2xl p-4 sm:p-5">
                 <div className="flex items-start gap-3 mb-4">
-                  <div className="w-10 h-10 rounded-xl bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-neutral-100/80 dark:bg-white/[0.05] border border-neutral-200/80 dark:border-white/10 flex items-center justify-center shrink-0">
                     <DeatcodeBrandIcon className="w-6 h-6" />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -1100,7 +1100,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       rel="noopener noreferrer"
                       title="Buka console.deatcode.com"
                       aria-label="Buka console.deatcode.com"
-                      className="h-11 px-3.5 sm:px-4 rounded-xl border border-[#ea580c]/30 bg-[#fff7ed] dark:bg-[#2a2018] hover:border-[#ea580c]/60 text-[#ea580c] dark:text-[#fb923c] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
+                      className="h-11 px-3.5 sm:px-4 rounded-xl border border-neutral-200/80 dark:border-white/10 bg-neutral-100/80 dark:bg-white/[0.05] hover:border-neutral-300 dark:hover:border-white/20 text-[#ea580c] dark:text-[#fb923c] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
                     >
                       <DeatcodeBrandIcon className="w-4 h-4 shrink-0" />
                       <span className="hidden sm:inline">console.deatcode.com</span>
@@ -1122,7 +1122,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 <section id="section_deatcode_account" className="fintech-card rounded-2xl p-4 sm:p-5">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-xl bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
+                      <div className="w-11 h-11 rounded-xl bg-neutral-100/80 dark:bg-white/[0.05] border border-neutral-200/80 dark:border-white/10 flex items-center justify-center shrink-0">
                         <DeatcodeBrandIcon className="w-6 h-6" />
                       </div>
                       <div className="min-w-0">
@@ -1229,7 +1229,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 <section id="section_deatcode_tokscale" className="fintech-card rounded-2xl p-4 sm:p-5">
                   <div className="flex items-center justify-between gap-2.5 pb-3 mb-3.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                     <div className="flex items-center gap-2 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-lg bg-neutral-100/80 dark:bg-white/[0.05] border border-neutral-200/80 dark:border-white/10 flex items-center justify-center shrink-0">
                         <Activity className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
                       </div>
                       <div className="min-w-0">

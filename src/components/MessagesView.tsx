@@ -3361,7 +3361,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: "auto" }}
                   exit={{ opacity: 0, height: 0 }}
-                  className="px-4 py-2 bg-orange-50/90 dark:bg-orange-950/35 border-b border-orange-200/70 dark:border-orange-900/40 text-[12px] text-[#ea580c] dark:text-[#fb923c] font-medium flex items-center justify-between gap-2"
+                  className="px-4 py-2 bg-neutral-100/85 dark:bg-white/[0.05] border-b border-neutral-200/80 dark:border-white/10 text-[12px] text-[#ea580c] dark:text-[#fb923c] font-medium flex items-center justify-between gap-2"
                 >
                   <span className="truncate">{errorBanner}</span>
                   <button type="button" onClick={() => setErrorBanner(null)} className="cursor-pointer">
@@ -3573,7 +3573,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   </div>
                 ) : xFeedItems.length === 0 ? (
                   <div className="py-16 px-6 text-center">
-                    <div className="w-12 h-12 rounded-full bg-orange-50 dark:bg-orange-500/10 text-[#ea580c] flex items-center justify-center mx-auto mb-3">
+                    <div className="w-12 h-12 rounded-full bg-neutral-100/80 dark:bg-white/[0.05] text-[#ea580c] flex items-center justify-center mx-auto mb-3">
                       {activeCommunityTab === "announcements" ? (
                         <Megaphone className="w-5 h-5" />
                       ) : (

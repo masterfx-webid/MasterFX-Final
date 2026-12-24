@@ -543,8 +543,6 @@ export interface AnnotationConfig {
   textBorderStyle: PenLineStyle;
   textWrap: boolean;
   lineColor: string;
-  pinEmoji: boolean;
-  emoji: string;
   tableRows: number;
   tableCols: number;
   tableCells: string[];
@@ -1395,11 +1393,9 @@ export function computeStrokeBounds(
       return { minX: p0.x - w / 2, maxX: p0.x + w / 2, minY: p0.y - h / 2, maxY: p0.y + h / 2 };
     }
     if (toolId === 'signpost') {
-      const cfg = normalizeAnnotationConfig(stroke.annotationConfig, 'signpost');
       const fz = stroke.fontSize ?? 9.5;
-      const prefix = cfg.pinEmoji && cfg.emoji ? `${cfg.emoji} ` : '';
       const metrics = estimateAnnotationTextMetrics(
-        `${prefix}${stroke.labelText?.trim() || 'Tanda Petunjuk'}`,
+        stroke.labelText?.trim() || 'Tanda Petunjuk',
         'Tanda Petunjuk',
         fz,
         Math.max(120, Math.round(chartDrawWidth * 0.5)),
@@ -2983,8 +2979,6 @@ export function normalizeAnnotationConfig(
     lineColor:
       cfg?.lineColor ||
       (isNote || isSignpost ? '#64748b' : '#525866'),
-    pinEmoji: Boolean(cfg?.pinEmoji),
-    emoji: cfg?.emoji || '🙂',
     tableRows: defaultRows,
     tableCols: defaultCols,
     tableCells: rawCells,
