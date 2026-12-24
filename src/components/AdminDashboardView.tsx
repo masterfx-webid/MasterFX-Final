@@ -1175,15 +1175,25 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
                         (payqrisSummary?.recentSupports || []).slice(0, 5).map((item) => (
                           <div
                             key={item.orderId || item.referenceId}
-                            className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-neutral-50/70 dark:hover:bg-[#1e222d]/35 transition-colors"
+                            className="px-4 sm:px-5 py-3 flex items-start justify-between gap-3 hover:bg-neutral-50/70 dark:hover:bg-[#1e222d]/35 transition-colors"
                           >
-                            <div className="min-w-0">
+                            <div className="min-w-0 space-y-0.5">
                               <div className="font-semibold text-[#131722] dark:text-neutral-100 truncate">
-                                {item.supporterName || 'Anonim'}
+                                {item.supporterName || 'Pendukung MasterFX'}
+                                {item.supporterUsername && (
+                                  <span className="font-mono-num font-medium text-[#ea580c] dark:text-[#fb923c]">
+                                    {' '}· @{item.supporterUsername}
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums truncate">
                                 {item.paymentMethod || 'QRIS'} · {formatShortDateTime(item.updatedAt)}
                               </div>
+                              {item.supportMessage && (
+                                <div className="text-[11px] text-neutral-600 dark:text-neutral-300 truncate">
+                                  “{item.supportMessage}”
+                                </div>
+                              )}
                             </div>
                             <div className="font-mono-num tabular-nums font-bold text-[#c2410c] dark:text-[#fb923c] whitespace-nowrap shrink-0">
                               {formatIdr(item.payAmountIdr || item.amountIdr)}

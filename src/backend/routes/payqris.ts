@@ -10,11 +10,16 @@ import {
   getEffectivePayqrisWebhookSecret,
   handleVpsShopPaymentWebhookUpdate,
 } from './vpsShop';
+import { getAuthenticatedUserDetailed } from '../services/authService';
+import { runMysqlOperation } from '../db/mysqlClient';
 
 const PAYQRIS_ORIGIN = 'https://payqris.id';
 const PAYQRIS_API_BASE = `${PAYQRIS_ORIGIN}/api/v1`;
 const PAYQRIS_PUBLIC_BASE = `${PAYQRIS_ORIGIN}/api/public`;
 const PAYQRIS_KV_KEY = 'payqris:support-ledger:v1';
+const PAYQRIS_DB_KEY = 'payqris_support_ledger_v1';
+const LEDGER_CACHE_TTL_MS = 30_000;
+const MAX_STORED_INVOICES = 500;
 
 const SUMMARY_CACHE_TTL_MS = 60_000;
 const FORCE_REFRESH_COOLDOWN_MS = 15_000;
@@ -38,6 +43,8 @@ export interface StoredPayqrisInvoice {
   invoiceId: string;
   referenceId: string;
   merchantReferenceId: string | null;
+  supporterUserId: string | null;
+  supporterUsername: string | null;
   supporterName: string;
   supportMessage: string | null;
   amountIdr: number;
@@ -88,6 +95,7 @@ export interface PayqrisSummaryPayload {
     orderId: string;
     referenceId: string;
     supporterName: string;
+    supporterUsername: string | null;
     supportMessage: string | null;
     amountIdr: number;
     payAmountIdr: number;
@@ -116,6 +124,7 @@ let memoryLedger: PayqrisLedgerState = {
 };
 
 let ledgerLoadedFromStorage = false;
+let ledgerLoadedAtMs = 0;
 let ledgerWriteQueue: Promise<void> = Promise.resolve();
 let inFlightSyncPromise: Promise<void> | null = null;
 
@@ -221,6 +230,13 @@ function sanitizeText(raw: unknown, maxLen: number): string {
 function sanitizeOptionalText(raw: unknown, maxLen: number): string | null {
   const s = sanitizeText(raw, maxLen);
   return s.length > 0 ? s : null;
+}
+
+function sanitizeUsername(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/^@+/, '').slice(0, 40);
+  if (!/^[A-Za-z0-9._-]{2,40}$/.test(cleaned)) return null;
+  return cleaned;
 }
 
 function sanitizePayqrisId(raw: unknown): string | null {
@@ -485,6 +501,8 @@ function hydrateLedgerObject(raw: any): PayqrisLedgerState | null {
         invoiceId,
         referenceId,
         merchantReferenceId,
+        supporterUserId: sanitizeOptionalText(item.supporterUserId, 80),
+        supporterUsername: sanitizeUsername(item.supporterUsername),
         supporterName: sanitizeText(item.supporterName, 60) || 'Pendukung MasterFX',
         supportMessage: sanitizeOptionalText(item.supportMessage, 250),
         amountIdr: parseIntAmount(item.amountIdr),
@@ -529,47 +547,144 @@ function hydrateLedgerObject(raw: any): PayqrisLedgerState | null {
   };
 }
 
-async function ensureLedgerLoaded(env?: Env): Promise<void> {
-  if (ledgerLoadedFromStorage) return;
-  ledgerLoadedFromStorage = true;
+function mergeLedgerStateIntoMemory(hydrated: PayqrisLedgerState | null): void {
+  if (!hydrated) return;
+  for (const inv of Object.values(hydrated.invoicesById)) {
+    upsertInvoice(inv);
+  }
+  if (
+    hydrated.lastSyncedAt &&
+    (!memoryLedger.lastSyncedAt || hydrated.lastSyncedAt > memoryLedger.lastSyncedAt)
+  ) {
+    memoryLedger.lastSyncedAt = hydrated.lastSyncedAt;
+  }
+  if (
+    hydrated.lastWebhookAt &&
+    (!memoryLedger.lastWebhookAt || hydrated.lastWebhookAt > memoryLedger.lastWebhookAt)
+  ) {
+    memoryLedger.lastWebhookAt = hydrated.lastWebhookAt;
+  }
+  if (
+    hydrated.lastTestWebhookAt &&
+    (!memoryLedger.lastTestWebhookAt || hydrated.lastTestWebhookAt > memoryLedger.lastTestWebhookAt)
+  ) {
+    memoryLedger.lastTestWebhookAt = hydrated.lastTestWebhookAt;
+  }
+}
 
-  try {
-    if (env?.PAYQRIS_KV && typeof env.PAYQRIS_KV.get === 'function') {
-      const kvRaw = await env.PAYQRIS_KV.get(PAYQRIS_KV_KEY, 'json');
-      const hydrated = hydrateLedgerObject(kvRaw);
-      if (hydrated) {
-        memoryLedger = hydrated;
-        return;
-      }
-    }
-  } catch {
-    // ignore KV read failure
+function buildCompactLedgerSnapshot(): string {
+  const allInvoices = Object.values(memoryLedger.invoicesById);
+  allInvoices.sort(
+    (a, b) =>
+      normalizeTimestampMs(b.paidAt || b.updatedAt || b.createdAt) -
+      normalizeTimestampMs(a.paidAt || a.updatedAt || a.createdAt)
+  );
+  const kept = allInvoices.slice(0, MAX_STORED_INVOICES);
+  const invoicesById: Record<string, StoredPayqrisInvoice> = {};
+  const referenceToInvoiceId: Record<string, string> = {};
+  const merchantRefToInvoiceId: Record<string, string> = {};
+
+  for (const inv of kept) {
+    // Drop bulky QR payload once an invoice is finalized to keep DB storage lean
+    const slim: StoredPayqrisInvoice = isFinalStatus(inv.status)
+      ? { ...inv, qrisString: null }
+      : inv;
+    invoicesById[inv.invoiceId] = slim;
+    if (inv.referenceId) referenceToInvoiceId[inv.referenceId] = inv.invoiceId;
+    if (inv.merchantReferenceId) merchantRefToInvoiceId[inv.merchantReferenceId] = inv.invoiceId;
   }
 
-  if (isNodeRuntime()) {
+  return JSON.stringify({
+    invoicesById,
+    referenceToInvoiceId,
+    merchantRefToInvoiceId,
+    lastSyncedAt: memoryLedger.lastSyncedAt,
+    lastWebhookAt: memoryLedger.lastWebhookAt,
+    lastTestWebhookAt: memoryLedger.lastTestWebhookAt,
+  } satisfies PayqrisLedgerState);
+}
+
+async function ensureLedgerLoaded(env?: Env): Promise<void> {
+  const now = Date.now();
+  if (ledgerLoadedFromStorage && now - ledgerLoadedAtMs < LEDGER_CACHE_TTL_MS) {
+    return;
+  }
+
+  let loadedFromMysql = false;
+  try {
+    const dbRes = await runMysqlOperation(env, async (pool) => {
+      const [rows] = await pool.query(
+        `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+        [PAYQRIS_DB_KEY]
+      );
+      if (Array.isArray(rows) && rows[0]) {
+        const raw = (rows[0] as any).setting_value;
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        return hydrateLedgerObject(parsed);
+      }
+      return null;
+    });
+    if (dbRes.usedMysql) {
+      loadedFromMysql = true;
+      mergeLedgerStateIntoMemory(dbRes.value);
+    }
+  } catch {
+    // Do not permanently latch if DB read fails transiently
+  }
+
+  if (!ledgerLoadedFromStorage) {
     try {
-      const filePath = await resolveNodeStateFilePath();
-      if (filePath) {
-        const fs = await getNodeBuiltin('fs');
-        if (fs) {
-          const content = await fs.promises.readFile(filePath, 'utf8');
-          const hydrated = hydrateLedgerObject(JSON.parse(content));
-          if (hydrated) {
-            memoryLedger = hydrated;
-            return;
-          }
-        }
+      if (env?.PAYQRIS_KV && typeof env.PAYQRIS_KV.get === 'function') {
+        const kvRaw = await env.PAYQRIS_KV.get(PAYQRIS_KV_KEY, 'json');
+        mergeLedgerStateIntoMemory(hydrateLedgerObject(kvRaw));
       }
     } catch {
-      // File may not exist yet
+      // ignore KV read failure
     }
+
+    if (isNodeRuntime()) {
+      try {
+        const filePath = await resolveNodeStateFilePath();
+        if (filePath) {
+          const fs = await getNodeBuiltin('fs');
+          if (fs) {
+            const content = await fs.promises.readFile(filePath, 'utf8');
+            mergeLedgerStateIntoMemory(hydrateLedgerObject(JSON.parse(content)));
+          }
+        }
+      } catch {
+        // File may not exist yet
+      }
+    }
+  }
+
+  if (loadedFromMysql || !ledgerLoadedFromStorage) {
+    ledgerLoadedFromStorage = true;
+    ledgerLoadedAtMs = Date.now();
   }
 }
 
 async function persistLedger(env?: Env): Promise<void> {
-  const snapshot = JSON.stringify(memoryLedger);
+  const snapshot = buildCompactLedgerSnapshot();
+  ledgerLoadedFromStorage = true;
+  ledgerLoadedAtMs = Date.now();
+
   ledgerWriteQueue = ledgerWriteQueue
     .then(async () => {
+      try {
+        await runMysqlOperation(env, async (pool) => {
+          await pool.execute(
+            `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+             VALUES (?, ?, NULL, UTC_TIMESTAMP(3))
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = UTC_TIMESTAMP(3)`,
+            [PAYQRIS_DB_KEY, snapshot]
+          );
+          return true;
+        });
+      } catch {
+        // Fall through to KV / local file persistence
+      }
+
       try {
         if (env?.PAYQRIS_KV && typeof env.PAYQRIS_KV.put === 'function') {
           await env.PAYQRIS_KV.put(PAYQRIS_KV_KEY, snapshot);
@@ -604,6 +719,7 @@ async function purgeEdgeCache(): Promise<void> {
       await Promise.all([
         cfCache.delete('https://masterfx.internal/api/payqris/summary'),
         cfCache.delete(`https://masterfx.internal/api/payqris/summary?v=weekly&week=${weekKey}`),
+        cfCache.delete(`https://masterfx.internal/api/payqris/summary?v=weekly2&week=${weekKey}`),
       ]);
     }
   } catch {
@@ -626,6 +742,8 @@ function upsertInvoice(record: StoredPayqrisInvoice): StoredPayqrisInvoice {
     invoiceId: record.invoiceId,
     referenceId: record.referenceId || existing?.referenceId || '',
     merchantReferenceId: record.merchantReferenceId || existing?.merchantReferenceId || null,
+    supporterUserId: existing?.supporterUserId || record.supporterUserId || null,
+    supporterUsername: existing?.supporterUsername || record.supporterUsername || null,
     supporterName:
       existing?.supporterName && existing.supporterName !== 'Pendukung MasterFX'
         ? existing.supporterName
@@ -672,6 +790,7 @@ function serializeInvoiceForClient(inv: StoredPayqrisInvoice) {
     referenceId: inv.referenceId,
     merchantReferenceId: inv.merchantReferenceId,
     supporterName: inv.supporterName,
+    supporterUsername: inv.supporterUsername,
     supportMessage: inv.supportMessage,
     amountIdr: inv.amountIdr,
     uniqueCode: inv.uniqueCode,
@@ -738,7 +857,12 @@ async function fetchPayqrisUpstream(
 function mapUpstreamInvoiceData(
   data: any,
   source: 'create' | 'api' | 'webhook',
-  extras?: { supporterName?: string; supportMessage?: string | null }
+  extras?: {
+    supporterUserId?: string | null;
+    supporterUsername?: string | null;
+    supporterName?: string;
+    supportMessage?: string | null;
+  }
 ): StoredPayqrisInvoice | null {
   if (!data || typeof data !== 'object') return null;
   const invoiceId = sanitizePayqrisId(data.invoice_id);
@@ -762,6 +886,14 @@ function mapUpstreamInvoiceData(
     invoiceId: resolvedId,
     referenceId,
     merchantReferenceId,
+    supporterUserId:
+      extras?.supporterUserId !== undefined
+        ? extras.supporterUserId
+        : existingByRef?.supporterUserId ?? null,
+    supporterUsername:
+      extras?.supporterUsername !== undefined
+        ? extras.supporterUsername
+        : existingByRef?.supporterUsername ?? null,
     supporterName:
       sanitizeText(extras?.supporterName, 60) ||
       existingByRef?.supporterName ||
@@ -872,7 +1004,11 @@ function buildSummaryPayload(
       totalNetAmountIdr += inv.netAmountIdr;
       netKnownCount += 1;
     }
-    const supporterKey = inv.supporterName.trim().toLowerCase() || inv.invoiceId;
+    const supporterKey = inv.supporterUserId
+      ? `uid:${inv.supporterUserId}`
+      : inv.supporterUsername
+        ? `un:${inv.supporterUsername.toLowerCase()}`
+        : inv.supporterName.trim().toLowerCase() || inv.invoiceId;
     supporterKeys.add(supporterKey);
     if (inv.source === 'api') hasApi = true;
     if (inv.source === 'webhook') hasWebhook = true;
@@ -907,6 +1043,7 @@ function buildSummaryPayload(
       orderId: inv.invoiceId,
       referenceId: inv.referenceId,
       supporterName: inv.supporterName,
+      supporterUsername: inv.supporterUsername,
       supportMessage: inv.supportMessage,
       amountIdr: inv.amountIdr,
       payAmountIdr: inv.payAmountIdr,
@@ -947,7 +1084,7 @@ export async function handlePayqrisSummary(
     url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
   const now = Date.now();
   const currentPeriod = getWibWeekInfo(now);
-  const edgeCacheKey = `https://masterfx.internal/api/payqris/summary?v=weekly&week=${currentPeriod.weekKey}`;
+  const edgeCacheKey = `https://masterfx.internal/api/payqris/summary?v=weekly2&week=${currentPeriod.weekKey}`;
   const hasEntries = Object.keys(memoryLedger.invoicesById).length > 0;
   const ageMs = memoryLedger.lastSyncedAt ? now - memoryLedger.lastSyncedAt : Number.POSITIVE_INFINITY;
 
@@ -1091,7 +1228,28 @@ export async function handlePayqrisCreateInvoice(
     );
   }
 
-  const supporterName = sanitizeText(body.supporterName, 60) || 'Pendukung MasterFX';
+  // Always derive donor account identity server-side from verified session (never trust body)
+  let verifiedUser: { id: string; username: string; fullName: string } | null = null;
+  try {
+    const authRes = await getAuthenticatedUserDetailed(req, env);
+    if (authRes?.auth?.user) {
+      verifiedUser = {
+        id: authRes.auth.user.id,
+        username: authRes.auth.user.username,
+        fullName: authRes.auth.user.fullName,
+      };
+    }
+  } catch {
+    verifiedUser = null;
+  }
+
+  const supporterUserId = verifiedUser ? sanitizeOptionalText(verifiedUser.id, 80) : null;
+  const supporterUsername = verifiedUser ? sanitizeUsername(verifiedUser.username) : null;
+  const supporterName =
+    sanitizeText(body.supporterName, 60) ||
+    (verifiedUser ? sanitizeText(verifiedUser.fullName, 60) : '') ||
+    supporterUsername ||
+    'Pendukung MasterFX';
   const supportMessage = sanitizeOptionalText(body.supportMessage, 250);
   const merchantReferenceId = generateMerchantReferenceId();
   const clientIdemKey = sanitizePayqrisId(body.idempotencyKey);
@@ -1131,6 +1289,8 @@ export async function handlePayqrisCreateInvoice(
 
     await ensureLedgerLoaded(env);
     const mapped = mapUpstreamInvoiceData(json.data, 'create', {
+      supporterUserId,
+      supporterUsername,
       supporterName,
       supportMessage,
     });

@@ -6,6 +6,9 @@
  * - Memuat ringkasan saldo dan mutasi donasi mingguan via /api/payqris/summary.
  */
 
+import { getAuthMemoryToken } from './authService';
+import { isRunningInHostBridgeIframe } from './serverBridgeService';
+
 export const MIN_DONATION_IDR = 100;
 export const MAX_DONATION_IDR = 1_000_000;
 
@@ -30,6 +33,7 @@ export interface PayqrisInvoice {
   referenceId: string;
   merchantReferenceId: string | null;
   supporterName: string;
+  supporterUsername?: string | null;
   supportMessage: string | null;
   amountIdr: number;
   uniqueCode: number;
@@ -49,6 +53,7 @@ export interface PayqrisSupportItem {
   orderId: string;
   referenceId: string;
   supporterName: string;
+  supporterUsername?: string | null;
   supportMessage: string | null;
   amountIdr: number;
   payAmountIdr: number;
@@ -125,12 +130,23 @@ export async function createPayqrisInvoice(payload: {
   supporterName?: string;
   supportMessage?: string;
 }): Promise<PayqrisInvoice> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    'X-Requested-With': 'MasterFX',
+  };
+  if (isRunningInHostBridgeIframe()) {
+    headers['X-MFX-Bridge'] = '1';
+  }
+  const token = getAuthMemoryToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
   const res = await fetch('/api/payqris/invoices', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
+    headers,
+    credentials: 'include',
     body: JSON.stringify(payload),
   });
 

@@ -246,7 +246,11 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
     let totalAmountIdr = 0;
     for (const item of currentWeekSupports) {
       totalAmountIdr += item.amountIdr;
-      supporterKeys.add((item.supporterName || '').trim().toLowerCase() || item.orderId);
+      supporterKeys.add(
+        item.supporterUsername
+          ? `un:${item.supporterUsername.trim().toLowerCase()}`
+          : (item.supporterName || '').trim().toLowerCase() || item.orderId
+      );
     }
     return {
       totalAmountIdr,
@@ -745,14 +749,21 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                   <div className="divide-y divide-[#e5e5e5] dark:divide-[#2a2e39] border-t border-[#e5e5e5] dark:border-[#2a2e39]">
                     {currentWeekSupports.map((item) => {
                       const formattedTime = formatWibDateTime(item.updatedAt);
+                      const hasUsername = Boolean(item.supporterUsername);
                       return (
-                        <div key={item.orderId} className="py-3 last:pb-0 space-y-1">
+                        <div key={item.orderId} className="py-3 last:pb-0 space-y-1.5">
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
                               <p className="text-[13.5px] sm:text-sm font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
                                 {item.supporterName}
                               </p>
-                              <p className="text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5">
+                              <p className="text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
+                                {hasUsername && (
+                                  <span className="font-semibold text-[#ea580c] dark:text-[#fb923c]">
+                                    @{item.supporterUsername}
+                                    {' · '}
+                                  </span>
+                                )}
                                 {formattedTime}
                                 {item.paymentMethod ? ` · ${item.paymentMethod}` : ''}
                               </p>
@@ -762,7 +773,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                             </span>
                           </div>
                           {item.supportMessage && (
-                            <p className="text-xs leading-relaxed text-[#525252] dark:text-[#a3a3a3] pt-0.5">
+                            <p className="text-xs leading-relaxed text-[#525252] dark:text-[#c7c7c7] bg-neutral-50 dark:bg-[#1e222d]/70 border border-neutral-200/70 dark:border-[#2a2e39] rounded-lg px-3 py-2 break-words">
                               “{item.supportMessage}”
                             </p>
                           )}
@@ -889,9 +900,18 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                       maxLength={60}
                       value={supporterName}
                       onChange={(e) => setSupporterName(e.target.value)}
-                      placeholder="Nama Anda"
+                      placeholder={user?.fullName || user?.username || 'Nama Anda'}
                       className={inputCls}
                     />
+                    {user?.username && (
+                      <p className="mt-1 text-[10.5px] text-neutral-500 dark:text-neutral-400">
+                        Tercatat sebagai{' '}
+                        <span className="font-mono-num font-semibold text-[#ea580c] dark:text-[#fb923c]">
+                          @{user.username}
+                        </span>{' '}
+                        pada mutasi donasi.
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label htmlFor="donation_support_message" className={labelCls}>
@@ -951,7 +971,16 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                   Pembayaran Berhasil
                 </h2>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Terima kasih, <span className="font-bold text-[#131722] dark:text-white">{activeInvoice.supporterName}</span>. Donasi Anda telah tercatat.
+                  Terima kasih,{' '}
+                  <span className="font-bold text-[#131722] dark:text-white">
+                    {activeInvoice.supporterName}
+                  </span>
+                  {activeInvoice.supporterUsername && (
+                    <span className="font-mono-num text-[#ea580c] dark:text-[#fb923c]">
+                      {' '}(@{activeInvoice.supporterUsername})
+                    </span>
+                  )}
+                  . Donasi Anda telah tercatat.
                 </p>
               </div>
 
@@ -968,6 +997,14 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                     Rp {formatNumericIdr(activeInvoice.payAmountIdr)}
                   </span>
                 </div>
+                {activeInvoice.supportMessage && (
+                  <div className="px-4 py-3 space-y-1">
+                    <span className="block text-neutral-500 dark:text-neutral-400">Pesan Dukungan</span>
+                    <span className="block text-[#131722] dark:text-neutral-100 leading-relaxed break-words">
+                      “{activeInvoice.supportMessage}”
+                    </span>
+                  </div>
+                )}
                 <div className="px-4 py-3 flex items-center justify-between gap-2">
                   <span className="text-neutral-500 dark:text-neutral-400">Referensi</span>
                   <span className="font-mono-num font-semibold text-[#131722] dark:text-white truncate max-w-[60%]">
