@@ -86,12 +86,6 @@ import {
   handleGetDmThreads,
 } from './routes/community';
 import {
-  handleGetSocialState,
-  handlePostSocialEngage,
-  handlePostSocialFollow,
-  handleGetFollowGraph,
-} from './routes/communitySocial';
-import {
   handleVpsProvision,
   handleVpsStatus,
   handleVpsSync,
@@ -422,18 +416,6 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   }
   if (pathname === '/api/community/dm-threads' && method === 'GET') {
     return handleGetDmThreads(env, req);
-  }
-  if (pathname === '/api/community/social-state' && method === 'GET') {
-    return handleGetSocialState(url, env, req);
-  }
-  if (pathname === '/api/community/engage' && method === 'POST') {
-    return handlePostSocialEngage(req, env);
-  }
-  if (pathname === '/api/community/follow' && method === 'POST') {
-    return handlePostSocialFollow(req, env);
-  }
-  if (pathname === '/api/community/follow-graph' && method === 'GET') {
-    return handleGetFollowGraph(url, env, req);
   }
 
   // MasterFX Jurnal Trading (MT4 & MT5 REST Proxy & Session Management)

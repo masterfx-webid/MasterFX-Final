@@ -75,40 +75,6 @@ export interface ChatSignalResultPayload {
   closedAt?: string;
 }
 
-export interface QuotedPostRef {
-  id: string;
-  room: string;
-  senderId: string;
-  sender: string;
-  senderHandle?: string;
-  senderAvatarUrl?: string;
-  senderIsAdmin?: boolean;
-  text: string;
-  imageDataUrl?: string;
-  createdAt: string;
-  signal?: ChatSignalPayload;
-}
-
-export interface PostEngagementSummary {
-  likes: number;
-  reposts: number;
-  quotes: number;
-  bookmarks: number;
-  likedByMe: boolean;
-  repostedByMe: boolean;
-  bookmarkedByMe: boolean;
-  repostedBy: Array<{ userId: string; name: string; handle: string; at: string }>;
-  pinned?: boolean;
-}
-
-export interface CommunitySocialSnapshot {
-  myLikedIds: string[];
-  myRepostedIds: string[];
-  myBookmarkedIds: string[];
-  myFollowingIds: string[];
-  pinnedPostId: string | null;
-}
-
 export interface ChatMessageItem {
   id: string;
   room: string;
@@ -125,8 +91,6 @@ export interface ChatMessageItem {
   clientMsgId?: string;
   replyTo?: ChatReplyRef;
   threadRootId?: string;
-  quotedPost?: QuotedPostRef;
-  engagement?: PostEngagementSummary;
   pending?: boolean;
   sendFailed?: boolean;
 }
@@ -640,9 +604,7 @@ export function mergeChatMessages(
         (prev.isAdmin !== m.isAdmin ||
           prev.sender !== m.sender ||
           prev.avatarUrl !== m.avatarUrl ||
-          prev.createdAt !== m.createdAt ||
-          Boolean(m.quotedPost) !== Boolean(prev.quotedPost) ||
-          Boolean(m.engagement))
+          prev.createdAt !== m.createdAt)
       ) {
         updated = {
           ...updated,
@@ -650,8 +612,6 @@ export function mergeChatMessages(
           avatarUrl: m.avatarUrl,
           isAdmin: m.isAdmin,
           createdAt: m.createdAt,
-          ...(m.quotedPost ? { quotedPost: m.quotedPost } : {}),
-          ...(m.engagement ? { engagement: m.engagement } : {}),
         };
       }
       if (m.signalState) {
@@ -875,60 +835,6 @@ function normalizeIncomingMessage(raw: unknown, channelId: string): ChatMessageI
       ? obj.threadRootId.trim().slice(0, 80)
       : undefined;
 
-  const rawQuoted =
-    obj.quotedPost && typeof obj.quotedPost === 'object'
-      ? (obj.quotedPost as Record<string, any>)
-      : null;
-  const quotedPost: QuotedPostRef | undefined =
-    rawQuoted && rawQuoted.id
-      ? {
-          id: String(rawQuoted.id),
-          room: String(rawQuoted.room || channelId),
-          senderId: String(rawQuoted.senderId || ''),
-          sender: String(rawQuoted.sender || 'Trader'),
-          senderHandle:
-            typeof rawQuoted.senderHandle === 'string'
-              ? rawQuoted.senderHandle
-              : undefined,
-          senderAvatarUrl:
-            typeof rawQuoted.senderAvatarUrl === 'string'
-              ? sanitizeClientAvatarUrl(rawQuoted.senderAvatarUrl) || undefined
-              : undefined,
-          ...(rawQuoted.senderIsAdmin === true ? { senderIsAdmin: true } : {}),
-          text: String(rawQuoted.text || ''),
-          imageDataUrl: sanitizeChatImageDataUrl(rawQuoted.imageDataUrl),
-          createdAt: String(rawQuoted.createdAt || new Date().toISOString()),
-          signal: normalizeSignalPayload(rawQuoted.signal),
-        }
-      : undefined;
-
-  const rawEng =
-    obj.engagement && typeof obj.engagement === 'object'
-      ? (obj.engagement as Record<string, any>)
-      : null;
-  const engagement: PostEngagementSummary | undefined = rawEng
-    ? {
-        likes: Math.max(0, Number(rawEng.likes) || 0),
-        reposts: Math.max(0, Number(rawEng.reposts) || 0),
-        quotes: Math.max(0, Number(rawEng.quotes) || 0),
-        bookmarks: Math.max(0, Number(rawEng.bookmarks) || 0),
-        likedByMe: Boolean(rawEng.likedByMe),
-        repostedByMe: Boolean(rawEng.repostedByMe),
-        bookmarkedByMe: Boolean(rawEng.bookmarkedByMe),
-        repostedBy: Array.isArray(rawEng.repostedBy)
-          ? rawEng.repostedBy
-              .filter((r: any) => r && r.userId)
-              .map((r: any) => ({
-                userId: String(r.userId),
-                name: String(r.name || 'Trader'),
-                handle: String(r.handle || 'trader'),
-                at: String(r.at || ''),
-              }))
-          : [],
-        ...(rawEng.pinned ? { pinned: true } : {}),
-      }
-    : undefined;
-
   return {
     id,
     room: channelId,
@@ -945,8 +851,6 @@ function normalizeIncomingMessage(raw: unknown, channelId: string): ChatMessageI
     clientMsgId,
     replyTo: normalizeReplyRef(obj.replyTo),
     ...(threadRootId ? { threadRootId } : {}),
-    ...(quotedPost ? { quotedPost } : {}),
-    ...(engagement ? { engagement } : {}),
     pending: false,
   };
 }
@@ -969,7 +873,6 @@ export async function fetchCommunityRoomState(channelId: string): Promise<{
   signalStates: Record<string, SignalLifecycleState>;
   deletedKeys: string[];
   serverTimeMs?: number;
-  social?: CommunitySocialSnapshot;
 } | null> {
   if (typeof window === 'undefined' || !channelId) return null;
   try {
@@ -1006,19 +909,7 @@ export async function fetchCommunityRoomState(channelId: string): Promise<{
       }
     }
 
-    const social: CommunitySocialSnapshot | undefined =
-      json?.social && typeof json.social === 'object'
-        ? {
-            myLikedIds: Array.isArray(json.social.myLikedIds) ? json.social.myLikedIds : [],
-            myRepostedIds: Array.isArray(json.social.myRepostedIds) ? json.social.myRepostedIds : [],
-            myBookmarkedIds: Array.isArray(json.social.myBookmarkedIds) ? json.social.myBookmarkedIds : [],
-            myFollowingIds: Array.isArray(json.social.myFollowingIds) ? json.social.myFollowingIds : [],
-            pinnedPostId:
-              typeof json.social.pinnedPostId === 'string' ? json.social.pinnedPostId : null,
-          }
-        : undefined;
-
-    return { messages, signalStates, deletedKeys, serverTimeMs, ...(social ? { social } : {}) };
+    return { messages, signalStates, deletedKeys, serverTimeMs };
   } catch {
     return null;
   }
@@ -1174,7 +1065,6 @@ export interface CommunityChatSession {
     clientMsgId: string;
     replyTo?: ChatReplyRef;
     threadRootId?: string;
-    quotedPost?: QuotedPostRef;
     onPersisted?: (res: {
       message?: ChatMessageItem;
       serverTimeMs?: number;
@@ -1378,9 +1268,7 @@ export const communityChatService = {
         const cleanSignal = normalizeSignalPayload(params.signal);
         const cleanSignalState = normalizeSignalLifecycleState(params.signalState);
         const cleanSignalResult = normalizeSignalResultPayload(params.signalResult);
-        const cleanQuotedPost =
-          params.quotedPost && params.quotedPost.id ? params.quotedPost : undefined;
-        if (!cleanText && !cleanImage && !cleanSignal && !cleanSignalResult && !cleanQuotedPost) return;
+        if (!cleanText && !cleanImage && !cleanSignal && !cleanSignalResult) return;
 
         const wirePayload: Record<string, any> = {
           id: params.clientMsgId,
@@ -1393,7 +1281,6 @@ export const communityChatService = {
           createdAt: params.createdAt || new Date().toISOString(),
           replyTo: params.replyTo,
           ...(params.threadRootId ? { threadRootId: params.threadRootId } : {}),
-          ...(cleanQuotedPost ? { quotedPost: cleanQuotedPost } : {}),
         };
 
         void persistCommunityMessage(cleanChannel, wirePayload).then((res) => {
@@ -1677,29 +1564,21 @@ export interface UserProfilePostItem {
   text: string;
   imageDataUrl?: string;
   signal?: ChatSignalPayload;
+  signalState?: SignalLifecycleState;
   replyTo?: ChatReplyRef;
-  quotedPost?: QuotedPostRef;
-  engagement?: PostEngagementSummary;
-  repostedByUser?: boolean;
   replyCount: number;
 }
 
 export interface UserProfilePostsResponse {
   posts: UserProfilePostItem[];
+  setups: UserProfilePostItem[];
   replies: UserProfilePostItem[];
   media: UserProfilePostItem[];
-  likes: UserProfilePostItem[];
-  bookmarks: UserProfilePostItem[];
-  pinnedPostId: string | null;
-  followersCount: number;
-  followingCount: number;
-  isFollowing: boolean;
   counts: {
     posts: number;
+    setups: number;
     replies: number;
     media: number;
-    likes: number;
-    bookmarks: number;
     total: number;
   };
   error?: string;
@@ -1710,15 +1589,10 @@ export async function fetchPublicUserPosts(
 ): Promise<UserProfilePostsResponse> {
   const empty: UserProfilePostsResponse = {
     posts: [],
+    setups: [],
     replies: [],
     media: [],
-    likes: [],
-    bookmarks: [],
-    pinnedPostId: null,
-    followersCount: 0,
-    followingCount: 0,
-    isFollowing: false,
-    counts: { posts: 0, replies: 0, media: 0, likes: 0, bookmarks: 0, total: 0 },
+    counts: { posts: 0, setups: 0, replies: 0, media: 0, total: 0 },
   };
   const cleanId = String(userId || '').trim();
   if (!cleanId) return { ...empty, error: 'ID pengguna tidak valid.' };
@@ -1734,170 +1608,40 @@ export async function fetchPublicUserPosts(
         error:
           typeof json?.message === 'string' && json.message.trim()
             ? json.message
-            : 'Gagal memuat postingan.',
+            : 'Gagal memuat riwayat aktivitas.',
       };
     }
     const posts = Array.isArray(json.posts) ? (json.posts as UserProfilePostItem[]) : [];
+    const setups = Array.isArray(json.setups)
+      ? (json.setups as UserProfilePostItem[])
+      : posts.filter((p) => Boolean(p.signal));
     const replies = Array.isArray(json.replies) ? (json.replies as UserProfilePostItem[]) : [];
     const media = Array.isArray(json.media) ? (json.media as UserProfilePostItem[]) : [];
-    const likes = Array.isArray(json.likes) ? (json.likes as UserProfilePostItem[]) : [];
-    const bookmarks = Array.isArray(json.bookmarks) ? (json.bookmarks as UserProfilePostItem[]) : [];
     const counts =
       json.counts && typeof json.counts === 'object'
         ? {
-            posts: Number(json.counts.posts) || posts.length,
+            posts: Number(json.counts.posts) || posts.filter((p) => !p.replyTo && !p.signal).length,
+            setups: Number(json.counts.setups) || setups.length,
             replies: Number(json.counts.replies) || replies.length,
             media: Number(json.counts.media) || media.length,
-            likes: Number(json.counts.likes) || likes.length,
-            bookmarks: Number(json.counts.bookmarks) || bookmarks.length,
-            total: Number(json.counts.total) || posts.length + replies.length,
+            total: Number(json.counts.total) || posts.length,
           }
         : {
-            posts: posts.length,
+            posts: posts.filter((p) => !p.replyTo && !p.signal).length,
+            setups: setups.length,
             replies: replies.length,
             media: media.length,
-            likes: likes.length,
-            bookmarks: bookmarks.length,
-            total: posts.length + replies.length,
+            total: posts.length,
           };
     return {
       posts,
+      setups,
       replies,
       media,
-      likes,
-      bookmarks,
-      pinnedPostId: typeof json.pinnedPostId === 'string' ? json.pinnedPostId : null,
-      followersCount: Number(json.followersCount) || 0,
-      followingCount: Number(json.followingCount) || 0,
-      isFollowing: Boolean(json.isFollowing),
       counts,
     };
   } catch {
     return { ...empty, error: 'Gagal terhubung ke server.' };
-  }
-}
-
-export async function toggleSocialEngagement(
-  postId: string,
-  room: string,
-  action: 'like' | 'repost' | 'bookmark' | 'pin',
-  scope: 'user' | 'room' = 'user'
-): Promise<{
-  ok: boolean;
-  active?: boolean;
-  pinned?: boolean;
-  engagement?: PostEngagementSummary;
-  error?: string;
-}> {
-  try {
-    const res = await fetch('/api/community/engage', {
-      method: 'POST',
-      credentials: 'include',
-      headers: buildAuthHeaders(),
-      body: JSON.stringify({ postId, room, action, scope }),
-    });
-    const json = await res.json().catch(() => null);
-    if (!res.ok || json?.status !== 'success') {
-      return { ok: false, error: json?.message || 'Gagal memperbarui interaksi.' };
-    }
-    return {
-      ok: true,
-      active: Boolean(json.active),
-      pinned: typeof json.pinned === 'boolean' ? json.pinned : undefined,
-      engagement: json.engagement as PostEngagementSummary | undefined,
-    };
-  } catch {
-    return { ok: false, error: 'Gagal terhubung ke server.' };
-  }
-}
-
-export async function toggleFollowUser(targetUserId: string): Promise<{
-  ok: boolean;
-  following?: boolean;
-  followersCount?: number;
-  followingCount?: number;
-  error?: string;
-}> {
-  try {
-    const res = await fetch('/api/community/follow', {
-      method: 'POST',
-      credentials: 'include',
-      headers: buildAuthHeaders(),
-      body: JSON.stringify({ targetUserId }),
-    });
-    const json = await res.json().catch(() => null);
-    if (!res.ok || json?.status !== 'success') {
-      return { ok: false, error: json?.message || 'Gagal memperbarui status ikuti.' };
-    }
-    return {
-      ok: true,
-      following: Boolean(json.following),
-      followersCount: Number(json.followersCount) || 0,
-      followingCount: Number(json.followingCount) || 0,
-    };
-  } catch {
-    return { ok: false, error: 'Gagal terhubung ke server.' };
-  }
-}
-
-export async function fetchFollowGraph(userId?: string): Promise<{
-  ok: boolean;
-  followersCount: number;
-  followingCount: number;
-  isFollowing: boolean;
-  followers: PublicUserProfile[];
-  following: PublicUserProfile[];
-  error?: string;
-}> {
-  try {
-    const q = userId ? `?userId=${encodeURIComponent(userId)}` : '';
-    const res = await fetch(`/api/community/follow-graph${q}`, {
-      cache: 'no-store',
-      credentials: 'include',
-      headers: buildAuthHeaders(),
-    });
-    const json = await res.json().catch(() => null);
-    if (!res.ok || json?.status !== 'success') {
-      return {
-        ok: false,
-        followersCount: 0,
-        followingCount: 0,
-        isFollowing: false,
-        followers: [],
-        following: [],
-        error: json?.message || 'Gagal memuat daftar pengikut.',
-      };
-    }
-    return {
-      ok: true,
-      followersCount: Number(json.followersCount) || 0,
-      followingCount: Number(json.followingCount) || 0,
-      isFollowing: Boolean(json.isFollowing),
-      followers: Array.isArray(json.followers)
-        ? json.followers.map((p: PublicUserProfile) => ({
-            ...p,
-            avatarUrl: sanitizeClientAvatarUrl(p.avatarUrl),
-            bannerUrl: sanitizeClientBannerUrl(p.bannerUrl),
-          }))
-        : [],
-      following: Array.isArray(json.following)
-        ? json.following.map((p: PublicUserProfile) => ({
-            ...p,
-            avatarUrl: sanitizeClientAvatarUrl(p.avatarUrl),
-            bannerUrl: sanitizeClientBannerUrl(p.bannerUrl),
-          }))
-        : [],
-    };
-  } catch {
-    return {
-      ok: false,
-      followersCount: 0,
-      followingCount: 0,
-      isFollowing: false,
-      followers: [],
-      following: [],
-      error: 'Gagal terhubung ke server.',
-    };
   }
 }
 
