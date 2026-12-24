@@ -4,7 +4,7 @@ import { connectAndBridgeCfWebSocket, runCfWsClientSession } from '../vps/cfWebS
 import type { Env, ExecutionContext } from '../types';
 import type { VpsHostNetworkInfo, VpsSyncPayload, VpsSystemTelemetry } from '../../types';
 
-const DEFAULT_AGENT_PORT = 3847;
+export const DEFAULT_AGENT_PORT = 3847;
 const INSTALL_DIR = '/opt/masterfx-autotrade';
 const SERVICE_NAME = 'masterfx-autotrade';
 
@@ -769,6 +769,7 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
     path.join(process.cwd(), 'src', 'services', 'patternEngine.ts'),
     path.join(process.cwd(), 'src', 'constants', 'symbols.ts'),
     path.join(process.cwd(), 'src', 'types.ts'),
+    path.join(process.cwd(), 'src', 'types', 'vpsLlm.ts'),
   ];
 
   let shouldRebuild = false;
@@ -1291,7 +1292,7 @@ async function cloudflareHttpRequest(params: {
   }
 }
 
-async function vpsAgentHttpRequest(params: {
+export async function vpsAgentHttpRequest(params: {
   host: string;
   port: number;
   path: string;

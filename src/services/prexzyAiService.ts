@@ -20,6 +20,7 @@ import { TIMEFRAMES } from '../constants/symbols';
 import { newsPreloader } from './newsPreloader';
 import { articleDetailsCache, getInitialNews, headlinesCache, sanitizeArticleSummary } from './newsService';
 import { getRelevantAppMenuGuide, isAppMenuHelpQuery } from '../data/appMenuGuide';
+import { vpsLlmService } from './vpsLlmService';
 import {
   getInitialEconomicEvents,
   getBaselineEconomicEvents,
@@ -152,7 +153,7 @@ export function humanTf(tfStr?: string, defaultGranularity?: number): string {
 
 export interface PrexzyAiResponse {
   status: boolean;
-  engine?: 'masterfx' | 'deatcode';
+  engine?: 'masterfx' | 'deatcode' | 'vps';
   provider: string;
   service?: string;
   model?: string;
@@ -2155,13 +2156,69 @@ ${appMenuGuideSection}`;
     userMessage: string,
     context: AppMarketContext,
     history: ChatMessage[] = [],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onStreamChunk?: (accumulatedText: string) => void
   ): Promise<PrexzyAiResponse> {
     const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
     const symCode = context.currentSymbol.code;
     const inv = getActiveIndicatorsInventory(context.smcSettings || DEFAULT_SMC_MTF_SETTINGS, context.granularity);
 
     const aiCfg = aiConfigService.getState();
+
+    // Explicit Local LLM on user's connected Linux VPS (llama.cpp + OpenAI-compatible SSE streaming)
+    if (aiCfg.provider === 'vps') {
+      const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
+      const compactSystem = `Kamu adalah Mentor Trading MasterFX yang membantu ${targetTraderName} menganalisis pasar finansial dengan disiplin manajemen risiko dalam Bahasa Indonesia yang ringkas, jelas, dan langsung ke inti. Gunakan data pasar terbaru yang diberikan pada pesan pengguna.`;
+      const recentTurns = history
+        .slice(-6)
+        .filter((m) => m.content && m.content.trim())
+        .map((m) => ({
+          role: m.role as 'user' | 'assistant',
+          content: m.content.trim().slice(0, 1200),
+        }));
+
+      const messagesPayload = [
+        { role: 'system' as const, content: compactSystem },
+        ...recentTurns,
+        { role: 'user' as const, content: prompt.slice(0, 9000) },
+      ];
+
+      const streamed = await vpsLlmService.streamChat({
+        messages: messagesPayload,
+        temperature: 0.5,
+        maxTokens: 768,
+        signal,
+        onToken: (_delta, accumulated) => {
+          if (onStreamChunk) {
+            onStreamChunk(accumulated);
+          }
+        },
+      });
+
+      const finalResponse = ensureMentorPersonaAndTraderName(
+        streamed.text || '',
+        targetTraderName
+      );
+      if (!finalResponse || isDegenerateAiResponse(finalResponse)) {
+        throw new Error(
+          'Respons LLM Lokal VPS kosong atau terlalu singkat. Pastikan model sudah aktif dan selesai dimuat.'
+        );
+      }
+
+      const vpsSnap = vpsLlmService.getSnapshot();
+      const modelLabel =
+        vpsSnap.status?.activeModelName || streamed.model || 'LLM Lokal';
+
+      return {
+        status: true,
+        engine: 'vps',
+        provider: 'vps',
+        service: `Mentor Trading MasterFX (VPS · ${modelLabel})`,
+        model: streamed.model,
+        response: finalResponse,
+        timestamp: new Date().toISOString(),
+      };
+    }
 
     // Explicit Deatcode AI provider — mirrors MasterFX AI workflow & auto-fallback inside Deatcode
     if (aiCfg.provider === 'deatcode') {

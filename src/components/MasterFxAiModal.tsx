@@ -17,6 +17,7 @@ import {
   ArrowDown,
   Settings,
   ChevronDown,
+  Server,
   Square,
 } from 'lucide-react';
 import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings } from '../types';
@@ -28,6 +29,7 @@ import {
   normalizeMasterfxModelId,
 } from '../services/aiConfigService';
 import { speechService } from '../services/speechService';
+import { vpsLlmService } from '../services/vpsLlmService';
 import { voiceRecognitionService, VoiceState } from '../services/voiceRecognitionService';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 import { AiBrandIcon } from './AiBrandIcon';
@@ -224,6 +226,15 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     masterfxCatalog.find(
       (m) => m.id === normalizeMasterfxModelId(aiEngineCfg.masterfxModel)
     ) || masterfxCatalog[0];
+  const [vpsLlmSnap, setVpsLlmSnap] = useState(() => vpsLlmService.getSnapshot());
+  useEffect(() => {
+    return vpsLlmService.subscribe(setVpsLlmSnap);
+  }, []);
+  const isVpsActive = aiEngineCfg.provider === 'vps';
+  const activeVpsModelName =
+    vpsLlmSnap.status?.activeModelName ||
+    (vpsLlmSnap.vpsConnected ? 'LLM Lokal VPS' : 'Hubungkan VPS');
+  const isVpsRunning = vpsLlmSnap.status?.serviceState === 'running';
   const isDeatcodeActive = aiEngineCfg.provider === 'deatcode';
   const activeDeatcodeModelObj = aiEngineCfg.deatcodeModels?.find(
     (m) => m.id === aiEngineCfg.deatcodeModel
@@ -239,12 +250,16 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const activeModelHealth = activeMasterfxModelObj
     ? aiEngineCfg.modelHealth[`masterfx:${activeMasterfxModelObj.id}`]
     : undefined;
-  const isActiveModelOnline = isDeatcodeActive
-    ? aiEngineCfg.deatcodeConnected
-    : activeModelHealth?.status === 'ok';
-  const isActiveModelOffline = isDeatcodeActive
-    ? !aiEngineCfg.deatcodeConnected
-    : activeModelHealth?.status === 'error';
+  const isActiveModelOnline = isVpsActive
+    ? isVpsRunning
+    : isDeatcodeActive
+      ? aiEngineCfg.deatcodeConnected
+      : activeModelHealth?.status === 'ok';
+  const isActiveModelOffline = isVpsActive
+    ? !isVpsRunning
+    : isDeatcodeActive
+      ? !aiEngineCfg.deatcodeConnected
+      : activeModelHealth?.status === 'error';
 
   // Track active symbol ID to detect pair switches immediately
   const lastSymbolIdRef = useRef<string>(currentSymbol.id);
@@ -659,7 +674,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         displayedContent: '',
         isTyping: true,
         timestamp: new Date(),
-        service: `Mentor Trading MasterFX (${activeMasterfxModelName})`,
+        service: isVpsActive
+          ? `Mentor Trading MasterFX (VPS · ${activeVpsModelName})`
+          : isDeatcodeActive
+            ? `Mentor Trading MasterFX (${activeDeatcodeModelName})`
+            : `Mentor Trading MasterFX (${activeMasterfxModelName})`,
       };
 
       // "ketika baru merespon lalu ada printah lagi maka akan langsung berganti yang baru":
@@ -718,7 +737,22 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           query,
           context,
           messages,
-          reqSignal
+          reqSignal,
+          (accumulated) => {
+            if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) return;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === placeholderId
+                  ? {
+                      ...m,
+                      content: accumulated,
+                      displayedContent: accumulated,
+                      isTyping: true,
+                    }
+                  : m
+              )
+            );
+          }
         );
 
         if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) {
@@ -1253,15 +1287,19 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     onClick={() => onOpenAiSettings?.()}
                     disabled={!onOpenAiSettings}
                     title={
-                      isDeatcodeActive
-                        ? `${activeDeatcodeModelName} • ${
-                            aiEngineCfg.deatcodeConnected
-                              ? deatcodeTokenShort || 'Terhubung'
-                              : 'Belum login Deatcode'
-                          }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
-                        : `${activeMasterfxModelName} • ${
-                            isActiveModelOnline ? 'Online' : isActiveModelOffline ? 'Offline' : 'Mengecek'
-                          }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
+                      isVpsActive
+                        ? `${activeVpsModelName} • ${
+                            isVpsRunning ? 'VPS Aktif 24/7' : 'LLM VPS belum aktif'
+                          }${onOpenAiSettings ? ' (Ketuk untuk kelola)' : ''}`
+                        : isDeatcodeActive
+                          ? `${activeDeatcodeModelName} • ${
+                              aiEngineCfg.deatcodeConnected
+                                ? deatcodeTokenShort || 'Terhubung'
+                                : 'Belum login Deatcode'
+                            }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
+                          : `${activeMasterfxModelName} • ${
+                              isActiveModelOnline ? 'Online' : isActiveModelOffline ? 'Offline' : 'Mengecek'
+                            }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
                     }
                     className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[74%] transition-colors ${
                       onOpenAiSettings ? 'cursor-pointer hover:border-[#ea580c]/50 active:scale-[0.98]' : 'cursor-default'
@@ -1280,20 +1318,26 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                           : 'bg-[#737373]'
                       }`}
                     />
-                    <AiBrandIcon
-                      brand={
-                        isDeatcodeActive
-                          ? `${activeDeatcodeModelObj?.id || ''} ${activeDeatcodeModelName} ${activeDeatcodeModelObj?.vendor || ''}`
-                          : `${activeMasterfxModelObj?.id || ''} ${activeMasterfxModelObj?.name || ''} ${activeMasterfxModelObj?.provider || ''}`
-                      }
-                      className="w-3.5 h-3.5 shrink-0"
-                    />
+                    {isVpsActive ? (
+                      <Server className="w-3.5 h-3.5 shrink-0 text-[#ea580c]" />
+                    ) : (
+                      <AiBrandIcon
+                        brand={
+                          isDeatcodeActive
+                            ? `${activeDeatcodeModelObj?.id || ''} ${activeDeatcodeModelName} ${activeDeatcodeModelObj?.vendor || ''}`
+                            : `${activeMasterfxModelObj?.id || ''} ${activeMasterfxModelObj?.name || ''} ${activeMasterfxModelObj?.provider || ''}`
+                        }
+                        className="w-3.5 h-3.5 shrink-0"
+                      />
+                    )}
                     <span className="truncate min-w-0">
-                      {isDeatcodeActive
-                        ? aiEngineCfg.deatcodeConnected
-                          ? activeDeatcodeModelName
-                          : 'Deatcode · Login'
-                        : activeMasterfxModelName}
+                      {isVpsActive
+                        ? activeVpsModelName
+                        : isDeatcodeActive
+                          ? aiEngineCfg.deatcodeConnected
+                            ? activeDeatcodeModelName
+                            : 'Deatcode · Login'
+                          : activeMasterfxModelName}
                     </span>
                     {isDeatcodeActive && aiEngineCfg.deatcodeConnected && deatcodeTokenShort && (
                       <>
@@ -1700,11 +1744,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     onClick={() => setIsModelMenuOpen((open) => !open)}
                     aria-haspopup="listbox"
                     aria-expanded={isModelMenuOpen}
-                    title={`Ganti model AI (aktif: ${isDeatcodeActive ? activeDeatcodeModelName : activeMasterfxModelName})`}
+                    title={`Ganti model AI (aktif: ${isVpsActive ? activeVpsModelName : isDeatcodeActive ? activeDeatcodeModelName : activeMasterfxModelName})`}
                     className="h-[36px] px-2.5 rounded-full flex items-center gap-1 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[140px] sm:max-w-[180px]"
                   >
                     <span className="truncate">
-                      {isDeatcodeActive ? activeDeatcodeModelName : activeMasterfxModelName}
+                      {isVpsActive ? activeVpsModelName : isDeatcodeActive ? activeDeatcodeModelName : activeMasterfxModelName}
                     </span>
                     <ChevronDown
                       className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
@@ -1725,9 +1769,57 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         className="absolute bottom-[calc(100%+10px)] right-0 w-[228px] sm:w-[248px] max-h-[260px] overflow-y-auto no-scrollbar rounded-2xl fintech-card border border-[#e5e5e5] dark:border-[#363a45] shadow-xl p-1.5 z-50"
                       >
                         <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                          {isDeatcodeActive ? 'Model Deatcode AI' : 'Pilih Model AI'}
+                          {isVpsActive ? 'Model LLM VPS Lokal' : isDeatcodeActive ? 'Model Deatcode AI' : 'Pilih Model AI'}
                         </div>
-                        {isDeatcodeActive
+                        {isVpsActive
+                          ? vpsLlmSnap.models.map((model) => {
+                              const installed = Boolean(vpsLlmSnap.status?.installedModelIds?.includes(model.id));
+                              const isSelected = vpsLlmSnap.status?.activeModelId === model.id;
+                              return (
+                                <button
+                                  key={model.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={isSelected}
+                                  onClick={() => {
+                                    void vpsLlmService.selectModel(model.id, true);
+                                    setIsModelMenuOpen(false);
+                                  }}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                                      : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <div className="relative shrink-0 w-6 h-6 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] flex items-center justify-center">
+                                      <Server className="w-3.5 h-3.5" />
+                                      <span
+                                        className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1e222d] ${
+                                          isSelected && isVpsRunning
+                                            ? 'bg-[#059669]'
+                                            : installed
+                                            ? 'bg-[#d97706]'
+                                            : 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                        }`}
+                                      />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="text-[12.5px] font-semibold leading-tight truncate">
+                                        {model.name}
+                                      </div>
+                                      <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
+                                        {installed ? 'Terpasang di VPS' : `${model.parameters} · Unduh otomatis`}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  {isSelected && (
+                                    <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
+                                  )}
+                                </button>
+                              );
+                            })
+                          : isDeatcodeActive
                           ? (aiEngineCfg.deatcodeModels || []).map((model) => {
                               const isSelected = aiEngineCfg.deatcodeModel === model.id;
                               return (

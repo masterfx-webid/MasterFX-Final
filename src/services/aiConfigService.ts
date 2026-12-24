@@ -6,7 +6,7 @@ export const DEATCODE_DEFAULT_MODEL = 'claude-sonnet-4.6';
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
-export type AiEngineProvider = 'masterfx' | 'deatcode';
+export type AiEngineProvider = 'masterfx' | 'deatcode' | 'vps';
 
 export interface DeatcodeModelMeta {
   id: string;
@@ -403,7 +403,12 @@ function loadAiPrefs(): { provider: AiEngineProvider; masterfxModel: string; dea
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
     return {
-      provider: parsed?.provider === 'deatcode' ? 'deatcode' : 'masterfx',
+      provider:
+        parsed?.provider === 'deatcode'
+          ? 'deatcode'
+          : parsed?.provider === 'vps'
+            ? 'vps'
+            : 'masterfx',
       masterfxModel: normalizeMasterfxModelId(parsed?.masterfxModel),
       deatcodeModel:
         typeof parsed?.deatcodeModel === 'string' && parsed.deatcodeModel.trim()
@@ -533,7 +538,8 @@ class AiConfigService {
   }
 
   public setProvider(provider: AiEngineProvider): AiConfigState {
-    const nextProvider: AiEngineProvider = provider === 'deatcode' ? 'deatcode' : 'masterfx';
+    const nextProvider: AiEngineProvider =
+      provider === 'deatcode' ? 'deatcode' : provider === 'vps' ? 'vps' : 'masterfx';
     persistAiPrefs({
       provider: nextProvider,
       masterfxModel: this.state.masterfxModel,

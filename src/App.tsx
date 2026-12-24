@@ -8384,6 +8384,11 @@ export default function App() {
           <AiSettingsPage
             isOpen={isAiSettingsOpen}
             onClose={() => setIsAiSettingsOpen(false)}
+            onOpenVpsSettings={() => {
+              setIsAiSettingsOpen(false);
+              setIsAiAnalysisOpen(false);
+              setActiveTab('signals');
+            }}
           />
         )}
       </AnimatePresence>

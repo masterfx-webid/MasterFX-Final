@@ -13,6 +13,7 @@ import {
   getMasterfxEndpointLatency,
 } from './aiConfig';
 import { generateWithDeatcode } from './deatcode';
+import { executeVpsLlmChat } from './vpsLlm';
 
 /**
  * In-memory cache for recent AI responses to prevent duplicate calls and timeouts
@@ -404,9 +405,12 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
     let requestedAiProviderParam = '';
     let requestedDeatcodeModelParam = '';
 
+    let parsedBody: Record<string, any> | null = null;
+
     if (req.method === 'POST') {
       try {
         const body = await req.json();
+        parsedBody = body && typeof body === 'object' ? body : null;
         prompt = body.prompt || '';
         symbol = body.symbol || '';
         analysisType = body.analysisType || '';
@@ -440,6 +444,16 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
     )
       .trim()
       .toLowerCase();
+
+    if (activeProvider === 'vps') {
+      return executeVpsLlmChat({
+        req,
+        env,
+        bodyObj: parsedBody,
+        prompt: prompt.trim(),
+        stream: Boolean(parsedBody?.stream),
+      });
+    }
 
     if (activeProvider === 'deatcode') {
       const dcModel =

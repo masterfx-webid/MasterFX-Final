@@ -35,6 +35,8 @@ import { SignalsChangedEvent, VpsSignalEngine } from './vpsSignalEngine';
 import { VpsAutoTradeEngine } from './vpsAutoTradeEngine';
 import { VpsNotificationEngine, validatePushSubscriptionInput } from './vpsNotificationEngine';
 import { VpsTerminalManager } from './vpsTerminalManager';
+import { VpsLlmEngine } from './vpsLlmEngine';
+import { VPS_LLM_MODEL_CATALOG } from '../../types/vpsLlm';
 import { registerCommunityMessageListener } from '../routes/community';
 import {
   buildMarketSeriesKey,
@@ -70,6 +72,7 @@ export class VpsOrchestrator {
   public readonly autoTrade: VpsAutoTradeEngine;
   public readonly notifications: VpsNotificationEngine;
   public readonly terminal: VpsTerminalManager;
+  public readonly llm: VpsLlmEngine;
 
   private readonly startedAtMs = Date.now();
   private wss: WebSocketServer;
@@ -95,6 +98,7 @@ export class VpsOrchestrator {
     this.autoTrade = new VpsAutoTradeEngine(this.storage, this.marketData);
     this.notifications = new VpsNotificationEngine(this.storage, this.mode);
     this.terminal = new VpsTerminalManager({ mode: this.mode, storage: this.storage });
+    this.llm = new VpsLlmEngine(this.storage, this.mode);
 
     // Connect broker session resolver & recoverer cleanly without leaking credentials
     this.marketData.setBrokerSessionResolver((uid) => this.autoTrade.getBrokerSessionId(uid));
@@ -112,6 +116,15 @@ export class VpsOrchestrator {
       this.autoTrade.getInstitutionalLiveGuardContext(uid, sym)
     );
     this.notifications.setWsBroadcaster((uid, msg) => this.broadcastToUser(uid, msg));
+    this.llm.onStatusChange((llmStatus) => {
+      if (llmStatus.ownerUserId) {
+        this.broadcastToUser(llmStatus.ownerUserId, {
+          type: 'vps:llm:status' as any,
+          userId: llmStatus.ownerUserId,
+          llmStatus,
+        } as any);
+      }
+    });
 
     this.wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
     this.bindEngineEvents();
@@ -1951,6 +1964,117 @@ export class VpsOrchestrator {
       const uid = sanitizeVpsUserId(body?.userId || queryUserId);
       this.storage.clearUserRecordsAndLogs(uid);
       return sendJson(200, this.buildPublicStatus(uid));
+    }
+
+    // MasterFX Local LLM (llama.cpp + systemd 24/7, loopback 127.0.0.1 protected)
+    if (urlPath === '/api/vps/llm/models' && method === 'GET') {
+      return sendJson(200, {
+        ok: true,
+        models: VPS_LLM_MODEL_CATALOG,
+        hardware: this.llm.getHardwareReport(),
+      });
+    }
+
+    if (urlPath === '/api/vps/llm/status' && method === 'GET') {
+      const resStatus = await this.llm.getStatus(queryUserId);
+      if (!resStatus.ok) {
+        const fail = resStatus as { ok: false; statusCode: number; error: string };
+        return sendJson(fail.statusCode, { ok: false, error: fail.error });
+      }
+      return sendJson(200, {
+        ...resStatus.status,
+        workerBuildVersion: VPS_WORKER_BUILD_VERSION,
+      });
+    }
+
+    if (urlPath === '/api/vps/llm/install' && method === 'POST') {
+      const body = await readBody().catch(() => ({}));
+      const uid = sanitizeVpsUserId(body?.userId || queryUserId);
+      const started = this.llm.startInstallJob({
+        userId: uid,
+        modelId: typeof body?.modelId === 'string' ? body.modelId : undefined,
+        autoStart: body?.autoStart !== false,
+      });
+      if (!started.ok) {
+        const fail = started as { ok: false; statusCode: number; error: string };
+        return sendJson(fail.statusCode, { ok: false, error: fail.error });
+      }
+      const snap = await this.llm.getStatus(uid);
+      return sendJson(202, {
+        ok: true,
+        started: true,
+        modelId: started.modelId,
+        status: snap.ok ? snap.status : null,
+      });
+    }
+
+    if (urlPath === '/api/vps/llm/start' && method === 'POST') {
+      const body = await readBody().catch(() => ({}));
+      const uid = sanitizeVpsUserId(body?.userId || queryUserId);
+      const started = await this.llm.startService(uid);
+      if (!started.ok) {
+        const fail = started as { ok: false; statusCode: number; error: string };
+        return sendJson(fail.statusCode, { ok: false, error: fail.error });
+      }
+      return sendJson(200, { ...started.status, workerBuildVersion: VPS_WORKER_BUILD_VERSION });
+    }
+
+    if (urlPath === '/api/vps/llm/stop' && method === 'POST') {
+      const body = await readBody().catch(() => ({}));
+      const uid = sanitizeVpsUserId(body?.userId || queryUserId);
+      const stopped = await this.llm.stopService(uid);
+      if (!stopped.ok) {
+        const fail = stopped as { ok: false; statusCode: number; error: string };
+        return sendJson(fail.statusCode, { ok: false, error: fail.error });
+      }
+      return sendJson(200, { ...stopped.status, workerBuildVersion: VPS_WORKER_BUILD_VERSION });
+    }
+
+    if (urlPath === '/api/vps/llm/restart' && method === 'POST') {
+      const body = await readBody().catch(() => ({}));
+      const uid = sanitizeVpsUserId(body?.userId || queryUserId);
+      const restarted = await this.llm.restartService(uid);
+      if (!restarted.ok) {
+        const fail = restarted as { ok: false; statusCode: number; error: string };
+        return sendJson(fail.statusCode, { ok: false, error: fail.error });
+      }
+      return sendJson(200, { ...restarted.status, workerBuildVersion: VPS_WORKER_BUILD_VERSION });
+    }
+
+    if (urlPath === '/api/vps/llm/select-model' && method === 'POST') {
+      const body = await readBody().catch(() => ({}));
+      const uid = sanitizeVpsUserId(body?.userId || queryUserId);
+      const modelId = typeof body?.modelId === 'string' ? body.modelId.trim() : '';
+      if (!modelId) {
+        return sendJson(400, { ok: false, error: 'Parameter modelId wajib diisi.' });
+      }
+      const switched = await this.llm.selectModel({
+        userId: uid,
+        modelId,
+        autoInstall: body?.autoInstall !== false,
+        autoRestart: body?.autoRestart !== false,
+      });
+      if (!switched.ok) {
+        const fail = switched as { ok: false; statusCode: number; error: string };
+        return sendJson(fail.statusCode, { ok: false, error: fail.error });
+      }
+      return sendJson(switched.mode === 'installing' ? 202 : 200, {
+        ...switched.status,
+        mode: switched.mode,
+        workerBuildVersion: VPS_WORKER_BUILD_VERSION,
+      });
+    }
+
+    if (urlPath === '/api/vps/llm/chat/completions' && method === 'POST') {
+      const body = await readBody().catch(() => ({}));
+      const uid = sanitizeVpsUserId(body?.userId || queryUserId);
+      await this.llm.proxyChatCompletions({
+        userId: uid,
+        body,
+        req,
+        res,
+      });
+      return;
     }
 
     if (urlPath === '/api/push/vapid-public-key' && method === 'GET') {
