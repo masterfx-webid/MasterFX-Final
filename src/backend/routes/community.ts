@@ -32,6 +32,15 @@ import {
   type TrackedSignalPayload,
   type TrackedSignalState,
 } from '../../services/signalTracker';
+import {
+  getUserEngagementIds,
+  getUserFollowCounts,
+  loadSocialSnapshot,
+  sanitizeQuotedPost,
+  saveQuotedPost,
+  type PostEngagementSummary,
+  type StoredQuotedPost,
+} from './communitySocial';
 
 type StoredSignalPayload = TrackedSignalPayload;
 type StoredSignalLifecycleState = TrackedSignalState;
@@ -58,6 +67,8 @@ interface StoredChatMessage {
   clientMsgId?: string;
   replyTo?: StoredReplyRef;
   threadRootId?: string;
+  quotedPost?: StoredQuotedPost;
+  engagement?: PostEngagementSummary;
 }
 
 interface CommunityRoomStore {
@@ -1281,15 +1292,58 @@ export async function handleGetCommunityMessages(
     room = getOrCreateRoom(db, roomId);
   }
 
+  let viewerUserId: string | null = null;
+  if (req && !dmParticipants) {
+    const authOpt = await getAuthenticatedUserDetailed(req, env).catch(() => ({ auth: null }));
+    viewerUserId = authOpt.auth?.user.id || null;
+  }
+  const socialSnapshot = !dmParticipants
+    ? await loadSocialSnapshot(env, viewerUserId, roomId).catch(() => null)
+    : null;
+
   const deletedSet = new Set(room.deletedKeys);
 
   const visibleMessages = room.messages
     .filter((m) => !getMessageKeys(m).some((k) => deletedSet.has(k)))
     .map((m) => {
-      if (!m.signal) return m;
-      const sKey = getSignalKey(m);
-      const merged = mergeSignalStates(room.signalStates[sKey], m.signalState);
-      return merged ? { ...m, signalState: merged } : m;
+      let next: StoredChatMessage = m;
+      if (m.signal) {
+        const sKey = getSignalKey(m);
+        const merged = mergeSignalStates(room.signalStates[sKey], m.signalState);
+        if (merged) next = { ...next, signalState: merged };
+      }
+      if (socialSnapshot) {
+        const lookupQuote =
+          socialSnapshot.quotesByPost[m.id] ||
+          (m.clientMsgId ? socialSnapshot.quotesByPost[m.clientMsgId] : undefined);
+        const lookupEng =
+          socialSnapshot.engagementsByPost[m.id] ||
+          (m.clientMsgId ? socialSnapshot.engagementsByPost[m.clientMsgId] : undefined);
+        const pinnedId = socialSnapshot.pinnedPostIdByRoom[roomId];
+        const isPinned = Boolean(
+          pinnedId && (pinnedId === m.id || (m.clientMsgId && pinnedId === m.clientMsgId))
+        );
+        if (lookupQuote && !next.quotedPost) {
+          next = { ...next, quotedPost: lookupQuote };
+        }
+        if (lookupEng || isPinned) {
+          next = {
+            ...next,
+            engagement: {
+              likes: lookupEng?.likes || 0,
+              reposts: lookupEng?.reposts || 0,
+              quotes: lookupEng?.quotes || 0,
+              bookmarks: lookupEng?.bookmarks || 0,
+              likedByMe: Boolean(lookupEng?.likedByMe),
+              repostedByMe: Boolean(lookupEng?.repostedByMe),
+              bookmarkedByMe: Boolean(lookupEng?.bookmarkedByMe),
+              repostedBy: lookupEng?.repostedBy || [],
+              ...(isPinned ? { pinned: true } : {}),
+            },
+          };
+        }
+      }
+      return next;
     });
 
   return communityJson(req, {
@@ -1300,6 +1354,17 @@ export async function handleGetCommunityMessages(
     messages: visibleMessages,
     signalStates: room.signalStates,
     deletedKeys: room.deletedKeys,
+    ...(socialSnapshot
+      ? {
+          social: {
+            myLikedIds: socialSnapshot.myLikedIds,
+            myRepostedIds: socialSnapshot.myRepostedIds,
+            myBookmarkedIds: socialSnapshot.myBookmarkedIds,
+            myFollowingIds: socialSnapshot.myFollowingIds,
+            pinnedPostId: socialSnapshot.pinnedPostIdByRoom[roomId] || null,
+          },
+        }
+      : {}),
   });
 }
 
@@ -1467,10 +1532,21 @@ export async function handlePostCommunityMessage(
       }
     }
 
+    const cleanQuotedPost = !dmParticipants ? sanitizeQuotedPost(body?.message?.quotedPost) : undefined;
+    if (cleanQuotedPost) {
+      persistedMsg.quotedPost = cleanQuotedPost;
+    }
+
     if (pool) {
       await upsertMessageToMysql(pool, persistedMsg);
     } else if (db) {
       await saveDb(db, env);
+    }
+    if (cleanQuotedPost) {
+      await saveQuotedPost(persistedMsg.id, cleanQuotedPost, env).catch(() => {});
+      if (persistedMsg.clientMsgId && persistedMsg.clientMsgId !== persistedMsg.id) {
+        await saveQuotedPost(persistedMsg.clientMsgId, cleanQuotedPost, env).catch(() => {});
+      }
     }
 
     if (existingIdx < 0) {
@@ -2136,9 +2212,21 @@ export async function handleGetPublicUserProfile(
     }
   }
 
+  const followCounts = await getUserFollowCounts(env, targetId, authRes.auth.user.id).catch(() => ({
+    followersCount: 0,
+    followingCount: 0,
+    isFollowing: false,
+  }));
+
   return communityJson(req, {
     status: 'success',
-    profile: { ...profile, messageCount },
+    profile: {
+      ...profile,
+      messageCount,
+      followersCount: followCounts.followersCount,
+      followingCount: followCounts.followingCount,
+      isFollowing: followCounts.isFollowing,
+    },
   });
 }
 
@@ -2179,10 +2267,29 @@ export async function handleGetPublicUserPosts(
     imageDataUrl?: string;
     signal?: StoredSignalPayload;
     replyTo?: StoredReplyRef;
+    quotedPost?: StoredQuotedPost;
+    engagement?: PostEngagementSummary;
+    repostedByUser?: boolean;
     replyCount: number;
   }
+  const viewerId = authRes.auth.user.id;
+  const isSelfView = viewerId === targetId;
+  const [socialSnap, targetEng, followCounts] = await Promise.all([
+    loadSocialSnapshot(env, viewerId, null).catch(() => null),
+    getUserEngagementIds(env, targetId).catch(() => ({
+      likedIds: new Set<string>(),
+      repostedIds: new Set<string>(),
+      bookmarkedIds: new Set<string>(),
+      repostedAtByPostId: new Map<string, string>(),
+    })),
+    getUserFollowCounts(env, targetId, viewerId).catch(() => ({
+      followersCount: 0,
+      followingCount: 0,
+      isFollowing: false,
+    })),
+  ]);
 
-  const allItems: UserPostRow[] = [];
+  const rawAllPosts: UserPostRow[] = [];
   const replyCountMap = new Map<string, number>();
 
   const pool = await getMysqlPool(env);
@@ -2193,29 +2300,18 @@ export async function handleGetPublicUserPosts(
           `SELECT id, room, sender_id, sender_name, is_admin, text_content,
                   image_data_url, signal_json, reply_to_json, created_at
            FROM mfx_chat_messages
-           WHERE sender_id = ? AND room IN (?, ?)
+           WHERE room IN (?, ?)
            ORDER BY created_at DESC, id DESC
-           LIMIT 120`,
-          [targetId, DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
-        )
-      );
-      const [replyRows] = await withChatSchemaRetry<any>(pool, () =>
-        pool.execute(
-          `SELECT reply_to_json FROM mfx_chat_messages
-           WHERE room IN (?, ?) AND reply_to_json IS NOT NULL
-           ORDER BY created_at DESC
-           LIMIT 500`,
+           LIMIT 300`,
           [DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
         )
       );
-      if (Array.isArray(replyRows)) {
-        for (const rr of replyRows) {
+      if (Array.isArray(rows)) {
+        for (const rr of rows) {
           const ref = safeJsonParse<StoredReplyRef>(rr?.reply_to_json);
           const refId = ref?.id !== undefined ? String(ref.id) : '';
           if (refId) replyCountMap.set(refId, (replyCountMap.get(refId) || 0) + 1);
         }
-      }
-      if (Array.isArray(rows)) {
         for (const r of rows) {
           const id = String(r?.id || '').trim();
           if (!id) continue;
@@ -2224,18 +2320,18 @@ export async function handleGetPublicUserPosts(
             typeof r?.image_data_url === 'string' && SAFE_IMAGE_DATA_URL_RE.test(r.image_data_url)
               ? r.image_data_url
               : undefined;
-          allItems.push({
+          rawAllPosts.push({
             id,
             room: String(r?.room || DEFAULT_PUBLIC_ROOM_ID),
             createdAt: Number.isFinite(tsVal) ? tsVal : Date.now(),
             sender: String(r?.sender_name || 'Trader').trim().slice(0, 40) || 'Trader',
-            senderId: String(r?.sender_id || targetId),
+            senderId: String(r?.sender_id || ''),
             isAdmin: Boolean(Number(r?.is_admin || 0)),
             text: String(r?.text_content || ''),
             imageDataUrl: img,
             signal: safeJsonParse<StoredSignalPayload>(r?.signal_json),
             replyTo: safeJsonParse<StoredReplyRef>(r?.reply_to_json),
-            replyCount: replyCountMap.get(id) || 0,
+            replyCount: 0,
           });
         }
       }
@@ -2254,45 +2350,89 @@ export async function handleGetPublicUserPosts(
           const refId = String(m.replyTo.id);
           replyCountMap.set(refId, (replyCountMap.get(refId) || 0) + 1);
         }
-      }
-      for (const m of room.messages) {
-        if (m.senderId !== targetId) continue;
-        if (getMessageKeys(m).some((k) => deletedSet.has(k))) continue;
-        allItems.push({
+        const parsedTs =
+          typeof m.createdAt === 'number'
+            ? m.createdAt
+            : Date.parse(String(m.createdAt || '')) || Date.now();
+        rawAllPosts.push({
           id: String(m.id),
           room: rId,
-          createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.now(),
+          createdAt: parsedTs,
           sender: m.sender || 'Trader',
-          senderId: m.senderId || targetId,
+          senderId: m.senderId || '',
           isAdmin: Boolean(m.isAdmin),
           text: m.text || '',
           imageDataUrl: m.imageDataUrl,
           signal: m.signal,
           replyTo: m.replyTo,
+          quotedPost: m.quotedPost,
           replyCount: 0,
         });
       }
     }
-    allItems.sort((a, b) => b.createdAt - a.createdAt);
-    for (const item of allItems) {
-      item.replyCount = replyCountMap.get(item.id) || 0;
-    }
   }
 
-  const posts = allItems.filter((i) => !i.replyTo);
-  const replies = allItems.filter((i) => Boolean(i.replyTo));
-  const media = allItems.filter((i) => Boolean(i.imageDataUrl));
+  const pinnedPostId = socialSnap?.pinnedPostIdByUser[targetId] || null;
+  for (const item of rawAllPosts) {
+    item.replyCount = replyCountMap.get(item.id) || 0;
+    if (socialSnap) {
+      if (!item.quotedPost && socialSnap.quotesByPost[item.id]) {
+        item.quotedPost = socialSnap.quotesByPost[item.id];
+      }
+      const eng = socialSnap.engagementsByPost[item.id];
+      item.engagement = {
+        likes: eng?.likes || 0,
+        reposts: eng?.reposts || 0,
+        quotes: eng?.quotes || 0,
+        bookmarks: eng?.bookmarks || 0,
+        likedByMe: Boolean(eng?.likedByMe),
+        repostedByMe: Boolean(eng?.repostedByMe),
+        bookmarkedByMe: Boolean(eng?.bookmarkedByMe),
+        repostedBy: eng?.repostedBy || [],
+        ...(pinnedPostId === item.id ? { pinned: true } : {}),
+      };
+    }
+  }
+  rawAllPosts.sort((a, b) => b.createdAt - a.createdAt);
+
+  const authored = rawAllPosts.filter((i) => i.senderId === targetId);
+  const reposted = rawAllPosts
+    .filter((i) => i.senderId !== targetId && targetEng.repostedIds.has(i.id))
+    .map((i) => ({ ...i, repostedByUser: true }));
+
+  const postsRaw = [
+    ...authored.filter((i) => !i.replyTo),
+    ...reposted,
+  ].sort((a, b) => {
+    const aPin = pinnedPostId === a.id ? 1 : 0;
+    const bPin = pinnedPostId === b.id ? 1 : 0;
+    if (aPin !== bPin) return bPin - aPin;
+    return b.createdAt - a.createdAt;
+  });
+
+  const replies = authored.filter((i) => Boolean(i.replyTo));
+  const media = authored.filter((i) => Boolean(i.imageDataUrl || i.signal));
+  const likes = rawAllPosts.filter((i) => targetEng.likedIds.has(i.id));
+  const bookmarks = isSelfView ? rawAllPosts.filter((i) => targetEng.bookmarkedIds.has(i.id)) : [];
 
   return communityJson(req, {
     status: 'success',
-    posts: posts.slice(0, 60),
-    replies: replies.slice(0, 60),
-    media: media.slice(0, 60),
+    posts: postsRaw.slice(0, 80),
+    replies: replies.slice(0, 80),
+    media: media.slice(0, 80),
+    likes: likes.slice(0, 80),
+    bookmarks: bookmarks.slice(0, 80),
+    pinnedPostId,
+    followersCount: followCounts.followersCount,
+    followingCount: followCounts.followingCount,
+    isFollowing: followCounts.isFollowing,
     counts: {
-      posts: posts.length,
+      posts: postsRaw.length,
       replies: replies.length,
       media: media.length,
-      total: allItems.length,
+      likes: likes.length,
+      bookmarks: bookmarks.length,
+      total: authored.length,
     },
   });
 }

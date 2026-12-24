@@ -119,6 +119,39 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     PRIMARY KEY (room, msg_key),
     KEY idx_mfx_chat_del_created (room, created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+  `CREATE TABLE IF NOT EXISTS mfx_social_engagements (
+    post_id VARCHAR(80) NOT NULL,
+    room VARCHAR(64) NOT NULL,
+    user_id VARCHAR(64) NOT NULL,
+    user_name VARCHAR(60) NOT NULL,
+    user_handle VARCHAR(40) NOT NULL,
+    kind ENUM('like','repost','bookmark') NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (post_id, user_id, kind),
+    KEY idx_mfx_soc_eng_room (room, created_at),
+    KEY idx_mfx_soc_eng_user (user_id, kind, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+  `CREATE TABLE IF NOT EXISTS mfx_social_follows (
+    follower_id VARCHAR(64) NOT NULL,
+    following_id VARCHAR(64) NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (follower_id, following_id),
+    KEY idx_mfx_soc_fol_following (following_id),
+    KEY idx_mfx_soc_fol_follower (follower_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+  `CREATE TABLE IF NOT EXISTS mfx_social_quotes (
+    post_id VARCHAR(80) NOT NULL PRIMARY KEY,
+    quoted_post_id VARCHAR(80) NOT NULL,
+    quote_json JSON NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_mfx_soc_quotes_target (quoted_post_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+  `CREATE TABLE IF NOT EXISTS mfx_social_pins (
+    scope_key VARCHAR(120) NOT NULL PRIMARY KEY,
+    post_id VARCHAR(80) NOT NULL,
+    pinned_by VARCHAR(64) NOT NULL,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
   `CREATE TABLE IF NOT EXISTS mfx_user_state (
     user_id VARCHAR(64) NOT NULL PRIMARY KEY,

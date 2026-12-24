@@ -2,35 +2,18 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  Send,
-  Reply,
   X,
   RefreshCw,
-  ArrowDown,
-  ImagePlus,
   TrendingUp,
-  ChevronDown,
+  ChevronLeft,
+  Feather,
   Search,
   Trash2,
   Megaphone,
-  Lock,
   MessageSquare,
-  MessageCircle,
-  LogIn,
-  Bookmark,
-  Copy,
-  Heart,
-  MoreHorizontal,
-  Repeat2,
-  Share,
-  User as UserIcon,
 } from 'lucide-react';
 import {
   buildSocialHandle,
-  formatXShortTime,
-  loadSocialIdList,
-  renderSocialText,
-  saveSocialIdList,
 } from '../utils/socialText';
 import { useAuth } from '../contexts/AuthContext';
 import type { PublicUserProfile } from '../types/auth';
@@ -43,6 +26,9 @@ import { MessagesChatSkeleton, SkeletonBox } from './SkeletonLoader';
 import { UserAvatar } from './UserAvatar';
 import { UserProfileModal, type UserProfileModalTarget } from './UserProfileModal';
 import { DirectMessagePanel } from './DirectMessagePanel';
+import { XPostCard } from './XPostCard';
+import { XPostComposerModal } from './XPostComposerModal';
+import { FloatingScrollButtons } from './FloatingScrollButtons';
 import {
   evaluateSignal1mCandles,
   evaluateSignalLiveTick,
@@ -64,10 +50,11 @@ import {
   CommunityTabMode,
   CommunityUnreadSnapshot,
   DEFAULT_PUBLIC_CHANNEL_ID,
+  PostEngagementSummary,
+  QuotedPostRef,
   SignalLifecycleState,
   communityChatService,
   communityUnreadTracker,
-  compressChatImageFile,
   getCommunityLastReadAt,
   getSavedCommunityTab,
   isAllowedAnnouncementRoomMessage,
@@ -87,6 +74,8 @@ import {
   saveCommunityTab,
   saveSignalLifecycleMap,
   signalStateRank,
+  toggleFollowUser,
+  toggleSocialEngagement,
 } from '../services/communityChatService';
 import {
   BRIDGE_STORAGE_UPDATED_EVENT,
@@ -223,19 +212,19 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   const currentUserId = user?.id || '';
   const currentDisplayName = (user?.fullName || user?.username || '').trim();
 
-  useEffect(() => {
-    if (!currentUserId) {
-      setLikedPostIds([]);
-      setBookmarkedPostIds([]);
-      setRepostedPostIds([]);
-      return;
-    }
-    setLikedPostIds(loadSocialIdList(`masterfx_profile_likes_${currentUserId}`));
-    setBookmarkedPostIds(loadSocialIdList(`masterfx_profile_bookmarks_${currentUserId}`));
-    setRepostedPostIds(loadSocialIdList(`masterfx_profile_reposts_${currentUserId}`));
-  }, [currentUserId]);
-
-
+  const [feedFilter, setFeedFilter] = useState<'for-you' | 'following'>('for-you');
+  const [myFollowingIds, setMyFollowingIds] = useState<string[]>([]);
+  const [pinnedPostId, setPinnedPostId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
+  const [activeThreadPostId, setActiveThreadPostId] = useState<string | null>(null);
+  const [composerModal, setComposerModal] = useState<{
+    mode: 'post' | 'reply' | 'quote';
+    replyTo?: ChatMessageItem;
+    quotedPost?: QuotedPostRef;
+  } | null>(null);
+  const [inlineReplyText, setInlineReplyText] = useState<string>('');
+  const [inlineReplyBusy, setInlineReplyBusy] = useState<boolean>(false);
 
   const showQuickToast = useCallback((text: string) => {
     setCopyToast(text);
@@ -244,35 +233,116 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     }, 2400);
   }, []);
 
+  const updatePostEngagementLocal = useCallback(
+    (postId: string, engagement: PostEngagementSummary) => {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === postId || m.clientMsgId === postId ? { ...m, engagement } : m
+        )
+      );
+    },
+    []
+  );
+
   const togglePostEngagement = useCallback(
-    (kind: 'like' | 'bookmark' | 'repost', msgId: string) => {
-      if (!currentUserId) {
-        showQuickToast('Masuk untuk menyimpan interaksi.');
+    async (kind: 'like' | 'bookmark' | 'repost', msg: ChatMessageItem) => {
+      if (!isAuthenticated || !currentUserId) {
+        showQuickToast('Masuk untuk berinteraksi.');
         return;
       }
-      if (kind === 'like') {
-        setLikedPostIds((prev) => {
-          const next = prev.includes(msgId) ? prev.filter((id) => id !== msgId) : [msgId, ...prev];
-          saveSocialIdList(`masterfx_profile_likes_${currentUserId}`, next);
-          return next;
-        });
-      } else if (kind === 'bookmark') {
-        setBookmarkedPostIds((prev) => {
-          const exists = prev.includes(msgId);
-          const next = exists ? prev.filter((id) => id !== msgId) : [msgId, ...prev];
-          saveSocialIdList(`masterfx_profile_bookmarks_${currentUserId}`, next);
-          showQuickToast(exists ? 'Dihapus dari marka.' : 'Disimpan ke marka.');
-          return next;
-        });
-      } else {
-        setRepostedPostIds((prev) => {
-          const next = prev.includes(msgId) ? prev.filter((id) => id !== msgId) : [msgId, ...prev];
-          saveSocialIdList(`masterfx_profile_reposts_${currentUserId}`, next);
-          return next;
-        });
+      const postId = String(msg.id);
+      const room = msg.room || activeChannelRef.current;
+      // Optimistic toggle
+      const curEng: PostEngagementSummary = msg.engagement || {
+        likes: 0,
+        reposts: 0,
+        quotes: 0,
+        bookmarks: 0,
+        likedByMe: false,
+        repostedByMe: false,
+        bookmarkedByMe: false,
+        repostedBy: [],
+      };
+      const nextLiked = kind === 'like' ? !curEng.likedByMe : curEng.likedByMe;
+      const nextReposted = kind === 'repost' ? !curEng.repostedByMe : curEng.repostedByMe;
+      const nextBookmarked = kind === 'bookmark' ? !curEng.bookmarkedByMe : curEng.bookmarkedByMe;
+      updatePostEngagementLocal(postId, {
+        ...curEng,
+        likedByMe: nextLiked,
+        likes: Math.max(0, curEng.likes + (kind === 'like' ? (nextLiked ? 1 : -1) : 0)),
+        repostedByMe: nextReposted,
+        reposts: Math.max(0, curEng.reposts + (kind === 'repost' ? (nextReposted ? 1 : -1) : 0)),
+        bookmarkedByMe: nextBookmarked,
+        bookmarks: Math.max(
+          0,
+          curEng.bookmarks + (kind === 'bookmark' ? (nextBookmarked ? 1 : -1) : 0)
+        ),
+      });
+      const res = await toggleSocialEngagement(postId, room, kind);
+      if (!res.ok) {
+        updatePostEngagementLocal(postId, curEng);
+        showQuickToast(res.error || 'Gagal menyimpan interaksi.');
+        return;
+      }
+      if (res.engagement) {
+        updatePostEngagementLocal(postId, res.engagement);
+      }
+      if (kind === 'bookmark') {
+        showQuickToast(res.active ? 'Disimpan ke Marka.' : 'Dihapus dari Marka.');
+      } else if (kind === 'repost') {
+        showQuickToast(res.active ? 'Diposting ulang.' : 'Posting ulang dibatalkan.');
       }
     },
-    [currentUserId, showQuickToast]
+    [
+      isAuthenticated,
+      currentUserId,
+      updatePostEngagementLocal,
+      showQuickToast,
+    ]
+  );
+
+  const handleToggleFollowAuthor = useCallback(
+    async (targetUserId: string) => {
+      if (!isAuthenticated || !currentUserId) {
+        showQuickToast('Masuk untuk mengikuti trader.');
+        return;
+      }
+      if (!targetUserId || targetUserId === currentUserId) return;
+      const wasFollowing = myFollowingIds.includes(targetUserId);
+      setMyFollowingIds((prev) =>
+        wasFollowing ? prev.filter((id) => id !== targetUserId) : [targetUserId, ...prev]
+      );
+      const res = await toggleFollowUser(targetUserId);
+      if (!res.ok) {
+        setMyFollowingIds((prev) =>
+          wasFollowing ? [targetUserId, ...prev] : prev.filter((id) => id !== targetUserId)
+        );
+        showQuickToast(res.error || 'Gagal memperbarui status ikuti.');
+        return;
+      }
+      showQuickToast(res.following ? 'Mengikuti trader.' : 'Berhenti mengikuti.');
+    },
+    [isAuthenticated, currentUserId, myFollowingIds, showQuickToast]
+  );
+
+  const handleTogglePinPost = useCallback(
+    async (msg: ChatMessageItem) => {
+      if (!isAuthenticated || !currentUserId) return;
+      const isRoomPin = isStaff;
+      const res = await toggleSocialEngagement(
+        String(msg.id),
+        msg.room || activeChannelRef.current,
+        'pin',
+        isRoomPin ? 'room' : 'user'
+      );
+      if (!res.ok) {
+        showQuickToast(res.error || 'Gagal menyematkan postingan.');
+        return;
+      }
+      setPinnedPostId(res.pinned ? String(msg.id) : null);
+      showQuickToast(res.pinned ? 'Postingan disematkan.' : 'Sematan dilepas.');
+    },
+    [isAuthenticated, currentUserId, isStaff, showQuickToast]
   );
 
   const handleCopyPostText = useCallback(
@@ -340,24 +410,8 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   const lastFocusAtRef = useRef<number>(0);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
-  const [openPostMenuId, setOpenPostMenuId] = useState<string | null>(null);
-  const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
-  const [bookmarkedPostIds, setBookmarkedPostIds] = useState<string[]>([]);
-  const [repostedPostIds, setRepostedPostIds] = useState<string[]>([]);
   const [copyToast, setCopyToast] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!openPostMenuId) return;
-    const onDocClick = () => setOpenPostMenuId(null);
-    window.addEventListener('click', onDocClick);
-    return () => window.removeEventListener('click', onDocClick);
-  }, [openPostMenuId]);
   const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
-  const [openAnnouncementThreads, setOpenAnnouncementThreads] = useState<Record<string, boolean>>({});
-  const [threadDrafts, setThreadDrafts] = useState<Record<string, string>>({});
-  const [threadReplyTargets, setThreadReplyTargets] = useState<Record<string, ChatReplyRef | null>>({});
-  const [confirmDeleteThreadCommentKey, setConfirmDeleteThreadCommentKey] = useState<string | null>(null);
-  const threadInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
   // Signal Composer State
   const defaultSignalSymbol = useMemo(
@@ -526,21 +580,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     setActiveCommunityTab(requestedTab.tab);
     saveCommunityTab(requestedTab.tab);
     if (requestedTab.tab === 'announcements' && requestedTab.threadRootId) {
-      const targetRoot = requestedTab.threadRootId;
-      setOpenAnnouncementThreads((prev) => ({ ...prev, [targetRoot]: true }));
-      setTimeout(() => {
-        const el =
-          document.getElementById(`chat_msg_${targetRoot}`) ||
-          (document.querySelector(`[data-msg-client-id="${targetRoot.replace(/"/g, '')}"]`) as HTMLElement | null);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          const resolvedId = el.id.replace(/^chat_msg_/, '') || targetRoot;
-          setHighlightedMsgId(resolvedId);
-          setTimeout(() => {
-            setHighlightedMsgId((prev) => (prev === resolvedId ? null : prev));
-          }, 1500);
-        }
-      }, 180);
+      setActiveThreadPostId(requestedTab.threadRootId);
     }
   }, [requestedTab]);
 
@@ -1430,6 +1470,10 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
     saveCachedMessages(channelId, withStates);
     setMessages(withStates);
+    if (serverState.social) {
+      setMyFollowingIds(serverState.social.myFollowingIds);
+      setPinnedPostId(serverState.social.pinnedPostId);
+    }
 
     const shouldMarkReadNow =
       isActiveRef.current &&
@@ -1767,197 +1811,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     });
     inputRef.current?.focus();
   }, []);
-
-  const handleOpenAnnouncementThread = useCallback(
-    (rootMsg: ChatMessageItem, targetComment?: ChatMessageItem, focusInput = true) => {
-      const rootKey = getAnnouncementRootKey(rootMsg);
-      setOpenAnnouncementThreads((prev) => ({ ...prev, [rootKey]: true }));
-      const targetMsg = targetComment || rootMsg;
-      setThreadReplyTargets((prev) => ({
-        ...prev,
-        [rootKey]: {
-          id: targetMsg.clientMsgId || targetMsg.id,
-          sender: targetMsg.isAdmin ? 'Admin' : targetMsg.sender,
-          ...(targetMsg.isAdmin ? { senderIsAdmin: true } : {}),
-          text: buildReplySnippet(targetMsg),
-        },
-      }));
-      if (focusInput) {
-        requestAnimationFrame(() => {
-          setTimeout(() => {
-            threadInputRefs.current[rootKey]?.focus();
-          }, 60);
-        });
-      }
-    },
-    []
-  );
-
-  const handleToggleAnnouncementThread = useCallback((rootMsg: ChatMessageItem) => {
-    const rootKey = getAnnouncementRootKey(rootMsg);
-    const msgIdKey = String(rootMsg.id);
-    setOpenAnnouncementThreads((prev) => {
-      const nextOpen = !(prev[rootKey] || prev[msgIdKey]);
-      return {
-        ...prev,
-        [rootKey]: nextOpen,
-      };
-    });
-    setThreadReplyTargets((prev) => {
-      if (prev[rootKey]) return prev;
-      return {
-        ...prev,
-        [rootKey]: {
-          id: rootMsg.clientMsgId || rootMsg.id,
-          sender: rootMsg.isAdmin ? 'Admin' : rootMsg.sender,
-          ...(rootMsg.isAdmin ? { senderIsAdmin: true } : {}),
-          text: buildReplySnippet(rootMsg),
-        },
-      };
-    });
-  }, []);
-
-  const handleSendAnnouncementComment = useCallback(
-    (rootMsg: ChatMessageItem, e?: React.FormEvent) => {
-      if (e) e.preventDefault();
-      if (activeCommunityTabRef.current !== 'announcements') return;
-      if (!isAuthenticated || !currentUserId) {
-        setErrorBanner('Sesi akun belum aktif. Silakan muat ulang atau masuk kembali.');
-        void refreshAuth();
-        return;
-      }
-      const rootKey = getAnnouncementRootKey(rootMsg);
-      const draft = (threadDrafts[rootKey] || '').trim();
-      if (!draft) return;
-
-      const clientMsgId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const currentTarget = threadReplyTargets[rootKey] || {
-        id: rootMsg.clientMsgId || rootMsg.id,
-        sender: rootMsg.sender,
-        ...(rootMsg.isAdmin ? { senderIsAdmin: true } : {}),
-        text: buildReplySnippet(rootMsg),
-      };
-
-      const rawNowMs = Date.now() + serverClockOffsetRef.current;
-      const createdAt = new Date(rawNowMs).toISOString();
-
-      const optimistic: ChatMessageItem = {
-        id: clientMsgId,
-        room: ANNOUNCEMENTS_CHANNEL_ID,
-        createdAt,
-        sender: currentDisplayName || 'Trader',
-        senderId: currentUserId,
-        ...(isStaff ? { isAdmin: true } : {}),
-        text: draft,
-        clientMsgId,
-        replyTo: currentTarget,
-        threadRootId: rootKey,
-        pending: true,
-      };
-
-      setThreadDrafts((prev) => ({ ...prev, [rootKey]: '' }));
-      setThreadReplyTargets((prev) => ({ ...prev, [rootKey]: null }));
-      setOpenAnnouncementThreads((prev) => ({ ...prev, [rootKey]: true }));
-      setErrorBanner(null);
-
-      setMessages((prev) => {
-        const next = mergeChatMessages(prev, [optimistic]);
-        saveCachedMessages(activeChannelRef.current, next);
-        return next;
-      });
-
-      try {
-        sessionRef.current?.sendMessage({
-          text: draft,
-          createdAt,
-          clientMsgId,
-          replyTo: currentTarget,
-          threadRootId: rootKey,
-          onPersisted: (res) => {
-            if (res.error) {
-              setErrorBanner(res.error);
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.clientMsgId === clientMsgId
-                    ? { ...m, pending: false, sendFailed: true }
-                    : m
-                )
-              );
-              if (res.statusCode === 401) void refreshAuth();
-              return;
-            }
-            if (typeof res.serverTimeMs === 'number' && Number.isFinite(res.serverTimeMs)) {
-              serverClockOffsetRef.current = res.serverTimeMs - Date.now();
-            }
-          },
-        });
-      } catch (err: any) {
-        setErrorBanner(err?.message || 'Komentar gagal terkirim. Coba lagi.');
-        setMessages((prev) => prev.filter((m) => m.clientMsgId !== clientMsgId));
-        setThreadDrafts((prev) => ({ ...prev, [rootKey]: draft }));
-        setThreadReplyTargets((prev) => ({ ...prev, [rootKey]: currentTarget }));
-      }
-    },
-    [threadDrafts, threadReplyTargets, isAuthenticated, isStaff, currentUserId, currentDisplayName, refreshAuth]
-  );
-
-  const handleJumpToMessage = useCallback((targetId: string | number) => {
-    const key = String(targetId);
-    const el =
-      document.getElementById(`chat_msg_${key}`) ||
-      (document.querySelector(`[data-msg-client-id="${key.replace(/"/g, '')}"]`) as HTMLElement | null);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      const resolvedId = el.id.replace(/^chat_msg_/, '') || key;
-      setHighlightedMsgId(resolvedId);
-      setTimeout(() => {
-        setHighlightedMsgId((prev) => (prev === resolvedId ? null : prev));
-      }, 1500);
-    }
-  }, []);
-
-  const processSelectedImage = useCallback(async (file: File) => {
-    setIsProcessingImage(true);
-    setErrorBanner(null);
-    try {
-      const compressed = await compressChatImageFile(file);
-      setPendingImage(compressed);
-    } catch (err: any) {
-      setErrorBanner(err?.message || 'Gagal memproses gambar.');
-    } finally {
-      setIsProcessingImage(false);
-    }
-  }, []);
-
-  const handleFileInputChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (file) {
-        void processSelectedImage(file);
-      }
-    },
-    [processSelectedImage]
-  );
-
-  const handleComposerPaste = useCallback(
-    (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (let i = 0; i < items.length; i += 1) {
-        const item = items[i];
-        if (item.kind === 'file' && item.type.startsWith('image/')) {
-          const file = item.getAsFile();
-          if (file) {
-            e.preventDefault();
-            void processSelectedImage(file);
-            return;
-          }
-        }
-      }
-    },
-    [processSelectedImage]
-  );
 
   const filteredSignalPairs = useMemo(() => {
     const query = signalPairSearch.toLowerCase().trim();
@@ -2424,98 +2277,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     });
   }, [isStaff, syncRoomFromServer]);
 
-  const handlePostSignal = useCallback(() => {
-    if (!parsedSignalDraft.valid) return;
-
-    const signalPayload: ChatSignalPayload = {
-      symbolId: signalSymbol.id,
-      symbolCode: signalSymbol.code,
-      side: signalSide,
-      entry: parsedSignalDraft.entry,
-      sl: parsedSignalDraft.sl,
-      tp: parsedSignalDraft.tp,
-      slPips: parsedSignalDraft.slPips,
-      tpPips: parsedSignalDraft.tpPips,
-      decimals: signalSymbol.decimals,
-      initialStatus: 'pending',
-    };
-
-    const initState: SignalLifecycleState = {
-      status: 'pending',
-    };
-
-    dispatchMessage({
-      text: composerText.trim(),
-      imageDataUrl: pendingImage || undefined,
-      signal: signalPayload,
-      signalState: initState,
-    });
-
-    usedLiveEntryRef.current = false;
-    setSignalEntryInput('');
-    setSignalSlInput('');
-    setSignalTpInput('');
-    setSignalPairSearch('');
-    setIsSignalPairListOpen(false);
-    setIsSignalComposerOpen(false);
-  }, [
-    parsedSignalDraft,
-    signalSymbol,
-    signalSide,
-    dispatchMessage,
-    composerText,
-    pendingImage,
-  ]);
-
-  const handleSendMessage = useCallback(
-    (e?: React.FormEvent) => {
-      if (e) e.preventDefault();
-      if (isProcessingImage) return;
-      if (isSignalComposerOpen && parsedSignalDraft.valid) {
-        handlePostSignal();
-        return;
-      }
-      const trimmed = composerText.trim();
-      const imageToSend = pendingImage;
-      if (!trimmed && !imageToSend) return;
-
-      dispatchMessage({
-        text: trimmed,
-        imageDataUrl: imageToSend || undefined,
-      });
-    },
-    [
-      isProcessingImage,
-      isSignalComposerOpen,
-      parsedSignalDraft.valid,
-      handlePostSignal,
-      composerText,
-      pendingImage,
-      dispatchMessage,
-    ]
-  );
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        handleSendMessage();
-      }
-    },
-    [handleSendMessage]
-  );
-
-  const handleFocus = useCallback(() => {
-    lastFocusAtRef.current = Date.now();
-    setIsComposerFocused(true);
-    onComposerFocusChange?.(true);
-  }, [onComposerFocusChange]);
-
-  const handleBlur = useCallback(() => {
-    setIsComposerFocused(false);
-    onComposerFocusChange?.(false);
-  }, [onComposerFocusChange]);
-
   useEffect(() => {
     return () => {
       onComposerFocusChange?.(false);
@@ -2870,60 +2631,640 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     selectedSignalLivePrice ?? undefined
   ).pipLabel;
 
+  const activeThreadPost = useMemo(() => {
+    if (!activeThreadPostId) return null;
+    return (
+      messages.find(
+        (m) => String(m.id) === activeThreadPostId || m.clientMsgId === activeThreadPostId
+      ) || null
+    );
+  }, [activeThreadPostId, messages]);
+
+  const activeThreadParent = useMemo(() => {
+    if (!activeThreadPost?.replyTo?.id) return null;
+    const rid = String(activeThreadPost.replyTo.id);
+    return messages.find((m) => String(m.id) === rid || m.clientMsgId === rid) || null;
+  }, [activeThreadPost, messages]);
+
+  const activeThreadReplies = useMemo(() => {
+    if (!activeThreadPost) return [];
+    const targetKeys = new Set<string>([
+      String(activeThreadPost.id),
+      ...(activeThreadPost.clientMsgId ? [activeThreadPost.clientMsgId] : []),
+    ]);
+    return messages
+      .filter((m) => {
+        if (m.id === activeThreadPost.id) return false;
+        if (m.replyTo && targetKeys.has(String(m.replyTo.id))) return true;
+        if (m.threadRootId && targetKeys.has(String(m.threadRootId))) return true;
+        return false;
+      })
+      .sort((a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0));
+  }, [activeThreadPost, messages]);
+
+  const replyCountsMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of messages) {
+      if (m.replyTo?.id !== undefined) {
+        const key = String(m.replyTo.id);
+        map.set(key, (map.get(key) || 0) + 1);
+      }
+    }
+    return map;
+  }, [messages]);
+
+  const xFeedItems = useMemo(() => {
+    const isAnnouncements = activeCommunityTab === "announcements";
+    let list = messages.filter((m) => {
+      if (isAnnouncements) {
+        if (!isAllowedAnnouncementRoomMessage(m)) return false;
+        return m.isAdmin === true && !m.replyTo && !m.threadRootId;
+      }
+      return !m.replyTo;
+    });
+    if (!isAnnouncements && feedFilter === "following") {
+      const followSet = new Set(myFollowingIds);
+      list = list.filter((m) => m.senderId === currentUserId || followSet.has(m.senderId));
+    }
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter((m) => {
+        const hay = `${m.sender} @${buildSocialHandle(m.sender)} ${m.text} ${m.signal?.symbolCode || ""}`.toLowerCase();
+        return hay.includes(q);
+      });
+    }
+    return [...list].sort((a, b) => {
+      const aPin =
+        pinnedPostId && (String(a.id) === pinnedPostId || a.clientMsgId === pinnedPostId) ? 1 : 0;
+      const bPin =
+        pinnedPostId && (String(b.id) === pinnedPostId || b.clientMsgId === pinnedPostId) ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+    });
+  }, [messages, activeCommunityTab, feedFilter, myFollowingIds, currentUserId, searchQuery, pinnedPostId]);
+
+  const toQuotedRef = useCallback(
+    (msg: ChatMessageItem): QuotedPostRef => ({
+      id: String(msg.id),
+      room: msg.room || activeChannelRef.current,
+      senderId: msg.senderId,
+      sender: msg.sender,
+      senderHandle: buildSocialHandle(msg.sender),
+      senderAvatarUrl: msg.senderId === currentUserId ? user?.avatarUrl || msg.avatarUrl : msg.avatarUrl,
+      ...(msg.isAdmin ? { senderIsAdmin: true } : {}),
+      text: msg.text,
+      ...(msg.imageDataUrl ? { imageDataUrl: msg.imageDataUrl } : {}),
+      createdAt: msg.createdAt,
+      ...(msg.signal ? { signal: msg.signal } : {}),
+    }),
+    [currentUserId, user?.avatarUrl]
+  );
+
+  const handleComposerSubmit = useCallback(
+    async (payload: { text: string; imageDataUrl?: string; includeSignal?: boolean }): Promise<boolean> => {
+      if (!isAuthenticated || !currentUserId) {
+        showQuickToast("Masuk ke akun MasterFX untuk mengirim postingan.");
+        return false;
+      }
+      const mode = composerModal?.mode || "post";
+      const replyTargetMsg = composerModal?.replyTo;
+      const quoted = composerModal?.quotedPost;
+      const room = activeChannelRef.current;
+
+      let signalPayload: ChatSignalPayload | undefined;
+      let signalStatePayload: SignalLifecycleState | undefined;
+      if (payload.includeSignal && parsedSignalDraft.valid) {
+        signalPayload = {
+          symbolId: signalSymbol.id,
+          symbolCode: signalSymbol.code,
+          side: signalSide,
+          entry: parsedSignalDraft.entry,
+          sl: parsedSignalDraft.sl,
+          tp: parsedSignalDraft.tp,
+          slPips: parsedSignalDraft.slPips,
+          tpPips: parsedSignalDraft.tpPips,
+          decimals: signalSymbol.decimals,
+          initialStatus: "pending",
+        };
+        signalStatePayload = { status: "pending" };
+      }
+
+      const cid = `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const nowIso = new Date(Date.now() + serverClockOffsetRef.current).toISOString();
+      const replyToRef: ChatReplyRef | undefined =
+        mode === "reply" && replyTargetMsg
+          ? {
+              id: replyTargetMsg.clientMsgId || replyTargetMsg.id,
+              sender: replyTargetMsg.sender,
+              ...(replyTargetMsg.isAdmin ? { senderIsAdmin: true } : {}),
+              text:
+                replyTargetMsg.text.trim().slice(0, 180) ||
+                (replyTargetMsg.imageDataUrl ? "[Gambar]" : "[Postingan]"),
+            }
+          : undefined;
+      const rootId =
+        mode === "reply" && replyTargetMsg
+          ? replyTargetMsg.threadRootId || String(replyTargetMsg.clientMsgId || replyTargetMsg.id)
+          : undefined;
+
+      const optimistic: ChatMessageItem = {
+        id: cid,
+        clientMsgId: cid,
+        room,
+        createdAt: nowIso,
+        sender: currentDisplayName || "Trader",
+        senderId: currentUserId,
+        avatarUrl: user?.avatarUrl || undefined,
+        ...(isStaff ? { isAdmin: true } : {}),
+        text: payload.text,
+        imageDataUrl: payload.imageDataUrl,
+        signal: signalPayload,
+        signalState: signalStatePayload,
+        replyTo: replyToRef,
+        threadRootId: rootId,
+        quotedPost: quoted,
+        pending: true,
+      };
+      setMessages((prev) => {
+        const next = mergeChatMessages(prev, [optimistic]);
+        saveCachedMessages(room, next);
+        return next;
+      });
+      sessionRef.current?.sendMessage({
+        text: payload.text,
+        imageDataUrl: payload.imageDataUrl,
+        signal: signalPayload,
+        signalState: signalStatePayload,
+        createdAt: nowIso,
+        clientMsgId: cid,
+        replyTo: replyToRef,
+        threadRootId: rootId,
+        quotedPost: quoted,
+        onPersisted: (res) => {
+          if (res.error) {
+            setErrorBanner(res.error);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.clientMsgId === cid ? { ...m, pending: false, sendFailed: true } : m
+              )
+            );
+          } else {
+            showQuickToast(
+              mode === "reply"
+                ? "Balasan dikirim."
+                : mode === "quote"
+                  ? "Kutipan diposting."
+                  : "Postingan diterbitkan."
+            );
+          }
+        },
+      });
+      if (payload.includeSignal) {
+        usedLiveEntryRef.current = false;
+        setSignalEntryInput("");
+        setSignalSlInput("");
+        setSignalTpInput("");
+        setSignalPairSearch("");
+        setIsSignalPairListOpen(false);
+        setIsSignalComposerOpen(false);
+      }
+      return true;
+    },
+    [
+      isAuthenticated,
+      currentUserId,
+      composerModal,
+      parsedSignalDraft,
+      signalSymbol,
+      signalSide,
+      currentDisplayName,
+      user?.avatarUrl,
+      isStaff,
+      showQuickToast,
+    ]
+  );
+
+  const handleSubmitInlineReply = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!activeThreadPost || !inlineReplyText.trim() || inlineReplyBusy) return;
+      if (!isAuthenticated || !currentUserId) {
+        showQuickToast("Masuk untuk membalas.");
+        return;
+      }
+      setInlineReplyBusy(true);
+      const room = activeChannelRef.current;
+      const cid = `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const nowIso = new Date(Date.now() + serverClockOffsetRef.current).toISOString();
+      const text = inlineReplyText.trim();
+      const replyToRef: ChatReplyRef = {
+        id: activeThreadPost.clientMsgId || activeThreadPost.id,
+        sender: activeThreadPost.sender,
+        ...(activeThreadPost.isAdmin ? { senderIsAdmin: true } : {}),
+        text:
+          activeThreadPost.text.trim().slice(0, 180) ||
+          (activeThreadPost.imageDataUrl ? "[Gambar]" : "[Postingan]"),
+      };
+      const rootId =
+        activeThreadPost.threadRootId || String(activeThreadPost.clientMsgId || activeThreadPost.id);
+      const optimistic: ChatMessageItem = {
+        id: cid,
+        clientMsgId: cid,
+        room,
+        createdAt: nowIso,
+        sender: currentDisplayName || "Trader",
+        senderId: currentUserId,
+        avatarUrl: user?.avatarUrl || undefined,
+        ...(isStaff ? { isAdmin: true } : {}),
+        text,
+        replyTo: replyToRef,
+        threadRootId: rootId,
+        pending: true,
+      };
+      setInlineReplyText("");
+      setMessages((prev) => mergeChatMessages(prev, [optimistic]));
+      sessionRef.current?.sendMessage({
+        text,
+        createdAt: nowIso,
+        clientMsgId: cid,
+        replyTo: replyToRef,
+        threadRootId: rootId,
+        onPersisted: (res) => {
+          setInlineReplyBusy(false);
+          if (res.error) setErrorBanner(res.error);
+          else showQuickToast("Balasan dikirim.");
+        },
+      });
+      setTimeout(() => setInlineReplyBusy(false), 600);
+    },
+    [activeThreadPost, inlineReplyText, inlineReplyBusy, isAuthenticated, currentUserId, currentDisplayName, user?.avatarUrl, isStaff, showQuickToast]
+  );
+
+  const handleSharePost = useCallback(
+    async (msg: ChatMessageItem) => {
+      const url = `${window.location.origin}/?tab=messages&post=${encodeURIComponent(String(msg.id))}`;
+      try {
+        if (navigator.share) {
+          await navigator.share({
+            title: `${msg.sender} di MasterFX`,
+            text: msg.text.slice(0, 160),
+            url,
+          });
+          return;
+        }
+      } catch {
+        // fallback clipboard
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        showQuickToast("Tautan postingan disalin.");
+      } catch {
+        showQuickToast("Tidak dapat menyalin tautan.");
+      }
+    },
+    [showQuickToast]
+  );
+
+  const canComposeInCurrentView =
+    !showDmView &&
+    !activeThreadPost &&
+    isAuthenticated &&
+    (activeCommunityTab !== "announcements" || isStaff);
+
+  const signalBuilderContent = (
+    <div className="space-y-2.5">
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() => setSignalSide("BUY")}
+          className={`h-8 rounded-xl text-[11px] font-mono-num font-black uppercase tracking-wider border cursor-pointer transition-colors ${
+            signalSide === "BUY"
+              ? "bg-emerald-600 text-white border-emerald-600"
+              : "fintech-pill-inactive"
+          }`}
+        >
+          BUY
+        </button>
+        <button
+          type="button"
+          onClick={() => setSignalSide("SELL")}
+          className={`h-8 rounded-xl text-[11px] font-mono-num font-black uppercase tracking-wider border cursor-pointer transition-colors ${
+            signalSide === "SELL"
+              ? "bg-rose-600 text-white border-rose-600"
+              : "fintech-pill-inactive"
+          }`}
+        >
+          SELL
+        </button>
+      </div>
+      <div className="relative">
+        <input
+          type="text"
+          value={isSignalPairListOpen ? signalPairSearch : `${signalSymbol.code} — ${signalSymbol.name}`}
+          onFocus={() => {
+            setIsSignalPairListOpen(true);
+            setSignalPairSearch("");
+          }}
+          onChange={(e) => setSignalPairSearch(e.target.value)}
+          placeholder="Cari pair (XAUUSD, EURUSD...)"
+          className="w-full h-9 px-3 rounded-xl fintech-input text-xs font-bold text-[#131722] dark:text-[#e5e5e5] outline-none"
+        />
+        {isSignalPairListOpen && (
+          <div className="mt-1 max-h-40 overflow-y-auto rounded-xl border border-neutral-200 dark:border-[#2e3342] bg-white dark:bg-[#1b1f2b] shadow-lg divide-y divide-neutral-100 dark:divide-[#252a38]">
+            {filteredSignalPairs.slice(0, 18).map((sym) => (
+              <button
+                key={sym.id}
+                type="button"
+                onClick={() => {
+                  setSignalSymbol(sym);
+                  setIsSignalPairListOpen(false);
+                  setSignalPairSearch("");
+                }}
+                className="w-full px-3 py-2 flex items-center justify-between text-left text-xs hover:bg-neutral-50 dark:hover:bg-[#252a38] cursor-pointer"
+              >
+                <span className="font-mono-num font-bold text-[#131722] dark:text-white">{sym.code}</span>
+                <span className="text-[11px] text-neutral-500 truncate ml-2">{sym.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        <div>
+          <label className="block text-[9.5px] font-mono-num font-bold uppercase text-neutral-500 mb-1">
+            ENTRY
+          </label>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={signalEntryInput}
+            onChange={(e) => {
+              usedLiveEntryRef.current = false;
+              setSignalEntryInput(e.target.value);
+            }}
+            placeholder={
+              selectedSignalLivePrice
+                ? formatSignalPrice(selectedSignalLivePrice, signalSymbol.decimals)
+                : "0.00"
+            }
+            className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#131722] dark:text-white outline-none"
+          />
+        </div>
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <label className="text-[9.5px] font-mono-num font-bold uppercase text-rose-600">SL</label>
+            <button
+              type="button"
+              onClick={() => handleToggleSignalUnit("sl")}
+              className="text-[8.5px] font-mono-num font-bold uppercase text-[#ea580c] cursor-pointer"
+            >
+              {signalSlUnit === "pips" ? selectedSignalUnitLabel : "HARGA"}
+            </button>
+          </div>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={signalSlInput}
+            onChange={(e) => setSignalSlInput(e.target.value)}
+            placeholder={signalSlUnit === "pips" ? selectedSignalUnitLabel : "SL"}
+            className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#131722] dark:text-white outline-none"
+          />
+        </div>
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <label className="text-[9.5px] font-mono-num font-bold uppercase text-emerald-600">TP</label>
+            <button
+              type="button"
+              onClick={() => handleToggleSignalUnit("tp")}
+              className="text-[8.5px] font-mono-num font-bold uppercase text-[#ea580c] cursor-pointer"
+            >
+              {signalTpUnit === "pips" ? selectedSignalUnitLabel : "HARGA"}
+            </button>
+          </div>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={signalTpInput}
+            onChange={(e) => setSignalTpInput(e.target.value)}
+            placeholder={signalTpUnit === "pips" ? selectedSignalUnitLabel : "TP"}
+            className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#131722] dark:text-white outline-none"
+          />
+        </div>
+      </div>
+      {selectedSignalLivePrice && (
+        <button
+          type="button"
+          onClick={() => {
+            usedLiveEntryRef.current = true;
+            setSignalEntryInput(formatSignalPrice(selectedSignalLivePrice, signalSymbol.decimals));
+          }}
+          className="w-full h-8 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold text-[#131722] dark:text-white cursor-pointer"
+        >
+          Gunakan Harga Live: {formatSignalPrice(selectedSignalLivePrice, signalSymbol.decimals)}
+        </button>
+      )}
+    </div>
+  );
+
+  const renderPostNode = (
+    msg: ChatMessageItem,
+    options?: { showThreadLineAbove?: boolean; showThreadLineBelow?: boolean; isFocused?: boolean }
+  ) => {
+    const msgIdStr = String(msg.id);
+    const isMine = Boolean(currentUserId && msg.senderId === currentUserId);
+    const isPinned = Boolean(
+      pinnedPostId && (msgIdStr === pinnedPostId || msg.clientMsgId === pinnedPostId)
+    );
+    const reposter = msg.engagement?.repostedBy?.[0];
+    const repostedByLabel = reposter
+      ? reposter.userId === currentUserId
+        ? "Anda memposting ulang"
+        : `${reposter.name} memposting ulang`
+      : null;
+    const replyCount =
+      replyCountsMap.get(msgIdStr) || (msg.clientMsgId ? replyCountsMap.get(msg.clientMsgId) || 0 : 0);
+
+    return (
+      <XPostCard
+        key={msg.clientMsgId || msgIdStr}
+        id={msgIdStr}
+        room={msg.room || activeChannelRef.current}
+        senderId={msg.senderId}
+        senderName={msg.sender}
+        senderAvatarUrl={isMine ? user?.avatarUrl || msg.avatarUrl : msg.avatarUrl}
+        senderIsAdmin={msg.isAdmin}
+        createdAt={msg.createdAt}
+        text={msg.text}
+        imageDataUrl={msg.imageDataUrl}
+        signalNode={
+          msg.signal || msg.signalResult ? (
+            <>
+              {msg.signal && renderSignalCard(msg)}
+              {msg.signalResult && renderSignalResultCard(msg)}
+            </>
+          ) : undefined
+        }
+        quotedPost={msg.quotedPost}
+        replyToSender={msg.replyTo?.sender}
+        replyCount={replyCount}
+        engagement={msg.engagement}
+        repostedByLabel={options?.isFocused ? null : repostedByLabel}
+        isPinned={options?.isFocused ? false : isPinned}
+        isMine={isMine}
+        canDelete={isMine || isStaff}
+        canPin={isMine || isStaff}
+        isFollowingAuthor={myFollowingIds.includes(msg.senderId)}
+        pending={msg.pending}
+        sendFailed={msg.sendFailed}
+        showThreadLineAbove={options?.showThreadLineAbove}
+        showThreadLineBelow={options?.showThreadLineBelow}
+        isFocused={options?.isFocused}
+        onOpenThread={options?.isFocused ? undefined : () => setActiveThreadPostId(msgIdStr)}
+        onOpenProfile={() => {
+          if (!msg.senderId) return;
+          setProfileModalTarget({
+            userId: msg.senderId,
+            displayName: msg.sender,
+            avatarUrl: isMine ? user?.avatarUrl || msg.avatarUrl : msg.avatarUrl,
+            isAdmin: msg.isAdmin,
+          });
+        }}
+        onOpenQuotedPost={(q) => setActiveThreadPostId(q.id)}
+        onImageClick={(src) => setLightboxImage(src)}
+        onReply={() => setComposerModal({ mode: "reply", replyTo: msg })}
+        onToggleRepost={() => void togglePostEngagement("repost", msg)}
+        onQuote={() => setComposerModal({ mode: "quote", quotedPost: toQuotedRef(msg) })}
+        onToggleLike={() => void togglePostEngagement("like", msg)}
+        onToggleBookmark={() => void togglePostEngagement("bookmark", msg)}
+        onToggleFollow={() => void handleToggleFollowAuthor(msg.senderId)}
+        onTogglePin={() => void handleTogglePinPost(msg)}
+        onSendDm={() => {
+          if (!msg.senderId || isMine) return;
+          setActiveDmPeer({
+            id: msg.senderId,
+            username: buildSocialHandle(msg.sender),
+            fullName: msg.sender,
+            role: msg.isAdmin ? "admin" : "user",
+            avatarUrl: msg.avatarUrl || null,
+            bannerUrl: null,
+            bio: null,
+            joinedAt: new Date().toISOString(),
+            messageCount: 0,
+            isVerified: Boolean(msg.isAdmin),
+          });
+          setShowDmView(true);
+          setActiveThreadPostId(null);
+        }}
+        onShare={() => void handleSharePost(msg)}
+        onCopyText={() => void handleCopyPostText(msg.text)}
+        onCopyLink={() => void handleSharePost(msg)}
+        onDelete={() => handleDeleteMessage(msg)}
+        onTagClick={(tag) => {
+          setIsSearchOpen(true);
+          setSearchQuery(tag);
+          setActiveThreadPostId(null);
+        }}
+      />
+    );
+  };
+
   return (
     <div className="w-full h-full flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] relative overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]">
-      {/* Subtle Institutional Ledger Texture */}
-
-      {/* Sticky X.com-style Top Header (non-overlapping normal flex layout) */}
-      <header className="shrink-0 z-30 bg-white/95 dark:bg-[#131722]/95 backdrop-blur-md border-b border-neutral-200/80 dark:border-[#222631] select-none">
-        <div className="max-w-2xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <UserAvatar
-              src={user?.avatarUrl}
-              name={currentDisplayName || 'MasterFX'}
-              seed={currentUserId || 'masterfx'}
-              size="sm"
-              className="bg-white dark:bg-[#1e222d] border border-neutral-200/80 dark:border-[#2a2e39]"
-            />
-            <div className="min-w-0">
-              <h1 className="text-[16px] font-extrabold tracking-tight leading-tight truncate text-[#131722] dark:text-white">
-                {showDmView
-                  ? activeDmPeer
-                    ? activeDmPeer.fullName
-                    : 'Pesan'
-                  : activeCommunityTab === 'announcements'
-                    ? 'Pengumuman'
-                    : 'Komunitas'}
+      {/* MasterFX Signature Floating Split-Capsule Header */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
+        <div className="pointer-events-none max-w-3xl mx-auto w-full flex items-center justify-between gap-2">
+          {/* Left Floating Capsule */}
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0">
+            {activeThreadPost || (showDmView && activeDmPeer) ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeThreadPost) setActiveThreadPostId(null);
+                  else setActiveDmPeer(null);
+                }}
+                aria-label="Kembali"
+                className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            ) : (
+              <UserAvatar
+                src={user?.avatarUrl}
+                name={currentDisplayName || "MasterFX"}
+                seed={currentUserId || "masterfx"}
+                size="sm"
+                className="border border-neutral-200/80 dark:border-[#2a2e39]"
+              />
+            )}
+            <div
+              className={`min-w-0 text-left ${showDmView && activeDmPeer ? 'cursor-pointer hover:opacity-80' : ''}`}
+              onClick={() => {
+                if (showDmView && activeDmPeer) {
+                  setProfileModalTarget({
+                    userId: activeDmPeer.id,
+                    displayName: activeDmPeer.fullName,
+                    avatarUrl: activeDmPeer.avatarUrl,
+                    isAdmin: activeDmPeer.isVerified,
+                  });
+                }
+              }}
+            >
+              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
+                {activeThreadPost
+                  ? "UTAS POSTINGAN"
+                  : showDmView
+                    ? activeDmPeer
+                      ? "PESAN PRIBADI"
+                      : "KOTAK MASUK"
+                    : activeCommunityTab === "announcements"
+                      ? "RESMI MASTERFX"
+                      : "X · KOMUNITAS"}
+              </span>
+              <h1 className="text-[13px] sm:text-sm font-black tracking-tight uppercase leading-tight truncate text-[#131722] dark:text-white">
+                {activeThreadPost
+                  ? "Postingan"
+                  : showDmView
+                    ? activeDmPeer
+                      ? activeDmPeer.fullName
+                      : "Pesan"
+                    : activeCommunityTab === "announcements"
+                      ? "Pengumuman"
+                      : "Komunitas"}
               </h1>
-              <p className="text-[11.5px] text-neutral-500 dark:text-neutral-400 truncate leading-tight">
-                {showDmView
-                  ? activeDmPeer
-                    ? `@${activeDmPeer.username}`
-                    : 'Pesan pribadi antar trader'
-                  : activeCommunityTab === 'announcements'
-                    ? 'Informasi resmi MasterFX'
-                    : onlineCount > 0
-                      ? `Diskusi & sinyal · ${onlineCount} online`
-                      : 'Diskusi & sinyal trader'}
-              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            {!showDmView && isStaff &&
+          {/* Right Floating Capsule */}
+          <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-[5px] flex items-center gap-1">
+            {!showDmView && !activeThreadPost && (
+              <button
+                type="button"
+                onClick={() => setIsSearchOpen((v) => !v)}
+                aria-label="Cari postingan"
+                title="Cari postingan atau #tag"
+                className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
+                  isSearchOpen
+                    ? "bg-[#ea580c] text-white"
+                    : "text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39]"
+                }`}
+              >
+                <Search className="w-4 h-4" />
+              </button>
+            )}
+            {!showDmView && !activeThreadPost && isStaff &&
               (confirmClearAll ? (
-                <div className="inline-flex items-center gap-1 pr-1">
+                <div className="inline-flex items-center gap-1 px-1">
                   <button
                     type="button"
                     onClick={handleClearAllMessages}
-                    className="h-7 px-2.5 rounded-full bg-rose-600 text-white text-[11px] font-bold cursor-pointer hover:opacity-90"
+                    className="h-7 px-2.5 rounded-full bg-rose-600 text-white text-[11px] font-bold cursor-pointer"
                   >
                     Hapus
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClearAll(false)}
-                    className="h-7 px-2 rounded-full text-[11px] font-semibold text-neutral-500 hover:bg-neutral-100 dark:hover:bg-[#1e222d] cursor-pointer"
+                    className="h-7 px-2 rounded-full text-[11px] font-semibold text-neutral-500 cursor-pointer"
                   >
                     Batal
                   </button>
@@ -2932,1408 +3273,405 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setConfirmClearAll(true)}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer active:scale-95 transition-colors shrink-0"
+                  aria-label="Bersihkan postingan"
                   title="Bersihkan postingan di saluran ini"
-                  aria-label="Bersihkan postingan di saluran ini"
+                  className="w-[38px] h-[38px] rounded-full flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer active:scale-95 transition-colors"
                 >
-                  <Trash2 className="w-[17px] h-[17px]" />
+                  <Trash2 className="w-4 h-4" />
                 </button>
               ))}
             <button
               type="button"
               onClick={() => {
-                if (showDmView) {
-                  setDmRefreshSignal((n) => n + 1);
-                } else {
-                  void handleRefresh();
-                }
+                if (showDmView) setDmRefreshSignal((n) => n + 1);
+                else void handleRefresh();
               }}
               disabled={!showDmView && isRefreshing}
-              className={`w-9 h-9 rounded-full flex items-center justify-center text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-[#1e222d] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95 transition-colors shrink-0 ${!showDmView && isRefreshing ? 'animate-spin text-[#ea580c]' : ''}`}
-              title="Segarkan"
               aria-label="Segarkan"
+              title="Segarkan"
+              className="w-[38px] h-[38px] rounded-full flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] cursor-pointer active:scale-95 transition-colors"
             >
-              <RefreshCw className="w-[17px] h-[17px]" />
+              <RefreshCw className={`w-4 h-4 ${!showDmView && isRefreshing ? "animate-spin text-[#ea580c]" : ""}`} />
             </button>
           </div>
         </div>
-
-        {/* Full-width X.com Underline Tabs: Publik | Pengumuman | Pesan */}
-        <div
-          role="tablist"
-          aria-label="Saluran Komunitas"
-          className="max-w-2xl mx-auto grid grid-cols-3"
-        >
-          <button
-            id="btn_community_tab_public"
-            type="button"
-            role="tab"
-            aria-selected={!showDmView && activeCommunityTab === 'public'}
-            onClick={() => handleSelectCommunityTab('public')}
-            className={`relative h-11 px-1 flex items-center justify-center gap-1.5 text-[13.5px] transition-colors cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] ${
-              !showDmView && activeCommunityTab === 'public'
-                ? 'font-bold text-[#131722] dark:text-white'
-                : 'font-medium text-neutral-500 dark:text-neutral-400'
-            }`}
-          >
-            <span>Publik</span>
-            {unreadSnapshot.publicUnreadCount > 0 && (
-              <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#ea580c] text-white text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
-                {unreadSnapshot.publicUnreadCount > 99 ? '99+' : unreadSnapshot.publicUnreadCount}
-              </span>
-            )}
-            {!showDmView && activeCommunityTab === 'public' && (
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]"
-              />
-            )}
-          </button>
-
-          <button
-            id="btn_community_tab_announcements"
-            type="button"
-            role="tab"
-            aria-selected={!showDmView && activeCommunityTab === 'announcements'}
-            onClick={() => handleSelectCommunityTab('announcements')}
-            className={`relative h-11 px-1 flex items-center justify-center gap-1.5 text-[13.5px] transition-colors cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] ${
-              !showDmView && activeCommunityTab === 'announcements'
-                ? 'font-bold text-[#131722] dark:text-white'
-                : 'font-medium text-neutral-500 dark:text-neutral-400'
-            }`}
-          >
-            <span className="truncate">Pengumuman</span>
-            {unreadSnapshot.announcementsUnreadCount > 0 && (
-              <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#ea580c] text-white text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
-                {unreadSnapshot.announcementsUnreadCount > 99
-                  ? '99+'
-                  : unreadSnapshot.announcementsUnreadCount}
-              </span>
-            )}
-            {!showDmView && activeCommunityTab === 'announcements' && (
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0 left-1/2 -translate-x-1/2 w-20 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]"
-              />
-            )}
-          </button>
-
-          <button
-            id="btn_community_tab_dm"
-            type="button"
-            role="tab"
-            aria-selected={showDmView}
-            onClick={() => {
-              setShowDmView(true);
-              setErrorBanner(null);
-            }}
-            className={`relative h-11 px-1 flex items-center justify-center gap-1.5 text-[13.5px] transition-colors cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] ${
-              showDmView
-                ? 'font-bold text-[#131722] dark:text-white'
-                : 'font-medium text-neutral-500 dark:text-neutral-400'
-            }`}
-          >
-            <span>Pesan</span>
-            {showDmView && (
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]"
-              />
-            )}
-          </button>
-        </div>
-
-        {/* Inline Error Recovery Banner */}
-        <AnimatePresence>
-          {errorBanner && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              className="max-w-2xl mx-auto px-3 sm:px-4 py-1.5 bg-orange-50/90 dark:bg-orange-950/35 border-t border-orange-200/70 dark:border-orange-900/40 text-[12px] text-[#ea580c] dark:text-[#fb923c] font-medium flex items-center justify-between gap-2"
-            >
-              <span className="truncate">{errorBanner}</span>
-              <button
-                type="button"
-                onClick={() => setErrorBanner(null)}
-                className="p-0.5 hover:opacity-70 cursor-pointer shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </header>
 
-      {/* Direct Messages View OR Public/Announcements Feed */}
       {showDmView ? (
-        <DirectMessagePanel
-          currentUserId={currentUserId}
-          currentUserName={currentDisplayName || 'Anda'}
-          currentUserAvatar={user?.avatarUrl || null}
-          currentUserIsAdmin={isStaff}
-          isAuthenticated={isAuthenticated}
-          activePeer={activeDmPeer}
-          onSelectPeer={setActiveDmPeer}
-          onViewProfile={setProfileModalTarget}
-          onLightboxImage={setLightboxImage}
-          refreshSignal={dmRefreshSignal}
-        />
-      ) : (
-      <div
-        ref={scrollContainerRef}
-        onScroll={handleScroll}
-        onClick={(e) => {
-          if (!isComposerFocused) return;
-          if (Date.now() - lastFocusAtRef.current < 450) return;
-          const target = e.target as HTMLElement | null;
-          if (target?.closest('button, a, input, textarea, select, form')) return;
-          const sel = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
-          if (sel && sel.length > 0) return;
-          inputRef.current?.blur();
-          if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-            document.activeElement.blur();
-          }
-          handleBlur();
-        }}
-        className="relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain flex flex-col"
-      >
-        <div className="w-full max-w-2xl mx-auto pt-1 pb-2 grow shrink-0 flex flex-col">
-          {messagesWithDates.length === 0 ? (
-            isRoomSyncing ? (
-              <MessagesChatSkeleton count={5} />
-            ) : (
-              <div className="my-10 mx-auto max-w-sm p-6 rounded-2xl fintech-card text-center space-y-2">
-                <div className="w-10 h-10 mx-auto rounded-xl fintech-subcard text-[#ea580c] dark:text-[#fb923c] flex items-center justify-center">
-                  {activeCommunityTab === 'announcements' ? (
-                    <Megaphone className="w-5 h-5" />
-                  ) : (
-                    <MessageCircle className="w-5 h-5" />
-                  )}
-                </div>
-                <h2 className="text-sm font-black uppercase tracking-tight">
-                  {activeCommunityTab === 'announcements'
-                    ? 'Belum Ada Pengumuman'
-                    : 'Chat Siap Digunakan'}
-                </h2>
-                <p className="text-xs text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
-                  {activeCommunityTab === 'announcements'
-                    ? 'Saluran resmi untuk pembaruan penting, info sistem, dan pengumuman dari Admin.'
-                    : 'Kirim pesan, bagikan analisis, atau post signal trading pertama Anda bersama sesama trader secara langsung.'}
-                </p>
-              </div>
-            )
-          ) : (
-            messagesWithDates.map((entry) => {
-              if (entry.type === 'date') {
-                return (
-                  <div key={entry.key} className="flex items-center justify-center my-2">
-                    <span className="px-3 py-0.5 rounded-md text-[10px] font-mono-num font-bold uppercase fintech-subcard text-[#737373] dark:text-[#8a8a8a]">
-                      {entry.label}
-                    </span>
-                  </div>
-                );
-              }
-
-              const msg = entry.msg;
-              const isMine = Boolean(currentUserId && msg.senderId === currentUserId);
-              const msgIdStr = String(msg.id);
-              const isHighlighted = highlightedMsgId === msgIdStr;
-              const hasSignal = Boolean(msg.signal);
-              const hasSignalResult = Boolean(msg.signalResult);
-              const hasRichCard = hasSignal || hasSignalResult;
-              const isAnnouncementCard = activeCommunityTab === 'announcements';
-              const rootKey = getAnnouncementRootKey(msg);
-              const threadComments = isAnnouncementCard
-                ? announcementStructure.commentsByRootKey.get(rootKey) || []
-                : [];
-              const isThreadOpen =
-                isAnnouncementCard &&
-                Boolean(openAnnouncementThreads[rootKey] || openAnnouncementThreads[msgIdStr]);
-              const threadReplyTarget = threadReplyTargets[rootKey];
-              const threadDraft = threadDrafts[rootKey] || '';
-
-              const openSenderProfile = () => {
-                if (!msg.senderId) return;
-                setProfileModalTarget({
-                  userId: msg.senderId,
-                  displayName: msg.sender,
-                  avatarUrl: isMine ? user?.avatarUrl || msg.avatarUrl : msg.avatarUrl,
-                  isAdmin: msg.isAdmin,
-                });
-              };
-              const bubbleAvatarSrc = isMine ? user?.avatarUrl || msg.avatarUrl : msg.avatarUrl;
-
-              const isPostLiked = likedPostIds.includes(msgIdStr);
-              const isPostBookmarked = bookmarkedPostIds.includes(msgIdStr);
-              const isPostReposted = repostedPostIds.includes(msgIdStr);
-              const isPostMenuOpen = openPostMenuId === msgIdStr;
-              const postHandle = buildSocialHandle(msg.sender);
-              const publicReplyCount = isAnnouncementCard
-                ? threadComments.length
-                : messages.reduce((acc, m) => {
-                    if (m.replyTo && String(m.replyTo.id) === msgIdStr) return acc + 1;
-                    return acc;
-                  }, 0);
-
-              return (
-                <article
-                  key={entry.key}
-                  id={`chat_msg_${msgIdStr}`}
-                  data-msg-client-id={msg.clientMsgId || undefined}
-                  className={`px-4 py-3 border-b border-neutral-100 dark:border-[#222631] hover:bg-neutral-50/70 dark:hover:bg-[#1a1e29]/55 transition-colors select-text ${
-                    isHighlighted ? 'bg-orange-50/60 dark:bg-orange-500/10' : ''
-                  } ${msg.pending ? 'opacity-70' : ''}`}
-                >
-                  <div className="flex gap-3 min-w-0">
-                    {/* Left Avatar Column */}
-                    <div className="shrink-0 pt-0.5">
-                      <UserAvatar
-                        src={bubbleAvatarSrc}
-                        name={msg.sender}
-                        seed={msg.senderId}
-                        size="md"
-                        onClick={openSenderProfile}
-                        title={`Lihat profil ${msg.sender}`}
-                        className="bg-white dark:bg-[#1e222d] border border-neutral-200/80 dark:border-[#2a2e39]"
-                      />
-                    </div>
-
-                    {/* Right X.com Content Column */}
-                    <div className="flex-1 min-w-0">
-                      {/* Header Row: Display Name + Verified + @handle · Time + ••• Menu */}
-                      <div className="flex items-start justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={openSenderProfile}
-                          className="min-w-0 flex items-center flex-wrap gap-x-1 text-left leading-tight cursor-pointer group"
-                          title={`Lihat profil ${msg.sender}`}
-                        >
-                          <span className="text-[14.5px] font-bold text-[#131722] dark:text-white group-hover:underline truncate max-w-[165px] sm:max-w-[240px]">
-                            {msg.sender}
-                          </span>
-                          {msg.isAdmin && <TwitterVerifiedBadge className="w-[15px] h-[15px] shrink-0" />}
-                          <span className="text-[13.5px] text-neutral-500 dark:text-neutral-400 truncate max-w-[115px] sm:max-w-[160px]">
-                            @{postHandle}
-                          </span>
-                          <span className="text-[13.5px] text-neutral-400 dark:text-neutral-500">·</span>
-                          <span className="text-[13px] text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-                            {msg.pending
-                              ? 'Mengirim…'
-                              : msg.sendFailed
-                                ? 'Gagal'
-                                : formatXShortTime(msg.createdAt) || formatMessageTime(msg.createdAt)}
-                          </span>
-                        </button>
-
-                        {/* ••• Options Dropdown */}
-                        {!msg.pending && (
-                          <div className="relative shrink-0">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenPostMenuId(isPostMenuOpen ? null : msgIdStr);
-                              }}
-                              aria-label="Opsi postingan"
-                              className="w-7 h-7 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-neutral-400 hover:text-[#ea580c] hover:bg-orange-50 dark:hover:bg-orange-500/10 transition-colors cursor-pointer"
-                            >
-                              <MoreHorizontal className="w-4 h-4" />
-                            </button>
-                            {isPostMenuOpen && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-7 z-30 w-44 rounded-xl bg-white dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2e3342] shadow-lg py-1 overflow-hidden"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenPostMenuId(null);
-                                    openSenderProfile();
-                                  }}
-                                  className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-50 dark:hover:bg-[#2a2e39] flex items-center gap-2.5 cursor-pointer"
-                                >
-                                  <UserIcon className="w-4 h-4 text-neutral-500" />
-                                  Lihat profil
-                                </button>
-                                {canPostInActiveChannel && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenPostMenuId(null);
-                                      if (isAnnouncementCard) {
-                                        handleToggleAnnouncementThread(msg);
-                                      } else {
-                                        handleReplyTo(msg);
-                                      }
-                                    }}
-                                    className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-50 dark:hover:bg-[#2a2e39] flex items-center gap-2.5 cursor-pointer"
-                                  >
-                                    <Reply className="w-4 h-4 text-[#ea580c]" />
-                                    Balas
-                                  </button>
-                                )}
-                                {msg.text && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenPostMenuId(null);
-                                      void handleCopyPostText(msg.text);
-                                    }}
-                                    className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-50 dark:hover:bg-[#2a2e39] flex items-center gap-2.5 cursor-pointer"
-                                  >
-                                    <Copy className="w-4 h-4 text-neutral-500" />
-                                    Salin teks
-                                  </button>
-                                )}
-                                {(isMine || isStaff) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenPostMenuId(null);
-                                      setConfirmDeleteMsgId(msg.clientMsgId || msgIdStr);
-                                    }}
-                                    className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2.5 cursor-pointer"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                    Hapus
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* X.com Reply Context */}
-                      {msg.replyTo && (
-                        <button
-                          type="button"
-                          onClick={() => handleJumpToMessage(msg.replyTo!.id)}
-                          className="mt-0.5 text-left text-[13px] text-neutral-500 dark:text-neutral-400 hover:underline leading-snug cursor-pointer block max-w-full truncate"
-                        >
-                          Membalas{' '}
-                          <span className="text-[#ea580c] dark:text-[#fb923c] font-medium">
-                            @{buildSocialHandle(msg.replyTo.sender)}
-                          </span>
-                          {msg.replyTo.text ? (
-                            <span className="opacity-75"> · {msg.replyTo.text.slice(0, 60)}</span>
-                          ) : null}
-                        </button>
-                      )}
-
-                      {/* Post Body Text with @mentions / #hashtags / links */}
-                      {msg.text && !hasSignalResult && (
-                        <p className="text-[14.5px] leading-[1.45] text-[#131722] dark:text-[#e5e5e5] whitespace-pre-wrap break-words mt-1">
-                          {renderSocialText(msg.text)}
-                        </p>
-                      )}
-
-                      {/* Attached Signal Card */}
-                      {hasSignal && <div className="mt-2.5 max-w-md">{renderSignalCard(msg)}</div>}
-
-                      {/* Attached Signal Result Card */}
-                      {hasSignalResult && (
-                        <div className="mt-2.5 max-w-md">{renderSignalResultCard(msg)}</div>
-                      )}
-
-                      {/* Attached Image Preview */}
-                      {msg.imageDataUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setLightboxImage(msg.imageDataUrl || null)}
-                          className="mt-2.5 block w-full overflow-hidden rounded-2xl border border-neutral-200 dark:border-[#2a2e39] bg-neutral-100 dark:bg-[#1e222d] cursor-zoom-in group"
-                          title="Lihat gambar penuh"
-                        >
-                          <img
-                            src={msg.imageDataUrl}
-                            alt={`Lampiran dari ${msg.sender}`}
-                            loading="lazy"
-                            className="w-full max-h-[340px] object-cover block group-hover:scale-[1.01] transition-transform duration-200"
-                          />
-                        </button>
-                      )}
-
-                      {/* Inline Delete Confirmation */}
-                      {confirmDeleteMsgId === (msg.clientMsgId || msgIdStr) && (
-                        <div className="mt-2 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-center justify-between gap-2 text-[12px]">
-                          <span className="font-semibold text-rose-700 dark:text-rose-300">
-                            Hapus postingan ini?
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteMessage(msg)}
-                              className="px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11.5px] font-bold cursor-pointer hover:opacity-90"
-                            >
-                              Ya, Hapus
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteMsgId(null)}
-                              className="px-2.5 py-1 rounded-full border border-neutral-300 dark:border-[#3b4152] text-[11.5px] font-semibold cursor-pointer hover:bg-white dark:hover:bg-[#1e222d]"
-                            >
-                              Batal
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Failed Retry Bar OR Exact X.com 5-Icon Action Bar */}
-                      {msg.sendFailed ? (
-                        <div className="mt-2 flex items-center gap-4 text-[12px] font-semibold">
-                          <button
-                            type="button"
-                            onClick={() => handleRetryFailedMessage(msg)}
-                            className="inline-flex items-center gap-1 text-rose-600 hover:underline cursor-pointer"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            Kirim ulang
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteMessage(msg)}
-                            className="inline-flex items-center gap-1 text-neutral-500 hover:text-rose-600 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Hapus
-                          </button>
-                        </div>
-                      ) : !msg.pending ? (
-                        <div className="mt-2.5 flex items-center justify-between max-w-[380px] text-neutral-500 dark:text-neutral-400 select-none">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isAnnouncementCard) {
-                                handleToggleAnnouncementThread(msg);
-                              } else if (canPostInActiveChannel) {
-                                handleReplyTo(msg);
-                              }
-                            }}
-                            title={isAnnouncementCard ? 'Buka komentar' : 'Balas'}
-                            className={`flex items-center gap-1.5 -ml-1.5 px-1.5 py-1 rounded-full transition-colors cursor-pointer ${
-                              isThreadOpen
-                                ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                : 'hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10'
-                            }`}
-                          >
-                            <MessageCircle className="w-[16.5px] h-[16.5px]" strokeWidth={1.75} />
-                            {publicReplyCount > 0 && (
-                              <span className="text-[12px] font-mono-num">{publicReplyCount}</span>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => togglePostEngagement('repost', msgIdStr)}
-                            title="Posting ulang"
-                            className={`flex items-center gap-1.5 px-1.5 py-1 rounded-full transition-colors cursor-pointer ${
-                              isPostReposted
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'hover:text-emerald-600 hover:bg-emerald-500/10'
-                            }`}
-                          >
-                            <Repeat2 className="w-[17px] h-[17px]" strokeWidth={1.75} />
-                            {isPostReposted && <span className="text-[12px] font-mono-num">1</span>}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => togglePostEngagement('like', msgIdStr)}
-                            title="Suka"
-                            className={`flex items-center gap-1.5 px-1.5 py-1 rounded-full transition-colors cursor-pointer ${
-                              isPostLiked
-                                ? 'text-rose-500'
-                                : 'hover:text-rose-500 hover:bg-rose-500/10'
-                            }`}
-                          >
-                            <Heart
-                              className={`w-[16.5px] h-[16.5px] ${isPostLiked ? 'fill-rose-500' : ''}`}
-                              strokeWidth={1.75}
-                            />
-                            {isPostLiked && <span className="text-[12px] font-mono-num">1</span>}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => togglePostEngagement('bookmark', msgIdStr)}
-                            title="Simpan marka"
-                            className={`flex items-center gap-1.5 px-1.5 py-1 rounded-full transition-colors cursor-pointer ${
-                              isPostBookmarked
-                                ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                : 'hover:text-[#ea580c] hover:bg-orange-500/10'
-                            }`}
-                          >
-                            <Bookmark
-                              className={`w-[16.5px] h-[16.5px] ${
-                                isPostBookmarked ? 'fill-[#ea580c] dark:fill-[#fb923c]' : ''
-                              }`}
-                              strokeWidth={1.75}
-                            />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleCopyPostText(
-                                msg.text ||
-                                  (msg.signal
-                                    ? `${msg.signal.side} ${msg.signal.symbolCode} @ ${msg.signal.entry.toFixed(msg.signal.decimals)}`
-                                    : `${msg.sender} (@${postHandle})`)
-                              )
-                            }
-                            title="Bagikan"
-                            className="flex items-center gap-1.5 -mr-1.5 px-1.5 py-1 rounded-full hover:text-[#ea580c] hover:bg-orange-500/10 transition-colors cursor-pointer"
-                          >
-                            <Share className="w-[16px] h-[16px]" strokeWidth={1.75} />
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {/* Announcement Comment Dropdown (visible to all users including non-admin when opened) */}
-                  {isAnnouncementCard && isThreadOpen && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="w-[90%] sm:w-[74%] max-w-md mt-1.5 rounded-2xl fintech-subcard overflow-hidden select-text"
-                    >
-                      {/* Dropdown Header */}
-                      <div className="px-3 py-1.5 border-b border-[#131722]/10 dark:border-[#d4d4d4]/10 flex items-center justify-between gap-2">
-                        <div className="inline-flex items-center gap-1.5 min-w-0">
-                          <MessageSquare className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                          <span className="text-[10px] font-mono-num font-black uppercase tracking-tight text-[#131722] dark:text-[#e5e5e5] truncate">
-                            Komentar ({threadComments.length})
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleAnnouncementThread(msg)}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-[9.5px] font-mono-num font-bold uppercase text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer transition-colors"
-                        >
-                          <span>Tutup</span>
-                          <ChevronDown className="w-3 h-3 rotate-180" />
-                        </button>
-                      </div>
-
-                      {/* Comment Thread List (compact bounded internal scroll so feed doesn't stretch downward) */}
-                      <div className="max-h-[160px] overflow-x-hidden overflow-y-auto overscroll-contain divide-y divide-[#131722]/10 dark:divide-[#d4d4d4]/10">
-                        {threadComments.length === 0 ? (
-                          <div className="px-3 py-2.5 text-[11px] text-[#737373] dark:text-[#8a8a8a]">
-                            Belum ada komentar. Tulis balasan untuk pesan Admin di bawah.
-                          </div>
-                        ) : (
-                          threadComments.map((comment) => {
-                            const isCommentMine = Boolean(currentUserId && comment.senderId === currentUserId);
-                            const commentKey = comment.clientMsgId || String(comment.id);
-                            const canDeleteComment = isCommentMine || isStaff;
-                            const replyRefId =
-                              comment.replyTo?.id !== undefined ? String(comment.replyTo.id).trim() : '';
-                            const isReplyingToSubComment =
-                              Boolean(replyRefId) &&
-                              replyRefId !== String(msg.id) &&
-                              replyRefId !== String(msg.clientMsgId || '');
-
-                            return (
-                              <div
-                                key={commentKey}
-                                id={`chat_msg_${String(comment.id)}`}
-                                data-msg-client-id={comment.clientMsgId || undefined}
-                                className={`px-3 py-2 ${comment.pending ? 'opacity-70' : ''}`}
-                              >
-                                <div className="flex items-center justify-between gap-2 mb-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setProfileModalTarget({
-                                        userId: comment.senderId,
-                                        displayName: comment.sender,
-                                        avatarUrl: isCommentMine
-                                          ? user?.avatarUrl || comment.avatarUrl
-                                          : comment.avatarUrl,
-                                        isAdmin: comment.isAdmin,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1.5 min-w-0 text-left cursor-pointer hover:underline decoration-[#ea580c]/60"
-                                  >
-                                    <UserAvatar
-                                      src={
-                                        isCommentMine
-                                          ? user?.avatarUrl || comment.avatarUrl
-                                          : comment.avatarUrl
-                                      }
-                                      name={comment.sender}
-                                      seed={comment.senderId}
-                                      size="xs"
-                                    />
-                                    <span className="text-[10px] font-mono-num font-black uppercase tracking-tight text-[#ea580c] dark:text-[#fb923c] truncate">
-                                      {isCommentMine ? `${comment.sender} (Anda)` : comment.sender}
-                                    </span>
-                                    {comment.isAdmin && <TwitterVerifiedBadge className="w-3 h-3" />}
-                                  </button>
-                                  <span className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
-                                    {comment.pending
-                                      ? 'Mengirim...'
-                                      : comment.sendFailed
-                                        ? 'Gagal terkirim'
-                                        : formatMessageTime(comment.createdAt)}
-                                  </span>
-                                </div>
-
-                                {isReplyingToSubComment && comment.replyTo && (
-                                  <div className="mb-1 text-[10.5px] text-[#737373] dark:text-[#8a8a8a] truncate">
-                                    Membalas{' '}
-                                    <span className="font-bold text-[#131722] dark:text-[#e5e5e5]">
-                                      @{comment.replyTo.sender}
-                                    </span>
-                                    : {comment.replyTo.text}
-                                  </div>
-                                )}
-
-                                {comment.imageDataUrl && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setLightboxImage(comment.imageDataUrl || null)}
-                                    className="block w-full mb-1.5 rounded-xl overflow-hidden border border-[#e5e5e5] dark:border-[#2a2e39] cursor-zoom-in"
-                                  >
-                                    <img
-                                      src={comment.imageDataUrl}
-                                      alt={`Lampiran dari ${comment.sender}`}
-                                      loading="lazy"
-                                      className="max-h-44 w-full object-contain bg-black/5 dark:bg-black/25 block"
-                                    />
-                                  </button>
-                                )}
-
-                                {comment.text && (
-                                  <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[#131722] dark:text-[#e5e5e5]">
-                                    {comment.text}
-                                  </p>
-                                )}
-
-                                {comment.sendFailed ? (
-                                  <div className="mt-1 flex items-center justify-end gap-3">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteMessage(comment)}
-                                      className="inline-flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase cursor-pointer text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a]"
-                                    >
-                                      <Trash2 className="w-3 h-3" />
-                                      <span>Hapus</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRetryFailedMessage(comment)}
-                                      className="inline-flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase cursor-pointer text-[#dc2626] hover:underline"
-                                    >
-                                      <RefreshCw className="w-3 h-3" />
-                                      <span>Kirim ulang</span>
-                                    </button>
-                                  </div>
-                                ) : !comment.pending ? (
-                                  <div className="mt-1 flex items-center justify-end gap-3">
-                                    {canDeleteComment &&
-                                      (confirmDeleteThreadCommentKey === commentKey ? (
-                                        <div className="inline-flex items-center gap-1.5 text-[9.5px] font-mono-num font-bold uppercase">
-                                          <span className="text-[#dc2626]">Hapus?</span>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setConfirmDeleteThreadCommentKey(null);
-                                              handleDeleteMessage(comment);
-                                            }}
-                                            className="px-1.5 py-0.5 rounded bg-[#dc2626] text-[#ffffff] cursor-pointer"
-                                          >
-                                            Ya
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setConfirmDeleteThreadCommentKey(null)}
-                                            className="px-1.5 py-0.5 rounded border border-[#e5e5e5] dark:border-[#363a45] text-[#737373] dark:text-[#e5e5e5] cursor-pointer"
-                                          >
-                                            Batal
-                                          </button>
-                                        </div>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => setConfirmDeleteThreadCommentKey(commentKey)}
-                                          className="inline-flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase cursor-pointer text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a] min-h-[24px]"
-                                        >
-                                          <Trash2 className="w-3 h-3" />
-                                          <span>Hapus</span>
-                                        </button>
-                                      ))}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenAnnouncementThread(msg, comment, true)}
-                                      className="inline-flex items-center gap-1 text-[9.5px] font-mono-num font-bold uppercase cursor-pointer text-[#737373] hover:text-[#ea580c] dark:text-[#8a8a8a] dark:hover:text-[#fb923c] min-h-[24px]"
-                                    >
-                                      <Reply className="w-3 h-3" />
-                                      <span>Balas</span>
-                                    </button>
-                                  </div>
-                                ) : null}
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-
-                      {/* Inline Reply Composer inside Dropdown */}
-                      {isAuthenticated ? (
-                      <form
-                        onSubmit={(e) => handleSendAnnouncementComment(msg, e)}
-                        className="border-t border-[#131722]/10 dark:border-[#d4d4d4]/10 p-2 bg-[#ffffff]/65 dark:bg-black/25 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
-                          <span className="inline-flex items-center gap-1 truncate">
-                            <span>
-                              Membalas{' '}
-                              <strong className="text-[#131722] dark:text-[#e5e5e5]">
-                                {threadReplyTarget ? threadReplyTarget.sender : msg.sender}
-                              </strong>
-                            </span>
-                            {(threadReplyTarget ? threadReplyTarget.senderIsAdmin : msg.isAdmin) && (
-                              <TwitterVerifiedBadge className="w-3 h-3" />
-                            )}
-                          </span>
-                          {threadReplyTarget &&
-                            String(threadReplyTarget.id) !== String(msg.clientMsgId || msg.id) && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setThreadReplyTargets((prev) => ({ ...prev, [rootKey]: null }))
-                                }
-                                className="text-[9.5px] font-bold uppercase text-[#ea580c] dark:text-[#fb923c] hover:underline cursor-pointer shrink-0"
-                              >
-                                Reset
-                              </button>
-                            )}
-                        </div>
-                        <div className="flex items-end gap-2">
-                          <textarea
-                            ref={(el) => {
-                              threadInputRefs.current[rootKey] = el;
-                            }}
-                            rows={1}
-                            value={threadDraft}
-                            onChange={(e) =>
-                              setThreadDrafts((prev) => ({
-                                ...prev,
-                                [rootKey]: e.target.value,
-                              }))
-                            }
-                            onFocus={handleFocus}
-                            onBlur={handleBlur}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.shiftKey) {
-                                e.preventDefault();
-                                handleSendAnnouncementComment(msg);
-                              }
-                            }}
-                            placeholder={`Tulis komentar untuk ${
-                              threadReplyTarget ? threadReplyTarget.sender : msg.sender
-                            }...`}
-                            maxLength={1500}
-                            className="flex-1 min-w-0 min-h-[36px] max-h-[80px] px-3 py-1.5 rounded-xl fintech-input text-[12px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] focus:border-[#ea580c] dark:focus:border-[#fb923c] focus:outline-none resize-none leading-[18px]"
-                          />
-                          <button
-                            type="submit"
-                            onMouseDown={(e) => e.preventDefault()}
-                            disabled={!threadDraft.trim()}
-                            className={`h-[36px] w-[36px] sm:w-auto sm:px-3 rounded-xl ${BTN_PRIMARY_FINTECH} disabled:opacity-45 disabled:cursor-not-allowed text-[10.5px] font-mono-num font-black uppercase flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-all shrink-0`}
-                            title="Kirim komentar"
-                            aria-label="Kirim komentar"
-                          >
-                            <Send className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">Kirim</span>
-                          </button>
-                        </div>
-                      </form>
-                      ) : (
-                        <div className="border-t border-[#131722]/10 dark:border-[#d4d4d4]/10 p-2 bg-[#ffffff]/65 dark:bg-black/25 flex items-center justify-between gap-2">
-                          <span className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] truncate">
-                            Masuk ke akun untuk ikut berkomentar
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void refreshAuth()}
-                            className={`h-[32px] px-3 rounded-full text-[10px] font-bold uppercase ${BTN_PRIMARY_FINTECH} cursor-pointer shrink-0 inline-flex items-center gap-1`}
-                          >
-                            <LogIn className="w-3 h-3" />
-                            <span>Masuk</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </article>
-              );
-            })
-          )}
-        </div>
-      {/* Docked Frosted X.com Composer Bar */}
-      <div
-        className="sticky bottom-0 z-30 shrink-0 w-full px-3 sm:px-4 pt-2 bg-white/95 dark:bg-[#131722]/95 backdrop-blur-md border-t border-neutral-200/70 dark:border-[#222631] pointer-events-auto"
-        style={{
-          paddingBottom: isComposerFocused
-            ? 'max(10px, calc(env(safe-area-inset-bottom, 0px) + 6px))'
-            : 'calc(68px + max(10px, calc(env(safe-area-inset-bottom, 0px) + 6px)))',
-        }}
-      >
-        {/* Scroll to Bottom Button anchored cleanly above floating composer */}
-        <AnimatePresence>
-          {showScrollBottom && (() => {
-            const activeTabUnread =
-              activeCommunityTab === 'announcements'
-                ? unreadSnapshot.announcementsUnreadCount
-                : unreadSnapshot.publicUnreadCount;
-            return (
-              <motion.button
-                initial={{ opacity: 0, scale: 0.85, y: 4 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.85, y: 4 }}
-                type="button"
-                onClick={() => scrollToBottom(true)}
-                className="pointer-events-auto absolute -top-11 right-4 sm:right-6 z-30 w-9 h-9 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] flex items-center justify-center cursor-pointer active:scale-95 transition-all"
-                title="Gulir ke pesan terbaru"
-              >
-                <ArrowDown className="w-4 h-4" />
-                {activeTabUnread > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[9px] font-mono-num font-black inline-flex items-center justify-center leading-none border border-[#ffffff] dark:border-[#131722]">
-                    {activeTabUnread > 99 ? '99+' : activeTabUnread}
-                  </span>
-                )}
-              </motion.button>
-            );
-          })()}
-        </AnimatePresence>
-
-        {!isAuthenticated ? (
-          <div className="pointer-events-auto max-w-4xl lg:max-w-5xl mx-auto h-[50px] rounded-full fintech-capsule pl-4 pr-1.5 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <Lock className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-              <span className="text-[11px] sm:text-xs font-semibold text-[#525252] dark:text-[#a3a3a3] truncate">
-                Masuk untuk mengirim pesan &amp; sinyal
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void refreshAuth()}
-              className={`h-[38px] px-4 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 ${BTN_PRIMARY_FINTECH} cursor-pointer shrink-0 active:scale-95 transition-transform whitespace-nowrap`}
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Masuk</span>
-            </button>
-          </div>
-        ) : !canPostInActiveChannel ? (
-          <div className="pointer-events-auto max-w-4xl lg:max-w-5xl mx-auto h-[50px] rounded-full fintech-capsule px-4 flex items-center justify-center gap-2 text-[#525252] dark:text-[#a3a3a3]">
-            <Lock className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-            <span className="text-[11px] sm:text-xs font-semibold truncate">
-              Pengumuman dari Admin • Tekan Balas untuk komentar
-            </span>
-          </div>
-        ) : (
-        <form
-          onSubmit={handleSendMessage}
-          onClick={(e) => e.stopPropagation()}
-          className="max-w-2xl mx-auto flex flex-col gap-2"
-        >
-          {/* Compact centered dismiss hint when only focused without extra panels */}
-          {isComposerFocused && !isSignalComposerOpen && !replyTarget && !pendingImage && !isProcessingImage && (
-            <div className="flex justify-center">
+        <div className="flex-1 min-h-0 flex flex-col pt-[calc(64px+max(8px,env(safe-area-inset-top,8px)))]">
+          <div className="shrink-0 max-w-2xl mx-auto w-full border-b border-neutral-200/80 dark:border-[#222631] grid grid-cols-4 select-none">
+            {[
+              { id: "for-you", label: "Untuk Anda", active: false },
+              { id: "following", label: "Mengikuti", active: false },
+              { id: "announcements", label: "Pengumuman", active: false },
+              { id: "dm", label: "Pesan", active: true },
+            ].map((t) => (
               <button
-                id="chat_compose_dismiss_hint"
+                key={t.id}
                 type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  if (Date.now() - lastFocusAtRef.current < 450) return;
-                  inputRef.current?.blur();
-                  handleBlur();
+                onClick={() => {
+                  if (t.id === "dm") return;
+                  setShowDmView(false);
+                  setActiveThreadPostId(null);
+                  if (t.id === "announcements") handleSelectCommunityTab("announcements");
+                  else {
+                    handleSelectCommunityTab("public");
+                    setFeedFilter(t.id === "following" ? "following" : "for-you");
+                  }
                 }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (Date.now() - lastFocusAtRef.current < 450) return;
-                  inputRef.current?.blur();
-                  handleBlur();
-                }}
-                className="pointer-events-auto px-3 py-1 rounded-full fintech-chip text-[10.5px] font-semibold tracking-tight text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer select-none transition-colors"
-              >
-                Ketuk dimanapun untuk kembali
-              </button>
-            </div>
-          )}
-
-          {/* Optional Signal Composer / Reply / Image Preview Card floating above split capsules */}
-          {(isSignalComposerOpen || replyTarget || pendingImage || isProcessingImage) && (
-            <div className="pointer-events-auto rounded-[22px] overflow-hidden fintech-sheet">
-              {isComposerFocused && (
-                <div
-                  id="chat_compose_dismiss_hint"
-                  role="button"
-                  tabIndex={0}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    if (Date.now() - lastFocusAtRef.current < 450) return;
-                    inputRef.current?.blur();
-                    handleBlur();
-                  }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (Date.now() - lastFocusAtRef.current < 450) return;
-                    inputRef.current?.blur();
-                    handleBlur();
-                  }}
-                  className="w-full py-1.5 px-3 bg-[#f0f0f0]/70 dark:bg-[#d4d4d4]/5 border-b border-[#131722]/10 dark:border-[#d4d4d4]/10 text-center text-[10.5px] font-semibold tracking-tight text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer select-none transition-colors"
-                >
-                  Ketuk dimanapun untuk kembali
-                </div>
-              )}
-
-              {(isSignalComposerOpen || replyTarget || pendingImage || isProcessingImage) && (
-                <div className="p-2.5 sm:p-3 space-y-2">
-                  {/* Active Signal Composer Panel */}
-                  <AnimatePresence>
-                    {isSignalComposerOpen && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: 6 }}
-                        className="p-2.5 sm:p-3 rounded-2xl fintech-subcard space-y-2"
-                      >
-                        {/* Row 1: Pair selector | BUY / SELL toggle | Close */}
-                        <div className="flex items-stretch gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setIsSignalPairListOpen((prev) => !prev)}
-                            className="flex-1 min-w-0 h-9 px-2.5 rounded-xl fintech-pill-inactive flex items-center justify-between gap-2 text-xs font-mono-num font-black text-[#131722] dark:text-[#e5e5e5] cursor-pointer transition-colors"
-                          >
-                            <span className="truncate">{signalSymbol.code}</span>
-                            <ChevronDown
-                              className={`w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a] shrink-0 transition-transform ${
-                                isSignalPairListOpen ? 'rotate-180 text-[#131722] dark:text-[#e5e5e5]' : ''
-                              }`}
-                            />
-                          </button>
-
-                          <div className="grid grid-cols-2 w-[124px] h-9 rounded-xl fintech-subcard divide-x divide-[#131722]/10 dark:divide-[#d4d4d4]/10 overflow-hidden shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setSignalSide('BUY')}
-                              className={`h-full text-[11px] font-mono-num font-black uppercase tracking-wider transition-colors cursor-pointer bg-transparent ${
-                                signalSide === 'BUY'
-                                  ? 'text-[#059669] dark:text-[#34d399]'
-                                  : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
-                              }`}
-                            >
-                              BUY
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setSignalSide('SELL')}
-                              className={`h-full text-[11px] font-mono-num font-black uppercase tracking-wider transition-colors cursor-pointer bg-transparent ${
-                                signalSide === 'SELL'
-                                  ? 'text-[#dc2626] dark:text-[#f87171]'
-                                  : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
-                              }`}
-                            >
-                              SELL
-                            </button>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsSignalComposerOpen(false);
-                              setIsSignalPairListOpen(false);
-                            }}
-                            className="w-9 h-9 rounded-xl fintech-pill-inactive flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                            title="Tutup Form Signal"
-                            aria-label="Tutup Form Signal"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        {/* Row 2: Pair Search Input + Dropdown */}
-                        <div className="relative">
-                          <div className="flex items-center gap-2 h-9 px-2.5 rounded-xl fintech-input focus-within:border-[#ea580c]/55 dark:focus-within:border-[#fb923c]/55">
-                            <Search className="w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a] shrink-0" />
-                            <input
-                              type="text"
-                              value={signalPairSearch}
-                              onFocus={() => setIsSignalPairListOpen(true)}
-                              onChange={(e) => {
-                                setSignalPairSearch(e.target.value);
-                                setIsSignalPairListOpen(true);
-                              }}
-                              placeholder="Cari pair: XAUUSD, EURUSD, BTCUSDT..."
-                              className="w-full min-w-0 bg-transparent text-xs text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none"
-                            />
-                            {signalPairSearch && (
-                              <button
-                                type="button"
-                                onClick={() => setSignalPairSearch('')}
-                                className="text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-
-                          {isSignalPairListOpen && (
-                            <div className="mt-1.5 max-h-36 overflow-y-auto rounded-xl fintech-popover divide-y divide-[#131722]/10 dark:divide-[#d4d4d4]/10">
-                              {filteredSignalPairs.length === 0 ? (
-                                <div className="px-3 py-2 text-[11px] text-[#737373] dark:text-[#8a8a8a]">
-                                  Pair tidak ditemukan
-                                </div>
-                              ) : (
-                                filteredSignalPairs.map((sym) => (
-                                  <button
-                                    key={sym.id}
-                                    type="button"
-                                    onClick={() => {
-                                      usedLiveEntryRef.current = false;
-                                      setSignalSymbol(sym);
-                                      setSignalPairSearch('');
-                                      setIsSignalPairListOpen(false);
-                                    }}
-                                    className={`w-full px-3 py-2 flex items-center justify-between text-left text-xs cursor-pointer bg-transparent ${
-                                      sym.id === signalSymbol.id ? 'text-[#ea580c] dark:text-[#fb923c] font-bold' : ''
-                                    }`}
-                                  >
-                                    <span className={`font-mono-num font-bold ${sym.id === signalSymbol.id ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#131722] dark:text-[#e5e5e5]'}`}>
-                                      {sym.code}
-                                    </span>
-                                    <span className={`text-[11px] truncate ml-2 ${sym.id === signalSymbol.id ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
-                                      {sym.name}
-                                    </span>
-                                  </button>
-                                ))
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Row 3: 3 Equal Symmetrical Columns (Entry | SL [Harga/Pips] | TP [Harga/Pips]) */}
-                        <div className="grid grid-cols-3 gap-2">
-                          <div className="min-w-0 flex flex-col gap-1">
-                            <div className="h-4 flex items-center justify-between gap-1">
-                              <label className="text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] truncate">
-                                ENTRY
-                              </label>
-                            </div>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              value={signalEntryInput}
-                              onChange={(e) => {
-                                usedLiveEntryRef.current = false;
-                                setSignalEntryInput(e.target.value);
-                              }}
-                              placeholder={
-                                selectedSignalLivePrice
-                                  ? formatSignalPrice(selectedSignalLivePrice, signalSymbol.decimals)
-                                  : '0.00'
-                              }
-                              className="w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none focus:border-[#ea580c]/60"
-                            />
-                          </div>
-                          <div className="min-w-0 flex flex-col gap-1">
-                            <div className="h-4 flex items-center justify-between gap-1">
-                              <label className="text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#dc2626] dark:text-[#f87171] truncate">
-                                SL
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleSignalUnit('sl')}
-                                className={`px-1.5 py-[1px] rounded-md border text-[8px] font-mono-num font-black tracking-tight cursor-pointer transition-colors shrink-0 leading-tight whitespace-nowrap ${
-                                  signalSlUnit === 'pips'
-                                    ? BTN_ACTIVE_FINTECH
-                                    : 'fintech-pill-inactive'
-                                }`}
-                                title="Ubah satuan SL antara Harga dan Pips"
-                              >
-                                <span className="normal-case opacity-75 font-semibold mr-0.5">Ganti:</span>
-                                <span className="uppercase">
-                                  {signalSlUnit === 'pips' ? selectedSignalUnitLabel : 'HARGA'}
-                                </span>
-                              </button>
-                            </div>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              value={signalSlInput}
-                              onChange={(e) => setSignalSlInput(e.target.value)}
-                              placeholder={
-                                signalSlUnit === 'pips'
-                                  ? selectedSignalUnitLabel === 'pts'
-                                    ? 'Pts'
-                                    : 'Pips'
-                                  : 'SL'
-                              }
-                              className={`w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none ${
-                                parsedSignalDraft.isError
-                                  ? 'border-[#dc2626]'
-                                  : 'focus:border-[#dc2626]'
-                              }`}
-                            />
-                          </div>
-                          <div className="min-w-0 flex flex-col gap-1">
-                            <div className="h-4 flex items-center justify-between gap-1">
-                              <label className="text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#059669] dark:text-[#34d399] truncate">
-                                TP
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleSignalUnit('tp')}
-                                className={`px-1.5 py-[1px] rounded-md border text-[8px] font-mono-num font-black tracking-tight cursor-pointer transition-colors shrink-0 leading-tight whitespace-nowrap ${
-                                  signalTpUnit === 'pips'
-                                    ? BTN_ACTIVE_FINTECH
-                                    : 'fintech-pill-inactive'
-                                }`}
-                                title="Ubah satuan TP antara Harga dan Pips"
-                              >
-                                <span className="normal-case opacity-75 font-semibold mr-0.5">Ganti:</span>
-                                <span className="uppercase">
-                                  {signalTpUnit === 'pips' ? selectedSignalUnitLabel : 'HARGA'}
-                                </span>
-                              </button>
-                            </div>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              value={signalTpInput}
-                              onChange={(e) => setSignalTpInput(e.target.value)}
-                              placeholder={
-                                signalTpUnit === 'pips'
-                                  ? selectedSignalUnitLabel === 'pts'
-                                    ? 'Pts'
-                                    : 'Pips'
-                                  : 'TP'
-                              }
-                              className={`w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none ${
-                                parsedSignalDraft.isError
-                                  ? 'border-[#dc2626]'
-                                  : 'focus:border-[#059669]'
-                              }`}
-                            />
-                          </div>
-                        </div>
-
-                        {/* Row 4: Symmetrical Action Buttons */}
-                        <div className={`grid gap-2 ${selectedSignalLivePrice ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                          {selectedSignalLivePrice && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                usedLiveEntryRef.current = true;
-                                setSignalEntryInput(
-                                  formatSignalPrice(selectedSignalLivePrice, signalSymbol.decimals)
-                                );
-                              }}
-                              className="h-9 px-2 rounded-xl fintech-pill-inactive text-[10.5px] font-mono-num font-black uppercase tracking-tight text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-[0.99] transition-all truncate"
-                            >
-                              Pakai Live: {formatSignalPrice(selectedSignalLivePrice, signalSymbol.decimals)}
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            disabled={!parsedSignalDraft.valid}
-                            onClick={handlePostSignal}
-                            className={`h-9 px-3 rounded-xl ${BTN_PRIMARY_FINTECH} disabled:opacity-45 disabled:cursor-not-allowed text-[11px] font-mono-num font-black uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all`}
-                          >
-                            Post Signal
-                          </button>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  {/* Active Reply Preview Banner */}
-                  <AnimatePresence>
-                    {replyTarget && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: 4 }}
-                        className="px-3 py-1.5 rounded-xl fintech-subcard flex items-center justify-between gap-2"
-                      >
-                        <div className="flex items-stretch gap-2 min-w-0">
-                          <span className="w-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c] shrink-0" />
-                          <div className="min-w-0">
-                            <div className="inline-flex items-center gap-1 text-[10px] font-mono-num font-black uppercase text-[#131722] dark:text-[#e5e5e5] max-w-full">
-                              <span className="truncate">Membalas {replyTarget.sender}</span>
-                              {replyTarget.senderIsAdmin && <TwitterVerifiedBadge className="w-3 h-3" />}
-                            </div>
-                            <div className="text-[11px] text-[#525252] dark:text-[#e5e5e5] truncate">
-                              {replyTarget.text}
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => setReplyTarget(null)}
-                          className="p-1 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
-                          title="Batal balas"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  {/* Pending Image Attachment Preview */}
-                  <AnimatePresence>
-                    {(pendingImage || isProcessingImage) && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: 4 }}
-                        className="px-3 py-2 rounded-xl fintech-subcard flex items-center justify-between gap-2.5"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {pendingImage ? (
-                            <img
-                              src={pendingImage}
-                              alt="Pratinjau gambar"
-                              className="w-11 h-11 rounded-lg object-cover border border-[#e5e5e5] dark:border-[#363a45] shrink-0 bg-black/5"
-                            />
-                          ) : (
-                            <SkeletonBox className="w-11 h-11 rounded-lg shrink-0" accent />
-                          )}
-                          <div className="min-w-0">
-                            <div className="text-[10px] font-mono-num font-black uppercase text-[#131722] dark:text-[#e5e5e5] truncate">
-                              {isProcessingImage ? 'Memproses gambar...' : 'Lampiran Gambar'}
-                            </div>
-                            <div className="text-[11px] text-[#525252] dark:text-[#e5e5e5] truncate">
-                              {isProcessingImage
-                                ? 'Mengoptimalkan ukuran gambar'
-                                : 'Tambahkan keterangan atau langsung kirim'}
-                            </div>
-                          </div>
-                        </div>
-                        {!isProcessingImage && (
-                          <button
-                            type="button"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => setPendingImage(null)}
-                            className="p-1 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
-                            title="Hapus gambar"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              )}
-            </div>
-          )}
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif"
-            onChange={handleFileInputChange}
-            className="hidden"
-          />
-
-          {/* Two Separate Minimalist Fintech Capsules: Left (Tools) + Right (Message Input & Send) */}
-          <div className="flex items-end gap-2 sm:gap-2.5">
-            {/* Left Capsule: Attachment & Signal Tools */}
-            <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full overflow-hidden fintech-capsule p-[5px] flex items-center gap-1">
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  fileInputRef.current?.click();
-                }}
-                disabled={isProcessingImage}
-                className="h-[38px] w-[38px] rounded-full flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] cursor-pointer active:scale-95 transition-colors shrink-0 disabled:opacity-50"
-                title="Kirim Gambar"
-                aria-label="Kirim Gambar"
-              >
-                <ImagePlus className="w-[18px] h-[18px]" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsSignalComposerOpen((prev) => !prev);
-                }}
-                className={`h-[38px] w-[38px] sm:w-auto sm:px-3 rounded-full flex items-center justify-center sm:gap-1.5 border text-[11px] font-black uppercase cursor-pointer active:scale-95 transition-colors shrink-0 bg-transparent ${
-                  isSignalComposerOpen
-                    ? BTN_TAB_ACTIVE_FINTECH
-                    : 'border-transparent text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                className={`relative h-11 px-1 flex items-center justify-center text-[12.5px] sm:text-[13.5px] transition-colors cursor-pointer ${
+                  t.active
+                    ? "font-extrabold text-[#131722] dark:text-white"
+                    : "font-medium text-neutral-500 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-[#1a1e29]"
                 }`}
-                title="Post Signal Trading"
-                aria-label="Post Signal Trading"
               >
-                <TrendingUp className="w-[18px] h-[18px]" />
-                <span className="hidden sm:inline">Signal</span>
+                <span className="truncate">{t.label}</span>
+                {t.active && (
+                  <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-12 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+                )}
               </button>
-            </div>
-
-            {/* Right Capsule: Message Input & Send Button */}
-            <div
-              onClick={(e) => {
-                e.stopPropagation();
-                inputRef.current?.focus();
-              }}
-              className="pointer-events-auto relative flex-1 min-w-0 min-h-[50px] rounded-[25px] overflow-hidden fintech-capsule pl-4 pr-[5px] py-[5px] flex items-end gap-2 cursor-text"
-            >
-              <textarea
-                ref={inputRef}
-                rows={1}
-                value={composerText}
-                onChange={(e) => setComposerText(e.target.value)}
-                onFocus={handleFocus}
-                onBlur={handleBlur}
-                onPaste={handleComposerPaste}
-                onKeyDown={handleKeyDown}
-                placeholder={
-                  isSignalComposerOpen
-                    ? 'Catatan signal (opsional)...'
-                    : pendingImage
-                      ? 'Tambahkan keterangan gambar...'
-                      : replyTarget
-                        ? `Balas ${replyTarget.sender}...`
-                        : 'Tulis pesan...'
-                }
-                maxLength={2000}
-                className="flex-1 min-w-0 min-h-[38px] max-h-[110px] py-[9px] bg-transparent border-0 text-[13px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] focus:outline-none resize-none leading-[20px]"
-              />
-              <button
-                type="submit"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={(e) => e.stopPropagation()}
-                disabled={
-                  isProcessingImage ||
-                  (isSignalComposerOpen
-                    ? !parsedSignalDraft.valid
-                    : !composerText.trim() && !pendingImage)
-                }
-                className={`h-[38px] w-[38px] sm:w-auto sm:px-4 rounded-full ${BTN_PRIMARY_FINTECH} disabled:opacity-45 disabled:cursor-not-allowed font-mono-num font-black text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors shrink-0 self-end`}
-                title={isSignalComposerOpen ? 'Post Signal' : 'Kirim Pesan'}
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">
-                  {isSignalComposerOpen ? 'Post' : 'Kirim'}
-                </span>
-              </button>
-            </div>
+            ))}
           </div>
-        </form>
-        )}
-      </div>
-    </div>
+          <DirectMessagePanel
+            currentUserId={currentUserId}
+            currentUserName={currentDisplayName || "Anda"}
+            currentUserAvatar={user?.avatarUrl || null}
+            currentUserIsAdmin={isStaff}
+            isAuthenticated={isAuthenticated}
+            activePeer={activeDmPeer}
+            onSelectPeer={setActiveDmPeer}
+            onViewProfile={setProfileModalTarget}
+            onLightboxImage={setLightboxImage}
+            refreshSignal={dmRefreshSignal}
+            hideHeader={true}
+          />
+        </div>
+      ) : (
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleScroll}
+          className="flex-1 min-h-0 overflow-y-auto pt-[calc(64px+max(8px,env(safe-area-inset-top,8px)))] pb-28"
+        >
+          <div className="max-w-2xl mx-auto w-full min-h-full">
+            <AnimatePresence>
+              {errorBanner && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="px-4 py-2 bg-orange-50/90 dark:bg-orange-950/35 border-b border-orange-200/70 dark:border-orange-900/40 text-[12px] text-[#ea580c] dark:text-[#fb923c] font-medium flex items-center justify-between gap-2"
+                >
+                  <span className="truncate">{errorBanner}</span>
+                  <button type="button" onClick={() => setErrorBanner(null)} className="cursor-pointer">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {activeThreadPost ? (
+              <div>
+                {activeThreadParent && renderPostNode(activeThreadParent, { showThreadLineBelow: true })}
+                {renderPostNode(activeThreadPost, {
+                  isFocused: true,
+                  showThreadLineAbove: Boolean(activeThreadParent),
+                })}
+
+                {isAuthenticated ? (
+                  <form
+                    onSubmit={handleSubmitInlineReply}
+                    className="px-4 py-3 border-b border-neutral-200/80 dark:border-[#222631] flex items-start gap-3 bg-white dark:bg-[#131722]"
+                  >
+                    <UserAvatar
+                      src={user?.avatarUrl}
+                      name={currentDisplayName || "Trader"}
+                      seed={currentUserId}
+                      size="md"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <textarea
+                        rows={2}
+                        value={inlineReplyText}
+                        onChange={(e) => setInlineReplyText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && inlineReplyText.trim()) {
+                            e.preventDefault();
+                            void handleSubmitInlineReply(e);
+                          }
+                        }}
+                        placeholder={`Balas @${buildSocialHandle(activeThreadPost.sender)}`}
+                        className="w-full bg-transparent border-0 text-[15px] leading-relaxed text-[#131722] dark:text-white placeholder:text-neutral-400 focus:outline-none resize-none"
+                      />
+                      <div className="mt-1.5 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setComposerModal({ mode: "reply", replyTo: activeThreadPost })}
+                          className="text-[12px] font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline cursor-pointer"
+                        >
+                          Buka editor lengkap (gambar/sinyal)
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={!inlineReplyText.trim() || inlineReplyBusy}
+                          className="h-8 px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-[12.5px] font-bold disabled:opacity-45 cursor-pointer"
+                        >
+                          Balas
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="px-4 py-3 border-b border-neutral-100 dark:border-[#222631] text-center text-[12.5px] text-neutral-500">
+                    Masuk ke akun MasterFX untuk membalas postingan ini.
+                  </div>
+                )}
+
+                {activeThreadReplies.length === 0 ? (
+                  <div className="py-12 px-4 text-center text-[13px] text-neutral-500 dark:text-neutral-400">
+                    Belum ada balasan. Jadilah yang pertama berdiskusi!
+                  </div>
+                ) : (
+                  activeThreadReplies.map((rep) => renderPostNode(rep))
+                )}
+              </div>
+            ) : (
+              <>
+                <div
+                  role="tablist"
+                  aria-label="Saluran Komunitas"
+                  className="border-b border-neutral-200/80 dark:border-[#222631] grid grid-cols-4 select-none bg-white dark:bg-[#131722]"
+                >
+                  <button
+                    id="btn_community_tab_public"
+                    type="button"
+                    role="tab"
+                    aria-selected={activeCommunityTab === "public" && feedFilter === "for-you"}
+                    onClick={() => {
+                      handleSelectCommunityTab("public");
+                      setFeedFilter("for-you");
+                    }}
+                    className={`relative h-11 px-1 flex items-center justify-center gap-1 text-[12.5px] sm:text-[13.5px] cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] transition-colors ${
+                      activeCommunityTab === "public" && feedFilter === "for-you"
+                        ? "font-extrabold text-[#131722] dark:text-white"
+                        : "font-medium text-neutral-500 dark:text-neutral-400"
+                    }`}
+                  >
+                    <span className="truncate">Untuk Anda</span>
+                    {unreadSnapshot.publicUnreadCount > 0 && (
+                      <span className="min-w-[15px] h-[15px] px-1 rounded-full bg-[#ea580c] text-white text-[9px] font-mono-num font-black inline-flex items-center justify-center">
+                        {unreadSnapshot.publicUnreadCount > 99 ? "99+" : unreadSnapshot.publicUnreadCount}
+                      </span>
+                    )}
+                    {activeCommunityTab === "public" && feedFilter === "for-you" && (
+                      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeCommunityTab === "public" && feedFilter === "following"}
+                    onClick={() => {
+                      handleSelectCommunityTab("public");
+                      setFeedFilter("following");
+                    }}
+                    className={`relative h-11 px-1 flex items-center justify-center text-[12.5px] sm:text-[13.5px] cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] transition-colors ${
+                      activeCommunityTab === "public" && feedFilter === "following"
+                        ? "font-extrabold text-[#131722] dark:text-white"
+                        : "font-medium text-neutral-500 dark:text-neutral-400"
+                    }`}
+                  >
+                    <span className="truncate">Mengikuti</span>
+                    {activeCommunityTab === "public" && feedFilter === "following" && (
+                      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+                    )}
+                  </button>
+
+                  <button
+                    id="btn_community_tab_announcements"
+                    type="button"
+                    role="tab"
+                    aria-selected={activeCommunityTab === "announcements"}
+                    onClick={() => handleSelectCommunityTab("announcements")}
+                    className={`relative h-11 px-1 flex items-center justify-center gap-1 text-[12.5px] sm:text-[13.5px] cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] transition-colors ${
+                      activeCommunityTab === "announcements"
+                        ? "font-extrabold text-[#131722] dark:text-white"
+                        : "font-medium text-neutral-500 dark:text-neutral-400"
+                    }`}
+                  >
+                    <span className="truncate">Pengumuman</span>
+                    {unreadSnapshot.announcementsUnreadCount > 0 && (
+                      <span className="min-w-[15px] h-[15px] px-1 rounded-full bg-[#ea580c] text-white text-[9px] font-mono-num font-black inline-flex items-center justify-center">
+                        {unreadSnapshot.announcementsUnreadCount > 99
+                          ? "99+"
+                          : unreadSnapshot.announcementsUnreadCount}
+                      </span>
+                    )}
+                    {activeCommunityTab === "announcements" && (
+                      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-16 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+                    )}
+                  </button>
+
+                  <button
+                    id="btn_community_tab_dm"
+                    type="button"
+                    role="tab"
+                    aria-selected={false}
+                    onClick={() => {
+                      setShowDmView(true);
+                      setErrorBanner(null);
+                    }}
+                    className="relative h-11 px-1 flex items-center justify-center text-[12.5px] sm:text-[13.5px] font-medium text-neutral-500 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-[#1a1e29] cursor-pointer transition-colors"
+                  >
+                    <span className="truncate">Pesan</span>
+                  </button>
+                </div>
+
+                {isSearchOpen && (
+                  <div className="px-4 py-2.5 border-b border-neutral-100 dark:border-[#222631] bg-neutral-50/70 dark:bg-[#181c26]/70 flex items-center gap-2">
+                    <Search className="w-4 h-4 text-neutral-400 shrink-0" />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Cari postingan, @trader, pair, atau #tag..."
+                      className="flex-1 bg-transparent border-0 text-[13.5px] text-[#131722] dark:text-white placeholder:text-neutral-400 focus:outline-none"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        className="w-6 h-6 rounded-full flex items-center justify-center text-neutral-500 hover:bg-neutral-200/70 dark:hover:bg-[#2a2e39] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {searchQuery && !isSearchOpen && (
+                  <div className="px-4 py-2 border-b border-neutral-100 dark:border-[#222631] flex items-center justify-between text-[12.5px]">
+                    <span className="text-neutral-500">
+                      Filter: <strong className="text-[#ea580c]">{searchQuery}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      className="text-[12px] font-bold text-neutral-500 hover:text-rose-600 cursor-pointer"
+                    >
+                      Hapus filter
+                    </button>
+                  </div>
+                )}
+
+                {isRoomSyncing && xFeedItems.length === 0 ? (
+                  <div className="px-4 py-4">
+                    <MessagesChatSkeleton />
+                  </div>
+                ) : xFeedItems.length === 0 ? (
+                  <div className="py-16 px-6 text-center">
+                    <div className="w-12 h-12 rounded-full bg-orange-50 dark:bg-orange-500/10 text-[#ea580c] flex items-center justify-center mx-auto mb-3">
+                      {activeCommunityTab === "announcements" ? (
+                        <Megaphone className="w-5 h-5" />
+                      ) : (
+                        <MessageSquare className="w-5 h-5" />
+                      )}
+                    </div>
+                    <h3 className="text-[16px] font-extrabold text-[#131722] dark:text-white">
+                      {searchQuery
+                        ? "Tidak ada hasil"
+                        : feedFilter === "following" && activeCommunityTab === "public"
+                          ? "Belum ada postingan dari yang Anda ikuti"
+                          : activeCommunityTab === "announcements"
+                            ? "Belum ada pengumuman"
+                            : "Mulai percakapan di MasterFX"}
+                    </h3>
+                    <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-1 max-w-xs mx-auto">
+                      {searchQuery
+                        ? `Tidak ditemukan postingan untuk "${searchQuery}".`
+                        : feedFilter === "following" && activeCommunityTab === "public"
+                          ? "Ikuti trader di tab Untuk Anda agar postingan mereka muncul di sini."
+                          : activeCommunityTab === "announcements"
+                            ? "Pengumuman resmi dan pembaruan MasterFX akan tampil di sini."
+                            : "Ketuk tombol tulis di kanan bawah untuk membagikan analisis atau sinyal trading."}
+                    </p>
+                  </div>
+                ) : (
+                  xFeedItems.map((msg) => renderPostNode(msg))
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!showDmView && (
+        <FloatingScrollButtons
+          containerRef={scrollContainerRef}
+          idPrefix="community"
+          bottomOffset={
+            canComposeInCurrentView
+              ? "calc(140px + env(safe-area-inset-bottom, 0px))"
+              : "calc(76px + env(safe-area-inset-bottom, 0px))"
+          }
+          isActive={isActive}
+        />
+      )}
+
+      {canComposeInCurrentView && (
+        <button
+          id="btn_community_compose_fab"
+          type="button"
+          onClick={() => setComposerModal({ mode: "post" })}
+          aria-label="Buat postingan baru"
+          title="Buat postingan baru"
+          className="fixed right-4 sm:right-6 bottom-[calc(76px+env(safe-area-inset-bottom,0px))] z-30 w-13 h-13 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white shadow-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+        >
+          <Feather className="w-[22px] h-[22px]" />
+        </button>
+      )}
+
+      {user && (
+        <XPostComposerModal
+          isOpen={Boolean(composerModal)}
+          mode={composerModal?.mode || "post"}
+          isAnnouncement={activeCommunityTab === "announcements"}
+          currentUser={{
+            id: currentUserId,
+            name: currentDisplayName || "Trader",
+            username: user.username,
+            avatarUrl: user.avatarUrl,
+            isAdmin: isStaff,
+          }}
+          replyTo={
+            composerModal?.replyTo
+              ? {
+                  id: String(composerModal.replyTo.id),
+                  threadRootId: composerModal.replyTo.threadRootId,
+                  sender: composerModal.replyTo.sender,
+                  senderId: composerModal.replyTo.senderId,
+                  senderAvatarUrl: composerModal.replyTo.avatarUrl,
+                  senderIsAdmin: composerModal.replyTo.isAdmin,
+                  text: composerModal.replyTo.text,
+                  createdAt: composerModal.replyTo.createdAt,
+                }
+              : null
+          }
+          quotedPost={composerModal?.quotedPost || null}
+          signalBuilder={
+            composerModal?.mode === "post"
+              ? {
+                  enabled: isSignalComposerOpen,
+                  onToggle: () => setIsSignalComposerOpen((v) => !v),
+                  content: signalBuilderContent,
+                  isValid: parsedSignalDraft.valid,
+                }
+              : undefined
+          }
+          onClose={() => setComposerModal(null)}
+          onSubmit={handleComposerSubmit}
+        />
       )}
 
       {copyToast && (
@@ -4342,8 +3680,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         </div>
       )}
 
-      {/* Fullscreen Image Lightbox */}
-      {typeof document !== 'undefined' &&
+      {typeof document !== "undefined" &&
         createPortal(
           <AnimatePresence>
             {lightboxImage && (
@@ -4375,8 +3712,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
           document.body
         )}
 
-      {/* Trader Public Profile Modal */}
-      {typeof document !== 'undefined' &&
+      {typeof document !== "undefined" &&
         profileModalTarget &&
         createPortal(
           <UserProfileModal
@@ -4392,7 +3728,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
           />,
           document.body
         )}
-
     </div>
   );
 });

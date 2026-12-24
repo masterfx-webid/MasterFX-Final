@@ -32,6 +32,7 @@ interface DirectMessagePanelProps {
   onViewProfile: (target: UserProfileModalTarget) => void;
   onLightboxImage: (src: string) => void;
   refreshSignal?: number;
+  hideHeader?: boolean;
 }
 
 function formatDmTime(iso: string): string {
@@ -124,6 +125,7 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
   onViewProfile,
   onLightboxImage,
   refreshSignal = 0,
+  hideHeader = false,
 }) => {
   const [threads, setThreads] = useState<DmThreadSummary[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(false);
@@ -363,65 +365,67 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
   // Active 1-on-1 DM Conversation View
   return (
     <div className="flex-1 min-h-0 flex flex-col max-w-2xl w-full mx-auto pt-1">
-      {/* Peer Sub-Header Bar */}
-      <div className="px-3 sm:px-6 pb-2 shrink-0">
-        <div className="fintech-card rounded-2xl px-3 py-2 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* Peer Sub-Header Bar (hidden when parent renders floating header) */}
+      {!hideHeader && (
+        <div className="px-3 sm:px-6 pb-2 shrink-0">
+          <div className="fintech-card rounded-2xl px-3 py-2 flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => onSelectPeer(null)}
+                aria-label="Kembali ke daftar pesan"
+                className="w-8 h-8 rounded-full fintech-pill-inactive flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <UserAvatar
+                src={activePeer.avatarUrl}
+                name={activePeer.fullName}
+                seed={activePeer.id}
+                size="sm"
+                onClick={() =>
+                  onViewProfile({
+                    userId: activePeer.id,
+                    displayName: activePeer.fullName,
+                    avatarUrl: activePeer.avatarUrl,
+                    isAdmin: activePeer.isVerified,
+                  })
+                }
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  onViewProfile({
+                    userId: activePeer.id,
+                    displayName: activePeer.fullName,
+                    avatarUrl: activePeer.avatarUrl,
+                    isAdmin: activePeer.isVerified,
+                  })
+                }
+                className="min-w-0 text-left cursor-pointer hover:opacity-80"
+              >
+                <div className="inline-flex items-center gap-1 max-w-full">
+                  <span className="text-[13px] font-black text-[#131722] dark:text-[#e5e5e5] truncate">
+                    {activePeer.fullName}
+                  </span>
+                  {activePeer.isVerified && <VerifiedIcon className="w-3.5 h-3.5" />}
+                </div>
+                <span className="block text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate leading-tight">
+                  @{activePeer.username} • Pesan Pribadi
+                </span>
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => onSelectPeer(null)}
-              aria-label="Kembali ke daftar pesan"
+              onClick={() => void loadRoomMessages(false)}
+              aria-label="Segarkan percakapan"
               className="w-8 h-8 rounded-full fintech-pill-inactive flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
             >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <UserAvatar
-              src={activePeer.avatarUrl}
-              name={activePeer.fullName}
-              seed={activePeer.id}
-              size="sm"
-              onClick={() =>
-                onViewProfile({
-                  userId: activePeer.id,
-                  displayName: activePeer.fullName,
-                  avatarUrl: activePeer.avatarUrl,
-                  isAdmin: activePeer.isVerified,
-                })
-              }
-            />
-            <button
-              type="button"
-              onClick={() =>
-                onViewProfile({
-                  userId: activePeer.id,
-                  displayName: activePeer.fullName,
-                  avatarUrl: activePeer.avatarUrl,
-                  isAdmin: activePeer.isVerified,
-                })
-              }
-              className="min-w-0 text-left cursor-pointer hover:opacity-80"
-            >
-              <div className="inline-flex items-center gap-1 max-w-full">
-                <span className="text-[13px] font-black text-[#131722] dark:text-[#e5e5e5] truncate">
-                  {activePeer.fullName}
-                </span>
-                {activePeer.isVerified && <VerifiedIcon className="w-3.5 h-3.5" />}
-              </div>
-              <span className="block text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate leading-tight">
-                @{activePeer.username} • Pesan Pribadi
-              </span>
+              <RefreshCw className={`w-3.5 h-3.5 ${msgsLoading ? 'animate-spin text-[#ea580c]' : ''}`} />
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void loadRoomMessages(false)}
-            aria-label="Segarkan percakapan"
-            className="w-8 h-8 rounded-full fintech-pill-inactive flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${msgsLoading ? 'animate-spin text-[#ea580c]' : ''}`} />
-          </button>
         </div>
-      </div>
+      )}
 
       {error && (
         <div className="px-3 sm:px-6 pb-2 shrink-0">
