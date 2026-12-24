@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 export interface VpsMachine3DProps {
   host: string;
@@ -25,21 +24,18 @@ export interface VpsMachine3DProps {
 }
 
 type ThemeMode = 'light' | 'dark' | 'black';
-
 type OverallState = 'optimal' | 'warning' | 'error' | 'offline';
 
-const _tempColor = new THREE.Color();
 const _targetColor = new THREE.Color();
-const _dummy = new THREE.Object3D();
 
 const STATUS_HEX = {
   emerald: 0x10b981,
   emeraldBright: 0x34d399,
   amber: 0xf59e0b,
-  orange: 0xea580c,
+  orange: 0xf97316,
   crimson: 0xef4444,
   cyan: 0x06b6d4,
-  slate: 0x475569,
+  slate: 0x64748b,
 } as const;
 
 function detectThemeMode(): ThemeMode {
@@ -49,22 +45,6 @@ function detectThemeMode(): ThemeMode {
   if (attr === 'black' || el.classList.contains('black')) return 'black';
   if (attr === 'dark' || el.classList.contains('dark')) return 'dark';
   return 'light';
-}
-
-function detectSoftwareGl(): boolean {
-  if (typeof document === 'undefined') return true;
-  try {
-    const probeCanvas = document.createElement('canvas');
-    const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const rendererStr = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererStr);
-  } catch {
-    return true;
-  }
 }
 
 function resolveOverallState(props: VpsMachine3DProps): OverallState {
@@ -89,118 +69,39 @@ function resolveOverallState(props: VpsMachine3DProps): OverallState {
   return 'optimal';
 }
 
-function createBrushedMetalTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#8b929d';
-    ctx.fillRect(0, 0, 512, 512);
-    for (let y = 0; y < 512; y++) {
-      const n = Math.sin(y * 12.9898) * 43758.5453;
-      const frac = n - Math.floor(n);
-      const v = Math.round(128 + (frac - 0.5) * 26);
-      ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-      ctx.fillRect(0, y, 512, 1);
-    }
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-    for (let i = 0; i < 420; i++) {
-      const x = ((i * 73) % 512);
-      const y = ((i * 197) % 512);
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + 48 + (i % 60), y);
-      ctx.stroke();
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
+/** Tiny 4-band stepped toon ramp for crisp anime cel-shading */
+function createToonGradientMap(): THREE.DataTexture {
+  const colors = new Uint8Array([
+    115, 115, 115, 255,
+    168, 168, 168, 255,
+    218, 218, 218, 255,
+    255, 255, 255, 255,
+  ]);
+  const tex = new THREE.DataTexture(colors, 4, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
   return tex;
 }
 
-function createLouverGrilleTexture(): THREE.CanvasTexture {
+/** Tiny 128x128 anime cel floor shadow (soft flat oval feel, zero shadow map cost) */
+function createAnimeShadowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
+  canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#181c24';
-    ctx.fillRect(0, 0, 512, 128);
-    // Machined horizontal louver slots
-    for (let row = 0; row < 5; row++) {
-      const y = 14 + row * 22;
-      ctx.fillStyle = '#07090d';
-      ctx.fillRect(16, y, 480, 12);
-      ctx.fillStyle = '#2d3442';
-      ctx.fillRect(16, y + 12, 480, 2);
-    }
-    // Vertical hex rib accents
-    ctx.fillStyle = '#222834';
-    for (let x = 84; x < 460; x += 84) {
-      ctx.fillRect(x, 8, 6, 112);
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createContactShadowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(256, 256, 30, 256, 256, 248);
-    grad.addColorStop(0, 'rgba(10, 14, 24, 0.56)');
-    grad.addColorStop(0.45, 'rgba(10, 14, 24, 0.28)');
-    grad.addColorStop(0.75, 'rgba(10, 14, 24, 0.08)');
-    grad.addColorStop(1, 'rgba(10, 14, 24, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 512);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createFloorRingTexture(isDark: boolean): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, 512, 512);
-    const cx = 256;
-    const cy = 256;
-    ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.12)';
-    ctx.lineWidth = 2;
+    ctx.clearRect(0, 0, 128, 128);
+    ctx.fillStyle = 'rgba(20, 27, 45, 0.14)';
     ctx.beginPath();
-    ctx.arc(cx, cy, 232, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.ellipse(64, 64, 58, 46, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-    ctx.strokeStyle = isDark ? 'rgba(234,88,12,0.28)' : 'rgba(234,88,12,0.34)';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([18, 12]);
+    ctx.fillStyle = 'rgba(20, 27, 45, 0.18)';
     ctx.beginPath();
-    ctx.arc(cx, cy, 212, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.setLineDash([]);
-    ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(19,23,34,0.08)';
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 36; i++) {
-      const a = (i / 36) * Math.PI * 2;
-      const r0 = i % 3 === 0 ? 186 : 194;
-      const r1 = 202;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-      ctx.stroke();
-    }
+    ctx.ellipse(64, 64, 42, 33, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -233,31 +134,26 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function drawOledScreen(canvas: HTMLCanvasElement, props: VpsMachine3DProps, state: OverallState): void {
+/** Razor-sharp, high-contrast anime HUD console drawn on 680x200 CanvasTexture */
+function drawOledScreen(
+  canvas: HTMLCanvasElement,
+  props: VpsMachine3DProps,
+  state: OverallState
+): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const W = canvas.width;
   const H = canvas.height;
 
-  // Deep matte OLED base
-  ctx.fillStyle = '#06090f';
+  // Deep crisp comic-navy background for maximum text contrast
+  ctx.fillStyle = '#0f172a';
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle diagnostic grid lines
-  ctx.strokeStyle = 'rgba(255,255,255,0.035)';
-  ctx.lineWidth = 1;
-  for (let x = 28; x < W; x += 28) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, H);
-    ctx.stroke();
-  }
-  for (let y = 28; y < H; y += 28) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(W, y);
-    ctx.stroke();
-  }
+  // Inner anime bezel border
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 4;
+  drawRoundedRect(ctx, 4, 4, W - 8, H - 8, 12);
+  ctx.stroke();
 
   const accent =
     state === 'optimal'
@@ -265,103 +161,106 @@ function drawOledScreen(canvas: HTMLCanvasElement, props: VpsMachine3DProps, sta
       : state === 'warning'
         ? props.hasExecutionError
           ? '#f97316'
-          : '#f59e0b'
+          : '#fbbf24'
         : state === 'error'
           ? '#ef4444'
-          : '#64748b';
+          : '#94a3b8';
 
-  // Top accent bar
+  // Vibrant top status stripe
   ctx.fillStyle = accent;
-  ctx.fillRect(0, 0, W, 6);
+  drawRoundedRect(ctx, 14, 12, W - 28, 7, 4);
+  ctx.fill();
 
-  // Left Column: Brand + Host + MT + Bottom Mini Telemetry Strip
-  ctx.font = '900 28px system-ui, -apple-system, sans-serif';
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillText('MASTER', 22, 42);
-  const masterW = ctx.measureText('MASTER').width;
-  ctx.fillStyle = '#ea580c';
-  ctx.fillText('FX', 22 + masterW + 2, 42);
+  // LEFT COLUMN: Brand + Host + MT + Mini pills
+  ctx.font = '900 30px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('MASTER', 22, 54);
+  const mw = ctx.measureText('MASTER').width;
+  ctx.fillStyle = '#fb923c';
+  ctx.fillText('FX', 22 + mw + 2, 54);
 
-  ctx.font = 'bold 12px monospace';
-  ctx.fillStyle = '#64748b';
-  ctx.fillText('MFX-Q24', 22 + masterW + 46, 39);
+  // Host IP (bright white, bold)
+  ctx.font = '800 20px monospace';
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillText(props.host.slice(0, 22), 22, 84);
 
-  // Host IP
-  ctx.font = 'bold 18px monospace';
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillText(props.host.slice(0, 24), 22, 74);
-
-  // MT Account Line
-  ctx.font = 'bold 15px monospace';
+  // MT status line
+  ctx.font = '800 16px monospace';
   ctx.fillStyle =
     props.mtStatus === 'connected'
       ? '#34d399'
       : props.mtStatus === 'reconnecting'
-        ? '#fbbf24'
+        ? '#fde047'
         : '#f87171';
   const mtText = props.mtAccountNumber
-    ? `${(props.mtPlatform || 'mt5').toUpperCase()} #${props.mtAccountNumber} · ${props.mtStatus.toUpperCase()}`
+    ? `${(props.mtPlatform || 'mt5').toUpperCase()} #${props.mtAccountNumber}`
     : `${(props.mtPlatform || 'mt5').toUpperCase()} ${props.mtStatus.toUpperCase()}`;
-  ctx.fillText(mtText.slice(0, 30), 22, 99);
+  ctx.fillText(mtText.slice(0, 24), 22, 108);
 
-  // Bottom mini telemetry strip on left column
-  ctx.fillStyle = 'rgba(255,255,255,0.055)';
-  drawRoundedRect(ctx, 20, 118, 304, 62, 8);
+  // Bottom mini telemetry block (Left)
+  ctx.fillStyle = '#1e293b';
+  drawRoundedRect(ctx, 20, 122, 312, 60, 10);
   ctx.fill();
-
-  ctx.font = 'bold 11px monospace';
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillText('UPTIME', 32, 138);
-  ctx.fillText('AUTO', 120, 138);
-  ctx.fillText('FEED', 186, 138);
-  ctx.fillText('TICK', 248, 138);
-
-  ctx.font = 'bold 14px monospace';
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillText(props.uptimeLabel.slice(0, 8), 32, 162);
-  ctx.fillStyle = props.autoTradeEnabled ? '#34d399' : '#94a3b8';
-  ctx.fillText(props.autoTradeEnabled ? 'ARMED' : 'OFF', 120, 162);
-  ctx.fillStyle =
-    props.marketFeedStatus === 'live'
-      ? '#38bdf8'
-      : props.marketFeedStatus === 'stale'
-        ? '#fbbf24'
-        : '#f87171';
-  ctx.fillText(props.marketFeedStatus.slice(0, 5).toUpperCase(), 186, 162);
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillText(props.lastTickLabel.slice(0, 8), 248, 162);
-
-  // Vertical divider between left & right columns
-  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(342, 20);
-  ctx.lineTo(342, H - 20);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 20, 122, 312, 60, 10);
   ctx.stroke();
 
-  // Right Column: Status Badge + CPU/RAM Bars + Execution/Scanner Status
+  const cols = [
+    { label: 'UPTIME', val: props.uptimeLabel.slice(0, 7), color: '#ffffff', x: 32 },
+    {
+      label: 'AUTO',
+      val: props.autoTradeEnabled ? 'ON' : 'OFF',
+      color: props.autoTradeEnabled ? '#34d399' : '#94a3b8',
+      x: 122,
+    },
+    {
+      label: 'FEED',
+      val: props.marketFeedStatus.slice(0, 4).toUpperCase(),
+      color:
+        props.marketFeedStatus === 'live'
+          ? '#38bdf8'
+          : props.marketFeedStatus === 'stale'
+            ? '#fde047'
+            : '#f87171',
+      x: 184,
+    },
+    { label: 'TICK', val: props.lastTickLabel.slice(0, 8), color: '#e2e8f0', x: 248 },
+  ];
+
+  for (const col of cols) {
+    ctx.font = '800 11px monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(col.label, col.x, 143);
+    ctx.font = '900 15px monospace';
+    ctx.fillStyle = col.color;
+    ctx.fillText(col.val, col.x, 168);
+  }
+
+  // Vertical crisp separator
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(346, 28, 3, H - 46);
+
+  // RIGHT COLUMN: Bold status badge + chunky CPU/RAM bars + footer
   const badgeText =
     state === 'optimal'
       ? 'ONLINE 24/7'
       : state === 'warning'
         ? props.hasExecutionError
-          ? 'WARN · EXEC ERR'
-          : 'RECONNECTING'
+          ? 'WARN · ERROR'
+          : 'SYNCING'
         : state === 'error'
           ? 'CONN ALERT'
           : 'STOPPED';
-  ctx.font = 'bold 14px monospace';
-  const bw = Math.min(296, ctx.measureText(badgeText).width + 24);
-  ctx.fillStyle = `${accent}26`;
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 2;
-  drawRoundedRect(ctx, W - bw - 22, 20, bw, 30, 7);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = accent;
-  ctx.fillText(badgeText, W - bw - 10, 40);
 
-  // CPU & RAM Bars
+  ctx.font = '900 16px monospace';
+  const bw = Math.min(290, ctx.measureText(badgeText).width + 28);
+  ctx.fillStyle = accent;
+  drawRoundedRect(ctx, W - bw - 22, 28, bw, 32, 9);
+  ctx.fill();
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText(badgeText, W - bw - 8, 50);
+
   const cpuVal =
     typeof props.cpuUsagePct === 'number' && Number.isFinite(props.cpuUsagePct)
       ? Math.max(0, Math.min(100, props.cpuUsagePct))
@@ -376,49 +275,44 @@ function drawOledScreen(canvas: HTMLCanvasElement, props: VpsMachine3DProps, sta
         : 0;
 
   const drawBar = (label: string, pct: number, y: number, barColor: string) => {
-    const bx = 362;
+    const bx = 364;
     const barW = W - bx - 22;
-    ctx.font = 'bold 13px monospace';
-    ctx.fillStyle = '#94a3b8';
+    ctx.font = '800 14px monospace';
+    ctx.fillStyle = '#cbd5e1';
     ctx.fillText(label, bx, y);
-    ctx.fillStyle = '#f8fafc';
-    const pctText = `${Math.round(pct)}%`;
-    ctx.fillText(pctText, W - 22 - ctx.measureText(pctText).width, y);
+    const pctStr = `${Math.round(pct)}%`;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(pctStr, W - 22 - ctx.measureText(pctStr).width, y);
 
     const by = y + 7;
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    drawRoundedRect(ctx, bx, by, barW, 12, 6);
+    ctx.fillStyle = '#1e293b';
+    drawRoundedRect(ctx, bx, by, barW, 14, 7);
     ctx.fill();
 
     ctx.fillStyle = barColor;
-    drawRoundedRect(ctx, bx, by, Math.max(8, (barW * pct) / 100), 12, 6);
+    drawRoundedRect(ctx, bx, by, Math.max(12, (barW * pct) / 100), 14, 7);
     ctx.fill();
   };
 
-  drawBar('CPU LOAD', cpuVal, 76, cpuVal > 80 ? '#ef4444' : cpuVal > 55 ? '#f59e0b' : '#10b981');
-  drawBar('MEMORY', ramVal, 120, ramVal > 85 ? '#ef4444' : '#38bdf8');
+  drawBar('CPU', cpuVal, 82, cpuVal > 80 ? '#ef4444' : cpuVal > 55 ? '#fbbf24' : '#34d399');
+  drawBar('RAM', ramVal, 124, ramVal > 85 ? '#ef4444' : '#38bdf8');
 
-  // Footer strip on right column (Scanner / Error status)
-  ctx.fillStyle = props.hasExecutionError ? 'rgba(239,68,68,0.18)' : 'rgba(16,185,129,0.12)';
-  drawRoundedRect(ctx, 362, 150, W - 384, 30, 6);
+  // Footer strip (Scanner / Error)
+  ctx.fillStyle = props.hasExecutionError ? '#7f1d1d' : '#064e3b';
+  drawRoundedRect(ctx, 364, 152, W - 386, 30, 8);
   ctx.fill();
-
-  ctx.font = 'bold 12px monospace';
+  ctx.font = '900 13px monospace';
   if (props.hasExecutionError) {
-    ctx.fillStyle = '#fca5a5';
-    const errPreview = (props.executionErrorText || 'Execution error detected').replace(/\s+/g, ' ').slice(0, 32);
-    ctx.fillText(`ERR: ${errPreview}`, 372, 169);
+    ctx.fillStyle = '#fecaca';
+    const shortErr = (props.executionErrorText || 'Exec error').replace(/\s+/g, ' ').slice(0, 26);
+    ctx.fillText(`! ${shortErr}`, 374, 172);
   } else {
-    ctx.fillStyle = props.scannerRunning ? '#6ee7b7' : '#94a3b8';
-    const scanLabel = props.scannerRunning
-      ? `SCANNER ACTIVE · ${props.activeSignalCount} SIG`
-      : 'SCANNER STANDBY';
-    ctx.fillText(scanLabel, 372, 169);
-  }
-
-  if (props.hasExecutionError) {
-    ctx.fillStyle = '#ef4444';
-    ctx.fillRect(0, H - 5, W, 5);
+    ctx.fillStyle = '#a7f3d0';
+    ctx.fillText(
+      props.scannerRunning ? `SCAN ACTIVE · ${props.activeSignalCount} SIG` : 'SCAN STANDBY',
+      374,
+      172
+    );
   }
 }
 
@@ -438,29 +332,47 @@ function createRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
   return s;
 }
 
-function buildTurbineImpeller(
+/** Add a crisp cel-shaded mesh with an inverted BackSide comic/anime ink outline */
+function createToonMeshWithOutline(
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  outlineMaterial: THREE.Material,
+  outlineScale = 1.032
+): THREE.Group {
+  const group = new THREE.Group();
+  const mesh = new THREE.Mesh(geometry, material);
+  group.add(mesh);
+  const outline = new THREE.Mesh(geometry, outlineMaterial);
+  outline.scale.setScalar(outlineScale);
+  group.add(outline);
+  return group;
+}
+
+/** Cute chunky anime turbine fan (bright, readable blades) */
+function buildAnimeFan(
   hubMat: THREE.Material,
   bladeMat: THREE.Material,
-  rimMat: THREE.Material
+  capMat: THREE.Material,
+  outlineMat: THREE.Material
 ): THREE.Group {
   const fan = new THREE.Group();
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.125, 0.08, 24), hubMat);
-  hub.rotation.x = Math.PI / 2;
+  const hubGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.08, 16);
+  hubGeo.rotateX(Math.PI / 2);
+  const hub = createToonMeshWithOutline(hubGeo, hubMat, outlineMat, 1.07);
   fan.add(hub);
 
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.095, 20), rimMat);
-  cap.rotation.x = Math.PI / 2;
-  fan.add(cap);
+  const capGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.095, 14);
+  capGeo.rotateX(Math.PI / 2);
+  fan.add(new THREE.Mesh(capGeo, capMat));
 
-  const bladeGeo = new THREE.BoxGeometry(0.24, 0.075, 0.018);
-  const bladeCount = 7;
+  const bladeGeo = new THREE.BoxGeometry(0.22, 0.09, 0.028);
+  const bladeCount = 6;
   for (let i = 0; i < bladeCount; i++) {
-    const angle = (i / bladeCount) * Math.PI * 2;
     const pivot = new THREE.Group();
-    pivot.rotation.z = angle;
+    pivot.rotation.z = (i / bladeCount) * Math.PI * 2;
     const blade = new THREE.Mesh(bladeGeo, bladeMat);
-    blade.position.set(0.19, 0, 0);
-    blade.rotation.x = 0.52;
+    blade.position.set(0.18, 0, 0);
+    blade.rotation.x = 0.42;
     pivot.add(blade);
     fan.add(pivot);
   }
@@ -468,6 +380,7 @@ function buildTurbineImpeller(
 }
 
 export const VpsMachine3D: React.FC<VpsMachine3DProps> = (props) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const propsRef = useRef<VpsMachine3DProps>(props);
   propsRef.current = props;
@@ -518,51 +431,48 @@ export const VpsMachine3D: React.FC<VpsMachine3DProps> = (props) => {
   ]);
 
   useEffect(() => {
-    const container = mountRef.current;
-    if (!container) return;
+    const mountEl = mountRef.current;
+    const observeEl = containerRef.current;
+    if (!mountEl || !observeEl) return;
 
-    const isSoftwareGl = detectSoftwareGl();
-    const initialTheme = themeRef.current;
-    const width = Math.max(240, container.clientWidth);
-    const height = Math.max(220, container.clientHeight);
+    const width = Math.max(240, mountEl.clientWidth);
+    const height = Math.max(240, mountEl.clientHeight);
 
+    // Lightweight WebGL renderer: alpha transparent, low-power, NoToneMapping for punchy anime colors
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: true,
       alpha: true,
-      powerPreference: 'high-performance',
+      powerPreference: 'low-power',
+      preserveDrawingBuffer: false,
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height, false);
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = false;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.touchAction = 'pan-y';
-    container.appendChild(renderer.domElement);
+    mountEl.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envTarget.texture;
-    pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(32, width / height, 0.1, 40);
-    camera.position.set(3.35, 2.45, 5.45);
+    // Framed cleanly with generous breathing room inside its box (zero clipping or overlap!)
+    const camera = new THREE.PerspectiveCamera(30, width / height, 0.2, 30);
+    camera.position.set(2.45, 2.15, 6.25);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 1.5, 0);
-    controls.enableDamping = !isSoftwareGl;
-    controls.dampingFactor = 0.06;
+    controls.target.set(0, 1.48, 0);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
     controls.enablePan = false;
     controls.enableZoom = false;
-    controls.minPolarAngle = Math.PI * 0.22;
-    controls.maxPolarAngle = Math.PI * 0.49;
-    controls.autoRotate = !isSoftwareGl;
-    controls.autoRotateSpeed = 0.85;
+    controls.minPolarAngle = Math.PI * 0.26;
+    controls.maxPolarAngle = Math.PI * 0.48;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.9;
     controls.update();
 
     let userInteracting = false;
@@ -574,482 +484,356 @@ export const VpsMachine3D: React.FC<VpsMachine3DProps> = (props) => {
     });
     controls.addEventListener('end', () => {
       userInteracting = false;
-      if (!isSoftwareGl) {
-        if (resumeRotateTimer !== null) window.clearTimeout(resumeRotateTimer);
-        resumeRotateTimer = window.setTimeout(() => {
-          if (!userInteracting) controls.autoRotate = true;
-        }, 3200);
-      }
+      if (resumeRotateTimer !== null) window.clearTimeout(resumeRotateTimer);
+      resumeRotateTimer = window.setTimeout(() => {
+        if (!userInteracting) controls.autoRotate = true;
+      }, 2800);
     });
 
-    // Balanced warm/cool studio lighting rig
-    const hemiLight = new THREE.HemisphereLight(0xdce8f7, 0x3b3532, 0.95);
-    scene.add(hemiLight);
-
-    const keyLight = new THREE.DirectionalLight(0xfff5e8, 2.35);
-    keyLight.position.set(4.5, 7.2, 5.2);
-    if (!isSoftwareGl) {
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.width = 1024;
-      keyLight.shadow.mapSize.height = 1024;
-      keyLight.shadow.camera.near = 1;
-      keyLight.shadow.camera.far = 20;
-      keyLight.shadow.camera.left = -3.4;
-      keyLight.shadow.camera.right = 3.4;
-      keyLight.shadow.camera.top = 4.2;
-      keyLight.shadow.camera.bottom = -1.2;
-      keyLight.shadow.bias = -0.0005;
-      keyLight.shadow.normalBias = 0.02;
-    }
+    // Simple 2-light cel-shading rig (virtually zero GPU cost!)
+    const ambientLight = new THREE.AmbientLight(0xffffff, 1.45);
+    scene.add(ambientLight);
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.55);
+    keyLight.position.set(3.5, 5.5, 4.8);
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0xa5c8ff, 0.85);
-    fillLight.position.set(-4.8, 3.2, 2.2);
-    scene.add(fillLight);
-
-    const rimLight = new THREE.DirectionalLight(STATUS_HEX.emerald, 1.35);
-    rimLight.position.set(-1.5, 4.0, -4.8);
-    scene.add(rimLight);
-
-    const chamberLight = new THREE.PointLight(STATUS_HEX.emeraldBright, 2.2, 3.4, 2);
-    chamberLight.position.set(0, 2.35, 0.55);
-    scene.add(chamberLight);
-
-    // Procedural Textures
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const brushedTex = createBrushedMetalTexture();
-    brushedTex.anisotropy = maxAniso;
-    const grilleTex = createLouverGrilleTexture();
-    grilleTex.anisotropy = maxAniso;
-    const contactShadowTex = createContactShadowTexture();
-    const floorRingDarkTex = createFloorRingTexture(true);
-    const floorRingLightTex = createFloorRingTexture(false);
-    floorRingDarkTex.anisotropy = maxAniso;
-    floorRingLightTex.anisotropy = maxAniso;
+    // Lightweight procedural textures
+    const toonMap = createToonGradientMap();
+    const shadowTex = createAnimeShadowTexture();
 
     const oledCanvas = document.createElement('canvas');
-    oledCanvas.width = 682;
+    oledCanvas.width = 680;
     oledCanvas.height = 200;
     const oledTex = new THREE.CanvasTexture(oledCanvas);
     oledTex.colorSpace = THREE.SRGBColorSpace;
-    oledTex.anisotropy = maxAniso;
+    oledTex.minFilter = THREE.LinearFilter;
+    oledTex.magFilter = THREE.LinearFilter;
+    oledTex.generateMipmaps = false;
 
-    // Shared PBR Materials
-    const brushedTitaniumMat = new THREE.MeshPhysicalMaterial({
-      color: 0xbac2ce,
-      map: brushedTex,
-      metalness: 0.9,
-      roughness: 0.24,
-      anisotropy: 0.65,
-      anisotropyRotation: 0,
-      clearcoat: 0.2,
-      clearcoatRoughness: 0.25,
+    // Stylized Anime / Cel-Shaded Materials
+    const outlineMat = new THREE.MeshBasicMaterial({
+      color: 0x1e293b,
+      side: THREE.BackSide,
     });
-    const darkAnodizedMat = new THREE.MeshStandardMaterial({
-      color: 0x1c212c,
-      metalness: 0.72,
-      roughness: 0.36,
+    const bodyPearlMat = new THREE.MeshToonMaterial({
+      color: 0xf1f5f9,
+      gradientMap: toonMap,
     });
-    const matteCoreMat = new THREE.MeshStandardMaterial({
-      color: 0x11151d,
-      metalness: 0.32,
-      roughness: 0.72,
+    const bodySlateMat = new THREE.MeshToonMaterial({
+      color: 0x334155,
+      gradientMap: toonMap,
     });
-    const orangeAccentMat = new THREE.MeshPhysicalMaterial({
-      color: 0xea580c,
-      metalness: 0.78,
-      roughness: 0.22,
-      clearcoat: 0.55,
-      clearcoatRoughness: 0.18,
+    const chassisDarkMat = new THREE.MeshToonMaterial({
+      color: 0x1e293b,
+      gradientMap: toonMap,
     });
-    const copperPipeMat = new THREE.MeshStandardMaterial({
-      color: 0xd97742,
-      metalness: 0.92,
-      roughness: 0.2,
+    const orangeAccentMat = new THREE.MeshToonMaterial({
+      color: 0xf97316,
+      gradientMap: toonMap,
     });
-    const rubberFootMat = new THREE.MeshStandardMaterial({
-      color: 0x14171d,
-      metalness: 0.08,
-      roughness: 0.92,
+    const pipeOrangeMat = new THREE.MeshToonMaterial({
+      color: 0xfb923c,
+      gradientMap: toonMap,
     });
-    const grilleMat = new THREE.MeshStandardMaterial({
-      map: grilleTex,
-      metalness: 0.55,
-      roughness: 0.52,
+    const fanBladeMat = new THREE.MeshToonMaterial({
+      color: 0xe2e8f0,
+      gradientMap: toonMap,
     });
-    const oledMat = new THREE.MeshStandardMaterial({
+    const footMat = new THREE.MeshToonMaterial({
+      color: 0x0f172a,
+      gradientMap: toonMap,
+    });
+
+    // Unwashed crisp screen material (No tone mapping!)
+    const oledMat = new THREE.MeshBasicMaterial({
       map: oledTex,
-      emissiveMap: oledTex,
-      emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.88,
-      roughness: 0.18,
-      metalness: 0.1,
-    });
-    const glassVisorMat = new THREE.MeshPhysicalMaterial({
-      color: 0x1a2638,
-      metalness: 0.05,
-      roughness: 0.08,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
-      transparent: true,
-      opacity: isSoftwareGl ? 0.34 : 0.42,
-      transmission: isSoftwareGl ? 0 : 0.35,
-      thickness: 0.15,
-      ior: 1.5,
-      depthWrite: false,
+      toneMapped: false,
     });
 
-    const crownLedMat = new THREE.MeshStandardMaterial({
+    // Dynamic status accent materials
+    const statusHaloMat = new THREE.MeshBasicMaterial({
       color: STATUS_HEX.emerald,
-      emissive: STATUS_HEX.emerald,
-      emissiveIntensity: 2.2,
-      roughness: 0.2,
-      metalness: 0.1,
+      toneMapped: false,
     });
-    const pipeCollarMat = new THREE.MeshStandardMaterial({
+    const fanRingMat = new THREE.MeshBasicMaterial({
       color: STATUS_HEX.emeraldBright,
-      emissive: STATUS_HEX.emeraldBright,
-      emissiveIntensity: 1.8,
-      roughness: 0.2,
-      metalness: 0.3,
+      toneMapped: false,
+    });
+    const pipeRingMat = new THREE.MeshBasicMaterial({
+      color: STATUS_HEX.emeraldBright,
+      toneMapped: false,
     });
     const bladeLedMats = [
-      new THREE.MeshStandardMaterial({ color: STATUS_HEX.emerald, emissive: STATUS_HEX.emerald, emissiveIntensity: 2.0, roughness: 0.25 }),
-      new THREE.MeshStandardMaterial({ color: STATUS_HEX.emerald, emissive: STATUS_HEX.emerald, emissiveIntensity: 2.0, roughness: 0.25 }),
-      new THREE.MeshStandardMaterial({ color: STATUS_HEX.emerald, emissive: STATUS_HEX.emerald, emissiveIntensity: 2.0, roughness: 0.25 }),
-      new THREE.MeshStandardMaterial({ color: STATUS_HEX.emerald, emissive: STATUS_HEX.emerald, emissiveIntensity: 2.0, roughness: 0.25 }),
+      new THREE.MeshBasicMaterial({ color: STATUS_HEX.emerald, toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: STATUS_HEX.emerald, toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: STATUS_HEX.emerald, toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: STATUS_HEX.emerald, toneMapped: false }),
     ];
-    const fanRimMat = new THREE.MeshStandardMaterial({
-      color: STATUS_HEX.emeraldBright,
-      emissive: STATUS_HEX.emeraldBright,
-      emissiveIntensity: 1.5,
-      roughness: 0.2,
-      metalness: 0.4,
-    });
 
-    // Grounded Stage (contact shadow + telemetry floor ring)
-    const shadowPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.9, 4.9),
-      new THREE.MeshBasicMaterial({
-        map: contactShadowTex,
-        transparent: true,
-        depthWrite: false,
-        opacity: initialTheme === 'light' ? 0.55 : 0.72,
-      })
-    );
-    shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.y = 0.004;
-    scene.add(shadowPlane);
-
-    const floorRingMat = new THREE.MeshBasicMaterial({
-      map: initialTheme === 'light' ? floorRingLightTex : floorRingDarkTex,
+    // Flat crisp anime ground shadow sitting directly under the machine
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
       transparent: true,
       depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      opacity: 0.9,
     });
-    const floorRing = new THREE.Mesh(new THREE.PlaneGeometry(4.25, 4.25), floorRingMat);
-    floorRing.rotation.x = -Math.PI / 2;
-    floorRing.position.y = 0.008;
-    scene.add(floorRing);
+    const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.15, 2.35), shadowMat);
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.position.y = 0.005;
+    scene.add(shadowPlane);
 
-    // MasterFX VPS Quantum-Blade Tower Group (bottom-center pivot at y = 0)
+    // MasterFX Anime Mecha VPS Tower (bottom-center grounded at y = 0)
     const machine = new THREE.Group();
     scene.add(machine);
 
-    // 1. Isolation feet (flush at y = 0)
-    const footGeo = new THREE.CylinderGeometry(0.14, 0.17, 0.09, 20);
-    const footPositions: Array<[number, number]> = [
-      [-0.84, -0.58],
-      [0.84, -0.58],
-      [-0.84, 0.58],
-      [0.84, 0.58],
+    // 1. Chunky rubber isolation feet
+    const footGeo = new THREE.CylinderGeometry(0.15, 0.18, 0.1, 14);
+    const footCoords: Array<[number, number]> = [
+      [-0.78, -0.52],
+      [0.78, -0.52],
+      [-0.78, 0.52],
+      [0.78, 0.52],
     ];
-    for (const [fx, fz] of footPositions) {
-      const foot = new THREE.Mesh(footGeo, rubberFootMat);
-      foot.position.set(fx, 0.045, fz);
-      foot.castShadow = !isSoftwareGl;
+    for (const [fx, fz] of footCoords) {
+      const foot = createToonMeshWithOutline(footGeo, footMat, outlineMat, 1.08);
+      foot.position.set(fx, 0.05, fz);
       machine.add(foot);
     }
 
-    // 2. Beveled pedestal plinth deck
-    const plinthShape = createRoundedRectShape(2.26, 1.66, 0.22);
+    // 2. Chunky Base Plinth
+    const plinthShape = createRoundedRectShape(2.14, 1.56, 0.22);
     const plinthGeo = new THREE.ExtrudeGeometry(plinthShape, {
-      depth: 0.14,
-      bevelEnabled: true,
-      bevelThickness: 0.035,
-      bevelSize: 0.035,
-      bevelSegments: 3,
-    });
-    plinthGeo.rotateX(Math.PI / 2);
-    const plinth = new THREE.Mesh(plinthGeo, darkAnodizedMat);
-    plinth.position.y = 0.265;
-    plinth.castShadow = !isSoftwareGl;
-    plinth.receiveShadow = !isSoftwareGl;
-    machine.add(plinth);
-
-    // Underglow rim collar around plinth
-    const underglowGeo = new THREE.ExtrudeGeometry(createRoundedRectShape(2.14, 1.54, 0.18), {
-      depth: 0.025,
-      bevelEnabled: false,
-    });
-    underglowGeo.rotateX(Math.PI / 2);
-    const underglow = new THREE.Mesh(underglowGeo, crownLedMat);
-    underglow.position.y = 0.292;
-    machine.add(underglow);
-
-    // 3. Recessed matte graphite core tower
-    const coreMesh = new THREE.Mesh(new THREE.BoxGeometry(1.78, 2.38, 1.18), matteCoreMat);
-    coreMesh.position.set(0, 1.48, 0);
-    coreMesh.castShadow = !isSoftwareGl;
-    coreMesh.receiveShadow = !isSoftwareGl;
-    machine.add(coreMesh);
-
-    // 4. Sculpted brushed titanium side pillars (4 vertical corner frames)
-    const pillarShape = createRoundedRectShape(0.24, 1.38, 0.08);
-    const pillarGeo = new THREE.ExtrudeGeometry(pillarShape, {
-      depth: 2.52,
+      depth: 0.18,
       bevelEnabled: true,
       bevelThickness: 0.03,
-      bevelSize: 0.025,
-      bevelSegments: 3,
+      bevelSize: 0.03,
+      bevelSegments: 2,
+    });
+    plinthGeo.rotateX(Math.PI / 2);
+    const plinth = createToonMeshWithOutline(plinthGeo, chassisDarkMat, outlineMat, 1.028);
+    plinth.position.y = 0.28;
+    machine.add(plinth);
+
+    // Status underglow rim bar right above plinth
+    const baseGlowShape = createRoundedRectShape(2.04, 1.46, 0.18);
+    const baseGlowGeo = new THREE.ExtrudeGeometry(baseGlowShape, {
+      depth: 0.038,
+      bevelEnabled: false,
+    });
+    baseGlowGeo.rotateX(Math.PI / 2);
+    const baseGlow = new THREE.Mesh(baseGlowGeo, statusHaloMat);
+    baseGlow.position.y = 0.32;
+    machine.add(baseGlow);
+
+    // 3. Core chassis body (dark slate inside pearl armor)
+    const coreGeo = new THREE.BoxGeometry(1.76, 2.26, 1.12);
+    const core = createToonMeshWithOutline(coreGeo, chassisDarkMat, outlineMat, 1.024);
+    core.position.set(0, 1.45, 0);
+    machine.add(core);
+
+    // 4. Sculpted Pearl-White Anime Side Armor Pillars
+    const pillarShape = createRoundedRectShape(0.26, 1.32, 0.09);
+    const pillarGeo = new THREE.ExtrudeGeometry(pillarShape, {
+      depth: 2.34,
+      bevelEnabled: true,
+      bevelThickness: 0.028,
+      bevelSize: 0.024,
+      bevelSegments: 2,
     });
     pillarGeo.rotateX(Math.PI / 2);
-    const leftPillar = new THREE.Mesh(pillarGeo, brushedTitaniumMat);
-    leftPillar.position.set(-0.98, 2.74, 0);
-    leftPillar.castShadow = !isSoftwareGl;
-    leftPillar.receiveShadow = !isSoftwareGl;
+    const leftPillar = createToonMeshWithOutline(pillarGeo, bodyPearlMat, outlineMat, 1.03);
+    leftPillar.position.set(-0.96, 2.63, 0);
     machine.add(leftPillar);
 
-    const rightPillar = new THREE.Mesh(pillarGeo, brushedTitaniumMat);
-    rightPillar.position.set(0.98, 2.74, 0);
-    rightPillar.castShadow = !isSoftwareGl;
-    rightPillar.receiveShadow = !isSoftwareGl;
+    const rightPillar = createToonMeshWithOutline(pillarGeo, bodyPearlMat, outlineMat, 1.03);
+    rightPillar.position.set(0.96, 2.63, 0);
     machine.add(rightPillar);
 
-    // Signature MasterFX orange anodized corner bevel trim strips
-    const trimGeo = new THREE.BoxGeometry(0.038, 2.42, 0.045);
-    const trimCoords: Array<[number, number]> = [
-      [-1.12, 0.65],
-      [1.12, 0.65],
-      [-1.12, -0.65],
-      [1.12, -0.65],
+    // Bold orange corner accent stripes (MasterFX signature!)
+    const stripGeo = new THREE.BoxGeometry(0.055, 2.22, 0.055);
+    const stripCoords: Array<[number, number]> = [
+      [-1.08, 0.62],
+      [1.08, 0.62],
+      [-1.08, -0.62],
+      [1.08, -0.62],
     ];
-    for (const [tx, tz] of trimCoords) {
-      const trim = new THREE.Mesh(trimGeo, orangeAccentMat);
-      trim.position.set(tx, 1.48, tz);
-      machine.add(trim);
+    for (const [sx, sz] of stripCoords) {
+      const strip = new THREE.Mesh(stripGeo, orangeAccentMat);
+      strip.position.set(sx, 1.46, sz);
+      machine.add(strip);
     }
 
-    // 5. Four Hot-Swap Compute Blade Bays (lower half: y = 0.46 .. 1.36)
-    const bladeBayGeo = new THREE.BoxGeometry(1.66, 0.22, 0.14);
-    const handleGeo = new THREE.BoxGeometry(0.32, 0.042, 0.055);
-    const ledStripGeo = new THREE.BoxGeometry(0.72, 0.024, 0.025);
+    // 5. Four Hot-Swap Compute Blades (clean crisp anime slots: y = 0.48 .. 1.32)
+    const bladeGeo = new THREE.BoxGeometry(1.64, 0.19, 0.12);
+    const latchGeo = new THREE.BoxGeometry(0.3, 0.055, 0.05);
+    const ventGeo = new THREE.BoxGeometry(0.96, 0.028, 0.02);
+    const ledGeo = new THREE.BoxGeometry(0.96, 0.036, 0.028);
 
     for (let i = 0; i < 4; i++) {
-      const by = 0.46 + i * 0.265;
-      const blade = new THREE.Mesh(bladeBayGeo, darkAnodizedMat);
-      blade.position.set(0, by, 0.56);
-      blade.castShadow = !isSoftwareGl;
+      const by = 0.48 + i * 0.245;
+      const blade = createToonMeshWithOutline(bladeGeo, bodySlateMat, outlineMat, 1.028);
+      blade.position.set(0, by, 0.55);
       machine.add(blade);
 
-      // Louver intake face
-      const grille = new THREE.Mesh(new THREE.PlaneGeometry(1.06, 0.15), grilleMat);
-      grille.position.set(0.24, by, 0.632);
-      machine.add(grille);
+      // Cute chunky pull handle latch
+      const latch = createToonMeshWithOutline(
+        latchGeo,
+        i === 0 ? orangeAccentMat : bodyPearlMat,
+        outlineMat,
+        1.06
+      );
+      latch.position.set(-0.56, by, 0.62);
+      machine.add(latch);
 
-      // Pull latch handle on left
-      const handle = new THREE.Mesh(handleGeo, i === 0 ? orangeAccentMat : brushedTitaniumMat);
-      handle.position.set(-0.56, by, 0.648);
-      machine.add(handle);
+      // Top dark louver slot
+      const vent = new THREE.Mesh(ventGeo, footMat);
+      vent.position.set(0.24, by + 0.035, 0.615);
+      machine.add(vent);
 
-      // Subsystem status LED bar across bottom bevel of each blade
-      const led = new THREE.Mesh(ledStripGeo, bladeLedMats[i]);
-      led.position.set(0.24, by - 0.09, 0.632);
+      // Vibrant subsystem LED bar
+      const led = new THREE.Mesh(ledGeo, bladeLedMats[i]);
+      led.position.set(0.24, by - 0.048, 0.616);
       machine.add(led);
     }
 
-    // 6. Middle Band: Recessed Angled OLED Telemetry Console (y = 1.42 .. 1.92)
-    const oledMount = new THREE.Group();
-    oledMount.position.set(0, 1.67, 0.61);
-    oledMount.rotation.x = -0.1;
-    machine.add(oledMount);
+    // 6. Middle Band: Crisp Unwashed OLED Telemetry Console (y = 1.40 .. 1.92)
+    const oledBezelGeo = new THREE.BoxGeometry(1.66, 0.52, 0.09);
+    const oledBezel = createToonMeshWithOutline(oledBezelGeo, footMat, outlineMat, 1.028);
+    oledBezel.position.set(0, 1.66, 0.58);
+    machine.add(oledBezel);
 
-    const bezel = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.5, 0.08), darkAnodizedMat);
-    oledMount.add(bezel);
-    const oledPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.44), oledMat);
-    oledPlane.position.z = 0.042;
-    oledMount.add(oledPlane);
+    const oledScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.56, 0.46), oledMat);
+    oledScreen.position.set(0, 1.66, 0.632);
+    machine.add(oledScreen);
 
-    // Orange top trim accent bar on OLED bezel
-    const bezelTrim = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.022, 0.092), orangeAccentMat);
-    bezelTrim.position.set(0, 0.258, 0.004);
-    oledMount.add(bezelTrim);
+    // Little orange brow tab above screen
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.032, 0.1), orangeAccentMat);
+    brow.position.set(0, 1.925, 0.585);
+    machine.add(brow);
 
-    // 7. Upper Chamber: Twin Exposed Cooling Turbines + Smoked Glass Visor (y = 1.99 .. 2.71)
-    const cavityBack = new THREE.Mesh(new THREE.PlaneGeometry(1.62, 0.72), matteCoreMat);
-    cavityBack.position.set(0, 2.35, 0.44);
-    machine.add(cavityBack);
+    // 7. Upper Cooling Chamber: BRIGHT EXPOSED Twin Anime Turbines (NO opaque glass!)
+    const recessBack = new THREE.Mesh(new THREE.PlaneGeometry(1.62, 0.66), bodySlateMat);
+    recessBack.position.set(0, 2.31, 0.49);
+    machine.add(recessBack);
 
-    // Turbine shroud rings
-    const shroudGeo = new THREE.TorusGeometry(0.27, 0.026, 12, 32);
-    const leftShroud = new THREE.Mesh(shroudGeo, fanRimMat);
-    leftShroud.position.set(-0.39, 2.35, 0.52);
+    const shroudGeo = new THREE.TorusGeometry(0.25, 0.034, 10, 24);
+    const leftShroud = new THREE.Mesh(shroudGeo, fanRingMat);
+    leftShroud.position.set(-0.39, 2.31, 0.55);
     machine.add(leftShroud);
 
-    const rightShroud = new THREE.Mesh(shroudGeo, fanRimMat);
-    rightShroud.position.set(0.39, 2.35, 0.52);
+    const rightShroud = new THREE.Mesh(shroudGeo, fanRingMat);
+    rightShroud.position.set(0.39, 2.31, 0.55);
     machine.add(rightShroud);
 
-    const leftFan = buildTurbineImpeller(darkAnodizedMat, brushedTitaniumMat, fanRimMat);
-    leftFan.scale.setScalar(0.88);
-    leftFan.position.set(-0.39, 2.35, 0.51);
+    const leftFan = buildAnimeFan(chassisDarkMat, fanBladeMat, orangeAccentMat, outlineMat);
+    leftFan.scale.setScalar(0.86);
+    leftFan.position.set(-0.39, 2.31, 0.54);
     machine.add(leftFan);
 
-    const rightFan = buildTurbineImpeller(darkAnodizedMat, brushedTitaniumMat, fanRimMat);
-    rightFan.scale.setScalar(0.88);
-    rightFan.position.set(0.39, 2.35, 0.51);
+    const rightFan = buildAnimeFan(chassisDarkMat, fanBladeMat, orangeAccentMat, outlineMat);
+    rightFan.scale.setScalar(0.86);
+    rightFan.position.set(0.39, 2.31, 0.54);
     machine.add(rightFan);
 
-    // Smoked optical glass security visor in front of turbines
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.72, 0.036), glassVisorMat);
-    visor.position.set(0, 2.35, 0.63);
-    visor.renderOrder = 4;
-    machine.add(visor);
+    // Clean slender horizontal anime safety bars across fan bay (lets fans shine!)
+    const guardGeo = new THREE.BoxGeometry(1.64, 0.022, 0.022);
+    const topGuard = new THREE.Mesh(guardGeo, bodyPearlMat);
+    topGuard.position.set(0, 2.49, 0.63);
+    machine.add(topGuard);
 
-    // 7. Side Heat-Sink Fin Stack (InstancedMesh for crisp silhouette & low draw calls)
-    const finGeo = new THREE.BoxGeometry(0.08, 0.035, 0.86);
-    const finsPerSide = 22;
-    const finMesh = new THREE.InstancedMesh(finGeo, brushedTitaniumMat, finsPerSide * 2);
-    let finIdx = 0;
-    for (let side of [-1, 1]) {
-      for (let i = 0; i < finsPerSide; i++) {
-        _dummy.position.set(side * 1.135, 0.52 + i * 0.095, 0);
-        _dummy.rotation.set(0, 0, 0);
-        _dummy.scale.set(1, 1, 1);
-        _dummy.updateMatrix();
-        finMesh.setMatrixAt(finIdx++, _dummy.matrix);
-      }
-    }
-    finMesh.instanceMatrix.needsUpdate = true;
-    finMesh.computeBoundingSphere();
-    machine.add(finMesh);
+    const botGuard = new THREE.Mesh(guardGeo, bodyPearlMat);
+    botGuard.position.set(0, 2.13, 0.63);
+    machine.add(botGuard);
 
-    // 8. Curved Liquid-Cooling Manifold Tubes (TubeGeometry) arching on both flanks
+    // 8. Stylized Anime Side Cooling Conduits (chunky bright orange tubes + glowing rings)
     for (const side of [-1, 1]) {
       const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.72, 2.74, 0.14),
-        new THREE.Vector3(side * 1.05, 2.92, 0.06),
-        new THREE.Vector3(side * 1.27, 2.35, -0.04),
-        new THREE.Vector3(side * 1.25, 1.08, -0.06),
-        new THREE.Vector3(side * 1.04, 0.58, -0.08),
+        new THREE.Vector3(side * 0.72, 2.66, 0.06),
+        new THREE.Vector3(side * 1.12, 2.8, 0.02),
+        new THREE.Vector3(side * 1.24, 2.15, -0.02),
+        new THREE.Vector3(side * 1.24, 0.96, -0.02),
+        new THREE.Vector3(side * 1.0, 0.52, -0.02),
       ]);
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.042, 12, false), copperPipeMat);
+      const tubeGeo = new THREE.TubeGeometry(curve, 18, 0.048, 8, false);
+      const tube = createToonMeshWithOutline(tubeGeo, pipeOrangeMat, outlineMat, 1.08);
       machine.add(tube);
 
-      // Glowing thermal collar rings around manifolds
-      for (const cy of [2.15, 1.5, 0.85]) {
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.014, 10, 20), pipeCollarMat);
+      for (const cy of [2.0, 1.45, 0.9]) {
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.018, 8, 16), pipeRingMat);
         collar.rotation.x = Math.PI / 2;
-        collar.position.set(side * 1.26, cy, -0.05);
+        collar.position.set(side * 1.24, cy, -0.02);
         machine.add(collar);
       }
     }
 
-    // 9. Rear Radiator / Exhaust Grille Panel (looks awesome when rotated 360°!)
-    const rearGrille = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 2.08), grilleMat);
-    rearGrille.position.set(0, 1.48, -0.595);
-    rearGrille.rotation.y = Math.PI;
-    machine.add(rearGrille);
+    // 9. Clean Rear Cooling Panel (so 360° spin looks great too!)
+    const rearPanelGeo = new THREE.BoxGeometry(1.48, 1.98, 0.04);
+    const rearPanel = createToonMeshWithOutline(rearPanelGeo, bodySlateMat, outlineMat, 1.02);
+    rearPanel.position.set(0, 1.45, -0.57);
+    machine.add(rearPanel);
 
-    const rearFan = buildTurbineImpeller(darkAnodizedMat, brushedTitaniumMat, fanRimMat);
-    rearFan.position.set(0, 1.88, -0.62);
+    const rearFanShroud = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.036, 10, 24), fanRingMat);
+    rearFanShroud.position.set(0, 1.78, -0.61);
+    machine.add(rearFanShroud);
+
+    const rearFan = buildAnimeFan(chassisDarkMat, fanBladeMat, orangeAccentMat, outlineMat);
+    rearFan.scale.setScalar(1.22);
+    rearFan.position.set(0, 1.78, -0.6);
     rearFan.rotation.y = Math.PI;
     machine.add(rearFan);
 
-    // 10. Sculpted Top Crown Cap + 360° Status Halo Ring
-    const crownShape = createRoundedRectShape(2.18, 1.52, 0.2);
+    // 10. Sculpted Anime Top Crown Cap + Chunky Status Halo + MasterFX Orange Ears/Crest
+    const crownShape = createRoundedRectShape(2.06, 1.48, 0.22);
     const crownGeo = new THREE.ExtrudeGeometry(crownShape, {
-      depth: 0.14,
+      depth: 0.16,
       bevelEnabled: true,
-      bevelThickness: 0.04,
-      bevelSize: 0.035,
-      bevelSegments: 3,
+      bevelThickness: 0.03,
+      bevelSize: 0.03,
+      bevelSegments: 2,
     });
     crownGeo.rotateX(Math.PI / 2);
-    const crown = new THREE.Mesh(crownGeo, darkAnodizedMat);
-    crown.position.y = 2.94;
-    crown.castShadow = !isSoftwareGl;
+    const crown = createToonMeshWithOutline(crownGeo, bodyPearlMat, outlineMat, 1.028);
+    crown.position.y = 2.83;
     machine.add(crown);
 
-    // Glowing recessed crown status halo ring
     const crownHalo = new THREE.Mesh(
-      new THREE.TorusGeometry(0.62, 0.028, 14, 56),
-      crownLedMat
+      new THREE.TorusGeometry(0.56, 0.036, 10, 32),
+      statusHaloMat
     );
     crownHalo.rotation.x = Math.PI / 2;
-    crownHalo.position.set(0, 2.985, 0);
+    crownHalo.position.set(0, 2.88, 0);
     machine.add(crownHalo);
 
-    // Sculpted inner machined dome hub + MasterFX orange chevron crest
-    const crownHub = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.46, 0.54, 0.12, 32),
-      brushedTitaniumMat
-    );
-    crownHub.position.set(0, 3.01, 0);
-    machine.add(crownHub);
+    const domeGeo = new THREE.CylinderGeometry(0.38, 0.46, 0.14, 18);
+    const dome = createToonMeshWithOutline(domeGeo, chassisDarkMat, outlineMat, 1.05);
+    dome.position.set(0, 2.91, 0);
+    machine.add(dome);
 
-    const crestLeft = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.1), orangeAccentMat);
-    crestLeft.position.set(-0.1, 3.09, 0.04);
+    // Cute bold orange chevron antenna crest on top
+    const crestLeft = createToonMeshWithOutline(
+      new THREE.BoxGeometry(0.32, 0.075, 0.1),
+      orangeAccentMat,
+      outlineMat,
+      1.07
+    );
+    crestLeft.position.set(-0.11, 3.04, 0);
     crestLeft.rotation.z = 0.42;
     machine.add(crestLeft);
 
-    const crestRight = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.1), orangeAccentMat);
-    crestRight.position.set(0.1, 3.09, -0.04);
+    const crestRight = createToonMeshWithOutline(
+      new THREE.BoxGeometry(0.32, 0.075, 0.1),
+      orangeAccentMat,
+      outlineMat,
+      1.07
+    );
+    crestRight.position.set(0.11, 3.04, 0);
     crestRight.rotation.z = -0.42;
     machine.add(crestRight);
 
-    // 11. Chassis Hex Bolts (InstancedMesh)
-    const boltGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.028, 6);
-    boltGeo.rotateX(Math.PI / 2);
-    const boltPositions: Array<[number, number, number]> = [
-      [-0.98, 2.66, 0.72],
-      [0.98, 2.66, 0.72],
-      [-0.98, 0.36, 0.72],
-      [0.98, 0.36, 0.72],
-      [-0.98, 1.5, 0.72],
-      [0.98, 1.5, 0.72],
-      [-0.98, 2.66, -0.72],
-      [0.98, 2.66, -0.72],
-      [-0.98, 0.36, -0.72],
-      [0.98, 0.36, -0.72],
-      [-0.98, 1.5, -0.72],
-      [0.98, 1.5, -0.72],
-    ];
-    const bolts = new THREE.InstancedMesh(boltGeo, brushedTitaniumMat, boltPositions.length);
-    boltPositions.forEach(([x, y, z], idx) => {
-      _dummy.position.set(x, y, z);
-      _dummy.rotation.set(0, 0, 0);
-      _dummy.scale.set(1, 1, 1);
-      _dummy.updateMatrix();
-      bolts.setMatrixAt(idx, _dummy.matrix);
-    });
-    bolts.instanceMatrix.needsUpdate = true;
-    bolts.computeBoundingSphere();
-    machine.add(bolts);
-
-    // 12. Orbiting Data-Flow Pips around the base ring (InstancedMesh)
-    const pipCount = 12;
-    const pipMat = new THREE.MeshBasicMaterial({ color: STATUS_HEX.emeraldBright });
-    const pipMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.036, 0), pipMat, pipCount);
-    pipMesh.frustumCulled = false;
-    scene.add(pipMesh);
-
-    // Dynamic State Machine
-    let targetFanSpeed = 3.2;
-    let currentFanSpeed = 3.2;
-    let targetCrownHex: number = STATUS_HEX.emerald;
+    // Dynamic State Values
+    let targetFanSpeed = 3.0;
+    let currentFanSpeed = 3.0;
+    let targetStatusHex: number = STATUS_HEX.emerald;
     let targetPipeHex: number = STATUS_HEX.emeraldBright;
     let targetBladeHexes: number[] = [
       STATUS_HEX.emerald,
@@ -1057,34 +841,16 @@ export const VpsMachine3D: React.FC<VpsMachine3DProps> = (props) => {
       STATUS_HEX.emerald,
       STATUS_HEX.emerald,
     ];
-    let targetPipHex: number = STATUS_HEX.emeraldBright;
-    let pipsActive = true;
 
     const applyTheme = (mode: ThemeMode) => {
       if (mode === 'light') {
-        hemiLight.color.setHex(0xeef4fb);
-        hemiLight.groundColor.setHex(0x8891a0);
-        hemiLight.intensity = 1.05;
-        (shadowPlane.material as THREE.MeshBasicMaterial).opacity = 0.52;
-        floorRingMat.map = floorRingLightTex;
-        floorRingMat.needsUpdate = true;
-        brushedTitaniumMat.color.setHex(0xb8c1ce);
-      } else if (mode === 'black') {
-        hemiLight.color.setHex(0xc8daf0);
-        hemiLight.groundColor.setHex(0x161920);
-        hemiLight.intensity = 0.85;
-        (shadowPlane.material as THREE.MeshBasicMaterial).opacity = 0.78;
-        floorRingMat.map = floorRingDarkTex;
-        floorRingMat.needsUpdate = true;
-        brushedTitaniumMat.color.setHex(0xc8d0db);
+        outlineMat.color.setHex(0x1e293b);
+        bodyPearlMat.color.setHex(0xf1f5f9);
+        shadowMat.opacity = 0.9;
       } else {
-        hemiLight.color.setHex(0xd4e2f4);
-        hemiLight.groundColor.setHex(0x232834);
-        hemiLight.intensity = 0.92;
-        (shadowPlane.material as THREE.MeshBasicMaterial).opacity = 0.7;
-        floorRingMat.map = floorRingDarkTex;
-        floorRingMat.needsUpdate = true;
-        brushedTitaniumMat.color.setHex(0xc2cbd7);
+        outlineMat.color.setHex(0x05070c);
+        bodyPearlMat.color.setHex(0xdbe4f0);
+        shadowMat.opacity = 0.45;
       }
     };
 
@@ -1094,32 +860,24 @@ export const VpsMachine3D: React.FC<VpsMachine3DProps> = (props) => {
       oledTex.needsUpdate = true;
 
       if (state === 'optimal') {
-        targetCrownHex = STATUS_HEX.emerald;
+        targetStatusHex = STATUS_HEX.emerald;
         targetPipeHex = STATUS_HEX.emeraldBright;
-        targetPipHex = STATUS_HEX.emeraldBright;
-        pipsActive = true;
       } else if (state === 'warning') {
-        targetCrownHex = p.hasExecutionError ? STATUS_HEX.orange : STATUS_HEX.amber;
+        targetStatusHex = p.hasExecutionError ? STATUS_HEX.orange : STATUS_HEX.amber;
         targetPipeHex = STATUS_HEX.amber;
-        targetPipHex = STATUS_HEX.amber;
-        pipsActive = p.vpsRunning;
       } else if (state === 'error') {
-        targetCrownHex = STATUS_HEX.crimson;
+        targetStatusHex = STATUS_HEX.crimson;
         targetPipeHex = STATUS_HEX.crimson;
-        targetPipHex = STATUS_HEX.crimson;
-        pipsActive = false;
       } else {
-        targetCrownHex = STATUS_HEX.slate;
+        targetStatusHex = STATUS_HEX.slate;
         targetPipeHex = STATUS_HEX.slate;
-        targetPipHex = STATUS_HEX.slate;
-        pipsActive = false;
       }
 
       const cpuNorm =
         typeof p.cpuUsagePct === 'number' && Number.isFinite(p.cpuUsagePct)
           ? Math.max(0, Math.min(1, p.cpuUsagePct / 100))
           : 0.25;
-      targetFanSpeed = p.vpsRunning ? 2.4 + cpuNorm * 7.2 : 0;
+      targetFanSpeed = p.vpsRunning ? 2.6 + cpuNorm * 5.8 : 0;
 
       targetBladeHexes = [
         p.vpsRunning ? STATUS_HEX.emerald : STATUS_HEX.crimson,
@@ -1139,136 +897,106 @@ export const VpsMachine3D: React.FC<VpsMachine3DProps> = (props) => {
             : STATUS_HEX.emeraldBright
           : STATUS_HEX.slate,
       ];
+
+      // Immediately snap LEDs on prop change so even while paused it's visually accurate
+      statusHaloMat.color.setHex(targetStatusHex);
+      fanRingMat.color.setHex(targetPipeHex);
+      pipeRingMat.color.setHex(targetPipeHex);
+      for (let i = 0; i < 4; i++) {
+        bladeLedMats[i].color.setHex(targetBladeHexes[i]);
+      }
+      renderer.render(scene, camera);
     };
 
     updateVisualStateRef.current = applyVpsProps;
     updateThemeRef.current = applyTheme;
 
-    applyTheme(initialTheme);
+    applyTheme(themeRef.current);
     applyVpsProps(propsRef.current);
 
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
-
-    // ResizeObserver for crisp responsive scaling
+    // Responsive ResizeObserver
     const resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
       const w = Math.max(240, Math.round(entry.contentRect.width));
-      const h = Math.max(220, Math.round(entry.contentRect.height));
+      const h = Math.max(240, Math.round(entry.contentRect.height));
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
+      renderer.render(scene, camera);
     });
-    resizeObserver.observe(container);
+    resizeObserver.observe(mountEl);
 
-    // Animation loop with software-WebGL pacing & zero GC
-    let frameId = 0;
+    // Auto-pause animation when scrolled off-screen or tab is hidden (0% CPU/GPU idle!)
+    let isVisible = true;
+    let isTabActive = !document.hidden;
     let disposed = false;
+    let rafId = 0;
     let lastTs = performance.now();
-    let elapsed = 0;
 
-    const afterDraw = (cb: () => void) => {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      if (!gl || typeof gl.fenceSync !== 'function') {
-        frameId = window.setTimeout(cb, 80);
-        return;
+    const startLoop = () => {
+      if (disposed || rafId !== 0 || !isVisible || !isTabActive) return;
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
       }
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (disposed) {
-          if (sync) gl.deleteSync(sync);
-          return;
-        }
-        const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (status === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 6);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
-        }
-      };
-      frameId = window.setTimeout(poll, 6);
     };
 
     const tick = () => {
-      if (disposed) return;
+      rafId = 0;
+      if (disposed || !isVisible || !isTabActive) return;
       const now = performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
-      elapsed += dt;
 
       controls.update();
 
-      // Smoothly damp fan speed to match live CPU / running state
-      currentFanSpeed = THREE.MathUtils.damp(currentFanSpeed, targetFanSpeed, 2.5, dt);
+      // Smooth fan spin reflecting live CPU/running state
+      currentFanSpeed = THREE.MathUtils.damp(currentFanSpeed, targetFanSpeed, 3.0, dt);
       leftFan.rotation.z -= currentFanSpeed * dt;
       rightFan.rotation.z += currentFanSpeed * dt;
-      rearFan.rotation.z -= currentFanSpeed * 0.8 * dt;
+      rearFan.rotation.z -= currentFanSpeed * 0.75 * dt;
 
-      // Subtle breathing pulse on LED halo (gentle hardware power signature)
-      const pulse = targetFanSpeed > 0 ? 0.88 + Math.sin(elapsed * 2.4) * 0.18 : 0.45;
-      _targetColor.setHex(targetCrownHex);
-      crownLedMat.color.lerp(_targetColor, 1 - Math.exp(-4 * dt));
-      crownLedMat.emissive.lerp(_targetColor, 1 - Math.exp(-4 * dt));
-      crownLedMat.emissiveIntensity = (targetFanSpeed > 0 ? 1.9 : 0.65) * pulse;
-      rimLight.color.lerp(_targetColor, 1 - Math.exp(-3 * dt));
-
-      _targetColor.setHex(targetPipeHex);
-      pipeCollarMat.color.lerp(_targetColor, 1 - Math.exp(-4 * dt));
-      pipeCollarMat.emissive.lerp(_targetColor, 1 - Math.exp(-4 * dt));
-      pipeCollarMat.emissiveIntensity = (targetFanSpeed > 0 ? 1.55 : 0.4) * pulse;
-
-      fanRimMat.color.lerp(_targetColor, 1 - Math.exp(-4 * dt));
-      fanRimMat.emissive.lerp(_targetColor, 1 - Math.exp(-4 * dt));
-      chamberLight.color.lerp(_targetColor, 1 - Math.exp(-4 * dt));
-      chamberLight.intensity = targetFanSpeed > 0 ? 2.0 * pulse : 0.2;
-
-      for (let i = 0; i < 4; i++) {
-        _targetColor.setHex(targetBladeHexes[i]);
-        bladeLedMats[i].color.lerp(_targetColor, 1 - Math.exp(-5 * dt));
-        bladeLedMats[i].emissive.lerp(_targetColor, 1 - Math.exp(-5 * dt));
-        bladeLedMats[i].emissiveIntensity = targetFanSpeed > 0 ? 1.7 + (i === 2 ? Math.sin(elapsed * 5) * 0.35 : 0) : 0.6;
-      }
-
-      // Orbiting telemetry data pips along the floor ring
-      _tempColor.setHex(targetPipHex);
-      pipMat.color.lerp(_tempColor, 1 - Math.exp(-4 * dt));
-      const orbitRadius = 1.76;
-      for (let i = 0; i < pipCount; i++) {
-        const angle = (i / pipCount) * Math.PI * 2 + elapsed * (pipsActive ? 0.45 : 0);
-        const yOff = pipsActive ? 0.08 + Math.sin(elapsed * 2.2 + i * 0.8) * 0.045 : -2;
-        _dummy.position.set(Math.cos(angle) * orbitRadius, yOff, Math.sin(angle) * orbitRadius);
-        _dummy.rotation.set(elapsed + i, elapsed * 0.7, 0);
-        const s = pipsActive ? 0.85 + Math.sin(elapsed * 3 + i) * 0.25 : 0.001;
-        _dummy.scale.set(s, s, s);
-        _dummy.updateMatrix();
-        pipMesh.setMatrixAt(i, _dummy.matrix);
-      }
-      pipMesh.instanceMatrix.needsUpdate = true;
+      // Soft color transition for status LEDs
+      _targetColor.setHex(targetStatusHex);
+      statusHaloMat.color.lerp(_targetColor, 1 - Math.exp(-5 * dt));
 
       renderer.render(scene, camera);
-
-      if (isSoftwareGl) afterDraw(tick);
-      else frameId = requestAnimationFrame(tick);
+      rafId = requestAnimationFrame(tick);
     };
 
-    if (isSoftwareGl) {
-      renderer.render(scene, camera);
-      afterDraw(tick);
-    } else {
-      frameId = requestAnimationFrame(tick);
-    }
+    const intersectionObserver = new IntersectionObserver(
+      (entries) => {
+        isVisible = Boolean(entries[0]?.isIntersecting);
+        if (isVisible && isTabActive) startLoop();
+        else stopLoop();
+      },
+      { threshold: 0.05 }
+    );
+    intersectionObserver.observe(observeEl);
+
+    const onVisibilityChange = () => {
+      isTabActive = !document.hidden;
+      if (isVisible && isTabActive) startLoop();
+      else stopLoop();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    startLoop();
 
     return () => {
       disposed = true;
+      stopLoop();
       updateVisualStateRef.current = null;
       updateThemeRef.current = null;
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
       if (resumeRotateTimer !== null) window.clearTimeout(resumeRotateTimer);
+      intersectionObserver.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver.disconnect();
       controls.dispose();
 
@@ -1293,16 +1021,13 @@ export const VpsMachine3D: React.FC<VpsMachine3DProps> = (props) => {
           mat.dispose();
         }
       });
-      brushedTex.dispose();
-      grilleTex.dispose();
-      contactShadowTex.dispose();
-      floorRingDarkTex.dispose();
-      floorRingLightTex.dispose();
+
+      toonMap.dispose();
+      shadowTex.dispose();
       oledTex.dispose();
-      envTarget.dispose();
       renderer.dispose();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
+      if (renderer.domElement.parentNode === mountEl) {
+        mountEl.removeChild(renderer.domElement);
       }
     };
   }, []);
@@ -1310,68 +1035,53 @@ export const VpsMachine3D: React.FC<VpsMachine3DProps> = (props) => {
   const badgeConfig =
     overallState === 'optimal'
       ? {
-          label: 'VPS OPTIMAL · 24/7 ONLINE',
-          cls: 'border-[#089981]/35 bg-[#089981]/12 text-[#059669] dark:text-[#34d399]',
+          label: 'ONLINE 24/7',
+          cls: 'border-[#089981]/35 bg-[#089981]/10 text-[#059669] dark:text-[#34d399]',
         }
       : overallState === 'warning'
         ? {
-            label: props.hasExecutionError
-              ? 'PERINGATAN · ERROR EKSEKUSI'
-              : 'SINKRONISASI / RECONNECTING',
-            cls: 'border-[#ea580c]/35 bg-[#ea580c]/12 text-[#c2410c] dark:text-[#fb923c]',
+            label: props.hasExecutionError ? 'ERROR EKSEKUSI' : 'RECONNECTING',
+            cls: 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]',
           }
         : overallState === 'error'
           ? {
-              label: 'GANGGUAN KONEKSI BROKER / MT',
-              cls: 'border-[#dc2626]/35 bg-[#dc2626]/12 text-[#dc2626] dark:text-[#f87171]',
+              label: 'KONEKSI ALERT',
+              cls: 'border-[#dc2626]/35 bg-[#dc2626]/10 text-[#dc2626] dark:text-[#f87171]',
             }
           : {
-              label: 'VPS OFFLINE / BERHENTI',
-              cls: 'border-[#737373]/30 bg-[#737373]/12 text-[#525252] dark:text-[#a3a3a3]',
+              label: 'OFFLINE',
+              cls: 'border-[#737373]/30 bg-[#737373]/10 text-[#525252] dark:text-[#a3a3a3]',
             };
-
-  const stageBgClass =
-    themeMode === 'black'
-      ? 'bg-gradient-to-b from-[#0b0e16] via-[#06080d] to-[#000000]'
-      : themeMode === 'dark'
-        ? 'bg-gradient-to-b from-[#1e2534] via-[#151a26] to-[#0f131c]'
-        : 'bg-gradient-to-b from-[#f6f8fb] via-[#eef2f7] to-[#e4eaf2]';
 
   return (
     <section
+      ref={containerRef}
       aria-label="Visualisasi 3D Mesin VPS MasterFX"
-      className={`relative w-full rounded-2xl overflow-hidden border border-[#e5e5e5] dark:border-[#2a2e39] ${stageBgClass}`}
+      className="relative w-full bg-white dark:bg-transparent flex flex-col gap-1"
     >
-      {/* Top Centered Brand & State Label (Static, zero backdrop-filter) */}
-      <div className="pointer-events-none absolute top-3 inset-x-3 z-10 flex items-center justify-between gap-2">
+      {/* Clean Header Row ABOVE the 3D Box (Zero overlap with the 3D machine!) */}
+      <div className="flex items-center justify-between gap-2 px-1">
         <div className="min-w-0">
-          <div className="text-[9px] font-mono-num font-bold tracking-[0.16em] uppercase text-[#ea580c] dark:text-[#fb923c] leading-none">
-            MFX-Q24 QUANTUM BLADE
+          <div className="text-[10px] font-mono-num font-black tracking-[0.14em] uppercase text-[#ea580c] dark:text-[#fb923c] leading-none">
+            MFX-Q24
           </div>
-          <div className="text-[12px] font-sans font-black tracking-tight text-[#131722] dark:text-[#f1f5f9] mt-0.5 truncate">
+          <div className="text-[13px] font-sans font-black tracking-tight text-[#131722] dark:text-[#f1f5f9] mt-0.5 truncate">
             {props.host}
           </div>
         </div>
 
         <span
-          className={`px-2.5 py-1 rounded-lg border text-[9px] font-mono-num font-extrabold uppercase tracking-wider shrink-0 whitespace-nowrap ${badgeConfig.cls}`}
+          className={`px-2.5 py-1 rounded-lg border text-[9.5px] font-mono-num font-extrabold uppercase tracking-wider shrink-0 whitespace-nowrap ${badgeConfig.cls}`}
         >
           {badgeConfig.label}
         </span>
       </div>
 
-      {/* Dedicated Isolated 3D WebGL Canvas Mount */}
+      {/* Pure Transparent Three.js Box Sitting Directly on White */}
       <div
         ref={mountRef}
-        className="w-full h-[300px] sm:h-[360px] cursor-grab active:cursor-grabbing select-none"
+        className="w-full h-[290px] sm:h-[340px] cursor-grab active:cursor-grabbing select-none"
       />
-
-      {/* Minimal Bottom Centered Caption Bar (Zero Viewport Occlusion) */}
-      <div className="pointer-events-none absolute bottom-2.5 inset-x-3 z-10 flex items-center justify-center">
-        <div className="px-3 py-1 rounded-full border border-[#131722]/10 dark:border-white/10 bg-[#ffffff]/80 dark:bg-[#131722]/80 text-[9.5px] font-mono-num font-bold text-[#525252] dark:text-[#cbd5e1] tracking-wide whitespace-nowrap">
-          Geser untuk putar 3D · 4 Blade Live
-        </div>
-      </div>
     </section>
   );
 };
