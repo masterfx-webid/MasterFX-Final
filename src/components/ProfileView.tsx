@@ -899,7 +899,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         >
           <div className="max-w-2xl mx-auto w-full">
             <div className="relative">
-              <ProfileBanner bannerUrl={profileBanner} safeTopPadding className="w-full h-44 sm:h-52">
+              <ProfileBanner bannerUrl={profileBanner} className="w-full aspect-[3/1] min-h-[148px] max-h-[224px]">
                 <div className="absolute inset-0 bg-black/25 pt-14 flex items-center justify-center gap-3">
                   <button
                     type="button"
@@ -1234,7 +1234,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           ) : (
             <>
               {/* Cover Banner — Extends Behind Floating Header Capsules */}
-              <ProfileBanner bannerUrl={user.bannerUrl} safeTopPadding className="w-full h-44 sm:h-52" />
+              <ProfileBanner bannerUrl={user.bannerUrl} className="w-full aspect-[3/1] min-h-[148px] max-h-[224px]" />
 
               {/* Overlapping Avatar & Edit Profile Button */}
               <div className="px-4 flex items-end justify-between -mt-10 sm:-mt-12 relative z-10">
