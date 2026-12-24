@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { idleScheduler } from '../utils/idleScheduler';
 import femaleRobotImg from '../assets/images/mfx_female_robot_transparent.webp';
+import mfxLogoWhiteImg from '../assets/images/mfx_logo_white.webp';
 import {
   AutoSignalBbmaConfig,
   AutoSignalBeTriggerMode,
@@ -7669,29 +7670,42 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   aria-hidden="true"
                   className="pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center p-[1.5px]"
                   style={{
-                    top: '89.2%',
-                    width: '23%',
-                    height: '23%',
+                    top: '88.8%',
+                    width: '24%',
+                    height: '24%',
                     background: 'linear-gradient(180deg, #1e293b 0%, #334155 50%, #0f172a 100%)',
                     boxShadow:
                       mtAutoEnabled || isVpsRunningAuto
-                        ? '0 0 7px rgba(16, 185, 129, 0.72), inset 0 1px 2px rgba(0, 0, 0, 0.85)'
-                        : '0 0 7px rgba(239, 68, 68, 0.68), inset 0 1px 2px rgba(0, 0, 0, 0.85)',
+                        ? '0 0 7px rgba(16, 185, 129, 0.75), inset 0 1px 2px rgba(0, 0, 0, 0.85)'
+                        : '0 0 7px rgba(239, 68, 68, 0.72), inset 0 1px 2px rgba(0, 0, 0, 0.85)',
                   }}
                 >
                   <span
-                    className="w-full h-full rounded-full"
+                    className="w-full h-full rounded-full flex items-center justify-center overflow-hidden"
                     style={{
                       background:
                         mtAutoEnabled || isVpsRunningAuto
-                          ? 'radial-gradient(circle at 38% 34%, #ecfdf5 0%, #6ee7b7 30%, #10b981 65%, #047857 100%)'
-                          : 'radial-gradient(circle at 38% 34%, #fef2f2 0%, #fca5a5 28%, #ef4444 65%, #991b1b 100%)',
+                          ? 'radial-gradient(circle at 50% 42%, #10b981 0%, #059669 58%, #064e3b 100%)'
+                          : 'radial-gradient(circle at 50% 42%, #ef4444 0%, #dc2626 58%, #7f1d1d 100%)',
                       boxShadow:
                         mtAutoEnabled || isVpsRunningAuto
-                          ? '0 0 6px rgba(16, 185, 129, 0.9)'
-                          : '0 0 6px rgba(239, 68, 68, 0.85)',
+                          ? '0 0 6px rgba(16, 185, 129, 0.9), inset 0 0.5px 1.5px rgba(167, 243, 208, 0.65)'
+                          : '0 0 6px rgba(239, 68, 68, 0.85), inset 0 0.5px 1.5px rgba(254, 202, 202, 0.62)',
                     }}
-                  />
+                  >
+                    <img
+                      src={mfxLogoWhiteImg}
+                      alt=""
+                      draggable={false}
+                      className="w-[78%] h-auto object-contain select-none pointer-events-none"
+                      style={{
+                        filter:
+                          mtAutoEnabled || isVpsRunningAuto
+                            ? 'none'
+                            : 'brightness(0) invert(1)',
+                      }}
+                    />
+                  </span>
                 </span>
               </span>
               {activeStrategyCount > 0 && (

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import femaleRobotImg from '../assets/images/mfx_female_robot_transparent.webp';
+import mfxLogoWhiteImg from '../assets/images/mfx_logo_white.webp';
 import { robotVoiceService } from '../services/robotVoiceService';
 
 export interface FemaleRobotButtonProps {
@@ -137,40 +138,40 @@ export const FemaleRobotButton: React.FC<FemaleRobotButtonProps> = React.memo(
             className="w-full h-full object-contain pointer-events-none select-none"
           />
 
-          {/* Large Glowing Recessed Chest Core: Green = ON, Red = OFF */}
+          {/* Large Glowing Recessed Chest Core with MasterFX Symbol: Green = ON, Red = OFF */}
           <span
             aria-hidden="true"
             className="pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center p-[2.6px] sm:p-[3px]"
             style={{
-              top: '89.2%',
-              width: '21.5%',
-              height: '21.5%',
+              top: '88.8%',
+              width: '23%',
+              height: '23%',
               background: 'linear-gradient(180deg, #1e293b 0%, #334155 48%, #0f172a 100%)',
               boxShadow: isCoreOn
-                ? '0 0 12px rgba(16, 185, 129, 0.55), inset 0 2px 4px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.85)'
-                : '0 0 12px rgba(239, 68, 68, 0.5), inset 0 2px 4px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.85)',
+                ? '0 0 12px rgba(16, 185, 129, 0.58), inset 0 2px 4px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.85)'
+                : '0 0 12px rgba(239, 68, 68, 0.54), inset 0 2px 4px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.85)',
             }}
           >
             <span
-              className="relative w-full h-full rounded-full transition-[background,box-shadow] duration-200 flex items-center justify-center"
+              className="relative w-full h-full rounded-full transition-[background,box-shadow] duration-200 flex items-center justify-center overflow-hidden"
               style={{
                 background: isCoreOn
-                  ? 'radial-gradient(circle at 38% 34%, #ecfdf5 0%, #6ee7b7 28%, #10b981 62%, #047857 100%)'
-                  : 'radial-gradient(circle at 38% 34%, #fef2f2 0%, #fca5a5 26%, #ef4444 62%, #991b1b 100%)',
+                  ? 'radial-gradient(circle at 50% 42%, #10b981 0%, #059669 58%, #064e3b 100%)'
+                  : 'radial-gradient(circle at 50% 42%, #ef4444 0%, #dc2626 58%, #7f1d1d 100%)',
                 boxShadow: isCoreOn
-                  ? '0 0 14px rgba(16, 185, 129, 0.85), inset 0 -2px 5px rgba(4, 120, 87, 0.78)'
-                  : '0 0 14px rgba(239, 68, 68, 0.82), inset 0 -2px 5px rgba(127, 29, 29, 0.78)',
+                  ? '0 0 14px rgba(16, 185, 129, 0.88), inset 0 1px 3px rgba(167, 243, 208, 0.65), inset 0 -2px 5px rgba(6, 78, 59, 0.85)'
+                  : '0 0 14px rgba(239, 68, 68, 0.85), inset 0 1px 3px rgba(254, 202, 202, 0.62), inset 0 -2px 5px rgba(127, 29, 29, 0.85)',
               }}
             >
-              <span
-                className="w-[46%] h-[46%] rounded-full"
+              <img
+                src={mfxLogoWhiteImg}
+                alt=""
+                draggable={false}
+                className="w-[78%] h-auto object-contain select-none pointer-events-none"
                 style={{
-                  border: isCoreOn
-                    ? '1.5px solid rgba(236, 253, 245, 0.75)'
-                    : '1.5px solid rgba(254, 242, 242, 0.72)',
-                  background: isCoreOn
-                    ? 'radial-gradient(circle at 40% 35%, #ffffff 0%, #a7f3d0 55%, rgba(16, 185, 129, 0.35) 100%)'
-                    : 'radial-gradient(circle at 40% 35%, #ffffff 0%, #fecaca 55%, rgba(239, 68, 68, 0.35) 100%)',
+                  filter: isCoreOn
+                    ? 'drop-shadow(0 1px 1.5px rgba(6, 78, 59, 0.65))'
+                    : 'brightness(0) invert(1) drop-shadow(0 1px 1.5px rgba(127, 29, 29, 0.6))',
                 }}
               />
             </span>
