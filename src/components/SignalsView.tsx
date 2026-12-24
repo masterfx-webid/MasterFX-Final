@@ -96,6 +96,7 @@ import {
 import { PairIcon } from './PairIcon';
 import { InstrumentPickerModal } from './InstrumentPickerModal';
 import { RobotRiskConfirmModal } from './RobotRiskConfirmModal';
+import { RobotStopConfirmModal } from './RobotStopConfirmModal';
 import {
   SignalsCardListSkeleton,
   SkeletonBox,
@@ -412,6 +413,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [botSettingsTab, setBotSettingsTab] = useState<'settings' | 'strategy' | 'buy_vps'>('settings');
   const [vpsConnectPrefill, setVpsConnectPrefill] = useState<VpsShopConnectPrefill | null>(null);
   const [showRobotRiskConfirm, setShowRobotRiskConfirm] = useState(false);
+  const [showRobotStopConfirm, setShowRobotStopConfirm] = useState(false);
 
   const initialSymbolId =
     availableSymbols && availableSymbols.length > 0
@@ -1509,13 +1511,21 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
     if (mtSnapshot.config.enabled) {
       setShowRobotRiskConfirm(false);
-      vpsAutoTradeService.clearError();
-      mtAutoTradeService.updateConfig({ enabled: false });
-      void vpsAutoTradeService.flushPendingSync();
-      robotVoiceService.announceBotDeactivated();
+      setShowRobotStopConfirm(true);
       return;
     }
+    setShowRobotStopConfirm(false);
     setShowRobotRiskConfirm(true);
+  };
+
+  const handleConfirmRobotDeactivation = () => {
+    robotVoiceService.unlockAudio();
+    setShowRobotStopConfirm(false);
+    setShowRobotRiskConfirm(false);
+    vpsAutoTradeService.clearError();
+    mtAutoTradeService.updateConfig({ enabled: false });
+    void vpsAutoTradeService.flushPendingSync();
+    robotVoiceService.announceBotDeactivated();
   };
 
   const handleConfirmRobotRiskActivation = () => {
@@ -7752,6 +7762,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         isVpsConnected={isVpsConnected}
         onCancel={() => setShowRobotRiskConfirm(false)}
         onConfirm={handleConfirmRobotRiskActivation}
+      />
+
+      <RobotStopConfirmModal
+        isOpen={showRobotStopConfirm && mtSnapshot.config.enabled}
+        accountLabel={
+          mtSession
+            ? `${mtSession.platform.toUpperCase()} #${mtSession.accountNumber}`
+            : 'Akun MetaTrader'
+        }
+        brokerLabel={mtSession?.brokerName ?? null}
+        activeStrategyCount={activeStrategyCount}
+        isVpsConnected={isVpsConnected}
+        onCancel={() => setShowRobotStopConfirm(false)}
+        onConfirm={handleConfirmRobotDeactivation}
       />
     </div>
   );
