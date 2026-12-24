@@ -138,6 +138,23 @@ let legacyMigrationPromise: Promise<void> | null = null;
 let fallbackWriteQueue: Promise<void> = Promise.resolve();
 let ephemeralEncKey: Buffer | null = null;
 const inFlightProvision = new Map<string, Promise<StoredVpsShopOrder>>();
+const planOrderLocks = new Map<string, Promise<unknown>>();
+const PENDING_EXPIRY_GRACE_MS = 60_000;
+const MAX_STOCK_LIMIT = 100_000;
+
+async function withPlanOrderLock<T>(planKey: string, task: () => Promise<T>): Promise<T> {
+  const key = planKey.trim().toLowerCase() || '__default__';
+  const prev = planOrderLocks.get(key) || Promise.resolve();
+  const next = prev.catch(() => {}).then(task);
+  planOrderLocks.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (planOrderLocks.get(key) === next) {
+      planOrderLocks.delete(key);
+    }
+  }
+}
 
 let catalogCache: {
   data: RawTokenKodingCatalog;
@@ -291,12 +308,20 @@ function normalizeConfig(raw: any): StoredVpsShopConfig {
           : Number.isFinite(Number(v.customPriceIdr)) && Number(v.customPriceIdr) >= 100
             ? Math.round(Number(v.customPriceIdr))
             : null;
+      const rawStockLimit = v.stockLimit;
+      const stockLimit =
+        rawStockLimit === null || rawStockLimit === undefined || rawStockLimit === ''
+          ? null
+          : Number.isFinite(Number(rawStockLimit)) && Number(rawStockLimit) >= 0
+            ? Math.min(MAX_STOCK_LIMIT, Math.floor(Number(rawStockLimit)))
+            : null;
       planOverrides[key] = {
         enabled: v.enabled !== false,
         customPriceIdr: customPrice,
         displayName: sanitizeText(v.displayName, 60) || null,
         badge: sanitizeText(v.badge, 24) || null,
         recommended: Boolean(v.recommended),
+        stockLimit,
       };
     }
   }
@@ -820,6 +845,68 @@ async function isVpsNameTakenInDb(name: string, env?: Env): Promise<boolean> {
   }
   const names = await fetchActiveVpsNamesFromDb(env);
   return names.has(target);
+}
+
+function isOrderConsumingStock(
+  status: string,
+  paymentExpiredAt: string | null | undefined,
+  nowMs: number
+): boolean {
+  if (status === 'CANCELLED' || status === 'EXPIRED' || status === 'FAILED') {
+    return false;
+  }
+  if (status === 'AWAITING_PAYMENT' && paymentExpiredAt) {
+    const expMs = Date.parse(paymentExpiredAt);
+    if (Number.isFinite(expMs) && expMs + PENDING_EXPIRY_GRACE_MS < nowMs) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function countStockUsedByPlanFromDb(env?: Env): Promise<Record<string, number>> {
+  const nowMs = Date.now();
+  const dbRes = await runMysqlOperation(env, async (pool) => {
+    await ensureOrdersTableAndMigrate(pool);
+    const [rows] = await pool.query(
+      `SELECT plan_key, status,
+              CASE WHEN status = 'AWAITING_PAYMENT' THEN order_json ELSE NULL END AS pending_json
+       FROM mfx_vps_shop_orders
+       WHERE status NOT IN ('CANCELLED', 'EXPIRED', 'FAILED')`
+    );
+    const counts: Record<string, number> = {};
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        const row = r as any;
+        const planKey = String(row.plan_key || '').trim().toLowerCase();
+        if (!planKey) continue;
+        const status = String(row.status || '').trim().toUpperCase();
+        let paymentExpiredAt: string | null = null;
+        if (status === 'AWAITING_PAYMENT' && row.pending_json) {
+          const parsed = parseStoredOrder(row.pending_json);
+          paymentExpiredAt = parsed?.paymentExpiredAt || null;
+        }
+        if (!isOrderConsumingStock(status, paymentExpiredAt, nowMs)) continue;
+        counts[planKey] = (counts[planKey] || 0) + 1;
+      }
+    }
+    return counts;
+  });
+
+  if (dbRes.usedMysql) {
+    return dbRes.value;
+  }
+
+  const counts: Record<string, number> = {};
+  const fileState = await readFallbackFileState();
+  const source = fileState ? fileState.orders : memoryState.orders;
+  for (const o of source) {
+    const planKey = String(o.planKey || '').trim().toLowerCase();
+    if (!planKey) continue;
+    if (!isOrderConsumingStock(o.status, o.paymentExpiredAt, nowMs)) continue;
+    counts[planKey] = (counts[planKey] || 0) + 1;
+  }
+  return counts;
 }
 
 function resolveSecret(
@@ -1353,9 +1440,14 @@ async function requireAdmin(
 function buildCatalogResponse(
   raw: RawTokenKodingCatalog,
   env: Env | undefined,
-  options: { includeDisabledPlans: boolean; warning: string | null }
+  options: {
+    includeDisabledPlans: boolean;
+    warning: string | null;
+    stockUsedByPlan?: Record<string, number>;
+  }
 ): VpsShopCatalogResponse {
   const cfg = memoryState.config;
+  const stockUsedByPlan = options.stockUsedByPlan || {};
   const rawPlans = Array.isArray(raw.plans) ? raw.plans : [];
   const plans: VpsCatalogPlan[] = rawPlans
     .filter((p) => p.os_family !== 'windows')
@@ -1363,6 +1455,14 @@ function buildCatalogResponse(
       const ov = cfg.planOverrides[p.key];
       const enabled = ov ? ov.enabled !== false : true;
       const sellPriceIdr = computeSellPriceIdr(Number(p.price_idr || 0), cfg, ov);
+      const stockLimit =
+        typeof ov?.stockLimit === 'number' && Number.isFinite(ov.stockLimit) && ov.stockLimit >= 0
+          ? Math.floor(ov.stockLimit)
+          : null;
+      const stockUsed = stockUsedByPlan[String(p.key || '').trim().toLowerCase()] || 0;
+      const stockRemaining = stockLimit === null ? null : Math.max(0, stockLimit - stockUsed);
+      const providerAvailable = p.available !== false;
+      const outOfStock = !providerAvailable || (stockRemaining !== null && stockRemaining <= 0);
       return {
         key: p.key,
         displayName: ov?.displayName || formatPlanDisplayName(p),
@@ -1370,7 +1470,7 @@ function buildCatalogResponse(
         ramMb: Number(p.ram_mb || 1024),
         diskGb: Number(p.disk_gb || 10),
         osFamily: 'linux' as const,
-        available: p.available !== false,
+        available: !outOfStock,
         ipv4Included: Boolean(p.ipv4_included),
         ipv4Max: Number(p.ipv4_max || 1),
         backupIdr: Number(p.backup_idr || 0),
@@ -1380,6 +1480,10 @@ function buildCatalogResponse(
         badge: ov?.badge || null,
         recommended: Boolean(ov?.recommended),
         customPriceIdr: ov?.customPriceIdr ?? null,
+        stockLimit,
+        stockUsed,
+        stockRemaining,
+        outOfStock,
       };
     })
     .filter((p) => options.includeDisabledPlans || p.enabled);
@@ -1453,10 +1557,14 @@ export async function handleVpsShopCatalog(req: Request, url: URL, env?: Env): P
   }
 
   try {
-    const { data, warning } = await fetchTokenKodingCatalog(forceRefresh);
+    const [{ data, warning }, stockUsedByPlan] = await Promise.all([
+      fetchTokenKodingCatalog(forceRefresh),
+      countStockUsedByPlanFromDb(env).catch(() => ({} as Record<string, number>)),
+    ]);
     const catalog = buildCatalogResponse(data, env, {
       includeDisabledPlans: allowIncludeAll,
       warning,
+      stockUsedByPlan,
     });
     return shopJson(req, { status: 'success', data: catalog });
   } catch (err: any) {
@@ -1677,98 +1785,162 @@ export async function handleVpsShopCreateOrder(req: Request, url: URL, env?: Env
   const baseMonthlyIdr = Math.round(Number(plan.price_idr || 0));
   const unitMonthlyIdr = computeSellPriceIdr(baseMonthlyIdr, cfg, planOverride);
   const totalAmountIdr = unitMonthlyIdr * periods;
+  const normalizedPlanKey = String(plan.key || '').trim().toLowerCase();
 
-  const orderId = `vps_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
-  const merchantReferenceId = `MFXVPS-${orderId.toUpperCase()}`;
-  const callbackOrigin = resolveCallbackOrigin(req, url, env);
+  return withPlanOrderLock(normalizedPlanKey, async () => {
+    // Re-read latest config so admin stock changes take effect immediately
+    await ensureStateLoaded(env, { force: true });
+    const latestOverride = memoryState.config.planOverrides[plan.key];
+    if (latestOverride && latestOverride.enabled === false) {
+      return shopError(req, 'Paket VPS ini sedang tidak ditawarkan.', 400);
+    }
+    const stockLimit =
+      typeof latestOverride?.stockLimit === 'number' &&
+      Number.isFinite(latestOverride.stockLimit) &&
+      latestOverride.stockLimit >= 0
+        ? Math.floor(latestOverride.stockLimit)
+        : null;
 
-  const invoicePayload: Record<string, unknown> = {
-    amount: totalAmountIdr,
-    reference_id: merchantReferenceId,
-  };
-  if (callbackOrigin) {
-    invoicePayload.callback_url = `${callbackOrigin}/api/payqris/webhook`;
-  }
+    if (stockLimit !== null) {
+      let stockUsedMap: Record<string, number>;
+      try {
+        stockUsedMap = await countStockUsedByPlanFromDb(env);
+      } catch {
+        return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+      }
+      const used = stockUsedMap[normalizedPlanKey] || 0;
+      if (used >= stockLimit) {
+        return shopError(
+          req,
+          `Stok paket ${plan.key.toUpperCase()} sedang habis. Silakan pilih paket lain.`,
+          409
+        );
+      }
+    }
 
-  try {
-    const { status, json } = await fetchPayqrisJson(`${PAYQRIS_API_BASE}/invoices`, {
-      method: 'POST',
-      apiKey: pq.value,
-      idempotencyKey: merchantReferenceId,
-      body: invoicePayload,
-    });
-    if (status < 200 || status >= 300 || !json?.success || !json?.data) {
+    const orderId = `vps_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    const merchantReferenceId = `MFXVPS-${orderId.toUpperCase()}`;
+    const callbackOrigin = resolveCallbackOrigin(req, url, env);
+
+    const invoicePayload: Record<string, unknown> = {
+      amount: totalAmountIdr,
+      reference_id: merchantReferenceId,
+    };
+    if (callbackOrigin) {
+      invoicePayload.callback_url = `${callbackOrigin}/api/payqris/webhook`;
+    }
+
+    try {
+      const { status, json } = await fetchPayqrisJson(`${PAYQRIS_API_BASE}/invoices`, {
+        method: 'POST',
+        apiKey: pq.value,
+        idempotencyKey: merchantReferenceId,
+        body: invoicePayload,
+      });
+      if (status < 200 || status >= 300 || !json?.success || !json?.data) {
+        return shopError(
+          req,
+          sanitizeText(json?.error || json?.message, 200) || `Gagal membuat invoice QRIS (HTTP ${status}).`,
+          502
+        );
+      }
+
+      const inv = json.data;
+      const invoiceId = typeof inv.invoice_id === 'string' ? inv.invoice_id : null;
+
+      // Double-check DB stock right before persisting (guards multi-instance races during PayQRIS call)
+      if (stockLimit !== null) {
+        try {
+          const latestUsedMap = await countStockUsedByPlanFromDb(env);
+          const latestUsed = latestUsedMap[normalizedPlanKey] || 0;
+          if (latestUsed >= stockLimit) {
+            if (invoiceId) {
+              await fetchPayqrisJson(
+                `${PAYQRIS_API_BASE}/invoices/${encodeURIComponent(invoiceId)}/cancel`,
+                { method: 'POST', apiKey: pq.value }
+              ).catch(() => {});
+            }
+            return shopError(
+              req,
+              `Stok paket ${plan.key.toUpperCase()} baru saja habis. Silakan pilih paket lain.`,
+              409
+            );
+          }
+        } catch {
+          if (invoiceId) {
+            await fetchPayqrisJson(
+              `${PAYQRIS_API_BASE}/invoices/${encodeURIComponent(invoiceId)}/cancel`,
+              { method: 'POST', apiKey: pq.value }
+            ).catch(() => {});
+          }
+          return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+        }
+      }
+
+      const refId = typeof inv.reference_id === 'string' ? inv.reference_id : null;
+      const qrProxyUrl = refId && /^REF-/i.test(refId) ? `/api/payqris/qr/${encodeURIComponent(refId)}` : null;
+      const nowIso = new Date().toISOString();
+
+      const newOrder: StoredVpsShopOrder = {
+        id: orderId,
+        userId: auth.user.id,
+        userEmail: auth.user.email,
+        userName: auth.user.fullName || auth.user.username,
+        status: 'AWAITING_PAYMENT',
+        vpsName,
+        planKey: plan.key,
+        planDisplayName: planOverride?.displayName || formatPlanDisplayName(plan),
+        osKey,
+        osFamily: 'linux',
+        locationKey: locationKey || null,
+        templateKey: templateKey || null,
+        periods,
+        vcpu: Number(plan.vcpu || 1),
+        ramMb: Number(plan.ram_mb || 1024),
+        diskGb: Number(plan.disk_gb || 10),
+        baseMonthlyIdr,
+        unitMonthlyIdr,
+        totalAmountIdr,
+        payAmountIdr: Math.round(Number(inv.pay_amount ?? inv.total_amount ?? totalAmountIdr)),
+        uniqueCode: Math.round(Number(inv.unique_code || 0)),
+        payqrisInvoiceId: invoiceId,
+        payqrisReferenceId: refId,
+        qrisImageUrl: sanitizeUrl(inv.qris_image_url, 'payqris.id') || null,
+        qrProxyUrl,
+        qrisString: typeof inv.qris_string === 'string' ? inv.qris_string : null,
+        paymentExpiredAt: typeof inv.expired_at === 'string' ? inv.expired_at : null,
+        paidAt: null,
+        cancelledAt: null,
+        vps: null,
+        provisionAttempts: 0,
+        provisionError: null,
+        passwordEnc: encryptSecret(password, env),
+        merchantReferenceId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      try {
+        await persistOrder(newOrder, env);
+      } catch {
+        return shopError(
+          req,
+          'Pesanan belum dapat disimpan ke database server. Silakan coba lagi sebentar.',
+          503
+        );
+      }
+
+      return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(newOrder) } }, 201);
+    } catch (err: any) {
       return shopError(
         req,
-        sanitizeText(json?.error || json?.message, 200) || `Gagal membuat invoice QRIS (HTTP ${status}).`,
+        err?.name === 'AbortError'
+          ? 'Koneksi ke gateway QRIS melebihi batas waktu.'
+          : 'Gagal menghubungi gateway pembayaran QRIS.',
         502
       );
     }
-
-    const inv = json.data;
-    const refId = typeof inv.reference_id === 'string' ? inv.reference_id : null;
-    const qrProxyUrl = refId && /^REF-/i.test(refId) ? `/api/payqris/qr/${encodeURIComponent(refId)}` : null;
-    const nowIso = new Date().toISOString();
-
-    const newOrder: StoredVpsShopOrder = {
-      id: orderId,
-      userId: auth.user.id,
-      userEmail: auth.user.email,
-      userName: auth.user.fullName || auth.user.username,
-      status: 'AWAITING_PAYMENT',
-      vpsName,
-      planKey: plan.key,
-      planDisplayName: planOverride?.displayName || formatPlanDisplayName(plan),
-      osKey,
-      osFamily: 'linux',
-      locationKey: locationKey || null,
-      templateKey: templateKey || null,
-      periods,
-      vcpu: Number(plan.vcpu || 1),
-      ramMb: Number(plan.ram_mb || 1024),
-      diskGb: Number(plan.disk_gb || 10),
-      baseMonthlyIdr,
-      unitMonthlyIdr,
-      totalAmountIdr,
-      payAmountIdr: Math.round(Number(inv.pay_amount ?? inv.total_amount ?? totalAmountIdr)),
-      uniqueCode: Math.round(Number(inv.unique_code || 0)),
-      payqrisInvoiceId: typeof inv.invoice_id === 'string' ? inv.invoice_id : null,
-      payqrisReferenceId: refId,
-      qrisImageUrl: sanitizeUrl(inv.qris_image_url, 'payqris.id') || null,
-      qrProxyUrl,
-      qrisString: typeof inv.qris_string === 'string' ? inv.qris_string : null,
-      paymentExpiredAt: typeof inv.expired_at === 'string' ? inv.expired_at : null,
-      paidAt: null,
-      cancelledAt: null,
-      vps: null,
-      provisionAttempts: 0,
-      provisionError: null,
-      passwordEnc: encryptSecret(password, env),
-      merchantReferenceId,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-
-    try {
-      await persistOrder(newOrder, env);
-    } catch {
-      return shopError(
-        req,
-        'Pesanan belum dapat disimpan ke database server. Silakan coba lagi sebentar.',
-        503
-      );
-    }
-
-    return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(newOrder) } }, 201);
-  } catch (err: any) {
-    return shopError(
-      req,
-      err?.name === 'AbortError'
-        ? 'Koneksi ke gateway QRIS melebihi batas waktu.'
-        : 'Gagal menghubungi gateway pembayaran QRIS.',
-      502
-    );
-  }
+  });
 }
 
 // GET /api/vps-shop/orders/:id

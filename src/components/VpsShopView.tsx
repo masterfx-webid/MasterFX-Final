@@ -358,7 +358,7 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
   }, [templateOptions, templateKey]);
 
   const handleSelectPlan = (plan: VpsCatalogPlan) => {
-    if (!plan.available) return;
+    if (!plan.available || plan.outOfStock) return;
     setSelectedPlan(plan);
     setFormError(null);
     setTemplateKey('');
@@ -422,8 +422,20 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
       setOrders((prev) => [res.order, ...prev]);
       setPassword('');
       setSelectedPlan(null);
+      void vpsShopApi.getCatalog().then(setCatalog).catch(() => {});
     } catch (err: any) {
-      setFormError(err?.message || 'Gagal membuat pesanan VPS.');
+      const msg = err?.message || 'Gagal membuat pesanan VPS.';
+      setFormError(msg);
+      if (/habis/i.test(msg)) {
+        void vpsShopApi
+          .getCatalog({ refresh: true })
+          .then((fresh) => {
+            setCatalog(fresh);
+            const updated = fresh.plans.find((p) => p.key === selectedPlan.key);
+            if (updated) setSelectedPlan(updated);
+          })
+          .catch(() => {});
+      }
     } finally {
       setCreating(false);
     }
@@ -450,6 +462,7 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
       const res = await vpsShopApi.cancelOrder(activeOrder.id);
       setActiveOrder(res.order);
       setOrders((prev) => prev.map((o) => (o.id === res.order.id ? res.order : o)));
+      void vpsShopApi.getCatalog().then(setCatalog).catch(() => {});
     } catch {
       // ignore
     } finally {
@@ -919,14 +932,15 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
             {plans.map((plan) => {
               const isSelected = selectedPlan?.key === plan.key;
+              const isOutOfStock = plan.outOfStock || !plan.available;
               return (
                 <button
                   key={plan.key}
                   type="button"
-                  disabled={!plan.available}
+                  disabled={isOutOfStock}
                   onClick={() => handleSelectPlan(plan)}
-                  className={`fintech-card rounded-2xl p-4 h-full flex flex-col text-left transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed gap-3 ${
-                    isSelected ? '!border-[#ea580c] ring-1 ring-[#ea580c]' : 'hover:border-[#ea580c]/60'
+                  className={`fintech-card rounded-2xl p-4 h-full flex flex-col text-left transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed gap-3 ${
+                    isSelected ? '!border-[#ea580c] ring-1 ring-[#ea580c]' : isOutOfStock ? '' : 'hover:border-[#ea580c]/60'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -943,9 +957,21 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
                       </div>
                       <div className="text-[11px] text-neutral-500 mt-0.5 truncate">{plan.displayName}</div>
                     </div>
-                    {!plan.available && (
-                      <span className="text-[10px] font-bold text-red-500 shrink-0">Habis</span>
-                    )}
+                    {isOutOfStock ? (
+                      <span className="text-[10px] font-bold text-red-600 dark:text-red-400 shrink-0">
+                        Stok Habis
+                      </span>
+                    ) : plan.stockRemaining !== null ? (
+                      <span
+                        className={`text-[10px] font-bold font-mono-num tabular-nums shrink-0 ${
+                          plan.stockRemaining <= 3
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        Sisa {plan.stockRemaining}
+                      </span>
+                    ) : null}
                   </div>
 
                   <div className="grid grid-cols-3 gap-1.5 p-2 rounded-xl bg-neutral-50 dark:bg-[#1e222d]/70 border border-neutral-200/70 dark:border-[#2a2e39] text-[10.5px] text-neutral-600 dark:text-neutral-300 font-mono-num">
@@ -1008,9 +1034,26 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
                         {formatIdr(selectedPlan.sellPriceIdr * periods)}
                       </div>
                     </div>
-                    <div className="text-[10.5px] text-neutral-500 inline-flex items-center gap-1 shrink-0">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>QRIS Otomatis</span>
+                    <div className="text-right shrink-0">
+                      {selectedPlan.stockRemaining !== null && (
+                        <div
+                          className={`text-[10.5px] font-bold font-mono-num tabular-nums ${
+                            selectedPlan.outOfStock || selectedPlan.stockRemaining <= 0
+                              ? 'text-red-600 dark:text-red-400'
+                              : selectedPlan.stockRemaining <= 3
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {selectedPlan.outOfStock || selectedPlan.stockRemaining <= 0
+                            ? 'Stok Habis'
+                            : `Sisa ${selectedPlan.stockRemaining} unit`}
+                        </div>
+                      )}
+                      <div className="text-[10.5px] text-neutral-500 inline-flex items-center gap-1 justify-end">
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>QRIS Otomatis</span>
+                      </div>
                     </div>
                   </div>
 
@@ -1021,9 +1064,11 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
                       creating ||
                       !catalog.config.enabled ||
                       !catalog.config.qrisReady ||
-                      !catalog.config.tokenkodingReady
+                      !catalog.config.tokenkodingReady ||
+                      selectedPlan.outOfStock ||
+                      !selectedPlan.available
                     }
-                    className={`w-full h-11 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50`}
+                    className={`w-full h-11 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
                   >
                     {creating ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -1031,9 +1076,11 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
                       <QrCode className="w-4 h-4" />
                     )}
                     <span>
-                      {creating
-                        ? 'Membuat Invoice QRIS...'
-                        : 'Bayar Sekarang dengan QRIS'}
+                      {selectedPlan.outOfStock || !selectedPlan.available
+                        ? 'Stok Habis'
+                        : creating
+                          ? 'Membuat Invoice QRIS...'
+                          : 'Bayar Sekarang dengan QRIS'}
                     </span>
                   </button>
                 </div>

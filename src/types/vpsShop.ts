@@ -15,6 +15,7 @@ export interface VpsShopPlanOverride {
   displayName?: string | null;
   badge?: string | null;
   recommended?: boolean;
+  stockLimit?: number | null;
 }
 
 export interface VpsShopPublicConfig {
@@ -74,6 +75,10 @@ export interface VpsCatalogPlan {
   badge: string | null;
   recommended: boolean;
   customPriceIdr: number | null;
+  stockLimit: number | null;
+  stockUsed: number;
+  stockRemaining: number | null;
+  outOfStock: boolean;
 }
 
 export interface VpsCatalogOs {

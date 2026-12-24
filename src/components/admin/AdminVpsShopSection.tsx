@@ -277,6 +277,25 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
     }).length;
   }, [plans, config]);
 
+  const outOfStockCount = useMemo(() => {
+    if (!config) return 0;
+    return plans.filter((p) => {
+      const ov = config.planOverrides[p.key];
+      const enabled = ov ? ov.enabled !== false : p.enabled;
+      if (!enabled) return false;
+      const limit =
+        ov && 'stockLimit' in ov
+          ? typeof ov.stockLimit === 'number' && Number.isFinite(ov.stockLimit)
+            ? ov.stockLimit
+            : null
+          : p.stockLimit;
+      if (limit !== null) {
+        return limit - (p.stockUsed || 0) <= 0;
+      }
+      return p.outOfStock;
+    }).length;
+  }, [plans, config]);
+
   const updateLocalConfig = <K extends keyof VpsShopAdminConfig>(key: K, value: VpsShopAdminConfig[K]) => {
     setConfig((prev) => (prev ? { ...prev, [key]: value } : prev));
   };
@@ -1097,18 +1116,27 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
                 </h3>
                 <span className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums shrink-0">
                   {activeCatalogCount}/{plans.length} aktif
+                  {outOfStockCount > 0 && (
+                    <span className="text-red-600 dark:text-red-400 font-semibold">
+                      {' '}· {outOfStockCount} habis
+                    </span>
+                  )}
                 </span>
               </div>
+              <span className="hidden sm:inline text-[11px] text-neutral-500 dark:text-neutral-400 shrink-0">
+                Kosongkan stok = tanpa batas · 0 = habis
+              </span>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left min-w-[780px]">
+              <table className="w-full text-xs text-left min-w-[890px]">
                 <thead className="bg-neutral-50 dark:bg-[#1e222d]/60 border-b border-neutral-200/80 dark:border-[#2a2e39] text-[10.5px] uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
                   <tr>
                     <th className="py-2.5 px-4 font-semibold">Paket</th>
                     <th className="py-2.5 px-2.5 font-semibold text-right">Modal / bln</th>
                     <th className="py-2.5 px-2.5 font-semibold text-right">Harga Jual</th>
                     <th className="py-2.5 px-2.5 font-semibold text-right">Margin / bln</th>
+                    <th className="py-2.5 px-2.5 font-semibold">Stok</th>
                     <th className="py-2.5 px-2.5 font-semibold">Override (Rp)</th>
                     <th className="py-2.5 px-2.5 font-semibold">Label</th>
                     <th className="py-2.5 px-2.5 font-semibold text-center">Populer</th>
@@ -1120,6 +1148,15 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
                     const ov = config.planOverrides[p.key] || { enabled: true };
                     const sell = calcPreviewPrice(p.basePriceIdr, config, ov);
                     const margin = sell - p.basePriceIdr;
+                    const draftLimit =
+                      'stockLimit' in ov
+                        ? typeof ov.stockLimit === 'number' && Number.isFinite(ov.stockLimit)
+                          ? ov.stockLimit
+                          : null
+                        : p.stockLimit;
+                    const used = p.stockUsed || 0;
+                    const remaining = draftLimit === null ? null : Math.max(0, draftLimit - used);
+                    const isSoldOut = remaining !== null && remaining <= 0;
                     return (
                       <tr key={p.key} className="hover:bg-neutral-50/70 dark:hover:bg-[#1e222d]/30 transition-colors">
                         <td className="py-2.5 px-4">
@@ -1144,6 +1181,49 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
                           }`}
                         >
                           {margin >= 0 ? `+${formatIdr(margin)}` : `-${formatIdr(Math.abs(margin))}`}
+                        </td>
+                        <td className="py-2.5 px-2.5 w-[118px]">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100000}
+                            step="1"
+                            placeholder="∞"
+                            aria-label={`Batas stok paket ${p.key}`}
+                            value={draftLimit ?? ''}
+                            onChange={(e) => {
+                              const raw = e.target.value.trim();
+                              if (raw === '') {
+                                updatePlanOverride(p.key, { stockLimit: null });
+                                return;
+                              }
+                              const parsed = Math.floor(Number(raw));
+                              if (!Number.isFinite(parsed) || parsed < 0) return;
+                              updatePlanOverride(p.key, { stockLimit: Math.min(100000, parsed) });
+                            }}
+                            className={`w-full h-8 px-2.5 rounded-lg text-[11px] font-mono-num tabular-nums bg-neutral-50 dark:bg-[#1e222d] border outline-none ${
+                              isSoldOut
+                                ? 'border-red-500/60 text-red-600 dark:text-red-400 focus:border-red-500'
+                                : 'border-neutral-200 dark:border-[#2a2e39] focus:border-[#ea580c]'
+                            }`}
+                          />
+                          <div
+                            className={`mt-1 text-[10px] font-mono-num tabular-nums whitespace-nowrap ${
+                              isSoldOut
+                                ? 'text-red-600 dark:text-red-400 font-semibold'
+                                : remaining !== null && remaining <= 3
+                                  ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                                  : 'text-neutral-500 dark:text-neutral-400'
+                            }`}
+                          >
+                            {draftLimit === null
+                              ? used > 0
+                                ? `Terpakai ${used} · ∞`
+                                : 'Tanpa batas'
+                              : isSoldOut
+                                ? `Habis (${used}/${draftLimit})`
+                                : `Sisa ${remaining} (${used}/${draftLimit})`}
+                          </div>
                         </td>
                         <td className="py-2.5 px-2.5 w-[132px]">
                           <input
@@ -1194,7 +1274,7 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
                   })}
                   {plans.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                      <td colSpan={9} className="py-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
                         Katalog paket belum tersedia. Pastikan layanan penyedia VPS sudah terhubung.
                       </td>
                     </tr>
