@@ -3,8 +3,8 @@ import { corsHeadersForRequest } from '../utils';
 import {
   MYSQL_SCHEMA_SQL,
   getDatabaseStatus,
-  getMysqlPool,
   loadFallbackState,
+  runMysqlOperation,
   syncMysqlSchemaNow,
   testMysqlConnection,
 } from '../db/mysqlClient';
@@ -16,7 +16,7 @@ import {
   deleteUserRecord,
   findUserRowByEmailOrUsername,
   findUserRowById,
-  getAuthenticatedUser,
+  getAuthenticatedUserDetailed,
   getClientIp,
   getPlatformSettings,
   isTrustedMutationRequest,
@@ -64,8 +64,11 @@ async function requireAdmin(
   env: Env | undefined,
   requireFull = false
 ): Promise<{ user: AuthUser } | Response> {
-  const auth = await getAuthenticatedUser(req, env);
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
+    if (transientError) {
+      return adminError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
     return adminError(req, 'Akses ditolak. Silakan masuk terlebih dahulu.', 401);
   }
   const method = req.method.toUpperCase();
@@ -86,91 +89,104 @@ export async function handleAdminOverview(req: Request, env?: Env): Promise<Resp
   const gate = await requireAdmin(req, env);
   if (gate instanceof Response) return gate;
 
-  const dbStatus = await getDatabaseStatus(env);
-  const recentLogs = await listAuditLogs(env, { limit: 12 });
-  const sessions = await listActiveSessions(env);
-  const announcements = await listAnnouncements(env, true);
+  try {
+    // Establish single connection first (single-flight on Workers, pooled on Node)
+    // and execute all independent read queries in parallel.
+    const [dbStatus, recentLogs, sessions, announcements, aggResult] = await Promise.all([
+      getDatabaseStatus(env),
+      listAuditLogs(env, { limit: 12 }),
+      listActiveSessions(env),
+      listAnnouncements(env, true),
+      runMysqlOperation(env, async (pool) => {
+        const [[totals], [roleRows], [audCntRows]] = await Promise.all([
+          pool.query(`
+            SELECT
+              COUNT(*) AS total,
+              SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_cnt,
+              SUM(CASE WHEN status = 'suspended' THEN 1 ELSE 0 END) AS suspended_cnt,
+              SUM(CASE WHEN status = 'banned' THEN 1 ELSE 0 END) AS banned_cnt,
+              SUM(CASE WHEN created_at >= DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS new_7d
+            FROM mfx_users
+          `),
+          pool.query(`SELECT role, COUNT(*) AS cnt FROM mfx_users GROUP BY role`),
+          pool.query(`SELECT COUNT(*) AS cnt FROM mfx_audit_logs`),
+        ]);
+        return { totals, roleRows, audCntRows };
+      }),
+    ]);
 
-  const roleBreakdown: Record<UserRole, number> = {
-    admin: 0,
-    user: 0,
-  };
+    const roleBreakdown: Record<UserRole, number> = {
+      admin: 0,
+      user: 0,
+    };
 
-  let totalUsers = 0;
-  let activeUsers = 0;
-  let suspendedUsers = 0;
-  let bannedUsers = 0;
-  let newUsers7d = 0;
-  let auditLogsCount = recentLogs.length;
+    let totalUsers = 0;
+    let activeUsers = 0;
+    let suspendedUsers = 0;
+    let bannedUsers = 0;
+    let newUsers7d = 0;
+    let auditLogsCount = recentLogs.length;
 
-  const pool = await getMysqlPool(env);
-  if (pool) {
-    const [totals] = await pool.query(`
-      SELECT
-        COUNT(*) AS total,
-        SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_cnt,
-        SUM(CASE WHEN status = 'suspended' THEN 1 ELSE 0 END) AS suspended_cnt,
-        SUM(CASE WHEN status = 'banned' THEN 1 ELSE 0 END) AS banned_cnt,
-        SUM(CASE WHEN created_at >= DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS new_7d
-      FROM mfx_users
-    `);
-    const t = Array.isArray(totals) && totals[0] ? (totals[0] as any) : {};
-    totalUsers = Number(t.total || 0);
-    activeUsers = Number(t.active_cnt || 0);
-    suspendedUsers = Number(t.suspended_cnt || 0);
-    bannedUsers = Number(t.banned_cnt || 0);
-    newUsers7d = Number(t.new_7d || 0);
+    if (aggResult.usedMysql) {
+      const { totals, roleRows, audCntRows } = aggResult.value;
+      const t = Array.isArray(totals) && totals[0] ? (totals[0] as any) : {};
+      totalUsers = Number(t.total || 0);
+      activeUsers = Number(t.active_cnt || 0);
+      suspendedUsers = Number(t.suspended_cnt || 0);
+      bannedUsers = Number(t.banned_cnt || 0);
+      newUsers7d = Number(t.new_7d || 0);
 
-    const [roleRows] = await pool.query(`SELECT role, COUNT(*) AS cnt FROM mfx_users GROUP BY role`);
-    if (Array.isArray(roleRows)) {
-      for (const r of roleRows as any[]) {
-        if (USER_ROLES.includes(r.role)) roleBreakdown[r.role as UserRole] = Number(r.cnt || 0);
+      if (Array.isArray(roleRows)) {
+        for (const r of roleRows as any[]) {
+          if (USER_ROLES.includes(r.role)) roleBreakdown[r.role as UserRole] = Number(r.cnt || 0);
+        }
+      }
+      if (Array.isArray(audCntRows) && audCntRows[0]) {
+        auditLogsCount = Number((audCntRows[0] as any).cnt || 0);
+      }
+    } else {
+      const state = await loadFallbackState(env);
+      const sevenDaysAgo = Date.now() - 7 * 86_400_000;
+      totalUsers = state.users.length;
+      auditLogsCount = state.auditLogs.length;
+      for (const u of state.users) {
+        if (u.status === 'active') activeUsers += 1;
+        else if (u.status === 'suspended') suspendedUsers += 1;
+        else if (u.status === 'banned') bannedUsers += 1;
+        if (new Date(u.created_at).getTime() >= sevenDaysAgo) newUsers7d += 1;
+        if (USER_ROLES.includes(u.role)) roleBreakdown[u.role] += 1;
       }
     }
-    const [audCntRows] = await pool.query(`SELECT COUNT(*) AS cnt FROM mfx_audit_logs`);
-    if (Array.isArray(audCntRows) && audCntRows[0]) {
-      auditLogsCount = Number((audCntRows[0] as any).cnt || 0);
-    }
-  } else {
-    const state = await loadFallbackState(env);
-    const sevenDaysAgo = Date.now() - 7 * 86_400_000;
-    totalUsers = state.users.length;
-    auditLogsCount = state.auditLogs.length;
-    for (const u of state.users) {
-      if (u.status === 'active') activeUsers += 1;
-      else if (u.status === 'suspended') suspendedUsers += 1;
-      else if (u.status === 'banned') bannedUsers += 1;
-      if (new Date(u.created_at).getTime() >= sevenDaysAgo) newUsers7d += 1;
-      if (USER_ROLES.includes(u.role)) roleBreakdown[u.role] += 1;
-    }
+
+    const memRssMb =
+      typeof process !== 'undefined' && typeof process.memoryUsage === 'function'
+        ? Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10
+        : 0;
+    const serverUptimeSec =
+      typeof process !== 'undefined' && typeof process.uptime === 'function'
+        ? Math.floor(process.uptime())
+        : 0;
+
+    const stats: AdminOverviewStats = {
+      totalUsers,
+      activeUsers,
+      suspendedUsers,
+      bannedUsers,
+      newUsers7d,
+      activeSessions: sessions.length,
+      activeAnnouncements: announcements.length,
+      auditLogsCount,
+      roleBreakdown,
+      serverUptimeSec,
+      memoryRssMb: memRssMb,
+      database: dbStatus,
+      recentLogs,
+    };
+
+    return adminJson(req, { status: 'success', data: stats });
+  } catch {
+    return adminError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
-
-  const memRssMb =
-    typeof process !== 'undefined' && typeof process.memoryUsage === 'function'
-      ? Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10
-      : 0;
-  const serverUptimeSec =
-    typeof process !== 'undefined' && typeof process.uptime === 'function'
-      ? Math.floor(process.uptime())
-      : 0;
-
-  const stats: AdminOverviewStats = {
-    totalUsers,
-    activeUsers,
-    suspendedUsers,
-    bannedUsers,
-    newUsers7d,
-    activeSessions: sessions.length,
-    activeAnnouncements: announcements.length,
-    auditLogsCount,
-    roleBreakdown,
-    serverUptimeSec,
-    memoryRssMb: memRssMb,
-    database: dbStatus,
-    recentLogs,
-  };
-
-  return adminJson(req, { status: 'success', data: stats });
 }
 
 // GET /api/admin/users

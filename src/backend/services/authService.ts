@@ -4,6 +4,7 @@ import {
   getMysqlPool,
   loadFallbackState,
   resolveMysqlConfig,
+  runMysqlOperation,
   saveFallbackState,
   type LocalUserRecord,
 } from '../db/mysqlClient';
@@ -31,8 +32,65 @@ const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 const revokedTokenHashes = new Set<string>();
 const MAX_REVOKED_HASHES = 5000;
 
+// Bounded short-TTL session cache reduces bursty remote MySQL round-trips and absorbs
+// sub-second network blips without keeping revoked/modified users cached.
+const SESSION_CACHE_TTL_MS = 30_000;
+const SESSION_CACHE_MAX = 500;
+interface CachedAuthEntry {
+  user: AuthUser;
+  expiresAtMs?: number;
+  cachedAt: number;
+}
+const sessionAuthCache = new Map<string, CachedAuthEntry>();
+
+// Short-TTL read caches for hot platform config & admin bootstrap check
+const SETTINGS_CACHE_TTL_MS = 15_000;
+let cachedPlatformSettings: { value: AppPlatformSettings; at: number } | null = null;
+const HAS_ADMIN_CACHE_TTL_MS = 20_000;
+let cachedHasAnyAdmin: { value: boolean; at: number } | null = null;
+
+function setCachedSession(tokenHash: string, user: AuthUser, expiresAtMs?: number): void {
+  if (!tokenHash || user.status !== 'active') return;
+  if (sessionAuthCache.size >= SESSION_CACHE_MAX) {
+    const oldest = sessionAuthCache.keys().next().value;
+    if (oldest) sessionAuthCache.delete(oldest);
+  }
+  sessionAuthCache.set(tokenHash, { user, expiresAtMs, cachedAt: Date.now() });
+}
+
+function getCachedSession(tokenHash: string, nowMs: number): CachedAuthEntry | null {
+  const entry = sessionAuthCache.get(tokenHash);
+  if (!entry) return null;
+  if (nowMs - entry.cachedAt > SESSION_CACHE_TTL_MS) {
+    sessionAuthCache.delete(tokenHash);
+    return null;
+  }
+  if (typeof entry.expiresAtMs === 'number' && entry.expiresAtMs <= nowMs) {
+    sessionAuthCache.delete(tokenHash);
+    return null;
+  }
+  return entry;
+}
+
+function invalidateSessionCacheForUser(userId: string): void {
+  for (const [k, v] of sessionAuthCache.entries()) {
+    if (v.user.id === userId) {
+      sessionAuthCache.delete(k);
+    }
+  }
+}
+
+function invalidateSessionCacheByPrefix(prefix: string): void {
+  for (const k of sessionAuthCache.keys()) {
+    if (k.startsWith(prefix)) {
+      sessionAuthCache.delete(k);
+    }
+  }
+}
+
 function markTokenHashRevoked(tokenHash: string): void {
   if (!tokenHash) return;
+  sessionAuthCache.delete(tokenHash);
   if (revokedTokenHashes.size >= MAX_REVOKED_HASHES) {
     const oldest = revokedTokenHashes.values().next().value;
     if (oldest) revokedTokenHashes.delete(oldest);
@@ -390,9 +448,11 @@ export async function logAudit(
 }
 
 export async function getPlatformSettings(env?: Env): Promise<AppPlatformSettings> {
-  const pool = await getMysqlPool(env);
-  if (pool) {
-    try {
+  if (cachedPlatformSettings && Date.now() - cachedPlatformSettings.at < SETTINGS_CACHE_TTL_MS) {
+    return cachedPlatformSettings.value;
+  }
+  try {
+    const res = await runMysqlOperation(env, async (pool) => {
       const [rows] = await pool.execute(
         `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
         ['platform_settings']
@@ -402,10 +462,17 @@ export async function getPlatformSettings(env?: Env): Promise<AppPlatformSetting
         const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
         return mergePlatformSettings(DEFAULT_APP_SETTINGS, parsed);
       }
-      return JSON.parse(JSON.stringify(DEFAULT_APP_SETTINGS));
-    } catch {
-      // fall through
+      return JSON.parse(JSON.stringify(DEFAULT_APP_SETTINGS)) as AppPlatformSettings;
+    });
+    if (res.usedMysql) {
+      cachedPlatformSettings = { value: res.value, at: Date.now() };
+      return res.value;
     }
+  } catch {
+    if (cachedPlatformSettings) return cachedPlatformSettings.value;
+  }
+  if (cachedPlatformSettings && resolveMysqlConfig(env).configured) {
+    return cachedPlatformSettings.value;
   }
   const state = await loadFallbackState(env);
   return mergePlatformSettings(DEFAULT_APP_SETTINGS, state.settings);
@@ -482,8 +549,7 @@ export async function savePlatformSettings(
   updatedBy: string
 ): Promise<AppPlatformSettings> {
   const cleaned = mergePlatformSettings(DEFAULT_APP_SETTINGS, next);
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     await pool.execute(
       `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
        VALUES (?, ?, ?, ?)
@@ -491,34 +557,52 @@ export async function savePlatformSettings(
       ['platform_settings', JSON.stringify(cleaned), updatedBy, toMysqlDateTime(new Date())]
     );
     return cleaned;
+  });
+  if (res.usedMysql) {
+    cachedPlatformSettings = { value: cleaned, at: Date.now() };
+    return cleaned;
   }
   const state = await loadFallbackState(env);
   state.settings = cleaned;
+  cachedPlatformSettings = { value: cleaned, at: Date.now() };
   await saveFallbackState(env);
   return cleaned;
 }
 
 export async function hasAnyAdmin(env?: Env): Promise<boolean> {
-  const pool = await getMysqlPool(env);
-  if (pool) {
-    const [rows] = await pool.execute(
-      `SELECT COUNT(*) AS cnt FROM mfx_users WHERE role = 'admin'`
-    );
-    const cnt = Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
-    return cnt > 0;
+  if (cachedHasAnyAdmin && Date.now() - cachedHasAnyAdmin.at < HAS_ADMIN_CACHE_TTL_MS) {
+    return cachedHasAnyAdmin.value;
+  }
+  try {
+    const res = await runMysqlOperation(env, async (pool) => {
+      const [rows] = await pool.execute(
+        `SELECT COUNT(*) AS cnt FROM mfx_users WHERE role = 'admin'`
+      );
+      const cnt = Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
+      return cnt > 0;
+    });
+    if (res.usedMysql) {
+      cachedHasAnyAdmin = { value: res.value, at: Date.now() };
+      return res.value;
+    }
+  } catch {
+    if (cachedHasAnyAdmin) return cachedHasAnyAdmin.value;
+  }
+  if (cachedHasAnyAdmin && resolveMysqlConfig(env).configured) {
+    return cachedHasAnyAdmin.value;
   }
   const state = await loadFallbackState(env);
   return state.users.some((u) => u.role === 'admin');
 }
 
 export async function countAdmins(env?: Env): Promise<number> {
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     const [rows] = await pool.execute(
       `SELECT COUNT(*) AS cnt FROM mfx_users WHERE role = 'admin' AND status = 'active'`
     );
     return Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
-  }
+  });
+  if (res.usedMysql) return res.value;
   const state = await loadFallbackState(env);
   return state.users.filter((u) => u.role === 'admin' && u.status === 'active').length;
 }
@@ -528,15 +612,15 @@ export async function findUserRowByEmailOrUsername(
   identifier: string
 ): Promise<LocalUserRecord | null> {
   const normalized = identifier.trim().toLowerCase();
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     const [rows] = await pool.execute(
       `SELECT * FROM mfx_users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1`,
       [normalized, normalized]
     );
     if (Array.isArray(rows) && rows[0]) return rows[0] as LocalUserRecord;
     return null;
-  }
+  });
+  if (res.usedMysql) return res.value;
   const state = await loadFallbackState(env);
   return (
     state.users.find(
@@ -546,12 +630,12 @@ export async function findUserRowByEmailOrUsername(
 }
 
 export async function findUserRowById(env: Env | undefined, id: string): Promise<LocalUserRecord | null> {
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     const [rows] = await pool.execute(`SELECT * FROM mfx_users WHERE id = ? LIMIT 1`, [id]);
     if (Array.isArray(rows) && rows[0]) return rows[0] as LocalUserRecord;
     return null;
-  }
+  });
+  if (res.usedMysql) return res.value;
   const state = await loadFallbackState(env);
   return state.users.find((u) => u.id === id) || null;
 }
@@ -587,8 +671,8 @@ export async function createUserRecord(
     updated_at: toMysqlDateTime(now),
   };
 
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const mapped = mapDbUserToAuthUser(record);
+  const res = await runMysqlOperation(env, async (pool) => {
     await pool.execute(
       `INSERT INTO mfx_users (
         id, username, email, full_name, password_hash, role, status,
@@ -610,8 +694,10 @@ export async function createUserRecord(
         record.updated_at,
       ]
     );
-    return mapDbUserToAuthUser(record);
-  }
+    return mapped;
+  });
+  cachedHasAnyAdmin = null;
+  if (res.usedMysql) return res.value;
 
   const state = await loadFallbackState(env);
   state.users.unshift({
@@ -620,7 +706,7 @@ export async function createUserRecord(
     updated_at: now.toISOString(),
   });
   await saveFallbackState(env);
-  return mapDbUserToAuthUser(record);
+  return mapped;
 }
 
 export async function updateUserRecord(
@@ -660,8 +746,7 @@ export async function updateUserRecord(
     updated_at: toMysqlDateTime(now),
   };
 
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     await pool.execute(
       `UPDATE mfx_users SET
         username = ?, email = ?, full_name = ?, password_hash = ?, role = ?, status = ?,
@@ -683,7 +768,10 @@ export async function updateUserRecord(
       ]
     );
     return mapDbUserToAuthUser(next);
-  }
+  });
+  invalidateSessionCacheForUser(userId);
+  cachedHasAnyAdmin = null;
+  if (res.usedMysql) return res.value;
 
   const state = await loadFallbackState(env);
   const idx = state.users.findIndex((u) => u.id === userId);
@@ -698,11 +786,13 @@ export async function updateUserRecord(
 }
 
 export async function deleteUserRecord(env: Env | undefined, userId: string): Promise<boolean> {
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     const [result] = await pool.execute(`DELETE FROM mfx_users WHERE id = ?`, [userId]);
     return Number((result as any)?.affectedRows || 0) > 0;
-  }
+  });
+  invalidateSessionCacheForUser(userId);
+  cachedHasAnyAdmin = null;
+  if (res.usedMysql) return res.value;
   const state = await loadFallbackState(env);
   const prevLen = state.users.length;
   state.users = state.users.filter((u) => u.id !== userId);
@@ -754,15 +844,18 @@ export async function createSession(
   const ip = getClientIp(req);
   const userAgent = (req.headers.get('user-agent') || '').slice(0, 500) || null;
 
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     await pool.execute(
       `INSERT INTO mfx_sessions (token_hash, user_id, ip_address, user_agent, expires_at, created_at, revoked_at)
        VALUES (?, ?, ?, ?, ?, ?, NULL)`,
       [tokenHash, userId, ip, userAgent, toMysqlDateTime(expiresAt), toMysqlDateTime(now)]
     );
     return { token, expiresAt, maxAgeSeconds };
+  });
+  if (userSnapshot) {
+    setCachedSession(tokenHash, userSnapshot, expiresAt.getTime());
   }
+  if (res.usedMysql) return res.value;
 
   const state = await loadFallbackState(env);
   state.sessions.unshift({
@@ -781,14 +874,14 @@ export async function createSession(
 export async function revokeSessionToken(env: Env | undefined, token: string): Promise<void> {
   const tokenHash = hashSessionToken(token);
   markTokenHashRevoked(tokenHash);
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     await pool.execute(
       `UPDATE mfx_sessions SET revoked_at = ? WHERE token_hash = ?`,
       [toMysqlDateTime(new Date()), tokenHash]
     );
-    return;
-  }
+    return true;
+  });
+  if (res.usedMysql) return;
   const state = await loadFallbackState(env);
   const found = state.sessions.find((s) => s.token_hash === tokenHash);
   if (found) {
@@ -799,14 +892,15 @@ export async function revokeSessionToken(env: Env | undefined, token: string): P
 
 export async function revokeSessionByPrefix(env: Env | undefined, prefix: string): Promise<boolean> {
   if (!prefix || prefix.length < 8) return false;
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  invalidateSessionCacheByPrefix(prefix);
+  const res = await runMysqlOperation(env, async (pool) => {
     const [result] = await pool.execute(
       `UPDATE mfx_sessions SET revoked_at = ? WHERE token_hash LIKE ? AND revoked_at IS NULL`,
       [toMysqlDateTime(new Date()), `${prefix}%`]
     );
     return Number((result as any)?.affectedRows || 0) > 0;
-  }
+  });
+  if (res.usedMysql) return res.value;
   const state = await loadFallbackState(env);
   let changed = false;
   for (const s of state.sessions) {
@@ -821,14 +915,15 @@ export async function revokeSessionByPrefix(env: Env | undefined, prefix: string
 }
 
 export async function revokeAllUserSessions(env: Env | undefined, userId: string): Promise<number> {
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  invalidateSessionCacheForUser(userId);
+  const res = await runMysqlOperation(env, async (pool) => {
     const [result] = await pool.execute(
       `UPDATE mfx_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
       [toMysqlDateTime(new Date()), userId]
     );
     return Number((result as any)?.affectedRows || 0);
-  }
+  });
+  if (res.usedMysql) return res.value;
   const state = await loadFallbackState(env);
   let count = 0;
   for (const s of state.sessions) {
@@ -912,55 +1007,78 @@ export async function getAuthenticatedUserDetailed(
   const tokenHash = hashSessionToken(token);
   if (revokedTokenHashes.has(tokenHash)) return { auth: null, transientError: false };
   const now = Date.now();
-  const verifiedSigned = verifySignedSessionToken(token, getSessionSigningSecret(env), now);
 
-  let pool: any = null;
-  try {
-    pool = await getMysqlPool(env);
-  } catch {
-    if (verifiedSigned && verifiedSigned.st === 'active') {
-      return {
-        auth: { user: mapVerifiedPayloadToUser(verifiedSigned), token, source, expiresAtMs: verifiedSigned.exp },
-        transientError: false,
-      };
-    }
-    return { auth: null, transientError: true };
+  // Fast path: serve recently verified active session from bounded in-memory cache
+  const cached = getCachedSession(tokenHash, now);
+  if (cached) {
+    return {
+      auth: {
+        user: cached.user,
+        token,
+        source,
+        expiresAtMs: cached.expiresAtMs,
+      },
+      transientError: false,
+    };
   }
 
-  if (pool) {
-    try {
-      const [rows] = await pool.execute(
-        `SELECT u.*, s.expires_at, s.revoked_at
-         FROM mfx_sessions s
-         INNER JOIN mfx_users u ON u.id = s.user_id
-         WHERE s.token_hash = ? LIMIT 1`,
-        [tokenHash]
-      );
-      if (Array.isArray(rows) && rows[0]) {
-        const row = rows[0] as Record<string, any>;
-        if (row.revoked_at) return { auth: null, transientError: false };
-        const exp = toIso(row.expires_at);
-        const expMs = exp ? new Date(exp).getTime() : 0;
-        if (!exp || expMs <= now) return { auth: null, transientError: false };
-        if (row.status !== 'active') return { auth: null, transientError: false };
-        return {
-          auth: { user: mapDbUserToAuthUser(row), token, source, expiresAtMs: expMs },
-          transientError: false,
-        };
-      }
+  const verifiedSigned = verifySignedSessionToken(token, getSessionSigningSecret(env), now);
 
-      // Session row absent (e.g., created during brief fallback/isolate switch): accept valid signed token if user is active
-      if (verifiedSigned && verifiedSigned.st === 'active') {
-        const [userRows] = await pool.execute(
-          `SELECT * FROM mfx_users WHERE id = ? LIMIT 1`,
-          [verifiedSigned.uid]
+  try {
+    const dbRes = await runMysqlOperation<AuthCheckResult>(
+      env,
+      async (pool) => {
+        const [rows] = await pool.execute(
+          `SELECT u.*, s.expires_at, s.revoked_at
+           FROM mfx_sessions s
+           INNER JOIN mfx_users u ON u.id = s.user_id
+           WHERE s.token_hash = ? LIMIT 1`,
+          [tokenHash]
         );
-        if (Array.isArray(userRows) && userRows[0]) {
-          const uRow = userRows[0] as Record<string, any>;
-          if (uRow.status !== 'active') return { auth: null, transientError: false };
+        if (Array.isArray(rows) && rows[0]) {
+          const row = rows[0] as Record<string, any>;
+          if (row.revoked_at) {
+            markTokenHashRevoked(tokenHash);
+            return { auth: null, transientError: false };
+          }
+          const exp = toIso(row.expires_at);
+          const expMs = exp ? new Date(exp).getTime() : 0;
+          if (!exp || expMs <= now) return { auth: null, transientError: false };
+          if (row.status !== 'active') return { auth: null, transientError: false };
+          const user = mapDbUserToAuthUser(row);
+          setCachedSession(tokenHash, user, expMs);
+          return {
+            auth: { user, token, source, expiresAtMs: expMs },
+            transientError: false,
+          };
+        }
+
+        // Session row absent (e.g., created during brief fallback/isolate switch): accept valid signed token if user is active
+        if (verifiedSigned && verifiedSigned.st === 'active') {
+          const [userRows] = await pool.execute(
+            `SELECT * FROM mfx_users WHERE id = ? LIMIT 1`,
+            [verifiedSigned.uid]
+          );
+          if (Array.isArray(userRows) && userRows[0]) {
+            const uRow = userRows[0] as Record<string, any>;
+            if (uRow.status !== 'active') return { auth: null, transientError: false };
+            const user = mapDbUserToAuthUser(uRow);
+            setCachedSession(tokenHash, user, verifiedSigned.exp);
+            return {
+              auth: {
+                user,
+                token,
+                source,
+                expiresAtMs: verifiedSigned.exp,
+              },
+              transientError: false,
+            };
+          }
+          const user = mapVerifiedPayloadToUser(verifiedSigned);
+          setCachedSession(tokenHash, user, verifiedSigned.exp);
           return {
             auth: {
-              user: mapDbUserToAuthUser(uRow),
+              user,
               token,
               source,
               expiresAtMs: verifiedSigned.exp,
@@ -968,28 +1086,25 @@ export async function getAuthenticatedUserDetailed(
             transientError: false,
           };
         }
-        return {
-          auth: {
-            user: mapVerifiedPayloadToUser(verifiedSigned),
-            token,
-            source,
-            expiresAtMs: verifiedSigned.exp,
-          },
-          transientError: false,
-        };
-      }
 
-      return { auth: null, transientError: false };
-    } catch {
-      // Transient MySQL query/connection error — never falsely kick out a valid session
-      if (verifiedSigned && verifiedSigned.st === 'active') {
-        return {
-          auth: { user: mapVerifiedPayloadToUser(verifiedSigned), token, source, expiresAtMs: verifiedSigned.exp },
-          transientError: false,
-        };
-      }
-      return { auth: null, transientError: true };
+        return { auth: null, transientError: false };
+      },
+      { maxRetries: 1 }
+    );
+
+    if (dbRes.usedMysql) {
+      return dbRes.value;
     }
+  } catch {
+    // Transient MySQL query/connection error after retry — never falsely kick out a valid session
+    if (verifiedSigned && verifiedSigned.st === 'active') {
+      const user = mapVerifiedPayloadToUser(verifiedSigned);
+      return {
+        auth: { user, token, source, expiresAtMs: verifiedSigned.exp },
+        transientError: false,
+      };
+    }
+    return { auth: null, transientError: true };
   }
 
   let state;
@@ -1012,8 +1127,10 @@ export async function getAuthenticatedUserDetailed(
     if (!Number.isFinite(expMs) || expMs <= now) return { auth: null, transientError: false };
     const userRow = state.users.find((u) => u.id === sess.user_id);
     if (!userRow || userRow.status !== 'active') return { auth: null, transientError: false };
+    const user = mapDbUserToAuthUser(userRow);
+    setCachedSession(tokenHash, user, expMs);
     return {
-      auth: { user: mapDbUserToAuthUser(userRow), token, source, expiresAtMs: expMs },
+      auth: { user, token, source, expiresAtMs: expMs },
       transientError: false,
     };
   }
@@ -1030,8 +1147,9 @@ export async function getAuthenticatedUserDetailed(
   const existingUser = state.users.find((u) => u.id === verifiedSigned.uid);
   if (existingUser) {
     if (existingUser.status !== 'active') return { auth: null, transientError: false };
+    const user = mapDbUserToAuthUser(existingUser);
     return {
-      auth: { user: mapDbUserToAuthUser(existingUser), token, source, expiresAtMs: verifiedSigned.exp },
+      auth: { user, token, source, expiresAtMs: verifiedSigned.exp },
       transientError: false,
     };
   }
@@ -1067,8 +1185,7 @@ export async function listUsers(
   const roleFilter = USER_ROLES.includes(params.role as UserRole) ? (params.role as UserRole) : '';
   const statusFilter = USER_STATUSES.includes(params.status as UserStatus) ? (params.status as UserStatus) : '';
 
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     const where: string[] = [];
     const args: unknown[] = [];
     if (search) {
@@ -1093,7 +1210,8 @@ export async function listUsers(
     );
     const users = Array.isArray(rows) ? (rows as Record<string, any>[]).map(mapDbUserToAuthUser) : [];
     return { users, total, page, pageSize };
-  }
+  });
+  if (res.usedMysql) return res.value;
 
   const state = await loadFallbackState(env);
   const filtered = state.users.filter((u) => {
@@ -1115,8 +1233,7 @@ export async function listUsers(
 
 export async function listActiveSessions(env?: Env): Promise<AdminSessionRow[]> {
   const now = Date.now();
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     const [rows] = await pool.query(
       `SELECT s.token_hash, s.user_id, s.ip_address, s.user_agent, s.expires_at, s.created_at,
               u.username, u.email, u.role
@@ -1139,7 +1256,8 @@ export async function listActiveSessions(env?: Env): Promise<AdminSessionRow[]> 
           createdAt: toIso(r.created_at) || new Date().toISOString(),
         }))
       : [];
-  }
+  });
+  if (res.usedMysql) return res.value;
 
   const state = await loadFallbackState(env);
   return state.sessions
@@ -1162,8 +1280,7 @@ export async function listActiveSessions(env?: Env): Promise<AdminSessionRow[]> 
 }
 
 export async function listAnnouncements(env: Env | undefined, onlyActive = false): Promise<AppAnnouncement[]> {
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     const [rows] = await pool.query(
       onlyActive
         ? `SELECT * FROM mfx_announcements WHERE is_active = 1 ORDER BY created_at DESC LIMIT 50`
@@ -1184,7 +1301,8 @@ export async function listAnnouncements(env: Env | undefined, onlyActive = false
           updatedAt: toIso(r.updated_at) || new Date().toISOString(),
         }))
       : [];
-  }
+  });
+  if (res.usedMysql) return res.value;
   const state = await loadFallbackState(env);
   return state.announcements.filter((a) => (!onlyActive ? true : a.isActive));
 }
@@ -1305,8 +1423,7 @@ export async function listAuditLogs(
   const search = (params.search || '').trim().toLowerCase();
   const action = (params.action || '').trim();
 
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const res = await runMysqlOperation(env, async (pool) => {
     const where: string[] = [];
     const args: unknown[] = [];
     if (action) {
@@ -1340,7 +1457,8 @@ export async function listAuditLogs(
           createdAt: toIso(r.created_at) || new Date().toISOString(),
         }))
       : [];
-  }
+  });
+  if (res.usedMysql) return res.value;
 
   const state = await loadFallbackState(env);
   return state.auditLogs

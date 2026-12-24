@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { getNodeBuiltin, isNodeRuntime } from '../utils';
-import { getMysqlPool, loadFallbackState, saveFallbackState } from '../db/mysqlClient';
+import { loadFallbackState, runMysqlOperation, saveFallbackState } from '../db/mysqlClient';
 
 const MAX_TOTAL_STATE_BYTES = 1_800_000; // 1.8 MB safe limit below MySQL max_allowed_packet / Express 2MB
 const MAX_STATE_KEYS = 260;
@@ -279,8 +279,7 @@ export interface UserStateRecord {
 }
 
 export async function getUserState(env: Env | undefined, userId: string): Promise<UserStateRecord> {
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const dbRes = await runMysqlOperation<UserStateRecord>(env, async (pool) => {
     const [rows] = await pool.execute(
       `SELECT state_ciphertext, state_version, updated_at
        FROM mfx_user_state
@@ -303,7 +302,8 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
       updatedAt: null,
       dbEngine: 'mysql',
     };
-  }
+  });
+  if (dbRes.usedMysql) return dbRes.value;
 
   const fallback = await loadFallbackState(env);
   const rec = fallback.userStates?.[userId];
@@ -352,8 +352,7 @@ export async function saveUserState(
   const nextVersion = existing.version + 1;
   const nowIso = new Date().toISOString();
 
-  const pool = await getMysqlPool(env);
-  if (pool) {
+  const saveRes = await runMysqlOperation<UserStateRecord>(env, async (pool) => {
     await pool.execute(
       `INSERT INTO mfx_user_state (user_id, state_ciphertext, state_version, schema_version, updated_at)
        VALUES (?, ?, ?, ?, ?)
@@ -376,7 +375,8 @@ export async function saveUserState(
       updatedAt: nowIso,
       dbEngine: 'mysql',
     };
-  }
+  });
+  if (saveRes.usedMysql) return saveRes.value;
 
   const fallback = await loadFallbackState(env);
   if (!fallback.userStates || typeof fallback.userStates !== 'object') {

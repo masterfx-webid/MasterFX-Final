@@ -13,6 +13,7 @@ import {
   Save,
   Shield,
   ShieldCheck,
+  ShoppingBag,
   Sliders,
   Trash2,
   Users,
@@ -35,10 +36,12 @@ import {
 } from '../types/auth';
 import { AdminUsersSection } from './admin/AdminUsersSection';
 import { AdminDatabaseSection } from './admin/AdminDatabaseSection';
+import { AdminVpsShopSection } from './admin/AdminVpsShopSection';
 
 type AdminSectionKey =
   | 'overview'
   | 'users'
+  | 'vps_shop'
   | 'menus'
   | 'announcements'
   | 'security'
@@ -56,6 +59,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { key: 'overview', label: 'Ringkasan', icon: LayoutDashboard },
   { key: 'users', label: 'Kelola User', icon: Users },
+  { key: 'vps_shop', label: 'Beli VPS & QRIS', icon: ShoppingBag },
   { key: 'menus', label: 'Menu & Fitur', icon: Sliders },
   { key: 'announcements', label: 'Pengumuman', icon: Megaphone },
   { key: 'security', label: 'Sesi & Keamanan', icon: Shield },
@@ -903,6 +907,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
                 </div>
               </div>
             )}
+
+            {/* VPS SHOP & QRIS */}
+            {section === 'vps_shop' && <AdminVpsShopSection onNotify={notify} />}
 
             {/* DATABASE MANTAHOST */}
             {section === 'database' && <AdminDatabaseSection onNotify={notify} />}

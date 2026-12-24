@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { getAuthenticatedUser, isTrustedMutationRequest } from '../services/authService';
+import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
 import { getUserState, saveUserState } from '../services/userStateService';
 
 function stateJson(req: Request, data: unknown, status = 200): Response {
@@ -18,10 +18,14 @@ function stateError(req: Request, message: string, status = 400): Response {
 
 // GET /api/user/state
 export async function handleGetUserState(req: Request, env?: Env): Promise<Response> {
-  const auth = await getAuthenticatedUser(req, env);
-  if (!auth) {
+  const result = await getAuthenticatedUserDetailed(req, env);
+  if (!result.auth) {
+    if (result.transientError) {
+      return stateError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
     return stateError(req, 'Silakan masuk terlebih dahulu untuk memuat pengaturan akun.', 401);
   }
+  const auth = result.auth;
   try {
     const record = await getUserState(env, auth.user.id);
     return stateJson(req, {
@@ -30,16 +34,20 @@ export async function handleGetUserState(req: Request, env?: Env): Promise<Respo
     });
   } catch (err: any) {
     console.error('[UserState] Failed to load user state:', err);
-    return stateError(req, 'Gagal memuat pengaturan akun dari database.', 500);
+    return stateError(req, 'Gagal memuat pengaturan akun dari database.', 503);
   }
 }
 
 // PUT / POST /api/user/state (and POST /api/user/state/flush)
 export async function handleSaveUserState(req: Request, env?: Env): Promise<Response> {
-  const auth = await getAuthenticatedUser(req, env);
-  if (!auth) {
+  const result = await getAuthenticatedUserDetailed(req, env);
+  if (!result.auth) {
+    if (result.transientError) {
+      return stateError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
     return stateError(req, 'Silakan masuk terlebih dahulu untuk menyimpan pengaturan akun.', 401);
   }
+  const auth = result.auth;
   if (!isTrustedMutationRequest(req, auth.source)) {
     return stateError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
   }

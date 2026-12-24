@@ -9,6 +9,7 @@ export interface Env {
   MRPC_API_KEY?: string;
   PAYQRIS_API_KEY?: string;
   PAYQRIS_WEBHOOK_SECRET?: string;
+  TOKENKODING_API_KEY?: string;
   CLOUDFLARE_API_TOKEN?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_ZONE_ID?: string;

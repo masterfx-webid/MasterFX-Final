@@ -130,6 +130,18 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
+const CORE_TABLE_NAMES = [
+  'mfx_users',
+  'mfx_sessions',
+  'mfx_app_settings',
+  'mfx_announcements',
+  'mfx_audit_logs',
+  'mfx_community_messages',
+  'mfx_community_signal_states',
+  'mfx_community_deleted_keys',
+  'mfx_user_state',
+] as const;
+
 export const MYSQL_SCHEMA_SQL = `-- MasterFX Platform Schema for Mantahost MySQL 8.0\n-- Karakter set: utf8mb4 / InnoDB\n\n${MYSQL_SCHEMA_STATEMENTS.join('\n\n')}\n`;
 
 export interface LocalUserRecord {
@@ -190,6 +202,9 @@ interface RequestMysqlScope {
   conn: any | null;
   configKey: string;
   closed: boolean;
+  // Single-flight promise prevents Promise.all from opening multiple TCP sockets
+  // per request against shared hosting MySQL limits (mantahost.com).
+  initPromise: Promise<any | null> | null;
 }
 
 const mysqlRequestAls = new AsyncLocalStorage<RequestMysqlScope>();
@@ -205,12 +220,14 @@ export async function runWithMysqlRequestScope<T>(
     conn: null,
     configKey: '',
     closed: false,
+    initPromise: null,
   };
   return mysqlRequestAls.run(scope, async () => {
     try {
       return await fn();
     } finally {
       scope.closed = true;
+      scope.initPromise = null;
       const activeConn = scope.conn;
       scope.conn = null;
       if (activeConn && typeof activeConn.end === 'function') {
@@ -234,6 +251,8 @@ export async function runWithMysqlRequestScope<T>(
 }
 
 let mysqlPool: any = null;
+let nodeInitPoolPromise: Promise<any | null> | null = null;
+let nodeKeepaliveTimer: ReturnType<typeof setInterval> | null = null;
 let mysqlConfigKey = '';
 let mysqlSchemaReady = false;
 let mysqlSchemaReadyKey = '';
@@ -243,9 +262,89 @@ let lastMysqlLatencyMs: number | null = null;
 let lastMysqlCheckedAt = new Date().toISOString();
 let mysqlAvailable = false;
 let retryBlockedUntil = 0;
+let consecutiveFailures = 0;
+
+// Remember the last working transport per configKey so reconnects skip failed TLS handshakes
+const preferredPlainByKey = new Map<string, boolean>();
+
+// Short-TTL cache for table counts to avoid hammering remote MySQL on rapid admin refreshes
+const TABLE_COUNTS_CACHE_TTL_MS = 15_000;
+let cachedTableCounts: { key: string; at: number; tables: Array<{ name: string; rowCount: number }> } | null = null;
 
 let fallbackState: LocalFallbackState | null = null;
 let fallbackLoaded = false;
+
+const TRANSIENT_ERROR_CODES = new Set([
+  'PROTOCOL_CONNECTION_LOST',
+  'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR',
+  'PROTOCOL_ENQUEUE_AFTER_QUIT',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EPIPE',
+  'ECONNREFUSED',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'ER_SERVER_SHUTDOWN',
+  'ER_CON_COUNT_ERROR',
+  'ER_USER_LIMIT_REACHED',
+  'ER_MAX_USER_CONNECTIONS',
+  'ER_LOCK_WAIT_TIMEOUT',
+  'ER_LOCK_DEADLOCK',
+]);
+
+const CONNECTION_LIMIT_CODES = new Set([
+  'ER_CON_COUNT_ERROR',
+  'ER_USER_LIMIT_REACHED',
+  'ER_MAX_USER_CONNECTIONS',
+]);
+
+export function isTransientMysqlError(err: unknown): boolean {
+  if (!err) return false;
+  const e = err as { code?: string; errno?: number; message?: string; fatal?: boolean };
+  if (e.fatal === true) return true;
+  const code = String(e.code || '').toUpperCase();
+  if (code && TRANSIENT_ERROR_CODES.has(code)) return true;
+  const errno = Number(e.errno || 0);
+  // 1040 too many connections, 1203 max_user_connections, 1205 lock wait, 1213 deadlock, 2006 gone away, 2013 lost connection
+  if (errno === 1040 || errno === 1203 || errno === 1205 || errno === 1213 || errno === 2006 || errno === 2013) {
+    return true;
+  }
+  const msg = String(e.message || err).toLowerCase();
+  return (
+    msg.includes('connection lost') ||
+    msg.includes('closed state') ||
+    msg.includes('server has gone away') ||
+    msg.includes('socket hang up') ||
+    msg.includes('read econnreset') ||
+    msg.includes('write epipe') ||
+    msg.includes('etimedout') ||
+    msg.includes('too many connections') ||
+    msg.includes('max_user_connections') ||
+    msg.includes('connection is closed') ||
+    msg.includes('can\'t add new command when connection is in closed state') ||
+    msg.includes('network connection lost')
+  );
+}
+
+function isConnectionLimitError(err: unknown): boolean {
+  if (!err) return false;
+  const e = err as { code?: string; errno?: number; message?: string };
+  const code = String(e.code || '').toUpperCase();
+  if (code && CONNECTION_LIMIT_CODES.has(code)) return true;
+  const errno = Number(e.errno || 0);
+  if (errno === 1040 || errno === 1203) return true;
+  const msg = String(e.message || err).toLowerCase();
+  return msg.includes('too many connections') || msg.includes('max_user_connections');
+}
+
+function computeBackoffMs(): number {
+  const step = Math.min(consecutiveFailures, 3);
+  return Math.min(6_000, 1_500 * Math.pow(2, Math.max(0, step - 1)));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function readEnvVal(key: string, env?: Env): string {
   const fromEnvObj = env && typeof env[key] === 'string' ? (env[key] as string) : '';
@@ -323,6 +422,10 @@ export function resolveMysqlConfig(env?: Env): ResolvedMysqlConfig {
   };
 }
 
+function buildConfigKey(cfg: ResolvedMysqlConfig): string {
+  return `${cfg.host}:${cfg.port}/${cfg.database}:${cfg.user}:${cfg.sslMode}`;
+}
+
 function maskHost(host: string): string {
   if (!host) return '';
   if (host.length <= 6) return '***';
@@ -362,8 +465,56 @@ function buildSslOption(cfg: ResolvedMysqlConfig, forcePlain = false): Record<st
   };
 }
 
+function stopNodeKeepalive(): void {
+  if (nodeKeepaliveTimer) {
+    clearInterval(nodeKeepaliveTimer);
+    nodeKeepaliveTimer = null;
+  }
+}
+
+function startNodeKeepalive(): void {
+  if (!isNodeRuntime() || nodeKeepaliveTimer) return;
+  nodeKeepaliveTimer = setInterval(() => {
+    const active = mysqlPool;
+    if (!active || !mysqlAvailable) return;
+    const start = Date.now();
+    Promise.resolve(active.query('SELECT 1 AS ok'))
+      .then(() => {
+        lastMysqlLatencyMs = Date.now() - start;
+        lastMysqlCheckedAt = new Date().toISOString();
+        lastMysqlError = null;
+      })
+      .catch((err) => {
+        if (isTransientMysqlError(err)) {
+          lastMysqlError = sanitizeDbError(err);
+          mysqlAvailable = false;
+          // Next caller will transparently reconnect via single-flight mutex
+        }
+      });
+  }, 25_000);
+  if (typeof (nodeKeepaliveTimer as any).unref === 'function') {
+    (nodeKeepaliveTimer as any).unref();
+  }
+}
+
+async function safelyCloseHandle(handle: any): Promise<void> {
+  if (!handle) return;
+  try {
+    if (typeof handle.end === 'function') {
+      await handle.end();
+    }
+  } catch {
+    try {
+      handle.destroy?.();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean): Promise<any> {
   const mysql2 = await import(/* @vite-ignore */ 'mysql2/promise');
+  // Tuned conservatively for remote shared MySQL hosting (mantahost.com)
   const pool = mysql2.createPool({
     host: cfg.host,
     port: cfg.port,
@@ -371,17 +522,32 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
     user: cfg.user,
     password: cfg.password,
     waitForConnections: true,
-    connectionLimit: 10,
-    maxIdle: 5,
-    idleTimeout: 60_000,
-    connectTimeout: 6_000,
+    connectionLimit: 5,
+    maxIdle: 2,
+    queueLimit: 25,
+    idleTimeout: 25_000,
+    connectTimeout: 10_000,
     enableKeepAlive: true,
-    keepAliveInitialDelay: 10_000,
+    keepAliveInitialDelay: 5_000,
     timezone: 'Z',
     dateStrings: true,
     disableEval: isCloudflareWorkerRuntime(),
     ssl: buildSslOption(cfg, forcePlain),
   });
+
+  const onPoolError = (err: unknown) => {
+    if (mysqlPool === pool && isTransientMysqlError(err)) {
+      lastMysqlError = sanitizeDbError(err);
+      mysqlAvailable = false;
+    }
+  };
+  const emitter = (pool as any)?.pool ?? pool;
+  if (typeof emitter?.on === 'function') {
+    emitter.on('error', onPoolError);
+  }
+  if (typeof (pool as any)?.on === 'function' && emitter !== pool) {
+    (pool as any).on('error', onPoolError);
+  }
 
   const conn = await pool.getConnection();
   try {
@@ -391,6 +557,9 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
     if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
       lastMysqlServerVersion = String((rows[0] as any).version);
     }
+  } catch (err) {
+    await safelyCloseHandle(pool);
+    throw err;
   } finally {
     conn.release();
   }
@@ -409,7 +578,7 @@ async function createAndVerifyWorkerConnection(
     database: cfg.database,
     user: cfg.user,
     password: cfg.password,
-    connectTimeout: 6_000,
+    connectTimeout: 10_000,
     timezone: 'Z',
     dateStrings: true,
     // Cloudflare Workers blocks eval()/new Function() — static parser required
@@ -417,13 +586,105 @@ async function createAndVerifyWorkerConnection(
     ssl: buildSslOption(cfg, forcePlain),
   });
 
-  const start = Date.now();
-  const [rows] = await conn.query('SELECT VERSION() AS version');
-  lastMysqlLatencyMs = Date.now() - start;
-  if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
-    lastMysqlServerVersion = String((rows[0] as any).version);
+  try {
+    const start = Date.now();
+    const [rows] = await conn.query('SELECT VERSION() AS version');
+    lastMysqlLatencyMs = Date.now() - start;
+    if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
+      lastMysqlServerVersion = String((rows[0] as any).version);
+    }
+  } catch (err) {
+    await safelyCloseHandle(conn);
+    throw err;
   }
   return conn;
+}
+
+async function openWithRememberedSsl(
+  cfg: ResolvedMysqlConfig,
+  key: string,
+  opener: (c: ResolvedMysqlConfig, forcePlain: boolean) => Promise<any>
+): Promise<any> {
+  const rememberPlain = preferredPlainByKey.get(key) === true;
+  if (cfg.sslMode === 'disabled') {
+    preferredPlainByKey.set(key, true);
+    return opener(cfg, true);
+  }
+  if (cfg.sslMode === 'required') {
+    preferredPlainByKey.set(key, false);
+    return opener(cfg, false);
+  }
+  // preferred mode: try last-known working transport first
+  if (rememberPlain) {
+    try {
+      return await opener(cfg, true);
+    } catch (plainErr) {
+      // Only fall back to TLS if server insists on secure transport
+      const msg = String((plainErr as any)?.message || plainErr).toLowerCase();
+      if (msg.includes('ssl') || msg.includes('tls') || msg.includes('secure transport')) {
+        const handle = await opener(cfg, false);
+        preferredPlainByKey.set(key, false);
+        return handle;
+      }
+      throw plainErr;
+    }
+  }
+  try {
+    const handle = await opener(cfg, false);
+    preferredPlainByKey.set(key, false);
+    return handle;
+  } catch (sslErr) {
+    // Don't retry plain TCP for auth or connection-limit errors
+    const code = String((sslErr as any)?.code || '').toUpperCase();
+    const errno = Number((sslErr as any)?.errno || 0);
+    if (code === 'ER_ACCESS_DENIED_ERROR' || errno === 1045 || isConnectionLimitError(sslErr)) {
+      throw sslErr;
+    }
+    const handle = await opener(cfg, true);
+    preferredPlainByKey.set(key, true);
+    return handle;
+  }
+}
+
+async function verifySchemaFastOrSync(handle: any, key: string): Promise<void> {
+  if (mysqlSchemaReady && mysqlSchemaReadyKey === key) return;
+  try {
+    // Single fast check avoids running 14 DDL/INFORMATION_SCHEMA queries on every cold Worker isolate
+    await handle.query('SELECT 1 FROM mfx_users LIMIT 1');
+    await handle.query('SELECT 1 FROM mfx_sessions LIMIT 1');
+    mysqlSchemaReady = true;
+    mysqlSchemaReadyKey = key;
+    return;
+  } catch {
+    // Missing table or fresh install — run full idempotent schema sync once
+  }
+  await ensureMysqlSchema(handle);
+  mysqlSchemaReadyKey = key;
+}
+
+async function resetActiveConnection(env?: Env): Promise<void> {
+  if (!isNodeRuntime()) {
+    const scope = mysqlRequestAls.getStore();
+    if (scope) {
+      const old = scope.conn;
+      scope.conn = null;
+      scope.initPromise = null;
+      if (old) await safelyCloseHandle(old);
+    }
+    return;
+  }
+  const old = mysqlPool;
+  mysqlPool = null;
+  mysqlAvailable = false;
+  if (old) {
+    await safelyCloseHandle(old);
+  }
+  // Keep mysqlSchemaReady if configKey hasn't changed so reconnect is instant
+  const cfg = resolveMysqlConfig(env);
+  if (cfg.configured && buildConfigKey(cfg) !== mysqlSchemaReadyKey) {
+    mysqlSchemaReady = false;
+    mysqlSchemaReadyKey = '';
+  }
 }
 
 export async function getMysqlPool(
@@ -433,127 +694,207 @@ export async function getMysqlPool(
   const cfg = resolveMysqlConfig(env);
   if (!cfg.configured) {
     mysqlAvailable = false;
+    stopNodeKeepalive();
     lastMysqlError =
       'Variabel MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD (atau HYPERDRIVE) belum dikonfigurasi di server.';
     lastMysqlCheckedAt = new Date().toISOString();
     return null;
   }
 
-  const key = `${cfg.host}:${cfg.port}/${cfg.database}:${cfg.user}:${cfg.sslMode}`;
+  const key = buildConfigKey(cfg);
 
-  // Cloudflare Workers path: never reuse TCP sockets across requests
+  // Cloudflare Workers path: single-flight 1 connection per request scope
   if (!isNodeRuntime()) {
     const scope = mysqlRequestAls.getStore();
     if (scope && !scope.closed && scope.conn && scope.configKey === key && !options.forceRetry) {
       return scope.conn;
+    }
+    if (scope && !scope.closed && scope.initPromise && scope.configKey === key && !options.forceRetry) {
+      return scope.initPromise;
     }
 
     if (!options.forceRetry && Date.now() < retryBlockedUntil && mysqlConfigKey === key) {
       return null;
     }
 
-    if (scope && scope.conn && (scope.configKey !== key || options.forceRetry)) {
-      try {
-        await scope.conn.end();
-      } catch {
-        // ignore
-      }
-      scope.conn = null;
-    }
-
-    mysqlConfigKey = key;
-    lastMysqlCheckedAt = new Date().toISOString();
-
-    try {
-      let conn: any;
-      try {
-        conn = await createAndVerifyWorkerConnection(cfg, false);
-      } catch (sslErr) {
-        if (cfg.sslMode === 'preferred') {
-          conn = await createAndVerifyWorkerConnection(cfg, true);
-        } else {
-          throw sslErr;
-        }
+    const doInit = async (): Promise<any | null> => {
+      if (scope && scope.conn && (scope.configKey !== key || options.forceRetry)) {
+        const prev = scope.conn;
+        scope.conn = null;
+        await safelyCloseHandle(prev);
       }
 
-      mysqlAvailable = true;
-      lastMysqlError = null;
-      retryBlockedUntil = 0;
+      mysqlConfigKey = key;
+      lastMysqlCheckedAt = new Date().toISOString();
 
-      if (mysqlSchemaReadyKey !== key) {
+      const maxAttempts = options.forceRetry ? 2 : 1;
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         try {
-          await ensureMysqlSchema(conn);
-          mysqlSchemaReadyKey = key;
-        } catch (ddlErr) {
-          console.warn('[MySQL][Worker] Schema sync skipped or partially failed:', sanitizeDbError(ddlErr));
-          mysqlSchemaReadyKey = key;
+          const conn = await openWithRememberedSsl(cfg, key, createAndVerifyWorkerConnection);
+          mysqlAvailable = true;
+          lastMysqlError = null;
+          retryBlockedUntil = 0;
+          consecutiveFailures = 0;
+
+          if (!mysqlSchemaReady || mysqlSchemaReadyKey !== key) {
+            try {
+              await verifySchemaFastOrSync(conn, key);
+            } catch (ddlErr) {
+              console.warn('[MySQL][Worker] Schema check skipped:', sanitizeDbError(ddlErr));
+              mysqlSchemaReady = true;
+              mysqlSchemaReadyKey = key;
+            }
+          }
+
+          if (scope && !scope.closed) {
+            scope.conn = conn;
+            scope.configKey = key;
+          }
+          return conn;
+        } catch (err) {
+          lastErr = err;
+          if (attempt + 1 < maxAttempts && isTransientMysqlError(err)) {
+            await sleep(isConnectionLimitError(err) ? 250 + Math.floor(Math.random() * 200) : 150);
+            continue;
+          }
+          break;
         }
       }
 
-      if (scope && !scope.closed) {
-        scope.conn = conn;
-        scope.configKey = key;
-      }
-      return conn;
-    } catch (err) {
       mysqlAvailable = false;
-      lastMysqlError = sanitizeDbError(err);
-      retryBlockedUntil = Date.now() + 10_000;
+      consecutiveFailures += 1;
+      lastMysqlError = sanitizeDbError(lastErr);
+      retryBlockedUntil = Date.now() + computeBackoffMs();
       return null;
+    };
+
+    if (scope && !scope.closed) {
+      scope.configKey = key;
+      const promise = doInit().finally(() => {
+        if (scope.initPromise === promise) {
+          scope.initPromise = null;
+        }
+      });
+      scope.initPromise = promise;
+      return promise;
     }
+
+    return doInit();
   }
 
+  // Node.js runtime path: shared pool + single-flight init mutex + keepalive
   if (mysqlPool && mysqlAvailable && mysqlConfigKey === key && !options.forceRetry) {
     return mysqlPool;
+  }
+
+  if (nodeInitPoolPromise && mysqlConfigKey === key && !options.forceRetry) {
+    return nodeInitPoolPromise;
   }
 
   if (!options.forceRetry && Date.now() < retryBlockedUntil && mysqlConfigKey === key) {
     return null;
   }
 
-  if (mysqlPool && (mysqlConfigKey !== key || options.forceRetry)) {
-    try {
-      await mysqlPool.end();
-    } catch {
-      // ignore
-    }
-    mysqlPool = null;
-    mysqlSchemaReady = false;
-    mysqlSchemaReadyKey = '';
-  }
-
   mysqlConfigKey = key;
-  lastMysqlCheckedAt = new Date().toISOString();
 
-  try {
-    let pool: any;
-    try {
-      pool = await createAndVerifyPool(cfg, false);
-    } catch (sslErr) {
-      if (cfg.sslMode === 'preferred') {
-        pool = await createAndVerifyPool(cfg, true);
-      } else {
-        throw sslErr;
+  const initTask = (async (): Promise<any | null> => {
+    if (mysqlPool && (mysqlConfigKey !== key || options.forceRetry || !mysqlAvailable)) {
+      const old = mysqlPool;
+      mysqlPool = null;
+      await safelyCloseHandle(old);
+      if (mysqlConfigKey !== key) {
+        mysqlSchemaReady = false;
+        mysqlSchemaReadyKey = '';
       }
     }
 
-    mysqlPool = pool;
-    mysqlAvailable = true;
-    lastMysqlError = null;
-    retryBlockedUntil = 0;
+    lastMysqlCheckedAt = new Date().toISOString();
 
-    if (!mysqlSchemaReady || mysqlSchemaReadyKey !== key) {
-      await ensureMysqlSchema(pool);
-      mysqlSchemaReadyKey = key;
+    try {
+      const pool = await openWithRememberedSsl(cfg, key, createAndVerifyPool);
+      mysqlPool = pool;
+      mysqlAvailable = true;
+      lastMysqlError = null;
+      retryBlockedUntil = 0;
+      consecutiveFailures = 0;
+      startNodeKeepalive();
+
+      if (!mysqlSchemaReady || mysqlSchemaReadyKey !== key) {
+        await verifySchemaFastOrSync(pool, key);
+      }
+      return mysqlPool;
+    } catch (err) {
+      mysqlAvailable = false;
+      mysqlPool = null;
+      consecutiveFailures += 1;
+      lastMysqlError = sanitizeDbError(err);
+      retryBlockedUntil = Date.now() + computeBackoffMs();
+      return null;
     }
-    return mysqlPool;
-  } catch (err) {
-    mysqlAvailable = false;
-    mysqlPool = null;
-    lastMysqlError = sanitizeDbError(err);
-    retryBlockedUntil = Date.now() + 20_000;
-    return null;
+  })().finally(() => {
+    if (nodeInitPoolPromise === initTask) {
+      nodeInitPoolPromise = null;
+    }
+  });
+
+  nodeInitPoolPromise = initTask;
+  return initTask;
+}
+
+/**
+ * Executes a MySQL operation with automatic reconnect and safe retry on transient
+ * socket/connection drops (e.g., remote shared MySQL wait_timeout or brief blips).
+ * Returns { usedMysql: false } only when MySQL is unconfigured or unavailable after retry.
+ */
+export async function runMysqlOperation<T>(
+  env: Env | undefined,
+  fn: (pool: any) => Promise<T>,
+  options: { maxRetries?: number } = {}
+): Promise<{ usedMysql: true; value: T } | { usedMysql: false }> {
+  const cfg = resolveMysqlConfig(env);
+  if (!cfg.configured) {
+    return { usedMysql: false };
   }
+
+  const maxRetries = Math.max(0, Math.min(2, options.maxRetries ?? 1));
+  let forceRetry = false;
+  let lastErr: unknown = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const pool = await getMysqlPool(env, { forceRetry });
+    if (!pool) {
+      if (attempt < maxRetries) {
+        forceRetry = true;
+        await sleep(180 + Math.floor(Math.random() * 140));
+        continue;
+      }
+      return { usedMysql: false };
+    }
+    try {
+      const value = await fn(pool);
+      return { usedMysql: true, value };
+    } catch (err) {
+      lastErr = err;
+      if (isTransientMysqlError(err) && attempt < maxRetries) {
+        lastMysqlError = sanitizeDbError(err);
+        await resetActiveConnection(env);
+        retryBlockedUntil = 0;
+        forceRetry = true;
+        await sleep(isConnectionLimitError(err) ? 260 + Math.floor(Math.random() * 180) : 140);
+        continue;
+      }
+      if (isTransientMysqlError(err)) {
+        lastMysqlError = sanitizeDbError(err);
+        mysqlAvailable = false;
+        throw err;
+      }
+      throw err;
+    }
+  }
+
+  if (lastErr) throw lastErr;
+  return { usedMysql: false };
 }
 
 export async function ensureMysqlSchema(pool: any): Promise<void> {
@@ -613,16 +954,21 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
 }
 
 export async function testMysqlConnection(env?: Env): Promise<DatabaseStatusInfo> {
+  cachedTableCounts = null;
+  retryBlockedUntil = 0;
   const pool = await getMysqlPool(env, { forceRetry: true });
   if (pool) {
     try {
       const start = Date.now();
       const [rows] = await pool.query('SELECT VERSION() AS version');
       lastMysqlLatencyMs = Date.now() - start;
+      lastMysqlCheckedAt = new Date().toISOString();
       if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
         lastMysqlServerVersion = String((rows[0] as any).version);
       }
       lastMysqlError = null;
+      mysqlAvailable = true;
+      consecutiveFailures = 0;
     } catch (err) {
       lastMysqlError = sanitizeDbError(err);
       mysqlAvailable = false;
@@ -632,6 +978,8 @@ export async function testMysqlConnection(env?: Env): Promise<DatabaseStatusInfo
 }
 
 export async function syncMysqlSchemaNow(env?: Env): Promise<{ ok: boolean; status: DatabaseStatusInfo; message: string }> {
+  cachedTableCounts = null;
+  retryBlockedUntil = 0;
   const pool = await getMysqlPool(env, { forceRetry: true });
   if (!pool) {
     return {
@@ -642,6 +990,8 @@ export async function syncMysqlSchemaNow(env?: Env): Promise<{ ok: boolean; stat
   }
   try {
     await ensureMysqlSchema(pool);
+    const cfg = resolveMysqlConfig(env);
+    if (cfg.configured) mysqlSchemaReadyKey = buildConfigKey(cfg);
     return {
       ok: true,
       status: await getDatabaseStatus(env),
@@ -808,62 +1158,88 @@ export async function getDatabaseHealthSummary(env?: Env): Promise<{
   if (!cfg.configured) {
     return { engine: 'local-fallback', configured: false, connected: false };
   }
-  const activePool =
-    mysqlPool && mysqlAvailable
-      ? mysqlPool
-      : !isNodeRuntime()
-        ? await getMysqlPool(env)
-        : null;
+  const activePool = await getMysqlPool(env);
   if (activePool && mysqlAvailable) {
     return { engine: 'mysql', configured: true, connected: true };
   }
   return { engine: 'local-fallback', configured: true, connected: false };
 }
 
-export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> {
-  const cfg = resolveMysqlConfig(env);
-  const activePool =
-    mysqlPool && mysqlAvailable
-      ? mysqlPool
-      : !isNodeRuntime() && cfg.configured
-        ? await getMysqlPool(env)
-        : null;
-  if (activePool && mysqlAvailable) {
-    const tableNames = [
-      'mfx_users',
-      'mfx_sessions',
-      'mfx_app_settings',
-      'mfx_announcements',
-      'mfx_audit_logs',
-      'mfx_community_messages',
-      'mfx_community_signal_states',
-      'mfx_community_deleted_keys',
-      'mfx_user_state',
-    ];
-    const tables: Array<{ name: string; rowCount: number }> = [];
-    for (const table of tableNames) {
+async function fetchMysqlTableCounts(
+  activePool: any,
+  key: string
+): Promise<Array<{ name: string; rowCount: number }>> {
+  const now = Date.now();
+  if (cachedTableCounts && cachedTableCounts.key === key && now - cachedTableCounts.at < TABLE_COUNTS_CACHE_TTL_MS) {
+    return cachedTableCounts.tables;
+  }
+
+  // Single round-trip query counts all 9 core tables at once
+  try {
+    const selectExprs = CORE_TABLE_NAMES.map(
+      (t) => `(SELECT COUNT(*) FROM ${t}) AS ${t}`
+    ).join(', ');
+    const [rows] = await activePool.query(`SELECT ${selectExprs}`);
+    if (Array.isArray(rows) && rows[0]) {
+      const row = rows[0] as Record<string, unknown>;
+      const tables = CORE_TABLE_NAMES.map((name) => ({
+        name,
+        rowCount: Number(row[name] || 0),
+      }));
+      cachedTableCounts = { key, at: now, tables };
+      return tables;
+    }
+  } catch {
+    // Fall back to parallel per-table counts if one optional table does not exist yet
+  }
+
+  const tables = await Promise.all(
+    CORE_TABLE_NAMES.map(async (table) => {
       try {
         const [rows] = await activePool.query(`SELECT COUNT(*) AS cnt FROM ${table}`);
         const cnt = Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
-        tables.push({ name: table, rowCount: cnt });
+        return { name: table, rowCount: cnt };
       } catch {
-        tables.push({ name: table, rowCount: 0 });
+        return { name: table, rowCount: 0 };
       }
+    })
+  );
+  cachedTableCounts = { key, at: now, tables };
+  return tables;
+}
+
+export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> {
+  const cfg = resolveMysqlConfig(env);
+  if (cfg.configured) {
+    const key = buildConfigKey(cfg);
+    try {
+      const res = await runMysqlOperation(
+        env,
+        async (activePool) => {
+          const tables = await fetchMysqlTableCounts(activePool, key);
+          return tables;
+        },
+        { maxRetries: 1 }
+      );
+      if (res.usedMysql) {
+        return {
+          engine: 'mysql',
+          configured: true,
+          connected: true,
+          hostMasked: maskHost(cfg.host),
+          port: cfg.port,
+          databaseName: cfg.database,
+          sslMode: cfg.sslMode,
+          serverVersion: lastMysqlServerVersion,
+          latencyMs: lastMysqlLatencyMs,
+          lastError: null,
+          lastCheckedAt: lastMysqlCheckedAt,
+          tables: res.value,
+        };
+      }
+    } catch (err) {
+      lastMysqlError = sanitizeDbError(err);
     }
-    return {
-      engine: 'mysql',
-      configured: cfg.configured,
-      connected: true,
-      hostMasked: maskHost(cfg.host),
-      port: cfg.port,
-      databaseName: cfg.database,
-      sslMode: cfg.sslMode,
-      serverVersion: lastMysqlServerVersion,
-      latencyMs: lastMysqlLatencyMs,
-      lastError: null,
-      lastCheckedAt: lastMysqlCheckedAt,
-      tables,
-    };
   }
 
   const state = await loadFallbackState(env);

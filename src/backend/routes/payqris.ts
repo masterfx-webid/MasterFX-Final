@@ -6,6 +6,10 @@ import {
   isNodeRuntime,
   jsonResponse,
 } from '../utils';
+import {
+  getEffectivePayqrisWebhookSecret,
+  handleVpsShopPaymentWebhookUpdate,
+} from './vpsShop';
 
 const PAYQRIS_ORIGIN = 'https://payqris.id';
 const PAYQRIS_API_BASE = `${PAYQRIS_ORIGIN}/api/v1`;
@@ -1419,7 +1423,8 @@ export async function handlePayqrisWebhook(
     return errorResponse('Method not allowed', 405);
   }
 
-  const webhookSecret = getEnvVar('PAYQRIS_WEBHOOK_SECRET', env);
+  const webhookSecret =
+    getEnvVar('PAYQRIS_WEBHOOK_SECRET', env) || (await getEffectivePayqrisWebhookSecret(env));
   if (!webhookSecret) {
     return errorResponse('Webhook belum tersedia di server.', 503);
   }
@@ -1527,6 +1532,18 @@ export async function handlePayqrisWebhook(
     if (apiKey && ctx && typeof ctx.waitUntil === 'function') {
       ctx.waitUntil(syncWithLock(env).catch(() => {}));
     }
+  }
+
+  // Notify VPS Shop order engine so PAID VPS orders provision automatically
+  const vpsHookPromise = handleVpsShopPaymentWebhookUpdate(
+    saved.invoiceId,
+    saved.status,
+    env
+  ).catch(() => false);
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(vpsHookPromise);
+  } else {
+    await vpsHookPromise;
   }
 
   return jsonResponse(

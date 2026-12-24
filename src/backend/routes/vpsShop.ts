@@ -1,0 +1,1771 @@
+import crypto from 'node:crypto';
+import type { Env } from '../types';
+import { corsHeadersForRequest, getNodeBuiltin, isNodeRuntime } from '../utils';
+import { getMysqlPool } from '../db/mysqlClient';
+import { getAuthenticatedUserDetailed, getClientIp, isTrustedMutationRequest, logAudit } from '../services/authService';
+import { isAdminRole, isFullAdminRole, type AuthUser } from '../../types/auth';
+import type {
+  UpdateVpsShopAdminConfigInput,
+  VpsCatalogLocation,
+  VpsCatalogOs,
+  VpsCatalogPlan,
+  VpsCatalogTemplate,
+  VpsConnectionDetails,
+  VpsOrderStatus,
+  VpsShopAdminConfig,
+  VpsShopCatalogResponse,
+  VpsShopOrder,
+  VpsShopPlanOverride,
+  VpsShopPublicConfig,
+} from '../../types/vpsShop';
+
+const TOKENKODING_API_BASE = 'https://api.tokenkoding.id/api/vps';
+const PAYQRIS_ORIGIN = 'https://payqris.id';
+const PAYQRIS_API_BASE = `${PAYQRIS_ORIGIN}/api/v1`;
+const SETTINGS_DB_KEY = 'vps_shop_state_v1';
+const CATALOG_CACHE_TTL_MS = 60_000;
+const TOKENKODING_TIMEOUT_MS = 20_000;
+const TOKENKODING_CREATE_TIMEOUT_MS = 180_000;
+const PAYQRIS_TIMEOUT_MS = 12_000;
+const MAX_ORDERS_STORED = 500;
+const VALID_PERIODS = [1, 3, 6, 9, 12];
+const VPS_NAME_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
+
+interface RawTokenKodingCatalog {
+  enabled?: boolean;
+  plans?: Array<{
+    key: string;
+    vcpu: number;
+    ram_mb: number;
+    disk_gb: number;
+    price_idr: number;
+    available?: boolean;
+    os_family?: string;
+    ipv4_included?: boolean;
+    ipv4_max?: number;
+    backup_idr?: number;
+  }>;
+  os?: string[];
+  os_list?: Array<{ key: string; family?: string }>;
+  locations?: Array<{
+    key: string;
+    name?: string;
+    city?: string;
+    country_code?: string;
+    available?: boolean;
+    ipv6?: boolean;
+    ipv4_dedicated?: boolean;
+  }>;
+  templates?: Array<{
+    key: string;
+    label?: string;
+    description?: string;
+    min_ram_mb?: number;
+    min_disk_gb?: number;
+    os?: string[];
+    requires_ipv4?: boolean;
+    requires_agreement?: { label?: string; url?: string } | null;
+  }>;
+  ports_per_vps?: number;
+  period_days?: number;
+  prepay_options?: number[];
+  grace_days?: number;
+  ended_delete_days?: number;
+}
+
+interface StoredVpsShopConfig {
+  enabled: boolean;
+  title: string;
+  subtitle: string;
+  supportNote: string;
+  markupPercent: number;
+  markupFlatIdr: number;
+  allowedPeriods: number[];
+  autoProvision: boolean;
+  allowCustomTemplate: boolean;
+  defaultLocation: string;
+  defaultOs: string;
+  defaultTemplate: string;
+  planOverrides: Record<string, VpsShopPlanOverride>;
+  tokenkodingApiKeyEnc: string | null;
+  payqrisApiKeyEnc: string | null;
+  payqrisWebhookSecretEnc: string | null;
+  updatedAt: string | null;
+}
+
+interface StoredVpsShopOrder extends VpsShopOrder {
+  passwordEnc: string | null;
+  merchantReferenceId: string;
+}
+
+interface VpsShopPersistedState {
+  config: StoredVpsShopConfig;
+  orders: StoredVpsShopOrder[];
+}
+
+const DEFAULT_STORED_CONFIG: StoredVpsShopConfig = {
+  enabled: true,
+  title: 'Beli Cloud VPS 24/7',
+  subtitle: 'Server trading otomatis & aplikasi dengan pembayaran QRIS instan.',
+  supportNote: 'VPS otomatis diproses setelah pembayaran QRIS terkonfirmasi.',
+  markupPercent: 15,
+  markupFlatIdr: 0,
+  allowedPeriods: [1, 3, 6, 12],
+  autoProvision: true,
+  allowCustomTemplate: true,
+  defaultLocation: '',
+  defaultOs: 'ubuntu-24.04',
+  defaultTemplate: '',
+  planOverrides: {},
+  tokenkodingApiKeyEnc: null,
+  payqrisApiKeyEnc: null,
+  payqrisWebhookSecretEnc: null,
+  updatedAt: null,
+};
+
+let memoryState: VpsShopPersistedState = {
+  config: { ...DEFAULT_STORED_CONFIG },
+  orders: [],
+};
+let stateLoaded = false;
+let stateWriteQueue: Promise<void> = Promise.resolve();
+let ephemeralEncKey: Buffer | null = null;
+const inFlightProvision = new Map<string, Promise<StoredVpsShopOrder>>();
+
+let catalogCache: {
+  data: RawTokenKodingCatalog;
+  fetchedAtMs: number;
+} | null = null;
+
+function shopJson(req: Request, data: unknown, status = 200): Response {
+  const headers = new Headers(
+    corsHeadersForRequest(req, 'application/json; charset=utf-8', {
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+    })
+  );
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function shopError(req: Request, message: string, status = 400): Response {
+  return shopJson(req, { status: 'error', message }, status);
+}
+
+function getEnvVar(name: string, env?: Env): string {
+  const fromEnv = env && typeof env[name] === 'string' ? env[name] : '';
+  if (fromEnv && fromEnv.trim()) return fromEnv.trim();
+  try {
+    if (typeof process !== 'undefined' && process.env) {
+      const fromProc = process.env[name];
+      if (typeof fromProc === 'string' && fromProc.trim()) return fromProc.trim();
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+function deriveEncryptionKey(env?: Env): Buffer {
+  const secret =
+    getEnvVar('VPS_CREDENTIAL_SECRET', env) ||
+    getEnvVar('AUTH_SESSION_SECRET', env) ||
+    getEnvVar('JOURNAL_SESSION_SECRET', env);
+  if (secret) {
+    return crypto.createHash('sha256').update(`mfx-vps-shop:${secret}`).digest();
+  }
+  if (!ephemeralEncKey) {
+    ephemeralEncKey = crypto.randomBytes(32);
+  }
+  return ephemeralEncKey;
+}
+
+function encryptSecret(plaintext: string, env?: Env): string {
+  const key = deriveEncryptionKey(env);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1:${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
+}
+
+function decryptSecret(encoded: string | null | undefined, env?: Env): string {
+  if (!encoded || typeof encoded !== 'string') return '';
+  if (!encoded.startsWith('v1:')) return '';
+  const parts = encoded.split(':');
+  if (parts.length !== 4) return '';
+  try {
+    const key = deriveEncryptionKey(env);
+    const iv = Buffer.from(parts[1], 'base64');
+    const tag = Buffer.from(parts[2], 'base64');
+    const data = Buffer.from(parts[3], 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const dec = Buffer.concat([decipher.update(data), decipher.final()]);
+    return dec.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+function maskApiKey(key: string): string | null {
+  const trimmed = key.trim();
+  if (!trimmed) return null;
+  if (trimmed.length <= 8) return '••••••••';
+  return `${trimmed.slice(0, 4)}••••••${trimmed.slice(-4)}`;
+}
+
+function sanitizeText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
+}
+
+function sanitizeUrl(raw: unknown, allowedHost?: string): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (allowedHost && parsed.hostname.toLowerCase() !== allowedHost.toLowerCase()) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function formatOsLabel(key: string): string {
+  const map: Record<string, string> = {
+    'ubuntu-26.04': 'Ubuntu 26.04 LTS',
+    'ubuntu-24.04': 'Ubuntu 24.04 LTS',
+    'ubuntu-22.04': 'Ubuntu 22.04 LTS',
+    'debian-13': 'Debian 13',
+    'debian-12': 'Debian 12',
+    'almalinux-10': 'AlmaLinux 10',
+    'almalinux-9': 'AlmaLinux 9',
+    'rocky-10': 'Rocky Linux 10',
+    'rocky-9': 'Rocky Linux 9',
+  };
+  if (map[key]) return map[key];
+  return key
+    .split('-')
+    .map((p) => (p.length > 0 ? p[0].toUpperCase() + p.slice(1) : p))
+    .join(' ');
+}
+
+function formatPlanDisplayName(plan: { vcpu: number; ram_mb: number; disk_gb: number }): string {
+  const ramGb = plan.ram_mb >= 1024 ? `${Math.round((plan.ram_mb / 1024) * 10) / 10} GB` : `${plan.ram_mb} MB`;
+  return `${plan.vcpu} vCPU · ${ramGb} · ${plan.disk_gb} GB`;
+}
+
+function computeSellPriceIdr(
+  basePriceIdr: number,
+  config: StoredVpsShopConfig,
+  override?: VpsShopPlanOverride
+): number {
+  if (override?.customPriceIdr && Number.isFinite(override.customPriceIdr) && override.customPriceIdr >= 100) {
+    return Math.round(override.customPriceIdr);
+  }
+  const pct = Number.isFinite(config.markupPercent) ? Math.max(0, config.markupPercent) : 0;
+  const flat = Number.isFinite(config.markupFlatIdr) ? Math.max(0, config.markupFlatIdr) : 0;
+  const raw = basePriceIdr * (1 + pct / 100) + flat;
+  return Math.max(100, Math.ceil(raw / 100) * 100);
+}
+
+function normalizeConfig(raw: any): StoredVpsShopConfig {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_STORED_CONFIG };
+  const allowedPeriods: number[] = Array.isArray(raw.allowedPeriods)
+    ? Array.from(
+        new Set<number>(
+          raw.allowedPeriods
+            .map((p: any) => Number(p))
+            .filter((n: number) => VALID_PERIODS.includes(n))
+        )
+      ).sort((a, b) => a - b)
+    : [...DEFAULT_STORED_CONFIG.allowedPeriods];
+
+  const planOverrides: Record<string, VpsShopPlanOverride> = {};
+  if (raw.planOverrides && typeof raw.planOverrides === 'object' && !Array.isArray(raw.planOverrides)) {
+    for (const [key, val] of Object.entries(raw.planOverrides)) {
+      if (!/^[a-zA-Z0-9_-]{1,32}$/.test(key) || !val || typeof val !== 'object') continue;
+      const v = val as any;
+      const customPrice =
+        v.customPriceIdr === null || v.customPriceIdr === undefined || v.customPriceIdr === ''
+          ? null
+          : Number.isFinite(Number(v.customPriceIdr)) && Number(v.customPriceIdr) >= 100
+            ? Math.round(Number(v.customPriceIdr))
+            : null;
+      planOverrides[key] = {
+        enabled: v.enabled !== false,
+        customPriceIdr: customPrice,
+        displayName: sanitizeText(v.displayName, 60) || null,
+        badge: sanitizeText(v.badge, 24) || null,
+        recommended: Boolean(v.recommended),
+      };
+    }
+  }
+
+  return {
+    enabled: raw.enabled !== false,
+    title: sanitizeText(raw.title, 80) || DEFAULT_STORED_CONFIG.title,
+    subtitle: sanitizeText(raw.subtitle, 180) || DEFAULT_STORED_CONFIG.subtitle,
+    supportNote: sanitizeText(raw.supportNote, 240) || DEFAULT_STORED_CONFIG.supportNote,
+    markupPercent: Number.isFinite(Number(raw.markupPercent))
+      ? Math.max(0, Math.min(500, Number(raw.markupPercent)))
+      : DEFAULT_STORED_CONFIG.markupPercent,
+    markupFlatIdr: Number.isFinite(Number(raw.markupFlatIdr))
+      ? Math.max(0, Math.min(5_000_000, Math.round(Number(raw.markupFlatIdr))))
+      : DEFAULT_STORED_CONFIG.markupFlatIdr,
+    allowedPeriods: allowedPeriods.length > 0 ? allowedPeriods : [1],
+    autoProvision: raw.autoProvision !== false,
+    allowCustomTemplate: raw.allowCustomTemplate !== false,
+    defaultLocation: sanitizeText(raw.defaultLocation, 20).toLowerCase(),
+    defaultOs: (() => {
+      const cleaned = sanitizeText(raw.defaultOs, 40).toLowerCase();
+      return !cleaned || cleaned.startsWith('windows') ? 'ubuntu-24.04' : cleaned;
+    })(),
+    defaultTemplate: sanitizeText(raw.defaultTemplate, 40).toLowerCase(),
+    planOverrides,
+    tokenkodingApiKeyEnc: typeof raw.tokenkodingApiKeyEnc === 'string' ? raw.tokenkodingApiKeyEnc : null,
+    payqrisApiKeyEnc: typeof raw.payqrisApiKeyEnc === 'string' ? raw.payqrisApiKeyEnc : null,
+    payqrisWebhookSecretEnc: typeof raw.payqrisWebhookSecretEnc === 'string' ? raw.payqrisWebhookSecretEnc : null,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
+  };
+}
+
+async function resolveNodeStateFilePath(): Promise<string | null> {
+  if (!isNodeRuntime()) return null;
+  const fs = await getNodeBuiltin('fs');
+  const path = await getNodeBuiltin('path');
+  if (!fs || !path) return null;
+  const baseDir = path.resolve(process.cwd(), 'data');
+  try {
+    await fs.promises.mkdir(baseDir, { recursive: true });
+  } catch {
+    return null;
+  }
+  return path.join(baseDir, 'vps-shop-state.json');
+}
+
+async function ensureStateLoaded(env?: Env): Promise<void> {
+  if (stateLoaded) return;
+  stateLoaded = true;
+
+  try {
+    const pool = await getMysqlPool(env);
+    if (pool) {
+      const [rows] = await pool.query(
+        `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+        [SETTINGS_DB_KEY]
+      );
+      if (Array.isArray(rows) && rows[0]) {
+        const raw = (rows[0] as any).setting_value;
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (parsed && typeof parsed === 'object') {
+          memoryState = {
+            config: normalizeConfig(parsed.config),
+            orders: Array.isArray(parsed.orders) ? parsed.orders.slice(0, MAX_ORDERS_STORED) : [],
+          };
+          return;
+        }
+      }
+    }
+  } catch {
+    // fallback to local JSON below
+  }
+
+  try {
+    const filePath = await resolveNodeStateFilePath();
+    if (filePath) {
+      const fs = await getNodeBuiltin('fs');
+      if (fs) {
+        const text = await fs.promises.readFile(filePath, 'utf8');
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === 'object') {
+          memoryState = {
+            config: normalizeConfig(parsed.config),
+            orders: Array.isArray(parsed.orders) ? parsed.orders.slice(0, MAX_ORDERS_STORED) : [],
+          };
+        }
+      }
+    }
+  } catch {
+    // file does not exist yet
+  }
+}
+
+async function persistState(env?: Env, updatedBy?: string | null): Promise<void> {
+  if (memoryState.orders.length > MAX_ORDERS_STORED) {
+    memoryState.orders = memoryState.orders.slice(0, MAX_ORDERS_STORED);
+  }
+  const serialized = JSON.stringify(memoryState);
+  stateWriteQueue = stateWriteQueue
+    .then(async () => {
+      let wroteDb = false;
+      try {
+        const pool = await getMysqlPool(env);
+        if (pool) {
+          await pool.execute(
+            `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+             VALUES (?, ?, ?, UTC_TIMESTAMP(3))
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = UTC_TIMESTAMP(3)`,
+            [SETTINGS_DB_KEY, serialized, updatedBy || null]
+          );
+          wroteDb = true;
+        }
+      } catch {
+        // fallback to disk
+      }
+
+      if (!wroteDb || isNodeRuntime()) {
+        try {
+          const filePath = await resolveNodeStateFilePath();
+          if (!filePath) return;
+          const fs = await getNodeBuiltin('fs');
+          if (!fs) return;
+          const tmp = `${filePath}.${Date.now()}.tmp`;
+          await fs.promises.writeFile(tmp, serialized, 'utf8');
+          await fs.promises.rename(tmp, filePath);
+        } catch {
+          // ignore ephemeral FS failure
+        }
+      }
+    })
+    .catch(() => {});
+  await stateWriteQueue;
+}
+
+function resolveSecret(
+  encrypted: string | null,
+  envName: string,
+  env?: Env
+): { value: string; source: 'admin' | 'env' | 'none' } {
+  const fromAdmin = decryptSecret(encrypted, env).trim();
+  if (fromAdmin) return { value: fromAdmin, source: 'admin' };
+  const fromEnv = getEnvVar(envName, env);
+  if (fromEnv) return { value: fromEnv, source: 'env' };
+  return { value: '', source: 'none' };
+}
+
+function getEffectiveTokenKodingKey(env?: Env) {
+  return resolveSecret(memoryState.config.tokenkodingApiKeyEnc, 'TOKENKODING_API_KEY', env);
+}
+
+function getEffectivePayqrisKey(env?: Env) {
+  return resolveSecret(memoryState.config.payqrisApiKeyEnc, 'PAYQRIS_API_KEY', env);
+}
+
+export async function getEffectivePayqrisWebhookSecret(env?: Env): Promise<string> {
+  await ensureStateLoaded(env);
+  return resolveSecret(memoryState.config.payqrisWebhookSecretEnc, 'PAYQRIS_WEBHOOK_SECRET', env).value;
+}
+
+function resolveCallbackOrigin(req: Request, url: URL, env?: Env): string | null {
+  const candidates = [
+    getEnvVar('APP_URL', env),
+    getEnvVar('PUBLIC_APP_URL', env),
+    getEnvVar('VITE_APP_URL', env),
+    url.origin,
+  ];
+  const forwardedHost = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '').split(',')[0]?.trim();
+  const forwardedProto = (req.headers.get('x-forwarded-proto') || '').split(',')[0]?.trim() || 'https';
+  if (forwardedHost) {
+    candidates.push(`${forwardedProto}://${forwardedHost}`);
+  }
+  for (const raw of candidates) {
+    if (!raw) continue;
+    try {
+      const parsed = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
+      if (parsed.protocol !== 'https:') continue;
+      const h = parsed.hostname.toLowerCase();
+      if (!h || h === 'localhost' || h === '0.0.0.0' || h.startsWith('127.') || h.startsWith('10.') || h.startsWith('192.168.')) {
+        continue;
+      }
+      return parsed.origin;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function buildPublicConfig(env?: Env): VpsShopPublicConfig {
+  const cfg = memoryState.config;
+  const tk = getEffectiveTokenKodingKey(env);
+  const pq = getEffectivePayqrisKey(env);
+  const wh = resolveSecret(cfg.payqrisWebhookSecretEnc, 'PAYQRIS_WEBHOOK_SECRET', env);
+  return {
+    enabled: cfg.enabled,
+    title: cfg.title,
+    subtitle: cfg.subtitle,
+    supportNote: cfg.supportNote,
+    markupPercent: cfg.markupPercent,
+    markupFlatIdr: cfg.markupFlatIdr,
+    allowedPeriods: cfg.allowedPeriods,
+    autoProvision: cfg.autoProvision,
+    allowCustomTemplate: cfg.allowCustomTemplate,
+    defaultLocation: cfg.defaultLocation,
+    defaultOs: cfg.defaultOs,
+    defaultTemplate: cfg.defaultTemplate,
+    planOverrides: cfg.planOverrides,
+    qrisReady: Boolean(pq.value),
+    tokenkodingReady: Boolean(tk.value),
+    webhookConfigured: Boolean(wh.value),
+  };
+}
+
+function buildAdminConfig(req: Request, url: URL, env?: Env): VpsShopAdminConfig {
+  const cfg = memoryState.config;
+  const tk = getEffectiveTokenKodingKey(env);
+  const pq = getEffectivePayqrisKey(env);
+  const wh = resolveSecret(cfg.payqrisWebhookSecretEnc, 'PAYQRIS_WEBHOOK_SECRET', env);
+  const origin = resolveCallbackOrigin(req, url, env) || url.origin;
+  return {
+    enabled: cfg.enabled,
+    title: cfg.title,
+    subtitle: cfg.subtitle,
+    supportNote: cfg.supportNote,
+    markupPercent: cfg.markupPercent,
+    markupFlatIdr: cfg.markupFlatIdr,
+    allowedPeriods: cfg.allowedPeriods,
+    autoProvision: cfg.autoProvision,
+    allowCustomTemplate: cfg.allowCustomTemplate,
+    defaultLocation: cfg.defaultLocation,
+    defaultOs: cfg.defaultOs,
+    defaultTemplate: cfg.defaultTemplate,
+    planOverrides: cfg.planOverrides,
+    hasTokenkodingApiKey: Boolean(tk.value),
+    tokenkodingApiKeyMasked: maskApiKey(tk.value),
+    tokenkodingSource: tk.source,
+    hasPayqrisApiKey: Boolean(pq.value),
+    payqrisApiKeyMasked: maskApiKey(pq.value),
+    payqrisSource: pq.source,
+    hasPayqrisWebhookSecret: Boolean(wh.value),
+    payqrisWebhookSecretMasked: maskApiKey(wh.value),
+    payqrisWebhookSource: wh.source,
+    webhookUrlHint: `${origin}/api/payqris/webhook`,
+    updatedAt: cfg.updatedAt,
+  };
+}
+
+function serializeOrderForClient(order: StoredVpsShopOrder): VpsShopOrder {
+  const { passwordEnc: _p, merchantReferenceId: _m, ...publicOrder } = order;
+  return publicOrder;
+}
+
+function mapTokenKodingVpsObject(raw: any): VpsConnectionDetails | null {
+  if (!raw || typeof raw !== 'object' || !raw.id) return null;
+  const ports: number[] = Array.isArray(raw.ports)
+    ? raw.ports.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n) && n > 0)
+    : [];
+  return {
+    vpsId: String(raw.id),
+    vpsStatus: String(raw.status || 'preparing'),
+    pausedReason: typeof raw.paused_reason === 'string' ? raw.paused_reason : null,
+    publicIp: typeof raw.public_ip === 'string' ? raw.public_ip : null,
+    publicIpv6: typeof raw.public_ipv6 === 'string' ? raw.public_ipv6 : null,
+    location: typeof raw.location === 'string' ? raw.location : null,
+    region: typeof raw.region === 'string' ? raw.region : null,
+    sshPort: Number.isFinite(Number(raw.ssh_port)) ? Number(raw.ssh_port) : null,
+    ports,
+    sshCommand: typeof raw.ssh_command === 'string' ? raw.ssh_command : null,
+    sshCommandIpv6: typeof raw.ssh_command_ipv6 === 'string' ? raw.ssh_command_ipv6 : null,
+    loginUser: typeof raw.login_user === 'string' ? raw.login_user : null,
+    panelUrl: sanitizeUrl(raw.panel_url) || null,
+    setupStatus: typeof raw.setup_status === 'string' ? raw.setup_status : null,
+    lastError: typeof raw.last_error === 'string' ? raw.last_error : null,
+    readyAt: typeof raw.ready_at === 'string' ? raw.ready_at : null,
+    currentPeriodEnd:
+      typeof raw.subscription?.current_period_end === 'string'
+        ? raw.subscription.current_period_end
+        : null,
+  };
+}
+
+async function fetchTokenKodingCatalog(forceRefresh = false): Promise<{
+  data: RawTokenKodingCatalog;
+  warning: string | null;
+}> {
+  if (
+    !forceRefresh &&
+    catalogCache &&
+    Date.now() - catalogCache.fetchedAtMs < CATALOG_CACHE_TTL_MS
+  ) {
+    return { data: catalogCache.data, warning: null };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TOKENKODING_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${TOKENKODING_API_BASE}/public`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'MasterFX-VPS-Shop/1.0',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as RawTokenKodingCatalog;
+    if (!json || typeof json !== 'object' || !Array.isArray(json.plans)) {
+      throw new Error('Respons katalog tidak valid.');
+    }
+    catalogCache = { data: json, fetchedAtMs: Date.now() };
+    return { data: json, warning: null };
+  } catch (err: any) {
+    if (catalogCache) {
+      return {
+        data: catalogCache.data,
+        warning: 'Menampilkan katalog tersimpan sementara karena server provider lambat merespons.',
+      };
+    }
+    throw new Error(`Gagal memuat katalog VPS TokenKoding: ${err?.message || 'Koneksi gagal'}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchPayqrisJson(
+  endpointUrl: string,
+  options: { method: 'GET' | 'POST'; apiKey: string; idempotencyKey?: string; body?: unknown }
+): Promise<{ status: number; json: any }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PAYQRIS_TIMEOUT_MS);
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${options.apiKey}`,
+      'X-API-Key': options.apiKey,
+      'User-Agent': 'MasterFX-VPS-Shop/1.0',
+    };
+    if (options.idempotencyKey) {
+      headers['Idempotency-Key'] = options.idempotencyKey;
+    }
+    let bodyStr: string | undefined;
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      bodyStr = JSON.stringify(options.body);
+    }
+    const res = await fetch(endpointUrl, {
+      method: options.method,
+      headers,
+      body: bodyStr,
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    return { status: res.status, json };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function normalizePayqrisStatus(raw: unknown): 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'FAILED' {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'PAID' || s === 'SETTLED' || s === 'SUCCESS') return 'PAID';
+  if (s === 'EXPIRED') return 'EXPIRED';
+  if (s === 'CANCELLED' || s === 'CANCELED') return 'CANCELLED';
+  if (s === 'FAILED') return 'FAILED';
+  return 'PENDING';
+}
+
+function validateVpsPassword(password: string): string | null {
+  if (!password || typeof password !== 'string') {
+    return 'Password VPS wajib diisi.';
+  }
+  if (password.length > 128) {
+    return 'Password VPS maksimal 128 karakter.';
+  }
+  if (password.length < 8) {
+    return 'Password Linux minimal 8 karakter.';
+  }
+  return null;
+}
+
+async function provisionOrderOnTokenKoding(
+  order: StoredVpsShopOrder,
+  env?: Env
+): Promise<StoredVpsShopOrder> {
+  const existing = inFlightProvision.get(order.id);
+  if (existing) return existing;
+
+  const task = (async (): Promise<StoredVpsShopOrder> => {
+    if (order.vps?.vpsId && (order.status === 'PREPARING' || order.status === 'RUNNING')) {
+      return order;
+    }
+
+    const tk = getEffectiveTokenKodingKey(env);
+    if (!tk.value) {
+      order.status = 'PROVISION_FAILED';
+      order.provisionError = 'API Key TokenKoding belum dikonfigurasi di Panel Admin.';
+      order.updatedAt = new Date().toISOString();
+      await persistState(env);
+      return order;
+    }
+
+    const password = decryptSecret(order.passwordEnc, env);
+    if (!password) {
+      order.status = 'PROVISION_FAILED';
+      order.provisionError = 'Kredensial password pesanan tidak dapat didekripsi. Hubungi admin.';
+      order.updatedAt = new Date().toISOString();
+      await persistState(env);
+      return order;
+    }
+
+    order.status = 'PROVISIONING';
+    order.provisionAttempts += 1;
+    order.provisionError = null;
+    order.updatedAt = new Date().toISOString();
+    await persistState(env);
+
+    const payload: Record<string, unknown> = {
+      name: order.vpsName,
+      plan: order.planKey,
+      os: order.osKey,
+      password,
+      periods: order.periods,
+    };
+    if (order.locationKey) {
+      payload.location = order.locationKey;
+    }
+    if (order.templateKey) {
+      payload.template = order.templateKey;
+      payload.template_agreed = true;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TOKENKODING_CREATE_TIMEOUT_MS);
+    try {
+      const res = await fetch(TOKENKODING_API_BASE, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tk.value}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'Idempotency-Key': `mfx-vps-${order.id}`,
+          'User-Agent': 'MasterFX-VPS-Shop/1.0',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      const text = await res.text();
+      let json: any = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
+      }
+
+      if (res.status === 200 || res.status === 201) {
+        const vpsObj = mapTokenKodingVpsObject(json?.data || json);
+        if (vpsObj) {
+          order.vps = vpsObj;
+          order.status = vpsObj.vpsStatus === 'running' ? 'RUNNING' : 'PREPARING';
+          order.provisionError = null;
+          // Erase stored encrypted password once VM creation succeeds cleanly
+          if (vpsObj.vpsStatus === 'running') {
+            order.passwordEnc = null;
+          }
+        } else {
+          order.status = 'PROVISION_FAILED';
+          order.provisionError = 'Respons pembuatan VPS dari provider tidak lengkap.';
+        }
+      } else if (res.status === 409 && json?.code === 'idempotency_in_progress') {
+        order.status = 'PROVISIONING';
+        order.provisionError = 'Pembuatan VPS sedang diproses oleh provider. Coba segarkan beberapa saat lagi.';
+      } else {
+        const code = String(json?.code || json?.error || '').trim();
+        const msgMap: Record<string, string> = {
+          insufficient_balance: 'Saldo reseller TokenKoding tidak mencukupi. Hubungi admin untuk memproses ulang.',
+          out_of_stock: 'Stok paket VPS sedang habis di provider. Hubungi admin.',
+          ipv4_out_of_stock: 'Stok IPv4 dedicated habis di lokasi ini.',
+          insufficient_scope: 'API Key TokenKoding tidak memiliki izin infra:manage.',
+          agent_key_mcp_only: 'API Key yang dipakai adalah key MCP, bukan REST API Key.',
+          vps_create_failed: 'Pembuatan VM gagal di provider (saldo tidak terpotong). Admin dapat mencoba ulang.',
+        };
+        order.status = 'PROVISION_FAILED';
+        order.provisionError = msgMap[code] || sanitizeText(json?.message || json?.error, 240) || `Provider mengembalikan HTTP ${res.status}.`;
+      }
+    } catch (err: any) {
+      order.status = 'PROVISION_FAILED';
+      order.provisionError =
+        err?.name === 'AbortError'
+          ? 'Permintaan pembuatan VPS melebihi batas waktu. Tekan "Coba Buat Ulang" (aman dengan Idempotency-Key).'
+          : `Gagal menghubungi API TokenKoding: ${sanitizeText(err?.message, 160)}`;
+    } finally {
+      clearTimeout(timer);
+    }
+
+    order.updatedAt = new Date().toISOString();
+    await persistState(env);
+    return order;
+  })().finally(() => {
+    inFlightProvision.delete(order.id);
+  });
+
+  inFlightProvision.set(order.id, task);
+  return task;
+}
+
+async function refreshTokenKodingVpsDetails(
+  order: StoredVpsShopOrder,
+  env?: Env
+): Promise<StoredVpsShopOrder> {
+  if (!order.vps?.vpsId) return order;
+  const tk = getEffectiveTokenKodingKey(env);
+  if (!tk.value) return order;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TOKENKODING_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${TOKENKODING_API_BASE}/${encodeURIComponent(order.vps.vpsId)}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${tk.value}`,
+        Accept: 'application/json',
+        'User-Agent': 'MasterFX-VPS-Shop/1.0',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return order;
+    const json = await res.json().catch(() => null);
+    const vpsObj = mapTokenKodingVpsObject(json?.data || json);
+    if (vpsObj) {
+      order.vps = vpsObj;
+      if (vpsObj.vpsStatus === 'running') {
+        order.status = 'RUNNING';
+        order.passwordEnc = null;
+      } else if (vpsObj.vpsStatus === 'preparing' || vpsObj.vpsStatus === 'creating') {
+        order.status = 'PREPARING';
+      } else if (vpsObj.vpsStatus === 'error') {
+        order.status = 'PROVISION_FAILED';
+        order.provisionError = vpsObj.lastError || 'VPS mengalami error di provider.';
+      }
+      order.updatedAt = new Date().toISOString();
+      await persistState(env);
+    }
+  } catch {
+    // keep existing details on transient error
+  } finally {
+    clearTimeout(timer);
+  }
+  return order;
+}
+
+async function syncOrderPaymentStatus(
+  order: StoredVpsShopOrder,
+  env?: Env
+): Promise<StoredVpsShopOrder> {
+  if (order.status !== 'AWAITING_PAYMENT' || !order.payqrisInvoiceId) {
+    return order;
+  }
+  const pq = getEffectivePayqrisKey(env);
+  if (!pq.value) return order;
+
+  try {
+    const { status, json } = await fetchPayqrisJson(
+      `${PAYQRIS_API_BASE}/invoices/${encodeURIComponent(order.payqrisInvoiceId)}`,
+      { method: 'GET', apiKey: pq.value }
+    );
+    if (status < 200 || status >= 300 || !json?.success || !json?.data) {
+      return order;
+    }
+    const nextPayStatus = normalizePayqrisStatus(json.data.status);
+    if (nextPayStatus === 'PAID') {
+      order.status = 'PAID';
+      order.paidAt = typeof json.data.paid_at === 'string' ? json.data.paid_at : new Date().toISOString();
+      order.updatedAt = new Date().toISOString();
+      await persistState(env);
+      if (memoryState.config.autoProvision) {
+        await provisionOrderOnTokenKoding(order, env);
+      }
+    } else if (nextPayStatus === 'EXPIRED') {
+      order.status = 'EXPIRED';
+      order.updatedAt = new Date().toISOString();
+      await persistState(env);
+    } else if (nextPayStatus === 'CANCELLED') {
+      order.status = 'CANCELLED';
+      order.cancelledAt =
+        typeof json.data.cancelled_at === 'string' ? json.data.cancelled_at : new Date().toISOString();
+      order.updatedAt = new Date().toISOString();
+      await persistState(env);
+    } else if (nextPayStatus === 'FAILED') {
+      order.status = 'FAILED';
+      order.updatedAt = new Date().toISOString();
+      await persistState(env);
+    }
+  } catch {
+    // ignore transient upstream failure
+  }
+  return order;
+}
+
+/**
+ * Called by payqris webhook handler whenever PayQRIS sends a verified event.
+ */
+export async function handleVpsShopPaymentWebhookUpdate(
+  invoiceId: string,
+  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'FAILED',
+  env?: Env
+): Promise<boolean> {
+  if (!invoiceId) return false;
+  await ensureStateLoaded(env);
+  const order = memoryState.orders.find((o) => o.payqrisInvoiceId === invoiceId);
+  if (!order) return false;
+
+  if (status === 'PAID' && order.status === 'AWAITING_PAYMENT') {
+    order.status = 'PAID';
+    order.paidAt = new Date().toISOString();
+    order.updatedAt = new Date().toISOString();
+    await persistState(env);
+    if (memoryState.config.autoProvision) {
+      await provisionOrderOnTokenKoding(order, env);
+    }
+    return true;
+  }
+  if (order.status === 'AWAITING_PAYMENT' && (status === 'EXPIRED' || status === 'CANCELLED' || status === 'FAILED')) {
+    order.status = status;
+    if (status === 'CANCELLED') order.cancelledAt = new Date().toISOString();
+    order.updatedAt = new Date().toISOString();
+    await persistState(env);
+    return true;
+  }
+  return false;
+}
+
+async function requireAdmin(
+  req: Request,
+  env: Env | undefined,
+  requireFull = false
+): Promise<{ user: AuthUser } | Response> {
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    if (transientError) {
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
+    return shopError(req, 'Akses ditolak. Silakan masuk terlebih dahulu.', 401);
+  }
+  const method = req.method.toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && !isTrustedMutationRequest(req, auth.source)) {
+    return shopError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
+  }
+  if (!isAdminRole(auth.user.role)) {
+    return shopError(req, 'Akses khusus Administrator.', 403);
+  }
+  if (requireFull && !isFullAdminRole(auth.user.role)) {
+    return shopError(req, 'Aksi ini hanya dapat dilakukan oleh Admin.', 403);
+  }
+  return { user: auth.user };
+}
+
+function buildCatalogResponse(
+  raw: RawTokenKodingCatalog,
+  env: Env | undefined,
+  options: { includeDisabledPlans: boolean; warning: string | null }
+): VpsShopCatalogResponse {
+  const cfg = memoryState.config;
+  const rawPlans = Array.isArray(raw.plans) ? raw.plans : [];
+  const plans: VpsCatalogPlan[] = rawPlans
+    .filter((p) => p.os_family !== 'windows')
+    .map((p) => {
+      const ov = cfg.planOverrides[p.key];
+      const enabled = ov ? ov.enabled !== false : true;
+      const sellPriceIdr = computeSellPriceIdr(Number(p.price_idr || 0), cfg, ov);
+      return {
+        key: p.key,
+        displayName: ov?.displayName || formatPlanDisplayName(p),
+        vcpu: Number(p.vcpu || 1),
+        ramMb: Number(p.ram_mb || 1024),
+        diskGb: Number(p.disk_gb || 10),
+        osFamily: 'linux' as const,
+        available: p.available !== false,
+        ipv4Included: Boolean(p.ipv4_included),
+        ipv4Max: Number(p.ipv4_max || 1),
+        backupIdr: Number(p.backup_idr || 0),
+        basePriceIdr: Number(p.price_idr || 0),
+        sellPriceIdr,
+        enabled,
+        badge: ov?.badge || null,
+        recommended: Boolean(ov?.recommended),
+        customPriceIdr: ov?.customPriceIdr ?? null,
+      };
+    })
+    .filter((p) => options.includeDisabledPlans || p.enabled);
+
+  const osList: VpsCatalogOs[] = (
+    Array.isArray(raw.os_list) && raw.os_list.length > 0
+      ? raw.os_list
+      : (raw.os || []).map((k) => ({
+          key: k,
+          family: k.startsWith('windows') ? 'windows' : 'linux',
+        }))
+  )
+    .filter((o) => o.family !== 'windows' && !o.key.startsWith('windows'))
+    .map((o) => ({
+      key: o.key,
+      family: 'linux' as const,
+      label: formatOsLabel(o.key),
+    }));
+
+  const locations: VpsCatalogLocation[] = (Array.isArray(raw.locations) ? raw.locations : []).map((l) => ({
+    key: l.key,
+    name: l.name || l.city || l.key.toUpperCase(),
+    city: l.city || l.name || l.key.toUpperCase(),
+    countryCode: l.country_code || '',
+    available: l.available !== false,
+    ipv6: Boolean(l.ipv6),
+    ipv4Dedicated: Boolean(l.ipv4_dedicated),
+  }));
+
+  const templates: VpsCatalogTemplate[] = (Array.isArray(raw.templates) ? raw.templates : [])
+    .filter((t) => options.includeDisabledPlans || (cfg.allowCustomTemplate && !t.requires_ipv4))
+    .map((t) => ({
+      key: t.key,
+      label: t.label || t.key,
+      description: t.description || '',
+      minRamMb: Number(t.min_ram_mb || 512),
+      minDiskGb: Number(t.min_disk_gb || 10),
+      os: Array.isArray(t.os) ? t.os : [],
+      requiresIpv4: Boolean(t.requires_ipv4),
+      requiresAgreementLabel: t.requires_agreement?.label || null,
+      requiresAgreementUrl: sanitizeUrl(t.requires_agreement?.url) || null,
+    }));
+
+  return {
+    config: buildPublicConfig(env),
+    catalogEnabled: raw.enabled !== false,
+    periodDays: Number(raw.period_days || 30),
+    portsPerVps: Number(raw.ports_per_vps || 20),
+    graceDays: Number(raw.grace_days || 3),
+    endedDeleteDays: Number(raw.ended_delete_days || 3),
+    plans,
+    osList,
+    locations,
+    templates,
+    fetchedAt: new Date(catalogCache?.fetchedAtMs || Date.now()).toISOString(),
+    warning: options.warning,
+  };
+}
+
+// ==================== PUBLIC / USER HANDLERS ====================
+
+// GET /api/vps-shop/catalog
+export async function handleVpsShopCatalog(req: Request, url: URL, env?: Env): Promise<Response> {
+  await ensureStateLoaded(env);
+  const forceRefresh = url.searchParams.get('refresh') === '1';
+  const includeAll = url.searchParams.get('includeAll') === '1';
+  let allowIncludeAll = false;
+  if (includeAll) {
+    const { auth } = await getAuthenticatedUserDetailed(req, env);
+    allowIncludeAll = Boolean(auth && isAdminRole(auth.user.role));
+  }
+
+  try {
+    const { data, warning } = await fetchTokenKodingCatalog(forceRefresh);
+    const catalog = buildCatalogResponse(data, env, {
+      includeDisabledPlans: allowIncludeAll,
+      warning,
+    });
+    return shopJson(req, { status: 'success', data: catalog });
+  } catch (err: any) {
+    return shopError(req, err?.message || 'Gagal memuat katalog VPS.', 502);
+  }
+}
+
+const INACTIVE_ORDER_STATUSES = new Set<VpsOrderStatus>(['CANCELLED', 'EXPIRED', 'FAILED']);
+
+function buildVpsNameSlug(username?: string | null, fallback?: string | null): string {
+  const raw = String(username || fallback || '').trim().toLowerCase();
+  let slug = raw
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32)
+    .replace(/-+$/g, '');
+  if (!slug) return 'mfx-vps';
+  if (slug.length < 3) {
+    slug = `${slug}-vps`.slice(0, 32).replace(/-+$/g, '');
+  }
+  return slug;
+}
+
+function isVpsNameTaken(name: string): boolean {
+  const target = name.trim().toLowerCase();
+  return memoryState.orders.some(
+    (o) => !INACTIVE_ORDER_STATUSES.has(o.status) && o.vpsName.toLowerCase() === target
+  );
+}
+
+function recommendVpsNames(baseSlug: string, count = 3): {
+  baseName: string;
+  suggestedName: string;
+  isBaseTaken: boolean;
+  suggestions: string[];
+} {
+  const base = buildVpsNameSlug(baseSlug);
+  if (!isVpsNameTaken(base)) {
+    return { baseName: base, suggestedName: base, isBaseTaken: false, suggestions: [] };
+  }
+  const suggestions: string[] = [];
+  for (let i = 2; i <= 99 && suggestions.length < count; i += 1) {
+    const suffix = `-${i}`;
+    const trimmedBase = base.slice(0, Math.max(1, 32 - suffix.length)).replace(/-+$/g, '');
+    const candidate = `${trimmedBase}${suffix}`;
+    if (VPS_NAME_RE.test(candidate) && !isVpsNameTaken(candidate) && !suggestions.includes(candidate)) {
+      suggestions.push(candidate);
+    }
+  }
+  const suggestedName = suggestions[0] || `${base.slice(0, 26).replace(/-+$/g, '')}-${crypto.randomBytes(2).toString('hex')}`;
+  return { baseName: base, suggestedName, isBaseTaken: true, suggestions };
+}
+
+// GET /api/vps-shop/suggest-name
+export async function handleVpsShopSuggestName(req: Request, env?: Env): Promise<Response> {
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    if (transientError) {
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
+    return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
+  }
+  await ensureStateLoaded(env);
+  const base = buildVpsNameSlug(
+    auth.user.username,
+    auth.user.fullName || auth.user.email?.split('@')[0]
+  );
+  const rec = recommendVpsNames(base, 3);
+  return shopJson(req, { status: 'success', data: rec });
+}
+
+// GET /api/vps-shop/orders
+export async function handleVpsShopListOrders(req: Request, env?: Env): Promise<Response> {
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    if (transientError) {
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
+    return shopError(req, 'Silakan masuk terlebih dahulu untuk melihat pesanan VPS.', 401);
+  }
+  await ensureStateLoaded(env);
+  const mine = memoryState.orders
+    .filter((o) => o.userId === auth.user.id)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .map(serializeOrderForClient);
+  return shopJson(req, { status: 'success', data: { orders: mine } });
+}
+
+// POST /api/vps-shop/orders
+export async function handleVpsShopCreateOrder(req: Request, url: URL, env?: Env): Promise<Response> {
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    if (transientError) {
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
+    return shopError(req, 'Silakan masuk terlebih dahulu untuk membeli VPS.', 401);
+  }
+  if (!isTrustedMutationRequest(req, auth.source)) {
+    return shopError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
+  }
+  await ensureStateLoaded(env);
+  const cfg = memoryState.config;
+
+  if (!cfg.enabled) {
+    return shopError(req, 'Layanan pembelian VPS sedang dinonaktifkan sementara oleh Admin.', 503);
+  }
+  const pq = getEffectivePayqrisKey(env);
+  if (!pq.value) {
+    return shopError(req, 'Pembayaran QRIS belum dikonfigurasi di Panel Admin.', 503);
+  }
+  const tk = getEffectiveTokenKodingKey(env);
+  if (!tk.value) {
+    return shopError(req, 'API Key TokenKoding belum dikonfigurasi di Panel Admin.', 503);
+  }
+
+  let body: any = null;
+  try {
+    body = await req.json();
+  } catch {
+    return shopError(req, 'Format permintaan harus JSON valid.', 400);
+  }
+
+  const vpsName = sanitizeText(body?.name, 32).toLowerCase();
+  if (!VPS_NAME_RE.test(vpsName)) {
+    return shopError(
+      req,
+      'Nama VPS harus 3–32 karakter, hanya huruf kecil, angka, dan tanda hubung (-).',
+      400
+    );
+  }
+  if (isVpsNameTaken(vpsName)) {
+    const rec = recommendVpsNames(vpsName, 3);
+    return shopError(
+      req,
+      `Nama VPS "${vpsName}" sudah dipakai. Gunakan rekomendasi: ${rec.suggestedName}.`,
+      409
+    );
+  }
+
+  const planKey = sanitizeText(body?.plan, 32);
+  const osKey = sanitizeText(body?.os, 40).toLowerCase();
+  const password = typeof body?.password === 'string' ? body.password : '';
+  const periods = Number(body?.periods || 1);
+  const locationKey = sanitizeText(body?.location, 20).toLowerCase() || cfg.defaultLocation || '';
+  const templateKey = sanitizeText(body?.template, 40).toLowerCase() || '';
+  const templateAgreed = Boolean(body?.templateAgreed);
+
+  if (!VALID_PERIODS.includes(periods) || !cfg.allowedPeriods.includes(periods)) {
+    return shopError(req, 'Durasi langganan yang dipilih tidak tersedia.', 400);
+  }
+
+  let rawCatalog: RawTokenKodingCatalog;
+  try {
+    rawCatalog = (await fetchTokenKodingCatalog(false)).data;
+  } catch (err: any) {
+    return shopError(req, err?.message || 'Gagal memvalidasi katalog VPS.', 502);
+  }
+
+  const plan = (rawCatalog.plans || []).find((p) => p.key === planKey);
+  if (!plan || plan.available === false) {
+    return shopError(req, 'Paket VPS tidak ditemukan atau stok sedang habis.', 400);
+  }
+  const planOverride = cfg.planOverrides[plan.key];
+  if (planOverride && planOverride.enabled === false) {
+    return shopError(req, 'Paket VPS ini sedang tidak ditawarkan.', 400);
+  }
+  if (plan.os_family === 'windows') {
+    return shopError(req, 'Hanya paket VPS Linux yang tersedia.', 400);
+  }
+
+  const osItem = (rawCatalog.os_list || []).find((o) => o.key === osKey);
+  const osValid =
+    Boolean(osItem) || (Array.isArray(rawCatalog.os) && rawCatalog.os.includes(osKey));
+  if (!osValid) {
+    return shopError(req, 'Sistem operasi yang dipilih tidak tersedia.', 400);
+  }
+  if (osItem?.family === 'windows' || osKey.startsWith('windows')) {
+    return shopError(req, 'Hanya sistem operasi Linux yang tersedia.', 400);
+  }
+
+  const pwdErr = validateVpsPassword(password);
+  if (pwdErr) return shopError(req, pwdErr, 400);
+
+  if (locationKey) {
+    const loc = (rawCatalog.locations || []).find((l) => l.key === locationKey);
+    if (!loc || loc.available === false) {
+      return shopError(req, 'Lokasi/wilayah VPS yang dipilih tidak tersedia.', 400);
+    }
+  }
+
+  if (templateKey) {
+    if (!cfg.allowCustomTemplate) {
+      return shopError(req, 'Pemilihan template otomatis sedang dinonaktifkan.', 400);
+    }
+    const tpl = (rawCatalog.templates || []).find((t) => t.key === templateKey);
+    if (!tpl) return shopError(req, 'Template yang dipilih tidak ditemukan.', 400);
+    if (tpl.requires_ipv4) {
+      return shopError(req, 'Template ini membutuhkan IPv4 dedicated.', 400);
+    }
+    if (Number(plan.ram_mb) < Number(tpl.min_ram_mb || 0)) {
+      return shopError(req, `Template ${tpl.label || tpl.key} membutuhkan minimal RAM ${tpl.min_ram_mb} MB.`, 400);
+    }
+    if (Number(plan.disk_gb) < Number(tpl.min_disk_gb || 0)) {
+      return shopError(req, `Template ${tpl.label || tpl.key} membutuhkan minimal Disk ${tpl.min_disk_gb} GB.`, 400);
+    }
+    if (Array.isArray(tpl.os) && tpl.os.length > 0 && !tpl.os.includes(osKey)) {
+      return shopError(req, `Template ${tpl.label || tpl.key} tidak mendukung OS ${osKey}.`, 400);
+    }
+    if (tpl.requires_agreement && !templateAgreed) {
+      return shopError(req, 'Anda wajib menyetujui ketentuan lisensi template terlebih dahulu.', 400);
+    }
+  }
+
+  // Strictly server-computed price
+  const baseMonthlyIdr = Math.round(Number(plan.price_idr || 0));
+  const unitMonthlyIdr = computeSellPriceIdr(baseMonthlyIdr, cfg, planOverride);
+  const totalAmountIdr = unitMonthlyIdr * periods;
+
+  const orderId = `vps_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  const merchantReferenceId = `MFXVPS-${orderId.toUpperCase()}`;
+  const callbackOrigin = resolveCallbackOrigin(req, url, env);
+
+  const invoicePayload: Record<string, unknown> = {
+    amount: totalAmountIdr,
+    reference_id: merchantReferenceId,
+  };
+  if (callbackOrigin) {
+    invoicePayload.callback_url = `${callbackOrigin}/api/payqris/webhook`;
+  }
+
+  try {
+    const { status, json } = await fetchPayqrisJson(`${PAYQRIS_API_BASE}/invoices`, {
+      method: 'POST',
+      apiKey: pq.value,
+      idempotencyKey: merchantReferenceId,
+      body: invoicePayload,
+    });
+    if (status < 200 || status >= 300 || !json?.success || !json?.data) {
+      return shopError(
+        req,
+        sanitizeText(json?.error || json?.message, 200) || `Gagal membuat invoice QRIS (HTTP ${status}).`,
+        502
+      );
+    }
+
+    const inv = json.data;
+    const refId = typeof inv.reference_id === 'string' ? inv.reference_id : null;
+    const qrProxyUrl = refId && /^REF-/i.test(refId) ? `/api/payqris/qr/${encodeURIComponent(refId)}` : null;
+    const nowIso = new Date().toISOString();
+
+    const newOrder: StoredVpsShopOrder = {
+      id: orderId,
+      userId: auth.user.id,
+      userEmail: auth.user.email,
+      userName: auth.user.fullName || auth.user.username,
+      status: 'AWAITING_PAYMENT',
+      vpsName,
+      planKey: plan.key,
+      planDisplayName: planOverride?.displayName || formatPlanDisplayName(plan),
+      osKey,
+      osFamily: 'linux',
+      locationKey: locationKey || null,
+      templateKey: templateKey || null,
+      periods,
+      vcpu: Number(plan.vcpu || 1),
+      ramMb: Number(plan.ram_mb || 1024),
+      diskGb: Number(plan.disk_gb || 10),
+      baseMonthlyIdr,
+      unitMonthlyIdr,
+      totalAmountIdr,
+      payAmountIdr: Math.round(Number(inv.pay_amount ?? inv.total_amount ?? totalAmountIdr)),
+      uniqueCode: Math.round(Number(inv.unique_code || 0)),
+      payqrisInvoiceId: typeof inv.invoice_id === 'string' ? inv.invoice_id : null,
+      payqrisReferenceId: refId,
+      qrisImageUrl: sanitizeUrl(inv.qris_image_url, 'payqris.id') || null,
+      qrProxyUrl,
+      qrisString: typeof inv.qris_string === 'string' ? inv.qris_string : null,
+      paymentExpiredAt: typeof inv.expired_at === 'string' ? inv.expired_at : null,
+      paidAt: null,
+      cancelledAt: null,
+      vps: null,
+      provisionAttempts: 0,
+      provisionError: null,
+      passwordEnc: encryptSecret(password, env),
+      merchantReferenceId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    memoryState.orders.unshift(newOrder);
+    await persistState(env, auth.user.id);
+
+    return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(newOrder) } }, 201);
+  } catch (err: any) {
+    return shopError(
+      req,
+      err?.name === 'AbortError'
+        ? 'Koneksi ke gateway QRIS melebihi batas waktu.'
+        : 'Gagal menghubungi gateway pembayaran QRIS.',
+      502
+    );
+  }
+}
+
+// GET /api/vps-shop/orders/:id
+export async function handleVpsShopGetOrder(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    if (transientError) {
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
+    return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
+  }
+  await ensureStateLoaded(env);
+  const order = memoryState.orders.find((o) => o.id === orderId);
+  if (!order) {
+    return shopError(req, 'Pesanan VPS tidak ditemukan.', 404);
+  }
+  if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
+    return shopError(req, 'Akses ditolak.', 403);
+  }
+
+  if (order.status === 'AWAITING_PAYMENT') {
+    await syncOrderPaymentStatus(order, env);
+  } else if (order.status === 'PAID' && memoryState.config.autoProvision) {
+    await provisionOrderOnTokenKoding(order, env);
+  } else if (order.status === 'PREPARING' && order.vps?.vpsId) {
+    await refreshTokenKodingVpsDetails(order, env);
+  }
+
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+}
+
+// POST /api/vps-shop/orders/:id/cancel
+export async function handleVpsShopCancelOrder(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    if (transientError) {
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
+    return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
+  }
+  if (!isTrustedMutationRequest(req, auth.source)) {
+    return shopError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
+  }
+  await ensureStateLoaded(env);
+  const order = memoryState.orders.find((o) => o.id === orderId);
+  if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
+  if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
+    return shopError(req, 'Akses ditolak.', 403);
+  }
+  if (order.status !== 'AWAITING_PAYMENT') {
+    return shopError(req, 'Pesanan ini tidak dapat dibatalkan lagi.', 409);
+  }
+
+  const pq = getEffectivePayqrisKey(env);
+  if (pq.value && order.payqrisInvoiceId) {
+    await fetchPayqrisJson(
+      `${PAYQRIS_API_BASE}/invoices/${encodeURIComponent(order.payqrisInvoiceId)}/cancel`,
+      { method: 'POST', apiKey: pq.value }
+    ).catch(() => {});
+  }
+  order.status = 'CANCELLED';
+  order.cancelledAt = new Date().toISOString();
+  order.passwordEnc = null;
+  order.updatedAt = new Date().toISOString();
+  await persistState(env);
+
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+}
+
+// POST /api/vps-shop/orders/:id/provision
+export async function handleVpsShopUserProvision(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    if (transientError) {
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
+    return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
+  }
+  if (!isTrustedMutationRequest(req, auth.source)) {
+    return shopError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
+  }
+  await ensureStateLoaded(env);
+  const order = memoryState.orders.find((o) => o.id === orderId);
+  if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
+  if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
+    return shopError(req, 'Akses ditolak.', 403);
+  }
+  if (order.status !== 'PAID' && order.status !== 'PROVISION_FAILED') {
+    return shopError(req, 'Pesanan belum berstatus Lunas atau sudah berjalan.', 409);
+  }
+  await provisionOrderOnTokenKoding(order, env);
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+}
+
+// POST /api/vps-shop/orders/:id/refresh-vps
+export async function handleVpsShopRefreshVps(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    if (transientError) {
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
+    return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
+  }
+  await ensureStateLoaded(env);
+  const order = memoryState.orders.find((o) => o.id === orderId);
+  if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
+  if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
+    return shopError(req, 'Akses ditolak.', 403);
+  }
+  if (order.status === 'AWAITING_PAYMENT') {
+    await syncOrderPaymentStatus(order, env);
+  } else if (order.vps?.vpsId) {
+    await refreshTokenKodingVpsDetails(order, env);
+  }
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+}
+
+// ==================== ADMIN HANDLERS ====================
+
+// GET /api/admin/vps-shop/config
+export async function handleAdminVpsShopGetConfig(
+  req: Request,
+  url: URL,
+  env?: Env
+): Promise<Response> {
+  const gate = await requireAdmin(req, env, true);
+  if (gate instanceof Response) return gate;
+  await ensureStateLoaded(env);
+  return shopJson(req, {
+    status: 'success',
+    data: { config: buildAdminConfig(req, url, env) },
+  });
+}
+
+// PUT /api/admin/vps-shop/config
+export async function handleAdminVpsShopUpdateConfig(
+  req: Request,
+  url: URL,
+  env?: Env
+): Promise<Response> {
+  const gate = await requireAdmin(req, env, true);
+  if (gate instanceof Response) return gate;
+  await ensureStateLoaded(env);
+
+  let body: UpdateVpsShopAdminConfigInput;
+  try {
+    body = (await req.json()) as UpdateVpsShopAdminConfigInput;
+  } catch {
+    return shopError(req, 'Format JSON tidak valid.', 400);
+  }
+
+  const prev = memoryState.config;
+  const next = normalizeConfig({
+    ...prev,
+    enabled: body.enabled !== undefined ? Boolean(body.enabled) : prev.enabled,
+    title: body.title !== undefined ? body.title : prev.title,
+    subtitle: body.subtitle !== undefined ? body.subtitle : prev.subtitle,
+    supportNote: body.supportNote !== undefined ? body.supportNote : prev.supportNote,
+    markupPercent: body.markupPercent !== undefined ? body.markupPercent : prev.markupPercent,
+    markupFlatIdr: body.markupFlatIdr !== undefined ? body.markupFlatIdr : prev.markupFlatIdr,
+    allowedPeriods: body.allowedPeriods !== undefined ? body.allowedPeriods : prev.allowedPeriods,
+    autoProvision: body.autoProvision !== undefined ? Boolean(body.autoProvision) : prev.autoProvision,
+    allowCustomTemplate:
+      body.allowCustomTemplate !== undefined ? Boolean(body.allowCustomTemplate) : prev.allowCustomTemplate,
+    defaultLocation: body.defaultLocation !== undefined ? body.defaultLocation : prev.defaultLocation,
+    defaultOs: body.defaultOs !== undefined ? body.defaultOs : prev.defaultOs,
+    defaultTemplate: body.defaultTemplate !== undefined ? body.defaultTemplate : prev.defaultTemplate,
+    planOverrides: body.planOverrides !== undefined ? body.planOverrides : prev.planOverrides,
+    updatedAt: new Date().toISOString(),
+  });
+
+  if (body.clearTokenkodingApiKey) {
+    next.tokenkodingApiKeyEnc = null;
+  } else if (typeof body.tokenkodingApiKey === 'string' && body.tokenkodingApiKey.trim().length > 0) {
+    next.tokenkodingApiKeyEnc = encryptSecret(body.tokenkodingApiKey.trim(), env);
+  }
+
+  if (body.clearPayqrisApiKey) {
+    next.payqrisApiKeyEnc = null;
+  } else if (typeof body.payqrisApiKey === 'string' && body.payqrisApiKey.trim().length > 0) {
+    next.payqrisApiKeyEnc = encryptSecret(body.payqrisApiKey.trim(), env);
+  }
+
+  if (body.clearPayqrisWebhookSecret) {
+    next.payqrisWebhookSecretEnc = null;
+  } else if (typeof body.payqrisWebhookSecret === 'string' && body.payqrisWebhookSecret.trim().length > 0) {
+    next.payqrisWebhookSecretEnc = encryptSecret(body.payqrisWebhookSecret.trim(), env);
+  }
+
+  memoryState.config = next;
+  await persistState(env, gate.user.id);
+  await logAudit(env, {
+    actorUserId: gate.user.id,
+    actorEmail: gate.user.email,
+    action: 'vps_shop.config.update',
+    targetType: 'settings',
+    targetId: 'vps_shop',
+    details: {
+      enabled: next.enabled,
+      markupPercent: next.markupPercent,
+      markupFlatIdr: next.markupFlatIdr,
+      autoProvision: next.autoProvision,
+      updatedTokenKodingKey: Boolean(body.tokenkodingApiKey?.trim() || body.clearTokenkodingApiKey),
+      updatedPayqrisKey: Boolean(body.payqrisApiKey?.trim() || body.clearPayqrisApiKey),
+    },
+    ipAddress: getClientIp(req),
+  });
+
+  return shopJson(req, {
+    status: 'success',
+    data: { config: buildAdminConfig(req, url, env) },
+  });
+}
+
+// POST /api/admin/vps-shop/test-tokenkoding
+export async function handleAdminVpsShopTestTokenKoding(
+  req: Request,
+  env?: Env
+): Promise<Response> {
+  const gate = await requireAdmin(req, env, true);
+  if (gate instanceof Response) return gate;
+  await ensureStateLoaded(env);
+
+  let candidateKey = '';
+  try {
+    const body = await req.json();
+    if (typeof body?.apiKey === 'string' && body.apiKey.trim()) {
+      candidateKey = body.apiKey.trim();
+    }
+  } catch {
+    // empty body uses saved key
+  }
+  const effectiveKey = candidateKey || getEffectiveTokenKodingKey(env).value;
+  if (!effectiveKey) {
+    return shopError(req, 'API Key TokenKoding belum diisi atau disimpan.', 400);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TOKENKODING_TIMEOUT_MS);
+  try {
+    const res = await fetch(TOKENKODING_API_BASE, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${effectiveKey}`,
+        Accept: 'application/json',
+        'User-Agent': 'MasterFX-VPS-Shop/1.0',
+      },
+      signal: controller.signal,
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      const code = String(json?.code || '').trim();
+      const hint =
+        code === 'insufficient_scope'
+          ? 'API Key harus memiliki scope infra:manage.'
+          : code === 'agent_key_mcp_only'
+            ? 'Gunakan REST API Key biasa, bukan MCP Agent Key.'
+            : sanitizeText(json?.message || json?.error, 200) || `HTTP ${res.status}`;
+      return shopError(req, `Koneksi TokenKoding gagal: ${hint}`, 400);
+    }
+    const vpsList = Array.isArray(json?.data) ? json.data : [];
+    return shopJson(req, {
+      status: 'success',
+      data: {
+        ok: true,
+        activeVpsCount: vpsList.length,
+        message: `Terhubung ke TokenKoding API (${vpsList.length} VPS aktif di akun reseller).`,
+      },
+    });
+  } catch (err: any) {
+    return shopError(req, `Gagal menghubungi API TokenKoding: ${err?.message || 'timeout'}`, 502);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// POST /api/admin/vps-shop/test-payqris
+export async function handleAdminVpsShopTestPayqris(
+  req: Request,
+  env?: Env
+): Promise<Response> {
+  const gate = await requireAdmin(req, env, true);
+  if (gate instanceof Response) return gate;
+  await ensureStateLoaded(env);
+
+  let candidateKey = '';
+  try {
+    const body = await req.json();
+    if (typeof body?.apiKey === 'string' && body.apiKey.trim()) {
+      candidateKey = body.apiKey.trim();
+    }
+  } catch {
+    // empty body uses saved key
+  }
+  const effectiveKey = candidateKey || getEffectivePayqrisKey(env).value;
+  if (!effectiveKey) {
+    return shopError(req, 'API Key PayQRIS belum diisi atau disimpan.', 400);
+  }
+
+  try {
+    const { status, json } = await fetchPayqrisJson(`${PAYQRIS_API_BASE}/invoices?limit=1&page=1`, {
+      method: 'GET',
+      apiKey: effectiveKey,
+    });
+    if (status < 200 || status >= 300 || !json?.success) {
+      return shopError(
+        req,
+        `Koneksi PayQRIS gagal: ${sanitizeText(json?.error || json?.message, 200) || `HTTP ${status}`}`,
+        400
+      );
+    }
+    return shopJson(req, {
+      status: 'success',
+      data: {
+        ok: true,
+        message: 'Terhubung ke PayQRIS API. Pembayaran QRIS siap digunakan.',
+      },
+    });
+  } catch (err: any) {
+    return shopError(req, `Gagal menghubungi PayQRIS: ${err?.message || 'timeout'}`, 502);
+  }
+}
+
+// GET /api/admin/vps-shop/orders
+export async function handleAdminVpsShopListOrders(req: Request, env?: Env): Promise<Response> {
+  const gate = await requireAdmin(req, env, true);
+  if (gate instanceof Response) return gate;
+  await ensureStateLoaded(env);
+
+  const orders = [...memoryState.orders]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .map(serializeOrderForClient);
+  return shopJson(req, { status: 'success', data: { orders } });
+}
+
+// POST /api/admin/vps-shop/orders/:id/sync
+export async function handleAdminVpsShopSyncOrder(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const gate = await requireAdmin(req, env, true);
+  if (gate instanceof Response) return gate;
+  await ensureStateLoaded(env);
+  const order = memoryState.orders.find((o) => o.id === orderId);
+  if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
+
+  if (order.status === 'AWAITING_PAYMENT') {
+    await syncOrderPaymentStatus(order, env);
+  } else if (order.vps?.vpsId) {
+    await refreshTokenKodingVpsDetails(order, env);
+  }
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+}
+
+// POST /api/admin/vps-shop/orders/:id/provision
+export async function handleAdminVpsShopProvisionOrder(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const gate = await requireAdmin(req, env, true);
+  if (gate instanceof Response) return gate;
+  await ensureStateLoaded(env);
+  const order = memoryState.orders.find((o) => o.id === orderId);
+  if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
+  if (order.status !== 'PAID' && order.status !== 'PROVISION_FAILED') {
+    return shopError(req, 'Hanya pesanan berstatus Lunas atau Gagal yang dapat diproses.', 409);
+  }
+  await provisionOrderOnTokenKoding(order, env);
+  await logAudit(env, {
+    actorUserId: gate.user.id,
+    actorEmail: gate.user.email,
+    action: 'vps_shop.order.provision',
+    targetType: 'vps_order',
+    targetId: order.id,
+    details: { status: order.status, vpsId: order.vps?.vpsId || null },
+    ipAddress: getClientIp(req),
+  });
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+}

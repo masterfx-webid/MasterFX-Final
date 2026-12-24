@@ -8,7 +8,7 @@ import {
 import { getMysqlPool } from '../db/mysqlClient';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
 import {
-  getAuthenticatedUser,
+  getAuthenticatedUserDetailed,
   isTrustedMutationRequest,
   sanitizeUrl,
 } from '../services/authService';
@@ -1226,14 +1226,22 @@ export async function handlePostCommunityMessage(
   ctx?: ExecutionContext
 ): Promise<Response> {
   try {
-    const auth = await getAuthenticatedUser(req, env);
-    if (!auth) {
+    const authRes = await getAuthenticatedUserDetailed(req, env);
+    if (!authRes.auth) {
+      if (authRes.transientError) {
+        return communityError(
+          req,
+          'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+          503
+        );
+      }
       return communityError(
         req,
         'Silakan masuk ke akun MasterFX terlebih dahulu untuk mengirim pesan.',
         401
       );
     }
+    const auth = authRes.auth;
     if (!isTrustedMutationRequest(req, auth.source)) {
       return communityError(req, 'Permintaan tidak diizinkan.', 403);
     }
@@ -1824,14 +1832,22 @@ export async function handlePostCommunitySignalState(req: Request, env?: Env): P
 // DELETE /api/community/messages
 export async function handleDeleteCommunityMessages(req: Request, env?: Env): Promise<Response> {
   try {
-    const auth = await getAuthenticatedUser(req, env);
-    if (!auth) {
+    const authRes = await getAuthenticatedUserDetailed(req, env);
+    if (!authRes.auth) {
+      if (authRes.transientError) {
+        return communityError(
+          req,
+          'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+          503
+        );
+      }
       return communityError(
         req,
         'Silakan masuk ke akun MasterFX terlebih dahulu untuk menghapus pesan.',
         401
       );
     }
+    const auth = authRes.auth;
     if (!isTrustedMutationRequest(req, auth.source)) {
       return communityError(req, 'Permintaan tidak diizinkan.', 403);
     }

@@ -73,6 +73,7 @@ import {
 } from './ProfessionalSelect';
 import { NumberStepper } from './settings/SettingsControls';
 import { VpsSettingsPage } from './VpsSettingsPage';
+import { VpsShopView } from './VpsShopView';
 import { MetaTraderSettingsPage } from './MetaTraderSettingsPage';
 import { MetaTraderIcon } from './MetaTraderIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
@@ -104,7 +105,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ExternalLink,
   FileText,
   Play,
   Power,
@@ -112,6 +112,7 @@ import {
   RotateCcw,
   Server,
   Settings,
+  ShoppingBag,
   X,
 } from 'lucide-react';
 
@@ -508,6 +509,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [mtReturnScreen, setMtReturnScreen] = useState<
     'main' | 'history' | 'bot_settings' | 'vps_settings'
   >('bot_settings');
+  const [botSettingsTab, setBotSettingsTab] = useState<'settings' | 'buy_vps'>('settings');
   const [showRobotRiskConfirm, setShowRobotRiskConfirm] = useState(false);
 
   const initialSymbolId =
@@ -6658,36 +6660,49 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             </div>
           </div>
 
-          {/* Underline Tabs Bar: Pengaturan | my.vpshosting.id */}
+          {/* Underline Tabs Bar: Pengaturan | Beli VPS */}
           <div
             role="tablist"
             aria-label="Navigasi Pengaturan Bot"
-            className="max-w-3xl lg:max-w-5xl mx-auto mt-2 flex items-center border-b border-[#e5e5e5] dark:border-[#2a2e39]"
+            className="max-w-3xl lg:max-w-5xl mx-auto mt-2 grid grid-cols-2 border-b border-[#e5e5e5] dark:border-[#2a2e39]"
           >
             <button
               type="button"
               id="tab_bot_settings_main"
               role="tab"
-              aria-selected={true}
-              className="relative flex-1 py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 text-[#ea580c] dark:text-[#fb923c]"
+              aria-selected={botSettingsTab === 'settings'}
+              onClick={() => setBotSettingsTab('settings')}
+              className={`relative py-2.5 px-3 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
+                botSettingsTab === 'settings'
+                  ? 'text-[#ea580c] dark:text-[#fb923c]'
+                  : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+              }`}
             >
               <Settings className="w-3.5 h-3.5 shrink-0 text-current" />
               <span className="font-sans font-bold">Pengaturan</span>
-              <span className="absolute bottom-0 inset-x-2 h-[2px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+              {botSettingsTab === 'settings' && (
+                <span className="absolute bottom-0 inset-x-4 h-[2px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+              )}
             </button>
 
-            <a
-              id="tab_bot_vpshosting_portal"
-              href="https://my.vpshosting.id"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="relative flex-1 py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]"
-              title="Buka Portal my.vpshosting.id"
+            <button
+              type="button"
+              id="tab_bot_buy_vps"
+              role="tab"
+              aria-selected={botSettingsTab === 'buy_vps'}
+              onClick={() => setBotSettingsTab('buy_vps')}
+              className={`relative py-2.5 px-3 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
+                botSettingsTab === 'buy_vps'
+                  ? 'text-[#ea580c] dark:text-[#fb923c]'
+                  : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+              }`}
             >
-              <Server className="w-3.5 h-3.5 shrink-0 text-current" />
-              <span className="font-sans font-bold">my.vpshosting.id</span>
-              <ExternalLink className="w-3 h-3 shrink-0 opacity-75" />
-            </a>
+              <ShoppingBag className="w-3.5 h-3.5 shrink-0 text-current" />
+              <span className="font-sans font-bold">Beli VPS</span>
+              {botSettingsTab === 'buy_vps' && (
+                <span className="absolute bottom-0 inset-x-4 h-[2px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+              )}
+            </button>
           </div>
         </header>
       ) : screen === 'vps_settings' ? (
@@ -6832,7 +6847,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               }}
             />
           ) : screen === 'bot_settings' ? (
-            renderBotSettingsPage()
+            botSettingsTab === 'buy_vps' ? (
+              <VpsShopView onOpenVpsSettings={() => setScreen('vps_settings')} />
+            ) : (
+              renderBotSettingsPage()
+            )
           ) : screen === 'settings' ? (
             renderSettingsPage()
           ) : screen === 'history_settings' ? (

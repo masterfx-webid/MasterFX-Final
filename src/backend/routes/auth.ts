@@ -11,7 +11,6 @@ import {
   extractRequestToken,
   findUserRowByEmailOrUsername,
   findUserRowById,
-  getAuthenticatedUser,
   getAuthenticatedUserDetailed,
   getClientIp,
   getPlatformSettings,
@@ -356,19 +355,26 @@ export async function handleLogout(req: Request, env?: Env): Promise<Response> {
 
 // GET /api/auth/me
 export async function handleAuthMe(req: Request, env?: Env): Promise<Response> {
-  const auth = await getAuthenticatedUser(req, env);
-  if (!auth) {
+  const result = await getAuthenticatedUserDetailed(req, env);
+  if (!result.auth) {
+    if (result.transientError) {
+      return authError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
     return authError(req, 'Sesi tidak valid atau telah berakhir.', 401);
   }
-  return authJson(req, { status: 'success', data: { user: auth.user } });
+  return authJson(req, { status: 'success', data: { user: result.auth.user } });
 }
 
 // PATCH /api/auth/profile
 export async function handleUpdateProfile(req: Request, env?: Env): Promise<Response> {
-  const auth = await getAuthenticatedUser(req, env);
-  if (!auth) {
+  const result = await getAuthenticatedUserDetailed(req, env);
+  if (!result.auth) {
+    if (result.transientError) {
+      return authError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
     return authError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
+  const auth = result.auth;
   if (!isTrustedMutationRequest(req, auth.source)) {
     return authError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
   }
@@ -403,10 +409,14 @@ export async function handleUpdateProfile(req: Request, env?: Env): Promise<Resp
 
 // POST /api/auth/password
 export async function handleChangePassword(req: Request, env?: Env): Promise<Response> {
-  const auth = await getAuthenticatedUser(req, env);
-  if (!auth) {
+  const result = await getAuthenticatedUserDetailed(req, env);
+  if (!result.auth) {
+    if (result.transientError) {
+      return authError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
     return authError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
+  const auth = result.auth;
   if (!isTrustedMutationRequest(req, auth.source)) {
     return authError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
   }

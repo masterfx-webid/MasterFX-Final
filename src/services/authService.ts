@@ -56,22 +56,40 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${activeToken}`);
   }
 
-  const res = await fetch(path, {
-    ...init,
-    headers,
-    credentials: 'include',
-    cache: 'no-store',
-  });
+  const method = (init.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 2 : 1;
 
+  let res: Response | null = null;
   let payload: ApiEnvelope<T> | null = null;
-  try {
-    payload = (await res.json()) as ApiEnvelope<T>;
-  } catch {
-    payload = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    res = await fetch(path, {
+      ...init,
+      headers,
+      credentials: 'include',
+      cache: 'no-store',
+    });
+
+    try {
+      payload = (await res.json()) as ApiEnvelope<T>;
+    } catch {
+      payload = null;
+    }
+
+    if (res.status === 503 && attempt + 1 < maxAttempts) {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      continue;
+    }
+    break;
   }
 
-  if (!res.ok || !payload || payload.status === 'error') {
-    throw new Error(payload?.message || `Permintaan gagal (${res.status}).`);
+  if (!res || !res.ok || !payload || payload.status === 'error') {
+    const statusCode = res?.status ?? 0;
+    const defaultMsg =
+      statusCode === 503
+        ? 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.'
+        : `Permintaan gagal (${statusCode}).`;
+    throw new Error(payload?.message || defaultMsg);
   }
 
   return (payload.data as T) ?? ({} as T);

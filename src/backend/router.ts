@@ -5,7 +5,7 @@ import {
   jsonResponse,
   errorResponse,
 } from './utils';
-import { runWithMysqlRequestScope } from './db/mysqlClient';
+import { isTransientMysqlError, runWithMysqlRequestScope } from './db/mysqlClient';
 
 import {
   handleBiquoteOhlc,
@@ -100,6 +100,23 @@ import {
   handleVpsWsUpgrade,
 } from './routes/vps';
 import {
+  handleVpsShopCatalog,
+  handleVpsShopSuggestName,
+  handleVpsShopListOrders,
+  handleVpsShopCreateOrder,
+  handleVpsShopGetOrder,
+  handleVpsShopCancelOrder,
+  handleVpsShopUserProvision,
+  handleVpsShopRefreshVps,
+  handleAdminVpsShopGetConfig,
+  handleAdminVpsShopUpdateConfig,
+  handleAdminVpsShopTestTokenKoding,
+  handleAdminVpsShopTestPayqris,
+  handleAdminVpsShopListOrders,
+  handleAdminVpsShopSyncOrder,
+  handleAdminVpsShopProvisionOrder,
+} from './routes/vpsShop';
+import {
   handlePushVapidPublicKey,
   handlePushDiagnostics,
   handlePushListSubscriptions,
@@ -162,7 +179,30 @@ import {
 } from './routes/admin';
 
 export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionContext): Promise<Response> {
-  return runWithMysqlRequestScope(ctx, () => routeRequestInner(req, env, ctx));
+  return runWithMysqlRequestScope(ctx, async () => {
+    try {
+      return await routeRequestInner(req, env, ctx);
+    } catch (err) {
+      if (isTransientMysqlError(err)) {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            message: 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+          }),
+          {
+            status: 503,
+            headers: new Headers(
+              corsHeadersForRequest(req, 'application/json; charset=utf-8', {
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                'Retry-After': '2',
+              })
+            ),
+          }
+        );
+      }
+      throw err;
+    }
+  });
 }
 
 async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext): Promise<Response> {
@@ -179,6 +219,7 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
       pathname === '/api/ai/chat' ||
       pathname.startsWith('/api/auth/') ||
       pathname.startsWith('/api/admin/') ||
+      pathname.startsWith('/api/vps-shop/') ||
       pathname.startsWith('/api/user/') ||
       pathname.startsWith('/api/community/') ||
       pathname === '/api/app-config'
@@ -452,6 +493,59 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   }
   if (pathname === '/api/vps/ws' && method === 'GET') {
     return handleVpsWsUpgrade(req, url, env, ctx);
+  }
+
+  // MasterFX TokenKoding VPS Shop (Buy VPS with QRIS + Admin Configuration)
+  if (pathname === '/api/vps-shop/catalog' && method === 'GET') {
+    return handleVpsShopCatalog(req, url, env);
+  }
+  if (pathname === '/api/vps-shop/suggest-name' && method === 'GET') {
+    return handleVpsShopSuggestName(req, env);
+  }
+  if (pathname === '/api/vps-shop/orders' && method === 'GET') {
+    return handleVpsShopListOrders(req, env);
+  }
+  if (pathname === '/api/vps-shop/orders' && method === 'POST') {
+    return handleVpsShopCreateOrder(req, url, env);
+  }
+  if (pathname.startsWith('/api/vps-shop/orders/') && pathname.endsWith('/cancel') && method === 'POST') {
+    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length, -'/cancel'.length));
+    return handleVpsShopCancelOrder(req, id, env);
+  }
+  if (pathname.startsWith('/api/vps-shop/orders/') && pathname.endsWith('/provision') && method === 'POST') {
+    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length, -'/provision'.length));
+    return handleVpsShopUserProvision(req, id, env);
+  }
+  if (pathname.startsWith('/api/vps-shop/orders/') && pathname.endsWith('/refresh-vps') && method === 'POST') {
+    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length, -'/refresh-vps'.length));
+    return handleVpsShopRefreshVps(req, id, env);
+  }
+  if (pathname.startsWith('/api/vps-shop/orders/') && method === 'GET') {
+    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length));
+    return handleVpsShopGetOrder(req, id, env);
+  }
+  if (pathname === '/api/admin/vps-shop/config' && method === 'GET') {
+    return handleAdminVpsShopGetConfig(req, url, env);
+  }
+  if (pathname === '/api/admin/vps-shop/config' && (method === 'PUT' || method === 'PATCH')) {
+    return handleAdminVpsShopUpdateConfig(req, url, env);
+  }
+  if (pathname === '/api/admin/vps-shop/test-tokenkoding' && method === 'POST') {
+    return handleAdminVpsShopTestTokenKoding(req, env);
+  }
+  if (pathname === '/api/admin/vps-shop/test-payqris' && method === 'POST') {
+    return handleAdminVpsShopTestPayqris(req, env);
+  }
+  if (pathname === '/api/admin/vps-shop/orders' && method === 'GET') {
+    return handleAdminVpsShopListOrders(req, env);
+  }
+  if (pathname.startsWith('/api/admin/vps-shop/orders/') && pathname.endsWith('/sync') && method === 'POST') {
+    const id = decodeURIComponent(pathname.slice('/api/admin/vps-shop/orders/'.length, -'/sync'.length));
+    return handleAdminVpsShopSyncOrder(req, id, env);
+  }
+  if (pathname.startsWith('/api/admin/vps-shop/orders/') && pathname.endsWith('/provision') && method === 'POST') {
+    const id = decodeURIComponent(pathname.slice('/api/admin/vps-shop/orders/'.length, -'/provision'.length));
+    return handleAdminVpsShopProvisionOrder(req, id, env);
   }
 
   // MasterFX 24/7 Web Push & Notification Center

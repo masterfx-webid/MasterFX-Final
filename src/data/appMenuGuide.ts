@@ -39,12 +39,12 @@ const GUIDE_SECTIONS: Array<{
   4. Tab "Indikator":
      - BBMA Oma Ally ("PARAMETER BBMA"): "BB Period", "BB Deviation", "LWMA Cepat (5)", "LWMA Lambat (10)", "EMA Trend (50)", plus toggle setup: "Extreme (EXT)", "MHV", "CSK & CSAK", "Momentum (CSM)", "Reentry (RE)", "Filter Zero Loss" (searah EMA 50), dan "Konfirmasi Multi-Timeframe (MTF)" (blokir entry melawan CSM/CSAK HTF).
      - Grid Trading Bot ("PARAMETER GRID BOT"): pilih "Arah Grid Bot" (Neutral / Long / Short), "Jarak Grid (Spacing)" (Arithmetic / Geometric), "Mode Rentang Harga" (Auto lookback kausal / Manual Upper–Lower), "Jumlah Grid" (default 8 = 4 Sell atas + 4 Buy bawah), "Auto Flip Order (Buy ↔ Sell)", "Auto Re-center / Trail Grid", jeda di luar range, "Estimasi Fee / Sisi (%)", "Min. Profit / Grid (%)", "Cooldown Antar Fill (Bar)", dan "Tampilkan Tangga Grid di Preview".
-• Portal VPS: Tab "my.vpshosting.id" & pengaturan Cloud VPS 24/7 tersedia langsung dari pengaturan bot.
+• Beli VPS: Tab "Beli VPS" (pembayaran QRIS otomatis) & pengaturan Cloud VPS 24/7 tersedia langsung dari pengaturan bot.
 • Tips rekomendasi setting aman pemula: mulai dari Lot kecil (0.01), aktifkan Auto Stop Loss (SL), Break Even Otomatis (Auto / 50% TP1), Filter News (-15/+15 menit), Filter HMR Broker, dan Filter Spread (Auto).`,
   },
   {
     id: 'vps',
-    keywords: /\b(vps|cloud\s*vps|systemd|ssh|terminal|ubuntu|linux|24\/7|hosting|vpshosting|server\s*vps|push\s*notifikasi|notifikasi\s*background)\b/i,
+    keywords: /\b(vps|cloud\s*vps|beli\s*vps|systemd|ssh|terminal|ubuntu|linux|24\/7|hosting|server\s*vps|push\s*notifikasi|notifikasi\s*background)\b/i,
     content: `PANDUAN MENU CLOUD VPS & TERMINAL (di dalam Menu "Robot" → Pengaturan Bot → VPS):
 • Kelola Server VPS: Lihat status koneksi VPS, daftar "VPS Tersimpan", hubungkan server VPS baru (IP/Host, Username default root, Password SSH dengan tombol tampilkan/sembunyikan).
 • Layanan Otomatis: Menjalankan service systemd (masterfx-autotrade) 24/7 di Ubuntu/Linux VPS agar bot tetap berjalan meski aplikasi ditutup.

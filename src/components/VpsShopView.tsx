@@ -1,0 +1,1209 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Copy,
+  Cpu,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
+  HardDrive,
+  Loader2,
+  QrCode,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  ShoppingBag,
+  Terminal,
+  XCircle,
+} from 'lucide-react';
+import {
+  formatIdr,
+  formatRamLabel,
+  isSafeQrImageUrl,
+  vpsShopApi,
+} from '../services/vpsShopService';
+import { useAuth } from '../contexts/AuthContext';
+import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
+import {
+  VpsBottomSheet,
+  VpsOptionBottomSheet,
+  type BottomSheetOption,
+} from './VpsBottomSheet';
+import type {
+  VpsCatalogPlan,
+  VpsOrderStatus,
+  VpsShopCatalogResponse,
+  VpsShopOrder,
+} from '../types/vpsShop';
+
+interface VpsShopViewProps {
+  onOpenVpsSettings?: () => void;
+}
+
+type ShopTab = 'catalog' | 'orders';
+
+const VPS_NAME_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
+
+function buildVpsNameFromUsername(
+  username?: string | null,
+  fallback?: string | null
+): string {
+  const raw = String(username || fallback || '').trim().toLowerCase();
+  let slug = raw
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32)
+    .replace(/-+$/g, '');
+  if (!slug) return 'mfx-vps';
+  if (slug.length < 3) {
+    slug = `${slug}-vps`.slice(0, 32).replace(/-+$/g, '');
+  }
+  return slug;
+}
+
+const INACTIVE_STATUSES = new Set<VpsOrderStatus>(['CANCELLED', 'EXPIRED', 'FAILED']);
+
+function buildLocalNameRecommendation(
+  baseName: string,
+  orders: VpsShopOrder[],
+  count = 3
+): { isBaseTaken: boolean; suggestedName: string; suggestions: string[] } {
+  const used = new Set(
+    orders
+      .filter((o) => !INACTIVE_STATUSES.has(o.status))
+      .map((o) => o.vpsName.toLowerCase())
+  );
+  const base = baseName.toLowerCase();
+  if (!used.has(base)) {
+    return { isBaseTaken: false, suggestedName: base, suggestions: [] };
+  }
+  const suggestions: string[] = [];
+  for (let i = 2; i <= 99 && suggestions.length < count; i += 1) {
+    const suffix = `-${i}`;
+    const trimmed = base.slice(0, Math.max(1, 32 - suffix.length)).replace(/-+$/g, '');
+    const candidate = `${trimmed}${suffix}`;
+    if (VPS_NAME_RE.test(candidate) && !used.has(candidate) && !suggestions.includes(candidate)) {
+      suggestions.push(candidate);
+    }
+  }
+  return {
+    isBaseTaken: true,
+    suggestedName: suggestions[0] || base,
+    suggestions,
+  };
+}
+
+function formatCountdown(ms: number): string {
+  const clamped = Math.max(0, Math.floor(ms / 1000));
+  const mm = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const ss = String(clamped % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function orderStatusMeta(status: VpsOrderStatus): { label: string; cls: string } {
+  switch (status) {
+    case 'RUNNING':
+      return {
+        label: 'VPS Aktif',
+        cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+      };
+    case 'PREPARING':
+    case 'PROVISIONING':
+      return {
+        label: status === 'PROVISIONING' ? 'Membuat VPS...' : 'Menyiapkan OS...',
+        cls: 'bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/30',
+      };
+    case 'PAID':
+      return {
+        label: 'Lunas · Menunggu Proses',
+        cls: 'bg-[#ea580c]/12 text-[#c2410c] dark:text-[#fb923c] border-[#ea580c]/30',
+      };
+    case 'AWAITING_PAYMENT':
+      return {
+        label: 'Menunggu Bayar QRIS',
+        cls: 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30',
+      };
+    case 'PROVISION_FAILED':
+      return {
+        label: 'Gagal Membuat VPS',
+        cls: 'bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30',
+      };
+    case 'CANCELLED':
+      return {
+        label: 'Dibatalkan',
+        cls: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300 border-neutral-400/30',
+      };
+    case 'EXPIRED':
+      return {
+        label: 'Kedaluwarsa',
+        cls: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300 border-neutral-400/30',
+      };
+    default:
+      return {
+        label: 'Gagal',
+        cls: 'bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30',
+      };
+  }
+}
+
+export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) => {
+  const { user } = useAuth();
+  const [shopTab, setShopTab] = useState<ShopTab>('catalog');
+  const [catalog, setCatalog] = useState<VpsShopCatalogResponse | null>(null);
+  const [orders, setOrders] = useState<VpsShopOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const autoVpsName = useMemo(
+    () =>
+      buildVpsNameFromUsername(
+        user?.username,
+        user?.fullName || user?.email?.split('@')[0]
+      ),
+    [user?.username, user?.fullName, user?.email]
+  );
+
+  // Selected checkout plan
+  const [selectedPlan, setSelectedPlan] = useState<VpsCatalogPlan | null>(null);
+  const [vpsName, setVpsName] = useState(autoVpsName);
+  const [isBaseNameTaken, setIsBaseNameTaken] = useState(false);
+  const [nameSuggestions, setNameSuggestions] = useState<string[]>([]);
+  const [osKey, setOsKey] = useState('');
+  const [locationKey, setLocationKey] = useState('');
+  const [templateKey, setTemplateKey] = useState('');
+  const [templateAgreed, setTemplateAgreed] = useState(false);
+  const [periods, setPeriods] = useState(1);
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // Active order detail (QRIS payment / provisioning tracker)
+  const [activeOrder, setActiveOrder] = useState<VpsShopOrder | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
+  const [activePicker, setActivePicker] = useState<'os' | 'location' | 'template' | null>(null);
+
+  const loadData = useCallback(async (refresh = false) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const cat = await vpsShopApi.getCatalog({ refresh });
+      setCatalog(cat);
+      if (cat.config.allowedPeriods.length > 0 && !cat.config.allowedPeriods.includes(periods)) {
+        setPeriods(cat.config.allowedPeriods[0]);
+      }
+      if (user) {
+        const ordRes = await vpsShopApi.listMyOrders().catch(() => ({ orders: [] }));
+        setOrders(ordRes.orders);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Gagal memuat katalog VPS.');
+    } finally {
+      setLoading(false);
+    }
+  }, [periods, user]);
+
+  useEffect(() => {
+    void loadData(false);
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const localRec = buildLocalNameRecommendation(autoVpsName, orders);
+    setVpsName(localRec.suggestedName);
+    setIsBaseNameTaken(localRec.isBaseTaken);
+    setNameSuggestions(localRec.suggestions);
+  }, [autoVpsName, orders]);
+
+  // Countdown tick for active QRIS payment
+  useEffect(() => {
+    if (!activeOrder || activeOrder.status !== 'AWAITING_PAYMENT') return;
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [activeOrder]);
+
+  // Poll active order status automatically while awaiting payment or provisioning
+  useEffect(() => {
+    if (
+      !activeOrder ||
+      !['AWAITING_PAYMENT', 'PAID', 'PROVISIONING', 'PREPARING'].includes(activeOrder.status)
+    ) {
+      return;
+    }
+    const interval = setInterval(() => {
+      vpsShopApi
+        .getOrder(activeOrder.id)
+        .then((res) => {
+          setActiveOrder(res.order);
+          setOrders((prev) => {
+            const exists = prev.some((o) => o.id === res.order.id);
+            return exists
+              ? prev.map((o) => (o.id === res.order.id ? res.order : o))
+              : [res.order, ...prev];
+          });
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [activeOrder?.id, activeOrder?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const plans = catalog?.plans || [];
+  const linuxOsList = catalog?.osList || [];
+
+  const compatibleTemplates = useMemo(() => {
+    if (!catalog || !selectedPlan) return [];
+    return catalog.templates.filter(
+      (t) =>
+        selectedPlan.ramMb >= t.minRamMb &&
+        selectedPlan.diskGb >= t.minDiskGb &&
+        (t.os.length === 0 || !osKey || t.os.includes(osKey))
+    );
+  }, [catalog, selectedPlan, osKey]);
+
+  const selectedTemplateObj = useMemo(
+    () => compatibleTemplates.find((t) => t.key === templateKey) || null,
+    [compatibleTemplates, templateKey]
+  );
+
+  const osOptions = useMemo<BottomSheetOption[]>(
+    () =>
+      linuxOsList.map((o) => ({
+        value: o.key,
+        label: o.label,
+      })),
+    [linuxOsList]
+  );
+
+  const locationOptions = useMemo<BottomSheetOption[]>(() => {
+    const avail = catalog ? catalog.locations.filter((l) => l.available) : [];
+    return [
+      { value: '', label: 'Otomatis', description: 'Tercepat' },
+      ...avail.map((l) => ({
+        value: l.key,
+        label: l.name,
+        description: l.city,
+        badge: l.key.toUpperCase(),
+      })),
+    ];
+  }, [catalog]);
+
+  const templateOptions = useMemo<BottomSheetOption[]>(
+    () => [
+      { value: '', label: 'OS Bersih', description: 'Tanpa template' },
+      ...compatibleTemplates.map((t) => ({
+        value: t.key,
+        label: t.label,
+      })),
+    ],
+    [compatibleTemplates]
+  );
+
+  const selectedOsLabel = useMemo(
+    () => osOptions.find((o) => o.value === osKey)?.label || osKey || 'Pilih OS',
+    [osOptions, osKey]
+  );
+
+  const selectedLocationLabel = useMemo(() => {
+    const match = locationOptions.find((l) => l.value === locationKey);
+    if (!match) return 'Otomatis (Tercepat)';
+    return match.value === '' ? 'Otomatis (Tercepat)' : `${match.label}${match.description ? ` (${match.description})` : ''}`;
+  }, [locationOptions, locationKey]);
+
+  const selectedTemplateLabel = useMemo(() => {
+    const match = templateOptions.find((t) => t.value === templateKey);
+    return match?.value ? match.label : 'Tanpa template (OS bersih)';
+  }, [templateOptions, templateKey]);
+
+  const handleSelectPlan = (plan: VpsCatalogPlan) => {
+    if (!plan.available) return;
+    setSelectedPlan(plan);
+    setFormError(null);
+    setTemplateKey('');
+    setTemplateAgreed(false);
+    const localRec = buildLocalNameRecommendation(autoVpsName, orders);
+    setVpsName(localRec.suggestedName);
+    setIsBaseNameTaken(localRec.isBaseTaken);
+    setNameSuggestions(localRec.suggestions);
+    if (user) {
+      vpsShopApi
+        .suggestName()
+        .then((rec) => {
+          setVpsName(rec.suggestedName);
+          setIsBaseNameTaken(rec.isBaseTaken);
+          setNameSuggestions(rec.suggestions || []);
+        })
+        .catch(() => {});
+    }
+    if (catalog) {
+      const preferred = catalog.osList.find((o) => o.key === catalog.config.defaultOs);
+      setOsKey(preferred?.key || catalog.osList[0]?.key || '');
+      const availLocs = catalog.locations.filter((l) => l.available);
+      const prefLoc = availLocs.find((l) => l.key === catalog.config.defaultLocation);
+      setLocationKey(prefLoc?.key || '');
+      if (!catalog.config.allowedPeriods.includes(periods)) {
+        setPeriods(catalog.config.allowedPeriods[0] || 1);
+      }
+    }
+    setActivePicker(null);
+  };
+
+  const copyText = (text: string, key: string) => {
+    if (!text) return;
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1800);
+  };
+
+  const handleCreateOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPlan || !catalog) return;
+    setFormError(null);
+
+    if (!user) {
+      setFormError('Silakan masuk ke akun MasterFX terlebih dahulu untuk memesan VPS.');
+      return;
+    }
+    const cleanName = vpsName.trim().toLowerCase();
+    if (!VPS_NAME_RE.test(cleanName)) {
+      setFormError('Nama VPS harus 3–32 karakter (huruf kecil, angka, tanda hubung -).');
+      return;
+    }
+    if (password.length < 8) {
+      setFormError('Password Linux minimal 8 karakter.');
+      return;
+    }
+    if (selectedTemplateObj?.requiresAgreementLabel && !templateAgreed) {
+      setFormError('Centang persetujuan lisensi template terlebih dahulu.');
+      return;
+    }
+
+    setCreating(true);
+    try {
+      const res = await vpsShopApi.createOrder({
+        name: cleanName,
+        plan: selectedPlan.key,
+        os: osKey,
+        password,
+        periods,
+        ...(locationKey ? { location: locationKey } : {}),
+        ...(templateKey ? { template: templateKey, templateAgreed } : {}),
+      });
+      setActiveOrder(res.order);
+      setOrders((prev) => [res.order, ...prev]);
+      setPassword('');
+      setSelectedPlan(null);
+    } catch (err: any) {
+      setFormError(err?.message || 'Gagal membuat pesanan VPS.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleCheckActiveOrder = async () => {
+    if (!activeOrder) return;
+    setBusyAction(true);
+    try {
+      const res = await vpsShopApi.getOrder(activeOrder.id);
+      setActiveOrder(res.order);
+      setOrders((prev) => prev.map((o) => (o.id === res.order.id ? res.order : o)));
+    } catch {
+      // ignore
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCancelActiveOrder = async () => {
+    if (!activeOrder) return;
+    setBusyAction(true);
+    try {
+      const res = await vpsShopApi.cancelOrder(activeOrder.id);
+      setActiveOrder(res.order);
+      setOrders((prev) => prev.map((o) => (o.id === res.order.id ? res.order : o)));
+    } catch {
+      // ignore
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRetryProvision = async () => {
+    if (!activeOrder) return;
+    setBusyAction(true);
+    try {
+      const res = await vpsShopApi.provisionOrder(activeOrder.id);
+      setActiveOrder(res.order);
+      setOrders((prev) => prev.map((o) => (o.id === res.order.id ? res.order : o)));
+    } catch {
+      // ignore
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const pendingOrActiveCount = orders.filter((o) =>
+    ['AWAITING_PAYMENT', 'PAID', 'PROVISIONING', 'PREPARING'].includes(o.status)
+  ).length;
+
+  const inputCls =
+    'w-full h-10 px-3 rounded-xl border border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/80 text-xs text-[#131722] dark:text-[#e5e5e5] outline-none focus:border-[#ea580c]';
+
+  // Active Order Detail (QRIS Payment & Provisioning Tracker)
+  if (activeOrder) {
+    const meta = orderStatusMeta(activeOrder.status);
+    const qrSrc =
+      (activeOrder.qrProxyUrl && isSafeQrImageUrl(activeOrder.qrProxyUrl)
+        ? activeOrder.qrProxyUrl
+        : null) ||
+      (activeOrder.qrisImageUrl && isSafeQrImageUrl(activeOrder.qrisImageUrl)
+        ? activeOrder.qrisImageUrl
+        : null);
+    const expMs = activeOrder.paymentExpiredAt ? Date.parse(activeOrder.paymentExpiredAt) : 0;
+    const remainingMs = expMs > 0 ? Math.max(0, expMs - nowMs) : 0;
+
+    return (
+      <div className="space-y-3.5">
+        <div className="fintech-card rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-mono-num uppercase tracking-wider text-neutral-500">
+                Order #{activeOrder.id.slice(-8)}
+              </div>
+              <h3 className="text-sm font-black text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                {activeOrder.vpsName} · {activeOrder.planDisplayName}
+              </h3>
+              <div className="text-[11px] text-neutral-500 mt-0.5">
+                {activeOrder.osKey} · {activeOrder.periods} bulan
+              </div>
+            </div>
+            <span className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border shrink-0 ${meta.cls}`}>
+              {meta.label}
+            </span>
+          </div>
+
+          {/* AWAITING PAYMENT: QRIS SCREEN */}
+          {activeOrder.status === 'AWAITING_PAYMENT' && (
+            <div className="space-y-4 pt-2 border-t border-neutral-200/70 dark:border-[#2a2e39]">
+              <div className="text-center space-y-1">
+                <div className="text-xs font-bold text-[#131722] dark:text-white inline-flex items-center gap-1.5">
+                  <QrCode className="w-4 h-4 text-[#ea580c]" />
+                  <span>Scan QRIS untuk Membayar</span>
+                </div>
+                {expMs > 0 && (
+                  <div className="text-[11px] font-mono-num text-amber-600 dark:text-amber-400 inline-flex items-center gap-1 justify-center">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Berlaku {formatCountdown(remainingMs)}</span>
+                  </div>
+                )}
+              </div>
+
+              {qrSrc ? (
+                <div className="flex flex-col items-center gap-2.5">
+                  <div className="p-3 rounded-2xl bg-white border border-neutral-200 inline-block">
+                    <img
+                      src={qrSrc}
+                      alt="QRIS Pembayaran VPS"
+                      className="w-56 h-56 sm:w-64 sm:h-64 object-contain"
+                    />
+                  </div>
+                  <a
+                    href={qrSrc}
+                    download={`qris-${activeOrder.vpsName}.png`}
+                    className="text-[11px] font-semibold text-[#ea580c] inline-flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Simpan Gambar QRIS</span>
+                  </a>
+                </div>
+              ) : (
+                <div className="rounded-xl p-4 bg-neutral-100 dark:bg-[#1e222d] text-center text-xs text-neutral-500">
+                  Gambar QRIS sedang disiapkan. Gunakan tombol Cek Pembayaran di bawah.
+                </div>
+              )}
+
+              <div className="rounded-xl p-3.5 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10.5px] text-neutral-500">Total Bayar Tepat (termasuk kode unik)</div>
+                  <div className="text-lg font-black font-mono-num text-[#ea580c]">
+                    {formatIdr(activeOrder.payAmountIdr)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyText(String(activeOrder.payAmountIdr), 'amount')}
+                  className="h-9 px-3 rounded-full border border-neutral-200 dark:border-[#2a2e39] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:border-[#ea580c]"
+                >
+                  {copiedKey === 'amount' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedKey === 'amount' ? 'Disalin' : 'Salin'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => void handleCheckActiveOrder()}
+                  className={`h-10 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60`}
+                >
+                  {busyAction ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                  <span>Cek Pembayaran</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => void handleCancelActiveOrder()}
+                  className="h-10 rounded-full border border-red-300 dark:border-red-500/40 text-red-600 dark:text-red-400 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>Batalkan</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* PROVISIONING / PREPARING */}
+          {(activeOrder.status === 'PAID' ||
+            activeOrder.status === 'PROVISIONING' ||
+            activeOrder.status === 'PREPARING') && (
+            <div className="rounded-xl p-4 bg-sky-500/8 border border-sky-500/25 space-y-2 text-center">
+              <Loader2 className="w-7 h-7 animate-spin text-sky-600 dark:text-sky-400 mx-auto" />
+              <div className="text-xs font-bold text-[#131722] dark:text-white">
+                {activeOrder.status === 'PAID'
+                  ? 'Pembayaran Diterima · Memulai Pembuatan VPS'
+                  : activeOrder.status === 'PROVISIONING'
+                    ? 'Sedang Membuat Mesin VPS...'
+                    : 'VPS Menyala · Menyiapkan SSH/RDP...'}
+              </div>
+              <p className="text-[11px] text-neutral-500">
+                Status diperbarui otomatis setiap 5 detik. Anda juga bisa menutup halaman ini dan mengecek kembali di tab Pesanan Saya.
+              </p>
+            </div>
+          )}
+
+          {/* PROVISION FAILED */}
+          {activeOrder.status === 'PROVISION_FAILED' && (
+            <div className="rounded-xl p-4 bg-red-500/8 border border-red-500/25 space-y-3">
+              <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">Pembuatan VPS belum berhasil</div>
+                  <div className="text-[11px] mt-0.5">
+                    {activeOrder.provisionError || 'Terjadi kendala saat membuat VPS di provider.'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleRetryProvision()}
+                className={`w-full h-9 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60`}
+              >
+                {busyAction ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                <span>Coba Buat VPS Ulang</span>
+              </button>
+            </div>
+          )}
+
+          {/* RUNNING: CONNECTION DETAILS */}
+          {activeOrder.vps && (
+            <div className="space-y-3 pt-2 border-t border-neutral-200/70 dark:border-[#2a2e39]">
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Detail Koneksi Server VPS</span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
+                  <div className="text-[10px] text-neutral-500">IP Publik</div>
+                  <div className="font-mono font-bold truncate mt-0.5">{activeOrder.vps.publicIp || '—'}</div>
+                </div>
+                <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
+                  <div className="text-[10px] text-neutral-500">User Login</div>
+                  <div className="font-mono font-bold truncate mt-0.5">{activeOrder.vps.loginUser || 'root'}</div>
+                </div>
+                <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
+                  <div className="text-[10px] text-neutral-500">Port SSH</div>
+                  <div className="font-mono font-bold truncate mt-0.5">{activeOrder.vps.sshPort || '—'}</div>
+                </div>
+                <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
+                  <div className="text-[10px] text-neutral-500">Aktif Hingga</div>
+                  <div className="font-mono font-bold truncate mt-0.5">
+                    {activeOrder.vps.currentPeriodEnd
+                      ? new Date(activeOrder.vps.currentPeriodEnd).toLocaleDateString('id-ID')
+                      : '—'}
+                  </div>
+                </div>
+              </div>
+
+              {activeOrder.vps.sshCommand && (
+                <div className="rounded-xl p-3 bg-neutral-900 text-neutral-100 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Terminal className="w-3.5 h-3.5 text-[#fb923c] shrink-0" />
+                    <code className="text-[11px] font-mono truncate">
+                      {activeOrder.vps.sshCommand}
+                    </code>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyText(activeOrder.vps?.sshCommand || '', 'cmd')}
+                    className="text-[11px] font-bold text-[#fb923c] shrink-0 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedKey === 'cmd' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedKey === 'cmd' ? 'Disalin' : 'Salin'}</span>
+                  </button>
+                </div>
+              )}
+
+              {activeOrder.vps.panelUrl && (
+                <a
+                  href={activeOrder.vps.panelUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full h-9 rounded-full border border-neutral-200 dark:border-[#2a2e39] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-[#ea580c]"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Buka Panel Aplikasi</span>
+                </a>
+              )}
+
+              {onOpenVpsSettings && activeOrder.status === 'RUNNING' && (
+                <button
+                  type="button"
+                  onClick={onOpenVpsSettings}
+                  className={`w-full h-10 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+                >
+                  <Server className="w-3.5 h-3.5" />
+                  <span>Hubungkan ke Auto-Trade Bot</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveOrder(null);
+              setShopTab('orders');
+            }}
+            className="w-full h-9 rounded-full border border-neutral-200 dark:border-[#2a2e39] text-xs font-semibold cursor-pointer hover:border-[#ea580c]"
+          >
+            Kembali ke Daftar Pesanan
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3.5">
+      {/* Intro & Sub-tab Switcher */}
+      <div className="fintech-card rounded-2xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-black text-[#131722] dark:text-white flex items-center gap-2">
+              <ShoppingBag className="w-4 h-4 text-[#ea580c] shrink-0" />
+              <span className="truncate">{catalog?.config.title || 'Beli Cloud VPS 24/7'}</span>
+            </h2>
+            <p className="text-[11px] text-neutral-500 mt-0.5 leading-snug">
+              {catalog?.config.subtitle || 'Pembayaran QRIS instan & aktivasi server otomatis.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadData(true)}
+            aria-label="Segarkan Katalog"
+            className="w-9 h-9 rounded-full border border-neutral-200 dark:border-[#2a2e39] flex items-center justify-center cursor-pointer hover:border-[#ea580c] transition-colors shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-full bg-neutral-100 dark:bg-[#1e222d] border border-neutral-200/70 dark:border-[#2a2e39]">
+          <button
+            type="button"
+            onClick={() => setShopTab('catalog')}
+            className={`h-8 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+              shopTab === 'catalog'
+                ? 'bg-[#ea580c] text-white'
+                : 'text-neutral-600 dark:text-neutral-300'
+            }`}
+          >
+            Pilih Paket
+          </button>
+          <button
+            type="button"
+            onClick={() => setShopTab('orders')}
+            className={`h-8 rounded-full text-xs font-bold cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5 ${
+              shopTab === 'orders'
+                ? 'bg-[#ea580c] text-white'
+                : 'text-neutral-600 dark:text-neutral-300'
+            }`}
+          >
+            <span>Pesanan Saya</span>
+            {pendingOrActiveCount > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-mono-num ${
+                  shopTab === 'orders'
+                    ? 'bg-white text-[#ea580c]'
+                    : 'bg-[#ea580c] text-white'
+                }`}
+              >
+                {pendingOrActiveCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {loading && !catalog && (
+        <div className="fintech-card rounded-2xl p-8 flex items-center justify-center gap-2 text-xs text-neutral-500">
+          <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" />
+          <span>Memuat katalog VPS terbaru...</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-2xl p-4 border border-red-500/30 bg-red-500/8 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* CATALOG TAB */}
+      {shopTab === 'catalog' && catalog && (
+        <>
+          {(!catalog.config.enabled || !catalog.config.qrisReady || !catalog.config.tokenkodingReady) && (
+            <div className="rounded-2xl p-3.5 border border-amber-500/30 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                {!catalog.config.enabled
+                  ? 'Layanan pembelian VPS sedang dinonaktifkan sementara oleh Admin.'
+                  : !catalog.config.tokenkodingReady
+                    ? 'Admin belum menghubungkan API Key TokenKoding di Panel Admin.'
+                    : 'Admin belum mengonfigurasi API Key PayQRIS di Panel Admin.'}
+              </span>
+            </div>
+          )}
+
+          {catalog.warning && (
+            <div className="rounded-xl px-3.5 py-2 border border-neutral-200 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#1e222d]/60 text-[11px] text-neutral-500">
+              {catalog.warning}
+            </div>
+          )}
+
+          {/* Plans Grid (Linux Only) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
+            {plans.map((plan) => {
+              const isSelected = selectedPlan?.key === plan.key;
+              return (
+                <button
+                  key={plan.key}
+                  type="button"
+                  disabled={!plan.available}
+                  onClick={() => handleSelectPlan(plan)}
+                  className={`fintech-card rounded-2xl p-4 h-full flex flex-col text-left transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed gap-3 ${
+                    isSelected ? '!border-[#ea580c] ring-1 ring-[#ea580c]' : 'hover:border-[#ea580c]/60'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-black text-[#131722] dark:text-white">
+                          {plan.key.toUpperCase()}
+                        </span>
+                        {(plan.badge || plan.recommended) && (
+                          <span className="text-[9.5px] px-1.5 py-0.5 rounded-md bg-[#ea580c]/12 text-[#c2410c] dark:text-[#fb923c] font-bold">
+                            {plan.badge || 'Populer'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-neutral-500 mt-0.5 truncate">{plan.displayName}</div>
+                    </div>
+                    {!plan.available && (
+                      <span className="text-[10px] font-bold text-red-500 shrink-0">Habis</span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 p-2 rounded-xl bg-neutral-50 dark:bg-[#1e222d]/70 border border-neutral-200/70 dark:border-[#2a2e39] text-[10.5px] text-neutral-600 dark:text-neutral-300 font-mono-num">
+                    <span className="flex items-center justify-center gap-1 truncate">
+                      <Cpu className="w-3 h-3 text-[#ea580c] shrink-0" />
+                      <span className="truncate">{plan.vcpu} vCPU</span>
+                    </span>
+                    <span className="flex items-center justify-center gap-1 truncate border-x border-neutral-200/70 dark:border-[#2a2e39] px-1">
+                      <Server className="w-3 h-3 text-[#ea580c] shrink-0" />
+                      <span className="truncate">{formatRamLabel(plan.ramMb)}</span>
+                    </span>
+                    <span className="flex items-center justify-center gap-1 truncate">
+                      <HardDrive className="w-3 h-3 text-[#ea580c] shrink-0" />
+                      <span className="truncate">{plan.diskGb} GB</span>
+                    </span>
+                  </div>
+
+                  <div className="mt-auto pt-2.5 border-t border-neutral-200/70 dark:border-[#2a2e39] flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-sm font-black font-mono-num text-[#ea580c]">
+                        {formatIdr(plan.sellPriceIdr)}
+                      </span>
+                      <span className="text-[10.5px] text-neutral-500"> / {catalog.periodDays} hari</span>
+                    </div>
+                    <span className="text-[10.5px] font-bold text-[#131722] dark:text-white inline-flex items-center gap-1 shrink-0">
+                      <QrCode className="w-3 h-3 text-[#ea580c]" />
+                      {plan.ipv4Included ? 'IPv4' : `${catalog.portsPerVps} Port`}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* CHECKOUT BOTTOM SHEET (matching TimeframeModal) */}
+          <VpsBottomSheet
+            id="vps_checkout_bottom_sheet"
+            open={Boolean(selectedPlan)}
+            closeOnEscape={activePicker === null}
+            onClose={() => {
+              setActivePicker(null);
+              setSelectedPlan(null);
+            }}
+            title={
+              selectedPlan
+                ? `${selectedPlan.key.toUpperCase()} · Pesan VPS`
+                : 'Konfigurasi VPS'
+            }
+            icon={<Server className="w-[17px] h-[17px]" />}
+            footer={
+              selectedPlan ? (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10.5px] text-neutral-500">
+                        Total ({periods} × {formatIdr(selectedPlan.sellPriceIdr)})
+                      </div>
+                      <div className="text-base font-black font-mono-num text-[#ea580c] leading-tight">
+                        {formatIdr(selectedPlan.sellPriceIdr * periods)}
+                      </div>
+                    </div>
+                    <div className="text-[10.5px] text-neutral-500 inline-flex items-center gap-1 shrink-0">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>QRIS Otomatis</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    form="vps_checkout_form"
+                    disabled={
+                      creating ||
+                      !catalog.config.enabled ||
+                      !catalog.config.qrisReady ||
+                      !catalog.config.tokenkodingReady
+                    }
+                    className={`w-full h-11 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50`}
+                  >
+                    {creating ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <QrCode className="w-4 h-4" />
+                    )}
+                    <span>
+                      {creating
+                        ? 'Membuat Invoice QRIS...'
+                        : 'Bayar Sekarang dengan QRIS'}
+                    </span>
+                  </button>
+                </div>
+              ) : null
+            }
+          >
+            {selectedPlan && (
+              <form
+                id="vps_checkout_form"
+                onSubmit={(e) => void handleCreateOrder(e)}
+                className="space-y-4"
+              >
+                {/* Plan Spec Strip */}
+                <div className="grid grid-cols-3 gap-1.5 p-2.5 rounded-xl bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200/80 dark:border-[#2a2e39] text-[11px] font-mono-num text-neutral-700 dark:text-neutral-200">
+                  <span className="flex items-center justify-center gap-1 truncate">
+                    <Cpu className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
+                    <span>{selectedPlan.vcpu} vCPU</span>
+                  </span>
+                  <span className="flex items-center justify-center gap-1 truncate border-x border-neutral-200/80 dark:border-[#2a2e39] px-1">
+                    <Server className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
+                    <span>{formatRamLabel(selectedPlan.ramMb)}</span>
+                  </span>
+                  <span className="flex items-center justify-center gap-1 truncate">
+                    <HardDrive className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
+                    <span>{selectedPlan.diskGb} GB</span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1.5">
+                      {isBaseNameTaken
+                        ? 'Nama VPS (rekomendasi otomatis)'
+                        : 'Nama VPS (otomatis dari username)'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      readOnly
+                      value={vpsName}
+                      aria-label="Nama VPS otomatis dari username akun"
+                      className={`${inputCls} font-mono font-semibold opacity-95 cursor-default`}
+                    />
+                    {isBaseNameTaken && nameSuggestions.length > 0 && (
+                      <div className="mt-1.5 space-y-1">
+                        <div className="text-[10.5px] text-amber-600 dark:text-amber-400">
+                          Nama <span className="font-mono font-semibold">{autoVpsName}</span> sudah dipakai. Pilih rekomendasi:
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {nameSuggestions.map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              onClick={() => setVpsName(s)}
+                              className={`h-6 px-2 rounded-md text-[10.5px] font-mono font-bold border cursor-pointer transition-colors ${
+                                vpsName === s
+                                  ? 'bg-[#ea580c] border-[#ea580c] text-white'
+                                  : 'border-neutral-200 dark:border-[#2a2e39] text-neutral-600 dark:text-neutral-300 hover:border-[#ea580c]/60'
+                              }`}
+                            >
+                              {s}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1.5">
+                      Sistem Operasi
+                    </label>
+                    <button
+                      type="button"
+                      id="btn_pick_vps_os"
+                      onClick={() => setActivePicker('os')}
+                      className={`${inputCls} flex items-center justify-between gap-2 text-left cursor-pointer hover:border-[#ea580c]`}
+                    >
+                      <span className="truncate font-semibold">{selectedOsLabel}</span>
+                      <ChevronDown className="w-4 h-4 text-neutral-400 shrink-0" />
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1.5">
+                      Password Root (min. 8 karakter)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Buat password kuat..."
+                        className={`${inputCls} pr-9 font-mono`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1.5">
+                      Lokasi Server
+                    </label>
+                    <button
+                      type="button"
+                      id="btn_pick_vps_location"
+                      onClick={() => setActivePicker('location')}
+                      className={`${inputCls} flex items-center justify-between gap-2 text-left cursor-pointer hover:border-[#ea580c]`}
+                    >
+                      <span className="truncate font-semibold">{selectedLocationLabel}</span>
+                      <ChevronDown className="w-4 h-4 text-neutral-400 shrink-0" />
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1.5">
+                    Durasi Langganan
+                  </label>
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                    {catalog.config.allowedPeriods.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setPeriods(p)}
+                        className={`h-9 px-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors flex items-center justify-center whitespace-nowrap ${
+                          periods === p
+                            ? 'bg-[#ea580c] border-[#ea580c] text-white'
+                            : 'border-neutral-200 dark:border-[#2a2e39] text-neutral-600 dark:text-neutral-300 hover:border-[#ea580c]/50'
+                        }`}
+                      >
+                        {p} Bulan
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {catalog.config.allowCustomTemplate &&
+                  compatibleTemplates.length > 0 && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1.5">
+                        Template Aplikasi (Opsional)
+                      </label>
+                      <button
+                        type="button"
+                        id="btn_pick_vps_template"
+                        onClick={() => setActivePicker('template')}
+                        className={`${inputCls} flex items-center justify-between gap-2 text-left cursor-pointer hover:border-[#ea580c]`}
+                      >
+                        <span className="truncate font-semibold">{selectedTemplateLabel}</span>
+                        <ChevronDown className="w-4 h-4 text-neutral-400 shrink-0" />
+                      </button>
+                      {selectedTemplateObj?.requiresAgreementLabel && (
+                        <label className="mt-2 inline-flex items-center gap-2 text-[11px] text-neutral-600 dark:text-neutral-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={templateAgreed}
+                            onChange={(e) => setTemplateAgreed(e.target.checked)}
+                            className="accent-[#ea580c]"
+                          />
+                          <span>{selectedTemplateObj.requiresAgreementLabel}</span>
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                {formError && (
+                  <div className="rounded-xl p-3 bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+              </form>
+            )}
+          </VpsBottomSheet>
+
+          {/* NESTED OPTION PICKER BOTTOM SHEETS (matching TimeframeModal) */}
+          <VpsOptionBottomSheet
+            id="vps_os_bottom_sheet"
+            open={Boolean(selectedPlan) && activePicker === 'os'}
+            onClose={() => setActivePicker(null)}
+            title="Pilih Sistem Operasi"
+            icon={<Server className="w-[17px] h-[17px]" />}
+            value={osKey}
+            options={osOptions}
+            onSelect={(val) => {
+              setOsKey(val);
+              setTemplateKey('');
+            }}
+            columnsClassName="grid-cols-2 sm:grid-cols-3"
+          />
+
+          <VpsOptionBottomSheet
+            id="vps_location_bottom_sheet"
+            open={Boolean(selectedPlan) && activePicker === 'location'}
+            onClose={() => setActivePicker(null)}
+            title="Pilih Lokasi Server"
+            icon={<Globe className="w-[17px] h-[17px]" />}
+            value={locationKey}
+            options={locationOptions}
+            onSelect={setLocationKey}
+            columnsClassName="grid-cols-2 sm:grid-cols-3"
+          />
+
+          <VpsOptionBottomSheet
+            id="vps_template_bottom_sheet"
+            open={Boolean(selectedPlan) && activePicker === 'template'}
+            onClose={() => setActivePicker(null)}
+            title="Pilih Template Aplikasi"
+            icon={<Terminal className="w-[17px] h-[17px]" />}
+            value={templateKey}
+            options={templateOptions}
+            onSelect={(val) => {
+              setTemplateKey(val);
+              setTemplateAgreed(false);
+            }}
+            columnsClassName="grid-cols-2 sm:grid-cols-3"
+          />
+        </>
+      )}
+
+      {/* MY ORDERS TAB */}
+      {shopTab === 'orders' && (
+        <div className="space-y-3">
+          {!user ? (
+            <div className="fintech-card rounded-2xl p-6 text-center text-xs text-neutral-500">
+              Silakan masuk ke akun MasterFX untuk melihat riwayat pesanan VPS Anda.
+            </div>
+          ) : orders.length === 0 ? (
+            <div className="fintech-card rounded-2xl p-6 text-center space-y-2">
+              <Globe className="w-7 h-7 text-neutral-400 mx-auto" />
+              <div className="text-xs font-bold text-[#131722] dark:text-white">Belum Ada Pesanan VPS</div>
+              <p className="text-[11px] text-neutral-500">Pilih paket di tab Pilih Paket untuk mulai membeli VPS dengan QRIS.</p>
+            </div>
+          ) : (
+            orders.map((o) => {
+              const meta = orderStatusMeta(o.status);
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => setActiveOrder(o)}
+                  className="fintech-card rounded-2xl p-4 w-full text-left flex items-center justify-between gap-3 cursor-pointer hover:border-[#ea580c]/60 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-black font-mono text-[#131722] dark:text-white truncate">
+                        {o.vpsName}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold border shrink-0 ${meta.cls}`}>
+                        {meta.label}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-neutral-500 mt-0.5 truncate">
+                      {o.planDisplayName} · {o.osKey} · {o.periods} bln
+                    </div>
+                    {o.vps?.publicIp && (
+                      <div className="text-[10.5px] font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
+                        {o.vps.publicIp}{o.vps.sshPort ? `:${o.vps.sshPort}` : ''}
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-xs font-black font-mono-num text-[#ea580c]">
+                      {formatIdr(o.payAmountIdr)}
+                    </div>
+                    <div className="text-[10px] text-neutral-500 mt-0.5">
+                      {new Date(o.createdAt).toLocaleDateString('id-ID')}
+                    </div>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
