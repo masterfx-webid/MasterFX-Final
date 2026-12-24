@@ -1621,7 +1621,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       equityCurve: IndicatorEquityPoint[];
     };
 
-    if (!isActive || screen !== 'settings') {
+    if (!isActive || (screen !== 'settings' && screen !== 'bot_settings')) {
       return {} as Partial<Record<AutoSignalIndicatorKey, StrategyCardRecapStats>>;
     }
 
@@ -1712,7 +1712,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   }, [isActive, screen, snapshot.signals, resolveStrategySymbol, snapshot.indicatorConfig]);
 
   const sortedIndicatorOrder = useMemo(() => {
-    if (!isActive || screen !== 'settings') {
+    if (!isActive || (screen !== 'settings' && screen !== 'bot_settings')) {
       return SIGNAL_INDICATOR_ORDER;
     }
     return [...SIGNAL_INDICATOR_ORDER].sort((a, b) => {
