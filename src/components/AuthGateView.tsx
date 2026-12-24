@@ -1,15 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Eye, EyeOff, Lock } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, Eye, EyeOff, Home, Lock, Server } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { authApi } from '../services/authService';
 import {
   detectHostStandalonePwa,
+  getActiveIframeServer,
+  getCurrentBridgeServerId,
+  getCurrentHostServerId,
   getHostCapabilities,
+  getPreloadingIframeServer,
   isRunningInHostBridgeIframe,
+  MASTERFX_SERVERS,
+  type MasterFxServerItem,
+  requestSwitchServer,
+  subscribeActiveIframeServer,
   subscribeHostCapabilities,
+  subscribePreloadingIframeServer,
 } from '../services/serverBridgeService';
 import { checkIsAppInstalled } from '../hooks/usePWAInstall';
 import { OnboardingLandingPage } from './OnboardingLandingPage';
+import { ServerIframeOverlay } from './ServerIframeOverlay';
 
 type AuthGateTab = 'login' | 'register';
 
@@ -73,6 +83,15 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const prevUserIdRef = useRef<string | null>(null);
+
+  // Server switcher dropdown state & live iframe host subscriptions
+  const [isServerMenuOpen, setIsServerMenuOpen] = useState(false);
+  const serverMenuRef = useRef<HTMLDivElement | null>(null);
+  const [activeIframeServer, setActiveIframeServerState] = useState<MasterFxServerItem | null>(
+    () => getActiveIframeServer()
+  );
+  const [preloadingIframeServer, setPreloadingIframeServerState] =
+    useState<MasterFxServerItem | null>(() => getPreloadingIframeServer());
 
   // Login form
   const [identifier, setIdentifier] = useState('');
@@ -142,9 +161,39 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       setView(isPwaApp ? 'auth' : 'landing');
       setTab('login');
       setErrorMsg(null);
+      setIsServerMenuOpen(false);
     }
     prevUserIdRef.current = currentId;
   }, [user, isPwaApp]);
+
+  useEffect(() => {
+    const unsubActive = subscribeActiveIframeServer(setActiveIframeServerState);
+    const unsubPreload = subscribePreloadingIframeServer(setPreloadingIframeServerState);
+    return () => {
+      unsubActive();
+      unsubPreload();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isServerMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (serverMenuRef.current && !serverMenuRef.current.contains(e.target as Node)) {
+        setIsServerMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsServerMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isServerMenuOpen]);
 
   if (isLoading || (user && !isStateReady)) {
     return (
@@ -232,6 +281,16 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     } finally {
       setBusy(false);
     }
+  };
+
+  const currentServerId =
+    getCurrentBridgeServerId() ?? activeIframeServer?.id ?? getCurrentHostServerId();
+  const isHomeServerActive = !currentServerId || currentServerId === 'home';
+
+  const handleSelectServer = (srv: MasterFxServerItem | null) => {
+    setIsServerMenuOpen(false);
+    setErrorMsg(null);
+    requestSwitchServer(srv);
   };
 
   const inputCls =
@@ -374,13 +433,108 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </button>
                   </div>
                 </div>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full h-11 rounded-full fintech-pill-primary text-sm font-black tracking-wide transition-colors disabled:opacity-60 cursor-pointer"
-                >
-                  {busy ? 'Memproses...' : 'Masuk Sekarang'}
-                </button>
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="flex-1 min-w-0 h-11 px-4 rounded-full fintech-pill-primary text-[13px] sm:text-sm font-black tracking-wide transition-colors disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    {busy ? 'Memproses...' : 'Masuk Sekarang'}
+                  </button>
+
+                  <div ref={serverMenuRef} className="relative shrink-0">
+                    <button
+                      type="button"
+                      id="btn_auth_switch_server"
+                      aria-haspopup="menu"
+                      aria-expanded={isServerMenuOpen}
+                      onClick={() => setIsServerMenuOpen((prev) => !prev)}
+                      className={`h-11 px-3 sm:px-3.5 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors active:scale-95 ${
+                        isServerMenuOpen
+                          ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                          : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/60 hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                      }`}
+                    >
+                      <Server className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ganti Server</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                          isServerMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {isServerMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Pilih Server MasterFX"
+                        className="absolute right-0 top-full mt-2 z-30 w-60 max-w-[calc(100vw-48px)] rounded-2xl border border-neutral-200 dark:border-[#2a2e39] bg-white dark:bg-[#1c202a] shadow-xl p-1.5 space-y-0.5"
+                      >
+                        <div className="px-2.5 pt-1.5 pb-1 text-[10px] font-black uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                          Pilih Server
+                        </div>
+
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isHomeServerActive}
+                          onClick={() => handleSelectServer(null)}
+                          className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            isHomeServerActive
+                              ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                              : 'text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-100 dark:hover:bg-[#262b38]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Home className="w-3.5 h-3.5 shrink-0" />
+                            <span className="min-w-0">
+                              <span className="block text-xs font-bold leading-tight truncate">
+                                Server Utama (Home)
+                              </span>
+                              <span className="block text-[10px] text-neutral-500 dark:text-neutral-400 font-mono-num truncate">
+                                masterfx.web.id
+                              </span>
+                            </span>
+                          </span>
+                          {isHomeServerActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+
+                        <div className="my-1 border-t border-neutral-100 dark:border-[#2a2e39]" />
+
+                        {MASTERFX_SERVERS.map((srv) => {
+                          const isActive = currentServerId === srv.id;
+                          return (
+                            <button
+                              key={srv.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isActive}
+                              onClick={() => handleSelectServer(srv)}
+                              className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                                  : 'text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-100 dark:hover:bg-[#262b38]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <Server className="w-3.5 h-3.5 shrink-0" />
+                                <span className="min-w-0">
+                                  <span className="block text-xs font-bold leading-tight truncate">
+                                    {srv.label}
+                                  </span>
+                                  <span className="block text-[10px] text-neutral-500 dark:text-neutral-400 font-mono-num truncate">
+                                    {srv.host}
+                                  </span>
+                                </span>
+                              </span>
+                              {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </form>
             ) : (
               <form onSubmit={handleRegister} className="space-y-3">
@@ -493,6 +647,13 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </p>
         </div>
       </div>
+
+      {!isRunningInHostBridgeIframe() && (
+        <ServerIframeOverlay
+          activeServer={activeIframeServer}
+          preloadServer={preloadingIframeServer}
+        />
+      )}
     </div>
   );
 };
