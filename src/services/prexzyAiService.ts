@@ -2159,34 +2159,79 @@ ${appMenuGuideSection}`;
     signal?: AbortSignal,
     onStreamChunk?: (accumulatedText: string) => void
   ): Promise<PrexzyAiResponse> {
-    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
     const symCode = context.currentSymbol.code;
     const inv = getActiveIndicatorsInventory(context.smcSettings || DEFAULT_SMC_MTF_SETTINGS, context.granularity);
-
     const aiCfg = aiConfigService.getState();
 
     // Explicit Local LLM on user's connected Linux VPS (llama.cpp + OpenAI-compatible SSE streaming)
     if (aiCfg.provider === 'vps') {
       const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
-      const compactSystem = `Kamu adalah Mentor Trading MasterFX yang membantu ${targetTraderName} menganalisis pasar finansial dengan disiplin manajemen risiko dalam Bahasa Indonesia yang ringkas, jelas, dan langsung ke inti. Gunakan data pasar terbaru yang diberikan pada pesan pengguna.`;
+      const vpsSnap = vpsLlmService.getSnapshot();
+      const ctxSize = vpsSnap.status?.ctxSize || 1024;
+      const isTightCtx = ctxSize <= 1280;
+
+      // Static system prompt enables llama.cpp KV cache_prompt reuse across turns
+      const compactSystem =
+        'Kamu adalah Mentor Trading MasterFX berbahasa Indonesia. Jawab singkat, padat, langsung ke inti (3-5 kalimat atau poin singkat), sertakan level harga/SL/TP realistis bila diminta, dan ingatkan manajemen risiko.';
+
+      const dec = typeof context.currentSymbol.decimals === 'number' ? context.currentSymbol.decimals : 2;
+      const tfLabel =
+        context.granularity >= 86400
+          ? `${Math.round(context.granularity / 86400)}D`
+          : context.granularity >= 3600
+            ? `${Math.round(context.granularity / 3600)}H`
+            : `${Math.max(1, Math.round(context.granularity / 60))}m`;
+
+      const recentCandles = Array.isArray(context.candles) ? context.candles.slice(-20) : [];
+      let rangeInfo = '';
+      if (recentCandles.length >= 2) {
+        let hi = -Infinity;
+        let lo = Infinity;
+        for (const c of recentCandles) {
+          if (c.high > hi) hi = c.high;
+          if (c.low < lo) lo = c.low;
+        }
+        const firstClose = recentCandles[0].close;
+        const lastClose = recentCandles[recentCandles.length - 1].close;
+        const dir = lastClose > firstClose ? 'Bullish' : lastClose < firstClose ? 'Bearish' : 'Sideways';
+        rangeInfo = ` | Trend20: ${dir} (H:${hi.toFixed(dec)} L:${lo.toFixed(dec)})`;
+      }
+
+      const activeIndText =
+        inv.activeList.length > 0 ? ` | Indikator aktif: ${inv.activeList.slice(0, 4).join(', ')}` : '';
+      const topNews =
+        !isTightCtx && Array.isArray(context.newsHeadlines) && context.newsHeadlines.length > 0
+          ? `\nBerita: ${context.newsHeadlines
+              .slice(0, 2)
+              .map((n) => (n.title || '').slice(0, 70))
+              .filter(Boolean)
+              .join('; ')}`
+          : '';
+
+      const compactMarketLine = `[${symCode} TF:${tfLabel} Harga:${context.livePrice.toFixed(dec)}${rangeInfo}${activeIndText}]${topNews}`;
+      const maxHistoryTurns = isTightCtx ? 2 : 4;
+      const maxHistoryChars = isTightCtx ? 180 : 400;
       const recentTurns = history
-        .slice(-6)
+        .slice(-maxHistoryTurns)
         .filter((m) => m.content && m.content.trim())
         .map((m) => ({
           role: m.role as 'user' | 'assistant',
-          content: m.content.trim().slice(0, 1200),
+          content: m.content.trim().slice(0, maxHistoryChars),
         }));
+
+      const trimmedQuestion = userMessage.trim().slice(0, isTightCtx ? 420 : 1200);
+      const userPayload = `${compactMarketLine}\nTrader: ${targetTraderName}\nPertanyaan: ${trimmedQuestion}`;
 
       const messagesPayload = [
         { role: 'system' as const, content: compactSystem },
         ...recentTurns,
-        { role: 'user' as const, content: prompt.slice(0, 9000) },
+        { role: 'user' as const, content: userPayload },
       ];
 
       const streamed = await vpsLlmService.streamChat({
         messages: messagesPayload,
-        temperature: 0.5,
-        maxTokens: 768,
+        temperature: 0.45,
+        maxTokens: isTightCtx ? 320 : 512,
         signal,
         onToken: (_delta, accumulated) => {
           if (onStreamChunk) {
@@ -2205,7 +2250,6 @@ ${appMenuGuideSection}`;
         );
       }
 
-      const vpsSnap = vpsLlmService.getSnapshot();
       const modelLabel =
         vpsSnap.status?.activeModelName || streamed.model || 'LLM Lokal';
 
@@ -2219,6 +2263,8 @@ ${appMenuGuideSection}`;
         timestamp: new Date().toISOString(),
       };
     }
+
+    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
 
     // Explicit Deatcode AI provider — mirrors MasterFX AI workflow & auto-fallback inside Deatcode
     if (aiCfg.provider === 'deatcode') {

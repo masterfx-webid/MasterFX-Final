@@ -25,6 +25,17 @@ export interface VpsLlmServiceSnapshot {
 
 type Listener = (snap: VpsLlmServiceSnapshot) => void;
 
+function extractApiErrorString(data: any, fallback: string): string {
+  const err = data?.error;
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  if (err && typeof err === 'object') {
+    if (typeof err.message === 'string' && err.message.trim()) return err.message.trim();
+    if (typeof err.detail === 'string' && err.detail.trim()) return err.detail.trim();
+  }
+  if (typeof data?.message === 'string' && data.message.trim()) return data.message.trim();
+  return fallback;
+}
+
 class VpsLlmService {
   private listeners = new Set<Listener>();
   private profile: VpsConnectionProfile | null = null;
@@ -200,7 +211,7 @@ class VpsLlmService {
 
       if (res.status === 426) {
         this.needsWorkerUpdate = true;
-        this.error = data?.error || 'Worker VPS perlu diperbarui agar mendukung LLM Lokal.';
+        this.error = extractApiErrorString(data, 'Worker VPS perlu diperbarui agar mendukung LLM Lokal.');
         this.isLoading = false;
         this.emit();
         return null;
@@ -208,11 +219,12 @@ class VpsLlmService {
 
       if (!res.ok) {
         this.needsWorkerUpdate = false;
-        this.error =
-          data?.error ||
-          (res.status === 401
+        this.error = extractApiErrorString(
+          data,
+          res.status === 401
             ? 'Silakan login kembali untuk mengakses LLM VPS.'
-            : `Gagal memeriksa status LLM VPS (HTTP ${res.status}).`);
+            : `Gagal memeriksa status LLM VPS (HTTP ${res.status}).`
+        );
         this.isLoading = false;
         this.emit();
         return null;
@@ -272,7 +284,7 @@ class VpsLlmService {
         this.needsWorkerUpdate = true;
       }
       if (!res.ok) {
-        const msg = data?.error || `Operasi ${action} gagal (HTTP ${res.status}).`;
+        const msg = extractApiErrorString(data, `Operasi ${action} gagal (HTTP ${res.status}).`);
         this.error = msg;
         this.isActing = false;
         this.activeAction = null;
@@ -372,12 +384,14 @@ class VpsLlmService {
         this.emit();
       }
       throw new Error(
-        data?.error ||
-          (res.status === 401
+        extractApiErrorString(
+          data,
+          res.status === 401
             ? 'Silakan login kembali untuk menggunakan LLM VPS.'
             : res.status === 503
               ? 'LLM Lokal di VPS sedang tidak aktif. Buka Pengaturan AI > LLM VPS lalu klik Start.'
-              : `LLM VPS gagal merespons (HTTP ${res.status}).`)
+              : `LLM VPS gagal merespons (HTTP ${res.status}).`
+        )
       );
     }
 

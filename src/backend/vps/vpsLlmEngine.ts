@@ -1668,6 +1668,7 @@ export class VpsLlmEngine {
       model: this.config.activeModelId || 'local-llm',
       messages: rawMessages,
       stream,
+      cache_prompt: true,
       temperature,
       max_tokens: maxTokens,
     });
@@ -1690,6 +1691,7 @@ export class VpsLlmEngine {
         (upstreamRes) => {
           const statusCode = upstreamRes.statusCode || 502;
           if (stream && statusCode >= 200 && statusCode < 300) {
+            params.res.socket?.setNoDelay?.(true);
             params.res.writeHead(200, {
               'Content-Type': 'text/event-stream; charset=utf-8',
               'Cache-Control': 'no-cache, no-transform',

@@ -40,6 +40,28 @@ function makeCorsJson(req: Request, payload: unknown, status = 200): Response {
   });
 }
 
+function extractVpsLlmErrorMessage(parsed: any, fallback: string): string {
+  const candidate = parsed?.error;
+  let raw = '';
+  if (typeof candidate === 'string') {
+    raw = candidate.trim();
+  } else if (candidate && typeof candidate === 'object') {
+    if (typeof candidate.message === 'string') raw = candidate.message.trim();
+    else if (typeof candidate.detail === 'string') raw = candidate.detail.trim();
+    else if (typeof candidate.type === 'string') raw = candidate.type.trim();
+  }
+  if (!raw && typeof parsed?.message === 'string') raw = parsed.message.trim();
+  if (!raw && typeof parsed?.detail === 'string') raw = parsed.detail.trim();
+
+  if (
+    candidate?.type === 'exceed_context_size_error' ||
+    /exceeds the available context size/i.test(raw)
+  ) {
+    return 'Pertanyaan terlalu panjang untuk kapasitas konteks LLM lokal VPS saat ini. Kirim pertanyaan yang lebih singkat.';
+  }
+  return raw || fallback;
+}
+
 async function requireAuthAndMutationCheck(
   req: Request,
   env: Env | undefined,
@@ -242,13 +264,14 @@ async function proxyLlmControl(params: {
         {
           ok: false,
           success: false,
-          error:
-            parsed?.error ||
-            (res.status === 401
+          error: extractVpsLlmErrorMessage(
+            parsed,
+            res.status === 401
               ? 'Token Agen VPS tidak cocok.'
               : res.status === 403
                 ? 'Akses ke layanan LLM VPS ditolak.'
-                : `VPS merespons status ${res.status}.`),
+                : `VPS merespons status ${res.status}.`
+          ),
         },
         res.status
       );
@@ -500,15 +523,16 @@ export async function executeVpsLlmChat(params: {
         {
           ok: false,
           success: false,
-          error:
-            parsed?.error ||
-            (upstream.status === 401
+          error: extractVpsLlmErrorMessage(
+            parsed,
+            upstream.status === 401
               ? 'Token Agen VPS tidak cocok.'
               : upstream.status === 403
                 ? 'Akses ke LLM Lokal VPS ditolak. Pastikan akun MasterFX sesuai dengan pemilik VPS.'
                 : upstream.status === 503
                   ? 'LLM Lokal di VPS sedang tidak aktif. Buka Pengaturan AI > LLM VPS lalu klik Start.'
-                  : `Gagal memanggil LLM VPS (HTTP ${upstream.status}).`),
+                  : `Gagal memanggil LLM VPS (HTTP ${upstream.status}).`
+          ),
         },
         upstream.status
       );

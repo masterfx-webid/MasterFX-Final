@@ -740,6 +740,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           reqSignal,
           (accumulated) => {
             if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) return;
+            const liveTail = accumulated.trim();
+            if (liveTail) {
+              setCurrentAiSentence(liveTail.slice(-260));
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === placeholderId
@@ -761,18 +765,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
         const fullResponse = response.response;
 
-        // Pre-download ALL TTS audio chunks while keeping the loading state active,
-        // so playback starts smoothly with zero mid-response pauses.
-        const preparedSpeech = await speechService.prepareSpeech(
-          fullResponse,
-          'auto',
-          reqSignal
-        );
-
-        if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) {
-          return;
-        }
-
         const parsedPlan = parseAiExecutionPlan(fullResponse, {
           referencePrice: currentPrice,
           decimals: targetSymbolDecimals,
@@ -793,7 +785,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           animFrameRef.current = null;
         }
 
-        // 0ms DIRECT DATA DELIVERY: text and every audio chunk are now fully ready
+        // 0ms DIRECT TEXT DELIVERY: show complete response immediately without waiting on TTS download
         setMessages((prev) =>
           prev.map((m) =>
             m.id === placeholderId
@@ -810,31 +802,50 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         );
         setIsLoading(false);
 
-        const spoken = speechService.playPrepared(preparedSpeech, onSpeechFinish);
-        if (spoken) {
-          setVoiceState('speaking');
-        } else {
-          onSpeechFinish();
-        }
-
-        // Immediate subtitle sync for anime assistant at 0ms
-        const activeSentence =
-          preparedSpeech?.chunks[0]?.displayText ||
-          speechService.getCurrentSentence() ||
+        const initialSubtitle =
           fullResponse.split(/(?<=[.!?\n])\s+/)[0]?.trim() ||
-          '';
-        if (activeSentence) {
-          setCurrentAiSentence(activeSentence);
+          fullResponse.slice(0, 220);
+        if (initialSubtitle) {
+          setCurrentAiSentence(initialSubtitle);
         }
 
         setTimeout(() => {
           messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
         }, 0);
+
+        // Prepare & play TTS audio asynchronously in the background so text appears with zero delay
+        void speechService
+          .prepareSpeech(fullResponse, 'auto', reqSignal)
+          .then((preparedSpeech) => {
+            if (reqSignal.aborted || !isMountedRef.current || lastSymbolIdRef.current !== targetSymbolId) {
+              return;
+            }
+            const spoken = speechService.playPrepared(preparedSpeech, onSpeechFinish);
+            if (spoken) {
+              setVoiceState('speaking');
+              const activeSentence =
+                preparedSpeech?.chunks[0]?.displayText ||
+                speechService.getCurrentSentence();
+              if (activeSentence) {
+                setCurrentAiSentence(activeSentence);
+              }
+            } else {
+              setVoiceState('idle');
+            }
+          })
+          .catch(() => {
+            if (!reqSignal.aborted && isMountedRef.current) {
+              setVoiceState('idle');
+            }
+          });
       } catch (err: any) {
         if (err.name === 'AbortError') {
           return;
         }
-        const msg = err.message || 'Gagal memproses analisa. Silakan periksa koneksi internet Anda.';
+        const msg =
+          typeof err?.message === 'string' && err.message && err.message !== '[object Object]'
+            ? err.message
+            : 'Gagal memproses analisa. Silakan periksa koneksi VPS Anda.';
         setMessages((prev) => prev.filter((m) => m.id !== placeholderId));
         setErrorNotice(msg);
         setIsLoading(false);
@@ -844,7 +855,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             setVoiceState('idle');
             setErrorNotice(null);
           }
-        }, 2500);
+        }, 5000);
       }
     },
     [
@@ -991,6 +1002,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
     const ensureOnlineModel = async () => {
       const state = aiConfigService.getState();
+      if (state.provider === 'vps') {
+        void vpsLlmService.refreshStatus(true);
+        return;
+      }
       if (state.provider === 'deatcode' && state.deatcodeConnected) {
         const lastCheck = state.deatcodeBalance?.checkedAt || 0;
         if (!lastCheck || Date.now() - lastCheck > 30 * 1000) {
