@@ -37,7 +37,6 @@ import { marketPriceService } from '../services/marketPriceService';
 import { formatPrice } from '../utils/formatters';
 import { PairIcon } from './PairIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
-import { GlobalMenuButton } from './GlobalNavMenu';
 import { BacktestOffsetUnitSelect } from './BacktestOffsetUnitSelect';
 import { BTN_ACTIVE_FINTECH, BTN_BADGE_FINTECH, BTN_PRIMARY_FINTECH, BTN_TAB_ACTIVE_FINTECH } from '../utils/buttonStyles';
 import { MetaTraderIcon } from './MetaTraderIcon';
@@ -732,24 +731,21 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                   </div>
                 </div>
 
-                {/* Right Floating Capsule (Settings + Global Menu) */}
-                <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-[5px] flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmReset(false);
-                      setResetError(null);
-                      setResetBalanceInput(String(account.initialBalance ?? 1000));
-                      setView('settings');
-                    }}
-                    title={isMtMode ? 'Pengaturan Akun MetaTrader' : 'Pengaturan Akun Simulasi'}
-                    aria-label={isMtMode ? 'Pengaturan Akun MetaTrader' : 'Pengaturan Akun Simulasi'}
-                    className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#ffffff] active:scale-95 shrink-0 ${textMuted}`}
-                  >
-                    <Settings className="w-4 h-4" />
-                  </button>
-                  <GlobalMenuButton id="btn_account_hamburger_menu" variant="inner" />
-                </div>
+                {/* Right Floating Capsule (Single Button) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmReset(false);
+                    setResetError(null);
+                    setResetBalanceInput(String(account.initialBalance ?? 1000));
+                    setView('settings');
+                  }}
+                  title={isMtMode ? 'Pengaturan Akun MetaTrader' : 'Pengaturan Akun Simulasi'}
+                  aria-label={isMtMode ? 'Pengaturan Akun MetaTrader' : 'Pengaturan Akun Simulasi'}
+                  className={`pointer-events-auto relative w-[50px] h-[50px] rounded-full fintech-capsule flex items-center justify-center cursor-pointer transition-colors hover:bg-[#ea580c] hover:text-[#ffffff] hover:border-[#ea580c] active:scale-95 shrink-0 ${textMuted}`}
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
               </div>
             </header>
 

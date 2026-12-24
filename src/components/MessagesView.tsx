@@ -25,7 +25,6 @@ import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from 
 import { marketPriceService, MarketTicker, VerifiedLiveQuote } from '../services/marketPriceService';
 import { MessagesChatSkeleton, SkeletonBox } from './SkeletonLoader';
 import { UserAvatar } from './UserAvatar';
-import { GlobalMenuButton } from './GlobalNavMenu';
 import { UserProfileModal, type UserProfileModalTarget } from './UserProfileModal';
 import { DirectMessagePanel } from './DirectMessagePanel';
 import { XPostCard } from './XPostCard';
@@ -3308,7 +3307,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
             >
               <RefreshCw className={`w-4 h-4 ${!showDmView && isRefreshing ? "animate-spin text-[#ea580c]" : ""}`} />
             </button>
-            <GlobalMenuButton id="btn_messages_hamburger_menu" variant="inner" />
           </div>
         </div>
       </header>

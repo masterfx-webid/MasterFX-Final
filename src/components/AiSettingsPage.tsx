@@ -14,7 +14,6 @@ import {
   LogOut,
   RefreshCw,
   Search,
-  Server,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -34,8 +33,6 @@ import {
 } from '../services/aiConfigService';
 import { AiBrandIcon, DeatcodeBrandIcon } from './AiBrandIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
-import { VpsLocalLlmPanel } from './VpsLocalLlmPanel';
-import { vpsLlmService } from '../services/vpsLlmService';
 
 function toLocalDateInput(date: Date): string {
   const y = date.getFullYear();
@@ -63,14 +60,9 @@ function formatDeatcodeModelLabel(modelId: string): string {
 interface AiSettingsPageProps {
   isOpen: boolean;
   onClose: () => void;
-  onOpenVpsSettings?: () => void;
 }
 
-export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose, onOpenVpsSettings }) => {
-  const [vpsLlmSnap, setVpsLlmSnap] = useState(() => vpsLlmService.getSnapshot());
-  useEffect(() => {
-    return vpsLlmService.subscribe(setVpsLlmSnap);
-  }, []);
+export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose }) => {
   const [aiState, setAiState] = useState<AiConfigState>(() => aiConfigService.getState());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -91,12 +83,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
   const [tokscaleError, setTokscaleError] = useState<string | null>(null);
   const activeClickSeqRef = useRef<number>(0);
 
-  const activeProvider =
-    aiState.provider === 'deatcode'
-      ? 'deatcode'
-      : aiState.provider === 'vps'
-        ? 'vps'
-        : 'masterfx';
+  const activeProvider = aiState.provider === 'deatcode' ? 'deatcode' : 'masterfx';
   const modelHealth = aiState.modelHealth || {};
   const masterfxModels = useMemo(
     () =>
@@ -632,7 +619,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
       {/* Subtle Editorial Grid */}
 
       {/* Floating Capsule Header — matches other MasterFX full-page menus */}
-      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 pb-4 bg-gradient-to-b from-white via-white/95 to-transparent dark:from-[#131722] dark:via-[#131722]/95 fintech-floating-header select-none">
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-3xl lg:max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
           {/* Left Floating Capsule */}
           <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0 text-left">
@@ -648,11 +635,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
             </button>
             <div className="min-w-0 text-left">
               <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5">
-                {activeProvider === 'vps'
-                  ? 'LLM LOKAL VPS'
-                  : activeProvider === 'deatcode'
-                    ? 'DEATCODE AI'
-                    : 'MASTERFX AI'}
+                {activeProvider === 'deatcode' ? 'DEATCODE AI' : 'MASTERFX AI'}
               </span>
               <h1 className="text-[13.5px] sm:text-[15px] font-black font-sans tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight whitespace-nowrap">
                 PENGATURAN AI
@@ -664,33 +647,29 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
           <button
             type="button"
             id="btn_sync_masterfx_models"
-            disabled={isAutoSyncingModels || (activeProvider === 'vps' && vpsLlmSnap.isLoading)}
+            disabled={isAutoSyncingModels}
             onClick={() =>
-              void (activeProvider === 'vps'
-                ? vpsLlmService.refreshStatus()
-                : activeProvider === 'deatcode'
-                  ? handleManualSyncDeatcode()
-                  : handleManualSyncMasterfxModels())
+              void (activeProvider === 'deatcode'
+                ? handleManualSyncDeatcode()
+                : handleManualSyncMasterfxModels())
             }
             aria-label={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
             title={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
             className="pointer-events-auto relative h-[50px] px-4 rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center gap-1.5 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0 ${isAutoSyncingModels || (activeProvider === 'vps' && vpsLlmSnap.isLoading) ? 'animate-spin' : ''}`} />
-            <span className="whitespace-nowrap">
-              {isAutoSyncingModels || (activeProvider === 'vps' && vpsLlmSnap.isLoading) ? 'Mengecek' : 'Sinkron'}
-            </span>
+            <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0 ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
+            <span className="whitespace-nowrap">{isAutoSyncingModels ? 'Mengecek' : 'Sinkron'}</span>
           </button>
         </div>
       </header>
 
       {/* Scrollable Body */}
-      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-[78px] pb-12">
+      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-[72px] pb-12">
         <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-3.5">
-          {/* Top Provider Switcher — 3 symmetrical tabs matching MasterFX design system */}
+          {/* Top Provider Switcher — strictly 2 symmetrical tabs with vivid symbols inside white boxes */}
           <nav
             aria-label="Pilih penyedia AI"
-            className="fintech-card rounded-2xl p-1.5 grid grid-cols-3 gap-1.5"
+            className="fintech-card rounded-2xl p-1.5 grid grid-cols-2 gap-1.5"
           >
             <button
               type="button"
@@ -700,25 +679,23 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
                 setSuccessMsg(null);
                 aiConfigService.setProvider('masterfx');
               }}
-              className={`h-11 px-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-11 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'masterfx'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
               }`}
             >
-              <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
+              <span className="w-6 h-6 rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
                 <MasterFxBrandLogo
                   size="xs"
                   tight
                   showBg={false}
                   primaryColor="#131722"
                   accentColor="#ea580c"
-                  className="w-3.5 h-2.5 sm:w-4 sm:h-3 shrink-0"
+                  className="w-4 h-3 shrink-0"
                 />
               </span>
-              <span>
-                MasterFX<span className="hidden sm:inline"> AI</span>
-              </span>
+              <span>MasterFX AI</span>
             </button>
 
             <button
@@ -731,54 +708,21 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
                 void aiConfigService.fetchDeatcodeModels(false);
                 void aiConfigService.restoreDeatcodeSession();
               }}
-              className={`h-11 px-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-11 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'deatcode'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
               }`}
             >
-              <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
-                <DeatcodeBrandIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="w-6 h-6 rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
+                <DeatcodeBrandIcon className="w-4 h-4 shrink-0" />
               </span>
-              <span>
-                Deatcode<span className="hidden sm:inline"> AI</span>
-              </span>
+              <span>Deatcode AI</span>
               {aiState.deatcodeConnected && (
                 <span
                   aria-label="Terhubung"
-                  className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${
+                  className={`w-2 h-2 rounded-full shrink-0 ${
                     activeProvider === 'deatcode'
-                      ? 'bg-[#ffffff]'
-                      : 'bg-[#3f8f5a] dark:bg-[#6ec089]'
-                  }`}
-                />
-              )}
-            </button>
-
-            <button
-              type="button"
-              id="tab_ai_provider_vps"
-              onClick={() => {
-                setErrorMsg(null);
-                setSuccessMsg(null);
-                aiConfigService.setProvider('vps');
-                void vpsLlmService.refreshStatus();
-              }}
-              className={`h-11 px-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
-                activeProvider === 'vps'
-                  ? 'bg-[#ea580c] text-[#ffffff]'
-                  : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
-              }`}
-            >
-              <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
-                <Server className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#131722]" />
-              </span>
-              <span>LLM VPS</span>
-              {vpsLlmSnap.status?.serviceState === 'running' && (
-                <span
-                  aria-label="Aktif 24/7"
-                  className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${
-                    activeProvider === 'vps'
                       ? 'bg-[#ffffff]'
                       : 'bg-[#3f8f5a] dark:bg-[#6ec089]'
                   }`}
@@ -818,13 +762,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
             </div>
           )}
 
-          {activeProvider === 'vps' ? (
-            <VpsLocalLlmPanel
-              onSuccessMessage={setSuccessMsg}
-              onErrorMessage={setErrorMsg}
-              onOpenVpsSettings={onOpenVpsSettings}
-            />
-          ) : activeProvider === 'masterfx' ? (
+          {activeProvider === 'masterfx' ? (
           <>
           {/* Active Model Summary Card — single clean surface, no nested sub-cards */}
           <section id="section_masterfx_dashboard" className="fintech-card rounded-2xl p-4 sm:p-5">

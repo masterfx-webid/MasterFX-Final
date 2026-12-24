@@ -147,7 +147,6 @@ import { DonationView } from './components/DonationView';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { ProfileView } from './components/ProfileView';
 import { PlatformOverlays } from './components/PlatformOverlays';
-import { GlobalNavMenuProvider } from './components/GlobalNavMenu';
 import { useAuth } from './contexts/AuthContext';
 import { CloudflareCreditExhaustedPopup } from './components/CloudflareCreditExhaustedPopup';
 import {
@@ -7529,11 +7528,6 @@ export default function App() {
   }
 
   return (
-    <GlobalNavMenuProvider
-      onNavigate={handleSelectTab}
-      appTheme={appTheme}
-      onToggleAppTheme={handleToggleAppTheme}
-    >
     <div className="w-full h-full bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] overflow-clip select-none font-sans relative">
       {/* Global Background Vintage Halftone & Ledger Lines Texture (seperti di landing page) */}
       <div className="absolute inset-0 pointer-events-none opacity-40 editorial-halftone z-0" />
@@ -8390,11 +8384,6 @@ export default function App() {
           <AiSettingsPage
             isOpen={isAiSettingsOpen}
             onClose={() => setIsAiSettingsOpen(false)}
-            onOpenVpsSettings={() => {
-              setIsAiSettingsOpen(false);
-              setIsAiAnalysisOpen(false);
-              setActiveTab('signals');
-            }}
           />
         )}
       </AnimatePresence>
@@ -8586,6 +8575,5 @@ export default function App() {
         hideOnAdmin={activeTab === 'admin'}
       />
     </div>
-    </GlobalNavMenuProvider>
   );
 }

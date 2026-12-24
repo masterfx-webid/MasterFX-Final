@@ -96,7 +96,6 @@ import {
   IndicatorEquityPoint,
 } from './IndicatorCardEquityGraph';
 import { PairIcon } from './PairIcon';
-import { GlobalMenuButton } from './GlobalNavMenu';
 import { InstrumentPickerModal } from './InstrumentPickerModal';
 import { RobotRiskConfirmModal } from './RobotRiskConfirmModal';
 import { RobotStopConfirmModal } from './RobotStopConfirmModal';
@@ -6749,24 +6748,21 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </div>
             </div>
 
-            {/* Right Floating Capsule (Refresh + Global Menu) */}
-            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] shrink-0 p-[5px] flex items-center gap-0.5`}>
-              <button
-                type="button"
-                id="btn_header_rescan"
-                onClick={handleManualScan}
-                disabled={isTargetSignalsLoading}
-                aria-label="Pindai Ulang"
-                className={`relative w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
-              >
-                <RefreshCw
-                  className={`w-4 h-4 ${
-                    isTargetSignalsLoading ? 'text-[#ea580c] dark:text-[#fb923c]' : ''
-                  }`}
-                />
-              </button>
-              <GlobalMenuButton id="btn_signals_hamburger_menu" variant="inner" />
-            </div>
+            {/* Right Floating Capsule (Refresh Action) */}
+            <button
+              type="button"
+              id="btn_header_rescan"
+              onClick={handleManualScan}
+              disabled={isTargetSignalsLoading}
+              aria-label="Pindai Ulang"
+              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${
+                  isTargetSignalsLoading ? 'text-[#ea580c] dark:text-[#fb923c]' : ''
+                }`}
+              />
+            </button>
           </div>
         </header>
       ) : screen === 'history' ? (

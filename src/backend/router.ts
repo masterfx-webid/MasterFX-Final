@@ -188,16 +188,6 @@ import {
   handleAdminUpdateSettings,
   handleAdminUpdateUser,
 } from './routes/admin';
-import {
-  handleVpsLlmChat,
-  handleVpsLlmInstall,
-  handleVpsLlmModels,
-  handleVpsLlmRestart,
-  handleVpsLlmSelectModel,
-  handleVpsLlmStart,
-  handleVpsLlmStatus,
-  handleVpsLlmStop,
-} from './routes/vpsLlm';
 
 export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionContext): Promise<Response> {
   return runWithMysqlRequestScope(ctx, async () => {
@@ -236,7 +226,6 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   if (method === 'OPTIONS') {
     if (
       pathname.startsWith('/api/ai/deatcode/') ||
-      pathname.startsWith('/api/vps/llm/') ||
       pathname.startsWith('/api/prexzy') ||
       pathname === '/api/ai/chat' ||
       pathname.startsWith('/api/auth/') ||
@@ -640,32 +629,6 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   }
   if (pathname === '/api/notifications/test' && method === 'POST') {
     return handleSendTestNotification(req, url, env);
-  }
-
-  // MasterFX Local LLM on User VPS (Authenticated, Owner-Isolated, Loopback Protected)
-  if (pathname === '/api/vps/llm/models' && method === 'GET') {
-    return handleVpsLlmModels(req, env);
-  }
-  if (pathname === '/api/vps/llm/status' && (method === 'GET' || method === 'POST')) {
-    return handleVpsLlmStatus(req, env);
-  }
-  if (pathname === '/api/vps/llm/install' && method === 'POST') {
-    return handleVpsLlmInstall(req, env);
-  }
-  if (pathname === '/api/vps/llm/start' && method === 'POST') {
-    return handleVpsLlmStart(req, env);
-  }
-  if (pathname === '/api/vps/llm/stop' && method === 'POST') {
-    return handleVpsLlmStop(req, env);
-  }
-  if (pathname === '/api/vps/llm/restart' && method === 'POST') {
-    return handleVpsLlmRestart(req, env);
-  }
-  if (pathname === '/api/vps/llm/select-model' && method === 'POST') {
-    return handleVpsLlmSelectModel(req, env);
-  }
-  if (pathname === '/api/vps/llm/chat' && method === 'POST') {
-    return handleVpsLlmChat(req, env);
   }
 
   // PayQRIS Dynamic QRIS Payment Gateway & Webhook Integration

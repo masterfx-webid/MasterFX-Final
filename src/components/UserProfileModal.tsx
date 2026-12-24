@@ -282,7 +282,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         {/* Scrollable Body */}
         <div className="overflow-y-auto overscroll-contain flex-1">
           {/* Cover Banner */}
-          <ProfileBanner bannerUrl={displayBanner} className="relative z-0 w-full aspect-[3/1] min-h-[120px] max-h-[180px] shrink-0">
+          <ProfileBanner bannerUrl={displayBanner} className="relative z-0 h-28 sm:h-32 shrink-0">
             <div className="sm:hidden absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full bg-white/45" />
           </ProfileBanner>
 
