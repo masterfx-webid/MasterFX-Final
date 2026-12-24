@@ -2142,6 +2142,161 @@ export async function handleGetPublicUserProfile(
   });
 }
 
+// GET /api/community/user-posts?id=<userId>
+export async function handleGetPublicUserPosts(
+  url: URL,
+  env?: Env,
+  req?: Request
+): Promise<Response> {
+  if (!req) {
+    return communityError(req, 'Akses memerlukan autentikasi.', 401);
+  }
+  const authRes = await getAuthenticatedUserDetailed(req, env);
+  if (!authRes.auth) {
+    if (authRes.transientError) {
+      return communityError(
+        req,
+        'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+        503
+      );
+    }
+    return communityError(req, 'Silakan masuk untuk melihat postingan.', 401);
+  }
+
+  const targetId = String(url.searchParams.get('id') || '').trim();
+  if (!targetId || !SAFE_PUBLIC_USER_ID_RE.test(targetId)) {
+    return communityError(req, 'ID pengguna tidak valid.', 400);
+  }
+
+  interface UserPostRow {
+    id: string;
+    room: string;
+    createdAt: number;
+    sender: string;
+    senderId: string;
+    isAdmin: boolean;
+    text: string;
+    imageDataUrl?: string;
+    signal?: StoredSignalPayload;
+    replyTo?: StoredReplyRef;
+    replyCount: number;
+  }
+
+  const allItems: UserPostRow[] = [];
+  const replyCountMap = new Map<string, number>();
+
+  const pool = await getMysqlPool(env);
+  if (pool) {
+    try {
+      const [rows] = await withChatSchemaRetry<any>(pool, () =>
+        pool.execute(
+          `SELECT id, room, sender_id, sender_name, is_admin, text_content,
+                  image_data_url, signal_json, reply_to_json, created_at
+           FROM mfx_chat_messages
+           WHERE sender_id = ? AND room IN (?, ?)
+           ORDER BY created_at DESC, id DESC
+           LIMIT 120`,
+          [targetId, DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
+        )
+      );
+      const [replyRows] = await withChatSchemaRetry<any>(pool, () =>
+        pool.execute(
+          `SELECT reply_to_json FROM mfx_chat_messages
+           WHERE room IN (?, ?) AND reply_to_json IS NOT NULL
+           ORDER BY created_at DESC
+           LIMIT 500`,
+          [DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
+        )
+      );
+      if (Array.isArray(replyRows)) {
+        for (const rr of replyRows) {
+          const ref = safeJsonParse<StoredReplyRef>(rr?.reply_to_json);
+          const refId = ref?.id !== undefined ? String(ref.id) : '';
+          if (refId) replyCountMap.set(refId, (replyCountMap.get(refId) || 0) + 1);
+        }
+      }
+      if (Array.isArray(rows)) {
+        for (const r of rows) {
+          const id = String(r?.id || '').trim();
+          if (!id) continue;
+          const tsVal = r?.created_at ? new Date(r.created_at).getTime() : Date.now();
+          const img =
+            typeof r?.image_data_url === 'string' && SAFE_IMAGE_DATA_URL_RE.test(r.image_data_url)
+              ? r.image_data_url
+              : undefined;
+          allItems.push({
+            id,
+            room: String(r?.room || DEFAULT_PUBLIC_ROOM_ID),
+            createdAt: Number.isFinite(tsVal) ? tsVal : Date.now(),
+            sender: String(r?.sender_name || 'Trader').trim().slice(0, 40) || 'Trader',
+            senderId: String(r?.sender_id || targetId),
+            isAdmin: Boolean(Number(r?.is_admin || 0)),
+            text: String(r?.text_content || ''),
+            imageDataUrl: img,
+            signal: safeJsonParse<StoredSignalPayload>(r?.signal_json),
+            replyTo: safeJsonParse<StoredReplyRef>(r?.reply_to_json),
+            replyCount: replyCountMap.get(id) || 0,
+          });
+        }
+      }
+    } catch {
+      // Return empty gracefully
+    }
+  } else {
+    const db = await loadDb(env);
+    for (const rId of [DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]) {
+      const room = db[rId];
+      if (!room || !Array.isArray(room.messages)) continue;
+      const deletedSet = new Set(Array.isArray(room.deletedKeys) ? room.deletedKeys : []);
+      for (const m of room.messages) {
+        if (getMessageKeys(m).some((k) => deletedSet.has(k))) continue;
+        if (m.replyTo?.id !== undefined) {
+          const refId = String(m.replyTo.id);
+          replyCountMap.set(refId, (replyCountMap.get(refId) || 0) + 1);
+        }
+      }
+      for (const m of room.messages) {
+        if (m.senderId !== targetId) continue;
+        if (getMessageKeys(m).some((k) => deletedSet.has(k))) continue;
+        allItems.push({
+          id: String(m.id),
+          room: rId,
+          createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.now(),
+          sender: m.sender || 'Trader',
+          senderId: m.senderId || targetId,
+          isAdmin: Boolean(m.isAdmin),
+          text: m.text || '',
+          imageDataUrl: m.imageDataUrl,
+          signal: m.signal,
+          replyTo: m.replyTo,
+          replyCount: 0,
+        });
+      }
+    }
+    allItems.sort((a, b) => b.createdAt - a.createdAt);
+    for (const item of allItems) {
+      item.replyCount = replyCountMap.get(item.id) || 0;
+    }
+  }
+
+  const posts = allItems.filter((i) => !i.replyTo);
+  const replies = allItems.filter((i) => Boolean(i.replyTo));
+  const media = allItems.filter((i) => Boolean(i.imageDataUrl));
+
+  return communityJson(req, {
+    status: 'success',
+    posts: posts.slice(0, 60),
+    replies: replies.slice(0, 60),
+    media: media.slice(0, 60),
+    counts: {
+      posts: posts.length,
+      replies: replies.length,
+      media: media.length,
+      total: allItems.length,
+    },
+  });
+}
+
 // GET /api/community/dm-threads
 export async function handleGetDmThreads(env?: Env, req?: Request): Promise<Response> {
   if (!req) {

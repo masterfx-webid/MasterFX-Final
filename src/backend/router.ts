@@ -82,6 +82,7 @@ import {
   handlePostCommunitySignalState,
   handleDeleteCommunityMessages,
   handleGetPublicUserProfile,
+  handleGetPublicUserPosts,
   handleGetDmThreads,
 } from './routes/community';
 import {
@@ -409,6 +410,9 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   }
   if (pathname === '/api/community/user-profile' && method === 'GET') {
     return handleGetPublicUserProfile(url, env, req);
+  }
+  if (pathname === '/api/community/user-posts' && method === 'GET') {
+    return handleGetPublicUserPosts(url, env, req);
   }
   if (pathname === '/api/community/dm-threads' && method === 'GET') {
     return handleGetDmThreads(env, req);

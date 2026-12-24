@@ -1554,6 +1554,76 @@ export function isDmRoomId(roomId?: string | null): boolean {
   );
 }
 
+export interface UserProfilePostItem {
+  id: string;
+  room: string;
+  createdAt: number;
+  sender: string;
+  senderId: string;
+  isAdmin: boolean;
+  text: string;
+  imageDataUrl?: string;
+  signal?: ChatSignalPayload;
+  replyTo?: ChatReplyRef;
+  replyCount: number;
+}
+
+export interface UserProfilePostsResponse {
+  posts: UserProfilePostItem[];
+  replies: UserProfilePostItem[];
+  media: UserProfilePostItem[];
+  counts: {
+    posts: number;
+    replies: number;
+    media: number;
+    total: number;
+  };
+  error?: string;
+}
+
+export async function fetchPublicUserPosts(
+  userId: string
+): Promise<UserProfilePostsResponse> {
+  const empty: UserProfilePostsResponse = {
+    posts: [],
+    replies: [],
+    media: [],
+    counts: { posts: 0, replies: 0, media: 0, total: 0 },
+  };
+  const cleanId = String(userId || '').trim();
+  if (!cleanId) return { ...empty, error: 'ID pengguna tidak valid.' };
+  try {
+    const res = await fetch(
+      `/api/community/user-posts?id=${encodeURIComponent(cleanId)}`,
+      { cache: 'no-store', credentials: 'include', headers: buildAuthHeaders() }
+    );
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json) {
+      return {
+        ...empty,
+        error:
+          typeof json?.message === 'string' && json.message.trim()
+            ? json.message
+            : 'Gagal memuat postingan.',
+      };
+    }
+    const posts = Array.isArray(json.posts) ? (json.posts as UserProfilePostItem[]) : [];
+    const replies = Array.isArray(json.replies) ? (json.replies as UserProfilePostItem[]) : [];
+    const media = Array.isArray(json.media) ? (json.media as UserProfilePostItem[]) : [];
+    const counts = json.counts && typeof json.counts === 'object'
+      ? {
+          posts: Number(json.counts.posts) || posts.length,
+          replies: Number(json.counts.replies) || replies.length,
+          media: Number(json.counts.media) || media.length,
+          total: Number(json.counts.total) || posts.length + replies.length,
+        }
+      : { posts: posts.length, replies: replies.length, media: media.length, total: posts.length + replies.length };
+    return { posts, replies, media, counts };
+  } catch {
+    return { ...empty, error: 'Gagal terhubung ke server.' };
+  }
+}
+
 export async function fetchPublicUserProfile(
   userId: string
 ): Promise<{ profile: PublicUserProfile | null; error?: string }> {

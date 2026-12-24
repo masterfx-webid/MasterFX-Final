@@ -696,12 +696,22 @@ async function verifySchemaFastOrSync(handle: any, key: string): Promise<void> {
           WHERE TABLE_SCHEMA = DATABASE()
             AND TABLE_NAME = 'mfx_users'
             AND COLUMN_NAME = 'avatar_url'
-          LIMIT 1) AS avatar_type`
+          LIMIT 1) AS avatar_type,
+         (SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = 'mfx_users'
+            AND COLUMN_NAME = 'banner_url'
+          LIMIT 1) AS banner_type`
     );
     const row = Array.isArray(checkRows) ? (checkRows[0] as any) : null;
     const tblCnt = Number(row?.tbl_cnt || 0);
     const avatarType = String(row?.avatar_type || '').toLowerCase();
-    if (tblCnt === 4 && (avatarType === 'mediumtext' || avatarType === 'longtext')) {
+    const bannerType = String(row?.banner_type || '').toLowerCase();
+    if (
+      tblCnt === 4 &&
+      (avatarType === 'mediumtext' || avatarType === 'longtext') &&
+      (bannerType === 'mediumtext' || bannerType === 'longtext')
+    ) {
       mysqlSchemaReady = true;
       mysqlSchemaReadyKey = key;
       return;
