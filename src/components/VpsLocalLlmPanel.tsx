@@ -24,6 +24,7 @@ import {
   vpsLlmService,
   type VpsLlmServiceSnapshot,
 } from '../services/vpsLlmService';
+import { EXPECTED_VPS_WORKER_BUILD_VERSION } from '../types';
 
 interface VpsLocalLlmPanelProps {
   onSuccessMessage?: (msg: string | null) => void;
@@ -248,11 +249,13 @@ export const VpsLocalLlmPanel: React.FC<VpsLocalLlmPanelProps> = ({
               <span className="text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] block">
                 LLM Lokal VPS · llama.cpp
               </span>
-              <h2 className="text-[17px] sm:text-lg font-extrabold text-[#131722] dark:text-[#ffffff] leading-tight truncate">
+              <h2 className="text-[16px] sm:text-lg font-extrabold text-[#131722] dark:text-[#ffffff] leading-snug break-words">
                 {st?.activeModelName || 'Belum Ada Model Aktif'}
               </h2>
-              <div className="text-[11.5px] text-[#525252] dark:text-[#a3a3a3] font-mono-num mt-0.5 truncate">
-                {snap.vpsLabel} ({snap.vpsHost})
+              <div className="text-[11px] text-[#525252] dark:text-[#a3a3a3] font-mono-num mt-0.5 break-all">
+                {snap.vpsLabel && snap.vpsHost && !snap.vpsLabel.includes(snap.vpsHost)
+                  ? `${snap.vpsLabel} (${snap.vpsHost})`
+                  : snap.vpsLabel || snap.vpsHost}
               </div>
             </div>
           </div>
@@ -302,22 +305,27 @@ export const VpsLocalLlmPanel: React.FC<VpsLocalLlmPanelProps> = ({
         </div>
 
         {/* Worker upgrade alert if remote VPS worker is outdated */}
-        {(snap.needsWorkerUpdate || snap.error) && (
+        {(snap.needsWorkerUpdate ||
+          (st?.workerBuildVersion && st.workerBuildVersion < EXPECTED_VPS_WORKER_BUILD_VERSION) ||
+          snap.error) && (
           <div className="rounded-xl px-3.5 py-3 bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-start gap-2.5 text-xs text-[#b04b36] dark:text-[#f29d89]">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <div className="flex-1 space-y-2">
               <p className="font-semibold leading-relaxed">
-                {snap.error}
+                {snap.error ||
+                  `Worker VPS versi v${st?.workerBuildVersion} perlu diperbarui ke v${EXPECTED_VPS_WORKER_BUILD_VERSION} agar perbaikan instalasi llama.cpp aktif.`}
               </p>
-              {snap.needsWorkerUpdate && onOpenVpsSettings && (
-                <button
-                  type="button"
-                  onClick={onOpenVpsSettings}
-                  className="h-8 px-3 rounded-lg bg-[#ea580c] text-[#ffffff] text-[11px] font-bold cursor-pointer"
-                >
-                  Perbarui Worker di Kelola VPS
-                </button>
-              )}
+              {(snap.needsWorkerUpdate ||
+                (st?.workerBuildVersion && st.workerBuildVersion < EXPECTED_VPS_WORKER_BUILD_VERSION)) &&
+                onOpenVpsSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenVpsSettings}
+                    className="h-8 px-3 rounded-lg bg-[#ea580c] text-[#ffffff] text-[11px] font-bold cursor-pointer"
+                  >
+                    Perbarui Worker di Kelola VPS
+                  </button>
+                )}
             </div>
           </div>
         )}
@@ -395,11 +403,11 @@ export const VpsLocalLlmPanel: React.FC<VpsLocalLlmPanelProps> = ({
         {/* Realtime Install Progress Bar */}
         {st?.installJob && (st.installJob.status === 'running' || st.installJob.status === 'failed') && (
           <div className="rounded-xl p-3 bg-[#f7f7f7] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] space-y-2">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
+            <div className="flex items-start justify-between gap-2 text-xs">
+              <span className="font-bold text-[#131722] dark:text-[#e5e5e5] leading-relaxed break-words">
                 {st.installJob.message}
               </span>
-              <span className="font-mono-num font-bold text-[#ea580c] shrink-0">
+              <span className="font-mono-num font-bold text-[#ea580c] shrink-0 pt-0.5">
                 {st.installJob.progressPct}%
               </span>
             </div>
@@ -418,17 +426,21 @@ export const VpsLocalLlmPanel: React.FC<VpsLocalLlmPanelProps> = ({
       {/* Realtime VPS Hardware & Capacity Card */}
       {hw && (
         <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-[15px] font-bold text-[#131722] dark:text-[#e5e5e5]">
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="min-w-0">
+              <h3 className="text-[15px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug">
                 Kapasitas & Penggunaan VPS
               </h3>
-              <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] font-mono-num mt-0.5">
-                {hw.osName} · {hw.arch} · {hw.cpuCores} Core CPU
+              <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] font-mono-num mt-0.5 leading-snug">
+                <span>{hw.osName}</span>
+                <span aria-hidden="true"> · </span>
+                <span className="whitespace-nowrap">{hw.arch}</span>
+                <span aria-hidden="true"> · </span>
+                <span className="whitespace-nowrap">{hw.cpuCores} Core CPU</span>
               </p>
             </div>
-            <span className="px-2.5 py-1 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] font-mono-num">
-              Batas AI {fmtGbFromMb(st?.memoryMaxMb ?? hw.llmBudgetMb)}
+            <span className="px-2.5 py-1 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] font-mono-num whitespace-nowrap shrink-0">
+              Batas AI {fmtGbFromMb(Math.max(640, st?.memoryMaxMb ?? hw.llmBudgetMb))}
             </span>
           </div>
 

@@ -584,7 +584,48 @@ export class VpsLlmEngine {
   private async resolveLlamaCppReleaseAsset(): Promise<{ url: string; version: string; assetName: string }> {
     const isArm = process.arch === 'arm64';
     const archNeedle = isArm ? 'arm64' : 'x64';
-    const res = await fetch('https://api.github.com/repos/ggml-org/llama.cpp/releases/latest', {
+    const exactCpuAssetRe = new RegExp(`^llama-[^/]+-bin-ubuntu-${archNeedle}\\.(tar\\.gz|zip)$`, 'i');
+
+    const pickCpuAsset = (
+      assets: Array<{ name?: string; browser_download_url?: string }>
+    ): { name: string; browser_download_url: string } | null => {
+      const exact = assets.find(
+        (a) =>
+          typeof a.name === 'string' &&
+          typeof a.browser_download_url === 'string' &&
+          exactCpuAssetRe.test(a.name)
+      );
+      if (exact?.name && exact.browser_download_url) {
+        return { name: exact.name, browser_download_url: exact.browser_download_url };
+      }
+
+      const fallback = assets.find((a) => {
+        const n = String(a.name || '').toLowerCase();
+        return (
+          typeof a.browser_download_url === 'string' &&
+          !n.startsWith('cudart-') &&
+          (n.endsWith('.tar.gz') || n.endsWith('.zip')) &&
+          n.includes('ubuntu') &&
+          n.includes(archNeedle) &&
+          !n.includes('cuda') &&
+          !n.includes('vulkan') &&
+          !n.includes('rocm') &&
+          !n.includes('sycl') &&
+          !n.includes('opencl') &&
+          !n.includes('openvino') &&
+          !n.includes('zdnn') &&
+          !n.includes('s390x') &&
+          !n.includes('snapdragon') &&
+          !n.includes('xcframework')
+        );
+      });
+      if (fallback?.name && fallback.browser_download_url) {
+        return { name: fallback.name, browser_download_url: fallback.browser_download_url };
+      }
+      return null;
+    };
+
+    const res = await fetch('https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15', {
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': 'MasterFX-VPS-LLM/1.0',
@@ -596,38 +637,29 @@ export class VpsLlmEngine {
       throw new Error(`Tidak dapat mengambil info rilis llama.cpp dari GitHub (HTTP ${res.status}).`);
     }
 
-    const json = (await res.json()) as {
+    const list = (await res.json()) as Array<{
       tag_name?: string;
+      draft?: boolean;
       assets?: Array<{ name?: string; browser_download_url?: string }>;
-    };
-    const version = String(json.tag_name || 'latest');
-    const assets = Array.isArray(json.assets) ? json.assets : [];
+    }>;
 
-    // Pick CPU Ubuntu prebuilt tarball strictly (no CUDA/Vulkan bloat on trading VPS)
-    const match = assets.find((a) => {
-      const n = String(a.name || '').toLowerCase();
-      return (
-        (n.endsWith('.tar.gz') || n.endsWith('.zip')) &&
-        n.includes('ubuntu') &&
-        n.includes(archNeedle) &&
-        !n.includes('cuda') &&
-        !n.includes('vulkan') &&
-        !n.includes('rocm') &&
-        !n.includes('sycl') &&
-        !n.includes('opencl') &&
-        !n.includes('xcframework')
-      );
-    });
-
-    if (!match?.browser_download_url || !match?.name) {
-      throw new Error(`Binary prebuilt llama.cpp untuk Linux ${archNeedle} tidak ditemukan pada rilis ${version}.`);
+    const releases = Array.isArray(list) ? list.filter((r) => !r.draft) : [];
+    for (const rel of releases) {
+      const assets = Array.isArray(rel.assets) ? rel.assets : [];
+      const match = pickCpuAsset(assets);
+      if (match) {
+        const version = String(rel.tag_name || 'latest');
+        return {
+          url: match.browser_download_url,
+          version,
+          assetName: match.name,
+        };
+      }
     }
 
-    return {
-      url: match.browser_download_url,
-      version,
-      assetName: match.name,
-    };
+    throw new Error(
+      `Binary prebuilt llama.cpp untuk Linux ${archNeedle} tidak ditemukan pada 15 rilis terbaru GitHub.`
+    );
   }
 
   private async ensureLlamaServerInstalled(userId: string): Promise<string> {
@@ -819,10 +851,13 @@ export class VpsLlmEngine {
   }): Promise<void> {
     await this.ensureApiKey();
 
-    const ctxSize = Math.min(
+    const rawCtxSize = Math.min(
       this.config.ctxSize || params.model.recommendedCtx,
       params.hardware.recommendedCtx
     );
+    const isVeryLowRam = params.hardware.ramTotalMb <= 1280;
+    const ctxSize = isVeryLowRam ? Math.min(rawCtxSize, 1024) : rawCtxSize;
+    const extraLowRamFlags = isVeryLowRam ? ' -b 256 -ub 128' : '';
     const threads = Math.min(
       this.config.threads || params.hardware.recommendedThreads,
       Math.max(1, params.hardware.cpuCores)
@@ -848,7 +883,7 @@ export class VpsLlmEngine {
       `WorkingDirectory=${this.baseDir}`,
       `Environment=LD_LIBRARY_PATH=${this.binDir}`,
       `EnvironmentFile=${this.envPath}`,
-      `ExecStart=${params.binaryPath} -m ${params.modelPath} --host ${VPS_LLM_DEFAULT_BIND_HOST} --port ${this.config.bindPort} --api-key \${LLAMA_API_KEY} -c ${ctxSize} -t ${threads} --parallel 1 --alias ${params.model.id} --no-webui`,
+      `ExecStart=${params.binaryPath} -m ${params.modelPath} --host ${VPS_LLM_DEFAULT_BIND_HOST} --port ${this.config.bindPort} --api-key \${LLAMA_API_KEY} -c ${ctxSize}${extraLowRamFlags} -t ${threads} --parallel 1 --alias ${params.model.id} --no-webui`,
       'Restart=always',
       'RestartSec=5',
       'Nice=10',

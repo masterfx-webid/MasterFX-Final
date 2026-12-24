@@ -700,7 +700,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
                 setSuccessMsg(null);
                 aiConfigService.setProvider('masterfx');
               }}
-              className={`h-11 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-11 px-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'masterfx'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
@@ -716,7 +716,9 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
                   className="w-3.5 h-2.5 sm:w-4 sm:h-3 shrink-0"
                 />
               </span>
-              <span className="truncate">MasterFX AI</span>
+              <span>
+                MasterFX<span className="hidden sm:inline"> AI</span>
+              </span>
             </button>
 
             <button
@@ -729,7 +731,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
                 void aiConfigService.fetchDeatcodeModels(false);
                 void aiConfigService.restoreDeatcodeSession();
               }}
-              className={`h-11 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-11 px-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'deatcode'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
@@ -738,7 +740,9 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
               <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
                 <DeatcodeBrandIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               </span>
-              <span className="truncate">Deatcode AI</span>
+              <span>
+                Deatcode<span className="hidden sm:inline"> AI</span>
+              </span>
               {aiState.deatcodeConnected && (
                 <span
                   aria-label="Terhubung"
@@ -760,7 +764,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
                 aiConfigService.setProvider('vps');
                 void vpsLlmService.refreshStatus();
               }}
-              className={`h-11 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-11 px-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'vps'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
@@ -769,7 +773,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose,
               <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
                 <Server className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#131722]" />
               </span>
-              <span className="truncate">LLM VPS</span>
+              <span>LLM VPS</span>
               {vpsLlmSnap.status?.serviceState === 'running' && (
                 <span
                   aria-label="Aktif 24/7"
