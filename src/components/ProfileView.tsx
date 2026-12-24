@@ -31,7 +31,6 @@ import {
 } from '../services/serverBridgeService';
 import { isAdminRole } from '../types/auth';
 import type { ChartSettings, NavigationTab } from '../types';
-import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 
 export interface UserPreferences {
   language: 'id' | 'en';
@@ -419,15 +418,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-4 gap-3 place-items-center py-1">
                   {MASTERFX_SERVERS.map((srv) => {
                     const isActive = activeServerId === srv.id;
                     const isPreparing = !isActive && preloadServer?.id === srv.id;
+                    const serverNumber = srv.label.match(/\d+/)?.[0] || srv.id.replace(/\D+/g, '') || srv.label;
 
                     return (
                       <button
                         key={srv.id}
                         type="button"
+                        aria-label={srv.label}
                         aria-pressed={isActive}
                         title={srv.label}
                         onClick={() => {
@@ -437,36 +438,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           }
                           requestSwitchServer(srv);
                         }}
-                        className={`relative overflow-hidden min-h-[62px] px-4 py-3 rounded-2xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 min-w-0 active:scale-[0.98] ${
+                        className={`w-14 h-14 sm:w-16 sm:h-16 aspect-square rounded-full border transition-colors cursor-pointer flex items-center justify-center active:scale-95 ${
                           isActive
-                            ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#131722] dark:text-white'
+                            ? 'border-[#ea580c] bg-[#ea580c] text-white'
                             : isPreparing
-                              ? 'border-[#ea580c]/60 bg-[#ea580c]/5 text-[#ea580c] dark:text-[#fb923c]'
-                              : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
+                              ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                              : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1e222d]/60 text-neutral-700 dark:text-neutral-200 hover:border-[#ea580c]/60 hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                         }`}
                       >
-                        <div
-                          aria-hidden="true"
-                          className={`pointer-events-none select-none absolute -left-5 -bottom-4 z-0 ${
-                            isActive ? 'opacity-[0.14]' : 'opacity-[0.09] dark:opacity-[0.12]'
-                          }`}
-                        >
-                          <MasterFxBrandLogo
-                            showBg={false}
-                            tight
-                            primaryColor="currentColor"
-                            accentColor={isActive ? '#ea580c' : '#ea580c'}
-                            className="!w-[96px] !h-[52px]"
-                          />
-                        </div>
-                        <span className="relative z-10 text-[13px] font-bold leading-tight truncate">
-                          {srv.label}
-                        </span>
-                        {isActive ? (
-                          <Check className="relative z-10 w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                        ) : isPreparing ? (
-                          <Loader2 className="relative z-10 w-3.5 h-3.5 animate-spin shrink-0" />
-                        ) : null}
+                        {isPreparing ? (
+                          <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                        ) : (
+                          <span className="text-lg font-bold font-mono-num leading-none">
+                            {serverNumber}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -477,28 +463,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     type="button"
                     onClick={() => requestSwitchServer(null)}
                     disabled={!activeServerId}
-                    className={`relative overflow-hidden w-full h-10 px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                    className={`w-full h-10 px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                       !activeServerId
                         ? 'border border-[#ea580c]/40 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c] cursor-default'
                         : 'fintech-pill-inactive cursor-pointer'
                     }`}
                   >
-                    <div
-                      aria-hidden="true"
-                      className={`pointer-events-none select-none absolute -left-4 -bottom-3.5 z-0 ${
-                        !activeServerId ? 'opacity-[0.14]' : 'opacity-[0.09] dark:opacity-[0.12]'
-                      }`}
-                    >
-                      <MasterFxBrandLogo
-                        showBg={false}
-                        tight
-                        primaryColor="currentColor"
-                        accentColor="#ea580c"
-                        className="!w-[84px] !h-[46px]"
-                      />
-                    </div>
-                    <Home className="relative z-10 w-3.5 h-3.5 shrink-0" />
-                    <span className="relative z-10">
+                    <Home className="w-3.5 h-3.5 shrink-0" />
+                    <span>
                       {isEn ? 'Primary Server (Home)' : 'Server Utama (Home)'}
                     </span>
                   </button>

@@ -1184,13 +1184,14 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                   </span>
                 </div>
 
-                {/* Clean 2x2 Server Grid */}
-                <div className="grid grid-cols-2 gap-2.5">
+                {/* Clean Symmetrical Circular Server Selector */}
+                <div className="grid grid-cols-4 gap-3 place-items-center py-2">
                   {MASTERFX_SERVERS.map((srv) => {
                     const active = activeServer?.id === srv.id;
                     const isPreparing =
                       pendingSwitchServer?.id === srv.id ||
                       (!activeServer && preloadServer?.id === srv.id);
+                    const serverNumber = srv.label.match(/\d+/)?.[0] || srv.id.replace(/\D+/g, '') || srv.label;
 
                     return (
                       <button
@@ -1204,7 +1205,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                         aria-label={srv.label}
                         aria-pressed={active || isPreparing}
                         onClick={() => handleSelectServerFromPanel(srv)}
-                        className={`relative overflow-hidden h-[64px] px-3 rounded-2xl border flex items-center justify-center transition-colors select-none cursor-pointer active:scale-[0.98] ${
+                        className={`w-14 h-14 sm:w-16 sm:h-16 aspect-square rounded-full border flex items-center justify-center transition-colors select-none cursor-pointer active:scale-95 ${
                           active
                             ? 'fintech-pill-active'
                             : isPreparing
@@ -1212,24 +1213,13 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                               : 'fintech-subcard hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5]'
                         }`}
                       >
-                        <div
-                          aria-hidden="true"
-                          className={`pointer-events-none select-none absolute -left-5 -bottom-4 z-0 ${
-                            active ? 'opacity-[0.16]' : 'opacity-[0.09] dark:opacity-[0.12]'
-                          }`}
-                        >
-                          <MasterFxBrandLogo
-                            showBg={false}
-                            tight
-                            primaryColor="currentColor"
-                            accentColor={active ? 'currentColor' : '#ea580c'}
-                            className="!w-[96px] !h-[52px]"
-                          />
-                        </div>
-                        <span className="relative z-10 inline-flex items-center gap-1.5 text-[13.5px] font-bold tracking-tight whitespace-nowrap leading-none">
-                          {isPreparing && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
-                          <span>{srv.label}</span>
-                        </span>
+                        {isPreparing ? (
+                          <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                        ) : (
+                          <span className="text-lg font-bold font-mono-num leading-none">
+                            {serverNumber}
+                          </span>
+                        )}
                       </button>
                     );
                   })}

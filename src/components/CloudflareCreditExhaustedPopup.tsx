@@ -6,7 +6,6 @@ import {
   MASTERFX_SERVERS,
   requestSwitchServer,
 } from '../services/serverBridgeService';
-import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 
 export interface CloudflareCreditExhaustedPopupProps {
   usage: CloudflareUsageData;
@@ -222,40 +221,30 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-4 gap-3 place-items-center py-1">
                 {MASTERFX_SERVERS.map((srv) => {
                   const isCurrent = currentServerId === srv.id;
+                  const serverNumber = srv.label.match(/\d+/)?.[0] || srv.id.replace(/\D+/g, '') || srv.label;
 
                   return (
                     <button
                       key={srv.id}
                       type="button"
+                      aria-label={srv.label}
+                      aria-pressed={isCurrent}
+                      title={srv.label}
                       onClick={() => {
                         setIsPickerOpen(false);
                         requestSwitchServer(srv);
                       }}
-                      className={`relative overflow-hidden h-[62px] px-3 rounded-2xl border flex items-center justify-center transition-colors cursor-pointer active:scale-[0.98] ${
+                      className={`w-14 h-14 aspect-square rounded-full border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
                         isCurrent
-                          ? 'border-[#ea580c] bg-[#ea580c]/10'
-                          : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 hover:border-[#ea580c]'
+                          ? 'border-[#ea580c] bg-[#ea580c] text-white'
+                          : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 text-neutral-700 dark:text-neutral-200 hover:border-[#ea580c] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                       }`}
                     >
-                      <div
-                        aria-hidden="true"
-                        className={`pointer-events-none select-none absolute -left-5 -bottom-4 z-0 ${
-                          isCurrent ? 'opacity-[0.14]' : 'opacity-[0.09] dark:opacity-[0.12]'
-                        }`}
-                      >
-                        <MasterFxBrandLogo
-                          showBg={false}
-                          tight
-                          primaryColor="currentColor"
-                          accentColor="#ea580c"
-                          className="!w-[96px] !h-[52px]"
-                        />
-                      </div>
-                      <span className="relative z-10 text-[13px] font-bold leading-none">
-                        {srv.label}
+                      <span className="text-lg font-bold font-mono-num leading-none">
+                        {serverNumber}
                       </span>
                     </button>
                   );
@@ -268,22 +257,10 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
                   setIsPickerOpen(false);
                   requestSwitchServer(null);
                 }}
-                className="relative overflow-hidden w-full h-10 rounded-full border border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 hover:border-[#ea580c] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="w-full h-10 rounded-full border border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 hover:border-[#ea580c] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none select-none absolute -left-4 -bottom-3.5 z-0 opacity-[0.09] dark:opacity-[0.12]"
-                >
-                  <MasterFxBrandLogo
-                    showBg={false}
-                    tight
-                    primaryColor="currentColor"
-                    accentColor="#ea580c"
-                    className="!w-[84px] !h-[46px]"
-                  />
-                </div>
-                <Home className="relative z-10 w-3.5 h-3.5" />
-                <span className="relative z-10">Server Utama (Home)</span>
+                <Home className="w-3.5 h-3.5" />
+                <span>Server Utama (Home)</span>
               </button>
             </div>
           </div>
