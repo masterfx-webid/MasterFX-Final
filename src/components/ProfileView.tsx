@@ -19,7 +19,9 @@ import {
   MessageCircle,
   Moon,
   MoreHorizontal,
+  Plus,
   Repeat2,
+  Send,
   Server,
   Settings,
   Share,
@@ -37,10 +39,21 @@ import { authApi } from '../services/authService';
 import {
   compressAvatarImageFile,
   compressBannerImageFile,
+  compressChatImageFile,
+  DEFAULT_PUBLIC_CHANNEL_ID,
   fetchPublicUserPosts,
+  persistCommunityDelete,
+  persistCommunityMessage,
   PROFILE_BANNER_PRESETS,
   type UserProfilePostItem,
 } from '../services/communityChatService';
+import {
+  buildSocialHandle,
+  formatXShortTime,
+  loadSocialIdList,
+  renderSocialText,
+  saveSocialIdList,
+} from '../utils/socialText';
 import {
   getCurrentBridgeServerId,
   getPreloadingIframeServer,
@@ -207,6 +220,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     caption?: string;
     date?: string;
   } | null>(null);
+  const [composerModal, setComposerModal] = useState<{
+    mode: 'post' | 'reply';
+    replyToItem?: UserProfilePostItem;
+  } | null>(null);
+  const [composerText, setComposerText] = useState('');
+  const [composerImage, setComposerImage] = useState<string | null>(null);
+  const [composerSubmitting, setComposerSubmitting] = useState(false);
+  const [composerProcessingImg, setComposerProcessingImg] = useState(false);
+  const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
+  const composerFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Feed data from backend
   const [feedPosts, setFeedPosts] = useState<UserProfilePostItem[]>([]);
@@ -285,9 +308,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setExtraMeta(meta);
       setEditLocation(meta.location);
       setEditWebsite(meta.website);
-      setLikedIds(loadStringSet(`masterfx_profile_likes_${user.id}`));
-      setBookmarkedIds(loadStringSet(`masterfx_profile_bookmarks_${user.id}`));
-      setRepostedIds(loadStringSet(`masterfx_profile_reposts_${user.id}`));
+      setLikedIds(loadSocialIdList(`masterfx_profile_likes_${user.id}`));
+      setBookmarkedIds(loadSocialIdList(`masterfx_profile_bookmarks_${user.id}`));
+      setRepostedIds(loadSocialIdList(`masterfx_profile_reposts_${user.id}`));
     } else {
       setFeedPosts([]);
       setFeedReplies([]);
@@ -464,14 +487,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         const next = prev.includes(postId)
           ? prev.filter((id) => id !== postId)
           : [postId, ...prev];
-        saveStringSet(`masterfx_profile_likes_${user.id}`, next);
+        saveSocialIdList(`masterfx_profile_likes_${user.id}`, next);
         return next;
       });
     } else if (kind === 'bookmark') {
       setBookmarkedIds((prev) => {
         const exists = prev.includes(postId);
         const next = exists ? prev.filter((id) => id !== postId) : [postId, ...prev];
-        saveStringSet(`masterfx_profile_bookmarks_${user.id}`, next);
+        saveSocialIdList(`masterfx_profile_bookmarks_${user.id}`, next);
         showToast(
           exists
             ? isEnUi
@@ -488,7 +511,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         const next = prev.includes(postId)
           ? prev.filter((id) => id !== postId)
           : [postId, ...prev];
-        saveStringSet(`masterfx_profile_reposts_${user.id}`, next);
+        saveSocialIdList(`masterfx_profile_reposts_${user.id}`, next);
         return next;
       });
     }
@@ -501,6 +524,97 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       showToast(isEnUi ? 'Text copied.' : 'Teks berhasil disalin.');
     } catch {
       showToast(isEnUi ? 'Unable to copy text.' : 'Tidak dapat menyalin teks.', 'error');
+    }
+  };
+
+  const openPostComposer = (mode: 'post' | 'reply', replyToItem?: UserProfilePostItem) => {
+    setComposerText('');
+    setComposerImage(null);
+    setComposerModal({ mode, replyToItem });
+  };
+
+  const handleComposerImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setComposerProcessingImg(true);
+    try {
+      const compressed = await compressChatImageFile(file);
+      setComposerImage(compressed);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Gagal memproses gambar.', 'error');
+    } finally {
+      setComposerProcessingImg(false);
+    }
+  };
+
+  const handleSubmitComposer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !composerModal) return;
+    const text = composerText.trim();
+    if (!text && !composerImage) return;
+    setComposerSubmitting(true);
+    try {
+      const room = composerModal.replyToItem?.room || DEFAULT_PUBLIC_CHANNEL_ID;
+      const clientMsgId = `prof_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const payload: Record<string, unknown> = {
+        clientMsgId,
+        sender: user.fullName || user.username || 'Trader',
+        senderId: user.id,
+        avatarUrl: user.avatarUrl || undefined,
+        isAdmin: isAdminRole(user.role),
+        text,
+        createdAt: Date.now(),
+      };
+      if (composerImage) payload.imageDataUrl = composerImage;
+      if (composerModal.mode === 'reply' && composerModal.replyToItem) {
+        payload.replyTo = {
+          id: composerModal.replyToItem.id,
+          sender: composerModal.replyToItem.sender,
+          senderIsAdmin: composerModal.replyToItem.isAdmin,
+          text: (composerModal.replyToItem.text || '').slice(0, 140),
+        };
+      }
+      const res = await persistCommunityMessage(room, payload);
+      if (res?.error) {
+        showToast(res.error, 'error');
+        return;
+      }
+      setComposerModal(null);
+      setComposerText('');
+      setComposerImage(null);
+      showToast(
+        composerModal.mode === 'reply'
+          ? isEnUi
+            ? 'Reply sent.'
+            : 'Balasan terkirim.'
+          : isEnUi
+            ? 'Post published.'
+            : 'Postingan diterbitkan.'
+      );
+      void loadUserFeed(user.id);
+    } catch {
+      showToast(isEnUi ? 'Failed to send.' : 'Gagal mengirim postingan.', 'error');
+    } finally {
+      setComposerSubmitting(false);
+    }
+  };
+
+  const handleDeleteProfilePost = async (item: UserProfilePostItem) => {
+    if (!user) return;
+    setDeletingPostId(item.id);
+    try {
+      const res = await persistCommunityDelete(item.room || DEFAULT_PUBLIC_CHANNEL_ID, [item.id]);
+      if (!res.ok) {
+        showToast(res.error || (isEnUi ? 'Failed to delete post.' : 'Gagal menghapus postingan.'), 'error');
+        return;
+      }
+      setFeedPosts((prev) => prev.filter((p) => p.id !== item.id));
+      setFeedReplies((prev) => prev.filter((p) => p.id !== item.id));
+      setFeedMedia((prev) => prev.filter((p) => p.id !== item.id));
+      showToast(isEnUi ? 'Post deleted.' : 'Postingan dihapus.');
+    } finally {
+      setDeletingPostId(null);
     }
   };
 
@@ -572,7 +686,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </span>
                 <span className="text-[13.5px] text-neutral-400 dark:text-neutral-500">·</span>
                 <span className="text-[13px] text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-                  {formatShortPostDate(item.createdAt, isEnUi)}
+                  {formatXShortTime(item.createdAt, isEnUi) || formatShortPostDate(item.createdAt, isEnUi)}
                 </span>
               </div>
 
@@ -618,6 +732,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         {isEnUi ? 'Copy Text' : 'Salin Teks'}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      disabled={deletingPostId === item.id}
+                      onClick={() => {
+                        setOpenMenuPostId(null);
+                        void handleDeleteProfilePost(item);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      {isEnUi ? 'Delete Post' : 'Hapus Postingan'}
+                    </button>
                   </div>
                 )}
               </div>
@@ -628,7 +754,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-0.5 leading-snug">
                 {isEnUi ? 'Replying to ' : 'Membalas '}
                 <span className="text-[#ea580c] dark:text-[#fb923c] font-medium">
-                  @{buildHandleFromName(item.replyTo.sender)}
+                  @{buildSocialHandle(item.replyTo.sender)}
                 </span>
               </p>
             )}
@@ -636,7 +762,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {/* Text body */}
             {item.text && (
               <p className="text-[14.5px] leading-[1.45] text-[#131722] dark:text-[#e5e5e5] whitespace-pre-wrap break-words mt-1">
-                {item.text}
+                {renderSocialText(item.text)}
               </p>
             )}
 
@@ -722,8 +848,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="mt-2.5 flex items-center justify-between max-w-[360px] text-neutral-500 dark:text-neutral-400 select-none">
               <button
                 type="button"
-                onClick={() => onNavigate('messages')}
-                title={isEnUi ? 'Reply in Chat' : 'Balas di Chat'}
+                onClick={() => openPostComposer('reply', item)}
+                title={isEnUi ? 'Reply' : 'Balas'}
                 className="flex items-center gap-1.5 -ml-1.5 px-1.5 py-1 rounded-full hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10 transition-colors cursor-pointer"
               >
                 <MessageCircle className="w-[16.5px] h-[16.5px]" strokeWidth={1.75} />
@@ -1761,6 +1887,181 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Floating X.com Compose Post FAB */}
+      {user && (
+        <button
+          type="button"
+          onClick={() => openPostComposer('post')}
+          aria-label={isEnUi ? 'New post' : 'Buat postingan baru'}
+          title={isEnUi ? 'New post' : 'Buat postingan'}
+          className="fixed right-4 bottom-24 z-30 w-13 h-13 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white shadow-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+        >
+          <Plus className="w-6 h-6" strokeWidth={2.5} />
+        </button>
+      )}
+
+      {/* X.com Compose / Reply Sheet */}
+      {composerModal && user && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => !composerSubmitting && setComposerModal(null)}
+        >
+          <form
+            onSubmit={handleSubmitComposer}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#181c26] border border-neutral-200 dark:border-[#2a2e39] shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 h-14 border-b border-neutral-100 dark:border-[#252a37] flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setComposerModal(null)}
+                disabled={composerSubmitting}
+                className="text-[14px] font-medium text-neutral-600 dark:text-neutral-300 hover:text-[#131722] dark:hover:text-white cursor-pointer"
+              >
+                {isEnUi ? 'Cancel' : 'Batal'}
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  composerSubmitting ||
+                  composerProcessingImg ||
+                  (!composerText.trim() && !composerImage)
+                }
+                className="h-8.5 px-5 rounded-full bg-[#ea580c] hover:bg-[#c2410c] disabled:opacity-45 text-white text-[13.5px] font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                {composerSubmitting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                {composerModal.mode === 'reply'
+                  ? isEnUi
+                    ? 'Reply'
+                    : 'Balas'
+                  : isEnUi
+                    ? 'Post'
+                    : 'Posting'}
+              </button>
+            </div>
+
+            <div className="p-4 max-h-[68vh] overflow-y-auto">
+              {/* Parent Post Context on Reply (with X.com vertical connecting line) */}
+              {composerModal.mode === 'reply' && composerModal.replyToItem && (
+                <div className="flex gap-3 pb-3">
+                  <div className="flex flex-col items-center shrink-0">
+                    <UserAvatar
+                      src={user.avatarUrl}
+                      name={composerModal.replyToItem.sender}
+                      seed={composerModal.replyToItem.senderId}
+                      size="md"
+                      className="bg-white dark:bg-[#1e222d] border border-neutral-200/80 dark:border-[#2a2e39]"
+                    />
+                    <span className="w-[2px] flex-1 bg-neutral-200 dark:bg-[#2a2e39] mt-1.5 min-h-[20px]" />
+                  </div>
+                  <div className="min-w-0 flex-1 pb-1">
+                    <div className="flex items-center gap-1 flex-wrap text-[13.5px]">
+                      <span className="font-bold text-[#131722] dark:text-white">
+                        {composerModal.replyToItem.sender}
+                      </span>
+                      <span className="text-neutral-500 dark:text-neutral-400">
+                        @{buildSocialHandle(composerModal.replyToItem.sender)}
+                      </span>
+                    </div>
+                    {composerModal.replyToItem.text && (
+                      <p className="text-[14px] text-neutral-700 dark:text-neutral-300 mt-0.5 whitespace-pre-wrap break-words line-clamp-4">
+                        {composerModal.replyToItem.text}
+                      </p>
+                    )}
+                    <p className="text-[12.5px] text-neutral-500 mt-1.5">
+                      {isEnUi ? 'Replying to ' : 'Membalas '}
+                      <span className="text-[#ea580c] dark:text-[#fb923c] font-medium">
+                        @{buildSocialHandle(composerModal.replyToItem.sender)}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Active Composer Row */}
+              <div className="flex gap-3">
+                <div className="shrink-0">
+                  <UserAvatar
+                    src={user.avatarUrl}
+                    name={displayName}
+                    seed={user.id}
+                    size="md"
+                    className="bg-white dark:bg-[#1e222d] border border-neutral-200/80 dark:border-[#2a2e39]"
+                  />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <textarea
+                    autoFocus
+                    rows={4}
+                    maxLength={2000}
+                    value={composerText}
+                    onChange={(e) => setComposerText(e.target.value)}
+                    placeholder={
+                      composerModal.mode === 'reply'
+                        ? isEnUi
+                          ? 'Post your reply'
+                          : 'Posting balasan Anda'
+                        : isEnUi
+                          ? "What's happening in the market?"
+                          : 'Apa yang sedang terjadi di pasar?'
+                    }
+                    className="w-full bg-transparent border-0 outline-none resize-none text-[16px] leading-relaxed text-[#131722] dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500"
+                  />
+                  {composerImage && (
+                    <div className="relative mt-2 rounded-2xl overflow-hidden border border-neutral-200 dark:border-[#2a2e39]">
+                      <img
+                        src={composerImage}
+                        alt="Lampiran"
+                        className="w-full max-h-56 object-cover block"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setComposerImage(null)}
+                        className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-4 py-2.5 border-t border-neutral-100 dark:border-[#252a37] flex items-center justify-between">
+              <div className="flex items-center gap-1">
+                <input
+                  ref={composerFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleComposerImageChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => composerFileInputRef.current?.click()}
+                  disabled={composerProcessingImg}
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#ea580c] hover:bg-orange-50 dark:hover:bg-orange-500/10 cursor-pointer disabled:opacity-50"
+                  title={isEnUi ? 'Attach image' : 'Lampirkan gambar'}
+                >
+                  {composerProcessingImg ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ImagePlus className="w-[19px] h-[19px]" />
+                  )}
+                </button>
+              </div>
+              <span className="text-[11.5px] font-mono-num text-neutral-400">
+                {composerText.length}/2000
+              </span>
+            </div>
+          </form>
         </div>
       )}
 
