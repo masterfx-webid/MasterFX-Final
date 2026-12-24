@@ -42,6 +42,8 @@ function formatJoinedDate(iso?: string | null): string {
   }
 }
 
+const profileCache = new Map<string, PublicUserProfile>();
+
 export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   target,
   currentUserId,
@@ -74,15 +76,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
 
     let cancelled = false;
-    setLoading(true);
+    const cached = profileCache.get(target.userId) || null;
+    setProfile(cached);
     setError(null);
-    setProfile(null);
+    setLoading(!cached);
 
     void fetchPublicUserProfile(target.userId).then((res) => {
       if (cancelled) return;
       if (res.profile) {
+        profileCache.set(target.userId, res.profile);
         setProfile(res.profile);
-      } else {
+        setError(null);
+      } else if (!cached) {
         setError(res.error || 'Profil pengguna tidak ditemukan.');
       }
       setLoading(false);
@@ -111,47 +116,52 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-[420px] rounded-t-3xl sm:rounded-3xl bg-[#ffffff] dark:bg-[#131722] border border-neutral-200 dark:border-[#2a2e39] shadow-2xl overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] max-h-[90vh] flex flex-col"
+        className="relative w-full sm:max-w-[420px] rounded-t-3xl sm:rounded-3xl bg-[#ffffff] dark:bg-[#131722] border border-neutral-200 dark:border-[#2a2e39] shadow-2xl overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] max-h-[90vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Accent Banner */}
-        <div className="relative h-24 bg-gradient-to-br from-[#ea580c] via-[#f97316] to-[#fb923c] shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup profil"
-            className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/25 hover:bg-black/40 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        {/* Pinned Close Button */}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Tutup profil"
+          className="absolute top-3 right-3 z-20 w-9 h-9 rounded-full bg-black/25 hover:bg-black/40 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
+        >
+          <X className="w-4 h-4" />
+        </button>
 
-        {/* Scrollable Content */}
-        <div className="px-5 pb-6 overflow-y-auto">
-          {/* Avatar + Identity */}
-          <div className="-mt-10 flex items-end justify-between gap-3 mb-3">
-            <UserAvatar
-              src={displayAvatar}
-              name={displayName}
-              seed={target.userId}
-              size="xl"
-              ring
-            />
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold border ${
-                profile?.role === 'admin' || target.isAdmin
-                  ? 'border-[#ea580c]/30 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
-                  : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#1e222d] text-neutral-600 dark:text-neutral-300'
-              }`}
-            >
-              {profile?.role === 'admin' || target.isAdmin ? (
-                <ShieldCheck className="w-3 h-3 shrink-0" />
-              ) : (
-                <UserIcon className="w-3 h-3 shrink-0" />
-              )}
-              <span>{roleLabel}</span>
-            </span>
+        {/* Single Scrollable Container so overlapping avatar (-mt-10) is never clipped */}
+        <div className="overflow-y-auto overscroll-contain flex-1">
+          {/* Top Accent Banner */}
+          <div className="relative z-0 h-24 bg-gradient-to-br from-[#ea580c] via-[#f97316] to-[#fb923c] shrink-0">
+            <div className="sm:hidden absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full bg-white/40" />
           </div>
+
+          {/* Profile Content */}
+          <div className="relative z-10 px-5 pb-6">
+            {/* Avatar + Role Badge */}
+            <div className="-mt-10 flex items-end justify-between gap-3 mb-3">
+              <UserAvatar
+                src={displayAvatar}
+                name={displayName}
+                seed={target.userId}
+                size="xl"
+                ring
+              />
+              <span
+                className={`mb-0.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold border ${
+                  profile?.role === 'admin' || target.isAdmin
+                    ? 'border-[#ea580c]/30 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                    : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#1e222d] text-neutral-600 dark:text-neutral-300'
+                }`}
+              >
+                {profile?.role === 'admin' || target.isAdmin ? (
+                  <ShieldCheck className="w-3 h-3 shrink-0" />
+                ) : (
+                  <UserIcon className="w-3 h-3 shrink-0" />
+                )}
+                <span>{roleLabel}</span>
+              </span>
+            </div>
 
           <div className="mb-4">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -251,6 +261,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             >
               Tutup
             </button>
+          </div>
           </div>
         </div>
       </div>
