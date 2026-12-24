@@ -36,7 +36,7 @@ import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTrad
 import { vpsStreamService, VpsStreamMode } from '../services/vpsStreamService';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { VpsTerminalPanel } from './VpsTerminalPanel';
-import { VpsMachine3D } from './VpsMachine3D';
+import { VpsRackFaceplate } from './VpsRackFaceplate';
 import { SkeletonBox, SkeletonLine, VpsStatusGridSkeleton, VpsTelemetrySkeleton } from './SkeletonLoader';
 
 import type { VpsShopConnectPrefill } from '../types/vpsShop';
@@ -1271,9 +1271,11 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
       {isConnected && vpsSnap.profile ? (
         <>
-          {/* Hero 3D Mesin VPS MasterFX */}
-          <VpsMachine3D
+          {/* Panel Hardware Rack-Mount VPS MasterFX (Pure JS & CSS) */}
+          <VpsRackFaceplate
             host={vpsSnap.profile.host}
+            hostname={vpsSnap.status?.systemTelemetry?.hostname ?? null}
+            osName={vpsSnap.status?.systemTelemetry?.osName ?? null}
             vpsRunning={Boolean(
               vpsSnap.reachableExternally &&
                 (vpsSnap.status?.vpsProcessRunning ?? vpsSnap.status?.ok ?? false)
@@ -1285,28 +1287,18 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             mtPlatform={vpsSnap.status?.mtPlatform}
             mtAccountNumber={vpsSnap.status?.mtAccountNumber}
             marketFeedStatus={vpsSnap.status?.marketFeedStatus ?? 'offline'}
-            scannerRunning={Boolean(
-              vpsSnap.reachableExternally &&
-                (vpsSnap.status?.vpsProcessRunning ?? vpsSnap.status?.ok) &&
-                vpsSnap.status?.signalScannerStatus !== 'stopped'
-            )}
-            activeSignalCount={vpsSnap.status?.activeSignalCount ?? 0}
             hasExecutionError={Boolean(vpsSnap.status?.lastExecutionError)}
-            executionErrorText={vpsSnap.status?.lastExecutionError ?? null}
+            cpuCores={vpsSnap.status?.systemTelemetry?.cpuCores ?? null}
             cpuUsagePct={vpsSnap.status?.systemTelemetry?.cpuUsagePct ?? null}
-            ramUsedPct={
-              vpsSnap.status?.systemTelemetry?.ramTotalBytes &&
-              vpsSnap.status.systemTelemetry.ramTotalBytes > 0
-                ? Math.round(
-                    (vpsSnap.status.systemTelemetry.ramUsedBytes /
-                      vpsSnap.status.systemTelemetry.ramTotalBytes) *
-                      100
-                  )
-                : null
-            }
+            ramTotalBytes={vpsSnap.status?.systemTelemetry?.ramTotalBytes ?? null}
+            ramUsedBytes={vpsSnap.status?.systemTelemetry?.ramUsedBytes ?? null}
+            processRssBytes={vpsSnap.status?.systemTelemetry?.processRssBytes ?? null}
+            diskTotalBytes={vpsSnap.status?.systemTelemetry?.diskTotalBytes ?? null}
+            diskUsedBytes={vpsSnap.status?.systemTelemetry?.diskUsedBytes ?? null}
             uptimeLabel={formatUptime(vpsSnap.status?.uptimeSec ?? 0)}
             lastTickLabel={formatTimeAgo(vpsSnap.status?.lastTickAtMs, '-')}
             syncConfirmed={Boolean(vpsSnap.syncConfirmed)}
+            onPowerClick={() => void vpsAutoTradeService.refreshStatus(true)}
           />
 
           {/* Card 1: Status & Kontrol Server VPS Aktif */}
