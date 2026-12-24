@@ -295,12 +295,6 @@ export const XPostComposerModal: React.FC<XPostComposerModalProps> = ({
                 <p className="mt-0.5 text-[14px] text-[#131722]/90 dark:text-[#e5e5e5]/90 leading-relaxed whitespace-pre-wrap break-words line-clamp-5">
                   {replyTo.text}
                 </p>
-                <p className="mt-2 text-[12.5px] text-neutral-500 dark:text-neutral-400">
-                  Membalas{' '}
-                  <span className="text-[#ea580c] dark:text-[#fb923c] font-semibold">
-                    @{buildSocialHandle(replyTo.sender)}
-                  </span>
-                </p>
               </div>
             </div>
           )}

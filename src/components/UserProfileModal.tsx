@@ -129,6 +129,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!target) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxSrc) setLightboxSrc(null);
+        else onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [target, lightboxSrc, onClose]);
+
+  useEffect(() => {
     if (!target) {
       setProfile(null);
       setError(null);
@@ -141,19 +153,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       return;
     }
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (lightboxSrc) setLightboxSrc(null);
-        else onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-
     if (!isAuthenticated) {
       setProfile(null);
       setError('Silakan masuk ke akun MasterFX untuk melihat profil lengkap trader.');
       setLoading(false);
-      return () => window.removeEventListener('keydown', onKeyDown);
+      return;
     }
 
     let cancelled = false;
@@ -196,9 +200,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
     return () => {
       cancelled = true;
-      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [target, isAuthenticated, onClose, lightboxSrc]);
+  }, [target, isAuthenticated]);
 
   const handleToggleFollow = useCallback(async () => {
     if (!target || !isAuthenticated || followBusy) return;
@@ -263,7 +266,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative w-full sm:max-w-[520px] rounded-t-3xl sm:rounded-3xl bg-[#ffffff] dark:bg-[#131722] border border-neutral-200 dark:border-[#2a2e39] shadow-2xl overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] max-h-[90vh] flex flex-col"
+        className="relative w-full sm:max-w-[520px] rounded-t-3xl sm:rounded-3xl bg-[#ffffff] dark:bg-[#131722] border border-neutral-200 dark:border-[#2a2e39] shadow-2xl overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] h-[min(82dvh,680px)] max-h-[90dvh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Pinned Floating Close Pill */}

@@ -287,6 +287,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [showPasswordCard, setShowPasswordCard] = useState(false);
 
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'error' } | null>(null);
+  const [isHeaderScrolled, setIsHeaderScrolled] = useState(false);
+  const [isEditScrolled, setIsEditScrolled] = useState(false);
 
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -844,12 +846,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     const activeBannerVal = profileBanner || PROFILE_BANNER_PRESETS[0].id;
     return (
       <div className="w-full h-full flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] relative select-text">
-        <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
+        <header
+          className={`pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 pb-4 transition-colors duration-200 fintech-floating-header select-none ${
+            isEditScrolled
+              ? 'bg-gradient-to-b from-white via-white/95 to-transparent dark:from-[#131722] dark:via-[#131722]/95'
+              : ''
+          }`}
+        >
           <div className="pointer-events-none max-w-3xl mx-auto w-full flex items-center justify-between gap-2">
-            <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0">
+            <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule backdrop-blur-md !bg-white/95 dark:!bg-[#131722]/92 flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
-                onClick={() => setViewMode('overview')}
+                onClick={() => {
+                  setIsEditScrolled(false);
+                  setViewMode('overview');
+                }}
                 aria-label={isEnUi ? 'Close' : 'Tutup'}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform"
               >
@@ -865,7 +876,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
             </div>
 
-            <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-[5px] flex items-center">
+            <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule backdrop-blur-md !bg-white/95 dark:!bg-[#131722]/92 p-[5px] flex items-center">
               <button
                 type="button"
                 onClick={() => void handleSaveProfile()}
@@ -879,10 +890,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto pb-28">
+        <main
+          className="flex-1 overflow-y-auto pb-28"
+          onScroll={(e) => {
+            const scrolled = e.currentTarget.scrollTop > 24;
+            setIsEditScrolled((prev) => (prev === scrolled ? prev : scrolled));
+          }}
+        >
           <div className="max-w-2xl mx-auto w-full">
             <div className="relative">
-              <ProfileBanner bannerUrl={profileBanner} className="w-full h-48 sm:h-56">
+              <ProfileBanner bannerUrl={profileBanner} safeTopPadding className="w-full h-44 sm:h-52">
                 <div className="absolute inset-0 bg-black/25 pt-14 flex items-center justify-center gap-3">
                   <button
                     type="button"
@@ -1136,10 +1153,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   return (
     <div className="w-full h-full flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] relative select-text">
       {/* MasterFX Signature Floating Split-Capsule Header */}
-      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
+      <header
+        className={`pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 pb-4 transition-colors duration-200 fintech-floating-header select-none ${
+          isHeaderScrolled
+            ? 'bg-gradient-to-b from-white via-white/95 to-transparent dark:from-[#131722] dark:via-[#131722]/95'
+            : ''
+        }`}
+      >
         <div className="pointer-events-none max-w-3xl mx-auto w-full flex items-center justify-between gap-2">
           {/* Left Capsule: Menu Title Only (No Back Arrow, No Account Name) */}
-          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0">
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule backdrop-blur-md !bg-white/95 dark:!bg-[#131722]/92 flex items-center gap-2.5 min-w-0">
             <div className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center shrink-0">
               <UserIcon className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
             </div>
@@ -1154,7 +1177,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           {/* Right Capsule: Single Hamburger Navigation Trigger */}
-          <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-[5px] flex items-center">
+          <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule backdrop-blur-md !bg-white/95 dark:!bg-[#131722]/92 p-[5px] flex items-center">
             <button
               id="btn_profile_hamburger_menu"
               type="button"
@@ -1173,6 +1196,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Scrollable Profile Feed (Banner Runs Full-Bleed Behind Floating Header) */}
       <main
         ref={mainScrollRef}
+        onScroll={(e) => {
+          const scrolled = e.currentTarget.scrollTop > 24;
+          setIsHeaderScrolled((prev) => (prev === scrolled ? prev : scrolled));
+        }}
         className="flex-1 overflow-y-auto pb-28"
       >
         <div className="max-w-2xl mx-auto w-full min-h-full">
@@ -1207,7 +1234,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           ) : (
             <>
               {/* Cover Banner — Extends Behind Floating Header Capsules */}
-              <ProfileBanner bannerUrl={user.bannerUrl} className="w-full h-48 sm:h-56" />
+              <ProfileBanner bannerUrl={user.bannerUrl} safeTopPadding className="w-full h-44 sm:h-52" />
 
               {/* Overlapping Avatar & Edit Profile Button */}
               <div className="px-4 flex items-end justify-between -mt-10 sm:-mt-12 relative z-10">

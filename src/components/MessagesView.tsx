@@ -635,23 +635,34 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     }
   }, [currentSymbol, isSignalComposerOpen]);
 
-  // Reset focus/settings callbacks when tab becomes hidden; mark active room read when opened at bottom
+  // Reset focus/settings callbacks when tab becomes hidden; scroll to top & mark active room read when opened
   useEffect(() => {
     if (!isActive) {
       setIsComposerFocused(false);
       onComposerFocusChange?.(false);
     } else {
       requestAnimationFrame(() => {
-        if (isAtBottomRef.current) {
+        if (!activeThreadPostId && !showDmView) {
           const el = scrollContainerRef.current;
           if (el) {
             el.scrollTo({ top: 0, behavior: 'auto' });
           }
+          isAtBottomRef.current = true;
+          markActiveChannelRead();
+        } else if (isAtBottomRef.current) {
           markActiveChannelRead();
         }
       });
     }
   }, [isActive, onComposerFocusChange, markActiveChannelRead]);
+
+  // Always start thread view at the top so the focused post sits cleanly beneath the header
+  useEffect(() => {
+    if (!activeThreadPostId) return;
+    requestAnimationFrame(() => {
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    });
+  }, [activeThreadPostId]);
 
   // Subscribe to real-time market tickers for Signal Cards & Signal Composer
   useEffect(() => {
@@ -3173,11 +3184,11 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
   return (
     <div className="w-full h-full flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] relative overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]">
-      {/* MasterFX Signature Floating Split-Capsule Header */}
-      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
+      {/* MasterFX Signature Floating Split-Capsule Header with clean fade shield */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 pb-4 bg-gradient-to-b from-white via-white/95 to-transparent dark:from-[#131722] dark:via-[#131722]/95 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-3xl mx-auto w-full flex items-center justify-between gap-2">
           {/* Left Floating Capsule */}
-          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0">
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule backdrop-blur-md !bg-white/95 dark:!bg-[#131722]/95 flex items-center gap-2.5 min-w-0">
             {activeThreadPost || (showDmView && activeDmPeer) ? (
               <button
                 type="button"
@@ -3238,7 +3249,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
           </div>
 
           {/* Right Floating Capsule */}
-          <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-[5px] flex items-center gap-1">
+          <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule backdrop-blur-md !bg-white/95 dark:!bg-[#131722]/95 p-[5px] flex items-center gap-1">
             {!showDmView && !activeThreadPost && (
               <button
                 type="button"
