@@ -11,6 +11,7 @@ import {
   Trash2,
   Megaphone,
   MessageSquare,
+  ImagePlus,
 } from 'lucide-react';
 import {
   buildSocialHandle,
@@ -3382,7 +3383,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 {isAuthenticated ? (
                   <form
                     onSubmit={handleSubmitInlineReply}
-                    className="px-4 py-3 border-b border-neutral-200/80 dark:border-[#222631] flex items-start gap-3 bg-white dark:bg-[#131722]"
+                    className="px-4 py-3 border-b border-neutral-200/80 dark:border-[#222631] flex items-center gap-2.5 bg-white dark:bg-[#131722]"
                   >
                     <UserAvatar
                       src={user?.avatarUrl}
@@ -3390,9 +3391,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       seed={currentUserId}
                       size="md"
                     />
-                    <div className="flex-1 min-w-0">
-                      <textarea
-                        rows={2}
+                    <div className="flex-1 min-w-0 flex items-center gap-1.5 pl-3.5 pr-1.5 py-1 rounded-full bg-neutral-100/80 dark:bg-white/[0.05] border border-neutral-200/80 dark:border-white/10 focus-within:border-[#ea580c]/60 transition-colors">
+                      <input
+                        type="text"
                         value={inlineReplyText}
                         onChange={(e) => setInlineReplyText(e.target.value)}
                         onKeyDown={(e) => {
@@ -3402,24 +3403,24 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           }
                         }}
                         placeholder={`Balas @${buildSocialHandle(activeThreadPost.sender)}`}
-                        className="w-full bg-transparent border-0 text-[15px] leading-relaxed text-[#131722] dark:text-white placeholder:text-neutral-400 focus:outline-none resize-none"
+                        className="flex-1 min-w-0 bg-transparent border-0 text-[14px] leading-snug text-[#131722] dark:text-white placeholder:text-neutral-400 focus:outline-none py-1.5"
                       />
-                      <div className="mt-1.5 flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setComposerModal({ mode: "reply", replyTo: activeThreadPost })}
-                          className="text-[12px] font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline cursor-pointer"
-                        >
-                          Buka editor lengkap (gambar/sinyal)
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={!inlineReplyText.trim() || inlineReplyBusy}
-                          className="h-8 px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-[12.5px] font-bold disabled:opacity-45 cursor-pointer"
-                        >
-                          Balas
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setComposerModal({ mode: "reply", replyTo: activeThreadPost })}
+                        title="Lampirkan gambar atau sinyal"
+                        aria-label="Lampirkan gambar atau sinyal"
+                        className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-500 dark:text-neutral-400 hover:text-[#ea580c] dark:hover:text-[#fb923c] hover:bg-neutral-200/60 dark:hover:bg-white/[0.08] cursor-pointer shrink-0 transition-colors"
+                      >
+                        <ImagePlus className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!inlineReplyText.trim() || inlineReplyBusy}
+                        className="h-8 px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-[12.5px] font-bold disabled:opacity-45 cursor-pointer shrink-0 transition-colors"
+                      >
+                        Balas
+                      </button>
                     </div>
                   </form>
                 ) : (
