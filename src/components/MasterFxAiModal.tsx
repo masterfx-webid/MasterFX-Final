@@ -740,10 +740,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           reqSignal,
           (accumulated) => {
             if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) return;
-            const liveTail = accumulated.trim();
-            if (liveTail) {
-              setCurrentAiSentence(liveTail.slice(-260));
-            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === placeholderId
@@ -785,7 +781,15 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           animFrameRef.current = null;
         }
 
-        // 0ms DIRECT TEXT DELIVERY: show complete response immediately without waiting on TTS download
+        // Wait for TTS audio download so thinking indicator transitions directly into synced voice + subtitle
+        const preparedSpeech = await speechService
+          .prepareSpeech(fullResponse, 'auto', reqSignal)
+          .catch(() => null);
+
+        if (reqSignal.aborted || !isMountedRef.current || lastSymbolIdRef.current !== targetSymbolId) {
+          return;
+        }
+
         setMessages((prev) =>
           prev.map((m) =>
             m.id === placeholderId
@@ -802,42 +806,24 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         );
         setIsLoading(false);
 
-        const initialSubtitle =
-          fullResponse.split(/(?<=[.!?\n])\s+/)[0]?.trim() ||
-          fullResponse.slice(0, 220);
-        if (initialSubtitle) {
-          setCurrentAiSentence(initialSubtitle);
+        const spoken = preparedSpeech
+          ? speechService.playPrepared(preparedSpeech, onSpeechFinish)
+          : false;
+        if (spoken) {
+          setVoiceState('speaking');
+          const activeSentence =
+            preparedSpeech?.chunks[0]?.displayText ||
+            speechService.getCurrentSentence();
+          if (activeSentence) {
+            setCurrentAiSentence(activeSentence);
+          }
+        } else {
+          setVoiceState('idle');
         }
 
         setTimeout(() => {
           messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
         }, 0);
-
-        // Prepare & play TTS audio asynchronously in the background so text appears with zero delay
-        void speechService
-          .prepareSpeech(fullResponse, 'auto', reqSignal)
-          .then((preparedSpeech) => {
-            if (reqSignal.aborted || !isMountedRef.current || lastSymbolIdRef.current !== targetSymbolId) {
-              return;
-            }
-            const spoken = speechService.playPrepared(preparedSpeech, onSpeechFinish);
-            if (spoken) {
-              setVoiceState('speaking');
-              const activeSentence =
-                preparedSpeech?.chunks[0]?.displayText ||
-                speechService.getCurrentSentence();
-              if (activeSentence) {
-                setCurrentAiSentence(activeSentence);
-              }
-            } else {
-              setVoiceState('idle');
-            }
-          })
-          .catch(() => {
-            if (!reqSignal.aborted && isMountedRef.current) {
-              setVoiceState('idle');
-            }
-          });
       } catch (err: any) {
         if (err.name === 'AbortError') {
           return;
