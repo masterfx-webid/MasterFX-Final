@@ -83,6 +83,10 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
       },
     });
   } catch (err: any) {
+    const msg = typeof err?.message === 'string' ? err.message : '';
+    if (msg.includes('kunci enkripsi')) {
+      return stateError(req, msg, 409);
+    }
     console.error('[UserState] Failed to save user state:', err);
     return stateError(req, 'Gagal menyimpan pengaturan akun ke database.', 500);
   }

@@ -37,6 +37,76 @@ import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
 import { journalService } from '../services/journalService';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { parseAiExecutionPlan, ParsedAiExecutionPlan } from '../utils/aiExecutionPlanParser';
+import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
+
+const MAX_PERSISTED_AI_MESSAGES = 20;
+
+function loadAiChatHistoryForSymbol(symbolId: string): ChatMessage[] {
+  if (typeof window === 'undefined' || !symbolId) return [];
+  const symbolKey = `masterfx_ai_chat_${symbolId}`;
+  const legacyKey = `master_scalping_ai_chat_${symbolId}`;
+  try {
+    let saved =
+      window.localStorage.getItem(symbolKey) ||
+      window.localStorage.getItem(legacyKey);
+    // One-time migration from legacy sessionStorage so existing tab chats survive
+    if (!saved) {
+      const fromSession =
+        window.sessionStorage.getItem(symbolKey) ||
+        window.sessionStorage.getItem(legacyKey);
+      if (fromSession) {
+        saved = fromSession;
+        try {
+          window.localStorage.setItem(symbolKey, fromSession);
+          window.sessionStorage.removeItem(symbolKey);
+          window.sessionStorage.removeItem(legacyKey);
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+    }
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed.map((m) => ({
+          ...m,
+          displayedContent: undefined,
+          isTyping: false,
+          timestamp: new Date(m.timestamp),
+        }));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function saveAiChatHistoryForSymbol(symbolId: string, messages: ChatMessage[]): void {
+  if (typeof window === 'undefined' || !symbolId) return;
+  const symbolKey = `masterfx_ai_chat_${symbolId}`;
+  const legacyKey = `master_scalping_ai_chat_${symbolId}`;
+  try {
+    const clean = messages.slice(-MAX_PERSISTED_AI_MESSAGES).map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      timestamp: m.timestamp instanceof Date ? m.timestamp.toISOString() : m.timestamp,
+      ...(m.service ? { service: m.service } : {}),
+      ...(m.model ? { model: m.model } : {}),
+    }));
+    if (clean.length > 0) {
+      window.localStorage.setItem(symbolKey, JSON.stringify(clean));
+    } else {
+      window.localStorage.removeItem(symbolKey);
+    }
+    window.localStorage.removeItem(legacyKey);
+    window.sessionStorage.removeItem(symbolKey);
+    window.sessionStorage.removeItem(legacyKey);
+  } catch {
+    // ignore
+  }
+}
 
 export interface MasterFxAiModalProps {
   isOpen: boolean;
@@ -179,25 +249,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   // Track active symbol ID to detect pair switches immediately
   const lastSymbolIdRef = useRef<string>(currentSymbol.id);
 
-  // Chat messages scoped per-symbol
-  const [localMessages, setLocalMessages] = useState<ChatMessage[]>(() => {
-    try {
-      const symbolKey = `masterfx_ai_chat_${currentSymbol.id}`;
-      const saved = sessionStorage.getItem(symbolKey) || sessionStorage.getItem(`master_scalping_ai_chat_${currentSymbol.id}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed.map((m) => ({
-            ...m,
-            timestamp: new Date(m.timestamp),
-          }));
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
+  // Chat messages scoped per-symbol (persisted to localStorage & synced to account DB)
+  const [localMessages, setLocalMessages] = useState<ChatMessage[]>(() =>
+    loadAiChatHistoryForSymbol(currentSymbol.id)
+  );
 
   const messages = externalMessages !== undefined ? externalMessages : localMessages;
   const setMessages = onUpdateExternalMessages !== undefined ? onUpdateExternalMessages : setLocalMessages;
@@ -362,41 +417,34 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       setTranscribedText('');
       setCurrentAiSentence('');
 
-      const symbolKey = `masterfx_ai_chat_${currentSymbol.id}`;
-      try {
-        const saved = sessionStorage.getItem(symbolKey) || sessionStorage.getItem(`master_scalping_ai_chat_${currentSymbol.id}`);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            setMessages(
-              parsed.map((m) => ({
-                ...m,
-                timestamp: new Date(m.timestamp),
-              }))
-            );
-            return;
-          }
-        }
-      } catch {
-        // ignore
-      }
-      setMessages([]);
+      setMessages(loadAiChatHistoryForSymbol(currentSymbol.id));
     }
   }, [currentSymbol.id, setMessages]);
 
-  // Persist session messages strictly scoped to the active symbol
+  // Reload AI chat history cleanly after cloud account state hydration finishes
   useEffect(() => {
-    const symbolKey = `masterfx_ai_chat_${currentSymbol.id}`;
-    try {
-      if (messages.length > 0) {
-        sessionStorage.setItem(symbolKey, JSON.stringify(messages.slice(-20)));
-      } else {
-        sessionStorage.removeItem(symbolKey);
-      }
-    } catch {
-      // ignore
+    if (typeof window === 'undefined') return;
+    const onHydrated = () => {
+      setMessages(loadAiChatHistoryForSymbol(currentSymbol.id));
+    };
+    window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
+    return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
+  }, [currentSymbol.id, setMessages]);
+
+  // Persist messages strictly scoped to the active symbol in localStorage (auto-synced to account DB)
+  const persistedSymbolIdRef = useRef<string>(currentSymbol.id);
+  useEffect(() => {
+    // When currentSymbol.id changes, skip saving once because `messages` still holds the previous symbol's transcript
+    if (persistedSymbolIdRef.current !== currentSymbol.id) {
+      persistedSymbolIdRef.current = currentSymbol.id;
+      return;
     }
-  }, [messages, currentSymbol.id]);
+    // Avoid clearing persisted history before externalMessages has hydrated on first render
+    if (externalMessages !== undefined && messages.length === 0) {
+      return;
+    }
+    saveAiChatHistoryForSymbol(currentSymbol.id, messages);
+  }, [messages, currentSymbol.id, externalMessages]);
 
   const updateHistoryScrollState = useCallback(() => {
     const el = historyContainerRef.current;
@@ -521,8 +569,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     setCurrentAiSentence('');
     try {
       const symbolKey = `masterfx_ai_chat_${currentSymbol.id}`;
-      sessionStorage.removeItem(symbolKey);
-      sessionStorage.removeItem(`master_scalping_ai_chat_${currentSymbol.id}`);
+      const legacyKey = `master_scalping_ai_chat_${currentSymbol.id}`;
+      window.localStorage.removeItem(symbolKey);
+      window.localStorage.removeItem(legacyKey);
+      window.sessionStorage.removeItem(symbolKey);
+      window.sessionStorage.removeItem(legacyKey);
     } catch {
       // ignore
     }

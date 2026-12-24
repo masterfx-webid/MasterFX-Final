@@ -4,6 +4,7 @@ import {
   splitTextIntoSafeChunks,
   VoiceLanguage,
 } from '../utils/voiceTextNormalizer';
+import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 export interface SpeechSentenceItem {
   displayText: string;
@@ -117,6 +118,22 @@ class SpeechService {
 
   constructor() {
     this.playbackRate = this.loadSavedPlaybackRate();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
+        const nextRate = this.loadSavedPlaybackRate();
+        if (nextRate !== this.playbackRate) {
+          this.playbackRate = nextRate;
+          if (this.audioEl) {
+            try {
+              this.audioEl.playbackRate = nextRate;
+            } catch {
+              // ignore
+            }
+          }
+          this.emitPlaybackRate(nextRate);
+        }
+      });
+    }
   }
 
   private ensureAudioContext(): AudioContext | null {

@@ -1,3 +1,5 @@
+import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
+
 export const MASTERFX_DEFAULT_MODEL = 'gemini';
 export const DEATCODE_CONSOLE_URL = 'https://console.deatcode.com';
 export const DEATCODE_DEFAULT_MODEL = 'claude-sonnet-4.6';
@@ -474,7 +476,23 @@ class AiConfigService {
     if (typeof window !== 'undefined') {
       void this.fetchMasterfxModels(false);
       void this.restoreDeatcodeSession();
+      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
+        this.rehydrateFromStorage();
+      });
     }
+  }
+
+  public rehydrateFromStorage(): void {
+    const prefs = loadAiPrefs();
+    const usage = loadMasterfxUsage();
+    this.state = {
+      ...this.state,
+      provider: prefs.provider,
+      masterfxModel: prefs.masterfxModel,
+      deatcodeModel: prefs.deatcodeModel,
+      masterfxUsage: usage,
+    };
+    this.emit();
   }
 
   public getState(): AiConfigState {

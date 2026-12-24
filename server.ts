@@ -152,7 +152,7 @@ async function startServer() {
 
   // Preserve raw bytes on PayQRIS webhook for HMAC-SHA256 X-Signature verification
   app.use('/api/payqris/webhook', express.raw({ type: '*/*', limit: '64kb' }));
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '6mb' }));
 
   // Health check endpoint
   app.get(['/healthz', '/health'], (_req, res) => {

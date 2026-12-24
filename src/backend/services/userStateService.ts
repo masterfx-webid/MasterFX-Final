@@ -2,15 +2,22 @@ import type { Env } from '../types';
 import { getNodeBuiltin, isNodeRuntime } from '../utils';
 import { loadFallbackState, runMysqlOperation, saveFallbackState } from '../db/mysqlClient';
 
-const MAX_TOTAL_STATE_BYTES = 1_800_000; // 1.8 MB safe limit below MySQL max_allowed_packet / Express 2MB
-const MAX_STATE_KEYS = 260;
+const MAX_TOTAL_STATE_BYTES = 3_500_000; // 3.5 MB safe budget (MySQL MEDIUMTEXT = 16MB, Express = 6MB)
+const MAX_STATE_KEYS = 400;
 const MAX_KEY_LENGTH = 120;
-const MAX_SINGLE_VALUE_BYTES = 700_000;
-const SCHEMA_VERSION = 1;
+const MAX_SINGLE_VALUE_BYTES = 1_000_000;
+const SCHEMA_VERSION = 2;
 const GCM_TAG_BYTES = 16;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
+
+// Non-prefix user preference/setting keys that MUST persist per account across devices
+const EXACT_ALLOWED_KEYS = new Set<string>([
+  'smc_mtf_settings',
+  'market_news_lang_pref',
+  'market_news_region_pref',
+]);
 
 const BLOCKED_KEY_EXACT = new Set<string>([
   'mfx_session',
@@ -24,6 +31,7 @@ const BLOCKED_KEY_EXACT = new Set<string>([
   'masterfx_pwa_modal_dismissed',
   'masterfx_push_meta',
   'mfx_bridge_late_sync_reloaded',
+  '__mfx_last_synced_uid',
 ]);
 
 const BLOCKED_KEY_PREFIXES = [
@@ -37,11 +45,74 @@ const BLOCKED_KEY_PREFIXES = [
   'masterfx_server_iframe_',
 ];
 
+// Lower priority = synced & preserved FIRST when enforcing total byte budget
+function getStateKeyPriority(key: string): number {
+  if (
+    key === 'smc_mtf_settings' ||
+    key === 'masterfx_settings' ||
+    key === 'masterfx_user_preferences' ||
+    key === 'masterfx_ai_engine_pref_v1' ||
+    key === 'masterfx_voice_playback_rate' ||
+    key === 'masterfx_symbol_id' ||
+    key === 'masterfx_last_symbol_info_v1' ||
+    key === 'masterfx_granularity' ||
+    key === 'masterfx_active_nav_tab_v1' ||
+    key === 'masterfx_trading_mode_v1' ||
+    key === 'market_news_lang_pref' ||
+    key === 'market_news_region_pref' ||
+    key === 'masterfx_calendar_impact_filter_v1' ||
+    key === 'mfx_signal_view_settings_v2' ||
+    key === 'masterfx_autosignal_indicator_config_v7' ||
+    key === 'masterfx_autosignal_indicator_edit_at_v1' ||
+    key === 'masterfx_autosignal_sl_tp_config_v7' ||
+    key === 'masterfx_autosignal_sl_tp_pair_scope_v1' ||
+    key === 'masterfx_autosignal_symbols_v1' ||
+    key === 'mfx_mt_autotrade_config_v1' ||
+    key === 'mfx_vps_autotrade_profile_v1' ||
+    key === 'mfx_vps_saved_profiles_v1' ||
+    key === 'mfx_vps_client_config_seq_v1' ||
+    key === 'mfx_user_id_v1' ||
+    key === 'masterfx_journal_session' ||
+    key === 'masterfx_journal_auth_v1' ||
+    key === 'masterfx_journal_saved_accounts'
+  ) {
+    return 0; // Critical settings & account connections
+  }
+  if (
+    key.startsWith('masterfx_ai_chat_') ||
+    key.startsWith('master_scalping_ai_chat_') ||
+    key.startsWith('masterfx_ai_mindmap_') ||
+    key === 'masterfx_ai_masterfx_usage_v1' ||
+    key === 'mfx_mt_autotrade_records_v1' ||
+    key === 'masterfx_backtest_account_v1' ||
+    key.startsWith('masterfx_drawing_') ||
+    key.startsWith('masterfx_pen_') ||
+    key === 'masterfx_custom_swatches_v1' ||
+    key === 'masterfx_favorite_drawing_bar_pos_v1' ||
+    key === 'masterfx_show_favorite_tools_on_chart_v1' ||
+    key === 'masterfx_favorite_drawing_bar_orient_v1' ||
+    key === 'masterfx_stay_in_drawing_mode' ||
+    key === 'masterfx_tv_active_channel_id' ||
+    key === 'masterfx_news_active_day'
+  ) {
+    return 1; // Important user history, drawings, AI chats, robot logs, backtest
+  }
+  if (
+    key === 'masterfx_autosignals_cache_v3' ||
+    key.startsWith('masterfx_journal_cache_summary') ||
+    key.startsWith('masterfx_journal_cache_trades')
+  ) {
+    return 3; // Large reconstructible history caches (synced only if budget allows)
+  }
+  return 2;
+}
+
 export function isAllowedUserStateKey(rawKey: string): boolean {
   const key = rawKey.trim();
   if (!key || key.length > MAX_KEY_LENGTH) return false;
   if (BLOCKED_KEY_EXACT.has(key)) return false;
   if (BLOCKED_KEY_PREFIXES.some((p) => key.startsWith(p))) return false;
+  if (EXACT_ALLOWED_KEYS.has(key)) return true;
   return (
     key.startsWith('masterfx_') ||
     key.startsWith('master_scalping_') ||
@@ -202,11 +273,15 @@ async function encryptStateMap(
 async function decryptStateMap(
   ciphertext: string,
   env?: Env
-): Promise<Record<string, string>> {
-  if (!ciphertext || typeof ciphertext !== 'string') return {};
+): Promise<{ state: Record<string, string>; decryptError: boolean }> {
+  if (!ciphertext || typeof ciphertext !== 'string') {
+    return { state: {}, decryptError: false };
+  }
   try {
     const parsed = JSON.parse(ciphertext);
-    if (!parsed || typeof parsed !== 'object') return {};
+    if (!parsed || typeof parsed !== 'object') {
+      return { state: {}, decryptError: false };
+    }
 
     // Support encrypted envelope (100% compatible with both Node node:crypto and Web Crypto AES-256-GCM)
     if (parsed.alg === 'aes-256-gcm' && parsed.iv && parsed.tag && parsed.data) {
@@ -224,13 +299,14 @@ async function decryptStateMap(
         toArrayBuffer(combined)
       );
       const obj = JSON.parse(textDecoder.decode(new Uint8Array(decryptedBuf)));
-      return sanitizeIncomingStateMap(obj).state;
+      return { state: sanitizeIncomingStateMap(obj).state, decryptError: false };
     }
 
     // Legacy unencrypted object safety fallback
-    return sanitizeIncomingStateMap(parsed).state;
-  } catch {
-    return {};
+    return { state: sanitizeIncomingStateMap(parsed).state, decryptError: false };
+  } catch (err) {
+    console.error('[UserState] Failed to decrypt stored user state envelope:', err);
+    return { state: {}, decryptError: true };
   }
 }
 
@@ -244,15 +320,24 @@ export function sanitizeIncomingStateMap(raw: unknown): {
     return { state: out, totalBytes };
   }
 
+  // Sort by priority so critical settings & history are NEVER crowded out by large caches
+  const entries = Object.entries(raw as Record<string, unknown>)
+    .filter(([rawKey, rawVal]) => isAllowedUserStateKey(rawKey) && typeof rawVal === 'string')
+    .sort(([a], [b]) => {
+      const pa = getStateKeyPriority(a);
+      const pb = getStateKeyPriority(b);
+      if (pa !== pb) return pa - pb;
+      return a.localeCompare(b);
+    });
+
   let count = 0;
-  for (const [rawKey, rawVal] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [rawKey, rawVal] of entries) {
     if (count >= MAX_STATE_KEYS) break;
-    if (!isAllowedUserStateKey(rawKey)) continue;
-    if (typeof rawVal !== 'string') continue;
-    const byteLen = textEncoder.encode(rawVal).byteLength;
+    const strVal = rawVal as string;
+    const byteLen = textEncoder.encode(strVal).byteLength;
     if (byteLen > MAX_SINGLE_VALUE_BYTES) continue;
-    if (totalBytes + byteLen > MAX_TOTAL_STATE_BYTES) break;
-    out[rawKey] = rawVal;
+    if (totalBytes + byteLen > MAX_TOTAL_STATE_BYTES) continue;
+    out[rawKey] = strVal;
     totalBytes += byteLen;
     count += 1;
   }
@@ -276,6 +361,22 @@ export interface UserStateRecord {
   version: number;
   updatedAt: string | null;
   dbEngine: 'mysql' | 'local-fallback';
+  decryptError?: boolean;
+}
+
+// Per-user async write queue prevents concurrent PUT /api/user/state requests from overwriting each other
+const userSaveQueues = new Map<string, Promise<unknown>>();
+
+function withUserWriteLock<T>(userId: string, task: () => Promise<T>): Promise<T> {
+  const prev = userSaveQueues.get(userId) || Promise.resolve();
+  const next = prev.catch(() => undefined).then(task);
+  const tracked = next.finally(() => {
+    if (userSaveQueues.get(userId) === tracked) {
+      userSaveQueues.delete(userId);
+    }
+  });
+  userSaveQueues.set(userId, tracked);
+  return next;
 }
 
 export async function getUserState(env: Env | undefined, userId: string): Promise<UserStateRecord> {
@@ -288,12 +389,13 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
     );
     if (Array.isArray(rows) && rows[0]) {
       const row = rows[0] as Record<string, any>;
-      const state = await decryptStateMap(String(row.state_ciphertext || ''), env);
+      const decrypted = await decryptStateMap(String(row.state_ciphertext || ''), env);
       return {
-        state,
+        state: decrypted.state,
         version: Number(row.state_version || 1) || 1,
         updatedAt: toIso(row.updated_at),
         dbEngine: 'mysql',
+        ...(decrypted.decryptError ? { decryptError: true } : {}),
       };
     }
     return {
@@ -310,12 +412,13 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
   if (!rec) {
     return { state: {}, version: 0, updatedAt: null, dbEngine: 'local-fallback' };
   }
-  const state = await decryptStateMap(rec.state_ciphertext, env);
+  const decrypted = await decryptStateMap(rec.state_ciphertext, env);
   return {
-    state,
+    state: decrypted.state,
     version: Number(rec.state_version || 1) || 1,
     updatedAt: toIso(rec.updated_at),
     dbEngine: 'local-fallback',
+    ...(decrypted.decryptError ? { decryptError: true } : {}),
   };
 }
 
@@ -328,72 +431,82 @@ export async function saveUserState(
     mode?: 'merge' | 'replace';
   }
 ): Promise<UserStateRecord> {
-  const existing = await getUserState(env, userId);
-  const { state: cleanPatch } = sanitizeIncomingStateMap(options.patch);
+  return withUserWriteLock(userId, async () => {
+    const existing = await getUserState(env, userId);
 
-  let nextState: Record<string, string>;
-  if (options.mode === 'replace') {
-    nextState = { ...cleanPatch };
-  } else {
-    nextState = { ...existing.state, ...cleanPatch };
-  }
+    // Protect existing stored account data from being silently wiped if decryption failed
+    if (existing.decryptError && options.mode !== 'replace') {
+      throw new Error(
+        'Data akun terenkripsi tidak dapat dibaca sementara (kunci enkripsi berbeda). Penyimpanan dibatalkan agar data lama tidak tertimpa.'
+      );
+    }
 
-  if (Array.isArray(options.removedKeys)) {
-    for (const rk of options.removedKeys) {
-      if (typeof rk === 'string' && isAllowedUserStateKey(rk)) {
-        delete nextState[rk];
+    const { state: cleanPatch } = sanitizeIncomingStateMap(options.patch);
+
+    let nextState: Record<string, string>;
+    if (options.mode === 'replace') {
+      nextState = { ...cleanPatch };
+    } else {
+      nextState = { ...existing.state, ...cleanPatch };
+    }
+
+    if (Array.isArray(options.removedKeys)) {
+      for (const rk of options.removedKeys) {
+        if (typeof rk === 'string' && isAllowedUserStateKey(rk)) {
+          delete nextState[rk];
+        }
       }
     }
-  }
 
-  // Re-enforce global total size cap cleanly (drop oldest overflow keys if ever exceeded)
-  const sanitizedFinal = sanitizeIncomingStateMap(nextState).state;
-  const ciphertext = await encryptStateMap(sanitizedFinal, env);
-  const nextVersion = existing.version + 1;
-  const nowIso = new Date().toISOString();
+    // Re-enforce priority-sorted global size cap so critical settings always survive
+    const sanitizedFinal = sanitizeIncomingStateMap(nextState).state;
+    const ciphertext = await encryptStateMap(sanitizedFinal, env);
+    const nextVersion = existing.version + 1;
+    const nowIso = new Date().toISOString();
 
-  const saveRes = await runMysqlOperation<UserStateRecord>(env, async (pool) => {
-    await pool.execute(
-      `INSERT INTO mfx_user_state (user_id, state_ciphertext, state_version, schema_version, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         state_ciphertext = VALUES(state_ciphertext),
-         state_version = state_version + 1,
-         schema_version = VALUES(schema_version),
-         updated_at = VALUES(updated_at)`,
-      [
-        userId,
-        ciphertext,
-        nextVersion,
-        SCHEMA_VERSION,
-        nowIso.slice(0, 23).replace('T', ' '),
-      ]
-    );
+    const saveRes = await runMysqlOperation<UserStateRecord>(env, async (pool) => {
+      await pool.execute(
+        `INSERT INTO mfx_user_state (user_id, state_ciphertext, state_version, schema_version, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           state_ciphertext = VALUES(state_ciphertext),
+           state_version = state_version + 1,
+           schema_version = VALUES(schema_version),
+           updated_at = VALUES(updated_at)`,
+        [
+          userId,
+          ciphertext,
+          nextVersion,
+          SCHEMA_VERSION,
+          nowIso.slice(0, 23).replace('T', ' '),
+        ]
+      );
+      return {
+        state: sanitizedFinal,
+        version: nextVersion,
+        updatedAt: nowIso,
+        dbEngine: 'mysql',
+      };
+    });
+    if (saveRes.usedMysql) return saveRes.value;
+
+    const fallback = await loadFallbackState(env);
+    if (!fallback.userStates || typeof fallback.userStates !== 'object') {
+      fallback.userStates = {};
+    }
+    fallback.userStates[userId] = {
+      user_id: userId,
+      state_ciphertext: ciphertext,
+      state_version: nextVersion,
+      schema_version: SCHEMA_VERSION,
+      updated_at: nowIso,
+    };
+    await saveFallbackState(env);
     return {
       state: sanitizedFinal,
       version: nextVersion,
       updatedAt: nowIso,
-      dbEngine: 'mysql',
+      dbEngine: 'local-fallback',
     };
   });
-  if (saveRes.usedMysql) return saveRes.value;
-
-  const fallback = await loadFallbackState(env);
-  if (!fallback.userStates || typeof fallback.userStates !== 'object') {
-    fallback.userStates = {};
-  }
-  fallback.userStates[userId] = {
-    user_id: userId,
-    state_ciphertext: ciphertext,
-    state_version: nextVersion,
-    schema_version: SCHEMA_VERSION,
-    updated_at: nowIso,
-  };
-  await saveFallbackState(env);
-  return {
-    state: sanitizedFinal,
-    version: nextVersion,
-    updatedAt: nowIso,
-    dbEngine: 'local-fallback',
-  };
 }

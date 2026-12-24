@@ -31,6 +31,7 @@ import {
 } from '../services/serverBridgeService';
 import { isAdminRole } from '../types/auth';
 import type { ChartSettings, NavigationTab } from '../types';
+import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 
 export interface UserPreferences {
   language: 'id' | 'en';
@@ -107,6 +108,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const { user, setUser, logout } = useAuth();
 
   const [prefs, setPrefs] = useState<UserPreferences>(loadUserPreferences);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHydrated = () => {
+      setPrefs(loadUserPreferences());
+    };
+    window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
+    return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'error' } | null>(null);
 

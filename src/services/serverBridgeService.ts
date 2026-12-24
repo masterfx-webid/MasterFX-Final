@@ -44,7 +44,12 @@ const SS_HOST_BRIDGE_PWA_KEY = 'mfx_host_bridge_pwa';
 const SS_LATE_SYNC_RELOADED_KEY = 'mfx_bridge_late_sync_reloaded';
 
 const SYNC_KEY_PREFIXES = ['masterfx_', 'master_scalping_', 'mfx_'];
-const SYNC_EXACT_KEYS = new Set<string>(['smc_mtf_settings', 'pwa_apk_downloaded']);
+const SYNC_EXACT_KEYS = new Set<string>([
+  'smc_mtf_settings',
+  'pwa_apk_downloaded',
+  'market_news_lang_pref',
+  'market_news_region_pref',
+]);
 const EXCLUDED_SYNC_KEYS = new Set<string>([
   LS_ACTIVE_SERVER_IFRAME_KEY,
   'mfx_session',
