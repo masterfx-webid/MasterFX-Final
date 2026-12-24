@@ -1,21 +1,24 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  AlertCircle,
+  ArrowUpRight,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
-  Eye,
-  EyeOff,
-  ExternalLink,
-  KeyRound,
   Loader2,
+  Package,
   Play,
   QrCode,
   RefreshCw,
   Save,
+  Search,
   Server,
   ShoppingBag,
   Sliders,
-  Trash2,
+  TrendingUp,
+  Wallet,
 } from 'lucide-react';
 import { adminVpsShopApi, formatIdr, formatRamLabel, vpsShopApi } from '../../services/vpsShopService';
 import { ProfessionalSelect } from '../ProfessionalSelect';
@@ -31,34 +34,114 @@ interface AdminVpsShopSectionProps {
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
 }
 
-type AdminSubTab = 'api' | 'pricing' | 'orders';
+type AdminSubTab = 'dashboard' | 'pricing' | 'orders';
+type OrderFilter = 'all' | 'active' | 'processing' | 'pending' | 'failed';
 
 const ALL_PERIODS = [1, 3, 6, 9, 12];
 
-function orderStatusMeta(status: VpsOrderStatus): { label: string; cls: string } {
+const PAID_STATUSES = new Set<VpsOrderStatus>([
+  'PAID',
+  'PROVISIONING',
+  'PREPARING',
+  'RUNNING',
+  'PROVISION_FAILED',
+]);
+
+const PROCESSING_STATUSES = new Set<VpsOrderStatus>(['PAID', 'PROVISIONING', 'PREPARING']);
+const FAILED_OR_CLOSED_STATUSES = new Set<VpsOrderStatus>([
+  'PROVISION_FAILED',
+  'CANCELLED',
+  'EXPIRED',
+  'FAILED',
+]);
+
+function orderStatusMeta(status: VpsOrderStatus): { label: string; textCls: string; dotCls: string } {
   switch (status) {
     case 'RUNNING':
-      return { label: 'Aktif', cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' };
-    case 'PREPARING':
+      return {
+        label: 'Aktif',
+        textCls: 'text-emerald-700 dark:text-emerald-400',
+        dotCls: 'bg-emerald-500',
+      };
     case 'PROVISIONING':
-      return { label: status === 'PROVISIONING' ? 'Membuat VM' : 'Menyiapkan', cls: 'bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/30' };
+      return {
+        label: 'Membuat VPS',
+        textCls: 'text-sky-700 dark:text-sky-400',
+        dotCls: 'bg-sky-500',
+      };
+    case 'PREPARING':
+      return {
+        label: 'Menyiapkan',
+        textCls: 'text-sky-700 dark:text-sky-400',
+        dotCls: 'bg-sky-500',
+      };
     case 'PAID':
-      return { label: 'Lunas', cls: 'bg-[#ea580c]/12 text-[#c2410c] dark:text-[#fb923c] border-[#ea580c]/30' };
+      return {
+        label: 'Lunas',
+        textCls: 'text-[#c2410c] dark:text-[#fb923c]',
+        dotCls: 'bg-[#ea580c]',
+      };
     case 'AWAITING_PAYMENT':
-      return { label: 'Menunggu Bayar', cls: 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30' };
+      return {
+        label: 'Menunggu Bayar',
+        textCls: 'text-amber-700 dark:text-amber-400',
+        dotCls: 'bg-amber-500',
+      };
     case 'PROVISION_FAILED':
-      return { label: 'Gagal Buat VPS', cls: 'bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30' };
+      return {
+        label: 'Gagal Buat VPS',
+        textCls: 'text-red-700 dark:text-red-400',
+        dotCls: 'bg-red-500',
+      };
     case 'CANCELLED':
-      return { label: 'Dibatalkan', cls: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300 border-neutral-400/30' };
+      return {
+        label: 'Dibatalkan',
+        textCls: 'text-neutral-600 dark:text-neutral-400',
+        dotCls: 'bg-neutral-400',
+      };
     case 'EXPIRED':
-      return { label: 'Kedaluwarsa', cls: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300 border-neutral-400/30' };
+      return {
+        label: 'Kedaluwarsa',
+        textCls: 'text-neutral-600 dark:text-neutral-400',
+        dotCls: 'bg-neutral-400',
+      };
     default:
-      return { label: 'Gagal', cls: 'bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30' };
+      return {
+        label: 'Gagal',
+        textCls: 'text-red-700 dark:text-red-400',
+        dotCls: 'bg-red-500',
+      };
   }
 }
 
+function calcOrderProfit(order: VpsShopOrder): number {
+  const cost = Math.max(0, Number(order.baseMonthlyIdr || 0) * Math.max(1, Number(order.periods || 1)));
+  const revenue = Math.max(0, Number(order.totalAmountIdr || 0));
+  return Math.max(0, revenue - cost);
+}
+
+function formatShortDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function calcPreviewPrice(basePriceIdr: number, cfg: VpsShopAdminConfig, override?: VpsShopPlanOverride): number {
+  if (override?.customPriceIdr && override.customPriceIdr > 0) {
+    return Math.round(override.customPriceIdr);
+  }
+  const pct = Number.isFinite(cfg.markupPercent) ? Math.max(0, cfg.markupPercent) : 0;
+  const flat = Number.isFinite(cfg.markupFlatIdr) ? Math.max(0, cfg.markupFlatIdr) : 0;
+  return Math.max(0, Math.round(basePriceIdr * (1 + pct / 100) + flat));
+}
+
 export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNotify }) => {
-  const [subTab, setSubTab] = useState<AdminSubTab>('api');
+  const [subTab, setSubTab] = useState<AdminSubTab>('dashboard');
   const [config, setConfig] = useState<VpsShopAdminConfig | null>(null);
   const [plans, setPlans] = useState<VpsCatalogPlan[]>([]);
   const [locations, setLocations] = useState<Array<{ key: string; name: string }>>([]);
@@ -69,15 +152,9 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
   const [testingTk, setTestingTk] = useState(false);
   const [testingPq, setTestingPq] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
-
-  // Secret inputs (never prefilled with actual secrets)
-  const [tkKeyInput, setTkKeyInput] = useState('');
-  const [pqKeyInput, setPqKeyInput] = useState('');
-  const [pqWebhookInput, setPqWebhookInput] = useState('');
-  const [showTkKey, setShowTkKey] = useState(false);
-  const [showPqKey, setShowPqKey] = useState(false);
-  const [showPqWebhook, setShowPqWebhook] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
 
   const loadAll = useCallback(async (refreshCatalog = false) => {
     setLoading(true);
@@ -95,7 +172,7 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
       }
       setOrders(ordRes.orders);
     } catch (err: any) {
-      onNotify(err?.message || 'Gagal memuat pengaturan VPS Shop.', 'error');
+      onNotify(err?.message || 'Gagal memuat dashboard penjualan VPS.', 'error');
     } finally {
       setLoading(false);
     }
@@ -105,11 +182,133 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
     void loadAll(false);
   }, [loadAll]);
 
-  const handleSave = async (clearFlags?: {
-    clearTokenkodingApiKey?: boolean;
-    clearPayqrisApiKey?: boolean;
-    clearPayqrisWebhookSecret?: boolean;
-  }) => {
+  const metrics = useMemo(() => {
+    let grossRevenue = 0;
+    let totalProfit = 0;
+    let paidCount = 0;
+    let activeCount = 0;
+    let processingCount = 0;
+    let pendingCount = 0;
+    let pendingAmount = 0;
+    let failedCount = 0;
+    const planStats = new Map<string, { planKey: string; label: string; count: number; revenue: number }>();
+
+    for (const order of orders) {
+      if (PAID_STATUSES.has(order.status)) {
+        const paid = Number(order.payAmountIdr || order.totalAmountIdr || 0);
+        grossRevenue += paid;
+        totalProfit += calcOrderProfit(order);
+        paidCount += 1;
+
+        const key = order.planKey.toLowerCase();
+        const current = planStats.get(key) || {
+          planKey: order.planKey.toUpperCase(),
+          label: order.planDisplayName || order.planKey.toUpperCase(),
+          count: 0,
+          revenue: 0,
+        };
+        current.count += 1;
+        current.revenue += paid;
+        planStats.set(key, current);
+      }
+
+      if (order.status === 'RUNNING') activeCount += 1;
+      else if (PROCESSING_STATUSES.has(order.status)) processingCount += 1;
+      else if (order.status === 'AWAITING_PAYMENT') {
+        pendingCount += 1;
+        pendingAmount += Number(order.payAmountIdr || order.totalAmountIdr || 0);
+      } else if (FAILED_OR_CLOSED_STATUSES.has(order.status)) {
+        failedCount += 1;
+      }
+    }
+
+    const totalOrders = orders.length;
+    const marginPercent = grossRevenue > 0 ? Math.round((totalProfit / grossRevenue) * 100) : 0;
+    const avgOrderValue = paidCount > 0 ? Math.round(grossRevenue / paidCount) : 0;
+    const conversionRate = totalOrders > 0 ? Math.round((paidCount / totalOrders) * 100) : 0;
+    const topPlans = Array.from(planStats.values())
+      .sort((a, b) => b.revenue - a.revenue || b.count - a.count)
+      .slice(0, 5);
+
+    return {
+      totalOrders,
+      paidCount,
+      grossRevenue,
+      totalProfit,
+      marginPercent,
+      avgOrderValue,
+      conversionRate,
+      activeCount,
+      processingCount,
+      pendingCount,
+      pendingAmount,
+      failedCount,
+      topPlans,
+    };
+  }, [orders]);
+
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
+    return orders.filter((order) => {
+      if (orderFilter === 'active' && order.status !== 'RUNNING') return false;
+      if (orderFilter === 'processing' && !PROCESSING_STATUSES.has(order.status)) return false;
+      if (orderFilter === 'pending' && order.status !== 'AWAITING_PAYMENT') return false;
+      if (orderFilter === 'failed' && !FAILED_OR_CLOSED_STATUSES.has(order.status)) return false;
+
+      if (!q) return true;
+      return (
+        order.id.toLowerCase().includes(q) ||
+        order.vpsName.toLowerCase().includes(q) ||
+        order.planKey.toLowerCase().includes(q) ||
+        order.planDisplayName.toLowerCase().includes(q) ||
+        order.userEmail.toLowerCase().includes(q) ||
+        order.userName.toLowerCase().includes(q)
+      );
+    });
+  }, [orders, orderFilter, orderSearch]);
+
+  const recentOrders = useMemo(() => orders.slice(0, 5), [orders]);
+
+  const activeCatalogCount = useMemo(() => {
+    if (!config) return 0;
+    return plans.filter((p) => {
+      const ov = config.planOverrides[p.key];
+      return ov ? ov.enabled : p.enabled;
+    }).length;
+  }, [plans, config]);
+
+  const updateLocalConfig = <K extends keyof VpsShopAdminConfig>(key: K, value: VpsShopAdminConfig[K]) => {
+    setConfig((prev) => (prev ? { ...prev, [key]: value } : prev));
+  };
+
+  const updatePlanOverride = (planKey: string, patch: Partial<VpsShopPlanOverride>) => {
+    setConfig((prev) => {
+      if (!prev) return prev;
+      const existing = prev.planOverrides[planKey] || { enabled: true };
+      return {
+        ...prev,
+        planOverrides: {
+          ...prev.planOverrides,
+          [planKey]: { ...existing, ...patch },
+        },
+      };
+    });
+  };
+
+  const togglePeriod = (period: number) => {
+    if (!config) return;
+    const exists = config.allowedPeriods.includes(period);
+    const next = exists
+      ? config.allowedPeriods.filter((p) => p !== period)
+      : [...config.allowedPeriods, period].sort((a, b) => a - b);
+    if (next.length === 0) {
+      onNotify('Minimal harus ada 1 pilihan durasi langganan.', 'error');
+      return;
+    }
+    updateLocalConfig('allowedPeriods', next);
+  };
+
+  const handleSave = async () => {
     if (!config) return;
     setSaving(true);
     try {
@@ -127,123 +326,125 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
         defaultOs: config.defaultOs,
         defaultTemplate: config.defaultTemplate,
         planOverrides: config.planOverrides,
-        ...(tkKeyInput.trim() ? { tokenkodingApiKey: tkKeyInput.trim() } : {}),
-        ...(pqKeyInput.trim() ? { payqrisApiKey: pqKeyInput.trim() } : {}),
-        ...(pqWebhookInput.trim() ? { payqrisWebhookSecret: pqWebhookInput.trim() } : {}),
-        ...(clearFlags || {}),
       });
       setConfig(res.config);
-      setTkKeyInput('');
-      setPqKeyInput('');
-      setPqWebhookInput('');
-      onNotify('Pengaturan Beli VPS & QRIS berhasil disimpan.', 'success');
-      // Refresh catalog preview so calculated prices reflect latest markup/overrides
-      const catRes = await vpsShopApi.getCatalog({ includeAll: true }).catch(() => null);
-      if (catRes) setPlans(catRes.plans);
+      onNotify('Pengaturan penjualan VPS berhasil disimpan.', 'success');
+      void vpsShopApi
+        .getCatalog({ includeAll: true, refresh: true })
+        .then((cat) => setPlans(cat.plans))
+        .catch(() => {});
     } catch (err: any) {
-      onNotify(err?.message || 'Gagal menyimpan pengaturan VPS Shop.', 'error');
+      onNotify(err?.message || 'Gagal menyimpan pengaturan VPS.', 'error');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleTestTk = async () => {
+  const handleTestTokenKoding = async () => {
     setTestingTk(true);
     try {
-      const res = await adminVpsShopApi.testTokenKoding(tkKeyInput.trim() || undefined);
+      const res = await adminVpsShopApi.testTokenKoding();
       onNotify(res.message, 'success');
     } catch (err: any) {
-      onNotify(err?.message || 'Tes koneksi TokenKoding gagal.', 'error');
+      onNotify(err?.message || 'Koneksi penyedia VPS gagal.', 'error');
     } finally {
       setTestingTk(false);
     }
   };
 
-  const handleTestPq = async () => {
+  const handleTestPayqris = async () => {
     setTestingPq(true);
     try {
-      const res = await adminVpsShopApi.testPayqris(pqKeyInput.trim() || undefined);
+      const res = await adminVpsShopApi.testPayqris();
       onNotify(res.message, 'success');
     } catch (err: any) {
-      onNotify(err?.message || 'Tes koneksi PayQRIS gagal.', 'error');
+      onNotify(err?.message || 'Koneksi gateway QRIS gagal.', 'error');
     } finally {
       setTestingPq(false);
     }
   };
 
-  const updatePlanOverride = (planKey: string, patch: Partial<VpsShopPlanOverride>) => {
-    if (!config) return;
-    const prev: VpsShopPlanOverride = config.planOverrides[planKey] || { enabled: true };
-    setConfig({
-      ...config,
-      planOverrides: {
-        ...config.planOverrides,
-        [planKey]: {
-          ...prev,
-          ...patch,
-        },
-      },
-    });
-  };
-
-  const handleTogglePeriod = (p: number) => {
-    if (!config) return;
-    const exists = config.allowedPeriods.includes(p);
-    let next = exists
-      ? config.allowedPeriods.filter((x) => x !== p)
-      : [...config.allowedPeriods, p].sort((a, b) => a - b);
-    if (next.length === 0) next = [1];
-    setConfig({ ...config, allowedPeriods: next });
-  };
-
-  const handleOrderAction = async (orderId: string, action: 'sync' | 'provision') => {
+  const handleSyncOrder = async (orderId: string) => {
     setBusyOrderId(orderId);
     try {
-      const res =
-        action === 'sync'
-          ? await adminVpsShopApi.syncOrder(orderId)
-          : await adminVpsShopApi.provisionOrder(orderId);
+      const res = await adminVpsShopApi.syncOrder(orderId);
       setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
-      onNotify(
-        action === 'sync' ? 'Status pesanan diperbarui.' : 'Proses pembuatan VPS dijalankan.',
-        'success'
-      );
+      onNotify(`Status pesanan diperbarui: ${orderStatusMeta(res.order.status).label}`, 'success');
     } catch (err: any) {
-      onNotify(err?.message || 'Aksi pesanan gagal.', 'error');
+      onNotify(err?.message || 'Gagal sinkronisasi status pesanan.', 'error');
     } finally {
       setBusyOrderId(null);
     }
   };
 
+  const handleProvisionOrder = async (orderId: string) => {
+    setBusyOrderId(orderId);
+    try {
+      const res = await adminVpsShopApi.provisionOrder(orderId);
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+      onNotify('Proses pembuatan VPS telah dimulai.', 'success');
+    } catch (err: any) {
+      onNotify(err?.message || 'Gagal memulai pembuatan VPS.', 'error');
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const copyWebhookUrl = () => {
+    if (!config?.webhookUrlHint) return;
+    navigator.clipboard?.writeText(config.webhookUrlHint).catch(() => {});
+    setCopiedWebhook(true);
+    setTimeout(() => setCopiedWebhook(false), 1800);
+  };
+
   const inputCls =
-    'h-9 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/80 dark:bg-[#1e222d]/80 text-xs text-[#131722] dark:text-[#e5e5e5] outline-none focus:border-[#ea580c]';
+    'w-full h-9 px-3 rounded-lg text-xs bg-neutral-50 dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] focus:border-[#ea580c] outline-none transition-colors';
 
   if (loading && !config) {
     return (
-      <div className="rounded-2xl fintech-card p-10 text-center text-xs text-neutral-500 flex items-center justify-center gap-2">
+      <div className="fintech-card rounded-2xl p-10 flex items-center justify-center gap-2.5 text-xs text-neutral-500 dark:text-neutral-400">
         <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" />
-        <span>Memuat pengaturan Beli VPS &amp; QRIS...</span>
+        <span>Memuat ringkasan penjualan VPS...</span>
       </div>
     );
   }
 
-  if (!config) return null;
+  if (!config) {
+    return (
+      <div className="fintech-card rounded-2xl p-8 flex flex-col items-center justify-center gap-3 text-center">
+        <AlertCircle className="w-6 h-6 text-red-500" />
+        <div className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+          Data dashboard penjualan VPS belum dapat dimuat.
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadAll(false)}
+          className="h-9 px-4 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-semibold text-[#131722] dark:text-white hover:border-[#ea580c] cursor-pointer transition-colors"
+        >
+          Coba Lagi
+        </button>
+      </div>
+    );
+  }
 
-  const previewSellPrice = (plan: VpsCatalogPlan) => {
-    const ov = config.planOverrides[plan.key];
-    if (ov?.customPriceIdr && ov.customPriceIdr >= 100) return Math.round(ov.customPriceIdr);
-    const raw = plan.basePriceIdr * (1 + (config.markupPercent || 0) / 100) + (config.markupFlatIdr || 0);
-    return Math.max(100, Math.ceil(raw / 100) * 100);
-  };
+  const totalBarDenom = Math.max(1, metrics.totalOrders);
+  const distributionSegments = [
+    { key: 'active', label: 'Aktif', count: metrics.activeCount, barCls: 'bg-emerald-500' },
+    { key: 'processing', label: 'Diproses', count: metrics.processingCount, barCls: 'bg-sky-500' },
+    { key: 'pending', label: 'Menunggu', count: metrics.pendingCount, barCls: 'bg-amber-500' },
+    { key: 'failed', label: 'Gagal / Batal', count: metrics.failedCount, barCls: 'bg-neutral-400 dark:bg-neutral-600' },
+  ];
+
+  const allServicesReady = config.hasTokenkodingApiKey && config.hasPayqrisApiKey;
 
   return (
     <div className="space-y-4">
-      {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-full border border-neutral-200 dark:border-[#2a2e39] bg-neutral-100/80 dark:bg-[#1e222d]">
+      {/* Top Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="inline-flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-[#1e222d] border border-neutral-200/80 dark:border-[#2a2e39] self-start">
           {(
             [
-              { key: 'api', label: 'API & QRIS', icon: KeyRound },
+              { key: 'dashboard', label: 'Ringkasan', icon: Activity },
               { key: 'pricing', label: 'Harga & Paket', icon: Sliders },
               { key: 'orders', label: `Pesanan (${orders.length})`, icon: ShoppingBag },
             ] as const
@@ -255,419 +456,632 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
                 key={t.key}
                 type="button"
                 onClick={() => setSubTab(t.key)}
-                className={`h-8 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                   active
-                    ? 'bg-[#ea580c] text-white'
-                    : 'text-neutral-600 dark:text-neutral-300 hover:text-[#131722] dark:hover:text-white'
+                    ? 'bg-white dark:bg-[#131722] text-[#131722] dark:text-white border border-neutral-200/90 dark:border-[#2a2e39]'
+                    : 'text-neutral-600 dark:text-neutral-400 hover:text-[#131722] dark:hover:text-white border border-transparent'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{t.label}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={() => void loadAll(true)}
-            className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[#ea580c]"
+            onClick={() => updateLocalConfig('enabled', !config.enabled)}
+            className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              config.enabled
+                ? 'border-emerald-500/35 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/5'
+                : 'border-neutral-300 dark:border-[#2a2e39] text-neutral-600 dark:text-neutral-400 hover:border-neutral-400'
+            }`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Sync Katalog</span>
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                config.enabled ? 'bg-emerald-500' : 'bg-neutral-400'
+              }`}
+            />
+            <span>{config.enabled ? 'Toko Aktif' : 'Toko Nonaktif'}</span>
           </button>
-          {subTab !== 'orders' && (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleSave()}
-              className="h-9 px-4 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-            >
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              <span>Simpan Pengaturan</span>
-            </button>
-          )}
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadAll(true)}
+            aria-label="Segarkan data penjualan"
+            className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-semibold text-neutral-700 dark:text-neutral-300 hover:border-[#ea580c] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Segarkan</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSave()}
+            className="h-9 px-3.5 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
+          >
+            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Save className="w-3.5 h-3.5 shrink-0" />}
+            <span>{saving ? 'Menyimpan...' : 'Simpan'}</span>
+          </button>
         </div>
       </div>
 
-      {/* STATUS STRIP */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="rounded-xl fintech-card p-3.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <ShoppingBag className="w-4 h-4 text-[#ea580c] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[10.5px] text-neutral-500">Status Toko VPS</div>
-              <div className="text-xs font-bold truncate">{config.enabled ? 'Aktif untuk User' : 'Nonaktif'}</div>
-            </div>
-          </div>
-          <span className={`w-2.5 h-2.5 rounded-full ${config.enabled ? 'bg-emerald-500' : 'bg-neutral-400'}`} />
-        </div>
-        <div className="rounded-xl fintech-card p-3.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Server className="w-4 h-4 text-[#ea580c] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[10.5px] text-neutral-500">TokenKoding API</div>
-              <div className="text-xs font-bold truncate">
-                {config.hasTokenkodingApiKey ? `Terhubung (${config.tokenkodingSource})` : 'Belum diatur'}
-              </div>
-            </div>
-          </div>
-          <span className={`w-2.5 h-2.5 rounded-full ${config.hasTokenkodingApiKey ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-        </div>
-        <div className="rounded-xl fintech-card p-3.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <QrCode className="w-4 h-4 text-[#ea580c] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[10.5px] text-neutral-500">PayQRIS Gateway</div>
-              <div className="text-xs font-bold truncate">
-                {config.hasPayqrisApiKey ? `Siap (${config.payqrisSource})` : 'Belum diatur'}
-              </div>
-            </div>
-          </div>
-          <span className={`w-2.5 h-2.5 rounded-full ${config.hasPayqrisApiKey ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-        </div>
-      </div>
-
-      {/* TAB 1: API & QRIS */}
-      {subTab === 'api' && (
+      {/* =========================== DASHBOARD TAB =========================== */}
+      {subTab === 'dashboard' && (
         <div className="space-y-4">
-          <div className="rounded-2xl fintech-card p-4 sm:p-5 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold">Pengaturan Umum Toko VPS</h3>
-                <p className="text-[11px] text-neutral-500">
-                  Kontrol visibilitas menu Beli VPS, pemrosesan otomatis, dan teks tampilan.
-                </p>
+          {/* KPI Summary Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="fintech-card rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                <span>Total Pendapatan</span>
+                <Wallet className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
               </div>
-              <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={config.enabled}
-                  onChange={(e) => setConfig({ ...config, enabled: e.target.checked })}
-                  className="accent-[#ea580c] w-4 h-4"
-                />
-                <span>Aktif</span>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] text-neutral-500 mb-1">Judul Halaman</label>
-                <input
-                  type="text"
-                  value={config.title}
-                  onChange={(e) => setConfig({ ...config, title: e.target.value })}
-                  className={`${inputCls} w-full`}
-                />
+              <div className="mt-2 text-lg sm:text-xl font-extrabold font-mono-num tabular-nums tracking-tight text-[#131722] dark:text-white truncate">
+                {formatIdr(metrics.grossRevenue)}
               </div>
-              <div>
-                <label className="block text-[11px] text-neutral-500 mb-1">Subjudul</label>
-                <input
-                  type="text"
-                  value={config.subtitle}
-                  onChange={(e) => setConfig({ ...config, subtitle: e.target.value })}
-                  className={`${inputCls} w-full`}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] text-neutral-500 mb-1">Catatan Layanan</label>
-                <input
-                  type="text"
-                  value={config.supportNote}
-                  onChange={(e) => setConfig({ ...config, supportNote: e.target.value })}
-                  className={`${inputCls} w-full`}
-                />
+              <div className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums truncate">
+                {metrics.paidCount} lunas · rata-rata {formatIdr(metrics.avgOrderValue)}
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-4 pt-1 text-xs">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={config.autoProvision}
-                  onChange={(e) => setConfig({ ...config, autoProvision: e.target.checked })}
-                  className="accent-[#ea580c]"
-                />
-                <span>Auto-buat VPS saat QRIS Lunas</span>
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={config.allowCustomTemplate}
-                  onChange={(e) => setConfig({ ...config, allowCustomTemplate: e.target.checked })}
-                  className="accent-[#ea580c]"
-                />
-                <span>Izinkan Template Aplikasi Otomatis</span>
-              </label>
+            <div className="fintech-card rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                <span>Estimasi Profit</span>
+                <TrendingUp className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              </div>
+              <div className="mt-2 text-lg sm:text-xl font-extrabold font-mono-num tabular-nums tracking-tight text-emerald-700 dark:text-emerald-400 truncate">
+                {formatIdr(metrics.totalProfit)}
+              </div>
+              <div className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums truncate">
+                Margin bersih {metrics.marginPercent}% · konversi {metrics.conversionRate}%
+              </div>
+            </div>
+
+            <div className="fintech-card rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                <span>VPS Aktif</span>
+                <Server className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+              </div>
+              <div className="mt-2 text-lg sm:text-xl font-extrabold font-mono-num tabular-nums tracking-tight text-[#131722] dark:text-white">
+                {metrics.activeCount}
+              </div>
+              <div className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums truncate">
+                {metrics.processingCount} diproses · {activeCatalogCount} paket tampil
+              </div>
+            </div>
+
+            <div className="fintech-card rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                <span>Menunggu Bayar</span>
+                <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              </div>
+              <div className="mt-2 text-lg sm:text-xl font-extrabold font-mono-num tabular-nums tracking-tight text-[#131722] dark:text-white">
+                {metrics.pendingCount}
+              </div>
+              <div className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums truncate">
+                Potensi {formatIdr(metrics.pendingAmount)}
+              </div>
             </div>
           </div>
 
-          {/* TokenKoding API Key */}
-          <div className="rounded-2xl fintech-card p-4 sm:p-5 space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold flex items-center gap-2">
-                  <Server className="w-4 h-4 text-[#ea580c]" />
-                  <span>TokenKoding VPS API</span>
-                </h3>
-                <p className="text-[11px] text-neutral-500 mt-0.5">
-                  Wajib REST API Key dengan scope <span className="font-mono font-semibold">infra:manage</span>. Disimpan terenkripsi di server.
-                </p>
-              </div>
-              <a
-                href="https://tokenkoding.id/docs/vps"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[11px] font-semibold text-[#ea580c] inline-flex items-center gap-1 shrink-0"
-              >
-                <span>Docs</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            </div>
-
-            {config.hasTokenkodingApiKey && (
-              <div className="text-[11px] px-3 py-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
-                <span className="font-mono truncate">
-                  Tersimpan ({config.tokenkodingSource}): {config.tokenkodingApiKeyMasked}
-                </span>
-                {config.tokenkodingSource === 'admin' && (
-                  <button
-                    type="button"
-                    onClick={() => void handleSave({ clearTokenkodingApiKey: true })}
-                    className="text-red-600 dark:text-red-400 inline-flex items-center gap-1 cursor-pointer shrink-0 font-semibold"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>Hapus</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1">
-                <input
-                  type={showTkKey ? 'text' : 'password'}
-                  value={tkKeyInput}
-                  onChange={(e) => setTkKeyInput(e.target.value)}
-                  placeholder={config.hasTokenkodingApiKey ? 'Masukkan key baru untuk mengganti...' : 'ak_xxxxxxxxxxxxxxxx'}
-                  className={`${inputCls} w-full pr-9 font-mono`}
-                />
+          {/* Analytics Row: Status Distribution & Top Plans */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-7 fintech-card rounded-xl p-4 flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[#131722] dark:text-white">Distribusi Status Pesanan</h3>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    Ringkasan seluruh {metrics.totalOrders} pesanan VPS yang tercatat.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setShowTkKey((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 cursor-pointer"
+                  onClick={() => setSubTab('orders')}
+                  className="text-xs font-semibold text-[#ea580c] hover:text-[#c2410c] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  {showTkKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span>Lihat semua</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <button
-                type="button"
-                disabled={testingTk}
-                onClick={() => void handleTestTk()}
-                className="h-9 px-3.5 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:border-[#ea580c] shrink-0"
-              >
-                {testingTk ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                <span>Tes Koneksi</span>
-              </button>
-            </div>
-          </div>
 
-          {/* PayQRIS API Key & Webhook Secret */}
-          <div className="rounded-2xl fintech-card p-4 sm:p-5 space-y-3">
-            <div>
-              <h3 className="text-sm font-bold flex items-center gap-2">
-                <QrCode className="w-4 h-4 text-[#ea580c]" />
-                <span>PayQRIS Payment Gateway</span>
-              </h3>
-              <p className="text-[11px] text-neutral-500 mt-0.5">
-                Digunakan untuk membuat invoice QRIS dinamis dan memverifikasi pembayaran otomatis.
-              </p>
-            </div>
-
-            {config.hasPayqrisApiKey && (
-              <div className="text-[11px] px-3 py-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
-                <span className="font-mono truncate">
-                  API Key ({config.payqrisSource}): {config.payqrisApiKeyMasked}
-                </span>
-                {config.payqrisSource === 'admin' && (
-                  <button
-                    type="button"
-                    onClick={() => void handleSave({ clearPayqrisApiKey: true })}
-                    className="text-red-600 dark:text-red-400 inline-flex items-center gap-1 cursor-pointer shrink-0 font-semibold"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>Hapus</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1">
-                <input
-                  type={showPqKey ? 'text' : 'password'}
-                  value={pqKeyInput}
-                  onChange={(e) => setPqKeyInput(e.target.value)}
-                  placeholder={config.hasPayqrisApiKey ? 'Masukkan PayQRIS API Key baru...' : 'PayQRIS API Key'}
-                  className={`${inputCls} w-full pr-9 font-mono`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPqKey((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 cursor-pointer"
-                >
-                  {showPqKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                </button>
-              </div>
-              <button
-                type="button"
-                disabled={testingPq}
-                onClick={() => void handleTestPq()}
-                className="h-9 px-3.5 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:border-[#ea580c] shrink-0"
-              >
-                {testingPq ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                <span>Tes QRIS</span>
-              </button>
-            </div>
-
-            <div className="pt-1 space-y-2">
-              <label className="block text-[11px] text-neutral-500">
-                Webhook Secret PayQRIS (opsional, untuk verifikasi instan HMAC-SHA256)
-              </label>
-              {config.hasPayqrisWebhookSecret && (
-                <div className="text-[11px] px-3 py-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
-                  <span className="font-mono truncate">
-                    Secret ({config.payqrisWebhookSource}): {config.payqrisWebhookSecretMasked}
-                  </span>
-                  {config.payqrisWebhookSource === 'admin' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleSave({ clearPayqrisWebhookSecret: true })}
-                      className="text-red-600 dark:text-red-400 inline-flex items-center gap-1 cursor-pointer shrink-0 font-semibold"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Hapus</span>
-                    </button>
-                  )}
+              {metrics.totalOrders > 0 ? (
+                <div className="space-y-3">
+                  <div className="h-2.5 w-full rounded-full bg-neutral-100 dark:bg-[#1e222d] overflow-hidden flex">
+                    {distributionSegments.map((seg) =>
+                      seg.count > 0 ? (
+                        <div
+                          key={seg.key}
+                          className={`${seg.barCls} h-full transition-all`}
+                          style={{ width: `${(seg.count / totalBarDenom) * 100}%` }}
+                          title={`${seg.label}: ${seg.count}`}
+                        />
+                      ) : null
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                    {distributionSegments.map((seg) => {
+                      const pct = Math.round((seg.count / totalBarDenom) * 100);
+                      return (
+                        <div key={seg.key} className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${seg.barCls}`} />
+                            <span className="truncate">{seg.label}</span>
+                          </div>
+                          <div className="mt-1 text-sm font-bold font-mono-num tabular-nums text-[#131722] dark:text-white">
+                            {seg.count}{' '}
+                            <span className="text-[11px] font-medium text-neutral-400">({pct}%)</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="py-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                  Belum ada pesanan VPS masuk. Distribusi penjualan akan tampil otomatis setelah transaksi pertama.
                 </div>
               )}
-              <div className="relative">
-                <input
-                  type={showPqWebhook ? 'text' : 'password'}
-                  value={pqWebhookInput}
-                  onChange={(e) => setPqWebhookInput(e.target.value)}
-                  placeholder={config.hasPayqrisWebhookSecret ? 'Masukkan webhook secret baru...' : 'whsec_...'}
-                  className={`${inputCls} w-full pr-9 font-mono`}
-                />
+            </div>
+
+            <div className="lg:col-span-5 fintech-card rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#131722] dark:text-white flex items-center gap-1.5">
+                  <Package className="w-4 h-4 text-[#ea580c]" />
+                  Paket Terlaris
+                </h3>
                 <button
                   type="button"
-                  onClick={() => setShowPqWebhook((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 cursor-pointer"
+                  onClick={() => setSubTab('pricing')}
+                  className="text-xs font-semibold text-[#ea580c] hover:text-[#c2410c] cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  {showPqWebhook ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  Atur harga
                 </button>
               </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500 pt-1">
-                <span className="font-mono truncate">Webhook URL: {config.webhookUrlHint}</span>
+
+              {metrics.topPlans.length > 0 ? (
+                <div className="divide-y divide-neutral-200/80 dark:divide-[#2a2e39]">
+                  {metrics.topPlans.map((item) => {
+                    const share =
+                      metrics.grossRevenue > 0
+                        ? Math.round((item.revenue / metrics.grossRevenue) * 100)
+                        : 0;
+                    return (
+                      <div key={item.planKey} className="py-2.5 first:pt-1 last:pb-0 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0 truncate">
+                            <span className="font-bold text-[#131722] dark:text-white">{item.planKey}</span>
+                            <span className="text-neutral-400 mx-1.5">·</span>
+                            <span className="text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums">
+                              {item.count} terjual
+                            </span>
+                          </div>
+                          <span className="font-mono-num tabular-nums font-semibold text-[#131722] dark:text-white shrink-0">
+                            {formatIdr(item.revenue)}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-neutral-100 dark:bg-[#1e222d] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#ea580c]"
+                            style={{ width: `${Math.max(4, share)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="py-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                  Belum ada data penjualan paket.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Recent Transactions */}
+          <div className="fintech-card rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200/80 dark:border-[#2a2e39] flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#131722] dark:text-white">Transaksi Terbaru</h3>
+              {orders.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(config.webhookUrlHint).catch(() => {});
-                    setCopiedWebhook(true);
-                    setTimeout(() => setCopiedWebhook(false), 1800);
-                  }}
-                  className="inline-flex items-center gap-1 text-[#ea580c] font-semibold cursor-pointer shrink-0"
+                  onClick={() => setSubTab('orders')}
+                  className="text-xs font-semibold text-[#ea580c] hover:text-[#c2410c] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  {copiedWebhook ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedWebhook ? 'Disalin' : 'Salin'}</span>
+                  <span>Kelola pesanan</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
+              )}
+            </div>
+
+            {recentOrders.length === 0 ? (
+              <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                Belum ada transaksi VPS.
               </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left min-w-[640px]">
+                  <thead className="bg-neutral-50 dark:bg-[#1e222d]/60 border-b border-neutral-200/80 dark:border-[#2a2e39] text-[10.5px] uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                    <tr>
+                      <th className="py-2.5 px-4 font-semibold">Pelanggan</th>
+                      <th className="py-2.5 px-3 font-semibold">Paket & Hostname</th>
+                      <th className="py-2.5 px-3 font-semibold">Status</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Total Bayar</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Waktu</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200/70 dark:divide-[#2a2e39]">
+                    {recentOrders.map((order) => {
+                      const meta = orderStatusMeta(order.status);
+                      return (
+                        <tr key={order.id} className="hover:bg-neutral-50/70 dark:hover:bg-[#1e222d]/35 transition-colors">
+                          <td className="py-2.5 px-4">
+                            <div className="font-semibold text-[#131722] dark:text-white truncate max-w-[180px]">
+                              {order.userName || 'User'}
+                            </div>
+                            <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate max-w-[180px]">
+                              {order.userEmail}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-[#131722] dark:text-white">
+                              {order.planKey.toUpperCase()}
+                              <span className="text-neutral-400 mx-1.5">·</span>
+                              <span className="font-normal text-neutral-500 dark:text-neutral-400">
+                                {order.periods} bln
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400 truncate max-w-[180px]">
+                              {order.vpsName}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className={`inline-flex items-center gap-1.5 font-semibold whitespace-nowrap ${meta.textCls}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotCls}`} />
+                              {meta.label}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono-num tabular-nums font-semibold text-[#131722] dark:text-white whitespace-nowrap">
+                            {formatIdr(order.payAmountIdr)}
+                          </td>
+                          <td className="py-2.5 px-4 text-right text-[11px] text-neutral-500 dark:text-neutral-400 whitespace-nowrap font-mono-num tabular-nums">
+                            {formatShortDate(order.createdAt)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Store Settings + Service Health (NO API Keys) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-7 fintech-card rounded-xl p-4 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[#131722] dark:text-white">Pengaturan Toko</h3>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    Atur tampilan katalog dan alur pemesanan otomatis VPS.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                    Judul Halaman
+                  </label>
+                  <input
+                    type="text"
+                    value={config.title}
+                    onChange={(e) => updateLocalConfig('title', e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                    Catatan Bantuan
+                  </label>
+                  <input
+                    type="text"
+                    value={config.supportNote}
+                    onChange={(e) => updateLocalConfig('supportNote', e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                    Deskripsi Singkat
+                  </label>
+                  <input
+                    type="text"
+                    value={config.subtitle}
+                    onChange={(e) => updateLocalConfig('subtitle', e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <label className="flex items-start gap-2.5 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={config.autoProvision}
+                    onChange={(e) => updateLocalConfig('autoProvision', e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-[#ea580c] shrink-0"
+                  />
+                  <span>
+                    <span className="font-semibold text-[#131722] dark:text-white block">
+                      Auto-buat VPS saat Lunas
+                    </span>
+                    <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Server dibuat otomatis setelah QRIS terverifikasi.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={config.allowCustomTemplate}
+                    onChange={(e) => updateLocalConfig('allowCustomTemplate', e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-[#ea580c] shrink-0"
+                  />
+                  <span>
+                    <span className="font-semibold text-[#131722] dark:text-white block">
+                      Template Aplikasi Otomatis
+                    </span>
+                    <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Izinkan pembeli memilih preset aplikasi saat checkout.
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              <div className="pt-3 border-t border-neutral-200/80 dark:border-[#2a2e39] space-y-1.5">
+                <div className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300">
+                  URL Webhook Pembayaran QRIS
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={config.webhookUrlHint}
+                    className={`${inputCls} font-mono text-[11px]`}
+                  />
+                  <button
+                    type="button"
+                    onClick={copyWebhookUrl}
+                    aria-label="Salin URL webhook"
+                    className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-semibold text-neutral-700 dark:text-neutral-300 hover:border-[#ea580c] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    {copiedWebhook ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedWebhook ? 'Disalin' : 'Salin'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 fintech-card rounded-xl p-4 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-[#131722] dark:text-white">Status Layanan</h3>
+                  <span
+                    className={`text-[11px] font-semibold inline-flex items-center gap-1.5 ${
+                      allServicesReady
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        allServicesReady ? 'bg-emerald-500' : 'bg-amber-500'
+                      }`}
+                    />
+                    {allServicesReady ? 'Siap Berjualan' : 'Perlu Konfigurasi'}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Kredensial layanan dikelola secara aman di server dan tidak ditampilkan pada panel admin.
+                </p>
+
+                <div className="divide-y divide-neutral-200/80 dark:divide-[#2a2e39]">
+                  <div className="py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Server className="w-4 h-4 text-[#ea580c] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#131722] dark:text-white truncate">
+                          Penyedia VPS (TokenKoding)
+                        </div>
+                        <div
+                          className={`text-[11px] font-medium ${
+                            config.hasTokenkodingApiKey
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {config.hasTokenkodingApiKey ? 'Terhubung di server' : 'Belum tersedia di server'}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={testingTk || !config.hasTokenkodingApiKey}
+                      onClick={() => void handleTestTokenKoding()}
+                      className="h-8 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-[11px] font-semibold text-[#131722] dark:text-white hover:border-[#ea580c] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer disabled:opacity-50 transition-colors"
+                    >
+                      {testingTk ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#ea580c]" />
+                      )}
+                      <span>Tes</span>
+                    </button>
+                  </div>
+
+                  <div className="py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <QrCode className="w-4 h-4 text-[#ea580c] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#131722] dark:text-white truncate">
+                          Pembayaran QRIS (PayQRIS)
+                        </div>
+                        <div
+                          className={`text-[11px] font-medium ${
+                            config.hasPayqrisApiKey
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {config.hasPayqrisApiKey ? 'Terhubung di server' : 'Belum tersedia di server'}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={testingPq || !config.hasPayqrisApiKey}
+                      onClick={() => void handleTestPayqris()}
+                      className="h-8 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-[11px] font-semibold text-[#131722] dark:text-white hover:border-[#ea580c] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer disabled:opacity-50 transition-colors"
+                    >
+                      {testingPq ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#ea580c]" />
+                      )}
+                      <span>Tes</span>
+                    </button>
+                  </div>
+
+                  <div className="py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Activity className="w-4 h-4 text-[#ea580c] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#131722] dark:text-white truncate">
+                          Verifikasi Webhook QRIS
+                        </div>
+                        <div
+                          className={`text-[11px] font-medium ${
+                            config.hasPayqrisWebhookSecret
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-neutral-500 dark:text-neutral-400'
+                          }`}
+                        >
+                          {config.hasPayqrisWebhookSecret
+                            ? 'Aktif (verifikasi otomatis)'
+                            : 'Opsional (cek via polling)'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {config.updatedAt && (
+                <div className="pt-2 border-t border-neutral-200/80 dark:border-[#2a2e39] text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums">
+                  Terakhir diperbarui: {formatShortDate(config.updatedAt)}
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 2: PRICING & PLANS */}
+      {/* =========================== PRICING TAB =========================== */}
       {subTab === 'pricing' && (
         <div className="space-y-4">
-          <div className="rounded-2xl fintech-card p-4 sm:p-5 space-y-4">
-            <h3 className="text-sm font-bold">Margin Keuntungan &amp; Durasi</h3>
+          <div className="fintech-card rounded-xl p-4 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-[#131722] dark:text-white">Aturan Margin & Default Checkout</h3>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                Margin global berlaku otomatis ke semua paket kecuali diberi harga khusus di tabel bawah.
+              </p>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
-                <label className="block text-[11px] text-neutral-500 mb-1">Markup Persen (%)</label>
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                  Markup Persen (%)
+                </label>
                 <input
                   type="number"
                   min={0}
                   max={500}
+                  step="1"
                   value={config.markupPercent}
-                  onChange={(e) => setConfig({ ...config, markupPercent: Math.max(0, Number(e.target.value) || 0) })}
-                  className={`${inputCls} w-full font-mono tabular-nums`}
+                  onChange={(e) => updateLocalConfig('markupPercent', Number(e.target.value) || 0)}
+                  className={`${inputCls} font-mono-num tabular-nums`}
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-neutral-500 mb-1">Markup Flat (Rp / bln)</label>
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                  Markup Flat (Rp / bln)
+                </label>
                 <input
                   type="number"
                   min={0}
-                  step={500}
+                  step="1000"
                   value={config.markupFlatIdr}
-                  onChange={(e) => setConfig({ ...config, markupFlatIdr: Math.max(0, Number(e.target.value) || 0) })}
-                  className={`${inputCls} w-full font-mono tabular-nums`}
+                  onChange={(e) => updateLocalConfig('markupFlatIdr', Number(e.target.value) || 0)}
+                  className={`${inputCls} font-mono-num tabular-nums`}
                 />
               </div>
               <div>
-                <label htmlFor="admin_vps_default_loc" className="block text-[11px] text-neutral-500 mb-1">
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
                   Lokasi Default
                 </label>
                 <ProfessionalSelect
-                  id="admin_vps_default_loc"
                   value={config.defaultLocation}
+                  onChange={(v) => updateLocalConfig('defaultLocation', v)}
                   options={[
-                    { value: '', label: 'Otomatis (Provider)', badge: 'Auto' },
-                    ...locations.map((l) => ({ value: l.key, label: l.name, badge: l.key.toUpperCase() })),
+                    { value: '', label: 'Otomatis (Tercepat)' },
+                    ...locations.map((l) => ({ value: l.key, label: `${l.name} (${l.key})` })),
                   ]}
-                  onChange={(val) => setConfig({ ...config, defaultLocation: val })}
-                  align="full"
-                  searchable={locations.length > 6}
-                  searchPlaceholder="Cari lokasi..."
-                  buttonClassName="h-9 !rounded-lg !px-3 !font-sans"
                 />
               </div>
               <div>
-                <label htmlFor="admin_vps_default_os" className="block text-[11px] text-neutral-500 mb-1">
-                  OS Default
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                  OS Linux Default
                 </label>
                 <ProfessionalSelect
-                  id="admin_vps_default_os"
                   value={config.defaultOs}
-                  options={osList.map((o) => ({ value: o.key, label: o.label }))}
-                  onChange={(val) => setConfig({ ...config, defaultOs: val })}
-                  align="full"
-                  searchable={osList.length > 6}
-                  searchPlaceholder="Cari OS..."
-                  buttonClassName="h-9 !rounded-lg !px-3 !font-sans"
+                  onChange={(v) => updateLocalConfig('defaultOs', v)}
+                  options={[
+                    { value: '', label: 'Otomatis (Linux pertama)' },
+                    ...osList.map((o) => ({ value: o.key, label: o.label })),
+                  ]}
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] text-neutral-500 mb-2">Durasi Langganan yang Diizinkan</label>
-              <div className="flex flex-wrap gap-2">
+              <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1.5">
+                Durasi Langganan yang Diizinkan
+              </label>
+              <div className="flex flex-wrap gap-1.5">
                 {ALL_PERIODS.map((p) => {
                   const active = config.allowedPeriods.includes(p);
                   return (
                     <button
                       key={p}
                       type="button"
-                      onClick={() => handleTogglePeriod(p)}
-                      className={`h-8 px-3 rounded-full text-xs font-bold border cursor-pointer transition-colors ${
+                      onClick={() => togglePeriod(p)}
+                      className={`h-8 px-3 rounded-lg text-xs font-semibold border cursor-pointer whitespace-nowrap transition-colors ${
                         active
                           ? 'bg-[#ea580c] border-[#ea580c] text-white'
-                          : 'border-neutral-200 dark:border-[#2a2e39] text-neutral-600 dark:text-neutral-300'
+                          : 'border-neutral-200 dark:border-[#2a2e39] text-neutral-600 dark:text-neutral-300 hover:border-[#ea580c]/60'
                       }`}
                     >
-                      {p} Bulan
+                      {p} bln
                     </button>
                   );
                 })}
@@ -675,203 +1089,281 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
             </div>
           </div>
 
-          <div className="rounded-2xl fintech-card overflow-x-auto">
-            <div className="px-5 py-3 border-b border-neutral-200 dark:border-[#2a2e39] flex items-center justify-between">
-              <h3 className="text-sm font-bold">Daftar Paket TokenKoding ({plans.length})</h3>
-              <span className="text-[11px] text-neutral-500">Harga jual dihitung otomatis atau override manual</span>
+          <div className="fintech-card rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200/80 dark:border-[#2a2e39] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="text-sm font-bold text-[#131722] dark:text-white truncate">
+                  Daftar Paket Linux
+                </h3>
+                <span className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums shrink-0">
+                  {activeCatalogCount}/{plans.length} aktif
+                </span>
+              </div>
             </div>
-            <table className="w-full text-left border-collapse text-xs min-w-[780px]">
-              <thead className="bg-neutral-50/80 dark:bg-[#1e222d]/60 border-b border-neutral-200 dark:border-[#2a2e39] text-neutral-500">
-                <tr>
-                  <th className="py-2.5 px-4">Tampil</th>
-                  <th className="py-2.5 px-3">Paket</th>
-                  <th className="py-2.5 px-3">Modal</th>
-                  <th className="py-2.5 px-3">Harga Jual</th>
-                  <th className="py-2.5 px-3">Override (Rp)</th>
-                  <th className="py-2.5 px-3">Badge</th>
-                  <th className="py-2.5 px-4 text-center">Populer</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-200 dark:divide-[#2a2e39]">
-                {plans.length === 0 ? (
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left min-w-[780px]">
+                <thead className="bg-neutral-50 dark:bg-[#1e222d]/60 border-b border-neutral-200/80 dark:border-[#2a2e39] text-[10.5px] uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-neutral-500">
-                      Katalog belum termuat. Klik &ldquo;Sync Katalog&rdquo;.
-                    </td>
+                    <th className="py-2.5 px-4 font-semibold">Paket</th>
+                    <th className="py-2.5 px-2.5 font-semibold text-right">Modal / bln</th>
+                    <th className="py-2.5 px-2.5 font-semibold text-right">Harga Jual</th>
+                    <th className="py-2.5 px-2.5 font-semibold text-right">Margin / bln</th>
+                    <th className="py-2.5 px-2.5 font-semibold">Override (Rp)</th>
+                    <th className="py-2.5 px-2.5 font-semibold">Label</th>
+                    <th className="py-2.5 px-2.5 font-semibold text-center">Populer</th>
+                    <th className="py-2.5 px-4 font-semibold text-center">Tampil</th>
                   </tr>
-                ) : (
-                  plans.map((p) => {
+                </thead>
+                <tbody className="divide-y divide-neutral-200/70 dark:divide-[#2a2e39]">
+                  {plans.map((p) => {
                     const ov = config.planOverrides[p.key] || { enabled: true };
-                    const sell = previewSellPrice(p);
+                    const sell = calcPreviewPrice(p.basePriceIdr, config, ov);
+                    const margin = sell - p.basePriceIdr;
                     return (
-                      <tr key={p.key} className="h-12">
-                        <td className="px-4">
-                          <input
-                            type="checkbox"
-                            checked={ov.enabled !== false}
-                            onChange={(e) => updatePlanOverride(p.key, { enabled: e.target.checked })}
-                            className="accent-[#ea580c] w-4 h-4 cursor-pointer"
-                          />
-                        </td>
-                        <td className="px-3">
-                          <div className="font-bold flex items-center gap-1.5">
-                            <span>{p.key}</span>
-                            {!p.available && (
-                              <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-red-500/12 text-red-600 dark:text-red-300 font-bold">
-                                HABIS
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[10.5px] text-neutral-500 font-mono">
+                      <tr key={p.key} className="hover:bg-neutral-50/70 dark:hover:bg-[#1e222d]/30 transition-colors">
+                        <td className="py-2.5 px-4">
+                          <div className="font-bold text-[#131722] dark:text-white">{p.key.toUpperCase()}</div>
+                          <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums">
                             {p.vcpu} vCPU · {formatRamLabel(p.ramMb)} · {p.diskGb} GB
                           </div>
                         </td>
-                        <td className="px-3 font-mono tabular-nums text-neutral-500">
+                        <td className="py-2.5 px-2.5 text-right font-mono-num tabular-nums text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
                           {formatIdr(p.basePriceIdr)}
                         </td>
-                        <td className="px-3 font-mono tabular-nums font-bold text-[#ea580c]">
+                        <td className="py-2.5 px-2.5 text-right font-mono-num tabular-nums font-bold text-[#131722] dark:text-white whitespace-nowrap">
                           {formatIdr(sell)}
                         </td>
-                        <td className="px-3">
+                        <td
+                          className={`py-2.5 px-2.5 text-right font-mono-num tabular-nums font-semibold whitespace-nowrap ${
+                            margin > 0
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : margin < 0
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-neutral-400'
+                          }`}
+                        >
+                          {margin >= 0 ? `+${formatIdr(margin)}` : `-${formatIdr(Math.abs(margin))}`}
+                        </td>
+                        <td className="py-2.5 px-2.5 w-[132px]">
                           <input
                             type="number"
                             min={0}
-                            step={100}
+                            step="1000"
                             placeholder="Otomatis"
                             value={ov.customPriceIdr ?? ''}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const val = e.target.value.trim();
                               updatePlanOverride(p.key, {
-                                customPriceIdr: e.target.value === '' ? null : Number(e.target.value),
-                              })
-                            }
-                            className={`${inputCls} w-28 font-mono tabular-nums h-8`}
+                                customPriceIdr: val ? Math.max(0, Math.round(Number(val))) : null,
+                              });
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-[11px] font-mono-num tabular-nums bg-neutral-50 dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2a2e39] focus:border-[#ea580c] outline-none"
                           />
                         </td>
-                        <td className="px-3">
+                        <td className="py-2.5 px-2.5 w-[112px]">
                           <input
                             type="text"
-                            maxLength={24}
-                            placeholder="mis. Hemat"
+                            maxLength={20}
+                            placeholder="Opsional"
                             value={ov.badge ?? ''}
                             onChange={(e) => updatePlanOverride(p.key, { badge: e.target.value || null })}
-                            className={`${inputCls} w-24 h-8`}
+                            className="w-full h-8 px-2.5 rounded-lg text-[11px] bg-neutral-50 dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2a2e39] focus:border-[#ea580c] outline-none"
                           />
                         </td>
-                        <td className="px-4 text-center">
+                        <td className="py-2.5 px-2.5 text-center">
                           <input
                             type="checkbox"
                             checked={Boolean(ov.recommended)}
                             onChange={(e) => updatePlanOverride(p.key, { recommended: e.target.checked })}
-                            className="accent-[#ea580c] w-4 h-4 cursor-pointer"
+                            className="w-4 h-4 accent-[#ea580c] cursor-pointer"
+                            aria-label={`Tandai ${p.key} populer`}
+                          />
+                        </td>
+                        <td className="py-2.5 px-4 text-center">
+                          <input
+                            type="checkbox"
+                            checked={ov.enabled !== false}
+                            onChange={(e) => updatePlanOverride(p.key, { enabled: e.target.checked })}
+                            className="w-4 h-4 accent-[#ea580c] cursor-pointer"
+                            aria-label={`Tampilkan paket ${p.key}`}
                           />
                         </td>
                       </tr>
                     );
-                  })
-                )}
-              </tbody>
-            </table>
+                  })}
+                  {plans.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                        Katalog paket belum tersedia. Pastikan layanan penyedia VPS sudah terhubung.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {/* TAB 3: ORDERS */}
+      {/* =========================== ORDERS TAB =========================== */}
       {subTab === 'orders' && (
-        <div className="rounded-2xl fintech-card overflow-x-auto">
-          <div className="px-5 py-3 border-b border-neutral-200 dark:border-[#2a2e39] flex items-center justify-between">
-            <h3 className="text-sm font-bold">Riwayat Pesanan VPS</h3>
-            <button
-              type="button"
-              onClick={() => void loadAll(false)}
-              className="text-[11px] font-semibold text-[#ea580c] inline-flex items-center gap-1 cursor-pointer"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>Segarkan</span>
-            </button>
+        <div className="space-y-3">
+          <div className="fintech-card rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+            <div className="relative flex-1 max-w-sm">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={orderSearch}
+                onChange={(e) => setOrderSearch(e.target.value)}
+                placeholder="Cari ID, email, hostname, atau paket..."
+                className="w-full h-9 pl-9 pr-3 rounded-lg text-xs bg-neutral-50 dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] focus:border-[#ea580c] outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {(
+                [
+                  { key: 'all', label: 'Semua' },
+                  { key: 'active', label: 'Aktif' },
+                  { key: 'processing', label: 'Diproses' },
+                  { key: 'pending', label: 'Menunggu' },
+                  { key: 'failed', label: 'Gagal/Batal' },
+                ] as const
+              ).map((f) => {
+                const active = orderFilter === f.key;
+                return (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setOrderFilter(f.key)}
+                    className={`h-8 px-3 rounded-lg text-[11px] font-semibold border cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? 'bg-[#ea580c] border-[#ea580c] text-white'
+                        : 'border-neutral-200 dark:border-[#2a2e39] text-neutral-600 dark:text-neutral-400 hover:text-[#131722] dark:hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <table className="w-full text-left border-collapse text-xs min-w-[820px]">
-            <thead className="bg-neutral-50/80 dark:bg-[#1e222d]/60 border-b border-neutral-200 dark:border-[#2a2e39] text-neutral-500">
-              <tr>
-                <th className="py-2.5 px-4">Order</th>
-                <th className="py-2.5 px-3">Pembeli</th>
-                <th className="py-2.5 px-3">Spesifikasi</th>
-                <th className="py-2.5 px-3">Total</th>
-                <th className="py-2.5 px-3">Status</th>
-                <th className="py-2.5 px-3">IP / VPS</th>
-                <th className="py-2.5 px-4 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-200 dark:divide-[#2a2e39]">
-              {orders.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-neutral-500">
-                    Belum ada pesanan VPS masuk.
-                  </td>
-                </tr>
-              ) : (
-                orders.map((o) => {
-                  const meta = orderStatusMeta(o.status);
-                  const busy = busyOrderId === o.id;
-                  return (
-                    <tr key={o.id} className="h-14">
-                      <td className="px-4">
-                        <div className="font-mono font-bold text-[11px]">{o.vpsName}</div>
-                        <div className="text-[10px] font-mono text-neutral-500">{o.id}</div>
-                      </td>
-                      <td className="px-3">
-                        <div className="font-semibold truncate max-w-[150px]">{o.userName}</div>
-                        <div className="text-[10.5px] text-neutral-500 truncate max-w-[150px]">{o.userEmail}</div>
-                      </td>
-                      <td className="px-3">
-                        <div className="font-semibold">{o.planKey} · {o.periods} bln</div>
-                        <div className="text-[10.5px] text-neutral-500">{o.osKey}</div>
-                      </td>
-                      <td className="px-3 font-mono tabular-nums font-bold">
-                        {formatIdr(o.payAmountIdr)}
-                      </td>
-                      <td className="px-3">
-                        <span className={`inline-flex px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${meta.cls}`}>
-                          {meta.label}
-                        </span>
-                        {o.provisionError && (
-                          <div className="text-[10px] text-red-500 mt-0.5 max-w-[180px] truncate" title={o.provisionError}>
-                            {o.provisionError}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 font-mono text-[11px] text-neutral-600 dark:text-neutral-300">
-                        {o.vps?.publicIp ? `${o.vps.publicIp}${o.vps.sshPort ? `:${o.vps.sshPort}` : ''}` : '—'}
-                      </td>
-                      <td className="px-4 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleOrderAction(o.id, 'sync')}
-                            className="h-7 px-2.5 rounded-md border border-neutral-200 dark:border-[#2a2e39] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:border-[#ea580c] disabled:opacity-50"
-                          >
-                            <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
-                            <span>Cek</span>
-                          </button>
-                          {(o.status === 'PAID' || o.status === 'PROVISION_FAILED') && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleOrderAction(o.id, 'provision')}
-                              className="h-7 px-2.5 rounded-md bg-[#ea580c] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                            >
-                              <Play className="w-3 h-3" />
-                              <span>Buat VPS</span>
-                            </button>
-                          )}
-                        </div>
-                      </td>
+
+          <div className="fintech-card rounded-xl overflow-hidden">
+            {filteredOrders.length === 0 ? (
+              <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                {orders.length === 0
+                  ? 'Belum ada pesanan VPS yang masuk.'
+                  : 'Tidak ada pesanan yang sesuai dengan pencarian atau filter.'}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left min-w-[820px]">
+                  <thead className="bg-neutral-50 dark:bg-[#1e222d]/60 border-b border-neutral-200/80 dark:border-[#2a2e39] text-[10.5px] uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                    <tr>
+                      <th className="py-2.5 px-4 font-semibold">Order</th>
+                      <th className="py-2.5 px-2.5 font-semibold">Pelanggan</th>
+                      <th className="py-2.5 px-2.5 font-semibold">Paket & VPS</th>
+                      <th className="py-2.5 px-2.5 font-semibold">Status</th>
+                      <th className="py-2.5 px-2.5 font-semibold text-right">Total Bayar</th>
+                      <th className="py-2.5 px-2.5 font-semibold text-right">Profit</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Aksi</th>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200/70 dark:divide-[#2a2e39]">
+                    {filteredOrders.map((order) => {
+                      const meta = orderStatusMeta(order.status);
+                      const isBusy = busyOrderId === order.id;
+                      const isPaid = PAID_STATUSES.has(order.status);
+                      const profit = isPaid ? calcOrderProfit(order) : 0;
+                      return (
+                        <tr key={order.id} className="hover:bg-neutral-50/70 dark:hover:bg-[#1e222d]/30 transition-colors">
+                          <td className="py-2.5 px-4">
+                            <div className="font-mono font-semibold text-[#131722] dark:text-white text-[11px]">
+                              {order.id.slice(-8).toUpperCase()}
+                            </div>
+                            <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums whitespace-nowrap">
+                              {formatShortDate(order.createdAt)}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2.5">
+                            <div className="font-semibold text-[#131722] dark:text-white truncate max-w-[160px]">
+                              {order.userName || 'User'}
+                            </div>
+                            <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate max-w-[160px]">
+                              {order.userEmail}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2.5">
+                            <div className="font-semibold text-[#131722] dark:text-white">
+                              {order.planKey.toUpperCase()}
+                              <span className="text-neutral-400 mx-1.5">·</span>
+                              <span className="font-normal text-neutral-500 dark:text-neutral-400">
+                                {order.periods} bln
+                              </span>
+                            </div>
+                            <div className="text-[10.5px] font-mono text-neutral-500 dark:text-neutral-400 truncate max-w-[180px]">
+                              {order.vpsName}
+                              {order.vps?.publicIp ? ` · ${order.vps.publicIp}` : ''}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2.5">
+                            <span className={`inline-flex items-center gap-1.5 font-semibold whitespace-nowrap ${meta.textCls}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotCls}`} />
+                              {meta.label}
+                            </span>
+                            {order.provisionError && (
+                              <div
+                                className="text-[10px] text-red-600 dark:text-red-400 truncate max-w-[150px] mt-0.5"
+                                title={order.provisionError}
+                              >
+                                {order.provisionError}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right font-mono-num tabular-nums font-semibold text-[#131722] dark:text-white whitespace-nowrap">
+                            {formatIdr(order.payAmountIdr)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-2.5 text-right font-mono-num tabular-nums font-semibold whitespace-nowrap ${
+                              isPaid ? 'text-emerald-700 dark:text-emerald-400' : 'text-neutral-400'
+                            }`}
+                          >
+                            {isPaid ? formatIdr(profit) : '—'}
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleSyncOrder(order.id)}
+                                className="h-7 px-2.5 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-[10.5px] font-semibold text-neutral-700 dark:text-neutral-300 hover:border-[#ea580c] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-50 transition-colors"
+                              >
+                                <RefreshCw className={`w-3 h-3 ${isBusy ? 'animate-spin' : ''}`} />
+                                <span>Cek</span>
+                              </button>
+                              {(order.status === 'PAID' || order.status === 'PROVISION_FAILED') && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleProvisionOrder(order.id)}
+                                  className="h-7 px-2.5 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-50 transition-colors"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  <span>Buat VPS</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

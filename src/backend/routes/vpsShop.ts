@@ -206,13 +206,6 @@ function decryptSecret(encoded: string | null | undefined, env?: Env): string {
   }
 }
 
-function maskApiKey(key: string): string | null {
-  const trimmed = key.trim();
-  if (!trimmed) return null;
-  if (trimmed.length <= 8) return '••••••••';
-  return `${trimmed.slice(0, 4)}••••••${trimmed.slice(-4)}`;
-}
-
 function sanitizeText(raw: unknown, maxLen: number): string {
   if (typeof raw !== 'string') return '';
   return raw.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
@@ -531,14 +524,8 @@ function buildAdminConfig(req: Request, url: URL, env?: Env): VpsShopAdminConfig
     defaultTemplate: cfg.defaultTemplate,
     planOverrides: cfg.planOverrides,
     hasTokenkodingApiKey: Boolean(tk.value),
-    tokenkodingApiKeyMasked: maskApiKey(tk.value),
-    tokenkodingSource: tk.source,
     hasPayqrisApiKey: Boolean(pq.value),
-    payqrisApiKeyMasked: maskApiKey(pq.value),
-    payqrisSource: pq.source,
     hasPayqrisWebhookSecret: Boolean(wh.value),
-    payqrisWebhookSecretMasked: maskApiKey(wh.value),
-    payqrisWebhookSource: wh.source,
     webhookUrlHint: `${origin}/api/payqris/webhook`,
     updatedAt: cfg.updatedAt,
   };
@@ -1558,25 +1545,6 @@ export async function handleAdminVpsShopUpdateConfig(
     planOverrides: body.planOverrides !== undefined ? body.planOverrides : prev.planOverrides,
     updatedAt: new Date().toISOString(),
   });
-
-  if (body.clearTokenkodingApiKey) {
-    next.tokenkodingApiKeyEnc = null;
-  } else if (typeof body.tokenkodingApiKey === 'string' && body.tokenkodingApiKey.trim().length > 0) {
-    next.tokenkodingApiKeyEnc = encryptSecret(body.tokenkodingApiKey.trim(), env);
-  }
-
-  if (body.clearPayqrisApiKey) {
-    next.payqrisApiKeyEnc = null;
-  } else if (typeof body.payqrisApiKey === 'string' && body.payqrisApiKey.trim().length > 0) {
-    next.payqrisApiKeyEnc = encryptSecret(body.payqrisApiKey.trim(), env);
-  }
-
-  if (body.clearPayqrisWebhookSecret) {
-    next.payqrisWebhookSecretEnc = null;
-  } else if (typeof body.payqrisWebhookSecret === 'string' && body.payqrisWebhookSecret.trim().length > 0) {
-    next.payqrisWebhookSecretEnc = encryptSecret(body.payqrisWebhookSecret.trim(), env);
-  }
-
   memoryState.config = next;
   await persistState(env, gate.user.id);
   await logAudit(env, {
@@ -1590,8 +1558,7 @@ export async function handleAdminVpsShopUpdateConfig(
       markupPercent: next.markupPercent,
       markupFlatIdr: next.markupFlatIdr,
       autoProvision: next.autoProvision,
-      updatedTokenKodingKey: Boolean(body.tokenkodingApiKey?.trim() || body.clearTokenkodingApiKey),
-      updatedPayqrisKey: Boolean(body.payqrisApiKey?.trim() || body.clearPayqrisApiKey),
+      allowCustomTemplate: next.allowCustomTemplate,
     },
     ipAddress: getClientIp(req),
   });
@@ -1611,18 +1578,9 @@ export async function handleAdminVpsShopTestTokenKoding(
   if (gate instanceof Response) return gate;
   await ensureStateLoaded(env);
 
-  let candidateKey = '';
-  try {
-    const body = await req.json();
-    if (typeof body?.apiKey === 'string' && body.apiKey.trim()) {
-      candidateKey = body.apiKey.trim();
-    }
-  } catch {
-    // empty body uses saved key
-  }
-  const effectiveKey = candidateKey || getEffectiveTokenKodingKey(env).value;
+  const effectiveKey = getEffectiveTokenKodingKey(env).value;
   if (!effectiveKey) {
-    return shopError(req, 'API Key TokenKoding belum diisi atau disimpan.', 400);
+    return shopError(req, 'Koneksi TokenKoding belum dikonfigurasi di server.', 400);
   }
 
   const controller = new AbortController();
@@ -1673,18 +1631,9 @@ export async function handleAdminVpsShopTestPayqris(
   if (gate instanceof Response) return gate;
   await ensureStateLoaded(env);
 
-  let candidateKey = '';
-  try {
-    const body = await req.json();
-    if (typeof body?.apiKey === 'string' && body.apiKey.trim()) {
-      candidateKey = body.apiKey.trim();
-    }
-  } catch {
-    // empty body uses saved key
-  }
-  const effectiveKey = candidateKey || getEffectivePayqrisKey(env).value;
+  const effectiveKey = getEffectivePayqrisKey(env).value;
   if (!effectiveKey) {
-    return shopError(req, 'API Key PayQRIS belum diisi atau disimpan.', 400);
+    return shopError(req, 'Gateway PayQRIS belum dikonfigurasi di server.', 400);
   }
 
   try {

@@ -51,14 +51,8 @@ export interface VpsShopAdminConfig {
   defaultTemplate: string;
   planOverrides: Record<string, VpsShopPlanOverride>;
   hasTokenkodingApiKey: boolean;
-  tokenkodingApiKeyMasked: string | null;
-  tokenkodingSource: 'admin' | 'env' | 'none';
   hasPayqrisApiKey: boolean;
-  payqrisApiKeyMasked: string | null;
-  payqrisSource: 'admin' | 'env' | 'none';
   hasPayqrisWebhookSecret: boolean;
-  payqrisWebhookSecretMasked: string | null;
-  payqrisWebhookSource: 'admin' | 'env' | 'none';
   webhookUrlHint: string;
   updatedAt: string | null;
 }
@@ -207,10 +201,4 @@ export interface UpdateVpsShopAdminConfigInput {
   defaultOs?: string;
   defaultTemplate?: string;
   planOverrides?: Record<string, VpsShopPlanOverride>;
-  tokenkodingApiKey?: string;
-  clearTokenkodingApiKey?: boolean;
-  payqrisApiKey?: string;
-  clearPayqrisApiKey?: boolean;
-  payqrisWebhookSecret?: string;
-  clearPayqrisWebhookSecret?: boolean;
 }

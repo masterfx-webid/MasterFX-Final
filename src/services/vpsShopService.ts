@@ -136,17 +136,17 @@ export const adminVpsShopApi = {
     });
   },
 
-  testTokenKoding(apiKey?: string): Promise<{ ok: boolean; activeVpsCount: number; message: string }> {
+  testTokenKoding(): Promise<{ ok: boolean; activeVpsCount: number; message: string }> {
     return vpsShopRequest('/api/admin/vps-shop/test-tokenkoding', {
       method: 'POST',
-      body: JSON.stringify(apiKey ? { apiKey } : {}),
+      body: JSON.stringify({}),
     });
   },
 
-  testPayqris(apiKey?: string): Promise<{ ok: boolean; message: string }> {
+  testPayqris(): Promise<{ ok: boolean; message: string }> {
     return vpsShopRequest('/api/admin/vps-shop/test-payqris', {
       method: 'POST',
-      body: JSON.stringify(apiKey ? { apiKey } : {}),
+      body: JSON.stringify({}),
     });
   },
 

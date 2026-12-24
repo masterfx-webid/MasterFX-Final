@@ -49,55 +49,16 @@ interface VpsShopViewProps {
 type ShopTab = 'catalog' | 'orders';
 
 const VPS_NAME_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
-
-function buildVpsNameFromUsername(
-  username?: string | null,
-  fallback?: string | null
-): string {
-  const raw = String(username || fallback || '').trim().toLowerCase();
-  let slug = raw
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32)
-    .replace(/-+$/g, '');
-  if (!slug) return 'mfx-vps';
-  if (slug.length < 3) {
-    slug = `${slug}-vps`.slice(0, 32).replace(/-+$/g, '');
-  }
-  return slug;
-}
-
+const DEFAULT_VPS_NAME = 'mfx-vps-1';
 const INACTIVE_STATUSES = new Set<VpsOrderStatus>(['CANCELLED', 'EXPIRED', 'FAILED']);
 
-function buildLocalNameRecommendation(
-  baseName: string,
-  orders: VpsShopOrder[],
-  count = 3
-): { isBaseTaken: boolean; suggestedName: string; suggestions: string[] } {
-  const used = new Set(
-    orders
-      .filter((o) => !INACTIVE_STATUSES.has(o.status))
-      .map((o) => o.vpsName.toLowerCase())
-  );
-  const base = baseName.toLowerCase();
-  if (!used.has(base)) {
-    return { isBaseTaken: false, suggestedName: base, suggestions: [] };
-  }
-  const suggestions: string[] = [];
-  for (let i = 2; i <= 99 && suggestions.length < count; i += 1) {
-    const suffix = `-${i}`;
-    const trimmed = base.slice(0, Math.max(1, 32 - suffix.length)).replace(/-+$/g, '');
-    const candidate = `${trimmed}${suffix}`;
-    if (VPS_NAME_RE.test(candidate) && !used.has(candidate) && !suggestions.includes(candidate)) {
-      suggestions.push(candidate);
-    }
-  }
-  return {
-    isBaseTaken: true,
-    suggestedName: suggestions[0] || base,
-    suggestions,
-  };
+function sanitizeVpsNameInput(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9-]/g, '')
+    .replace(/-+/g, '-')
+    .slice(0, 32);
 }
 
 function formatCountdown(ms: number): string {
@@ -161,20 +122,9 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const autoVpsName = useMemo(
-    () =>
-      buildVpsNameFromUsername(
-        user?.username,
-        user?.fullName || user?.email?.split('@')[0]
-      ),
-    [user?.username, user?.fullName, user?.email]
-  );
-
   // Selected checkout plan
   const [selectedPlan, setSelectedPlan] = useState<VpsCatalogPlan | null>(null);
-  const [vpsName, setVpsName] = useState(autoVpsName);
-  const [isBaseNameTaken, setIsBaseNameTaken] = useState(false);
-  const [nameSuggestions, setNameSuggestions] = useState<string[]>([]);
+  const [vpsName, setVpsName] = useState(DEFAULT_VPS_NAME);
   const [osKey, setOsKey] = useState('');
   const [locationKey, setLocationKey] = useState('');
   const [templateKey, setTemplateKey] = useState('');
@@ -216,12 +166,16 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
     void loadData(false);
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    const localRec = buildLocalNameRecommendation(autoVpsName, orders);
-    setVpsName(localRec.suggestedName);
-    setIsBaseNameTaken(localRec.isBaseTaken);
-    setNameSuggestions(localRec.suggestions);
-  }, [autoVpsName, orders]);
+  const activeOrderNames = useMemo(
+    () =>
+      new Set(
+        orders
+          .filter((o) => !INACTIVE_STATUSES.has(o.status))
+          .map((o) => o.vpsName.toLowerCase())
+      ),
+    [orders]
+  );
+  const isVpsNameUsed = vpsName.trim().length > 0 && activeOrderNames.has(vpsName.trim().toLowerCase());
 
   // Countdown tick for active QRIS payment
   useEffect(() => {
@@ -328,20 +282,7 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
     setFormError(null);
     setTemplateKey('');
     setTemplateAgreed(false);
-    const localRec = buildLocalNameRecommendation(autoVpsName, orders);
-    setVpsName(localRec.suggestedName);
-    setIsBaseNameTaken(localRec.isBaseTaken);
-    setNameSuggestions(localRec.suggestions);
-    if (user) {
-      vpsShopApi
-        .suggestName()
-        .then((rec) => {
-          setVpsName(rec.suggestedName);
-          setIsBaseNameTaken(rec.isBaseTaken);
-          setNameSuggestions(rec.suggestions || []);
-        })
-        .catch(() => {});
-    }
+    setVpsName((prev) => prev.trim() || DEFAULT_VPS_NAME);
     if (catalog) {
       const preferred = catalog.osList.find((o) => o.key === catalog.config.defaultOs);
       setOsKey(preferred?.key || catalog.osList[0]?.key || '');
@@ -787,8 +728,8 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
                 {!catalog.config.enabled
                   ? 'Layanan pembelian VPS sedang dinonaktifkan sementara oleh Admin.'
                   : !catalog.config.tokenkodingReady
-                    ? 'Admin belum menghubungkan API Key TokenKoding di Panel Admin.'
-                    : 'Admin belum mengonfigurasi API Key PayQRIS di Panel Admin.'}
+                    ? 'Layanan penyedia VPS sedang disiapkan. Silakan hubungi Admin.'
+                    : 'Pembayaran QRIS belum aktif. Silakan hubungi Admin.'}
               </span>
             </div>
           )}
@@ -947,40 +888,31 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1.5">
-                      {isBaseNameTaken
-                        ? 'Nama VPS (rekomendasi otomatis)'
-                        : 'Nama VPS (otomatis dari username)'}
+                    <label
+                      htmlFor="vps_name_input"
+                      className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1.5"
+                    >
+                      Nama VPS
                     </label>
                     <input
+                      id="vps_name_input"
                       type="text"
                       required
-                      readOnly
+                      maxLength={32}
                       value={vpsName}
-                      aria-label="Nama VPS otomatis dari username akun"
-                      className={`${inputCls} font-mono font-semibold opacity-95 cursor-default`}
+                      onChange={(e) => setVpsName(sanitizeVpsNameInput(e.target.value))}
+                      placeholder="mis. vps-trading-1"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className={`${inputCls} font-mono font-semibold`}
                     />
-                    {isBaseNameTaken && nameSuggestions.length > 0 && (
-                      <div className="mt-1.5 space-y-1">
-                        <div className="text-[10.5px] text-amber-600 dark:text-amber-400">
-                          Nama <span className="font-mono font-semibold">{autoVpsName}</span> sudah dipakai. Pilih rekomendasi:
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {nameSuggestions.map((s) => (
-                            <button
-                              key={s}
-                              type="button"
-                              onClick={() => setVpsName(s)}
-                              className={`h-6 px-2 rounded-md text-[10.5px] font-mono font-bold border cursor-pointer transition-colors ${
-                                vpsName === s
-                                  ? 'bg-[#ea580c] border-[#ea580c] text-white'
-                                  : 'border-neutral-200 dark:border-[#2a2e39] text-neutral-600 dark:text-neutral-300 hover:border-[#ea580c]/60'
-                              }`}
-                            >
-                              {s}
-                            </button>
-                          ))}
-                        </div>
+                    {isVpsNameUsed ? (
+                      <div className="mt-1 text-[10.5px] text-amber-600 dark:text-amber-400">
+                        Nama ini sudah digunakan di pesanan aktif Anda. Silakan ganti dengan nama lain.
+                      </div>
+                    ) : (
+                      <div className="mt-1 text-[10.5px] text-neutral-500">
+                        3–32 karakter: huruf kecil, angka, tanda hubung (-).
                       </div>
                     )}
                   </div>
