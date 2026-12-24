@@ -36,6 +36,7 @@ import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTrad
 import { vpsStreamService, VpsStreamMode } from '../services/vpsStreamService';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { VpsTerminalPanel } from './VpsTerminalPanel';
+import { VpsMachine3D } from './VpsMachine3D';
 import { SkeletonBox, SkeletonLine, VpsStatusGridSkeleton, VpsTelemetrySkeleton } from './SkeletonLoader';
 
 import type { VpsShopConnectPrefill } from '../types/vpsShop';
@@ -1270,6 +1271,44 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
       {isConnected && vpsSnap.profile ? (
         <>
+          {/* Hero 3D Mesin VPS MasterFX */}
+          <VpsMachine3D
+            host={vpsSnap.profile.host}
+            vpsRunning={Boolean(
+              vpsSnap.reachableExternally &&
+                (vpsSnap.status?.vpsProcessRunning ?? vpsSnap.status?.ok ?? false)
+            )}
+            reachableExternally={Boolean(vpsSnap.reachableExternally)}
+            autoTradeEnabled={Boolean(vpsSnap.status?.autoTradeEnabled)}
+            brokerStatus={vpsSnap.status?.brokerConnectionStatus ?? 'disconnected'}
+            mtStatus={vpsSnap.status?.mtSessionStatus ?? 'disconnected'}
+            mtPlatform={vpsSnap.status?.mtPlatform}
+            mtAccountNumber={vpsSnap.status?.mtAccountNumber}
+            marketFeedStatus={vpsSnap.status?.marketFeedStatus ?? 'offline'}
+            scannerRunning={Boolean(
+              vpsSnap.reachableExternally &&
+                (vpsSnap.status?.vpsProcessRunning ?? vpsSnap.status?.ok) &&
+                vpsSnap.status?.signalScannerStatus !== 'stopped'
+            )}
+            activeSignalCount={vpsSnap.status?.activeSignalCount ?? 0}
+            hasExecutionError={Boolean(vpsSnap.status?.lastExecutionError)}
+            executionErrorText={vpsSnap.status?.lastExecutionError ?? null}
+            cpuUsagePct={vpsSnap.status?.systemTelemetry?.cpuUsagePct ?? null}
+            ramUsedPct={
+              vpsSnap.status?.systemTelemetry?.ramTotalBytes &&
+              vpsSnap.status.systemTelemetry.ramTotalBytes > 0
+                ? Math.round(
+                    (vpsSnap.status.systemTelemetry.ramUsedBytes /
+                      vpsSnap.status.systemTelemetry.ramTotalBytes) *
+                      100
+                  )
+                : null
+            }
+            uptimeLabel={formatUptime(vpsSnap.status?.uptimeSec ?? 0)}
+            lastTickLabel={formatTimeAgo(vpsSnap.status?.lastTickAtMs, '-')}
+            syncConfirmed={Boolean(vpsSnap.syncConfirmed)}
+          />
+
           {/* Card 1: Status & Kontrol Server VPS Aktif */}
           <section
             aria-label="Kelola Server VPS Aktif"
