@@ -158,7 +158,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
           />
           <div className="w-6 h-6 rounded-full border-2 border-[#ea580c]/30 border-t-[#ea580c] animate-spin" />
           <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 tracking-wide">
-            {user ? 'Memulihkan pengaturan akun...' : 'Memeriksa sesi akun...'}
+            {user ? 'Memuat pengaturan akun...' : 'Memuat sesi akun...'}
           </p>
         </div>
       </div>

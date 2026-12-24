@@ -7,7 +7,6 @@ import {
   Loader2,
   RefreshCw,
   Server,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import {
@@ -41,7 +40,6 @@ import {
 import { authApi, getAuthMemoryToken } from '../services/authService';
 import { flushDirtyUserState } from '../services/userStateSync';
 import { notificationService } from '../services/notificationService';
-import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 
 const NO_BLUR_STYLE: React.CSSProperties = {
   backdropFilter: 'none',
@@ -67,7 +65,6 @@ interface ServerIframeInstanceProps {
   visible: boolean;
   hasActiveSibling: boolean;
   reloadNonce: number;
-  onReloadRequest: (serverId: string) => void;
   onExitToHost: () => void;
   onForceOpenServer: (nextServer: MasterFxServerItem) => void;
   onClosePanel: () => void;
@@ -88,7 +85,6 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
   visible,
   hasActiveSibling,
   reloadNonce,
-  onReloadRequest,
   onExitToHost,
   onForceOpenServer,
   onClosePanel,
@@ -572,80 +568,6 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
         allow="clipboard-read; clipboard-write; fullscreen; autoplay; geolocation"
         className="w-full h-full flex-1 border-0 block bg-[#ffffff] dark:bg-[#131722]"
       />
-
-      {/* Initial Connecting Overlay (shown only if user forced entry before background render finished) */}
-      {visible && (
-        <AnimatePresence>
-          {!isAppReady && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              className="absolute inset-0 z-20 flex items-center justify-center p-5 bg-[#ffffff] dark:bg-[#131722]"
-            >
-              <div className="w-full max-w-sm rounded-3xl fintech-card p-5 text-center space-y-4">
-                <div className="flex flex-col items-center gap-2.5">
-                  <div className="relative w-14 h-14 rounded-2xl fintech-subcard flex items-center justify-center">
-                    <MasterFxBrandLogo size="md" rounded="none" showBg={false} tight />
-                    {!loadTimedOut && (
-                      <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center">
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      </span>
-                    )}
-                  </div>
-
-                  <div>
-                    <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c] block">
-                      {loadTimedOut ? 'KONEKSI SERVER LAMBAT' : 'MEMUAT SERVER'}
-                    </span>
-                    <h2 className="text-base font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                      {server.label}
-                    </h2>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl fintech-subcard px-3.5 py-2.5 text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed flex items-center justify-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>
-                    {loadTimedOut
-                      ? 'Server belum merespons. Anda dapat mencoba ulang atau kembali ke Home.'
-                      : `Menyiapkan tampilan & akun (${syncedKeysCount} item)...`}
-                  </span>
-                </div>
-
-                {loadTimedOut && (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={handleExit}
-                      className="h-10 rounded-full fintech-pill-inactive text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors"
-                    >
-                      <Home className="w-3.5 h-3.5" />
-                      <span>Home</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLoadTimedOut(false);
-                        setIsLoaded(false);
-                        setIsAppReady(false);
-                        onReadyStateChange(server.id, false);
-                        onReloadRequest(server.id);
-                      }}
-                      className="h-10 rounded-full fintech-pill-active text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Muat Ulang</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      )}
     </div>
   );
 };
@@ -1056,7 +978,6 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
           visible={item.visible}
           hasActiveSibling={hasActiveSibling}
           reloadNonce={reloadNonceMap[item.server.id] || 0}
-          onReloadRequest={handleReloadServerById}
           onExitToHost={handleExitToHost}
           onForceOpenServer={handleForceOpenServer}
           onClosePanel={handleClosePanel}
