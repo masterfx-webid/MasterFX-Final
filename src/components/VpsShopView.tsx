@@ -119,6 +119,8 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
   const [shopTab, setShopTab] = useState<ShopTab>('catalog');
   const [catalog, setCatalog] = useState<VpsShopCatalogResponse | null>(null);
   const [orders, setOrders] = useState<VpsShopOrder[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -142,29 +144,74 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
   const [busyAction, setBusyAction] = useState(false);
   const [activePicker, setActivePicker] = useState<'os' | 'location' | 'template' | null>(null);
 
+  const periodsRef = React.useRef(periods);
+  periodsRef.current = periods;
+  const userId = user?.id ?? null;
+  const lastUserIdRef = React.useRef<string | null>(userId);
+
+  const loadOrders = useCallback(async () => {
+    if (!userId) {
+      setOrders([]);
+      setOrdersError(null);
+      setOrdersLoading(false);
+      return;
+    }
+    setOrdersLoading(true);
+    setOrdersError(null);
+    try {
+      const ordRes = await vpsShopApi.listMyOrders();
+      setOrders(Array.isArray(ordRes.orders) ? ordRes.orders : []);
+    } catch (err: any) {
+      // Keep previously loaded orders on transient errors instead of wiping to []
+      setOrdersError(err?.message || 'Gagal memuat pesanan VPS dari database.');
+    } finally {
+      setOrdersLoading(false);
+    }
+  }, [userId]);
+
   const loadData = useCallback(async (refresh = false) => {
     setLoading(true);
     setError(null);
-    try {
-      const cat = await vpsShopApi.getCatalog({ refresh });
+    const [catResult] = await Promise.allSettled([
+      vpsShopApi.getCatalog({ refresh }),
+      loadOrders(),
+    ]);
+    if (catResult.status === 'fulfilled') {
+      const cat = catResult.value;
       setCatalog(cat);
-      if (cat.config.allowedPeriods.length > 0 && !cat.config.allowedPeriods.includes(periods)) {
+      if (cat.config.allowedPeriods.length > 0 && !cat.config.allowedPeriods.includes(periodsRef.current)) {
         setPeriods(cat.config.allowedPeriods[0]);
       }
-      if (user) {
-        const ordRes = await vpsShopApi.listMyOrders().catch(() => ({ orders: [] }));
-        setOrders(ordRes.orders);
-      }
-    } catch (err: any) {
-      setError(err?.message || 'Gagal memuat katalog VPS.');
-    } finally {
-      setLoading(false);
+    } else {
+      setError(catResult.reason?.message || 'Gagal memuat katalog VPS.');
     }
-  }, [periods, user]);
+    setLoading(false);
+  }, [loadOrders]);
 
   useEffect(() => {
+    if (lastUserIdRef.current !== userId) {
+      lastUserIdRef.current = userId;
+      setOrders([]);
+      setActiveOrder(null);
+    }
     void loadData(false);
-  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [userId, loadData]);
+
+  // Refresh orders when user switches to Pesanan Saya or returns to this tab/device
+  useEffect(() => {
+    if (shopTab === 'orders' && userId) {
+      void loadOrders();
+    }
+  }, [shopTab, userId, loadOrders]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const onFocus = () => {
+      void loadOrders();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [userId, loadOrders]);
 
   const activeOrderNames = useMemo(
     () =>
@@ -712,9 +759,32 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
       )}
 
       {error && (
-        <div className="rounded-2xl p-4 border border-red-500/30 bg-red-500/8 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{error}</span>
+        <div className="rounded-2xl p-4 border border-red-500/30 bg-red-500/8 text-xs text-red-600 dark:text-red-300 flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadData(true)}
+            className="h-7 px-3 rounded-lg border border-red-500/35 text-[11px] font-bold shrink-0 whitespace-nowrap cursor-pointer hover:bg-red-500/10"
+          >
+            Coba Lagi
+          </button>
+        </div>
+      )}
+
+      {shopTab === 'catalog' && !loading && !catalog && !error && (
+        <div className="fintech-card rounded-2xl p-6 text-center space-y-2.5">
+          <Server className="w-6 h-6 text-neutral-400 mx-auto" />
+          <div className="text-xs font-bold text-[#131722] dark:text-white">Katalog VPS Belum Termuat</div>
+          <button
+            type="button"
+            onClick={() => void loadData(true)}
+            className="h-9 px-4 rounded-full bg-[#ea580c] text-white text-xs font-bold cursor-pointer hover:bg-[#c2410c]"
+          >
+            Muat Ulang Katalog
+          </button>
         </div>
       )}
 
@@ -741,6 +811,24 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
           )}
 
           {/* Plans Grid (Linux Only) */}
+          {plans.length === 0 ? (
+            <div className="fintech-card rounded-2xl p-6 text-center space-y-2.5">
+              <Server className="w-6 h-6 text-neutral-400 mx-auto" />
+              <div className="text-xs font-bold text-[#131722] dark:text-white">
+                Belum Ada Paket VPS Tersedia
+              </div>
+              <p className="text-[11px] text-neutral-500">
+                Daftar paket sedang kosong atau belum aktif. Coba muat ulang beberapa saat lagi.
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadData(true)}
+                className="h-9 px-4 rounded-full border border-neutral-200 dark:border-[#2a2e39] text-xs font-bold text-[#131722] dark:text-white hover:border-[#ea580c] cursor-pointer"
+              >
+                Muat Ulang
+              </button>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
             {plans.map((plan) => {
               const isSelected = selectedPlan?.key === plan.key;
@@ -804,6 +892,7 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
               );
             })}
           </div>
+          )}
 
           {/* CHECKOUT BOTTOM SHEET (matching TimeframeModal) */}
           <VpsBottomSheet
@@ -1084,9 +1173,30 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
       {/* MY ORDERS TAB */}
       {shopTab === 'orders' && (
         <div className="space-y-3">
+          {ordersError && user && (
+            <div className="rounded-2xl p-3.5 border border-amber-500/30 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-300 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{ordersError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadOrders()}
+                className="h-7 px-3 rounded-lg border border-amber-500/35 text-[11px] font-bold shrink-0 whitespace-nowrap cursor-pointer"
+              >
+                Coba Lagi
+              </button>
+            </div>
+          )}
+
           {!user ? (
             <div className="fintech-card rounded-2xl p-6 text-center text-xs text-neutral-500">
               Silakan masuk ke akun MasterFX untuk melihat riwayat pesanan VPS Anda.
+            </div>
+          ) : ordersLoading && orders.length === 0 ? (
+            <div className="fintech-card rounded-2xl p-6 flex items-center justify-center gap-2 text-xs text-neutral-500">
+              <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" />
+              <span>Memuat pesanan akun dari database...</span>
             </div>
           ) : orders.length === 0 ? (
             <div className="fintech-card rounded-2xl p-6 text-center space-y-2">

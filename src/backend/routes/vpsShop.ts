@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Env } from '../types';
 import { corsHeadersForRequest, getNodeBuiltin, isNodeRuntime } from '../utils';
-import { getMysqlPool } from '../db/mysqlClient';
+import { runMysqlOperation } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, getClientIp, isTrustedMutationRequest, logAudit } from '../services/authService';
 import { isAdminRole, isFullAdminRole, type AuthUser } from '../../types/auth';
 import type {
@@ -22,12 +22,15 @@ import type {
 const TOKENKODING_API_BASE = 'https://api.tokenkoding.id/api/vps';
 const PAYQRIS_ORIGIN = 'https://payqris.id';
 const PAYQRIS_API_BASE = `${PAYQRIS_ORIGIN}/api/v1`;
-const SETTINGS_DB_KEY = 'vps_shop_state_v1';
+const LEGACY_SETTINGS_DB_KEY = 'vps_shop_state_v1';
+const CONFIG_DB_KEY = 'vps_shop_config_v1';
+const CONFIG_CACHE_TTL_MS = 15_000;
 const CATALOG_CACHE_TTL_MS = 60_000;
 const TOKENKODING_TIMEOUT_MS = 20_000;
 const TOKENKODING_CREATE_TIMEOUT_MS = 180_000;
 const PAYQRIS_TIMEOUT_MS = 12_000;
 const MAX_ORDERS_STORED = 500;
+const MAX_USER_ORDERS_RETURNED = 200;
 const VALID_PERIODS = [1, 3, 6, 9, 12];
 const VPS_NAME_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
 
@@ -127,8 +130,11 @@ let memoryState: VpsShopPersistedState = {
   config: { ...DEFAULT_STORED_CONFIG },
   orders: [],
 };
-let stateLoaded = false;
-let stateWriteQueue: Promise<void> = Promise.resolve();
+let configLoadedAtMs = 0;
+let mysqlOrdersTableReady = false;
+let legacyMigrationDone = false;
+let legacyMigrationPromise: Promise<void> | null = null;
+let fallbackWriteQueue: Promise<void> = Promise.resolve();
 let ephemeralEncKey: Buffer | null = null;
 const inFlightProvision = new Map<string, Promise<StoredVpsShopOrder>>();
 
@@ -336,92 +342,483 @@ async function resolveNodeStateFilePath(): Promise<string | null> {
   return path.join(baseDir, 'vps-shop-state.json');
 }
 
-async function ensureStateLoaded(env?: Env): Promise<void> {
-  if (stateLoaded) return;
-  stateLoaded = true;
+const VPS_ORDERS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS mfx_vps_shop_orders (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  user_id VARCHAR(64) NOT NULL,
+  user_email VARCHAR(191) NOT NULL DEFAULT '',
+  user_name VARCHAR(120) NOT NULL DEFAULT '',
+  status VARCHAR(32) NOT NULL DEFAULT 'AWAITING_PAYMENT',
+  vps_name VARCHAR(64) NOT NULL,
+  plan_key VARCHAR(40) NOT NULL,
+  payqris_invoice_id VARCHAR(128) NULL,
+  order_json LONGTEXT NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_mfx_vps_orders_user_created (user_id, created_at),
+  KEY idx_mfx_vps_orders_status (status),
+  KEY idx_mfx_vps_orders_vps_name (vps_name),
+  KEY idx_mfx_vps_orders_invoice (payqris_invoice_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
 
+function toMysqlDatetime(iso: string | null | undefined): string {
+  const parsed = iso ? Date.parse(iso) : NaN;
+  const d = Number.isFinite(parsed) ? new Date(parsed) : new Date();
+  return d.toISOString().slice(0, 23).replace('T', ' ');
+}
+
+function parseStoredOrder(raw: unknown): StoredVpsShopOrder | null {
   try {
-    const pool = await getMysqlPool(env);
-    if (pool) {
+    const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!obj || typeof obj !== 'object') return null;
+    const o = obj as Partial<StoredVpsShopOrder>;
+    if (typeof o.id !== 'string' || !o.id || typeof o.userId !== 'string' || !o.userId) {
+      return null;
+    }
+    return o as StoredVpsShopOrder;
+  } catch {
+    return null;
+  }
+}
+
+async function readFallbackFileState(): Promise<VpsShopPersistedState | null> {
+  try {
+    const filePath = await resolveNodeStateFilePath();
+    if (!filePath) return null;
+    const fs = await getNodeBuiltin('fs');
+    if (!fs) return null;
+    const text = await fs.promises.readFile(filePath, 'utf8');
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        config: normalizeConfig(parsed.config),
+        orders: Array.isArray(parsed.orders)
+          ? parsed.orders.map(parseStoredOrder).filter((o): o is StoredVpsShopOrder => Boolean(o)).slice(0, MAX_ORDERS_STORED)
+          : [],
+      };
+    }
+  } catch {
+    // file does not exist yet
+  }
+  return null;
+}
+
+async function writeFallbackFileState(): Promise<void> {
+  if (!isNodeRuntime()) return;
+  const snapshot: VpsShopPersistedState = {
+    config: memoryState.config,
+    orders: memoryState.orders.slice(0, MAX_ORDERS_STORED),
+  };
+  const serialized = JSON.stringify(snapshot);
+  fallbackWriteQueue = fallbackWriteQueue
+    .then(async () => {
+      try {
+        const filePath = await resolveNodeStateFilePath();
+        if (!filePath) return;
+        const fs = await getNodeBuiltin('fs');
+        if (!fs) return;
+        const tmp = `${filePath}.${Date.now()}.tmp`;
+        await fs.promises.writeFile(tmp, serialized, 'utf8');
+        await fs.promises.rename(tmp, filePath);
+      } catch {
+        // ignore ephemeral FS failure
+      }
+    })
+    .catch(() => {});
+  await fallbackWriteQueue;
+}
+
+async function ensureOrdersTableAndMigrate(pool: any): Promise<void> {
+  if (!mysqlOrdersTableReady) {
+    await pool.query(VPS_ORDERS_TABLE_SQL);
+    mysqlOrdersTableReady = true;
+  }
+  if (legacyMigrationDone) return;
+  if (legacyMigrationPromise) {
+    await legacyMigrationPromise;
+    return;
+  }
+  const task = (async () => {
+    const legacyOrders: StoredVpsShopOrder[] = [];
+    let legacyConfig: StoredVpsShopConfig | null = null;
+
+    // 1. Read legacy single-blob JSON from mfx_app_settings (vps_shop_state_v1)
+    try {
       const [rows] = await pool.query(
         `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
-        [SETTINGS_DB_KEY]
+        [LEGACY_SETTINGS_DB_KEY]
       );
       if (Array.isArray(rows) && rows[0]) {
         const raw = (rows[0] as any).setting_value;
         const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (parsed && typeof parsed === 'object') {
-          memoryState = {
-            config: normalizeConfig(parsed.config),
-            orders: Array.isArray(parsed.orders) ? parsed.orders.slice(0, MAX_ORDERS_STORED) : [],
-          };
-          return;
+          if (parsed.config && typeof parsed.config === 'object') {
+            legacyConfig = normalizeConfig(parsed.config);
+          }
+          if (Array.isArray(parsed.orders)) {
+            for (const item of parsed.orders) {
+              const o = parseStoredOrder(item);
+              if (o) legacyOrders.push(o);
+            }
+          }
         }
       }
+    } catch {
+      // non-fatal during migration check
     }
-  } catch {
-    // fallback to local JSON below
+
+    // 2. Also inspect local fallback file if present
+    const fileState = await readFallbackFileState();
+    if (fileState) {
+      if (!legacyConfig && fileState.config?.updatedAt) {
+        legacyConfig = fileState.config;
+      }
+      for (const o of fileState.orders) {
+        legacyOrders.push(o);
+      }
+    }
+
+    // 3. Seed config into CONFIG_DB_KEY only if it doesn't exist yet
+    if (legacyConfig) {
+      try {
+        await pool.execute(
+          `INSERT IGNORE INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+           VALUES (?, ?, ?, UTC_TIMESTAMP(3))`,
+          [CONFIG_DB_KEY, JSON.stringify(legacyConfig), null]
+        );
+      } catch {
+        // non-fatal
+      }
+    }
+
+    // 4. Insert legacy orders safely with INSERT IGNORE (never overwrites newer DB rows)
+    const seenIds = new Set<string>();
+    for (const order of legacyOrders) {
+      if (seenIds.has(order.id)) continue;
+      seenIds.add(order.id);
+      try {
+        await pool.execute(
+          `INSERT IGNORE INTO mfx_vps_shop_orders
+             (id, user_id, user_email, user_name, status, vps_name, plan_key, payqris_invoice_id, order_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            order.id,
+            order.userId,
+            String(order.userEmail || '').slice(0, 191),
+            String(order.userName || '').slice(0, 120),
+            String(order.status || 'AWAITING_PAYMENT').slice(0, 32),
+            String(order.vpsName || '').slice(0, 64),
+            String(order.planKey || '').slice(0, 40),
+            order.payqrisInvoiceId ? String(order.payqrisInvoiceId).slice(0, 128) : null,
+            JSON.stringify(order),
+            toMysqlDatetime(order.createdAt),
+            toMysqlDatetime(order.updatedAt || order.createdAt),
+          ]
+        );
+      } catch {
+        // skip invalid legacy row
+      }
+    }
+
+    legacyMigrationDone = true;
+  })().finally(() => {
+    legacyMigrationPromise = null;
+  });
+  legacyMigrationPromise = task;
+  await task;
+}
+
+async function ensureStateLoaded(env?: Env, options: { force?: boolean } = {}): Promise<void> {
+  const now = Date.now();
+  if (!options.force && configLoadedAtMs > 0 && now - configLoadedAtMs < CONFIG_CACHE_TTL_MS) {
+    return;
   }
 
   try {
-    const filePath = await resolveNodeStateFilePath();
-    if (filePath) {
-      const fs = await getNodeBuiltin('fs');
-      if (fs) {
-        const text = await fs.promises.readFile(filePath, 'utf8');
-        const parsed = JSON.parse(text);
+    const dbRes = await runMysqlOperation(env, async (pool) => {
+      await ensureOrdersTableAndMigrate(pool);
+      const [rows] = await pool.query(
+        `SELECT setting_value FROM mfx_app_settings WHERE setting_key IN (?, ?)
+         ORDER BY CASE WHEN setting_key = ? THEN 0 ELSE 1 END LIMIT 1`,
+        [CONFIG_DB_KEY, LEGACY_SETTINGS_DB_KEY, CONFIG_DB_KEY]
+      );
+      if (Array.isArray(rows) && rows[0]) {
+        const raw = (rows[0] as any).setting_value;
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (parsed && typeof parsed === 'object') {
-          memoryState = {
-            config: normalizeConfig(parsed.config),
-            orders: Array.isArray(parsed.orders) ? parsed.orders.slice(0, MAX_ORDERS_STORED) : [],
-          };
+          const cfgObj = parsed.config && typeof parsed.config === 'object' ? parsed.config : parsed;
+          return normalizeConfig(cfgObj);
         }
       }
+      return null;
+    });
+
+    if (dbRes.usedMysql) {
+      if (dbRes.value) {
+        memoryState.config = dbRes.value;
+      }
+      configLoadedAtMs = Date.now();
+      return;
     }
   } catch {
-    // file does not exist yet
+    // Do NOT permanently latch configLoadedAtMs on transient MySQL errors
+  }
+
+  // Fallback to local JSON only when MySQL is unavailable/unconfigured
+  if (configLoadedAtMs === 0) {
+    const fileState = await readFallbackFileState();
+    if (fileState) {
+      memoryState.config = fileState.config;
+      memoryState.orders = fileState.orders;
+    }
   }
 }
 
-async function persistState(env?: Env, updatedBy?: string | null): Promise<void> {
-  if (memoryState.orders.length > MAX_ORDERS_STORED) {
-    memoryState.orders = memoryState.orders.slice(0, MAX_ORDERS_STORED);
-  }
-  const serialized = JSON.stringify(memoryState);
-  stateWriteQueue = stateWriteQueue
-    .then(async () => {
-      let wroteDb = false;
-      try {
-        const pool = await getMysqlPool(env);
-        if (pool) {
-          await pool.execute(
-            `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-             VALUES (?, ?, ?, UTC_TIMESTAMP(3))
-             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = UTC_TIMESTAMP(3)`,
-            [SETTINGS_DB_KEY, serialized, updatedBy || null]
-          );
-          wroteDb = true;
-        }
-      } catch {
-        // fallback to disk
-      }
+async function saveConfigToStore(env: Env | undefined, next: StoredVpsShopConfig, updatedBy?: string | null): Promise<void> {
+  memoryState.config = next;
+  configLoadedAtMs = Date.now();
+  const serialized = JSON.stringify(next);
 
-      if (!wroteDb || isNodeRuntime()) {
-        try {
-          const filePath = await resolveNodeStateFilePath();
-          if (!filePath) return;
-          const fs = await getNodeBuiltin('fs');
-          if (!fs) return;
-          const tmp = `${filePath}.${Date.now()}.tmp`;
-          await fs.promises.writeFile(tmp, serialized, 'utf8');
-          await fs.promises.rename(tmp, filePath);
-        } catch {
-          // ignore ephemeral FS failure
-        }
+  try {
+    const dbRes = await runMysqlOperation(env, async (pool) => {
+      await ensureOrdersTableAndMigrate(pool);
+      await pool.execute(
+        `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+         VALUES (?, ?, ?, UTC_TIMESTAMP(3))
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = UTC_TIMESTAMP(3)`,
+        [CONFIG_DB_KEY, serialized, updatedBy || null]
+      );
+      return true;
+    });
+    if (dbRes.usedMysql) {
+      return;
+    }
+  } catch (err) {
+    if (isNodeRuntime()) {
+      await writeFallbackFileState();
+    }
+    throw err;
+  }
+
+  await writeFallbackFileState();
+}
+
+function upsertMemoryOrder(order: StoredVpsShopOrder): void {
+  const idx = memoryState.orders.findIndex((o) => o.id === order.id);
+  if (idx >= 0) {
+    memoryState.orders[idx] = order;
+  } else {
+    memoryState.orders.unshift(order);
+    if (memoryState.orders.length > MAX_ORDERS_STORED) {
+      memoryState.orders = memoryState.orders.slice(0, MAX_ORDERS_STORED);
+    }
+  }
+}
+
+async function persistOrder(order: StoredVpsShopOrder, env?: Env): Promise<void> {
+  upsertMemoryOrder(order);
+  const serialized = JSON.stringify(order);
+  const createdAt = toMysqlDatetime(order.createdAt);
+  const updatedAt = toMysqlDatetime(order.updatedAt || order.createdAt);
+
+  try {
+    const dbRes = await runMysqlOperation(env, async (pool) => {
+      await ensureOrdersTableAndMigrate(pool);
+      await pool.execute(
+        `INSERT INTO mfx_vps_shop_orders
+           (id, user_id, user_email, user_name, status, vps_name, plan_key, payqris_invoice_id, order_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           user_email = VALUES(user_email),
+           user_name = VALUES(user_name),
+           status = VALUES(status),
+           vps_name = VALUES(vps_name),
+           plan_key = VALUES(plan_key),
+           payqris_invoice_id = VALUES(payqris_invoice_id),
+           order_json = VALUES(order_json),
+           updated_at = VALUES(updated_at)`,
+        [
+          order.id,
+          order.userId,
+          String(order.userEmail || '').slice(0, 191),
+          String(order.userName || '').slice(0, 120),
+          String(order.status || 'AWAITING_PAYMENT').slice(0, 32),
+          String(order.vpsName || '').slice(0, 64),
+          String(order.planKey || '').slice(0, 40),
+          order.payqrisInvoiceId ? String(order.payqrisInvoiceId).slice(0, 128) : null,
+          serialized,
+          createdAt,
+          updatedAt,
+        ]
+      );
+      return true;
+    });
+    if (dbRes.usedMysql) {
+      return;
+    }
+  } catch (err) {
+    // Keep in-memory & fallback copy as emergency safety net, but bubble DB write error to callers that care
+    await writeFallbackFileState();
+    throw err;
+  }
+
+  await writeFallbackFileState();
+}
+
+async function listOrdersByUserFromDb(userId: string, env?: Env): Promise<StoredVpsShopOrder[]> {
+  const dbRes = await runMysqlOperation(env, async (pool) => {
+    await ensureOrdersTableAndMigrate(pool);
+    const [rows] = await pool.query(
+      `SELECT order_json FROM mfx_vps_shop_orders
+       WHERE user_id = ?
+       ORDER BY created_at DESC
+       LIMIT ?`,
+      [userId, MAX_USER_ORDERS_RETURNED]
+    );
+    const parsed: StoredVpsShopOrder[] = [];
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        const o = parseStoredOrder((r as any).order_json);
+        if (o) parsed.push(o);
       }
-    })
-    .catch(() => {});
-  await stateWriteQueue;
+    }
+    return parsed;
+  });
+
+  if (dbRes.usedMysql) {
+    return dbRes.value;
+  }
+
+  const fileState = await readFallbackFileState();
+  const source = fileState ? fileState.orders : memoryState.orders;
+  return source
+    .filter((o) => o.userId === userId)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, MAX_USER_ORDERS_RETURNED);
+}
+
+async function listAllOrdersFromDb(env?: Env): Promise<StoredVpsShopOrder[]> {
+  const dbRes = await runMysqlOperation(env, async (pool) => {
+    await ensureOrdersTableAndMigrate(pool);
+    const [rows] = await pool.query(
+      `SELECT order_json FROM mfx_vps_shop_orders
+       ORDER BY created_at DESC
+       LIMIT ?`,
+      [MAX_ORDERS_STORED]
+    );
+    const parsed: StoredVpsShopOrder[] = [];
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        const o = parseStoredOrder((r as any).order_json);
+        if (o) parsed.push(o);
+      }
+    }
+    return parsed;
+  });
+
+  if (dbRes.usedMysql) {
+    return dbRes.value;
+  }
+
+  const fileState = await readFallbackFileState();
+  const source = fileState ? fileState.orders : memoryState.orders;
+  return [...source]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, MAX_ORDERS_STORED);
+}
+
+async function findOrderByIdFromDb(orderId: string, env?: Env): Promise<StoredVpsShopOrder | null> {
+  const dbRes = await runMysqlOperation(env, async (pool) => {
+    await ensureOrdersTableAndMigrate(pool);
+    const [rows] = await pool.query(
+      `SELECT order_json FROM mfx_vps_shop_orders WHERE id = ? LIMIT 1`,
+      [orderId]
+    );
+    if (Array.isArray(rows) && rows[0]) {
+      return parseStoredOrder((rows[0] as any).order_json);
+    }
+    return null;
+  });
+
+  if (dbRes.usedMysql) {
+    return dbRes.value;
+  }
+
+  const fileState = await readFallbackFileState();
+  const source = fileState ? fileState.orders : memoryState.orders;
+  return source.find((o) => o.id === orderId) || null;
+}
+
+async function findOrderByInvoiceIdFromDb(invoiceId: string, env?: Env): Promise<StoredVpsShopOrder | null> {
+  const dbRes = await runMysqlOperation(env, async (pool) => {
+    await ensureOrdersTableAndMigrate(pool);
+    const [rows] = await pool.query(
+      `SELECT order_json FROM mfx_vps_shop_orders WHERE payqris_invoice_id = ? LIMIT 1`,
+      [invoiceId]
+    );
+    if (Array.isArray(rows) && rows[0]) {
+      return parseStoredOrder((rows[0] as any).order_json);
+    }
+    return null;
+  });
+
+  if (dbRes.usedMysql) {
+    return dbRes.value;
+  }
+
+  const fileState = await readFallbackFileState();
+  const source = fileState ? fileState.orders : memoryState.orders;
+  return source.find((o) => o.payqrisInvoiceId === invoiceId) || null;
+}
+
+async function fetchActiveVpsNamesFromDb(env?: Env): Promise<Set<string>> {
+  const dbRes = await runMysqlOperation(env, async (pool) => {
+    await ensureOrdersTableAndMigrate(pool);
+    const [rows] = await pool.query(
+      `SELECT vps_name FROM mfx_vps_shop_orders
+       WHERE status NOT IN ('CANCELLED', 'EXPIRED', 'FAILED')`
+    );
+    const set = new Set<string>();
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        const name = String((r as any).vps_name || '').trim().toLowerCase();
+        if (name) set.add(name);
+      }
+    }
+    return set;
+  });
+
+  if (dbRes.usedMysql) {
+    return dbRes.value;
+  }
+
+  const set = new Set<string>();
+  const fileState = await readFallbackFileState();
+  const source = fileState ? fileState.orders : memoryState.orders;
+  for (const o of source) {
+    if (o.status !== 'CANCELLED' && o.status !== 'EXPIRED' && o.status !== 'FAILED') {
+      set.add(o.vpsName.toLowerCase());
+    }
+  }
+  return set;
+}
+
+async function isVpsNameTakenInDb(name: string, env?: Env): Promise<boolean> {
+  const target = name.trim().toLowerCase();
+  const dbRes = await runMysqlOperation(env, async (pool) => {
+    await ensureOrdersTableAndMigrate(pool);
+    const [rows] = await pool.query(
+      `SELECT id FROM mfx_vps_shop_orders
+       WHERE vps_name = ? AND status NOT IN ('CANCELLED', 'EXPIRED', 'FAILED')
+       LIMIT 1`,
+      [target]
+    );
+    return Array.isArray(rows) && rows.length > 0;
+  });
+  if (dbRes.usedMysql) {
+    return dbRes.value;
+  }
+  const names = await fetchActiveVpsNamesFromDb(env);
+  return names.has(target);
 }
 
 function resolveSecret(
@@ -687,9 +1084,9 @@ async function provisionOrderOnTokenKoding(
     const tk = getEffectiveTokenKodingKey(env);
     if (!tk.value) {
       order.status = 'PROVISION_FAILED';
-      order.provisionError = 'API Key TokenKoding belum dikonfigurasi di Panel Admin.';
+      order.provisionError = 'Layanan penyedia VPS belum dikonfigurasi di server.';
       order.updatedAt = new Date().toISOString();
-      await persistState(env);
+      await persistOrder(order, env).catch(() => {});
       return order;
     }
 
@@ -698,7 +1095,7 @@ async function provisionOrderOnTokenKoding(
       order.status = 'PROVISION_FAILED';
       order.provisionError = 'Kredensial password pesanan tidak dapat didekripsi. Hubungi admin.';
       order.updatedAt = new Date().toISOString();
-      await persistState(env);
+      await persistOrder(order, env).catch(() => {});
       return order;
     }
 
@@ -706,7 +1103,7 @@ async function provisionOrderOnTokenKoding(
     order.provisionAttempts += 1;
     order.provisionError = null;
     order.updatedAt = new Date().toISOString();
-    await persistState(env);
+    await persistOrder(order, env).catch(() => {});
 
     const payload: Record<string, unknown> = {
       name: order.vpsName,
@@ -788,7 +1185,7 @@ async function provisionOrderOnTokenKoding(
     }
 
     order.updatedAt = new Date().toISOString();
-    await persistState(env);
+    await persistOrder(order, env).catch(() => {});
     return order;
   })().finally(() => {
     inFlightProvision.delete(order.id);
@@ -833,7 +1230,7 @@ async function refreshTokenKodingVpsDetails(
         order.provisionError = vpsObj.lastError || 'VPS mengalami error di provider.';
       }
       order.updatedAt = new Date().toISOString();
-      await persistState(env);
+      await persistOrder(order, env).catch(() => {});
     }
   } catch {
     // keep existing details on transient error
@@ -866,24 +1263,24 @@ async function syncOrderPaymentStatus(
       order.status = 'PAID';
       order.paidAt = typeof json.data.paid_at === 'string' ? json.data.paid_at : new Date().toISOString();
       order.updatedAt = new Date().toISOString();
-      await persistState(env);
+      await persistOrder(order, env).catch(() => {});
       if (memoryState.config.autoProvision) {
         await provisionOrderOnTokenKoding(order, env);
       }
     } else if (nextPayStatus === 'EXPIRED') {
       order.status = 'EXPIRED';
       order.updatedAt = new Date().toISOString();
-      await persistState(env);
+      await persistOrder(order, env).catch(() => {});
     } else if (nextPayStatus === 'CANCELLED') {
       order.status = 'CANCELLED';
       order.cancelledAt =
         typeof json.data.cancelled_at === 'string' ? json.data.cancelled_at : new Date().toISOString();
       order.updatedAt = new Date().toISOString();
-      await persistState(env);
+      await persistOrder(order, env).catch(() => {});
     } else if (nextPayStatus === 'FAILED') {
       order.status = 'FAILED';
       order.updatedAt = new Date().toISOString();
-      await persistState(env);
+      await persistOrder(order, env).catch(() => {});
     }
   } catch {
     // ignore transient upstream failure
@@ -901,14 +1298,19 @@ export async function handleVpsShopPaymentWebhookUpdate(
 ): Promise<boolean> {
   if (!invoiceId) return false;
   await ensureStateLoaded(env);
-  const order = memoryState.orders.find((o) => o.payqrisInvoiceId === invoiceId);
+  let order: StoredVpsShopOrder | null = null;
+  try {
+    order = await findOrderByInvoiceIdFromDb(invoiceId, env);
+  } catch {
+    return false;
+  }
   if (!order) return false;
 
   if (status === 'PAID' && order.status === 'AWAITING_PAYMENT') {
     order.status = 'PAID';
     order.paidAt = new Date().toISOString();
     order.updatedAt = new Date().toISOString();
-    await persistState(env);
+    await persistOrder(order, env);
     if (memoryState.config.autoProvision) {
       await provisionOrderOnTokenKoding(order, env);
     }
@@ -918,7 +1320,7 @@ export async function handleVpsShopPaymentWebhookUpdate(
     order.status = status;
     if (status === 'CANCELLED') order.cancelledAt = new Date().toISOString();
     order.updatedAt = new Date().toISOString();
-    await persistState(env);
+    await persistOrder(order, env);
     return true;
   }
   return false;
@@ -1063,8 +1465,6 @@ export async function handleVpsShopCatalog(req: Request, url: URL, env?: Env): P
   }
 }
 
-const INACTIVE_ORDER_STATUSES = new Set<VpsOrderStatus>(['CANCELLED', 'EXPIRED', 'FAILED']);
-
 function buildVpsNameSlug(username?: string | null, fallback?: string | null): string {
   const raw = String(username || fallback || '').trim().toLowerCase();
   let slug = raw
@@ -1080,21 +1480,14 @@ function buildVpsNameSlug(username?: string | null, fallback?: string | null): s
   return slug;
 }
 
-function isVpsNameTaken(name: string): boolean {
-  const target = name.trim().toLowerCase();
-  return memoryState.orders.some(
-    (o) => !INACTIVE_ORDER_STATUSES.has(o.status) && o.vpsName.toLowerCase() === target
-  );
-}
-
-function recommendVpsNames(baseSlug: string, count = 3): {
+function recommendVpsNames(baseSlug: string, usedNames: Set<string>, count = 3): {
   baseName: string;
   suggestedName: string;
   isBaseTaken: boolean;
   suggestions: string[];
 } {
   const base = buildVpsNameSlug(baseSlug);
-  if (!isVpsNameTaken(base)) {
+  if (!usedNames.has(base)) {
     return { baseName: base, suggestedName: base, isBaseTaken: false, suggestions: [] };
   }
   const suggestions: string[] = [];
@@ -1102,7 +1495,7 @@ function recommendVpsNames(baseSlug: string, count = 3): {
     const suffix = `-${i}`;
     const trimmedBase = base.slice(0, Math.max(1, 32 - suffix.length)).replace(/-+$/g, '');
     const candidate = `${trimmedBase}${suffix}`;
-    if (VPS_NAME_RE.test(candidate) && !isVpsNameTaken(candidate) && !suggestions.includes(candidate)) {
+    if (VPS_NAME_RE.test(candidate) && !usedNames.has(candidate) && !suggestions.includes(candidate)) {
       suggestions.push(candidate);
     }
   }
@@ -1119,13 +1512,18 @@ export async function handleVpsShopSuggestName(req: Request, env?: Env): Promise
     }
     return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
-  await ensureStateLoaded(env);
-  const base = buildVpsNameSlug(
-    auth.user.username,
-    auth.user.fullName || auth.user.email?.split('@')[0]
-  );
-  const rec = recommendVpsNames(base, 3);
-  return shopJson(req, { status: 'success', data: rec });
+  try {
+    await ensureStateLoaded(env);
+    const usedNames = await fetchActiveVpsNamesFromDb(env);
+    const base = buildVpsNameSlug(
+      auth.user.username,
+      auth.user.fullName || auth.user.email?.split('@')[0]
+    );
+    const rec = recommendVpsNames(base, usedNames, 3);
+    return shopJson(req, { status: 'success', data: rec });
+  } catch {
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+  }
 }
 
 // GET /api/vps-shop/orders
@@ -1137,12 +1535,13 @@ export async function handleVpsShopListOrders(req: Request, env?: Env): Promise<
     }
     return shopError(req, 'Silakan masuk terlebih dahulu untuk melihat pesanan VPS.', 401);
   }
-  await ensureStateLoaded(env);
-  const mine = memoryState.orders
-    .filter((o) => o.userId === auth.user.id)
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-    .map(serializeOrderForClient);
-  return shopJson(req, { status: 'success', data: { orders: mine } });
+  try {
+    await ensureStateLoaded(env);
+    const mine = (await listOrdersByUserFromDb(auth.user.id, env)).map(serializeOrderForClient);
+    return shopJson(req, { status: 'success', data: { orders: mine } });
+  } catch {
+    return shopError(req, 'Gagal memuat pesanan VPS dari database. Silakan coba lagi.', 503);
+  }
 }
 
 // POST /api/vps-shop/orders
@@ -1165,11 +1564,11 @@ export async function handleVpsShopCreateOrder(req: Request, url: URL, env?: Env
   }
   const pq = getEffectivePayqrisKey(env);
   if (!pq.value) {
-    return shopError(req, 'Pembayaran QRIS belum dikonfigurasi di Panel Admin.', 503);
+    return shopError(req, 'Pembayaran QRIS belum aktif di server. Silakan hubungi Admin.', 503);
   }
   const tk = getEffectiveTokenKodingKey(env);
   if (!tk.value) {
-    return shopError(req, 'API Key TokenKoding belum dikonfigurasi di Panel Admin.', 503);
+    return shopError(req, 'Layanan penyedia VPS belum aktif di server. Silakan hubungi Admin.', 503);
   }
 
   let body: any = null;
@@ -1187,13 +1586,18 @@ export async function handleVpsShopCreateOrder(req: Request, url: URL, env?: Env
       400
     );
   }
-  if (isVpsNameTaken(vpsName)) {
-    const rec = recommendVpsNames(vpsName, 3);
-    return shopError(
-      req,
-      `Nama VPS "${vpsName}" sudah dipakai. Gunakan rekomendasi: ${rec.suggestedName}.`,
-      409
-    );
+  try {
+    if (await isVpsNameTakenInDb(vpsName, env)) {
+      const usedNames = await fetchActiveVpsNamesFromDb(env);
+      const rec = recommendVpsNames(vpsName, usedNames, 3);
+      return shopError(
+        req,
+        `Nama VPS "${vpsName}" sudah dipakai. Gunakan rekomendasi: ${rec.suggestedName}.`,
+        409
+      );
+    }
+  } catch {
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
 
   const planKey = sanitizeText(body?.plan, 32);
@@ -1346,8 +1750,15 @@ export async function handleVpsShopCreateOrder(req: Request, url: URL, env?: Env
       updatedAt: nowIso,
     };
 
-    memoryState.orders.unshift(newOrder);
-    await persistState(env, auth.user.id);
+    try {
+      await persistOrder(newOrder, env);
+    } catch {
+      return shopError(
+        req,
+        'Pesanan belum dapat disimpan ke database server. Silakan coba lagi sebentar.',
+        503
+      );
+    }
 
     return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(newOrder) } }, 201);
   } catch (err: any) {
@@ -1375,7 +1786,12 @@ export async function handleVpsShopGetOrder(
     return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
   await ensureStateLoaded(env);
-  const order = memoryState.orders.find((o) => o.id === orderId);
+  let order: StoredVpsShopOrder | null = null;
+  try {
+    order = await findOrderByIdFromDb(orderId, env);
+  } catch {
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+  }
   if (!order) {
     return shopError(req, 'Pesanan VPS tidak ditemukan.', 404);
   }
@@ -1411,7 +1827,12 @@ export async function handleVpsShopCancelOrder(
     return shopError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
   }
   await ensureStateLoaded(env);
-  const order = memoryState.orders.find((o) => o.id === orderId);
+  let order: StoredVpsShopOrder | null = null;
+  try {
+    order = await findOrderByIdFromDb(orderId, env);
+  } catch {
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+  }
   if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
   if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
     return shopError(req, 'Akses ditolak.', 403);
@@ -1431,7 +1852,7 @@ export async function handleVpsShopCancelOrder(
   order.cancelledAt = new Date().toISOString();
   order.passwordEnc = null;
   order.updatedAt = new Date().toISOString();
-  await persistState(env);
+  await persistOrder(order, env);
 
   return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
 }
@@ -1453,7 +1874,12 @@ export async function handleVpsShopUserProvision(
     return shopError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
   }
   await ensureStateLoaded(env);
-  const order = memoryState.orders.find((o) => o.id === orderId);
+  let order: StoredVpsShopOrder | null = null;
+  try {
+    order = await findOrderByIdFromDb(orderId, env);
+  } catch {
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+  }
   if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
   if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
     return shopError(req, 'Akses ditolak.', 403);
@@ -1479,7 +1905,12 @@ export async function handleVpsShopRefreshVps(
     return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
   await ensureStateLoaded(env);
-  const order = memoryState.orders.find((o) => o.id === orderId);
+  let order: StoredVpsShopOrder | null = null;
+  try {
+    order = await findOrderByIdFromDb(orderId, env);
+  } catch {
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+  }
   if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
   if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
     return shopError(req, 'Akses ditolak.', 403);
@@ -1545,8 +1976,11 @@ export async function handleAdminVpsShopUpdateConfig(
     planOverrides: body.planOverrides !== undefined ? body.planOverrides : prev.planOverrides,
     updatedAt: new Date().toISOString(),
   });
-  memoryState.config = next;
-  await persistState(env, gate.user.id);
+  try {
+    await saveConfigToStore(env, next, gate.user.id);
+  } catch {
+    return shopError(req, 'Gagal menyimpan pengaturan ke database. Silakan coba lagi.', 503);
+  }
   await logAudit(env, {
     actorUserId: gate.user.id,
     actorEmail: gate.user.email,
@@ -1664,12 +2098,13 @@ export async function handleAdminVpsShopTestPayqris(
 export async function handleAdminVpsShopListOrders(req: Request, env?: Env): Promise<Response> {
   const gate = await requireAdmin(req, env, true);
   if (gate instanceof Response) return gate;
-  await ensureStateLoaded(env);
-
-  const orders = [...memoryState.orders]
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-    .map(serializeOrderForClient);
-  return shopJson(req, { status: 'success', data: { orders } });
+  try {
+    await ensureStateLoaded(env);
+    const orders = (await listAllOrdersFromDb(env)).map(serializeOrderForClient);
+    return shopJson(req, { status: 'success', data: { orders } });
+  } catch {
+    return shopError(req, 'Gagal memuat pesanan VPS dari database.', 503);
+  }
 }
 
 // POST /api/admin/vps-shop/orders/:id/sync
@@ -1681,7 +2116,12 @@ export async function handleAdminVpsShopSyncOrder(
   const gate = await requireAdmin(req, env, true);
   if (gate instanceof Response) return gate;
   await ensureStateLoaded(env);
-  const order = memoryState.orders.find((o) => o.id === orderId);
+  let order: StoredVpsShopOrder | null = null;
+  try {
+    order = await findOrderByIdFromDb(orderId, env);
+  } catch {
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+  }
   if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
 
   if (order.status === 'AWAITING_PAYMENT') {
@@ -1701,7 +2141,12 @@ export async function handleAdminVpsShopProvisionOrder(
   const gate = await requireAdmin(req, env, true);
   if (gate instanceof Response) return gate;
   await ensureStateLoaded(env);
-  const order = memoryState.orders.find((o) => o.id === orderId);
+  let order: StoredVpsShopOrder | null = null;
+  try {
+    order = await findOrderByIdFromDb(orderId, env);
+  } catch {
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+  }
   if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
   if (order.status !== 'PAID' && order.status !== 'PROVISION_FAILED') {
     return shopError(req, 'Hanya pesanan berstatus Lunas atau Gagal yang dapat diproses.', 409);

@@ -128,6 +128,24 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     KEY idx_mfx_user_state_updated (updated_at),
     CONSTRAINT fk_mfx_user_state_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  `CREATE TABLE IF NOT EXISTS mfx_vps_shop_orders (
+    id VARCHAR(64) NOT NULL PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    user_email VARCHAR(191) NOT NULL DEFAULT '',
+    user_name VARCHAR(120) NOT NULL DEFAULT '',
+    status VARCHAR(32) NOT NULL DEFAULT 'AWAITING_PAYMENT',
+    vps_name VARCHAR(64) NOT NULL,
+    plan_key VARCHAR(40) NOT NULL,
+    payqris_invoice_id VARCHAR(128) NULL,
+    order_json LONGTEXT NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_mfx_vps_orders_user_created (user_id, created_at),
+    KEY idx_mfx_vps_orders_status (status),
+    KEY idx_mfx_vps_orders_vps_name (vps_name),
+    KEY idx_mfx_vps_orders_invoice (payqris_invoice_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 const CORE_TABLE_NAMES = [
@@ -140,6 +158,7 @@ const CORE_TABLE_NAMES = [
   'mfx_community_signal_states',
   'mfx_community_deleted_keys',
   'mfx_user_state',
+  'mfx_vps_shop_orders',
 ] as const;
 
 export const MYSQL_SCHEMA_SQL = `-- MasterFX Platform Schema for Mantahost MySQL 8.0\n-- Karakter set: utf8mb4 / InnoDB\n\n${MYSQL_SCHEMA_STATEMENTS.join('\n\n')}\n`;
