@@ -310,13 +310,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!showNavMenu) return;
+    if (!showNavMenu && !showPasswordCard) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowNavMenu(false);
+      if (e.key === 'Escape') {
+        setShowNavMenu(false);
+        setShowPasswordCard(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showNavMenu]);
+  }, [showNavMenu, showPasswordCard]);
 
   useEffect(() => {
     const unsubActive = subscribeActiveIframeServer(() => {
@@ -438,7 +441,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     showToast(value === 'en' ? 'Preference saved.' : 'Preferensi disimpan.');
   };
 
-  const openEditPage = (options?: { openSecurity?: boolean }) => {
+  const openEditPage = () => {
     if (!user) return;
     setProfileName(user.fullName || '');
     setProfileBio(user.bio || '');
@@ -447,9 +450,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setEditLocation(extraMeta.location);
     setEditWebsite(extraMeta.website);
     setSaveError(null);
-    setCurrentPassword('');
-    setNewPassword('');
-    setShowPasswordCard(Boolean(options?.openSecurity));
     setViewMode('edit');
   };
 
@@ -879,17 +879,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto pt-[calc(64px+max(8px,env(safe-area-inset-top,8px)))] pb-28">
+        <main className="flex-1 overflow-y-auto pb-28">
           <div className="max-w-2xl mx-auto w-full">
-            {saveError && (
-              <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 text-[13px] font-medium">
-                {saveError}
-              </div>
-            )}
-
             <div className="relative">
-              <ProfileBanner bannerUrl={profileBanner} className="w-full h-36 sm:h-44">
-                <div className="absolute inset-0 bg-black/25 flex items-center justify-center gap-3">
+              <ProfileBanner bannerUrl={profileBanner} className="w-full h-48 sm:h-56">
+                <div className="absolute inset-0 bg-black/25 pt-14 flex items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={() => bannerFileInputRef.current?.click()}
@@ -1103,65 +1097,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
             </form>
 
-            <div className="mx-4 mt-6 rounded-2xl border border-neutral-200 dark:border-[#2a2e39] overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setShowPasswordCard((v) => !v)}
-                className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-neutral-50 dark:hover:bg-[#1e222d] transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5">
-                  <KeyRound className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
-                  <span className="text-[13.5px] font-bold">
-                    {isEnUi ? 'Security & Password' : 'Keamanan & Password'}
-                  </span>
-                </div>
-                <ChevronRight
-                  className={`w-4 h-4 text-neutral-400 transition-transform ${
-                    showPasswordCard ? 'rotate-90' : ''
-                  }`}
-                />
-              </button>
-              {showPasswordCard && (
-                <form
-                  onSubmit={handleChangePassword}
-                  className="px-4 pb-4 pt-1 border-t border-neutral-100 dark:border-[#222631] space-y-3"
-                >
-                  <div>
-                    <label className={labelCls}>
-                      {isEnUi ? 'Current Password' : 'Password Saat Ini'}
-                    </label>
-                    <input
-                      type="password"
-                      value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      required
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label className={labelCls}>
-                      {isEnUi ? 'New Password' : 'Password Baru'}
-                    </label>
-                    <input
-                      type="password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      required
-                      minLength={6}
-                      className={inputCls}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={savingPassword}
-                    className="w-full h-10 rounded-full bg-[#131722] dark:bg-white text-white dark:text-[#131722] text-[13.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-                  >
-                    {savingPassword && <Loader2 className="w-4 h-4 animate-spin" />}
-                    {isEnUi ? 'Update Password' : 'Perbarui Password'}
-                  </button>
-                </form>
-              )}
-            </div>
+            {saveError && (
+              <div className="mx-4 mt-4 px-3.5 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 text-[13px] font-medium">
+                {saveError}
+              </div>
+            )}
           </div>
         </main>
 
@@ -1230,21 +1170,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       </header>
 
-      {/* Scrollable Profile Feed */}
+      {/* Scrollable Profile Feed (Banner Runs Full-Bleed Behind Floating Header) */}
       <main
         ref={mainScrollRef}
-        className="flex-1 overflow-y-auto pt-[calc(64px+max(8px,env(safe-area-inset-top,8px)))] pb-28"
+        className="flex-1 overflow-y-auto pb-28"
       >
         <div className="max-w-2xl mx-auto w-full min-h-full">
           {isLoading ? (
-            <div className="py-20 flex flex-col items-center justify-center gap-2 text-neutral-400">
+            <div className="pt-[calc(96px+env(safe-area-inset-top,0px))] pb-20 flex flex-col items-center justify-center gap-2 text-neutral-400">
               <Loader2 className="w-6 h-6 animate-spin text-[#ea580c]" />
               <span className="text-[13px]">
                 {isEnUi ? 'Loading profile...' : 'Memuat profil...'}
               </span>
             </div>
           ) : !user ? (
-            <div className="px-6 py-16 text-center max-w-sm mx-auto">
+            <div className="px-6 pt-[calc(96px+env(safe-area-inset-top,0px))] pb-16 text-center max-w-sm mx-auto">
               <div className="w-16 h-16 rounded-full bg-neutral-100/80 dark:bg-white/[0.05] border border-neutral-200/80 dark:border-white/10 flex items-center justify-center mx-auto mb-4">
                 <UserIcon className="w-7 h-7 text-[#ea580c] dark:text-[#fb923c]" />
               </div>
@@ -1266,8 +1206,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           ) : (
             <>
-              {/* Cover Banner */}
-              <ProfileBanner bannerUrl={user.bannerUrl} className="w-full h-32 sm:h-40" />
+              {/* Cover Banner — Extends Behind Floating Header Capsules */}
+              <ProfileBanner bannerUrl={user.bannerUrl} className="w-full h-48 sm:h-56" />
 
               {/* Overlapping Avatar & Edit Profile Button */}
               <div className="px-4 flex items-end justify-between -mt-10 sm:-mt-12 relative z-10">
@@ -1390,8 +1330,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
               </div>
 
-              {/* Sticky 5-Tab Bar (Evenly Spaced Without Clipping) */}
-              <div className="sticky top-0 z-20 bg-white/95 dark:bg-[#131722]/95 backdrop-blur-md border-b border-neutral-200/80 dark:border-[#222631] flex items-center justify-between px-1 overflow-x-auto no-scrollbar select-none">
+              {/* Sticky 5-Tab Bar (Docks Cleanly Below Floating Header) */}
+              <div className="sticky top-[calc(64px+max(8px,env(safe-area-inset-top,8px)))] z-20 bg-white/95 dark:bg-[#131722]/95 backdrop-blur-md border-b border-neutral-200/80 dark:border-[#222631] flex items-center justify-between px-1 overflow-x-auto no-scrollbar select-none">
                 {(
                   [
                     { id: 'posts', label: isEnUi ? 'Posts' : 'Postingan' },
@@ -1774,7 +1714,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       type="button"
                       onClick={() => {
                         setShowNavMenu(false);
-                        openEditPage({ openSecurity: true });
+                        setCurrentPassword('');
+                        setNewPassword('');
+                        setShowPasswordCard(true);
                       }}
                       className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-neutral-50 dark:hover:bg-[#1f2433] transition-colors cursor-pointer text-left"
                     >
@@ -1817,6 +1759,87 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 )}
               </div>
             </motion.nav>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Dedicated Security & Password Bottom Sheet (Opened from Hamburger Menu) */}
+      <AnimatePresence>
+        {showPasswordCard && user && (
+          <div
+            id="profile_password_modal_wrapper"
+            className="fixed inset-0 z-[105] flex flex-col justify-end select-none font-['Plus_Jakarta_Sans',sans-serif]"
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setShowPasswordCard(false)}
+              className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
+            />
+            <motion.form
+              onSubmit={handleChangePassword}
+              onClick={(e) => e.stopPropagation()}
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 30, stiffness: 350, mass: 0.9 }}
+              className="relative w-full max-w-xl md:max-w-2xl mx-auto fintech-sheet border-t border-x sm:border-b flex flex-col rounded-t-[20px] sm:rounded-[20px] sm:mb-4 overflow-hidden z-10"
+            >
+              <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
+                <div className="pointer-events-auto relative h-[46px] pl-3 pr-4 rounded-full fintech-capsule flex items-center gap-2 min-w-0">
+                  <KeyRound className="w-[17px] h-[17px] text-[#ea580c] shrink-0" />
+                  <h2 className="text-[14px] font-semibold text-[#131722] dark:text-[#e5e5e5] tracking-tight truncate">
+                    {isEnUi ? 'Security & Password' : 'Keamanan & Password'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordCard(false)}
+                  aria-label={isEnUi ? 'Close' : 'Tutup'}
+                  className="pointer-events-auto relative w-[46px] h-[46px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#131722] dark:text-[#e5e5e5] hover:text-white hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </header>
+
+              <div className="px-4 pt-[68px] pb-6 sm:pb-7 space-y-3.5 relative z-10">
+                <div>
+                  <label className={labelCls}>
+                    {isEnUi ? 'Current Password' : 'Password Saat Ini'}
+                  </label>
+                  <input
+                    type="password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    required
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>
+                    {isEnUi ? 'New Password' : 'Password Baru'}
+                  </label>
+                  <input
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    required
+                    minLength={6}
+                    className={inputCls}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingPassword}
+                  className="w-full h-11 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-[13.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+                >
+                  {savingPassword && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {isEnUi ? 'Update Password' : 'Perbarui Password'}
+                </button>
+              </div>
+            </motion.form>
           </div>
         )}
       </AnimatePresence>
