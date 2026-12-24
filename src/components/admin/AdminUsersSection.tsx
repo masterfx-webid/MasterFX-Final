@@ -14,14 +14,17 @@ import {
   USER_ROLES,
   USER_STATUSES,
   isFullAdminRole,
+  type AdminOverviewStats,
   type AuthUser,
   type UserRole,
   type UserStatus,
 } from '../../types/auth';
+import { ProfessionalSelect } from '../ProfessionalSelect';
 
 interface AdminUsersSectionProps {
   currentUser: AuthUser;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  overview?: AdminOverviewStats | null;
 }
 
 const ROLE_TEXT: Record<UserRole, string> = {
@@ -46,10 +49,15 @@ function formatDateShort(iso: string | null): string {
   });
 }
 
-export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUser, onNotify }) => {
+export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
+  currentUser,
+  onNotify,
+  overview: overviewProp,
+}) => {
   const canMutate = isFullAdminRole(currentUser.role);
 
   const [users, setUsers] = useState<AuthUser[]>([]);
+  const [overview, setOverview] = useState<AdminOverviewStats | null>(overviewProp ?? null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const pageSize = 20;
@@ -72,18 +80,26 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
   const [formRole, setFormRole] = useState<UserRole>('user');
   const [formStatus, setFormStatus] = useState<UserStatus>('active');
 
+  useEffect(() => {
+    if (overviewProp) setOverview(overviewProp);
+  }, [overviewProp]);
+
   const loadUsers = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await adminApi.listUsers({
-        search: search.trim(),
-        role: roleFilter,
-        status: statusFilter,
-        page,
-        pageSize,
-      });
+      const [res, ovRes] = await Promise.all([
+        adminApi.listUsers({
+          search: search.trim(),
+          role: roleFilter,
+          status: statusFilter,
+          page,
+          pageSize,
+        }),
+        adminApi.getOverview().catch(() => null),
+      ]);
       setUsers(res.users);
       setTotal(res.total);
+      if (ovRes) setOverview(ovRes);
     } catch (err: any) {
       onNotify(err?.message || 'Gagal memuat daftar user.', 'error');
     } finally {
@@ -204,15 +220,63 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const inputCls =
-    'h-9 px-3.5 rounded-full text-xs bg-neutral-50 dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] focus:border-[#ea580c] transition-colors outline-none';
+    'h-9 px-3 rounded-lg text-xs bg-neutral-50 dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] focus:border-[#ea580c] transition-colors outline-none';
 
   return (
     <div className="space-y-4">
+      {/* Summary KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 items-stretch">
+        <div className="fintech-card rounded-xl p-4">
+          <div className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+            Total User
+          </div>
+          <div className="mt-1.5 text-xl font-black font-mono-num tabular-nums">
+            {overview?.totalUsers ?? total}
+          </div>
+          <div className="mt-0.5 text-[10.5px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums">
+            +{overview?.newUsers7d ?? 0} dalam 7 hari
+          </div>
+        </div>
+        <div className="fintech-card rounded-xl p-4">
+          <div className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+            User Aktif
+          </div>
+          <div className="mt-1.5 text-xl font-black font-mono-num tabular-nums text-emerald-700 dark:text-emerald-400">
+            {overview?.activeUsers ?? 0}
+          </div>
+          <div className="mt-0.5 text-[10.5px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums">
+            {overview?.activeSessions ?? 0} sesi aktif
+          </div>
+        </div>
+        <div className="fintech-card rounded-xl p-4">
+          <div className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+            Tangguh / Blokir
+          </div>
+          <div className="mt-1.5 text-xl font-black font-mono-num tabular-nums text-amber-700 dark:text-amber-400">
+            {(overview?.suspendedUsers ?? 0) + (overview?.bannedUsers ?? 0)}
+          </div>
+          <div className="mt-0.5 text-[10.5px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums">
+            {overview?.suspendedUsers ?? 0} tangguh · {overview?.bannedUsers ?? 0} blokir
+          </div>
+        </div>
+        <div className="fintech-card rounded-xl p-4">
+          <div className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+            Admin
+          </div>
+          <div className="mt-1.5 text-xl font-black font-mono-num tabular-nums text-sky-700 dark:text-sky-400">
+            {overview?.roleBreakdown.admin ?? 0}
+          </div>
+          <div className="mt-0.5 text-[10.5px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums">
+            {overview?.roleBreakdown.user ?? 0} user reguler
+          </div>
+        </div>
+      </div>
+
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
-          <div className="relative flex-1 max-w-xs min-w-[180px]">
-            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="fintech-card rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1 min-w-0">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
@@ -221,60 +285,57 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
                 setPage(1);
               }}
               placeholder="Cari nama, username, email..."
-              className={`${inputCls} w-full pl-8`}
+              className={`${inputCls} w-full pl-9`}
             />
           </div>
-          <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
-            <select
+          <div className="grid grid-cols-2 sm:flex items-center gap-2">
+            <ProfessionalSelect
+              className="sm:w-[144px]"
+              buttonClassName="h-9"
               value={roleFilter}
-              onChange={(e) => {
-                setRoleFilter(e.target.value);
+              onChange={(v) => {
+                setRoleFilter(v);
                 setPage(1);
               }}
-              aria-label="Filter role"
-              className={`${inputCls} w-full sm:w-auto`}
-            >
-              <option value="">Semua Role</option>
-              {USER_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {ROLE_TEXT[r]}
-                </option>
-              ))}
-            </select>
-            <select
+              options={[
+                { value: '', label: 'Semua Role' },
+                ...USER_ROLES.map((r) => ({ value: r, label: ROLE_TEXT[r] })),
+              ]}
+            />
+            <ProfessionalSelect
+              className="sm:w-[152px]"
+              buttonClassName="h-9"
               value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
+              onChange={(v) => {
+                setStatusFilter(v);
                 setPage(1);
               }}
-              aria-label="Filter status"
-              className={`${inputCls} w-full sm:w-auto`}
-            >
-              <option value="">Semua Status</option>
-              {USER_STATUSES.map((s) => (
-                <option key={s} value={s} className="capitalize">
-                  {s}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: 'Semua Status' },
+                ...USER_STATUSES.map((s) => ({
+                  value: s,
+                  label: s.charAt(0).toUpperCase() + s.slice(1),
+                })),
+              ]}
+            />
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <button
             type="button"
             onClick={() => void loadUsers()}
             title="Muat ulang"
-            className="h-9 px-3.5 rounded-full fintech-pill-inactive text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Muat ulang
+            <span className="hidden sm:inline">Muat ulang</span>
           </button>
           <button
             type="button"
             onClick={handleExportCsv}
             disabled={users.length === 0}
-            className="h-9 px-3.5 rounded-full fintech-pill-inactive text-xs font-bold disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c] text-xs font-semibold disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
             Export CSV
@@ -283,7 +344,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
             <button
               type="button"
               onClick={openCreateModal}
-              className="h-9 px-4 rounded-full fintech-pill-primary text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="h-9 px-3.5 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
               Tambah User
@@ -293,10 +354,10 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
       </div>
 
       {/* Table */}
-      <div className="rounded-2xl fintech-card overflow-x-auto">
+      <div className="rounded-xl fintech-card overflow-x-auto">
         <table className="w-full text-left border-collapse min-w-[760px]">
           <thead>
-            <tr className="border-b border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/80 dark:bg-[#1e222d]/60 text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+            <tr className="border-b border-neutral-200/80 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#1e222d]/60 text-[10.5px] uppercase tracking-wider font-semibold text-neutral-500 dark:text-neutral-400">
               <th className="py-2.5 px-4">Pengguna</th>
               <th className="py-2.5 px-3">Role</th>
               <th className="py-2.5 px-3">Status</th>
@@ -305,10 +366,10 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
               <th className="py-2.5 px-4 text-right">Aksi</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-neutral-200 dark:divide-[#2a2e39] text-xs">
+          <tbody className="divide-y divide-neutral-200/70 dark:divide-[#2a2e39] text-xs">
             {loading && users.length === 0 ? (
               Array.from({ length: 4 }).map((_, i) => (
-                <tr key={i} className="h-11">
+                <tr key={i} className="h-12">
                   <td colSpan={6} className="px-4">
                     <div className="h-4 bg-neutral-100 dark:bg-[#1e222d] rounded animate-pulse w-full" />
                   </td>
@@ -324,26 +385,26 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
               users.map((u) => (
                 <tr
                   key={u.id}
-                  className="h-11 hover:bg-neutral-50 dark:hover:bg-[#1e222d]/50 transition-colors"
+                  className="h-12 hover:bg-neutral-50/70 dark:hover:bg-[#1e222d]/40 transition-colors"
                 >
                   <td className="py-2 px-4">
-                    <div className="font-semibold text-neutral-900 dark:text-neutral-100 leading-tight">
+                    <div className="font-semibold text-[#131722] dark:text-neutral-100 leading-tight">
                       {u.fullName}
                     </div>
-                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono tabular-nums">
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums">
                       @{u.username} · {u.email}
                     </div>
                   </td>
                   <td className="py-2 px-3 font-medium text-neutral-700 dark:text-neutral-300 whitespace-nowrap">
                     {ROLE_TEXT[u.role]}
                   </td>
-                  <td className={`py-2 px-3 font-medium capitalize whitespace-nowrap ${STATUS_COLOR[u.status]}`}>
+                  <td className={`py-2 px-3 font-semibold capitalize whitespace-nowrap ${STATUS_COLOR[u.status]}`}>
                     {u.status}
                   </td>
-                  <td className="py-2 px-3 text-neutral-500 dark:text-neutral-400 font-mono tabular-nums whitespace-nowrap">
+                  <td className="py-2 px-3 text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums whitespace-nowrap">
                     {formatDateShort(u.createdAt)}
                   </td>
-                  <td className="py-2 px-3 text-neutral-500 dark:text-neutral-400 font-mono tabular-nums whitespace-nowrap">
+                  <td className="py-2 px-3 text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums whitespace-nowrap">
                     {formatDateShort(u.lastLoginAt)}
                   </td>
                   <td className="py-2 px-4 text-right whitespace-nowrap">
@@ -353,7 +414,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
                           type="button"
                           onClick={() => openEditModal(u)}
                           title="Edit user"
-                          className="h-7 px-2 rounded-md border border-neutral-200 dark:border-[#2a2e39] hover:bg-neutral-100 dark:hover:bg-[#1e222d] text-neutral-700 dark:text-neutral-300 cursor-pointer"
+                          className="h-7 px-2 rounded-lg border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c] text-neutral-700 dark:text-neutral-300 cursor-pointer transition-colors"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
@@ -361,7 +422,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
                           type="button"
                           onClick={() => void handleRevokeSessions(u)}
                           title="Putus semua sesi login"
-                          className="h-7 px-2 rounded-md border border-neutral-200 dark:border-[#2a2e39] hover:bg-amber-50 dark:hover:bg-amber-950/30 text-amber-700 dark:text-amber-400 cursor-pointer"
+                          className="h-7 px-2 rounded-lg border border-neutral-200 dark:border-[#2a2e39] hover:bg-amber-50 dark:hover:bg-amber-950/30 text-amber-700 dark:text-amber-400 cursor-pointer transition-colors"
                         >
                           <LogOut className="w-3.5 h-3.5" />
                         </button>
@@ -370,7 +431,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
                             type="button"
                             onClick={() => setConfirmDeleteUser(u)}
                             title="Hapus user"
-                            className="h-7 px-2 rounded-md border border-neutral-200 dark:border-[#2a2e39] hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 dark:text-red-400 cursor-pointer"
+                            className="h-7 px-2 rounded-lg border border-neutral-200 dark:border-[#2a2e39] hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 dark:text-red-400 cursor-pointer transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -388,8 +449,8 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
       </div>
 
       {/* Pagination */}
-      <div className="flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400">
-        <span className="font-mono tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+        <span className="font-mono-num tabular-nums">
           Total {total} user · Halaman {page} dari {totalPages}
         </span>
         <div className="flex items-center gap-2">
@@ -397,7 +458,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
             type="button"
             disabled={page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="h-8 px-3.5 rounded-full fintech-pill-inactive disabled:opacity-40 cursor-pointer font-bold"
+            className="h-8 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c] disabled:opacity-40 cursor-pointer font-semibold transition-colors"
           >
             Sebelumnya
           </button>
@@ -405,7 +466,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
             type="button"
             disabled={page >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="h-8 px-3.5 rounded-full fintech-pill-inactive disabled:opacity-40 cursor-pointer font-bold"
+            className="h-8 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c] disabled:opacity-40 cursor-pointer font-semibold transition-colors"
           >
             Berikutnya
           </button>
@@ -434,7 +495,9 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium mb-1">Nama Lengkap</label>
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                  Nama Lengkap
+                </label>
                 <input
                   type="text"
                   required
@@ -444,7 +507,9 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Username</label>
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                  Username
+                </label>
                 <input
                   type="text"
                   required
@@ -456,7 +521,9 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
             </div>
 
             <div>
-              <label className="block text-xs font-medium mb-1">Email</label>
+              <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                Email
+              </label>
               <input
                 type="email"
                 required
@@ -468,37 +535,32 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium mb-1">Role</label>
-                <select
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                  Role
+                </label>
+                <ProfessionalSelect
                   value={formRole}
-                  onChange={(e) => setFormRole(e.target.value as UserRole)}
-                  className={`${inputCls} w-full`}
-                >
-                  {USER_ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {ROLE_TEXT[r]}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => setFormRole(v as UserRole)}
+                  options={USER_ROLES.map((r) => ({ value: r, label: ROLE_TEXT[r] }))}
+                />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Status</label>
-                <select
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                  Status
+                </label>
+                <ProfessionalSelect
                   value={formStatus}
-                  onChange={(e) => setFormStatus(e.target.value as UserStatus)}
-                  className={`${inputCls} w-full capitalize`}
-                >
-                  {USER_STATUSES.map((s) => (
-                    <option key={s} value={s} className="capitalize">
-                      {s}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => setFormStatus(v as UserStatus)}
+                  options={USER_STATUSES.map((s) => ({
+                    value: s,
+                    label: s.charAt(0).toUpperCase() + s.slice(1),
+                  }))}
+                />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-medium mb-1">
+              <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
                 {editorMode === 'create' ? 'Password Awal' : 'Reset Password (kosongkan jika tidak diubah)'}
               </label>
               <input
@@ -516,7 +578,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
               <button
                 type="button"
                 onClick={() => setEditorMode(null)}
-                className="h-9 px-4 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-medium cursor-pointer"
+                className="h-9 px-4 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-semibold cursor-pointer"
               >
                 Batal
               </button>
@@ -544,7 +606,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({ currentUse
               <button
                 type="button"
                 onClick={() => setConfirmDeleteUser(null)}
-                className="h-9 px-4 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-medium cursor-pointer"
+                className="h-9 px-4 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-semibold cursor-pointer"
               >
                 Batal
               </button>
