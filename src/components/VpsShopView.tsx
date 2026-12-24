@@ -35,15 +35,47 @@ import {
   VpsOptionBottomSheet,
   type BottomSheetOption,
 } from './VpsBottomSheet';
+import { vpsAutoTradeService } from '../services/vpsAutoTradeService';
 import type {
   VpsCatalogPlan,
   VpsOrderStatus,
   VpsShopCatalogResponse,
+  VpsShopConnectPrefill,
   VpsShopOrder,
 } from '../types/vpsShop';
 
 interface VpsShopViewProps {
-  onOpenVpsSettings?: () => void;
+  onOpenVpsSettings?: (prefill?: VpsShopConnectPrefill) => void;
+}
+
+function buildConnectPrefillFromOrder(order: VpsShopOrder): VpsShopConnectPrefill | null {
+  const host = order.vps?.publicIp?.trim() || '';
+  if (!host) return null;
+  const sshPort = Number(order.vps?.sshPort || 22);
+  const username = (order.vps?.loginUser || 'root').trim() || 'root';
+  const ports = Array.isArray(order.vps?.ports)
+    ? order.vps.ports.filter((p) => Number.isInteger(p) && p >= 1024 && p <= 65535 && p !== sshPort)
+    : [];
+  const agentPort = ports[0] || 3847;
+  const rawPeriodEndMs = order.vps?.currentPeriodEnd ? Date.parse(order.vps.currentPeriodEnd) : NaN;
+  const expiresAtMs =
+    Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > Date.now() ? Math.round(rawPeriodEndMs) : null;
+  const billingCycleDays = expiresAtMs
+    ? Math.max(1, Math.min(3650, Math.ceil((expiresAtMs - Date.now()) / 86_400_000)))
+    : Math.max(1, Math.round(Number(order.periods || 1) * 30));
+
+  return {
+    orderId: order.id,
+    vpsName: order.vpsName,
+    host,
+    sshPort,
+    username,
+    agentPort,
+    ports,
+    expiresAtMs,
+    billingCycleDays,
+    hasSavedPassword: Boolean(order.hasSavedPassword),
+  };
 }
 
 type ShopTab = 'catalog' | 'orders';
@@ -142,6 +174,8 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [connectingAutoTrade, setConnectingAutoTrade] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
   const [activePicker, setActivePicker] = useState<'os' | 'location' | 'template' | null>(null);
 
   const periodsRef = React.useRef(periods);
@@ -662,14 +696,66 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
                 </a>
               )}
 
+              {connectError && (
+                <div className="rounded-xl p-3 bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{connectError}</span>
+                </div>
+              )}
+
               {onOpenVpsSettings && activeOrder.status === 'RUNNING' && (
                 <button
                   type="button"
-                  onClick={onOpenVpsSettings}
-                  className={`w-full h-10 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+                  disabled={connectingAutoTrade}
+                  onClick={() => {
+                    const prefill = buildConnectPrefillFromOrder(activeOrder);
+                    if (!prefill) {
+                      setConnectError('IP publik VPS belum tersedia. Coba segarkan status server.');
+                      return;
+                    }
+                    setConnectError(null);
+                    if (activeOrder.hasSavedPassword) {
+                      setConnectingAutoTrade(true);
+                      void vpsAutoTradeService
+                        .connectFromShopOrder({
+                          orderId: activeOrder.id,
+                          agentPort: prefill.agentPort,
+                          expiresAtMs: prefill.expiresAtMs,
+                          billingCycleDays: prefill.billingCycleDays,
+                        })
+                        .then((res) => {
+                          if (res.success) {
+                            setOrders((prev) =>
+                              prev.map((o) =>
+                                o.id === activeOrder.id ? { ...o, hasSavedPassword: false } : o
+                              )
+                            );
+                            onOpenVpsSettings(undefined);
+                          } else if (res.code === 'PASSWORD_REQUIRED') {
+                            onOpenVpsSettings({ ...prefill, hasSavedPassword: false });
+                          } else {
+                            setConnectError(res.error || 'Gagal menghubungkan ke Auto-Trade Bot.');
+                          }
+                        })
+                        .finally(() => {
+                          setConnectingAutoTrade(false);
+                        });
+                      return;
+                    }
+                    onOpenVpsSettings(prefill);
+                  }}
+                  className={`w-full h-10 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60`}
                 >
-                  <Server className="w-3.5 h-3.5" />
-                  <span>Hubungkan ke Auto-Trade Bot</span>
+                  {connectingAutoTrade ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Server className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {connectingAutoTrade
+                      ? 'Menghubungkan ke Auto-Trade...'
+                      : 'Hubungkan ke Auto-Trade Bot'}
+                  </span>
                 </button>
               )}
             </div>
@@ -678,6 +764,7 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
           <button
             type="button"
             onClick={() => {
+              setConnectError(null);
               setActiveOrder(null);
               setShopTab('orders');
             }}

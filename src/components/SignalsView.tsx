@@ -74,6 +74,7 @@ import {
 import { NumberStepper } from './settings/SettingsControls';
 import { VpsSettingsPage } from './VpsSettingsPage';
 import { VpsShopView } from './VpsShopView';
+import type { VpsShopConnectPrefill } from '../types/vpsShop';
 import { MetaTraderSettingsPage } from './MetaTraderSettingsPage';
 import { MetaTraderIcon } from './MetaTraderIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
@@ -510,6 +511,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     'main' | 'history' | 'bot_settings' | 'vps_settings'
   >('bot_settings');
   const [botSettingsTab, setBotSettingsTab] = useState<'settings' | 'buy_vps'>('settings');
+  const [vpsConnectPrefill, setVpsConnectPrefill] = useState<VpsShopConnectPrefill | null>(null);
   const [showRobotRiskConfirm, setShowRobotRiskConfirm] = useState(false);
 
   const initialSymbolId =
@@ -6837,6 +6839,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             renderIndicatorEditPage()
           ) : screen === 'vps_settings' ? (
             <VpsSettingsPage
+              connectPrefill={vpsConnectPrefill}
+              onClearConnectPrefill={() => setVpsConnectPrefill(null)}
               onOpenMetaTraderConnect={() => openMetaTraderSettingsPage('vps_settings')}
             />
           ) : screen === 'mt_settings' ? (
@@ -6848,7 +6852,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             />
           ) : screen === 'bot_settings' ? (
             botSettingsTab === 'buy_vps' ? (
-              <VpsShopView onOpenVpsSettings={() => setScreen('vps_settings')} />
+              <VpsShopView
+                onOpenVpsSettings={(prefill) => {
+                  setVpsConnectPrefill(prefill ?? null);
+                  setScreen('vps_settings');
+                }}
+              />
             ) : (
               renderBotSettingsPage()
             )

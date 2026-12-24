@@ -172,8 +172,22 @@ export interface VpsShopOrder {
   vps: VpsConnectionDetails | null;
   provisionAttempts: number;
   provisionError: string | null;
+  hasSavedPassword?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface VpsShopConnectPrefill {
+  orderId?: string;
+  vpsName?: string;
+  host: string;
+  sshPort: number;
+  username: string;
+  agentPort: number;
+  ports?: number[];
+  expiresAtMs?: number | null;
+  billingCycleDays?: number | null;
+  hasSavedPassword?: boolean;
 }
 
 export interface CreateVpsOrderInput {

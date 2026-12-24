@@ -108,6 +108,7 @@ import {
   handleVpsShopCancelOrder,
   handleVpsShopUserProvision,
   handleVpsShopRefreshVps,
+  handleVpsShopConnectOrder,
   handleAdminVpsShopGetConfig,
   handleAdminVpsShopUpdateConfig,
   handleAdminVpsShopTestTokenKoding,
@@ -519,6 +520,10 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   if (pathname.startsWith('/api/vps-shop/orders/') && pathname.endsWith('/refresh-vps') && method === 'POST') {
     const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length, -'/refresh-vps'.length));
     return handleVpsShopRefreshVps(req, id, env);
+  }
+  if (pathname.startsWith('/api/vps-shop/orders/') && pathname.endsWith('/connect') && method === 'POST') {
+    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length, -'/connect'.length));
+    return handleVpsShopConnectOrder(req, id, env);
   }
   if (pathname.startsWith('/api/vps-shop/orders/') && method === 'GET') {
     const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length));

@@ -4,6 +4,7 @@ import { corsHeadersForRequest, getNodeBuiltin, isNodeRuntime } from '../utils';
 import { runMysqlOperation } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, getClientIp, isTrustedMutationRequest, logAudit } from '../services/authService';
 import { isAdminRole, isFullAdminRole, type AuthUser } from '../../types/auth';
+import { handleVpsProvision } from './vps';
 import type {
   UpdateVpsShopAdminConfigInput,
   VpsCatalogLocation,
@@ -929,8 +930,11 @@ function buildAdminConfig(req: Request, url: URL, env?: Env): VpsShopAdminConfig
 }
 
 function serializeOrderForClient(order: StoredVpsShopOrder): VpsShopOrder {
-  const { passwordEnc: _p, merchantReferenceId: _m, ...publicOrder } = order;
-  return publicOrder;
+  const { passwordEnc, merchantReferenceId: _m, ...publicOrder } = order;
+  return {
+    ...publicOrder,
+    hasSavedPassword: Boolean(passwordEnc),
+  };
 }
 
 function mapTokenKodingVpsObject(raw: any): VpsConnectionDetails | null {
@@ -1150,10 +1154,6 @@ async function provisionOrderOnTokenKoding(
           order.vps = vpsObj;
           order.status = vpsObj.vpsStatus === 'running' ? 'RUNNING' : 'PREPARING';
           order.provisionError = null;
-          // Erase stored encrypted password once VM creation succeeds cleanly
-          if (vpsObj.vpsStatus === 'running') {
-            order.passwordEnc = null;
-          }
         } else {
           order.status = 'PROVISION_FAILED';
           order.provisionError = 'Respons pembuatan VPS dari provider tidak lengkap.';
@@ -1222,7 +1222,6 @@ async function refreshTokenKodingVpsDetails(
       order.vps = vpsObj;
       if (vpsObj.vpsStatus === 'running') {
         order.status = 'RUNNING';
-        order.passwordEnc = null;
       } else if (vpsObj.vpsStatus === 'preparing' || vpsObj.vpsStatus === 'creating') {
         order.status = 'PREPARING';
       } else if (vpsObj.vpsStatus === 'error') {
@@ -1921,6 +1920,152 @@ export async function handleVpsShopRefreshVps(
     await refreshTokenKodingVpsDetails(order, env);
   }
   return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+}
+
+function pickBestAgentPort(sshPort: number, ports: number[] | undefined, requested?: unknown): number {
+  const reqPort = Number(requested);
+  if (Number.isInteger(reqPort) && reqPort >= 1024 && reqPort <= 65535 && reqPort !== sshPort) {
+    return reqPort;
+  }
+  if (Array.isArray(ports)) {
+    const candidate = ports.find(
+      (p) => Number.isInteger(p) && p >= 1024 && p <= 65535 && p !== sshPort
+    );
+    if (candidate) return candidate;
+  }
+  return 3847;
+}
+
+// POST /api/vps-shop/orders/:id/connect
+export async function handleVpsShopConnectOrder(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    if (transientError) {
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
+    return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
+  }
+  if (!isTrustedMutationRequest(req, auth.source)) {
+    return shopError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
+  }
+  await ensureStateLoaded(env);
+  let order: StoredVpsShopOrder | null = null;
+  try {
+    order = await findOrderByIdFromDb(orderId, env);
+  } catch {
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+  }
+  if (!order) return shopError(req, 'Pesanan VPS tidak ditemukan.', 404);
+  if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
+    return shopError(req, 'Akses ditolak.', 403);
+  }
+  if (order.status !== 'RUNNING' || !order.vps?.publicIp) {
+    return shopError(req, 'Server VPS belum aktif atau IP publik belum tersedia.', 409);
+  }
+
+  let body: Record<string, any> = {};
+  try {
+    body = (await req.json()) as Record<string, any>;
+  } catch {
+    body = {};
+  }
+
+  const providedPassword = typeof body.password === 'string' ? body.password : '';
+  const savedPassword = order.passwordEnc ? decryptSecret(order.passwordEnc, env) : '';
+  const sshPassword = providedPassword || savedPassword;
+
+  if (!sshPassword) {
+    return shopJson(
+      req,
+      {
+        status: 'error',
+        code: 'PASSWORD_REQUIRED',
+        message: 'Masukkan Password SSH VPS untuk memasang worker Auto-Trade.',
+      },
+      422
+    );
+  }
+
+  const sshPort = Number(order.vps.sshPort || 22);
+  const username = String(order.vps.loginUser || 'root').trim() || 'root';
+  const agentPort = pickBestAgentPort(sshPort, order.vps.ports, body.agentPort);
+
+  const rawPeriodEndMs = order.vps.currentPeriodEnd ? Date.parse(order.vps.currentPeriodEnd) : NaN;
+  const derivedExpiresAtMs = Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > Date.now()
+    ? Math.round(rawPeriodEndMs)
+    : null;
+  const derivedBillingDays = derivedExpiresAtMs
+    ? Math.max(1, Math.min(3650, Math.ceil((derivedExpiresAtMs - Date.now()) / 86_400_000)))
+    : Math.max(1, Math.round(Number(order.periods || 1) * 30));
+
+  const incomingSync = body.syncPayload && typeof body.syncPayload === 'object'
+    ? (body.syncPayload as Record<string, any>)
+    : {};
+
+  const forwardPayload = {
+    host: order.vps.publicIp.trim(),
+    sshPort,
+    username,
+    password: sshPassword,
+    agentPort,
+    syncPayload: {
+      ...incomingSync,
+      userId: auth.user.id,
+      expiresAtMs:
+        incomingSync.expiresAtMs !== undefined ? incomingSync.expiresAtMs : derivedExpiresAtMs,
+      billingCycleDays:
+        incomingSync.billingCycleDays !== undefined ? incomingSync.billingCycleDays : derivedBillingDays,
+    },
+  };
+
+  const forwardHeaders = new Headers();
+  forwardHeaders.set('Content-Type', 'application/json');
+  const authHeader = req.headers.get('Authorization');
+  if (authHeader) forwardHeaders.set('Authorization', authHeader);
+  const cookieHeader = req.headers.get('Cookie');
+  if (cookieHeader) forwardHeaders.set('Cookie', cookieHeader);
+
+  const provisionReq = new Request(req.url, {
+    method: 'POST',
+    headers: forwardHeaders,
+    body: JSON.stringify(forwardPayload),
+  });
+
+  const provisionRes = await handleVpsProvision(provisionReq, env);
+  const provisionData = (await provisionRes.json().catch(() => ({}))) as Record<string, any>;
+
+  if (!provisionRes.ok || !provisionData?.success || !provisionData?.profile) {
+    return shopJson(
+      req,
+      {
+        status: 'error',
+        message: provisionData?.error || 'Gagal memasang worker Auto-Trade di VPS.',
+      },
+      provisionRes.status >= 400 && provisionRes.status < 600 ? provisionRes.status : 500
+    );
+  }
+
+  // Clear one-time saved SSH password after successful Auto-Trade Bot connection
+  if (order.passwordEnc) {
+    order.passwordEnc = null;
+    order.updatedAt = new Date().toISOString();
+    await persistOrder(order, env).catch(() => {});
+  }
+
+  return shopJson(req, {
+    status: 'success',
+    success: true,
+    data: {
+      profile: provisionData.profile,
+      status: provisionData.status || null,
+      reachableExternally: provisionData.reachableExternally !== false,
+      order: serializeOrderForClient(order),
+    },
+  });
 }
 
 // ==================== ADMIN HANDLERS ====================

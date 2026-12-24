@@ -38,7 +38,11 @@ import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { VpsTerminalPanel } from './VpsTerminalPanel';
 import { SkeletonBox, SkeletonLine, VpsStatusGridSkeleton, VpsTelemetrySkeleton } from './SkeletonLoader';
 
+import type { VpsShopConnectPrefill } from '../types/vpsShop';
+
 interface VpsSettingsPageProps {
+  connectPrefill?: VpsShopConnectPrefill | null;
+  onClearConnectPrefill?: () => void;
   onOpenMetaTraderConnect?: () => void;
 }
 
@@ -315,24 +319,29 @@ function sanitizeEngineDetail(detail?: string | null): string {
 }
 
 export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
+  connectPrefill,
+  onClearConnectPrefill,
   onOpenMetaTraderConnect,
 }) => {
   const [vpsSnap, setVpsSnap] = useState<VpsServiceSnapshot>(() => vpsAutoTradeService.getSnapshot());
   const [tab, setTab] = useState<VpsTabMode>('ssh');
   const [showTerminal, setShowTerminal] = useState<boolean>(false);
+  const sshPasswordInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // SSH fields (password is NEVER persisted)
-  const [host, setHost] = useState(() => vpsAutoTradeService.getSnapshot().profile?.host || '');
+  const [host, setHost] = useState(
+    () => connectPrefill?.host || vpsAutoTradeService.getSnapshot().profile?.host || ''
+  );
   const [sshPort, setSshPort] = useState(() =>
-    String(vpsAutoTradeService.getSnapshot().profile?.sshPort || 22)
+    String(connectPrefill?.sshPort || vpsAutoTradeService.getSnapshot().profile?.sshPort || 22)
   );
   const [username, setUsername] = useState(
-    () => vpsAutoTradeService.getSnapshot().profile?.username || 'root'
+    () => connectPrefill?.username || vpsAutoTradeService.getSnapshot().profile?.username || 'root'
   );
   const [sshPassword, setSshPassword] = useState('');
   const [showSshPassword, setShowSshPassword] = useState(false);
   const [agentPort, setAgentPort] = useState(() =>
-    String(vpsAutoTradeService.getSnapshot().profile?.agentPort || 3847)
+    String(connectPrefill?.agentPort || vpsAutoTradeService.getSnapshot().profile?.agentPort || 3847)
   );
 
   // Agent Token fields
@@ -390,7 +399,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       setStreamState({ connected, mode });
     });
     const prof = vpsAutoTradeService.getSnapshot().profile;
-    if (prof) {
+    if (prof && !connectPrefill) {
       setHost(prof.host);
       setSshPort(String(prof.sshPort || 22));
       setUsername(prof.username || 'root');
@@ -409,7 +418,24 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       unsubStream();
       unsubMt();
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!connectPrefill) return;
+    setTab('ssh');
+    setHost(connectPrefill.host);
+    setSshPort(String(connectPrefill.sshPort || 22));
+    setUsername(connectPrefill.username || 'root');
+    setAgentPort(String(connectPrefill.agentPort || 3847));
+    if (connectPrefill.billingCycleDays && connectPrefill.billingCycleDays > 0) {
+      setSetupExpiryDays(String(connectPrefill.billingCycleDays));
+    }
+    setFormError(null);
+    const t = window.setTimeout(() => {
+      sshPasswordInputRef.current?.focus();
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [connectPrefill]);
 
   const effectiveSchedule = resolveEffectiveVpsSchedule(vpsSnap.profile, vpsSnap.status, nowMs);
   const effectiveExpiresAtMs = effectiveSchedule.targetExpiresAtMs;
@@ -468,20 +494,29 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         setFormError('Masukkan Password SSH VPS Anda.');
         return;
       }
-      const res = await vpsAutoTradeService.provisionWithSsh({
-        host: cleanHost,
-        sshPort: parsedSshPort,
-        username: cleanUser,
-        password: sshPassword,
-        agentPort: parsedAgentPort,
-        expiresAtMs: setupSchedule.expiresAtMs,
-        billingCycleDays: setupSchedule.billingCycleDays,
-      });
+      const res = connectPrefill?.orderId && cleanHost === connectPrefill.host
+        ? await vpsAutoTradeService.connectFromShopOrder({
+            orderId: connectPrefill.orderId,
+            agentPort: parsedAgentPort,
+            password: sshPassword,
+            expiresAtMs: setupSchedule.expiresAtMs ?? connectPrefill.expiresAtMs,
+            billingCycleDays: setupSchedule.billingCycleDays ?? connectPrefill.billingCycleDays,
+          })
+        : await vpsAutoTradeService.provisionWithSsh({
+            host: cleanHost,
+            sshPort: parsedSshPort,
+            username: cleanUser,
+            password: sshPassword,
+            agentPort: parsedAgentPort,
+            expiresAtMs: setupSchedule.expiresAtMs,
+            billingCycleDays: setupSchedule.billingCycleDays,
+          });
       setSshPassword('');
       if (!res.success) {
         setFormError(res.error || 'Gagal memasang worker Auto-Trade di VPS.');
       } else {
         setSetupExpiryDays('');
+        onClearConnectPrefill?.();
       }
       return;
     }
@@ -908,6 +943,33 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
   const renderConnectionFormCard = () => (
     <form id="vps_connect_form" onSubmit={handleSubmit} className="space-y-3.5">
+      {connectPrefill && (
+        <div className="rounded-xl p-3 bg-emerald-500/8 border border-emerald-500/30 flex items-start justify-between gap-2 text-xs text-emerald-800 dark:text-emerald-300">
+          <div className="flex items-start gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+            <div className="min-w-0">
+              <div className="font-bold truncate">
+                Detail VPS {connectPrefill.vpsName || connectPrefill.host} sudah terisi otomatis
+              </div>
+              <div className="text-[11px] opacity-90 mt-0.5">
+                IP <span className="font-mono font-semibold">{connectPrefill.host}</span> · Port SSH{' '}
+                <span className="font-mono font-semibold">{connectPrefill.sshPort}</span>. Masukkan Password SSH untuk langsung memasang &amp; menghubungkan.
+              </div>
+            </div>
+          </div>
+          {onClearConnectPrefill && (
+            <button
+              type="button"
+              onClick={onClearConnectPrefill}
+              aria-label="Tutup info prefill VPS"
+              className="p-0.5 rounded hover:bg-emerald-500/15 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Connection Mode Switch */}
       <div className="grid grid-cols-2 gap-2 p-1 rounded-xl fintech-subcard">
         <button
@@ -999,6 +1061,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               </label>
               <div className="relative">
                 <input
+                  ref={sshPasswordInputRef}
                   type={showSshPassword ? 'text' : 'password'}
                   required
                   value={sshPassword}
@@ -1031,6 +1094,25 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               placeholder="3847"
               className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2 rounded-xl text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
             />
+            {connectPrefill?.ports && connectPrefill.ports.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <span className="text-[10.5px] text-neutral-500">Port terbuka VPS:</span>
+                {connectPrefill.ports.slice(0, 6).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setAgentPort(String(p))}
+                    className={`h-6 px-2 rounded-md text-[10.5px] font-mono-num font-bold border cursor-pointer transition-colors ${
+                      agentPort === String(p)
+                        ? 'bg-[#ea580c] border-[#ea580c] text-white'
+                        : 'border-neutral-200 dark:border-[#2a2e39] text-neutral-600 dark:text-neutral-300 hover:border-[#ea580c]/60'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </>
       ) : (
