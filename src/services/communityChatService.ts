@@ -14,6 +14,7 @@ import {
 import { getAuthMemoryToken } from './authService';
 import { vpsAutoTradeService } from './vpsAutoTradeService';
 import { vpsStreamService } from './vpsStreamService';
+import type { DmThreadSummary, PublicUserProfile } from '../types/auth';
 
 export {
   evaluateSignal1mCandles,
@@ -826,13 +827,7 @@ function normalizeIncomingMessage(raw: unknown, channelId: string): ChatMessageI
   }
 
   const rawAvatar = typeof obj.avatarUrl === 'string' ? obj.avatarUrl.trim() : '';
-  const avatarUrl =
-    rawAvatar &&
-    (rawAvatar.startsWith('https://') ||
-      rawAvatar.startsWith('http://') ||
-      (rawAvatar.startsWith('/') && !rawAvatar.startsWith('//')))
-      ? rawAvatar.slice(0, 500)
-      : undefined;
+  const avatarUrl = sanitizeClientAvatarUrl(rawAvatar) || undefined;
 
   const isAdmin = obj.isAdmin === true;
   const threadRootId =
@@ -1364,3 +1359,173 @@ export const communityChatService = {
     };
   },
 };
+
+const SAFE_CLIENT_AVATAR_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_CLIENT_AVATAR_DATA_URL_LEN = 160_000;
+const DM_ROOM_PREFIX = 'dm_';
+const DM_PARTICIPANT_RE = /^[a-zA-Z0-9_-]{3,28}$/;
+
+export function sanitizeClientAvatarUrl(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.length <= MAX_CLIENT_AVATAR_DATA_URL_LEN && SAFE_CLIENT_AVATAR_DATA_URL_RE.test(trimmed)) {
+    return trimmed;
+  }
+  if (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//'))
+  ) {
+    return trimmed.slice(0, 512);
+  }
+  return null;
+}
+
+export function buildDmRoomId(idA: string, idB: string): string | null {
+  const a = String(idA || '').trim();
+  const b = String(idB || '').trim();
+  if (!a || !b || a === b) return null;
+  if (!DM_PARTICIPANT_RE.test(a) || !DM_PARTICIPANT_RE.test(b)) return null;
+  const [first, second] = a < b ? [a, b] : [b, a];
+  const room = `${DM_ROOM_PREFIX}${first}__${second}`;
+  return room.length <= 64 ? room : null;
+}
+
+export function isDmRoomId(roomId?: string | null): boolean {
+  const trimmed = String(roomId || '').trim();
+  if (!trimmed.startsWith(DM_ROOM_PREFIX) || trimmed.length > 64) return false;
+  const parts = trimmed.slice(DM_ROOM_PREFIX.length).split('__');
+  return (
+    parts.length === 2 &&
+    parts[0] !== parts[1] &&
+    DM_PARTICIPANT_RE.test(parts[0]) &&
+    DM_PARTICIPANT_RE.test(parts[1])
+  );
+}
+
+export async function fetchPublicUserProfile(
+  userId: string
+): Promise<{ profile: PublicUserProfile | null; error?: string }> {
+  const cleanId = String(userId || '').trim();
+  if (!cleanId) return { profile: null, error: 'ID pengguna tidak valid.' };
+  try {
+    const res = await fetch(
+      `/api/community/user-profile?id=${encodeURIComponent(cleanId)}`,
+      { cache: 'no-store', credentials: 'include', headers: buildAuthHeaders() }
+    );
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.profile) {
+      return {
+        profile: null,
+        error:
+          typeof json?.message === 'string' && json.message.trim()
+            ? json.message
+            : 'Profil pengguna tidak dapat dimuat.',
+      };
+    }
+    const p = json.profile as PublicUserProfile;
+    return {
+      profile: {
+        ...p,
+        avatarUrl: sanitizeClientAvatarUrl(p.avatarUrl),
+      },
+    };
+  } catch {
+    return { profile: null, error: 'Gagal terhubung ke server.' };
+  }
+}
+
+export async function fetchDmThreads(): Promise<{ threads: DmThreadSummary[]; error?: string }> {
+  try {
+    const res = await fetch('/api/community/dm-threads', {
+      cache: 'no-store',
+      credentials: 'include',
+      headers: buildAuthHeaders(),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      return {
+        threads: [],
+        error:
+          typeof json?.message === 'string' && json.message.trim()
+            ? json.message
+            : 'Gagal memuat pesan pribadi.',
+      };
+    }
+    const list: DmThreadSummary[] = Array.isArray(json?.threads)
+      ? json.threads.map((t: DmThreadSummary) => ({
+          ...t,
+          peer: {
+            ...t.peer,
+            avatarUrl: sanitizeClientAvatarUrl(t.peer?.avatarUrl),
+          },
+        }))
+      : [];
+    return { threads: list };
+  } catch {
+    return { threads: [], error: 'Gagal terhubung ke server.' };
+  }
+}
+
+export async function compressAvatarImageFile(file: File): Promise<string> {
+  const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+  if (!allowed.includes((file.type || '').toLowerCase())) {
+    throw new Error('Format file harus PNG, JPG, atau WebP.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Ukuran gambar terlalu besar (maks. 5 MB sebelum kompresi).');
+  }
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Gagal membaca file gambar.'));
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('File gambar tidak valid atau rusak.'));
+    el.src = dataUrl;
+  });
+
+  const size = 220;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Browser tidak mendukung kompresi gambar.');
+  }
+
+  const natW = img.naturalWidth || img.width || size;
+  const natH = img.naturalHeight || img.height || size;
+  const side = Math.min(natW, natH);
+  const sx = Math.max(0, (natW - side) / 2);
+  const sy = Math.max(0, (natH - side) / 2);
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+
+  const tryEncode = (mime: string, quality: number) => canvas.toDataURL(mime, quality);
+  let out = tryEncode('image/webp', 0.85);
+  if (!out.startsWith('data:image/webp;base64,')) {
+    out = tryEncode('image/jpeg', 0.85);
+  }
+  if (out.length > MAX_CLIENT_AVATAR_DATA_URL_LEN) {
+    out = tryEncode('image/webp', 0.7);
+    if (!out.startsWith('data:image/webp;base64,') || out.length > MAX_CLIENT_AVATAR_DATA_URL_LEN) {
+      out = tryEncode('image/jpeg', 0.68);
+    }
+  }
+  if (out.length > MAX_CLIENT_AVATAR_DATA_URL_LEN) {
+    throw new Error('Gambar masih terlalu besar setelah kompresi. Pilih gambar lain.');
+  }
+  return out;
+}
+

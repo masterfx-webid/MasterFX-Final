@@ -18,7 +18,7 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     password_hash VARCHAR(255) NOT NULL,
     role ENUM('admin','user') NOT NULL DEFAULT 'user',
     status ENUM('active','suspended','banned') NOT NULL DEFAULT 'active',
-    avatar_url VARCHAR(512) NULL,
+    avatar_url MEDIUMTEXT NULL,
     bio VARCHAR(500) NULL,
     email_verified TINYINT(1) NOT NULL DEFAULT 0,
     last_login_at DATETIME(3) NULL,
@@ -983,6 +983,18 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
       );
       await pool.query(`UPDATE mfx_users SET role = 'user' WHERE role IS NULL OR role != 'admin'`);
       await pool.query(`ALTER TABLE mfx_users MODIFY COLUMN role ENUM('admin','user') NOT NULL DEFAULT 'user'`);
+    }
+
+    const [avatarColRows] = await pool.query(
+      `SELECT DATA_TYPE AS data_type FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_users' AND COLUMN_NAME = 'avatar_url'`
+    );
+    const avatarDataType =
+      Array.isArray(avatarColRows) && avatarColRows[0]
+        ? String((avatarColRows[0] as any).data_type || '').toLowerCase()
+        : '';
+    if (avatarDataType && avatarDataType !== 'mediumtext' && avatarDataType !== 'longtext') {
+      await pool.query(`ALTER TABLE mfx_users MODIFY COLUMN avatar_url MEDIUMTEXT NULL`);
     }
   } catch {
     // Non-fatal if user lacks ALTER privileges; schema DDL above already matches new installs

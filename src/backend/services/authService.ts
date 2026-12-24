@@ -19,6 +19,7 @@ import {
   type AppPlatformSettings,
   type AuditLogEntry,
   type AuthUser,
+  type PublicUserProfile,
   type UserRole,
   type UserStatus,
 } from '../../types/auth';
@@ -205,6 +206,19 @@ export function sanitizeUrl(raw?: string | null): string | null {
   return null;
 }
 
+const SAFE_AVATAR_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+export const MAX_AVATAR_DATA_URL_LEN = 160_000;
+
+export function sanitizeAvatarUrl(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.length <= MAX_AVATAR_DATA_URL_LEN && SAFE_AVATAR_DATA_URL_RE.test(trimmed)) {
+    return trimmed;
+  }
+  return sanitizeUrl(trimmed);
+}
+
 export function getClientIp(req: Request): string {
   const cf = req.headers.get('cf-connecting-ip');
   if (cf) return cf.trim().slice(0, 64);
@@ -278,13 +292,92 @@ export function mapDbUserToAuthUser(row: Record<string, any>): AuthUser {
     fullName: String(row.full_name || row.username),
     role: row.role === 'admin' ? 'admin' : 'user',
     status: USER_STATUSES.includes(row.status) ? row.status : 'active',
-    avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
+    avatarUrl: sanitizeAvatarUrl(row.avatar_url ? String(row.avatar_url) : null),
     bio: row.bio ? String(row.bio) : null,
     emailVerified: Boolean(Number(row.email_verified || 0)),
     lastLoginAt: toIso(row.last_login_at),
     createdAt: toIso(row.created_at) || new Date().toISOString(),
     updatedAt: toIso(row.updated_at) || new Date().toISOString(),
   };
+}
+
+function mapDbUserToPublicProfile(row: Record<string, any>): PublicUserProfile {
+  const role: UserRole = row.role === 'admin' ? 'admin' : 'user';
+  return {
+    id: String(row.id),
+    username: String(row.username || 'trader'),
+    fullName: String(row.full_name || row.username || 'Trader'),
+    role,
+    avatarUrl: sanitizeAvatarUrl(row.avatar_url ? String(row.avatar_url) : null),
+    bio: row.bio ? String(row.bio) : null,
+    joinedAt: toIso(row.created_at) || new Date().toISOString(),
+    messageCount: 0,
+    isVerified: role === 'admin',
+  };
+}
+
+export async function getPublicUserProfile(
+  env: Env | undefined,
+  userId: string
+): Promise<PublicUserProfile | null> {
+  const cleanId = String(userId || '').trim();
+  if (!cleanId || cleanId.length > 64) return null;
+  const res = await runMysqlOperation(env, async (pool) => {
+    const [rows] = await pool.execute(
+      `SELECT id, username, full_name, role, status, avatar_url, bio, created_at
+       FROM mfx_users
+       WHERE id = ? AND status = 'active'
+       LIMIT 1`,
+      [cleanId]
+    );
+    if (Array.isArray(rows) && rows[0]) {
+      return mapDbUserToPublicProfile(rows[0] as Record<string, any>);
+    }
+    return null;
+  });
+  if (res.usedMysql) return res.value;
+  const state = await loadFallbackState(env);
+  const found = state.users.find((u) => u.id === cleanId && u.status === 'active');
+  return found ? mapDbUserToPublicProfile(found) : null;
+}
+
+export async function getPublicUserProfilesMap(
+  env: Env | undefined,
+  userIds: string[]
+): Promise<Map<string, PublicUserProfile>> {
+  const result = new Map<string, PublicUserProfile>();
+  const unique = Array.from(
+    new Set(userIds.map((id) => String(id || '').trim()).filter((id) => id && id.length <= 64))
+  ).slice(0, 120);
+  if (unique.length === 0) return result;
+
+  const res = await runMysqlOperation(env, async (pool) => {
+    const placeholders = unique.map(() => '?').join(', ');
+    const [rows] = await pool.execute(
+      `SELECT id, username, full_name, role, avatar_url, bio, created_at
+       FROM mfx_users
+       WHERE id IN (${placeholders})`,
+      unique
+    );
+    const map = new Map<string, PublicUserProfile>();
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        const profile = mapDbUserToPublicProfile(row as Record<string, any>);
+        map.set(profile.id, profile);
+      }
+    }
+    return map;
+  });
+  if (res.usedMysql) return res.value;
+
+  const idSet = new Set(unique);
+  const state = await loadFallbackState(env);
+  for (const u of state.users) {
+    if (idSet.has(u.id)) {
+      result.set(u.id, mapDbUserToPublicProfile(u));
+    }
+  }
+  return result;
 }
 
 export function parseCookieHeader(cookieHeader: string | null): Record<string, string> {
@@ -663,7 +756,7 @@ export async function createUserRecord(
     password_hash: hashPassword(input.password),
     role: input.role,
     status: input.status,
-    avatar_url: sanitizeUrl(input.avatarUrl) || null,
+    avatar_url: sanitizeAvatarUrl(input.avatarUrl) || null,
     bio: input.bio ? input.bio.trim().slice(0, 500) : null,
     email_verified: input.emailVerified ? 1 : 0,
     last_login_at: null,
@@ -738,7 +831,7 @@ export async function updateUserRecord(
     role: patch.role ?? existing.role,
     status: patch.status ?? existing.status,
     avatar_url:
-      patch.avatarUrl !== undefined ? sanitizeUrl(patch.avatarUrl) : existing.avatar_url,
+      patch.avatarUrl !== undefined ? sanitizeAvatarUrl(patch.avatarUrl) : existing.avatar_url,
     bio: patch.bio !== undefined ? (patch.bio ? patch.bio.trim().slice(0, 500) : null) : existing.bio,
     email_verified:
       patch.emailVerified !== undefined ? (patch.emailVerified ? 1 : 0) : existing.email_verified,

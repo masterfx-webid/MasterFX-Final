@@ -81,6 +81,8 @@ import {
   handlePostCommunityMessage,
   handlePostCommunitySignalState,
   handleDeleteCommunityMessages,
+  handleGetPublicUserProfile,
+  handleGetDmThreads,
 } from './routes/community';
 import {
   handleVpsProvision,
@@ -404,6 +406,12 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   }
   if (pathname === '/api/community/signal-state' && method === 'POST') {
     return handlePostCommunitySignalState(req, env);
+  }
+  if (pathname === '/api/community/user-profile' && method === 'GET') {
+    return handleGetPublicUserProfile(url, env, req);
+  }
+  if (pathname === '/api/community/dm-threads' && method === 'GET') {
+    return handleGetDmThreads(env, req);
   }
 
   // MasterFX Jurnal Trading (MT4 & MT5 REST Proxy & Session Management)

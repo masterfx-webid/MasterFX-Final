@@ -9,10 +9,12 @@ import { getMysqlPool } from '../db/mysqlClient';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
 import {
   getAuthenticatedUserDetailed,
+  getPublicUserProfile,
+  getPublicUserProfilesMap,
   isTrustedMutationRequest,
-  sanitizeUrl,
+  sanitizeAvatarUrl,
 } from '../services/authService';
-import type { UserRole } from '../../types/auth';
+import type { DmThreadSummary, UserRole } from '../../types/auth';
 import type { Env, ExecutionContext } from '../types';
 import { forwardCommunityEventToRemoteVps } from './vps';
 import {
@@ -170,8 +172,41 @@ function broadcastCommunityRoomEvent(evt: CommunityRealtimeEvent): void {
   }
 }
 
+const DM_ROOM_PREFIX = 'dm_';
+const DM_PARTICIPANT_RE = /^[a-zA-Z0-9_-]{3,28}$/;
+
+export function buildDmRoomId(idA: string, idB: string): string | null {
+  const a = String(idA || '').trim();
+  const b = String(idB || '').trim();
+  if (!a || !b || a === b) return null;
+  if (!DM_PARTICIPANT_RE.test(a) || !DM_PARTICIPANT_RE.test(b)) return null;
+  const [first, second] = a < b ? [a, b] : [b, a];
+  const room = `${DM_ROOM_PREFIX}${first}__${second}`;
+  return room.length <= 64 ? room : null;
+}
+
+export function parseDmRoomParticipants(roomId?: string | null): [string, string] | null {
+  const trimmed = String(roomId || '').trim();
+  if (!trimmed.startsWith(DM_ROOM_PREFIX) || trimmed.length > 64) return null;
+  const body = trimmed.slice(DM_ROOM_PREFIX.length);
+  const parts = body.split('__');
+  if (parts.length !== 2) return null;
+  const [a, b] = parts;
+  if (!a || !b || a === b || !DM_PARTICIPANT_RE.test(a) || !DM_PARTICIPANT_RE.test(b)) return null;
+  return a < b ? [a, b] : [b, a];
+}
+
+export function isDmRoomId(roomId?: string | null): boolean {
+  return parseDmRoomParticipants(roomId) !== null;
+}
+
 export function sanitizeCommunityRoomId(raw?: string | null): string {
-  const clean = (raw || '').trim().toLowerCase();
+  const trimmed = (raw || '').trim();
+  const dmPair = parseDmRoomParticipants(trimmed);
+  if (dmPair) {
+    return `${DM_ROOM_PREFIX}${dmPair[0]}__${dmPair[1]}`;
+  }
+  const clean = trimmed.toLowerCase();
   if (clean === ANNOUNCEMENTS_ROOM_ID || clean === 'announcements') {
     return ANNOUNCEMENTS_ROOM_ID;
   }
@@ -557,7 +592,7 @@ async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRo
     const senderName =
       String(r?.user_full_name || r?.user_username || r?.sender_name || 'Trader').trim().slice(0, 40) ||
       'Trader';
-    const avatarUrl = sanitizeUrl(r?.user_avatar_url ? String(r.user_avatar_url) : null) || undefined;
+    const avatarUrl = sanitizeAvatarUrl(r?.user_avatar_url ? String(r.user_avatar_url) : null) || undefined;
     const threadRootId = r?.thread_root_id ? String(r.thread_root_id).trim() : undefined;
 
     messages.push({
@@ -1169,18 +1204,39 @@ export async function handleGetCommunityMessages(
   req?: Request
 ): Promise<Response> {
   const roomId = sanitizeCommunityRoomId(url.searchParams.get('room'));
+  const dmParticipants = parseDmRoomParticipants(roomId);
 
-  // Run authoritative backend verification before serving room state (non-blocking timeout 3.2s on Node; bounded 2s on Workers)
-  const verifyTimeoutMs = isNodeRuntime() ? 3200 : 2000;
-  let verifyTimer: ReturnType<typeof setTimeout> | null = null;
-  await Promise.race([
-    verifyRoomSignals(roomId, { env }),
-    new Promise<boolean>((resolve) => {
-      verifyTimer = setTimeout(() => resolve(false), verifyTimeoutMs);
-    }),
-  ]).finally(() => {
-    if (verifyTimer) clearTimeout(verifyTimer);
-  });
+  if (dmParticipants) {
+    if (!req) {
+      return communityError(req, 'Akses pesan pribadi memerlukan autentikasi.', 401);
+    }
+    const authRes = await getAuthenticatedUserDetailed(req, env);
+    if (!authRes.auth) {
+      if (authRes.transientError) {
+        return communityError(
+          req,
+          'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+          503
+        );
+      }
+      return communityError(req, 'Silakan masuk untuk membaca pesan pribadi.', 401);
+    }
+    if (!dmParticipants.includes(authRes.auth.user.id)) {
+      return communityError(req, 'Anda tidak memiliki akses ke percakapan pribadi ini.', 403);
+    }
+  } else {
+    // Run authoritative backend verification before serving room state (non-blocking timeout 3.2s on Node; bounded 2s on Workers)
+    const verifyTimeoutMs = isNodeRuntime() ? 3200 : 2000;
+    let verifyTimer: ReturnType<typeof setTimeout> | null = null;
+    await Promise.race([
+      verifyRoomSignals(roomId, { env }),
+      new Promise<boolean>((resolve) => {
+        verifyTimer = setTimeout(() => resolve(false), verifyTimeoutMs);
+      }),
+    ]).finally(() => {
+      if (verifyTimer) clearTimeout(verifyTimer);
+    });
+  }
 
   const pool = await getMysqlPool(env);
   let room: CommunityRoomStore;
@@ -1248,6 +1304,10 @@ export async function handlePostCommunityMessage(
 
     const body = await req.json();
     const roomId = sanitizeCommunityRoomId(body?.room);
+    const dmParticipants = parseDmRoomParticipants(roomId);
+    if (dmParticipants && !dmParticipants.includes(auth.user.id)) {
+      return communityError(req, 'Anda tidak memiliki akses ke percakapan pribadi ini.', 403);
+    }
     const isStaff = isStaffRole(auth.user.role);
     const cleanMsg = sanitizeMessage(body?.message, roomId, {
       id: auth.user.id,
@@ -1257,7 +1317,10 @@ export async function handlePostCommunityMessage(
     if (!cleanMsg) {
       return communityError(req, 'Format pesan community tidak valid', 400);
     }
-    const avatarUrl = sanitizeUrl(auth.user.avatarUrl || null);
+    if (dmParticipants && cleanMsg.signal) {
+      return communityError(req, 'Kartu sinyal hanya tersedia di saluran publik.', 400);
+    }
+    const avatarUrl = sanitizeAvatarUrl(auth.user.avatarUrl || null);
     if (avatarUrl) {
       cleanMsg.avatarUrl = avatarUrl;
     }
@@ -1445,6 +1508,9 @@ export async function handlePostCommunitySignalState(req: Request, env?: Env): P
   try {
     const body = await req.json();
     const roomId = sanitizeCommunityRoomId(body?.room);
+    if (isDmRoomId(roomId)) {
+      return communityError(req, 'Status sinyal tidak berlaku di percakapan pribadi.', 400);
+    }
     const signalKey =
       typeof body?.signalKey === 'string' ? body.signalKey.trim().slice(0, 120) : '';
     const state = normalizeSignalState(body?.state);
@@ -1854,6 +1920,10 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
 
     const body = await req.json();
     const roomId = sanitizeCommunityRoomId(body?.room);
+    const dmParticipants = parseDmRoomParticipants(roomId);
+    if (dmParticipants && !dmParticipants.includes(auth.user.id)) {
+      return communityError(req, 'Anda tidak memiliki akses ke percakapan pribadi ini.', 403);
+    }
     const isStaff = isStaffRole(auth.user.role);
     const senderId = auth.user.id;
     const clearAll = Boolean(body?.clearAll);
@@ -1869,6 +1939,9 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
     const tombstoneKeys = new Set<string>(room.deletedKeys);
 
     if (clearAll) {
+      if (dmParticipants) {
+        return errorResponse('Pembersihan massal tidak tersedia di percakapan pribadi.', 403);
+      }
       if (!isStaff) {
         return errorResponse('Hanya Admin yang dapat membersihkan semua pesan di saluran ini.', 403);
       }
@@ -1969,4 +2042,186 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
   } catch (err: any) {
     return communityError(req, err?.message || 'Gagal menghapus pesan community', 400);
   }
+}
+
+const SAFE_PUBLIC_USER_ID_RE = /^[a-zA-Z0-9_-]{2,64}$/;
+
+// GET /api/community/user-profile?id=<userId>
+export async function handleGetPublicUserProfile(
+  url: URL,
+  env?: Env,
+  req?: Request
+): Promise<Response> {
+  if (!req) {
+    return communityError(req, 'Akses memerlukan autentikasi.', 401);
+  }
+  const authRes = await getAuthenticatedUserDetailed(req, env);
+  if (!authRes.auth) {
+    if (authRes.transientError) {
+      return communityError(
+        req,
+        'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+        503
+      );
+    }
+    return communityError(req, 'Silakan masuk untuk melihat profil trader.', 401);
+  }
+
+  const targetId = String(url.searchParams.get('id') || '').trim();
+  if (!targetId || !SAFE_PUBLIC_USER_ID_RE.test(targetId)) {
+    return communityError(req, 'ID pengguna tidak valid.', 400);
+  }
+
+  const profile = await getPublicUserProfile(env, targetId);
+  if (!profile) {
+    return communityError(req, 'Profil pengguna tidak ditemukan.', 404);
+  }
+
+  let messageCount = 0;
+  const pool = await getMysqlPool(env);
+  if (pool) {
+    try {
+      const [rows] = await pool.execute(
+        `SELECT COUNT(*) AS cnt FROM mfx_community_messages
+         WHERE sender_id = ? AND room IN (?, ?)`,
+        [targetId, DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
+      );
+      if (Array.isArray(rows) && rows[0]) {
+        messageCount = Number((rows[0] as any).cnt || 0);
+      }
+    } catch {
+      messageCount = 0;
+    }
+  } else {
+    const db = await loadDb(env);
+    for (const rId of [DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]) {
+      const room = db[rId];
+      if (!room || !Array.isArray(room.messages)) continue;
+      const deletedSet = new Set(Array.isArray(room.deletedKeys) ? room.deletedKeys : []);
+      for (const m of room.messages) {
+        if (m.senderId === targetId && !getMessageKeys(m).some((k) => deletedSet.has(k))) {
+          messageCount += 1;
+        }
+      }
+    }
+  }
+
+  return communityJson(req, {
+    status: 'success',
+    profile: { ...profile, messageCount },
+  });
+}
+
+// GET /api/community/dm-threads
+export async function handleGetDmThreads(env?: Env, req?: Request): Promise<Response> {
+  if (!req) {
+    return communityError(req, 'Akses memerlukan autentikasi.', 401);
+  }
+  const authRes = await getAuthenticatedUserDetailed(req, env);
+  if (!authRes.auth) {
+    if (authRes.transientError) {
+      return communityError(
+        req,
+        'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+        503
+      );
+    }
+    return communityError(req, 'Silakan masuk untuk melihat pesan pribadi.', 401);
+  }
+
+  const meId = authRes.auth.user.id;
+  const rawThreads = new Map<
+    string,
+    { peerId: string; lastMessageText: string; lastMessageSenderId: string; lastMessageAt: string; messageCount: number }
+  >();
+
+  const pool = await getMysqlPool(env);
+  if (pool) {
+    try {
+      const patternStart = `dm_${meId}__%`;
+      const patternEnd = `dm_%__${meId}`;
+      const [rows] = await pool.execute(
+        `SELECT room, sender_id, text_content, image_data_url, created_at
+         FROM mfx_community_messages
+         WHERE room LIKE ? OR room LIKE ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT 500`,
+        [patternStart, patternEnd]
+      );
+      if (Array.isArray(rows)) {
+        for (const r of rows as any[]) {
+          const roomId = String(r?.room || '').trim();
+          const pair = parseDmRoomParticipants(roomId);
+          // Defense-in-depth exact check because SQL LIKE treats '_' as a single-char wildcard.
+          if (!pair || !pair.includes(meId)) continue;
+          const peerId = pair[0] === meId ? pair[1] : pair[0];
+          const existing = rawThreads.get(roomId);
+          if (!existing) {
+            const text = typeof r?.text_content === 'string' ? r.text_content.trim() : '';
+            const preview = text ? text.slice(0, 120) : r?.image_data_url ? '[Gambar]' : '';
+            rawThreads.set(roomId, {
+              peerId,
+              lastMessageText: preview,
+              lastMessageSenderId: String(r?.sender_id || ''),
+              lastMessageAt: mysqlDateToIso(r?.created_at),
+              messageCount: 1,
+            });
+          } else {
+            existing.messageCount += 1;
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[Community] Failed to load DM threads from MySQL:', err);
+    }
+  } else {
+    const db = await loadDb(env);
+    for (const [roomId, room] of Object.entries(db)) {
+      const pair = parseDmRoomParticipants(roomId);
+      if (!pair || !pair.includes(meId)) continue;
+      if (!room || !Array.isArray(room.messages)) continue;
+      const deletedSet = new Set(Array.isArray(room.deletedKeys) ? room.deletedKeys : []);
+      const visible = room.messages.filter(
+        (m) => !getMessageKeys(m).some((k) => deletedSet.has(k))
+      );
+      if (visible.length === 0) continue;
+      const latest = visible[visible.length - 1];
+      const peerId = pair[0] === meId ? pair[1] : pair[0];
+      rawThreads.set(roomId, {
+        peerId,
+        lastMessageText: latest.text?.trim()
+          ? latest.text.trim().slice(0, 120)
+          : latest.imageDataUrl
+            ? '[Gambar]'
+            : '',
+        lastMessageSenderId: latest.senderId,
+        lastMessageAt: latest.createdAt,
+        messageCount: visible.length,
+      });
+    }
+  }
+
+  const peerIds = Array.from(rawThreads.values()).map((t) => t.peerId);
+  const profilesMap = await getPublicUserProfilesMap(env, peerIds);
+
+  const threads: DmThreadSummary[] = [];
+  for (const [roomId, info] of rawThreads.entries()) {
+    const peer = profilesMap.get(info.peerId);
+    if (!peer) continue;
+    threads.push({
+      roomId,
+      peer,
+      lastMessageText: info.lastMessageText,
+      lastMessageSenderId: info.lastMessageSenderId,
+      lastMessageAt: info.lastMessageAt,
+      messageCount: info.messageCount,
+    });
+  }
+
+  threads.sort((a, b) => (Date.parse(b.lastMessageAt) || 0) - (Date.parse(a.lastMessageAt) || 0));
+
+  return communityJson(req, {
+    status: 'success',
+    threads,
+  });
 }

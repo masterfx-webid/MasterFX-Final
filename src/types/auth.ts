@@ -17,6 +17,27 @@ export interface AuthUser {
   updatedAt: string;
 }
 
+export interface PublicUserProfile {
+  id: string;
+  username: string;
+  fullName: string;
+  role: UserRole;
+  avatarUrl: string | null;
+  bio: string | null;
+  joinedAt: string;
+  messageCount: number;
+  isVerified: boolean;
+}
+
+export interface DmThreadSummary {
+  roomId: string;
+  peer: PublicUserProfile;
+  lastMessageText: string;
+  lastMessageSenderId: string;
+  lastMessageAt: string;
+  messageCount: number;
+}
+
 export interface AppMenuToggleConfig {
   chart: boolean;
   signals: boolean;

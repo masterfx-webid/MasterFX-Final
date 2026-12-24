@@ -16,15 +16,20 @@ import {
   Megaphone,
   Lock,
   MessageSquare,
+  MessageCircle,
   LogIn,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import type { PublicUserProfile } from '../types/auth';
 import { notificationService } from '../services/notificationService';
 import { SymbolInfo } from '../types';
 import { ALL_SYMBOLS, resolveCanonicalSymbolCode } from '../constants/symbols';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { marketPriceService, MarketTicker, VerifiedLiveQuote } from '../services/marketPriceService';
 import { MessagesChatSkeleton, SkeletonBox } from './SkeletonLoader';
+import { UserAvatar } from './UserAvatar';
+import { UserProfileModal, type UserProfileModalTarget } from './UserProfileModal';
+import { DirectMessagePanel } from './DirectMessagePanel';
 import {
   evaluateSignal1mCandles,
   evaluateSignalLiveTick,
@@ -208,6 +213,10 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   const [activeCommunityTab, setActiveCommunityTab] = useState<CommunityTabMode>(() =>
     getSavedCommunityTab()
   );
+  const [showDmView, setShowDmView] = useState<boolean>(false);
+  const [activeDmPeer, setActiveDmPeer] = useState<PublicUserProfile | null>(null);
+  const [dmRefreshSignal, setDmRefreshSignal] = useState<number>(0);
+  const [profileModalTarget, setProfileModalTarget] = useState<UserProfileModalTarget | null>(null);
   const [onlineCount, setOnlineCount] = useState<number>(0);
 
   const activeChannelId = useMemo(
@@ -458,6 +467,8 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
   const handleSelectCommunityTab = useCallback(
     (tab: CommunityTabMode) => {
+      setShowDmView(false);
+      setActiveDmPeer(null);
       setActiveCommunityTab(tab);
       saveCommunityTab(tab);
       setConfirmDeleteMsgId(null);
@@ -2786,18 +2797,22 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   Community
                 </h1>
                 <p className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] truncate leading-tight">
-                  {activeCommunityTab === 'announcements'
-                    ? 'Pengumuman resmi Admin'
-                    : onlineCount > 0
-                      ? `Diskusi & sinyal • ${onlineCount} online`
-                      : 'Diskusi & sinyal trader'}
+                  {showDmView
+                    ? activeDmPeer
+                      ? `Pesan pribadi dengan ${activeDmPeer.fullName}`
+                      : 'Kotak masuk pesan pribadi'
+                    : activeCommunityTab === 'announcements'
+                      ? 'Pengumuman resmi Admin'
+                      : onlineCount > 0
+                        ? `Diskusi & sinyal • ${onlineCount} online`
+                        : 'Diskusi & sinyal trader'}
                 </p>
               </div>
           </div>
 
           {/* Right Floating Capsule: Admin Clear & Refresh Actions */}
           <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-[5px] flex items-center gap-1">
-            {isStaff &&
+            {!showDmView && isStaff &&
               (confirmClearAll ? (
                 <div className="inline-flex items-center gap-1 pl-2 pr-1">
                   <button
@@ -2829,32 +2844,38 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
             <button
               type="button"
-              onClick={() => void handleRefresh()}
-              disabled={isRefreshing}
-              className={`w-[38px] h-[38px] rounded-full flex items-center justify-center hover:text-[#ea580c] dark:hover:text-[#fb923c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-colors shrink-0 ${isRefreshing ? 'mfx-btn-skeleton opacity-90' : ''}`}
+              onClick={() => {
+                if (showDmView) {
+                  setDmRefreshSignal((n) => n + 1);
+                } else {
+                  void handleRefresh();
+                }
+              }}
+              disabled={!showDmView && isRefreshing}
+              className={`w-[38px] h-[38px] rounded-full flex items-center justify-center hover:text-[#ea580c] dark:hover:text-[#fb923c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-colors shrink-0 ${!showDmView && isRefreshing ? 'mfx-btn-skeleton opacity-90' : ''}`}
               title="Segarkan Community"
               aria-label="Segarkan Community"
             >
-              <RefreshCw className={`w-[15px] h-[15px] ${isRefreshing ? 'text-[#ea580c] dark:text-[#fb923c]' : ''}`} />
+              <RefreshCw className={`w-[15px] h-[15px] ${!showDmView && isRefreshing ? 'text-[#ea580c] dark:text-[#fb923c]' : ''}`} />
             </button>
           </div>
         </div>
 
-        {/* Sticky Sub-Tabs directly under Header: Publik & Pengumuman (moves/stays with Header while scrolling) */}
+        {/* Sticky Sub-Tabs directly under Header: Publik, Pengumuman & Pesan */}
         <div className="pointer-events-auto max-w-4xl lg:max-w-5xl mx-auto mt-2">
           <div
             role="tablist"
             aria-label="Saluran Community"
-            className="w-full h-[40px] rounded-full fintech-capsule p-[3px] grid grid-cols-2 gap-1"
+            className="w-full h-[40px] rounded-full fintech-capsule p-[3px] grid grid-cols-3 gap-1"
           >
             <button
               id="btn_community_tab_public"
               type="button"
               role="tab"
-              aria-selected={activeCommunityTab === 'public'}
+              aria-selected={!showDmView && activeCommunityTab === 'public'}
               onClick={() => handleSelectCommunityTab('public')}
               className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
-                activeCommunityTab === 'public'
+                !showDmView && activeCommunityTab === 'public'
                   ? 'fintech-nav-pill-active font-extrabold'
                   : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
@@ -2872,16 +2893,16 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               id="btn_community_tab_announcements"
               type="button"
               role="tab"
-              aria-selected={activeCommunityTab === 'announcements'}
+              aria-selected={!showDmView && activeCommunityTab === 'announcements'}
               onClick={() => handleSelectCommunityTab('announcements')}
               className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
-                activeCommunityTab === 'announcements'
+                !showDmView && activeCommunityTab === 'announcements'
                   ? 'fintech-nav-pill-active font-extrabold'
                   : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
               <Megaphone className="w-3.5 h-3.5 shrink-0" />
-              <span>Pengumuman</span>
+              <span className="truncate">Pengumuman</span>
               {unreadSnapshot.announcementsUnreadCount > 0 && (
                 <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
                   {unreadSnapshot.announcementsUnreadCount > 99
@@ -2889,6 +2910,25 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     : unreadSnapshot.announcementsUnreadCount}
                 </span>
               )}
+            </button>
+
+            <button
+              id="btn_community_tab_dm"
+              type="button"
+              role="tab"
+              aria-selected={showDmView}
+              onClick={() => {
+                setShowDmView(true);
+                setErrorBanner(null);
+              }}
+              className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
+                showDmView
+                  ? 'fintech-nav-pill-active font-extrabold'
+                  : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+              }`}
+            >
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Pesan</span>
             </button>
           </div>
         </div>
@@ -2915,7 +2955,21 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         </AnimatePresence>
       </header>
 
-      {/* Messages & Signals Feed */}
+      {/* Direct Messages View OR Public/Announcements Feed */}
+      {showDmView ? (
+        <DirectMessagePanel
+          currentUserId={currentUserId}
+          currentUserName={currentDisplayName || 'Anda'}
+          currentUserAvatar={user?.avatarUrl || null}
+          currentUserIsAdmin={isStaff}
+          isAuthenticated={isAuthenticated}
+          activePeer={activeDmPeer}
+          onSelectPeer={setActiveDmPeer}
+          onViewProfile={setProfileModalTarget}
+          onLightboxImage={setLightboxImage}
+          refreshSignal={dmRefreshSignal}
+        />
+      ) : (
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
@@ -2991,6 +3045,17 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               const threadReplyTarget = threadReplyTargets[rootKey];
               const threadDraft = threadDrafts[rootKey] || '';
 
+              const openSenderProfile = () => {
+                if (!msg.senderId) return;
+                setProfileModalTarget({
+                  userId: msg.senderId,
+                  displayName: msg.sender,
+                  avatarUrl: isMine ? user?.avatarUrl || msg.avatarUrl : msg.avatarUrl,
+                  isAdmin: msg.isAdmin,
+                });
+              };
+              const bubbleAvatarSrc = isMine ? user?.avatarUrl || msg.avatarUrl : msg.avatarUrl;
+
               return (
                 <div
                   key={entry.key}
@@ -2999,32 +3064,54 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   className={`flex flex-col min-w-0 ${isMine ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`group rounded-2xl px-3.5 py-2.5 transition-all select-text ${
-                      hasRichCard
-                        ? 'w-[92%] sm:w-[74%] max-w-md'
-                        : 'max-w-[85%] sm:max-w-[72%]'
-                    } ${isHighlighted ? 'ring-2 ring-[#ea580c] dark:ring-[#fb923c]' : ''} ${
-                      isMine
-                        ? 'fintech-bubble-mine'
-                        : 'fintech-card text-[#131722] dark:text-[#e5e5e5]'
-                    } ${msg.pending ? 'opacity-70' : ''}`}
+                    className={`flex items-start gap-2 min-w-0 w-full ${
+                      isMine ? 'justify-end' : 'justify-start'
+                    }`}
                   >
-                    {/* Sender Header */}
-                    <div className="flex items-center justify-between gap-3 mb-1">
-                      <span className="inline-flex items-center gap-1 min-w-0">
-                        <span className="text-[10.5px] font-mono-num font-black uppercase tracking-tight text-[#ea580c] dark:text-[#fb923c] truncate">
-                          {isMine ? `${msg.sender} (Anda)` : msg.sender}
+                    {!isMine && (
+                      <div className="pt-0.5 shrink-0">
+                        <UserAvatar
+                          src={bubbleAvatarSrc}
+                          name={msg.sender}
+                          seed={msg.senderId}
+                          size="sm"
+                          onClick={openSenderProfile}
+                          title={`Lihat profil ${msg.sender}`}
+                        />
+                      </div>
+                    )}
+                    <div
+                      className={`group rounded-2xl px-3.5 py-2.5 transition-all select-text min-w-0 ${
+                        hasRichCard
+                          ? 'w-[86%] sm:w-[74%] max-w-md'
+                          : 'max-w-[82%] sm:max-w-[70%]'
+                      } ${isHighlighted ? 'ring-2 ring-[#ea580c] dark:ring-[#fb923c]' : ''} ${
+                        isMine
+                          ? 'fintech-bubble-mine'
+                          : 'fintech-card text-[#131722] dark:text-[#e5e5e5]'
+                      } ${msg.pending ? 'opacity-70' : ''}`}
+                    >
+                      {/* Sender Header */}
+                      <div className="flex items-center justify-between gap-3 mb-1">
+                        <button
+                          type="button"
+                          onClick={openSenderProfile}
+                          className="inline-flex items-center gap-1 min-w-0 text-left cursor-pointer hover:underline decoration-[#ea580c]/60"
+                          title={`Lihat profil ${msg.sender}`}
+                        >
+                          <span className="text-[10.5px] font-mono-num font-black uppercase tracking-tight text-[#ea580c] dark:text-[#fb923c] truncate">
+                            {isMine ? `${msg.sender} (Anda)` : msg.sender}
+                          </span>
+                          {msg.isAdmin && <TwitterVerifiedBadge className="w-3.5 h-3.5" />}
+                        </button>
+                        <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
+                          {msg.pending
+                            ? 'Mengirim...'
+                            : msg.sendFailed
+                              ? 'Gagal terkirim'
+                              : formatMessageTime(msg.createdAt)}
                         </span>
-                        {msg.isAdmin && <TwitterVerifiedBadge className="w-3.5 h-3.5" />}
-                      </span>
-                      <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
-                        {msg.pending
-                          ? 'Mengirim...'
-                          : msg.sendFailed
-                            ? 'Gagal terkirim'
-                            : formatMessageTime(msg.createdAt)}
-                      </span>
-                    </div>
+                      </div>
 
                     {/* Quoted Reply Snippet */}
                     {msg.replyTo && (
@@ -3164,6 +3251,19 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                         ) : null}
                       </div>
                     ) : null}
+                    </div>
+                    {isMine && (
+                      <div className="pt-0.5 shrink-0">
+                        <UserAvatar
+                          src={bubbleAvatarSrc}
+                          name={msg.sender}
+                          seed={msg.senderId}
+                          size="sm"
+                          onClick={openSenderProfile}
+                          title="Lihat profil Anda"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* Announcement Comment Dropdown (visible to all users including non-admin when opened) */}
@@ -3216,12 +3316,35 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                 className={`px-3 py-2 ${comment.pending ? 'opacity-70' : ''}`}
                               >
                                 <div className="flex items-center justify-between gap-2 mb-0.5">
-                                  <span className="inline-flex items-center gap-1 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setProfileModalTarget({
+                                        userId: comment.senderId,
+                                        displayName: comment.sender,
+                                        avatarUrl: isCommentMine
+                                          ? user?.avatarUrl || comment.avatarUrl
+                                          : comment.avatarUrl,
+                                        isAdmin: comment.isAdmin,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1.5 min-w-0 text-left cursor-pointer hover:underline decoration-[#ea580c]/60"
+                                  >
+                                    <UserAvatar
+                                      src={
+                                        isCommentMine
+                                          ? user?.avatarUrl || comment.avatarUrl
+                                          : comment.avatarUrl
+                                      }
+                                      name={comment.sender}
+                                      seed={comment.senderId}
+                                      size="xs"
+                                    />
                                     <span className="text-[10px] font-mono-num font-black uppercase tracking-tight text-[#ea580c] dark:text-[#fb923c] truncate">
                                       {isCommentMine ? `${comment.sender} (Anda)` : comment.sender}
                                     </span>
                                     {comment.isAdmin && <TwitterVerifiedBadge className="w-3 h-3" />}
-                                  </span>
+                                  </button>
                                   <span className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
                                     {comment.pending
                                       ? 'Mengirim...'
@@ -3985,6 +4108,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         )}
       </div>
     </div>
+      )}
 
       {/* Fullscreen Image Lightbox */}
       {typeof document !== 'undefined' &&
@@ -4016,6 +4140,24 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               </motion.div>
             )}
           </AnimatePresence>,
+          document.body
+        )}
+
+      {/* Trader Public Profile Modal */}
+      {typeof document !== 'undefined' &&
+        profileModalTarget &&
+        createPortal(
+          <UserProfileModal
+            target={profileModalTarget}
+            currentUserId={currentUserId}
+            isAuthenticated={isAuthenticated}
+            onClose={() => setProfileModalTarget(null)}
+            onSendMessage={(peer) => {
+              setProfileModalTarget(null);
+              setActiveDmPeer(peer);
+              setShowDmView(true);
+            }}
+          />,
           document.body
         )}
 

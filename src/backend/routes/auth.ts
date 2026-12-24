@@ -24,6 +24,7 @@ import {
   recordFailedAttempt,
   refreshSessionIfExpiringSoon,
   revokeSessionToken,
+  sanitizeAvatarUrl,
   updateUserRecord,
   verifyPassword,
 } from '../services/authService';
@@ -398,7 +399,19 @@ export async function handleUpdateProfile(req: Request, env?: Env): Promise<Resp
     patch.bio = body.bio;
   }
   if (typeof body?.avatarUrl === 'string' || body?.avatarUrl === null) {
-    patch.avatarUrl = body.avatarUrl;
+    if (body.avatarUrl === null || body.avatarUrl.trim() === '') {
+      patch.avatarUrl = null;
+    } else {
+      const safeAvatar = sanitizeAvatarUrl(body.avatarUrl);
+      if (!safeAvatar) {
+        return authError(
+          req,
+          'Format atau ukuran gambar profil tidak valid. Gunakan PNG, JPG, atau WebP (maks. 120 KB).',
+          400
+        );
+      }
+      patch.avatarUrl = safeAvatar;
+    }
   }
 
   const updated = await updateUserRecord(env, auth.user.id, patch);
