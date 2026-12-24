@@ -74,6 +74,7 @@ export class VpsLlmEngine {
   private readonly modelsDir: string;
   private readonly configPath: string;
   private readonly envPath: string;
+  private readonly apiKeyPath: string;
   private readonly unitPath = `/etc/systemd/system/${VPS_LLM_SYSTEMD_UNIT}`;
   private readonly serverBinPath: string;
 
@@ -81,6 +82,7 @@ export class VpsLlmEngine {
   private installJob: VpsLlmInstallJobState | null = null;
   private installInFlight = false;
   private lastError: string | null = null;
+  private lastJournalProbeAtMs = 0;
   private recentLogs: string[] = [];
   private statusListeners = new Set<(status: VpsLlmStatus) => void>();
 
@@ -92,6 +94,7 @@ export class VpsLlmEngine {
     this.modelsDir = path.join(this.baseDir, 'models');
     this.configPath = path.join(this.baseDir, 'config.json');
     this.envPath = path.join(this.baseDir, 'llm.env');
+    this.apiKeyPath = path.join(this.baseDir, 'api.key');
     this.serverBinPath = path.join(this.binDir, 'llama-server');
     this.config = this.loadConfig();
   }
@@ -191,20 +194,165 @@ export class VpsLlmEngine {
   }
 
   private async ensureApiKey(): Promise<string> {
-    const existing = this.readApiKey();
-    if (existing && existing.length >= 32) {
-      return existing;
+    let key = this.readApiKey();
+    if (!key || key.length < 32) {
+      await fsp.mkdir(this.baseDir, { recursive: true, mode: 0o700 });
+      key = crypto.randomBytes(32).toString('hex');
+      const content = `LLAMA_API_KEY=${key}\n`;
+      await fsp.writeFile(this.envPath, content, { mode: 0o600 });
+      try {
+        await fsp.chmod(this.envPath, 0o600);
+      } catch {
+        // ignore chmod failures on non-POSIX
+      }
     }
+    // Keep a raw key file (chmod 0600) in sync for llama-server --api-key-file
     await fsp.mkdir(this.baseDir, { recursive: true, mode: 0o700 });
-    const generated = crypto.randomBytes(32).toString('hex');
-    const content = `LLAMA_API_KEY=${generated}\n`;
-    await fsp.writeFile(this.envPath, content, { mode: 0o600 });
+    await fsp.writeFile(this.apiKeyPath, `${key}\n`, { mode: 0o600 });
     try {
-      await fsp.chmod(this.envPath, 0o600);
+      await fsp.chmod(this.apiKeyPath, 0o600);
     } catch {
       // ignore chmod failures on non-POSIX
     }
-    return generated;
+    return key;
+  }
+
+  private redactSecret(text: string): string {
+    const key = this.readApiKey();
+    let out = String(text || '');
+    if (key && key.length >= 16) {
+      out = out.split(key).join('[REDACTED]');
+    }
+    return out.replace(/\b[a-f0-9]{48,}\b/gi, '[REDACTED]');
+  }
+
+  private async probeServerFlags(binaryPath: string): Promise<{
+    hasApiKeyFile: boolean;
+    hasApiKey: boolean;
+    hasNoUi: boolean;
+    hasNoWebui: boolean;
+    hasAlias: boolean;
+    hasParallel: boolean;
+    hasBatchSize: boolean;
+    hasUbatchSize: boolean;
+  }> {
+    let helpText = '';
+    try {
+      const res = await execFileAsync(binaryPath, ['--help'], {
+        timeout: 10_000,
+        maxBuffer: 2 * 1024 * 1024,
+        env: {
+          ...process.env,
+          LC_ALL: 'C',
+          LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH
+            ? `${this.binDir}:${process.env.LD_LIBRARY_PATH}`
+            : this.binDir,
+        },
+      });
+      helpText = `${res.stdout || ''}\n${res.stderr || ''}`;
+    } catch (err: any) {
+      const out = `${err?.stdout || ''}\n${err?.stderr || ''}`.trim();
+      // Some llama.cpp builds exit with code 0/1 on --help while still printing flags
+      if (out.includes('--host') || out.includes('--port') || out.includes('-m ')) {
+        helpText = out;
+      } else {
+        const cleaned = this.redactSecret(out || err?.message || 'Binary llama-server gagal dijalankan.');
+        if (cleaned.toLowerCase().includes('error while loading shared libraries')) {
+          throw new Error(`Library sistem Linux belum lengkap untuk llama.cpp: ${cleaned}`);
+        }
+        throw new Error(`Binary llama-server tidak dapat dijalankan di VPS ini: ${cleaned.slice(0, 260)}`);
+      }
+    }
+
+    return {
+      hasApiKeyFile: /--api-key-file\b/.test(helpText),
+      hasApiKey: /--api-key\b/.test(helpText),
+      hasNoUi: /--no-ui\b/.test(helpText),
+      hasNoWebui: /--no-webui\b/.test(helpText),
+      hasAlias: /--alias\b/.test(helpText),
+      hasParallel: /--parallel\b/.test(helpText),
+      hasBatchSize: /(?:^|\s)-b,\s|--batch-size\b/.test(helpText),
+      hasUbatchSize: /(?:^|\s)-ub,\s|--ubatch-size\b/.test(helpText),
+    };
+  }
+
+  private async captureServiceFailureReason(onlyIfFailed = false): Promise<string | null> {
+    if (process.platform !== 'linux') return null;
+    let result = '';
+    let exitStatus = '';
+    let subState = '';
+
+    try {
+      const { stdout } = await this.runCmd(
+        'systemctl',
+        ['show', VPS_LLM_SYSTEMD_UNIT, '-p', 'ActiveState,SubState,Result,ExecMainStatus'],
+        5_000
+      );
+      const parsed = parseSystemdShow(stdout);
+      result = parsed.Result || '';
+      exitStatus = parsed.ExecMainStatus || '';
+      subState = parsed.SubState || '';
+    } catch {
+      // ignore
+    }
+
+    if (
+      onlyIfFailed &&
+      subState !== 'failed' &&
+      subState !== 'auto-restart' &&
+      (result === '' || result === 'success') &&
+      (exitStatus === '' || exitStatus === '0')
+    ) {
+      return null;
+    }
+
+    if (result === 'oom-kill') {
+      return 'Layanan LLM dihentikan kernel karena memori VPS penuh (OOM). Gunakan model 0.5B atau tambah swap 1–2 GB agar stabil.';
+    }
+
+    let tailLine = '';
+    try {
+      const { stdout } = await this.runCmd(
+        'journalctl',
+        ['-u', VPS_LLM_SYSTEMD_UNIT, '-n', '20', '--no-pager', '-o', 'cat'],
+        6_000
+      );
+      const lines = stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(
+          (l) =>
+            Boolean(l) &&
+            !l.startsWith('Started ') &&
+            !l.startsWith('Stopping ') &&
+            !l.startsWith('Stopped ') &&
+            !l.startsWith('Scheduled restart')
+        );
+      const errorCandidate = [...lines]
+        .reverse()
+        .find((l) =>
+          /(error|failed|invalid|unknown|cannot|oom|killed|missing|not found|denied|segfault|abort|address already in use|exit-code|status=)/i.test(
+            l
+          )
+        );
+      tailLine = errorCandidate || lines[lines.length - 1] || '';
+    } catch {
+      // ignore journalctl errors
+    }
+
+    if (tailLine) {
+      const clean = this.redactSecret(tailLine).slice(0, 280);
+      if (exitStatus && exitStatus !== '0' && !clean.includes(`status=${exitStatus}`)) {
+        return `llama-server berhenti (exit ${exitStatus}): ${clean}`;
+      }
+      return clean;
+    }
+
+    if (subState === 'failed' || (exitStatus && exitStatus !== '0')) {
+      return `Layanan masterfx-llm berhenti (${result || subState || 'error'}, exit ${exitStatus || '-'}).`;
+    }
+
+    return null;
   }
 
   public getHardwareReport(): VpsLlmHardwareReport {
@@ -434,10 +582,30 @@ export class VpsLlmEngine {
     } else if (sd.active) {
       const healthy = await this.probeLocalHealth(1500);
       serviceState = healthy ? 'running' : 'starting';
-    } else if (sd.subState === 'failed') {
+    } else if (sd.subState === 'failed' || sd.subState === 'auto-restart') {
       serviceState = 'error';
     } else {
       serviceState = 'stopped';
+    }
+
+    // Lazily pull the latest journalctl failure reason when stopped/failed and no error is cached
+    if (
+      engineInstalled &&
+      installedModels.length > 0 &&
+      !this.installInFlight &&
+      !sd.active &&
+      sd.unitExists &&
+      (sd.subState === 'failed' || sd.subState === 'auto-restart' || !this.lastError) &&
+      Date.now() - this.lastJournalProbeAtMs > 15_000
+    ) {
+      this.lastJournalProbeAtMs = Date.now();
+      const reason = await this.captureServiceFailureReason(true);
+      if (reason) {
+        this.lastError = reason;
+        if (serviceState === 'stopped' && sd.subState === 'failed') {
+          serviceState = 'error';
+        }
+      }
     }
 
     const ctxSize = this.config.ctxSize || activeModel?.recommendedCtx || hardware.recommendedCtx;
@@ -850,6 +1018,7 @@ export class VpsLlmEngine {
     hardware: VpsLlmHardwareReport;
   }): Promise<void> {
     await this.ensureApiKey();
+    const flags = await this.probeServerFlags(params.binaryPath);
 
     const rawCtxSize = Math.min(
       this.config.ctxSize || params.model.recommendedCtx,
@@ -857,7 +1026,6 @@ export class VpsLlmEngine {
     );
     const isVeryLowRam = params.hardware.ramTotalMb <= 1280;
     const ctxSize = isVeryLowRam ? Math.min(rawCtxSize, 1024) : rawCtxSize;
-    const extraLowRamFlags = isVeryLowRam ? ' -b 256 -ub 128' : '';
     const threads = Math.min(
       this.config.threads || params.hardware.recommendedThreads,
       Math.max(1, params.hardware.cpuCores)
@@ -869,7 +1037,37 @@ export class VpsLlmEngine {
         ? 85
         : Math.min(85, Math.round((threads / params.hardware.cpuCores) * 100));
 
-    // Strictly bind to 127.0.0.1 with API key loaded from chmod 0600 env file.
+    const execArgs: string[] = [
+      params.binaryPath,
+      '-m',
+      params.modelPath,
+      '--host',
+      VPS_LLM_DEFAULT_BIND_HOST,
+      '--port',
+      String(this.config.bindPort),
+    ];
+
+    if (flags.hasApiKeyFile) {
+      execArgs.push('--api-key-file', this.apiKeyPath);
+    } else if (flags.hasApiKey) {
+      execArgs.push('--api-key', '${LLAMA_API_KEY}');
+    }
+
+    execArgs.push('-c', String(ctxSize));
+    if (isVeryLowRam) {
+      if (flags.hasBatchSize) execArgs.push('-b', '256');
+      if (flags.hasUbatchSize) execArgs.push('-ub', '128');
+    }
+    execArgs.push('-t', String(threads));
+    if (flags.hasParallel) execArgs.push('--parallel', '1');
+    if (flags.hasAlias) execArgs.push('--alias', params.model.id);
+    if (flags.hasNoUi) {
+      execArgs.push('--no-ui');
+    } else if (flags.hasNoWebui) {
+      execArgs.push('--no-webui');
+    }
+
+    // Strictly bind to 127.0.0.1 with API key loaded from chmod 0600 key/env file.
     // Never open AI port in ufw/firewall. Apply Nice=10, OOMScoreAdjust=500, and MemoryMax
     // so Linux kernel always prioritizes masterfx-autotrade trading robot.
     const unitLines = [
@@ -882,8 +1080,9 @@ export class VpsLlmEngine {
       'Type=simple',
       `WorkingDirectory=${this.baseDir}`,
       `Environment=LD_LIBRARY_PATH=${this.binDir}`,
-      `EnvironmentFile=${this.envPath}`,
-      `ExecStart=${params.binaryPath} -m ${params.modelPath} --host ${VPS_LLM_DEFAULT_BIND_HOST} --port ${this.config.bindPort} --api-key \${LLAMA_API_KEY} -c ${ctxSize}${extraLowRamFlags} -t ${threads} --parallel 1 --alias ${params.model.id} --no-webui`,
+      ...(!flags.hasApiKeyFile && flags.hasApiKey ? [`EnvironmentFile=${this.envPath}`] : []),
+      `ExecStart=${execArgs.join(' ')}`,
+      'TimeoutStartSec=90',
       'Restart=always',
       'RestartSec=5',
       'Nice=10',
@@ -1001,9 +1200,19 @@ export class VpsLlmEngine {
             params.userId
           );
           await this.runCmd('systemctl', ['restart', VPS_LLM_SYSTEMD_UNIT], 30_000);
-          await this.waitForHealth(20_000);
+          const healthy = await this.waitForHealth(30_000);
+          if (!healthy) {
+            const sdAfter = await this.getSystemdState();
+            if (!sdAfter.active || sdAfter.subState === 'failed' || sdAfter.subState === 'auto-restart') {
+              const reason =
+                (await this.captureServiceFailureReason()) ||
+                'Layanan masterfx-llm gagal tetap aktif setelah instalasi.';
+              throw new Error(reason);
+            }
+          }
         }
 
+        this.lastError = null;
         this.setJobProgress(
           {
             status: 'completed',
@@ -1082,8 +1291,20 @@ export class VpsLlmEngine {
       });
       await this.runCmd('systemctl', ['start', VPS_LLM_SYSTEMD_UNIT], 30_000);
       this.lastError = null;
+      this.lastJournalProbeAtMs = 0;
       this.pushLog(`Layanan LLM dijalankan (${model.name}).`);
-      await this.waitForHealth(12_000);
+      const healthy = await this.waitForHealth(25_000);
+      if (!healthy) {
+        const sdAfter = await this.getSystemdState();
+        if (!sdAfter.active || sdAfter.subState === 'failed' || sdAfter.subState === 'auto-restart') {
+          const reason =
+            (await this.captureServiceFailureReason()) ||
+            'Layanan masterfx-llm berhenti saat dijalankan.';
+          this.lastError = reason;
+          this.pushLog(`ERROR start: ${reason}`);
+          return { ok: false, statusCode: 500, error: reason };
+        }
+      }
       const next = await this.getStatus(userId);
       if (next.ok) return next;
       const failNext = next as { ok: false; statusCode: number; error: string };
@@ -1131,19 +1352,46 @@ export class VpsLlmEngine {
     if (this.installInFlight) return { ok: false, statusCode: 409, error: 'Tunggu instalasi selesai terlebih dahulu.' };
 
     try {
-      if (!fs.existsSync(this.unitPath)) {
-        return this.startService(userId);
+      const binaryPath = this.findLlamaServerBinary();
+      const installed = this.listInstalledModels();
+      const model =
+        (this.config.activeModelId ? getVpsLlmModelById(this.config.activeModelId) : null) ||
+        (installed.length > 0 ? getVpsLlmModelById(installed[0].id) : null);
+      if (!fs.existsSync(this.unitPath) || (binaryPath && model)) {
+        if (binaryPath && model) {
+          await this.writeSystemdUnit({
+            binaryPath,
+            modelPath: path.join(this.modelsDir, model.fileName),
+            model,
+            hardware: this.getHardwareReport(),
+          });
+        } else {
+          return this.startService(userId);
+        }
       }
       await this.runCmd('systemctl', ['restart', VPS_LLM_SYSTEMD_UNIT], 30_000);
       this.lastError = null;
+      this.lastJournalProbeAtMs = 0;
       this.pushLog('Layanan LLM di-restart.');
-      await this.waitForHealth(12_000);
+      const healthy = await this.waitForHealth(25_000);
+      if (!healthy) {
+        const sdAfter = await this.getSystemdState();
+        if (!sdAfter.active || sdAfter.subState === 'failed' || sdAfter.subState === 'auto-restart') {
+          const reason =
+            (await this.captureServiceFailureReason()) ||
+            'Layanan masterfx-llm berhenti setelah restart.';
+          this.lastError = reason;
+          this.pushLog(`ERROR restart: ${reason}`);
+          return { ok: false, statusCode: 500, error: reason };
+        }
+      }
       const next = await this.getStatus(userId);
       if (next.ok) return next;
       const failNext = next as { ok: false; statusCode: number; error: string };
       return { ok: false, statusCode: failNext.statusCode, error: failNext.error };
     } catch (err: any) {
       this.lastError = err?.message || 'Gagal me-restart layanan LLM.';
+      this.pushLog(`ERROR restart: ${this.lastError}`);
       return { ok: false, statusCode: 500, error: this.lastError! };
     }
   }
@@ -1215,7 +1463,20 @@ export class VpsLlmEngine {
 
       if (params.autoRestart !== false) {
         await this.runCmd('systemctl', ['restart', VPS_LLM_SYSTEMD_UNIT], 30_000);
-        await this.waitForHealth(12_000);
+        this.lastError = null;
+        this.lastJournalProbeAtMs = 0;
+        const healthy = await this.waitForHealth(25_000);
+        if (!healthy) {
+          const sdAfter = await this.getSystemdState();
+          if (!sdAfter.active || sdAfter.subState === 'failed' || sdAfter.subState === 'auto-restart') {
+            const reason =
+              (await this.captureServiceFailureReason()) ||
+              'Layanan masterfx-llm berhenti saat memuat model.';
+            this.lastError = reason;
+            this.pushLog(`ERROR selectModel: ${reason}`);
+            return { ok: false, statusCode: 500, error: reason };
+          }
+        }
       }
 
       this.pushLog(`Model aktif diganti ke ${model.name}.`);
@@ -1227,6 +1488,7 @@ export class VpsLlmEngine {
       return { ok: true, mode: 'switched', status: next.status };
     } catch (err: any) {
       this.lastError = err?.message || 'Gagal mengganti model aktif.';
+      this.pushLog(`ERROR selectModel: ${this.lastError}`);
       return { ok: false, statusCode: 500, error: this.lastError! };
     }
   }

@@ -8,6 +8,7 @@ import {
   DEFAULT_AGENT_PORT,
   validatePublicTargetHost,
   vpsAgentHttpRequest,
+  vpsAgentStreamRequest,
 } from './vps';
 import {
   getVpsLlmModelById,
@@ -460,16 +461,18 @@ export async function executeVpsLlmChat(params: {
         ? Math.max(64, Math.min(2048, Math.round(body.max_tokens)))
         : 768;
 
-  const forwardUrl = `http://${target.host}:${target.port}/api/vps/llm/chat/completions?userId=${encodeURIComponent(userId)}`;
+  const forwardPath = `/api/vps/llm/chat/completions?userId=${encodeURIComponent(userId)}`;
 
   try {
-    const upstream = await fetch(forwardUrl, {
+    const upstream = await vpsAgentStreamRequest({
+      host: target.host,
+      port: target.port,
+      path: forwardPath,
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${target.agentToken}`,
-        'Content-Type': 'application/json',
-        Accept: stream ? 'text/event-stream' : 'application/json',
-      },
+      agentToken: target.agentToken,
+      accept: stream ? 'text/event-stream' : 'application/json',
+      stream,
+      timeoutMs: 120_000,
       body: JSON.stringify({
         userId,
         messages: sanitizedMessages,
@@ -485,7 +488,7 @@ export async function executeVpsLlmChat(params: {
     }
 
     if (!upstream.ok) {
-      const errText = await upstream.text().catch(() => '');
+      const errText = upstream.text || '';
       let parsed: any = null;
       try {
         parsed = JSON.parse(errText);
@@ -501,9 +504,11 @@ export async function executeVpsLlmChat(params: {
             parsed?.error ||
             (upstream.status === 401
               ? 'Token Agen VPS tidak cocok.'
-              : upstream.status === 503
-                ? 'LLM Lokal di VPS sedang tidak aktif. Buka Pengaturan AI > LLM VPS lalu klik Start.'
-                : `Gagal memanggil LLM VPS (HTTP ${upstream.status}).`),
+              : upstream.status === 403
+                ? 'Akses ke LLM Lokal VPS ditolak. Pastikan akun MasterFX sesuai dengan pemilik VPS.'
+                : upstream.status === 503
+                  ? 'LLM Lokal di VPS sedang tidak aktif. Buka Pengaturan AI > LLM VPS lalu klik Start.'
+                  : `Gagal memanggil LLM VPS (HTTP ${upstream.status}).`),
         },
         upstream.status
       );
@@ -522,7 +527,7 @@ export async function executeVpsLlmChat(params: {
       });
     }
 
-    const rawJson = await upstream.text();
+    const rawJson = upstream.text || '';
     let parsed: any = null;
     try {
       parsed = JSON.parse(rawJson);
@@ -550,6 +555,17 @@ export async function executeVpsLlmChat(params: {
   } catch (err: any) {
     if (err?.name === 'AbortError') {
       return makeCorsJson(params.req, { ok: false, error: 'Permintaan dibatalkan.' }, 499);
+    }
+    if (err?.name === 'TimeoutError') {
+      return makeCorsJson(
+        params.req,
+        {
+          ok: false,
+          success: false,
+          error: 'Waktu inferensi LLM lokal di VPS habis (timeout). Coba pertanyaan yang lebih singkat.',
+        },
+        504
+      );
     }
     return makeCorsJson(
       params.req,
