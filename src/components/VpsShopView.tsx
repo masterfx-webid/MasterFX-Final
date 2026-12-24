@@ -174,6 +174,10 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [retryPassword, setRetryPassword] = useState('');
+  const [showRetryPassword, setShowRetryPassword] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [forcePasswordRecovery, setForcePasswordRecovery] = useState(false);
   const [connectingAutoTrade, setConnectingAutoTrade] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [activePicker, setActivePicker] = useState<'os' | 'location' | 'template' | null>(null);
@@ -257,6 +261,13 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
     [orders]
   );
   const isVpsNameUsed = vpsName.trim().length > 0 && activeOrderNames.has(vpsName.trim().toLowerCase());
+
+  useEffect(() => {
+    setRetryPassword('');
+    setShowRetryPassword(false);
+    setRetryError(null);
+    setForcePasswordRecovery(false);
+  }, [activeOrder?.id]);
 
   // Countdown tick for active QRIS payment
   useEffect(() => {
@@ -470,15 +481,45 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
     }
   };
 
+  const activeNeedsPasswordRecovery = Boolean(
+    activeOrder &&
+      !activeOrder.vps?.vpsId &&
+      (forcePasswordRecovery ||
+        activeOrder.needsPasswordReset ||
+        /didekripsi|diisi ulang/i.test(activeOrder.provisionError || ''))
+  );
+
   const handleRetryProvision = async () => {
     if (!activeOrder) return;
+    setRetryError(null);
+    const trimmedPassword = retryPassword;
+    if (activeNeedsPasswordRecovery) {
+      if (trimmedPassword.length < 8) {
+        setRetryError('Masukkan password root baru minimal 8 karakter.');
+        return;
+      }
+      if (trimmedPassword.length > 128) {
+        setRetryError('Password VPS maksimal 128 karakter.');
+        return;
+      }
+    }
     setBusyAction(true);
     try {
-      const res = await vpsShopApi.provisionOrder(activeOrder.id);
+      const res = await vpsShopApi.provisionOrder(
+        activeOrder.id,
+        activeNeedsPasswordRecovery ? trimmedPassword : undefined
+      );
       setActiveOrder(res.order);
       setOrders((prev) => prev.map((o) => (o.id === res.order.id ? res.order : o)));
-    } catch {
-      // ignore
+      if (activeNeedsPasswordRecovery) {
+        setRetryPassword('');
+        setForcePasswordRecovery(false);
+      }
+    } catch (err: any) {
+      if (err?.code === 'PASSWORD_REQUIRED') {
+        setForcePasswordRecovery(true);
+      }
+      setRetryError(err?.message || 'Gagal memproses pembuatan VPS. Silakan coba lagi.');
     } finally {
       setBusyAction(false);
     }
@@ -631,10 +672,49 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
                 <div>
                   <div className="font-bold">Pembuatan VPS belum berhasil</div>
                   <div className="text-[11px] mt-0.5">
-                    {activeOrder.provisionError || 'Terjadi kendala saat membuat VPS di provider.'}
+                    {activeNeedsPasswordRecovery
+                      ? 'Pembayaran Anda sudah aman dan lunas — tidak perlu membayar lagi. Masukkan password root baru di bawah untuk langsung membuat VPS.'
+                      : activeOrder.provisionError || 'Terjadi kendala saat membuat VPS di provider.'}
                   </div>
                 </div>
               </div>
+
+              {activeNeedsPasswordRecovery && (
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-[#131722] dark:text-[#e5e5e5]">
+                    Password Root Baru (min. 8 karakter)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showRetryPassword ? 'text' : 'password'}
+                      value={retryPassword}
+                      onChange={(e) => {
+                        setRetryPassword(e.target.value);
+                        if (retryError) setRetryError(null);
+                      }}
+                      placeholder="Masukkan password root VPS"
+                      autoComplete="new-password"
+                      disabled={busyAction}
+                      className={`${inputCls} pr-10 font-mono bg-white dark:bg-[#131722]`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowRetryPassword((v) => !v)}
+                      aria-label={showRetryPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
+                    >
+                      {showRetryPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {retryError && (
+                <div className="text-[11px] font-medium text-red-700 dark:text-red-300">
+                  {retryError}
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={busyAction}
@@ -642,7 +722,7 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
                 className={`w-full h-9 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60`}
               >
                 {busyAction ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                <span>Coba Buat VPS Ulang</span>
+                <span>{activeNeedsPasswordRecovery ? 'Buat VPS Sekarang' : 'Coba Buat VPS Ulang'}</span>
               </button>
             </div>
           )}

@@ -178,6 +178,7 @@ export interface VpsShopOrder {
   provisionAttempts: number;
   provisionError: string | null;
   hasSavedPassword?: boolean;
+  needsPasswordReset?: boolean;
   createdAt: string;
   updatedAt: string;
 }

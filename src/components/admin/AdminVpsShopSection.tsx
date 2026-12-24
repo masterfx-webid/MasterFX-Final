@@ -7,6 +7,9 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
   Package,
   Play,
@@ -19,6 +22,7 @@ import {
   Sliders,
   TrendingUp,
   Wallet,
+  X,
 } from 'lucide-react';
 import { adminVpsShopApi, formatIdr, formatRamLabel, vpsShopApi } from '../../services/vpsShopService';
 import { ProfessionalSelect } from '../ProfessionalSelect';
@@ -152,6 +156,10 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
   const [testingTk, setTestingTk] = useState(false);
   const [testingPq, setTestingPq] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [passwordModalOrder, setPasswordModalOrder] = useState<VpsShopOrder | null>(null);
+  const [recoveryPassword, setRecoveryPassword] = useState('');
+  const [showRecoveryPassword, setShowRecoveryPassword] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [orderSearch, setOrderSearch] = useState('');
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
@@ -396,14 +404,55 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
     }
   };
 
-  const handleProvisionOrder = async (orderId: string) => {
-    setBusyOrderId(orderId);
+  const orderNeedsPasswordRecovery = (order: VpsShopOrder): boolean =>
+    !order.vps?.vpsId &&
+    (Boolean(order.needsPasswordReset) ||
+      /didekripsi|diisi ulang/i.test(order.provisionError || ''));
+
+  const openPasswordRecoveryModal = (order: VpsShopOrder, initialError?: string | null) => {
+    setPasswordModalOrder(order);
+    setRecoveryPassword('');
+    setShowRecoveryPassword(false);
+    setRecoveryError(initialError || null);
+  };
+
+  const handleProvisionOrder = async (order: VpsShopOrder, overridePassword?: string) => {
+    if (!overridePassword && orderNeedsPasswordRecovery(order)) {
+      openPasswordRecoveryModal(order);
+      return;
+    }
+    if (overridePassword !== undefined) {
+      if (overridePassword.length < 8) {
+        setRecoveryError('Password root minimal 8 karakter.');
+        return;
+      }
+      if (overridePassword.length > 128) {
+        setRecoveryError('Password root maksimal 128 karakter.');
+        return;
+      }
+    }
+    setBusyOrderId(order.id);
+    setRecoveryError(null);
     try {
-      const res = await adminVpsShopApi.provisionOrder(orderId);
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
-      onNotify('Proses pembuatan VPS telah dimulai.', 'success');
+      const res = await adminVpsShopApi.provisionOrder(order.id, overridePassword);
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? res.order : o)));
+      if (passwordModalOrder?.id === order.id) {
+        setPasswordModalOrder(null);
+        setRecoveryPassword('');
+      }
+      if (res.order.status === 'PROVISION_FAILED') {
+        onNotify(res.order.provisionError || 'Pembuatan VPS belum berhasil.', 'error');
+      } else {
+        onNotify('Proses pembuatan VPS telah dimulai.', 'success');
+      }
     } catch (err: any) {
-      onNotify(err?.message || 'Gagal memulai pembuatan VPS.', 'error');
+      if (err?.code === 'PASSWORD_REQUIRED') {
+        openPasswordRecoveryModal(order, err?.message || null);
+      } else if (passwordModalOrder?.id === order.id) {
+        setRecoveryError(err?.message || 'Gagal memulai pembuatan VPS.');
+      } else {
+        onNotify(err?.message || 'Gagal memulai pembuatan VPS.', 'error');
+      }
     } finally {
       setBusyOrderId(null);
     }
@@ -1427,11 +1476,15 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
                                 <button
                                   type="button"
                                   disabled={isBusy}
-                                  onClick={() => void handleProvisionOrder(order.id)}
+                                  onClick={() => void handleProvisionOrder(order)}
                                   className="h-7 px-2.5 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-50 transition-colors"
                                 >
-                                  <Play className="w-3 h-3" />
-                                  <span>Buat VPS</span>
+                                  {orderNeedsPasswordRecovery(order) ? (
+                                    <KeyRound className="w-3 h-3" />
+                                  ) : (
+                                    <Play className="w-3 h-3" />
+                                  )}
+                                  <span>{orderNeedsPasswordRecovery(order) ? 'Isi Password' : 'Buat VPS'}</span>
                                 </button>
                               )}
                             </div>
@@ -1443,6 +1496,111 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {passwordModalOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => {
+            if (busyOrderId === passwordModalOrder.id) return;
+            setPasswordModalOrder(null);
+            setRecoveryPassword('');
+            setRecoveryError(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-[#2a2e39] bg-white dark:bg-[#131722] p-5 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-[#131722] dark:text-white flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-[#ea580c]" />
+                  <span>Atur Ulang Password Root VPS</span>
+                </div>
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
+                  Order <span className="font-mono font-semibold">#{passwordModalOrder.id.slice(-8).toUpperCase()}</span> · {passwordModalOrder.vpsName} ({passwordModalOrder.planKey})
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup"
+                disabled={busyOrderId === passwordModalOrder.id}
+                onClick={() => {
+                  setPasswordModalOrder(null);
+                  setRecoveryPassword('');
+                  setRecoveryError(null);
+                }}
+                className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl p-3 bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-800 dark:text-amber-200">
+              Pesanan ini sudah lunas. Masukkan password root baru (min. 8 karakter) untuk menyimpan ulang kredensial terenkripsi dan langsung membuat VPS tanpa membayar lagi.
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold text-[#131722] dark:text-[#e5e5e5]">
+                Password Root Baru
+              </label>
+              <div className="relative">
+                <input
+                  type={showRecoveryPassword ? 'text' : 'password'}
+                  value={recoveryPassword}
+                  onChange={(e) => {
+                    setRecoveryPassword(e.target.value);
+                    if (recoveryError) setRecoveryError(null);
+                  }}
+                  placeholder="Minimal 8 karakter"
+                  autoComplete="new-password"
+                  disabled={busyOrderId === passwordModalOrder.id}
+                  className={`${inputCls} pr-10 font-mono`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowRecoveryPassword((v) => !v)}
+                  aria-label={showRecoveryPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
+                >
+                  {showRecoveryPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {recoveryError && (
+                <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">{recoveryError}</p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={busyOrderId === passwordModalOrder.id}
+                onClick={() => {
+                  setPasswordModalOrder(null);
+                  setRecoveryPassword('');
+                  setRecoveryError(null);
+                }}
+                className="h-9 px-3.5 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-xs font-semibold text-neutral-700 dark:text-neutral-300 cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={busyOrderId === passwordModalOrder.id}
+                onClick={() => void handleProvisionOrder(passwordModalOrder, recoveryPassword)}
+                className="h-9 px-4 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {busyOrderId === passwordModalOrder.id ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Play className="w-3.5 h-3.5" />
+                )}
+                <span>Buat VPS Sekarang</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

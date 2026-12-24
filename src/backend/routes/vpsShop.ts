@@ -136,7 +136,19 @@ let mysqlOrdersTableReady = false;
 let legacyMigrationDone = false;
 let legacyMigrationPromise: Promise<void> | null = null;
 let fallbackWriteQueue: Promise<void> = Promise.resolve();
+const ENC_KEY_DB_KEY = 'vps_shop_enc_key_v1';
+const ENC_KEY_KV_KEY = 'vps_shop:enc_key:v1';
+const ENC_SECRET_ENV_NAMES = [
+  'VPS_CREDENTIAL_SECRET',
+  'AUTH_SESSION_SECRET',
+  'JOURNAL_SESSION_SECRET',
+  'AI_SESSION_SECRET',
+  'DEATCODE_SESSION_SECRET',
+] as const;
+let persistedMasterKey: Buffer | null = null;
+let persistedMasterKeyPromise: Promise<Buffer | null> | null = null;
 let ephemeralEncKey: Buffer | null = null;
+let warnedEphemeralKey = false;
 const inFlightProvision = new Map<string, Promise<StoredVpsShopOrder>>();
 const planOrderLocks = new Map<string, Promise<unknown>>();
 const PENDING_EXPIRY_GRACE_MS = 60_000;
@@ -188,22 +200,228 @@ function getEnvVar(name: string, env?: Env): string {
   return '';
 }
 
-function deriveEncryptionKey(env?: Env): Buffer {
-  const secret =
-    getEnvVar('VPS_CREDENTIAL_SECRET', env) ||
-    getEnvVar('AUTH_SESSION_SECRET', env) ||
-    getEnvVar('JOURNAL_SESSION_SECRET', env);
-  if (secret) {
-    return crypto.createHash('sha256').update(`mfx-vps-shop:${secret}`).digest();
+function parseStoredMasterKey(raw: unknown): Buffer | null {
+  try {
+    let candidate = '';
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (trimmed.startsWith('{')) {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed.key === 'string') {
+          candidate = parsed.key.trim();
+        }
+      } else {
+        candidate = trimmed;
+      }
+    } else if (raw && typeof raw === 'object' && typeof (raw as any).key === 'string') {
+      candidate = (raw as any).key.trim();
+    }
+    if (!candidate) return null;
+    const buf = Buffer.from(candidate, 'base64');
+    return buf.length === 32 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+function getVpsShopKv(env?: Env) {
+  return env?.AUTH_KV || env?.COMMUNITY_KV || env?.PAYQRIS_KV || null;
+}
+
+async function resolveNodeMasterKeyFilePath(): Promise<string | null> {
+  if (!isNodeRuntime()) return null;
+  const fs = await getNodeBuiltin('fs');
+  const path = await getNodeBuiltin('path');
+  if (!fs || !path) return null;
+  const baseDir = path.resolve(process.cwd(), 'data');
+  try {
+    await fs.promises.mkdir(baseDir, { recursive: true });
+  } catch {
+    return null;
+  }
+  return path.join(baseDir, '.vps-shop-master.key');
+}
+
+function getEnvSecretKeys(env?: Env): Buffer[] {
+  const keys: Buffer[] = [];
+  const seen = new Set<string>();
+  for (const name of ENC_SECRET_ENV_NAMES) {
+    const secret = getEnvVar(name, env);
+    if (!secret) continue;
+    const buf = crypto.createHash('sha256').update(`mfx-vps-shop:${secret}`).digest();
+    const hex = buf.toString('hex');
+    if (!seen.has(hex)) {
+      seen.add(hex);
+      keys.push(buf);
+    }
+  }
+  return keys;
+}
+
+async function ensurePersistentEncKey(env?: Env): Promise<Buffer | null> {
+  if (persistedMasterKey) return persistedMasterKey;
+  if (persistedMasterKeyPromise) return persistedMasterKeyPromise;
+
+  const task = (async (): Promise<Buffer | null> => {
+    const kv = getVpsShopKv(env);
+
+    // 1. Try reading existing key from MySQL (authoritative shared store across isolates)
+    try {
+      const readRes = await runMysqlOperation(env, async (pool) => {
+        const [rows] = await pool.query(
+          `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+          [ENC_KEY_DB_KEY]
+        );
+        if (Array.isArray(rows) && rows[0]) {
+          return parseStoredMasterKey((rows[0] as any).setting_value);
+        }
+        return null;
+      });
+      if (readRes.usedMysql && readRes.value) {
+        persistedMasterKey = readRes.value;
+        return persistedMasterKey;
+      }
+    } catch {
+      // Fall through to KV / file fallback
+    }
+
+    // 2. Try reading existing key from KV
+    let seedKey: Buffer | null = null;
+    if (kv) {
+      try {
+        const kvRaw = await kv.get(ENC_KEY_KV_KEY, 'text');
+        seedKey = parseStoredMasterKey(kvRaw);
+      } catch {
+        // ignore KV read failure
+      }
+    }
+
+    // 3. Try reading existing key from local Node file
+    if (!seedKey) {
+      try {
+        const keyPath = await resolveNodeMasterKeyFilePath();
+        if (keyPath) {
+          const fs = await getNodeBuiltin('fs');
+          if (fs) {
+            const raw = await fs.promises.readFile(keyPath, 'utf8');
+            seedKey = parseStoredMasterKey(raw);
+          }
+        }
+      } catch {
+        // file may not exist yet
+      }
+    }
+
+    const generated = seedKey || crypto.randomBytes(32);
+    const jsonPayload = JSON.stringify({
+      key: generated.toString('base64'),
+      createdAt: new Date().toISOString(),
+    });
+
+    // 4. Persist atomically into MySQL with INSERT IGNORE so concurrent isolates converge on one key
+    try {
+      const writeRes = await runMysqlOperation(env, async (pool) => {
+        await pool.execute(
+          `INSERT IGNORE INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+           VALUES (?, ?, 'system', UTC_TIMESTAMP(3))`,
+          [ENC_KEY_DB_KEY, jsonPayload]
+        );
+        const [rows] = await pool.query(
+          `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+          [ENC_KEY_DB_KEY]
+        );
+        if (Array.isArray(rows) && rows[0]) {
+          return parseStoredMasterKey((rows[0] as any).setting_value);
+        }
+        return null;
+      });
+      if (writeRes.usedMysql && writeRes.value) {
+        persistedMasterKey = writeRes.value;
+        if (kv) {
+          await kv.put(ENC_KEY_KV_KEY, writeRes.value.toString('base64')).catch(() => {});
+        }
+        return persistedMasterKey;
+      }
+    } catch {
+      // Continue to KV / file persistence
+    }
+
+    // 5. Fallback persist to KV if available
+    if (kv) {
+      try {
+        await kv.put(ENC_KEY_KV_KEY, generated.toString('base64'));
+        persistedMasterKey = generated;
+        return persistedMasterKey;
+      } catch {
+        // ignore KV write failure
+      }
+    }
+
+    // 6. Fallback persist to Node file (dev / single-node runtime)
+    try {
+      const keyPath = await resolveNodeMasterKeyFilePath();
+      if (keyPath) {
+        const fs = await getNodeBuiltin('fs');
+        if (fs) {
+          await fs.promises.writeFile(keyPath, generated.toString('base64'), {
+            encoding: 'utf8',
+            mode: 0o600,
+          });
+          persistedMasterKey = generated;
+          return persistedMasterKey;
+        }
+      }
+    } catch {
+      // ignore FS failure
+    }
+
+    return null;
+  })().finally(() => {
+    persistedMasterKeyPromise = null;
+  });
+
+  persistedMasterKeyPromise = task;
+  return task;
+}
+
+function derivePrimaryEncryptionKey(env?: Env): Buffer {
+  const envKeys = getEnvSecretKeys(env);
+  if (envKeys.length > 0) {
+    return envKeys[0];
+  }
+  if (persistedMasterKey) {
+    return persistedMasterKey;
   }
   if (!ephemeralEncKey) {
     ephemeralEncKey = crypto.randomBytes(32);
+    if (!warnedEphemeralKey) {
+      warnedEphemeralKey = true;
+      console.warn('[vps-shop] Using temporary in-memory encryption key; configure VPS_CREDENTIAL_SECRET or persistent DB.');
+    }
   }
   return ephemeralEncKey;
 }
 
+function deriveCandidateDecryptionKeys(env?: Env): Buffer[] {
+  const candidates: Buffer[] = [];
+  const seen = new Set<string>();
+  const push = (buf: Buffer | null) => {
+    if (!buf) return;
+    const hex = buf.toString('hex');
+    if (!seen.has(hex)) {
+      seen.add(hex);
+      candidates.push(buf);
+    }
+  };
+  for (const k of getEnvSecretKeys(env)) push(k);
+  push(persistedMasterKey);
+  push(ephemeralEncKey);
+  return candidates;
+}
+
 function encryptSecret(plaintext: string, env?: Env): string {
-  const key = deriveEncryptionKey(env);
+  const key = derivePrimaryEncryptionKey(env);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
@@ -216,18 +434,28 @@ function decryptSecret(encoded: string | null | undefined, env?: Env): string {
   if (!encoded.startsWith('v1:')) return '';
   const parts = encoded.split(':');
   if (parts.length !== 4) return '';
+  let iv: Buffer;
+  let tag: Buffer;
+  let data: Buffer;
   try {
-    const key = deriveEncryptionKey(env);
-    const iv = Buffer.from(parts[1], 'base64');
-    const tag = Buffer.from(parts[2], 'base64');
-    const data = Buffer.from(parts[3], 'base64');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-    decipher.setAuthTag(tag);
-    const dec = Buffer.concat([decipher.update(data), decipher.final()]);
-    return dec.toString('utf8');
+    iv = Buffer.from(parts[1], 'base64');
+    tag = Buffer.from(parts[2], 'base64');
+    data = Buffer.from(parts[3], 'base64');
   } catch {
     return '';
   }
+  const keys = deriveCandidateDecryptionKeys(env);
+  for (const key of keys) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      const dec = Buffer.concat([decipher.update(data), decipher.final()]);
+      return dec.toString('utf8');
+    } catch {
+      // try next candidate key
+    }
+  }
+  return '';
 }
 
 function sanitizeText(raw: unknown, maxLen: number): string {
@@ -555,34 +783,57 @@ async function ensureOrdersTableAndMigrate(pool: any): Promise<void> {
 
 async function ensureStateLoaded(env?: Env, options: { force?: boolean } = {}): Promise<void> {
   const now = Date.now();
-  if (!options.force && configLoadedAtMs > 0 && now - configLoadedAtMs < CONFIG_CACHE_TTL_MS) {
+  const hasKey = Boolean(persistedMasterKey) || getEnvSecretKeys(env).length > 0;
+  if (!options.force && configLoadedAtMs > 0 && now - configLoadedAtMs < CONFIG_CACHE_TTL_MS && hasKey) {
     return;
   }
 
+  let loadedKeyFromMysql = false;
   try {
     const dbRes = await runMysqlOperation(env, async (pool) => {
       await ensureOrdersTableAndMigrate(pool);
       const [rows] = await pool.query(
-        `SELECT setting_value FROM mfx_app_settings WHERE setting_key IN (?, ?)
-         ORDER BY CASE WHEN setting_key = ? THEN 0 ELSE 1 END LIMIT 1`,
-        [CONFIG_DB_KEY, LEGACY_SETTINGS_DB_KEY, CONFIG_DB_KEY]
+        `SELECT setting_key, setting_value FROM mfx_app_settings WHERE setting_key IN (?, ?, ?)`,
+        [CONFIG_DB_KEY, LEGACY_SETTINGS_DB_KEY, ENC_KEY_DB_KEY]
       );
-      if (Array.isArray(rows) && rows[0]) {
-        const raw = (rows[0] as any).setting_value;
-        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (parsed && typeof parsed === 'object') {
-          const cfgObj = parsed.config && typeof parsed.config === 'object' ? parsed.config : parsed;
-          return normalizeConfig(cfgObj);
+      let primaryCfg: StoredVpsShopConfig | null = null;
+      let legacyCfg: StoredVpsShopConfig | null = null;
+      let encKey: Buffer | null = null;
+      if (Array.isArray(rows)) {
+        for (const row of rows as any[]) {
+          const sk = String(row.setting_key || '');
+          const raw = row.setting_value;
+          if (sk === ENC_KEY_DB_KEY) {
+            encKey = parseStoredMasterKey(raw);
+            continue;
+          }
+          try {
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (parsed && typeof parsed === 'object') {
+              const cfgObj = parsed.config && typeof parsed.config === 'object' ? parsed.config : parsed;
+              if (sk === CONFIG_DB_KEY) primaryCfg = normalizeConfig(cfgObj);
+              else if (sk === LEGACY_SETTINGS_DB_KEY) legacyCfg = normalizeConfig(cfgObj);
+            }
+          } catch {
+            // ignore malformed JSON row
+          }
         }
       }
-      return null;
+      return { config: primaryCfg || legacyCfg, encKey };
     });
 
     if (dbRes.usedMysql) {
-      if (dbRes.value) {
-        memoryState.config = dbRes.value;
+      if (dbRes.value?.config) {
+        memoryState.config = dbRes.value.config;
+      }
+      if (dbRes.value?.encKey) {
+        persistedMasterKey = dbRes.value.encKey;
+        loadedKeyFromMysql = true;
       }
       configLoadedAtMs = Date.now();
+      if (!loadedKeyFromMysql && !persistedMasterKey) {
+        await ensurePersistentEncKey(env);
+      }
       return;
     }
   } catch {
@@ -596,6 +847,9 @@ async function ensureStateLoaded(env?: Env, options: { force?: boolean } = {}): 
       memoryState.config = fileState.config;
       memoryState.orders = fileState.orders;
     }
+  }
+  if (!persistedMasterKey) {
+    await ensurePersistentEncKey(env);
   }
 }
 
@@ -1021,11 +1275,16 @@ function buildAdminConfig(req: Request, url: URL, env?: Env): VpsShopAdminConfig
   };
 }
 
-function serializeOrderForClient(order: StoredVpsShopOrder): VpsShopOrder {
+function serializeOrderForClient(order: StoredVpsShopOrder, env?: Env): VpsShopOrder {
   const { passwordEnc, merchantReferenceId: _m, ...publicOrder } = order;
+  const needsPasswordReset =
+    (order.status === 'PAID' || order.status === 'PROVISION_FAILED') &&
+    !order.vps?.vpsId &&
+    !decryptSecret(passwordEnc, env);
   return {
     ...publicOrder,
     hasSavedPassword: Boolean(passwordEnc),
+    needsPasswordReset,
   };
 }
 
@@ -1167,7 +1426,8 @@ function validateVpsPassword(password: string): string | null {
 
 async function provisionOrderOnTokenKoding(
   order: StoredVpsShopOrder,
-  env?: Env
+  env?: Env,
+  overridePassword?: string
 ): Promise<StoredVpsShopOrder> {
   const existing = inFlightProvision.get(order.id);
   if (existing) return existing;
@@ -1186,10 +1446,29 @@ async function provisionOrderOnTokenKoding(
       return order;
     }
 
-    const password = decryptSecret(order.passwordEnc, env);
+    let password = '';
+    if (typeof overridePassword === 'string' && overridePassword.length > 0) {
+      const pwErr = validateVpsPassword(overridePassword);
+      if (pwErr) {
+        order.status = 'PROVISION_FAILED';
+        order.provisionError = pwErr;
+        order.updatedAt = new Date().toISOString();
+        await persistOrder(order, env).catch(() => {});
+        return order;
+      }
+      await ensurePersistentEncKey(env);
+      password = overridePassword;
+      order.passwordEnc = encryptSecret(overridePassword, env);
+      order.updatedAt = new Date().toISOString();
+      await persistOrder(order, env).catch(() => {});
+    } else {
+      password = decryptSecret(order.passwordEnc, env);
+    }
+
     if (!password) {
       order.status = 'PROVISION_FAILED';
-      order.provisionError = 'Kredensial password pesanan tidak dapat didekripsi. Hubungi admin.';
+      order.provisionError =
+        'Password root pesanan perlu diisi ulang agar VPS dapat segera dibuat (tanpa membayar lagi).';
       order.updatedAt = new Date().toISOString();
       await persistOrder(order, env).catch(() => {});
       return order;
@@ -1649,7 +1928,9 @@ export async function handleVpsShopListOrders(req: Request, env?: Env): Promise<
   }
   try {
     await ensureStateLoaded(env);
-    const mine = (await listOrdersByUserFromDb(auth.user.id, env)).map(serializeOrderForClient);
+    const mine = (await listOrdersByUserFromDb(auth.user.id, env)).map((o) =>
+      serializeOrderForClient(o, env)
+    );
     return shopJson(req, { status: 'success', data: { orders: mine } });
   } catch {
     return shopError(req, 'Gagal memuat pesanan VPS dari database. Silakan coba lagi.', 503);
@@ -1935,7 +2216,7 @@ export async function handleVpsShopCreateOrder(req: Request, url: URL, env?: Env
         );
       }
 
-      return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(newOrder) } }, 201);
+      return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(newOrder, env) } }, 201);
     } catch (err: any) {
       return shopError(
         req,
@@ -1983,7 +2264,7 @@ export async function handleVpsShopGetOrder(
     await refreshTokenKodingVpsDetails(order, env);
   }
 
-  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order, env) } });
 }
 
 // POST /api/vps-shop/orders/:id/cancel
@@ -2030,7 +2311,7 @@ export async function handleVpsShopCancelOrder(
   order.updatedAt = new Date().toISOString();
   await persistOrder(order, env);
 
-  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order, env) } });
 }
 
 // POST /api/vps-shop/orders/:id/provision
@@ -2063,8 +2344,38 @@ export async function handleVpsShopUserProvision(
   if (order.status !== 'PAID' && order.status !== 'PROVISION_FAILED') {
     return shopError(req, 'Pesanan belum berstatus Lunas atau sudah berjalan.', 409);
   }
-  await provisionOrderOnTokenKoding(order, env);
-  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+  await ensurePersistentEncKey(env);
+  let passwordOverride = '';
+  try {
+    const contentType = req.headers.get('Content-Type') || '';
+    if (contentType.toLowerCase().includes('application/json')) {
+      const body = (await req.json().catch(() => null)) as { password?: unknown } | null;
+      if (body && typeof body.password === 'string' && body.password.length > 0) {
+        if (order.vps?.vpsId) {
+          return shopError(req, 'VPS sudah dibuat dan tidak dapat mengubah password pesanan.', 409);
+        }
+        const pwErr = validateVpsPassword(body.password);
+        if (pwErr) return shopError(req, pwErr, 400);
+        passwordOverride = body.password;
+      }
+    }
+  } catch {
+    // ignore empty body
+  }
+  if (!passwordOverride && !decryptSecret(order.passwordEnc, env)) {
+    return shopJson(
+      req,
+      {
+        status: 'error',
+        code: 'PASSWORD_REQUIRED',
+        message:
+          'Password root pesanan perlu diisi ulang agar VPS dapat segera dibuat (tanpa membayar lagi).',
+      },
+      422
+    );
+  }
+  await provisionOrderOnTokenKoding(order, env, passwordOverride || undefined);
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order, env) } });
 }
 
 // POST /api/vps-shop/orders/:id/refresh-vps
@@ -2096,7 +2407,7 @@ export async function handleVpsShopRefreshVps(
   } else if (order.vps?.vpsId) {
     await refreshTokenKodingVpsDetails(order, env);
   }
-  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order, env) } });
 }
 
 function pickBestAgentPort(sshPort: number, ports: number[] | undefined, requested?: unknown): number {
@@ -2240,7 +2551,7 @@ export async function handleVpsShopConnectOrder(
       profile: provisionData.profile,
       status: provisionData.status || null,
       reachableExternally: provisionData.reachableExternally !== false,
-      order: serializeOrderForClient(order),
+      order: serializeOrderForClient(order, env),
     },
   });
 }
@@ -2422,7 +2733,7 @@ export async function handleAdminVpsShopListOrders(req: Request, env?: Env): Pro
   if (gate instanceof Response) return gate;
   try {
     await ensureStateLoaded(env);
-    const orders = (await listAllOrdersFromDb(env)).map(serializeOrderForClient);
+    const orders = (await listAllOrdersFromDb(env)).map((o) => serializeOrderForClient(o, env));
     return shopJson(req, { status: 'success', data: { orders } });
   } catch {
     return shopError(req, 'Gagal memuat pesanan VPS dari database.', 503);
@@ -2451,7 +2762,7 @@ export async function handleAdminVpsShopSyncOrder(
   } else if (order.vps?.vpsId) {
     await refreshTokenKodingVpsDetails(order, env);
   }
-  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order, env) } });
 }
 
 // POST /api/admin/vps-shop/orders/:id/provision
@@ -2473,15 +2784,49 @@ export async function handleAdminVpsShopProvisionOrder(
   if (order.status !== 'PAID' && order.status !== 'PROVISION_FAILED') {
     return shopError(req, 'Hanya pesanan berstatus Lunas atau Gagal yang dapat diproses.', 409);
   }
-  await provisionOrderOnTokenKoding(order, env);
+  await ensurePersistentEncKey(env);
+  let passwordOverride = '';
+  try {
+    const contentType = req.headers.get('Content-Type') || '';
+    if (contentType.toLowerCase().includes('application/json')) {
+      const body = (await req.json().catch(() => null)) as { password?: unknown } | null;
+      if (body && typeof body.password === 'string' && body.password.length > 0) {
+        if (order.vps?.vpsId) {
+          return shopError(req, 'VPS sudah dibuat dan tidak dapat mengubah password pesanan.', 409);
+        }
+        const pwErr = validateVpsPassword(body.password);
+        if (pwErr) return shopError(req, pwErr, 400);
+        passwordOverride = body.password;
+      }
+    }
+  } catch {
+    // ignore empty body
+  }
+  if (!passwordOverride && !decryptSecret(order.passwordEnc, env)) {
+    return shopJson(
+      req,
+      {
+        status: 'error',
+        code: 'PASSWORD_REQUIRED',
+        message:
+          'Password root pesanan perlu diisi ulang sebelum VPS dapat dibuat. Masukkan password baru (minimal 8 karakter).',
+      },
+      422
+    );
+  }
+  await provisionOrderOnTokenKoding(order, env, passwordOverride || undefined);
   await logAudit(env, {
     actorUserId: gate.user.id,
     actorEmail: gate.user.email,
     action: 'vps_shop.order.provision',
     targetType: 'vps_order',
     targetId: order.id,
-    details: { status: order.status, vpsId: order.vps?.vpsId || null },
+    details: {
+      status: order.status,
+      vpsId: order.vps?.vpsId || null,
+      passwordReset: Boolean(passwordOverride),
+    },
     ipAddress: getClientIp(req),
   });
-  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order) } });
+  return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order, env) } });
 }

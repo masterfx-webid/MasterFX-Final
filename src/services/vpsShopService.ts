@@ -10,6 +10,7 @@ import type {
 
 interface ApiEnvelope<T> {
   status: 'success' | 'error';
+  code?: string;
   message?: string;
   data?: T;
 }
@@ -43,7 +44,13 @@ async function vpsShopRequest<T>(path: string, init: RequestInit = {}): Promise<
   }
 
   if (!res.ok || !payload || payload.status === 'error') {
-    throw new Error(payload?.message || `Permintaan gagal (${res.status}).`);
+    const err = new Error(payload?.message || `Permintaan gagal (${res.status}).`) as Error & {
+      code?: string;
+      status?: number;
+    };
+    if (payload?.code) err.code = payload.code;
+    err.status = res.status;
+    throw err;
   }
 
   return (payload.data as T) ?? ({} as T);
@@ -111,9 +118,10 @@ export const vpsShopApi = {
     });
   },
 
-  provisionOrder(orderId: string): Promise<{ order: VpsShopOrder }> {
+  provisionOrder(orderId: string, password?: string): Promise<{ order: VpsShopOrder }> {
     return vpsShopRequest(`/api/vps-shop/orders/${encodeURIComponent(orderId)}/provision`, {
       method: 'POST',
+      body: password ? JSON.stringify({ password }) : undefined,
     });
   },
 
@@ -160,9 +168,10 @@ export const adminVpsShopApi = {
     });
   },
 
-  provisionOrder(orderId: string): Promise<{ order: VpsShopOrder }> {
+  provisionOrder(orderId: string, password?: string): Promise<{ order: VpsShopOrder }> {
     return vpsShopRequest(`/api/admin/vps-shop/orders/${encodeURIComponent(orderId)}/provision`, {
       method: 'POST',
+      body: password ? JSON.stringify({ password }) : undefined,
     });
   },
 };
