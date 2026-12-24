@@ -325,7 +325,7 @@ export async function handleVpsLlmStart(req: Request, env?: Env): Promise<Respon
     targetPath: '/api/vps/llm/start',
     method: 'POST',
     isMutation: true,
-    timeoutMs: 45_000,
+    timeoutMs: 90_000,
   });
 }
 
@@ -347,7 +347,7 @@ export async function handleVpsLlmRestart(req: Request, env?: Env): Promise<Resp
     targetPath: '/api/vps/llm/restart',
     method: 'POST',
     isMutation: true,
-    timeoutMs: 45_000,
+    timeoutMs: 90_000,
   });
 }
 
@@ -358,7 +358,7 @@ export async function handleVpsLlmSelectModel(req: Request, env?: Env): Promise<
     targetPath: '/api/vps/llm/select-model',
     method: 'POST',
     isMutation: true,
-    timeoutMs: 45_000,
+    timeoutMs: 90_000,
     sanitizePayload: (body, userId) => {
       const modelId = typeof body.modelId === 'string' ? body.modelId.trim() : '';
       if (!modelId || !getVpsLlmModelById(modelId)) {

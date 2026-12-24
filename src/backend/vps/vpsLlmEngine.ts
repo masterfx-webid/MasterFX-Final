@@ -226,7 +226,87 @@ export class VpsLlmEngine {
     return out.replace(/\b[a-f0-9]{48,}\b/gi, '[REDACTED]');
   }
 
-  private async probeServerFlags(binaryPath: string): Promise<{
+  private async ensureLinuxRuntimeDeps(errorText: string): Promise<boolean> {
+    if (process.platform !== 'linux') return false;
+    const isRoot = typeof process.getuid === 'function' ? process.getuid() === 0 : false;
+    const hasSudo = !isRoot && (await this.commandExists('sudo'));
+    if (!isRoot && !hasSudo) return false;
+
+    const runPkg = async (cmd: string, args: string[], timeoutMs = 120_000) => {
+      const execCmd = isRoot ? cmd : 'sudo';
+      const execArgs = isRoot ? args : ['-n', cmd, ...args];
+      await execFileAsync(execCmd, execArgs, {
+        timeout: timeoutMs,
+        maxBuffer: 4 * 1024 * 1024,
+        env: { ...process.env, LC_ALL: 'C', DEBIAN_FRONTEND: 'noninteractive' },
+      });
+    };
+
+    const lower = String(errorText || '').toLowerCase();
+    const wantsGomp = lower.includes('libgomp') || lower.includes('shared libraries');
+    const wantsCurl = lower.includes('libcurl');
+    const wantsStdCpp = lower.includes('libstdc++');
+    const wantsAtomic = lower.includes('libatomic');
+    const wantsSsl = lower.includes('libssl') || lower.includes('libcrypto');
+
+    try {
+      if (await this.commandExists('apt-get')) {
+        const pkgs: string[][] = [];
+        if (wantsGomp) pkgs.push(['libgomp1']);
+        if (wantsCurl) pkgs.push(['libcurl4t64', 'libcurl4']);
+        if (wantsStdCpp) pkgs.push(['libstdc++6']);
+        if (wantsAtomic) pkgs.push(['libatomic1']);
+        if (wantsSsl) pkgs.push(['libssl3t64', 'libssl3']);
+        if (pkgs.length === 0) pkgs.push(['libgomp1']);
+
+        this.pushLog('Memasang library sistem Linux yang dibutuhkan llama.cpp (libgomp1)...');
+        await runPkg('apt-get', ['update', '-qq'], 90_000).catch(() => {});
+
+        let installedAny = false;
+        for (const candidates of pkgs) {
+          for (const pkg of candidates) {
+            try {
+              await runPkg('apt-get', ['install', '-y', '-qq', '--no-install-recommends', pkg], 120_000);
+              this.pushLog(`Library ${pkg} berhasil dipasang.`);
+              installedAny = true;
+              break;
+            } catch {
+              // try fallback package name (e.g. libcurl4t64 -> libcurl4)
+            }
+          }
+        }
+        await runPkg('ldconfig', [], 15_000).catch(() => {});
+        return installedAny;
+      }
+
+      if (await this.commandExists('dnf')) {
+        const pkgs = ['libgomp', ...(wantsCurl ? ['libcurl'] : []), ...(wantsStdCpp ? ['libstdc++'] : [])];
+        this.pushLog(`Memasang library sistem Linux (${pkgs.join(', ')})...`);
+        await runPkg('dnf', ['install', '-y', ...pkgs], 120_000);
+        return true;
+      }
+
+      if (await this.commandExists('yum')) {
+        const pkgs = ['libgomp', ...(wantsCurl ? ['libcurl'] : []), ...(wantsStdCpp ? ['libstdc++'] : [])];
+        this.pushLog(`Memasang library sistem Linux (${pkgs.join(', ')})...`);
+        await runPkg('yum', ['install', '-y', ...pkgs], 120_000);
+        return true;
+      }
+
+      if (await this.commandExists('apk')) {
+        const pkgs = ['libgomp', ...(wantsCurl ? ['libcurl'] : []), ...(wantsStdCpp ? ['libstdc++'] : [])];
+        this.pushLog(`Memasang library sistem Linux (${pkgs.join(', ')})...`);
+        await runPkg('apk', ['add', '--no-cache', ...pkgs], 120_000);
+        return true;
+      }
+    } catch (err: any) {
+      this.pushLog(`Gagal memasang library sistem otomatis: ${this.redactSecret(err?.message || '')}`);
+    }
+
+    return false;
+  }
+
+  private async probeServerFlags(binaryPath: string, allowAutoInstall = true): Promise<{
     hasApiKeyFile: boolean;
     hasApiKey: boolean;
     hasNoUi: boolean;
@@ -258,7 +338,15 @@ export class VpsLlmEngine {
       } else {
         const cleaned = this.redactSecret(out || err?.message || 'Binary llama-server gagal dijalankan.');
         if (cleaned.toLowerCase().includes('error while loading shared libraries')) {
-          throw new Error(`Library sistem Linux belum lengkap untuk llama.cpp: ${cleaned}`);
+          if (allowAutoInstall) {
+            const fixed = await this.ensureLinuxRuntimeDeps(cleaned);
+            if (fixed) {
+              return this.probeServerFlags(binaryPath, false);
+            }
+          }
+          throw new Error(
+            `Library sistem Linux belum lengkap untuk llama.cpp: ${cleaned} (Jalankan di VPS: apt update && apt install -y libgomp1)`
+          );
         }
         throw new Error(`Binary llama-server tidak dapat dijalankan di VPS ini: ${cleaned.slice(0, 260)}`);
       }
@@ -1292,6 +1380,7 @@ export class VpsLlmEngine {
       await this.runCmd('systemctl', ['start', VPS_LLM_SYSTEMD_UNIT], 30_000);
       this.lastError = null;
       this.lastJournalProbeAtMs = 0;
+      if (this.installJob?.status === 'failed') this.installJob = null;
       this.pushLog(`Layanan LLM dijalankan (${model.name}).`);
       const healthy = await this.waitForHealth(25_000);
       if (!healthy) {
@@ -1372,6 +1461,7 @@ export class VpsLlmEngine {
       await this.runCmd('systemctl', ['restart', VPS_LLM_SYSTEMD_UNIT], 30_000);
       this.lastError = null;
       this.lastJournalProbeAtMs = 0;
+      if (this.installJob?.status === 'failed') this.installJob = null;
       this.pushLog('Layanan LLM di-restart.');
       const healthy = await this.waitForHealth(25_000);
       if (!healthy) {
@@ -1465,6 +1555,7 @@ export class VpsLlmEngine {
         await this.runCmd('systemctl', ['restart', VPS_LLM_SYSTEMD_UNIT], 30_000);
         this.lastError = null;
         this.lastJournalProbeAtMs = 0;
+        if (this.installJob?.status === 'failed') this.installJob = null;
         const healthy = await this.waitForHealth(25_000);
         if (!healthy) {
           const sdAfter = await this.getSystemdState();

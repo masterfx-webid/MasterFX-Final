@@ -427,7 +427,7 @@ export const VpsLocalLlmPanel: React.FC<VpsLocalLlmPanelProps> = ({
           st.serviceState !== 'running' &&
           st.serviceState !== 'installing' &&
           st.installJob?.status !== 'running' &&
-          !(st.installJob?.status === 'failed' && st.installJob.message === st.lastError) && (
+          st.installJob?.status !== 'failed' && (
             <div className="rounded-xl px-3.5 py-2.5 bg-[#fef2f2] dark:bg-[#2d1a1a] border border-[#fecaca] dark:border-[#7f1d1d] flex items-start gap-2 text-xs text-[#b91c1c] dark:text-[#fca5a5]">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <p className="leading-relaxed break-words">{st.lastError}</p>
