@@ -38,6 +38,7 @@ import {
   Percent,
   X,
 } from 'lucide-react';
+import { GlobalMenuButton } from './GlobalNavMenu';
 import {
   SkeletonLine,
   SkeletonBox,
@@ -781,9 +782,12 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                   <LogOut className="w-3.5 h-3.5 text-[#dc2626]" />
                   <span className="hidden sm:inline">Putuskan</span>
                 </button>
+                <GlobalMenuButton id="btn_journal_hamburger_menu" variant="inner" className="mr-1 md:mr-0" />
               </div>
             );
-          })() : null}
+          })() : (
+            <GlobalMenuButton id="btn_journal_hamburger_menu" variant="capsule" />
+          )}
         </div>
       </header>
 

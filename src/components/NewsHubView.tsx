@@ -4,6 +4,7 @@ import { NewsView } from './NewsView';
 import { EconomicCalendarModal } from './EconomicCalendarModal';
 import { LiveTvView } from './LiveTvView';
 import { PairIcon } from './PairIcon';
+import { GlobalMenuButton } from './GlobalNavMenu';
 import { Newspaper, Calendar, Tv, Flame } from 'lucide-react';
 
 export type NewsHubSubTab = 'news' | 'calendar' | 'tv';
@@ -194,6 +195,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
                 ({currentSymbol.nameId || currentSymbol.name})
               </span>
             </button>
+            <GlobalMenuButton id="btn_news_hamburger_menu" variant="capsule" />
           </div>
         </div>
       </header>

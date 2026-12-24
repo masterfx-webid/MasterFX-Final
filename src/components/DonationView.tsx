@@ -14,6 +14,7 @@ import {
   Download,
   XCircle,
 } from 'lucide-react';
+import { GlobalMenuButton } from './GlobalNavMenu';
 import {
   cancelPayqrisInvoice,
   createPayqrisInvoice,
@@ -575,8 +576,8 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
             </div>
           </div>
 
-          {step === 'overview' && (
-            <div className="pointer-events-auto shrink-0">
+          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            {step === 'overview' && (
               <button
                 id="btn_donation_header_cta"
                 type="button"
@@ -588,8 +589,9 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
                   Donasi
                 </span>
               </button>
-            </div>
-          )}
+            )}
+            <GlobalMenuButton id="btn_donation_hamburger_menu" variant="capsule-48" />
+          </div>
         </div>
       </header>
 

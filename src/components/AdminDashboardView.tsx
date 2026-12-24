@@ -27,6 +27,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { GlobalMenuButton } from './GlobalNavMenu';
 import { useAuth } from '../contexts/AuthContext';
 import { adminApi } from '../services/authService';
 import {
@@ -812,7 +813,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
             </div>
 
             {/* Right Floating Action Pills */}
-            <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+            <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
               {(section === 'menus' || section === 'security') && isFullAdmin && settings && (
                 <button
                   type="button"
@@ -834,6 +835,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
                 <RefreshCw className={`w-4 h-4 shrink-0 ${loading ? 'animate-spin' : ''}`} />
                 <span className="hidden sm:inline">Segarkan</span>
               </button>
+              <GlobalMenuButton id="btn_admin_hamburger_menu" variant="capsule-48" />
             </div>
           </div>
         </header>

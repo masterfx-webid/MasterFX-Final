@@ -27,6 +27,7 @@ import { checkIsAppInstalled } from '../hooks/usePWAInstall';
 import { getUnifiedLayerTokens, normalizeSmcLayerId, SmcLayerId } from '../utils/objectLayerOrder';
 import { isChartMtfIndicatorActive } from '../utils/chartTimeframeUtils';
 import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
+import { GlobalMenuButton } from './GlobalNavMenu';
 
 export interface ChartTopHudLayout {
   totalHeightPx: number;
@@ -521,6 +522,9 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
               <span className="font-mono-num uppercase tracking-tight">DONASI</span>
             </button>
           )}
+
+          {/* Global Hamburger Menu */}
+          <GlobalMenuButton id="btn_chart_hamburger_menu" variant="compact" />
         </div>
 
         {/* MT5 One-Click Buy / Sell Quick Trade Bar at Top of Chart */}
