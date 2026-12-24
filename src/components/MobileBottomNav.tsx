@@ -5,7 +5,7 @@ import {
   Bot,
   Newspaper,
   BookOpen,
-  Users,
+  MessageCircle,
   User,
 } from 'lucide-react';
 
@@ -58,7 +58,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'signals', tab: 'signals', label: 'Robot', icon: Bot, title: 'Robot Trading & Auto Signal' },
   { id: 'news', tab: 'news', label: 'News', icon: Newspaper, title: 'Berita, Kalender Ekonomi & Live TV' },
   { id: 'journal', tab: 'journal', label: 'Jurnal', icon: BookOpen, title: 'MasterFX Jurnal Trading' },
-  { id: 'messages', tab: 'messages', label: 'Community', mobileLabel: 'Chat', icon: Users, title: 'Community & Obrolan Trader' },
+  { id: 'messages', tab: 'messages', label: 'Chat', mobileLabel: 'Chat', icon: MessageCircle, title: 'Chat & Obrolan Trader' },
   { id: 'profile', tab: 'profile', label: 'Profil', icon: User, title: 'Profil Akun & Pengaturan' },
 ];
 

@@ -394,7 +394,7 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleDeleteSocialLink(req, url);
   }
 
-  // MasterFX Community Chat Persistence & Permanent Deletion
+  // MasterFX Chat Persistence & Permanent Deletion
   if (pathname === '/api/community/messages' && method === 'GET') {
     return handleGetCommunityMessages(url, env, req);
   }

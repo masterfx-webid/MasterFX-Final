@@ -121,7 +121,7 @@ const MENU_CONTROL_META: Array<{ key: keyof AppMenuToggleConfig; label: string; 
   { key: 'calendar', label: 'Kalender Ekonomi', desc: 'Jadwal rilis berita ekonomi berdampak tinggi.' },
   { key: 'tv', label: 'Live TV Finansial', desc: 'Streaming Bloomberg, CNBC, dan channel pasar.' },
   { key: 'journal', label: 'Jurnal Trading', desc: 'Pencatatan dan evaluasi performa MT4/MT5.' },
-  { key: 'messages', label: 'Community Chat', desc: 'Ruang diskusi dan sinyal antar trader.' },
+  { key: 'messages', label: 'Chat', desc: 'Ruang diskusi, pesan pribadi, dan sinyal antar trader.' },
   { key: 'account', label: 'Akun Trading & Simulasi', desc: 'Panel order MetaTrader dan backtest simulasi.' },
   { key: 'donation', label: 'Halaman Donasi', desc: 'Tombol dan halaman dukungan komunitas.' },
   { key: 'aiAssistant', label: 'AI Market Assistant', desc: 'Asisten analisis market berbasis AI.' },

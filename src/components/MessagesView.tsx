@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  Users,
   Send,
   Reply,
   X,
@@ -2787,14 +2786,14 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       {/* Top Floating Split-Capsule Institutional Header */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-4xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
-          {/* Left Floating Capsule: Community Identity */}
+          {/* Left Floating Capsule: Chat Identity */}
           <div className="pointer-events-auto relative h-[50px] pl-2 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 min-w-0">
             <div className="w-[34px] h-[34px] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
-              <Users className="w-[18px] h-[18px]" />
+              <MessageCircle className="w-[18px] h-[18px]" />
             </div>
               <div className="min-w-0 text-left">
                 <h1 className="text-[13px] sm:text-sm font-black tracking-tight uppercase truncate leading-tight">
-                  Community
+                  Chat
                 </h1>
                 <p className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] truncate leading-tight">
                   {showDmView
@@ -2853,8 +2852,8 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               }}
               disabled={!showDmView && isRefreshing}
               className={`w-[38px] h-[38px] rounded-full flex items-center justify-center hover:text-[#ea580c] dark:hover:text-[#fb923c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-colors shrink-0 ${!showDmView && isRefreshing ? 'mfx-btn-skeleton opacity-90' : ''}`}
-              title="Segarkan Community"
-              aria-label="Segarkan Community"
+              title="Segarkan Chat"
+              aria-label="Segarkan Chat"
             >
               <RefreshCw className={`w-[15px] h-[15px] ${!showDmView && isRefreshing ? 'text-[#ea580c] dark:text-[#fb923c]' : ''}`} />
             </button>
@@ -2865,7 +2864,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         <div className="pointer-events-auto max-w-4xl lg:max-w-5xl mx-auto mt-2">
           <div
             role="tablist"
-            aria-label="Saluran Community"
+            aria-label="Saluran Chat"
             className="w-full h-[40px] rounded-full fintech-capsule p-[3px] grid grid-cols-3 gap-1"
           >
             <button
@@ -2880,7 +2879,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
-              <Users className="w-3.5 h-3.5 shrink-0" />
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
               <span>Publik</span>
               {unreadSnapshot.publicUnreadCount > 0 && (
                 <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
@@ -3000,13 +2999,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   {activeCommunityTab === 'announcements' ? (
                     <Megaphone className="w-5 h-5" />
                   ) : (
-                    <Users className="w-5 h-5" />
+                    <MessageCircle className="w-5 h-5" />
                   )}
                 </div>
                 <h2 className="text-sm font-black uppercase tracking-tight">
                   {activeCommunityTab === 'announcements'
                     ? 'Belum Ada Pengumuman'
-                    : 'Community Siap Digunakan'}
+                    : 'Chat Siap Digunakan'}
                 </h2>
                 <p className="text-xs text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
                   {activeCommunityTab === 'announcements'

@@ -1482,16 +1482,16 @@ class NotificationService {
           ? 'Komentar baru pada pengumuman.'
           : isAnnouncementsRoom
             ? 'Pengumuman baru dari Admin.'
-            : 'Pesan baru di Community.');
+            : 'Pesan baru di Chat.');
     const title = isAnnouncementComment
       ? 'MASTERFX — KOMENTAR PENGUMUMAN'
       : isAnnouncementsRoom
         ? 'MASTERFX — PENGUMUMAN ADMIN'
         : msg.signal
-          ? `MASTERFX — SIGNAL COMMUNITY (${msg.signal.symbolCode})`
+          ? `MASTERFX — SIGNAL CHAT (${msg.signal.symbolCode})`
           : msg.isAdmin
             ? 'MASTERFX — PESAN ADMIN'
-            : 'MASTERFX — PESAN COMMUNITY';
+            : 'MASTERFX — PESAN CHAT';
     const body = msg.signal
       ? `${senderName} • ${msg.signal.side} ${msg.signal.symbolCode} @ ${msg.signal.entry}\nSL: ${msg.signal.sl} | TP: ${msg.signal.tp}`
       : `${senderName}: ${preview}`;

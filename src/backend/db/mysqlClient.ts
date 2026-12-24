@@ -81,7 +81,7 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     KEY idx_mfx_audit_actor (actor_user_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
-  `CREATE TABLE IF NOT EXISTS mfx_community_messages (
+  `CREATE TABLE IF NOT EXISTS mfx_chat_messages (
     id VARCHAR(80) NOT NULL PRIMARY KEY,
     room VARCHAR(64) NOT NULL,
     sender_id VARCHAR(80) NOT NULL,
@@ -96,27 +96,27 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     thread_root_id VARCHAR(80) NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-    KEY idx_mfx_comm_room_created (room, created_at),
-    KEY idx_mfx_comm_room_client (room, client_msg_id),
-    KEY idx_mfx_comm_sender (sender_id)
+    KEY idx_mfx_chat_room_created (room, created_at),
+    KEY idx_mfx_chat_room_client (room, client_msg_id),
+    KEY idx_mfx_chat_sender (sender_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
-  `CREATE TABLE IF NOT EXISTS mfx_community_signal_states (
+  `CREATE TABLE IF NOT EXISTS mfx_chat_signal_states (
     room VARCHAR(64) NOT NULL,
     signal_key VARCHAR(120) NOT NULL,
     state_json JSON NOT NULL,
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (room, signal_key),
-    KEY idx_mfx_comm_sig_updated (room, updated_at)
+    KEY idx_mfx_chat_sig_updated (room, updated_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
-  `CREATE TABLE IF NOT EXISTS mfx_community_deleted_keys (
+  `CREATE TABLE IF NOT EXISTS mfx_chat_deleted_keys (
     room VARCHAR(64) NOT NULL,
     msg_key VARCHAR(120) NOT NULL,
     deleted_by VARCHAR(80) NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (room, msg_key),
-    KEY idx_mfx_comm_del_created (room, created_at)
+    KEY idx_mfx_chat_del_created (room, created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
   `CREATE TABLE IF NOT EXISTS mfx_user_state (
@@ -154,9 +154,9 @@ const CORE_TABLE_NAMES = [
   'mfx_app_settings',
   'mfx_announcements',
   'mfx_audit_logs',
-  'mfx_community_messages',
-  'mfx_community_signal_states',
-  'mfx_community_deleted_keys',
+  'mfx_chat_messages',
+  'mfx_chat_signal_states',
+  'mfx_chat_deleted_keys',
   'mfx_user_state',
   'mfx_vps_shop_orders',
 ] as const;
@@ -936,6 +936,34 @@ export async function runMysqlOperation<T>(
 }
 
 export async function ensureMysqlSchema(pool: any): Promise<void> {
+  // Zero-data-loss atomic rename of legacy community tables to chat tables before DDL creation
+  try {
+    const tableRenames: ReadonlyArray<readonly [string, string]> = [
+      ['mfx_community_messages', 'mfx_chat_messages'],
+      ['mfx_community_signal_states', 'mfx_chat_signal_states'],
+      ['mfx_community_deleted_keys', 'mfx_chat_deleted_keys'],
+    ];
+    for (const [oldTable, newTable] of tableRenames) {
+      const [oldRows] = await pool.query(
+        `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+        [oldTable]
+      );
+      const [newRows] = await pool.query(
+        `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+        [newTable]
+      );
+      const oldExists = Array.isArray(oldRows) && Number((oldRows[0] as any)?.cnt || 0) > 0;
+      const newExists = Array.isArray(newRows) && Number((newRows[0] as any)?.cnt || 0) > 0;
+      if (oldExists && !newExists) {
+        await pool.query(`RENAME TABLE \`${oldTable}\` TO \`${newTable}\``);
+      }
+    }
+  } catch {
+    // Non-fatal if user lacks RENAME privileges; schema DDL below ensures mfx_chat_* exists
+  }
+
   for (const stmt of MYSQL_SCHEMA_STATEMENTS) {
     await pool.query(stmt);
   }

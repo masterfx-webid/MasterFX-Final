@@ -100,7 +100,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const displayName = profile?.fullName || target.displayName || 'Trader';
   const displayAvatar = profile?.avatarUrl ?? target.avatarUrl ?? null;
   const isVerified = profile?.isVerified ?? Boolean(target.isAdmin);
-  const roleLabel = profile?.role === 'admin' || target.isAdmin ? 'Admin MasterFX' : 'Trader Komunitas';
+  const roleLabel = profile?.role === 'admin' || target.isAdmin ? 'Admin MasterFX' : 'Trader';
 
   return (
     <div
@@ -176,7 +176,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               )}
             </div>
             <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-              {profile ? `@${profile.username}` : isSelf ? 'Profil Anda' : 'Anggota Community'}
+              {profile ? `@${profile.username}` : isSelf ? 'Profil Anda' : 'Anggota Chat'}
             </p>
           </div>
 

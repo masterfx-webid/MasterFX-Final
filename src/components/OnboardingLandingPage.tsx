@@ -69,10 +69,10 @@ const FEATURE_ITEMS = [
     icon: Globe,
   },
   {
-    title: 'Jurnal Trading, Komunitas & Asisten Analisis',
+    title: 'Jurnal Trading, Chat & Asisten Analisis',
     shortLabel: 'Statistik Jurnal, Chat & AI',
-    meta: 'Win Rate · Community · Tanya AI',
-    desc: 'Catat histori transaksi & statistik win rate di Jurnal Trading, berdiskusi di Community Trader, dan manfaatkan Asisten Analisis MasterFX untuk membaca skenario grafik.',
+    meta: 'Win Rate · Chat · Tanya AI',
+    desc: 'Catat histori transaksi & statistik win rate di Jurnal Trading, berdiskusi di Chat Trader, dan manfaatkan Asisten Analisis MasterFX untuk membaca skenario grafik.',
     icon: Cpu,
   },
 ];
@@ -656,7 +656,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                       variants={revealItem}
                       className="text-xs sm:text-sm text-[#525252] dark:text-[#e5e5e5] leading-relaxed font-sans"
                     >
-                      Selamat datang di MasterFX. Nikmati grafik Smart Money Concepts otomatis, Bot Sinyal &amp; Auto-Trade VPS 24/7, koneksi langsung MetaTrader (MT4/MT5), simulator backtest &amp; bar replay, jurnal trading, berita &amp; kalender ekonomi, Live TV, komunitas, hingga asisten analisis dalam satu tempat.
+                      Selamat datang di MasterFX. Nikmati grafik Smart Money Concepts otomatis, Bot Sinyal &amp; Auto-Trade VPS 24/7, koneksi langsung MetaTrader (MT4/MT5), simulator backtest &amp; bar replay, jurnal trading, berita &amp; kalender ekonomi, Live TV, chat trader, hingga asisten analisis dalam satu tempat.
                     </motion.p>
 
                     {/* Highlights Grid */}
@@ -730,7 +730,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                       variants={revealItem}
                       className="text-xs sm:text-sm text-[#525252] dark:text-[#e5e5e5] leading-relaxed font-sans"
                     >
-                      Semua perangkat trading lengkap dalam satu tampilan: indikator SMC &amp; Bar Replay, Bot Sinyal &amp; Auto-Trade VPS 24/7, koneksi MetaTrader (MT4/MT5), simulator backtest, jurnal trading, kalender ekonomi &amp; Live TV, komunitas, serta asisten analisis.
+                      Semua perangkat trading lengkap dalam satu tampilan: indikator SMC &amp; Bar Replay, Bot Sinyal &amp; Auto-Trade VPS 24/7, koneksi MetaTrader (MT4/MT5), simulator backtest, jurnal trading, kalender ekonomi &amp; Live TV, chat trader, serta asisten analisis.
                     </motion.p>
 
                     {/* 5 Interactive Feature Items */}
@@ -974,7 +974,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                           num: '3',
                           highlight: false,
                           title: 'Ekosistem Lengkap di HP & Laptop',
-                          desc: 'Buka di browser atau pasang sebagai aplikasi. Sudah mencakup koneksi MT4/MT5, simulator backtest, bar replay, jurnal trading, kalender ekonomi, Live TV, komunitas, dan asisten AI.',
+                          desc: 'Buka di browser atau pasang sebagai aplikasi. Sudah mencakup koneksi MT4/MT5, simulator backtest, bar replay, jurnal trading, kalender ekonomi, Live TV, chat trader, dan asisten AI.',
                         },
                       ].map((adv) => (
                         <motion.div
@@ -1073,7 +1073,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                       variants={revealItem}
                       className="text-xs sm:text-sm text-[#525252] dark:text-[#e5e5e5] leading-relaxed font-sans"
                     >
-                      Semua modul sudah aktif dan siap digunakan—mulai dari grafik SMC &amp; Bar Replay, Bot Sinyal &amp; Auto-Trade VPS 24/7, koneksi MetaTrader (MT4/MT5), simulator backtest, jurnal trading, berita &amp; Live TV, komunitas, hingga asisten analisis.
+                      Semua modul sudah aktif dan siap digunakan—mulai dari grafik SMC &amp; Bar Replay, Bot Sinyal &amp; Auto-Trade VPS 24/7, koneksi MetaTrader (MT4/MT5), simulator backtest, jurnal trading, berita &amp; Live TV, chat trader, hingga asisten analisis.
                     </motion.p>
 
                     {/* Interactive Checklist */}
@@ -1096,7 +1096,7 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
                         { key: 'smc', label: 'Koneksi MetaTrader (MT4/MT5) & daftar akun tersimpan 1-tap aktif' },
                         { key: 'backtest', label: 'Simulator Backtest (USD/CENT/IDR) & Jurnal Trading lengkap win rate' },
                         { key: 'calendar', label: 'Berita pasar, Kalender Ekonomi harian & Live TV siap dipantau' },
-                        { key: 'ai', label: 'Ruang Komunitas trader & Asisten Analisis MasterFX siap digunakan' },
+                        { key: 'ai', label: 'Ruang Chat trader & Asisten Analisis MasterFX siap digunakan' },
                       ].map((item) => {
                         const checked = Boolean(checklistState[item.key]);
                         return (

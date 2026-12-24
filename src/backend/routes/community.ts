@@ -516,14 +516,14 @@ async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRo
   const safeMessageLimit = Math.max(1, Math.min(500, Math.floor(MAX_MYSQL_ROOM_MESSAGES)));
   const [delRowsRaw, sigRowsRaw, msgRowsRaw] = await Promise.all([
     pool.execute(
-      `SELECT msg_key FROM mfx_community_deleted_keys
+      `SELECT msg_key FROM mfx_chat_deleted_keys
        WHERE room = ?
        ORDER BY created_at DESC
        LIMIT ${safeDeletedLimit}`,
       [roomId]
     ),
     pool.execute(
-      `SELECT signal_key, state_json FROM mfx_community_signal_states
+      `SELECT signal_key, state_json FROM mfx_chat_signal_states
        WHERE room = ?
        ORDER BY updated_at DESC
        LIMIT ${safeSignalStateLimit}`,
@@ -536,7 +536,7 @@ async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRo
               u.full_name AS user_full_name, u.username AS user_username,
               u.role AS user_role, u.avatar_url AS user_avatar_url
        FROM (
-         SELECT * FROM mfx_community_messages
+         SELECT * FROM mfx_chat_messages
          WHERE room = ?
          ORDER BY created_at DESC, id DESC
          LIMIT ${safeMessageLimit}
@@ -618,7 +618,7 @@ async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRo
 
 async function upsertMessageToMysql(pool: any, msg: StoredChatMessage): Promise<void> {
   await pool.execute(
-    `INSERT INTO mfx_community_messages (
+    `INSERT INTO mfx_chat_messages (
       id, room, sender_id, sender_name, is_admin, text_content,
       image_data_url, signal_json, signal_state_json,
       client_msg_id, reply_to_json, thread_root_id, created_at
@@ -652,7 +652,7 @@ async function upsertMessageToMysql(pool: any, msg: StoredChatMessage): Promise<
   if (msg.signal && msg.signalState) {
     const sKey = getSignalKey(msg);
     await pool.execute(
-      `INSERT INTO mfx_community_signal_states (room, signal_key, state_json)
+      `INSERT INTO mfx_chat_signal_states (room, signal_key, state_json)
        VALUES (?, ?, ?)
        ON DUPLICATE KEY UPDATE state_json = VALUES(state_json)`,
       [msg.room, sKey, JSON.stringify(msg.signalState)]
@@ -669,14 +669,14 @@ async function upsertSignalStateToMysql(
 ): Promise<void> {
   const stateJson = JSON.stringify(state);
   await pool.execute(
-    `INSERT INTO mfx_community_signal_states (room, signal_key, state_json)
+    `INSERT INTO mfx_chat_signal_states (room, signal_key, state_json)
      VALUES (?, ?, ?)
      ON DUPLICATE KEY UPDATE state_json = VALUES(state_json)`,
     [roomId, signalKey, stateJson]
   );
   if (targetMsg) {
     await pool.execute(
-      `UPDATE mfx_community_messages
+      `UPDATE mfx_chat_messages
        SET signal_state_json = ?
        WHERE room = ? AND (id = ? OR client_msg_id = ?)`,
       [stateJson, roomId, targetMsg.id, targetMsg.clientMsgId || targetMsg.id]
@@ -692,8 +692,8 @@ async function deleteMessagesFromMysql(
   clearAll: boolean
 ): Promise<void> {
   if (clearAll) {
-    await pool.execute(`DELETE FROM mfx_community_messages WHERE room = ?`, [roomId]);
-    await pool.execute(`DELETE FROM mfx_community_signal_states WHERE room = ?`, [roomId]);
+    await pool.execute(`DELETE FROM mfx_chat_messages WHERE room = ?`, [roomId]);
+    await pool.execute(`DELETE FROM mfx_chat_signal_states WHERE room = ?`, [roomId]);
   } else if (keys.length > 0) {
     const idValues: string[] = [];
     const cidValues: string[] = [];
@@ -707,7 +707,7 @@ async function deleteMessagesFromMysql(
     }
     if (idValues.length > 0) {
       const ph = idValues.map(() => '?').join(',');
-      await pool.execute(`DELETE FROM mfx_community_messages WHERE room = ? AND id IN (${ph})`, [
+      await pool.execute(`DELETE FROM mfx_chat_messages WHERE room = ? AND id IN (${ph})`, [
         roomId,
         ...idValues,
       ]);
@@ -715,13 +715,13 @@ async function deleteMessagesFromMysql(
     if (cidValues.length > 0) {
       const ph = cidValues.map(() => '?').join(',');
       await pool.execute(
-        `DELETE FROM mfx_community_messages WHERE room = ? AND client_msg_id IN (${ph})`,
+        `DELETE FROM mfx_chat_messages WHERE room = ? AND client_msg_id IN (${ph})`,
         [roomId, ...cidValues]
       );
     }
     const sigPh = keys.map(() => '?').join(',');
     await pool.execute(
-      `DELETE FROM mfx_community_signal_states WHERE room = ? AND signal_key IN (${sigPh})`,
+      `DELETE FROM mfx_chat_signal_states WHERE room = ? AND signal_key IN (${sigPh})`,
       [roomId, ...keys]
     );
   }
@@ -730,7 +730,7 @@ async function deleteMessagesFromMysql(
     const cleanKey = String(k || '').trim().slice(0, 120);
     if (!cleanKey) continue;
     await pool.execute(
-      `INSERT INTO mfx_community_deleted_keys (room, msg_key, deleted_by)
+      `INSERT INTO mfx_chat_deleted_keys (room, msg_key, deleted_by)
        VALUES (?, ?, ?)
        ON DUPLICATE KEY UPDATE deleted_by = VALUES(deleted_by), created_at = CURRENT_TIMESTAMP(3)`,
       [roomId, cleanKey, deletedBy.slice(0, 80)]
@@ -2082,7 +2082,7 @@ export async function handleGetPublicUserProfile(
   if (pool) {
     try {
       const [rows] = await pool.execute(
-        `SELECT COUNT(*) AS cnt FROM mfx_community_messages
+        `SELECT COUNT(*) AS cnt FROM mfx_chat_messages
          WHERE sender_id = ? AND room IN (?, ?)`,
         [targetId, DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
       );
@@ -2142,7 +2142,7 @@ export async function handleGetDmThreads(env?: Env, req?: Request): Promise<Resp
       const patternEnd = `dm_%__${meId}`;
       const [rows] = await pool.execute(
         `SELECT room, sender_id, text_content, image_data_url, created_at
-         FROM mfx_community_messages
+         FROM mfx_chat_messages
          WHERE room LIKE ? OR room LIKE ?
          ORDER BY created_at DESC, id DESC
          LIMIT 500`,

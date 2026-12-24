@@ -130,7 +130,7 @@ import {
   ParsedAiExecutionPlan,
 } from './utils/aiExecutionPlanParser';
 import { OnboardingLandingPage } from './components/OnboardingLandingPage';
-import { AlertCircle, ChevronLeft, Megaphone, RefreshCw, Users, X } from 'lucide-react';
+import { AlertCircle, ChevronLeft, Megaphone, MessageCircle, RefreshCw, X } from 'lucide-react';
 import {
   ANNOUNCEMENTS_CHANNEL_ID,
   CommunityTabMode,
@@ -8443,7 +8443,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Floating Community Unread Message Banner (appears outside Community tab until read or dismissed) */}
+      {/* Floating Chat Unread Message Banner (appears outside Chat tab until read or dismissed) */}
       <AnimatePresence>
         {(() => {
           const unreadItem = communityUnread.latestUnread;
@@ -8487,7 +8487,7 @@ export default function App() {
                   {isAnnouncement ? (
                     <Megaphone className="w-3.5 h-3.5" />
                   ) : (
-                    <Users className="w-3.5 h-3.5" />
+                    <MessageCircle className="w-3.5 h-3.5" />
                   )}
                 </span>
                 <div className="min-w-0 flex-1">
