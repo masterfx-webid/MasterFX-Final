@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronLeft, Eye, EyeOff, Home, Lock, Server } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Eye, EyeOff, Home, Lock, Server } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { authApi } from '../services/authService';
 import {
@@ -468,10 +468,37 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       <div
                         role="menu"
                         aria-label="Pilih Server MasterFX"
-                        className="absolute right-0 top-full mt-2 z-30 w-60 max-w-[calc(100vw-48px)] rounded-2xl border border-neutral-200 dark:border-[#2a2e39] bg-white dark:bg-[#1c202a] shadow-xl p-1.5 space-y-0.5"
+                        className="absolute right-0 top-full mt-2 z-30 w-60 max-w-[calc(100vw-48px)] rounded-2xl border border-neutral-200 dark:border-[#2a2e39] bg-white dark:bg-[#1c202a] shadow-xl p-3 space-y-3"
                       >
-                        <div className="px-2.5 pt-1.5 pb-1 text-[10px] font-black uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-                          Pilih Server
+                        <div className="grid grid-cols-4 gap-2.5 place-items-center">
+                          {MASTERFX_SERVERS.map((srv) => {
+                            const isActive = currentServerId === srv.id;
+                            const serverNumber =
+                              srv.label.match(/\d+/)?.[0] ||
+                              srv.id.replace(/\D+/g, '') ||
+                              srv.label;
+
+                            return (
+                              <button
+                                key={srv.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-label={srv.label}
+                                aria-checked={isActive}
+                                title={srv.label}
+                                onClick={() => handleSelectServer(srv)}
+                                className={`w-11 h-11 aspect-square rounded-full border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
+                                  isActive
+                                    ? 'border-[#ea580c] bg-[#ea580c] text-white'
+                                    : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 text-neutral-700 dark:text-neutral-200 hover:border-[#ea580c] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
+                                }`}
+                              >
+                                <span className="text-base font-bold font-mono-num leading-none">
+                                  {serverNumber}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
 
                         <button
@@ -479,58 +506,15 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                           role="menuitemradio"
                           aria-checked={isHomeServerActive}
                           onClick={() => handleSelectServer(null)}
-                          className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          className={`w-full h-9 rounded-full border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                             isHomeServerActive
-                              ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
-                              : 'text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-100 dark:hover:bg-[#262b38]'
+                              ? 'border-[#ea580c]/40 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                              : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                           }`}
                         >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <Home className="w-3.5 h-3.5 shrink-0" />
-                            <span className="min-w-0">
-                              <span className="block text-xs font-bold leading-tight truncate">
-                                Server Utama (Home)
-                              </span>
-                              <span className="block text-[10px] text-neutral-500 dark:text-neutral-400 font-mono-num truncate">
-                                masterfx.web.id
-                              </span>
-                            </span>
-                          </span>
-                          {isHomeServerActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          <Home className="w-3.5 h-3.5 shrink-0" />
+                          <span>Home</span>
                         </button>
-
-                        <div className="my-1 border-t border-neutral-100 dark:border-[#2a2e39]" />
-
-                        {MASTERFX_SERVERS.map((srv) => {
-                          const isActive = currentServerId === srv.id;
-                          return (
-                            <button
-                              key={srv.id}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={isActive}
-                              onClick={() => handleSelectServer(srv)}
-                              className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                                isActive
-                                  ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
-                                  : 'text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-100 dark:hover:bg-[#262b38]'
-                              }`}
-                            >
-                              <span className="flex items-center gap-2 min-w-0">
-                                <Server className="w-3.5 h-3.5 shrink-0" />
-                                <span className="min-w-0">
-                                  <span className="block text-xs font-bold leading-tight truncate">
-                                    {srv.label}
-                                  </span>
-                                  <span className="block text-[10px] text-neutral-500 dark:text-neutral-400 font-mono-num truncate">
-                                    {srv.host}
-                                  </span>
-                                </span>
-                              </span>
-                              {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
-                            </button>
-                          );
-                        })}
                       </div>
                     )}
                   </div>
