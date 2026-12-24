@@ -219,14 +219,35 @@ interface ResolvedMysqlConfig {
 
 interface RequestMysqlScope {
   conn: any | null;
+  wrappedConn: any | null;
   configKey: string;
   closed: boolean;
+  // Serialize queries over the single Worker TCP socket so Promise.all never
+  // pipelines colliding packets or opens extra connections against MySQL limits.
+  queryChain: Promise<unknown>;
   // Single-flight promise prevents Promise.all from opening multiple TCP sockets
   // per request against shared hosting MySQL limits (mantahost.com).
   initPromise: Promise<any | null> | null;
 }
 
 const mysqlRequestAls = new AsyncLocalStorage<RequestMysqlScope>();
+
+function wrapSerializedWorkerConn(conn: any, scope: RequestMysqlScope): any {
+  const runSerial = <T>(op: () => Promise<T>): Promise<T> => {
+    const next = scope.queryChain.then(op, op);
+    scope.queryChain = next.catch(() => {});
+    return next;
+  };
+  return {
+    query: (...args: any[]) => runSerial(() => conn.query(...args)),
+    execute: (...args: any[]) => runSerial(() => conn.execute(...args)),
+    end: () => conn.end?.(),
+    destroy: () => conn.destroy?.(),
+    get __raw() {
+      return conn;
+    },
+  };
+}
 
 export async function runWithMysqlRequestScope<T>(
   ctx: { waitUntil?: (promise: Promise<any>) => void } | undefined,
@@ -237,8 +258,10 @@ export async function runWithMysqlRequestScope<T>(
   }
   const scope: RequestMysqlScope = {
     conn: null,
+    wrappedConn: null,
     configKey: '',
     closed: false,
+    queryChain: Promise.resolve(),
     initPromise: null,
   };
   return mysqlRequestAls.run(scope, async () => {
@@ -249,16 +272,11 @@ export async function runWithMysqlRequestScope<T>(
       scope.initPromise = null;
       const activeConn = scope.conn;
       scope.conn = null;
+      scope.wrappedConn = null;
       if (activeConn && typeof activeConn.end === 'function') {
-        const closeTask = Promise.resolve()
-          .then(() => activeConn.end())
-          .catch(() => {
-            try {
-              activeConn.destroy?.();
-            } catch {
-              // ignore
-            }
-          });
+        const closeTask = scope.queryChain
+          .catch(() => {})
+          .then(() => safelyCloseHandle(activeConn, 900));
         if (ctx && typeof ctx.waitUntil === 'function') {
           ctx.waitUntil(closeTask);
         } else {
@@ -357,8 +375,9 @@ function isConnectionLimitError(err: unknown): boolean {
 }
 
 function computeBackoffMs(): number {
+  // Keep failure cooldown short so one transient blip never causes multi-second 503 outages
   const step = Math.min(consecutiveFailures, 3);
-  return Math.min(6_000, 1_500 * Math.pow(2, Math.max(0, step - 1)));
+  return Math.min(900, 300 * step);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -393,7 +412,8 @@ export function resolveMysqlConfig(env?: Env): ResolvedMysqlConfig {
       database: String(hyperdrive.database).trim(),
       user: String(hyperdrive.user).trim(),
       password: String(hyperdrive.password || ''),
-      sslMode: sslMode === 'disabled' ? 'disabled' : 'preferred',
+      // Cloudflare Hyperdrive terminates TLS on the origin side; avoid wasted client TLS handshakes unless explicitly required
+      sslMode: sslMode === 'required' ? 'required' : 'disabled',
       caCert,
     };
   }
@@ -510,30 +530,36 @@ function startNodeKeepalive(): void {
           // Next caller will transparently reconnect via single-flight mutex
         }
       });
-  }, 25_000);
+  }, 20_000);
   if (typeof (nodeKeepaliveTimer as any).unref === 'function') {
     (nodeKeepaliveTimer as any).unref();
   }
 }
 
-async function safelyCloseHandle(handle: any): Promise<void> {
+async function safelyCloseHandle(handle: any, timeoutMs = 1_200): Promise<void> {
   if (!handle) return;
+  const raw = handle.__raw ?? handle;
   try {
-    if (typeof handle.end === 'function') {
-      await handle.end();
+    if (typeof raw.end === 'function') {
+      await Promise.race([
+        Promise.resolve(raw.end()).catch(() => {}),
+        sleep(timeoutMs),
+      ]);
+      return;
     }
   } catch {
-    try {
-      handle.destroy?.();
-    } catch {
-      // ignore
-    }
+    // fall through to destroy
+  }
+  try {
+    raw.destroy?.();
+  } catch {
+    // ignore
   }
 }
 
 async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean): Promise<any> {
   const mysql2 = await import(/* @vite-ignore */ 'mysql2/promise');
-  // Tuned conservatively for remote shared MySQL hosting (mantahost.com)
+  // Tuned conservatively for remote shared MySQL hosting; idleTimeout > keepalive interval
   const pool = mysql2.createPool({
     host: cfg.host,
     port: cfg.port,
@@ -541,10 +567,10 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
     user: cfg.user,
     password: cfg.password,
     waitForConnections: true,
-    connectionLimit: 5,
+    connectionLimit: 4,
     maxIdle: 2,
-    queueLimit: 25,
-    idleTimeout: 25_000,
+    queueLimit: 30,
+    idleTimeout: 60_000,
     connectTimeout: 10_000,
     enableKeepAlive: true,
     keepAliveInitialDelay: 5_000,
@@ -591,31 +617,21 @@ async function createAndVerifyWorkerConnection(
   forcePlain: boolean
 ): Promise<any> {
   const mysql2 = await import(/* @vite-ignore */ 'mysql2/promise');
+  const start = Date.now();
   const conn = await mysql2.createConnection({
     host: cfg.host,
     port: cfg.port,
     database: cfg.database,
     user: cfg.user,
     password: cfg.password,
-    connectTimeout: 10_000,
+    connectTimeout: 8_000,
     timezone: 'Z',
     dateStrings: true,
     // Cloudflare Workers blocks eval()/new Function() — static parser required
     disableEval: true,
     ssl: buildSslOption(cfg, forcePlain),
   });
-
-  try {
-    const start = Date.now();
-    const [rows] = await conn.query('SELECT VERSION() AS version');
-    lastMysqlLatencyMs = Date.now() - start;
-    if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
-      lastMysqlServerVersion = String((rows[0] as any).version);
-    }
-  } catch (err) {
-    await safelyCloseHandle(conn);
-    throw err;
-  }
+  lastMysqlLatencyMs = Date.now() - start;
   return conn;
 }
 
@@ -668,9 +684,8 @@ async function openWithRememberedSsl(
 async function verifySchemaFastOrSync(handle: any, key: string): Promise<void> {
   if (mysqlSchemaReady && mysqlSchemaReadyKey === key) return;
   try {
-    // Single fast check avoids running 14 DDL/INFORMATION_SCHEMA queries on every cold Worker isolate
+    // Single fast check avoids extra round-trips on every cold Worker isolate
     await handle.query('SELECT 1 FROM mfx_users LIMIT 1');
-    await handle.query('SELECT 1 FROM mfx_sessions LIMIT 1');
     mysqlSchemaReady = true;
     mysqlSchemaReadyKey = key;
     return;
@@ -687,8 +702,9 @@ async function resetActiveConnection(env?: Env): Promise<void> {
     if (scope) {
       const old = scope.conn;
       scope.conn = null;
+      scope.wrappedConn = null;
       scope.initPromise = null;
-      if (old) await safelyCloseHandle(old);
+      if (old) await safelyCloseHandle(old, 800);
     }
     return;
   }
@@ -722,11 +738,11 @@ export async function getMysqlPool(
 
   const key = buildConfigKey(cfg);
 
-  // Cloudflare Workers path: single-flight 1 connection per request scope
+  // Cloudflare Workers path: single-flight 1 serialized connection per request scope
   if (!isNodeRuntime()) {
     const scope = mysqlRequestAls.getStore();
-    if (scope && !scope.closed && scope.conn && scope.configKey === key && !options.forceRetry) {
-      return scope.conn;
+    if (scope && !scope.closed && scope.wrappedConn && scope.configKey === key && !options.forceRetry) {
+      return scope.wrappedConn;
     }
     if (scope && !scope.closed && scope.initPromise && scope.configKey === key && !options.forceRetry) {
       return scope.initPromise;
@@ -740,7 +756,8 @@ export async function getMysqlPool(
       if (scope && scope.conn && (scope.configKey !== key || options.forceRetry)) {
         const prev = scope.conn;
         scope.conn = null;
-        await safelyCloseHandle(prev);
+        scope.wrappedConn = null;
+        await safelyCloseHandle(prev, 800);
       }
 
       mysqlConfigKey = key;
@@ -768,13 +785,15 @@ export async function getMysqlPool(
 
           if (scope && !scope.closed) {
             scope.conn = conn;
+            scope.wrappedConn = wrapSerializedWorkerConn(conn, scope);
             scope.configKey = key;
+            return scope.wrappedConn;
           }
           return conn;
         } catch (err) {
           lastErr = err;
           if (attempt + 1 < maxAttempts && isTransientMysqlError(err)) {
-            await sleep(isConnectionLimitError(err) ? 250 + Math.floor(Math.random() * 200) : 150);
+            await sleep(isConnectionLimitError(err) ? 240 + Math.floor(Math.random() * 200) : 140);
             continue;
           }
           break;
@@ -876,7 +895,7 @@ export async function runMysqlOperation<T>(
     return { usedMysql: false };
   }
 
-  const maxRetries = Math.max(0, Math.min(2, options.maxRetries ?? 1));
+  const maxRetries = Math.max(0, Math.min(2, options.maxRetries ?? 2));
   let forceRetry = false;
   let lastErr: unknown = null;
 

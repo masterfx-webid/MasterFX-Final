@@ -496,7 +496,7 @@ class JournalService {
       this.livePollIntervalId = null;
     }
 
-    // 3. Continuous low-latency live data sync (1500ms interval when tab is visible)
+    // 3. Continuous low-latency live data sync (2500ms interval when tab is visible)
     this.livePollIntervalId = setInterval(async () => {
       if (!this.isStreamingActive || !this.activeSession) return;
       if (this.inFlightOrderCount > 0) return;
@@ -510,7 +510,7 @@ class JournalService {
       } finally {
         this.isFetchingLive = false;
       }
-    }, 1500);
+    }, 2500);
   }
 
   /**

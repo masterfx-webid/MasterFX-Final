@@ -1292,7 +1292,7 @@ class AutoSignalService {
       };
 
       scheduleFlush();
-    }, 650);
+    }, 1500);
   }
 
   private getWorker(): Worker | null {
@@ -1828,7 +1828,7 @@ class AutoSignalService {
         ...(typeof ask === 'number' && ask > 0 ? { ask } : {}),
       });
       if (this.liveTickFlushTimer === null && typeof window !== 'undefined') {
-        this.liveTickFlushTimer = window.setTimeout(flushLiveTicks, 200);
+        this.liveTickFlushTimer = window.setTimeout(flushLiveTicks, 500);
       }
     };
 

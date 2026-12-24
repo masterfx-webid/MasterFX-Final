@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { idleScheduler } from '../utils/idleScheduler';
 import masterfxRobot104 from '../assets/images/masterfx_robot_mascot_104.png';
 import masterfxRobot156 from '../assets/images/masterfx_robot_mascot_156.png';
 import masterfxRobot208 from '../assets/images/masterfx_robot_mascot_208.png';
@@ -716,6 +717,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   }, [isActive]);
 
   useEffect(() => {
+    if (!isActive) return;
+    let quoteTickTimer: number | null = null;
+    let quoteTickPending = false;
+    const flushQuoteTick = () => {
+      quoteTickTimer = null;
+      if (!quoteTickPending) return;
+      if (idleScheduler.getIsInteracting()) {
+        quoteTickTimer = window.setTimeout(flushQuoteTick, 250);
+        return;
+      }
+      quoteTickPending = false;
+      setMtQuoteTickSeq((v) => (v + 1) % 1_000_000);
+    };
     const syncMt = () => {
       const nextSession = journalService.getSession();
       setMtSession(nextSession);
@@ -736,7 +750,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     syncMt();
     const unsubJournal = journalService.subscribeState(syncMt);
     const unsubJournalQuote = journalService.onQuoteTick(() => {
-      setMtQuoteTickSeq((v) => (v + 1) % 1_000_000);
+      quoteTickPending = true;
+      if (quoteTickTimer === null) {
+        quoteTickTimer = window.setTimeout(flushQuoteTick, 450);
+      }
     });
     const unsubAuto = mtAutoTradeService.subscribe((next) => {
       setMtSnapshot(next);
@@ -745,12 +762,15 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       setVpsSnapshot(next);
     });
     return () => {
+      if (quoteTickTimer !== null) {
+        window.clearTimeout(quoteTickTimer);
+      }
       unsubJournal();
       unsubJournalQuote();
       unsubAuto();
       unsubVps();
     };
-  }, []);
+  }, [isActive]);
 
   // Actively verify real MetaTrader open positions, pending orders, and closed history
   useEffect(() => {
@@ -927,7 +947,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   useEffect(() => {
     if (!isActive) return;
-    const syncHeroPrice = (allTickers: Record<string, MarketTicker>) => {
+    let heroTimer: number | null = null;
+    let pendingHeroPrice: number | null | undefined = undefined;
+    const flushHeroPrice = () => {
+      heroTimer = null;
+      if (pendingHeroPrice === undefined) return;
+      if (idleScheduler.getIsInteracting()) {
+        heroTimer = window.setTimeout(flushHeroPrice, 220);
+        return;
+      }
+      const nextPrice = pendingHeroPrice;
+      pendingHeroPrice = undefined;
+      setHeroTickerPrice((prev) => (prev === nextPrice ? prev : nextPrice));
+    };
+    const syncHeroPrice = (allTickers: Record<string, MarketTicker>, immediate = false) => {
       const targetId = heroSymbolIdRef.current;
       if (!targetId) return;
       const ticker = allTickers[targetId] || marketPriceService.getTicker(targetId);
@@ -937,10 +970,21 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           : ticker?.price && ticker.price > 0
             ? ticker.price
             : null;
-      setHeroTickerPrice((prev) => (prev === nextPrice ? prev : nextPrice));
+      if (immediate) {
+        setHeroTickerPrice((prev) => (prev === nextPrice ? prev : nextPrice));
+        return;
+      }
+      pendingHeroPrice = nextPrice;
+      if (heroTimer === null) {
+        heroTimer = window.setTimeout(flushHeroPrice, 350);
+      }
     };
-    syncHeroPrice(marketPriceService.getAllTickers());
-    return marketPriceService.subscribe(syncHeroPrice);
+    syncHeroPrice(marketPriceService.getAllTickers(), true);
+    const unsub = marketPriceService.subscribe((tickers) => syncHeroPrice(tickers, false));
+    return () => {
+      if (heroTimer !== null) window.clearTimeout(heroTimer);
+      unsub();
+    };
   }, [isActive]);
 
   const selectedTargetSymbols = useMemo(() => {
@@ -1004,7 +1048,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
     let cancelled = false;
     const pollSignalQuotes = async () => {
-      if (cancelled || journalService.isOrderInFlight()) return;
+      if (cancelled || journalService.isOrderInFlight() || idleScheduler.getIsInteracting()) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const quotes = await journalService.fetchQuotes(brokerCodes);
       if (!cancelled && quotes.length > 0) {
@@ -1012,7 +1056,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       }
     };
     void pollSignalQuotes();
-    const timer = window.setInterval(pollSignalQuotes, 1500);
+    const timer = window.setInterval(pollSignalQuotes, 3500);
     return () => {
       cancelled = true;
       clearInterval(timer);

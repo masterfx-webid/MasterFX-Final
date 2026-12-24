@@ -3,13 +3,14 @@ import {
   isRunningInHostBridgeIframe,
   subscribeBridgeFlushRequest,
 } from './serverBridgeService';
+import { idleScheduler } from '../utils/idleScheduler';
 
 export const USER_STATE_HYDRATED_EVENT = 'masterfx:user-state-hydrated';
 export const ACTIVE_NAV_TAB_STORAGE_KEY = 'masterfx_active_nav_tab_v1';
 
 const LAST_SYNCED_USER_KEY = '__mfx_last_synced_uid';
-const DEBOUNCE_MS = 450;
-const RETRY_BASE_MS = 3500;
+const DEBOUNCE_MS = 2_500;
+const RETRY_BASE_MS = 4_000;
 const RETRY_MAX_MS = 30_000;
 const MAX_SINGLE_VALUE_BYTES = 1_000_000;
 const MAX_TOTAL_STATE_BYTES = 3_400_000;
@@ -129,6 +130,9 @@ export function isSyncableUserStateKey(rawKey: string): boolean {
 }
 
 function byteLengthUtf8(str: string): number {
+  if (str.length > MAX_SINGLE_VALUE_BYTES) return str.length;
+  // Fast upper-bound skip avoids allocating a TextEncoder buffer for typical strings
+  if (str.length * 3 <= MAX_SINGLE_VALUE_BYTES) return str.length;
   try {
     return new TextEncoder().encode(str).byteLength;
   } catch {
@@ -356,13 +360,17 @@ function scheduleRetry(): void {
   }, delay);
 }
 
-function scheduleFlush(): void {
+function scheduleFlush(delayMs = DEBOUNCE_MS): void {
   if (!activeUserId || serverDecryptBlocked) return;
   if (flushTimer) clearTimeout(flushTimer);
   flushTimer = setTimeout(() => {
     flushTimer = null;
+    if (idleScheduler.getIsInteracting()) {
+      scheduleFlush(600);
+      return;
+    }
     void flushDirtyUserState();
-  }, DEBOUNCE_MS);
+  }, delayMs);
 }
 
 function buildPriorityPatchPayload(map: Map<string, string>): Record<string, string> {
