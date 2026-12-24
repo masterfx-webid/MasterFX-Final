@@ -82,12 +82,12 @@ export const VpsRackFaceplate: React.FC<VpsRackFaceplateProps> = React.memo((pro
     return raw.toLowerCase().slice(0, 28);
   }, [props.osName]);
 
-  const metaLine = useMemo(() => {
-    const parts: string[] = [displayOs];
+  const sessionLine = useMemo(() => {
+    const parts: string[] = [];
     if (props.mtAccountNumber) {
       parts.push(`${(props.mtPlatform || 'mt5').toLowerCase()} #${props.mtAccountNumber}`);
     } else if (props.vpsRunning) {
-      parts.push(props.autoTradeEnabled ? 'auto-trade on' : 'standby');
+      parts.push(props.autoTradeEnabled ? 'auto-trade aktif' : 'standby');
     } else {
       parts.push('offline');
     }
@@ -96,7 +96,6 @@ export const VpsRackFaceplate: React.FC<VpsRackFaceplateProps> = React.memo((pro
     }
     return parts.join(' · ');
   }, [
-    displayOs,
     props.mtAccountNumber,
     props.mtPlatform,
     props.vpsRunning,
@@ -270,7 +269,10 @@ export const VpsRackFaceplate: React.FC<VpsRackFaceplateProps> = React.memo((pro
           </h2>
 
           <p className="text-[10.5px] sm:text-[11.5px] font-mono-num font-medium text-[#737373] dark:text-[#9ca3af] leading-snug truncate">
-            {metaLine}
+            {sessionLine}
+          </p>
+          <p className="text-[9.5px] sm:text-[10.5px] font-mono-num text-[#8a8a8a] dark:text-[#7a8291] leading-none truncate">
+            {displayOs}
           </p>
         </div>
 
@@ -297,7 +299,7 @@ export const VpsRackFaceplate: React.FC<VpsRackFaceplateProps> = React.memo((pro
               CPU
             </span>
             <span className="text-[10px] sm:text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5]">
-              {props.vpsRunning ? `${Math.round(cpuPct)}%` : '—'}
+              {props.vpsRunning ? `${cpuPct < 10 ? cpuPct.toFixed(1).replace(/\.0$/, '') : Math.round(cpuPct)}%` : '—'}
             </span>
           </div>
 

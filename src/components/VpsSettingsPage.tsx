@@ -757,56 +757,58 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 key={saved.id}
                 className="p-3 fintech-subcard rounded-xl flex flex-col gap-2.5"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black font-mono-num uppercase fintech-badge">
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black font-mono-num uppercase fintech-badge shrink-0">
                         VPS
                       </span>
-                      <span className="text-[13px] font-black font-mono-num text-[#131722] dark:text-[#e5e5e5] break-all">
+                      <span className="text-[13px] font-black font-mono-num text-[#131722] dark:text-[#e5e5e5] truncate">
                         {saved.host}
                       </span>
                     </div>
-                    {(saved.lastMtAccountNumber || remaining || hostSummary) && (
-                      <div className="text-[11.5px] font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-1 tabular-nums flex items-center gap-2 flex-wrap">
-                        {saved.lastMtAccountNumber && (
-                          <span>MT #{saved.lastMtAccountNumber}</span>
-                        )}
-                        {saved.lastMtAccountNumber && remaining && (
-                          <span className="text-[#737373] dark:text-[#8a8a8a]">•</span>
-                        )}
-                        {remaining && (
-                          <span
-                            className={
-                              remaining.tone === 'expired'
-                                ? 'text-[#be123c] dark:text-[#fda4af]'
-                                : remaining.tone === 'warn'
-                                  ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                  : 'text-[#059669] dark:text-[#34d399]'
-                            }
-                          >
-                            {savedSchedule.source === 'auto' ? 'Est. ' : ''}Sisa {remaining.label}
-                          </span>
-                        )}
-                      </div>
+                    {isCurrent && (
+                      <span className="px-2 py-0.5 rounded-lg border fintech-badge-green text-[9.5px] font-mono-num font-bold uppercase shrink-0 whitespace-nowrap">
+                        Aktif
+                      </span>
                     )}
-                    <p className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
-                      {saved.username}@{saved.host} • Agen {saved.agentPort} • SSH {saved.sshPort}
-                      {hostSummary ? ` • ${hostSummary}` : ''}
-                      {saved.reachableExternally === false && !isCurrent && (
-                        <span className="text-[#c2410c] dark:text-[#fb923c] font-bold">
-                          {' '}
-                          • Via SSH
-                        </span>
-                      )}
-                    </p>
                   </div>
 
-                  {isCurrent && (
-                    <span className="px-2 py-0.5 rounded-lg border fintech-badge-green text-[9.5px] font-mono-num font-bold uppercase shrink-0">
-                      Aktif
-                    </span>
+                  {(saved.lastMtAccountNumber || remaining) && (
+                    <div className="flex items-baseline justify-between gap-x-3 gap-y-0.5 flex-wrap text-[11px] font-bold font-mono-num tabular-nums">
+                      {saved.lastMtAccountNumber ? (
+                        <span className="text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
+                          MT #{saved.lastMtAccountNumber}
+                        </span>
+                      ) : (
+                        <span />
+                      )}
+                      {remaining && (
+                        <span
+                          className={
+                            remaining.tone === 'expired'
+                              ? 'text-[#be123c] dark:text-[#fda4af] whitespace-nowrap'
+                              : remaining.tone === 'warn'
+                                ? 'text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap'
+                                : 'text-[#059669] dark:text-[#34d399] whitespace-nowrap'
+                          }
+                        >
+                          {savedSchedule.source === 'auto' ? 'Est. ' : ''}Sisa {remaining.label}
+                        </span>
+                      )}
+                    </div>
                   )}
+
+                  <p className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug break-words">
+                    {saved.username}@{saved.host} · Agen {saved.agentPort} · SSH {saved.sshPort}
+                    {hostSummary ? ` · ${hostSummary}` : ''}
+                    {saved.reachableExternally === false && !isCurrent && (
+                      <span className="text-[#c2410c] dark:text-[#fb923c] font-bold">
+                        {' '}
+                        · Via SSH
+                      </span>
+                    )}
+                  </p>
                 </div>
 
                 {isCurrent ? (
@@ -1306,10 +1308,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             aria-label="Kelola Server VPS Aktif"
             className="fintech-card rounded-2xl p-4 flex flex-col gap-3"
           >
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div
-                  className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                  className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
                     vpsSnap.reachableExternally && vpsSnap.status?.ok
                       ? 'bg-[#089981]/12 border-[#089981]/35 text-[#059669] dark:text-[#34d399]'
                       : 'bg-[#ea580c]/10 border-[#ea580c]/30 text-[#ea580c] dark:text-[#fb923c]'
@@ -1318,46 +1320,32 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                   <Server className="w-4.5 h-4.5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[12.5px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight break-words">
+                  <div className="text-[12.5px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                     {vpsSnap.profile.label}
                   </div>
-                  <div className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
-                    Host {vpsSnap.profile.host} · Agen {vpsSnap.profile.agentPort} · SSH {vpsSnap.profile.sshPort}
+                  <div className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug truncate">
+                    Agen {vpsSnap.profile.agentPort} · SSH {vpsSnap.profile.sshPort}
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-col items-end gap-1 shrink-0">
+              <div className="shrink-0">
                 {vpsSnap.isLoadingStatus && !vpsSnap.status ? (
-                  <>
-                    <SkeletonBox className="h-5 w-24 rounded-lg" />
-                    <SkeletonBox className="h-4 w-28 rounded-lg" />
-                  </>
+                  <SkeletonBox className="h-5 w-20 rounded-lg" />
                 ) : (
-                  <>
-                    <span
-                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-mono-num font-bold uppercase ${
-                        vpsSnap.reachableExternally && vpsSnap.status?.vpsProcessRunning
-                          ? 'fintech-badge-green'
-                          : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
-                      }`}
-                    >
-                      {vpsSnap.reachableExternally && vpsSnap.status?.vpsProcessRunning
-                        ? 'VPS Running'
-                        : vpsSnap.status?.ok
-                          ? 'VPS Terhubung'
-                          : 'Stopped'}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-lg border text-[9px] font-mono-num font-bold uppercase ${
-                        vpsSnap.status?.autoTradeEnabled
-                          ? 'fintech-badge-green'
-                          : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
-                      }`}
-                    >
-                      Auto Trade: {vpsSnap.status?.autoTradeEnabled ? 'Enabled' : 'Disabled'}
-                    </span>
-                  </>
+                  <span
+                    className={`px-2 py-0.5 rounded-lg border text-[9.5px] font-mono-num font-bold uppercase whitespace-nowrap ${
+                      vpsSnap.reachableExternally && vpsSnap.status?.vpsProcessRunning
+                        ? 'fintech-badge-green'
+                        : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
+                    }`}
+                  >
+                    {vpsSnap.reachableExternally && vpsSnap.status?.vpsProcessRunning
+                      ? 'Running'
+                      : vpsSnap.status?.ok
+                        ? 'Terhubung'
+                        : 'Stopped'}
+                  </span>
                 )}
               </div>
             </div>
@@ -1395,95 +1383,54 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               const autoTradeOn = Boolean(st.autoTradeEnabled);
 
               return (
-                <div className="space-y-2.5">
+                <div className="space-y-2">
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[10.5px] font-mono-num">
-                    <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
-                        VPS Process
-                      </span>
-                      <span className={`font-bold ${toneClass(vpsRunning ? 'green' : 'red')}`}>
-                        {vpsRunning ? 'Running' : 'Stopped'}
-                      </span>
-                    </div>
-                    <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
                         Auto Trade
                       </span>
-                      <span className={`font-bold ${toneClass(autoTradeOn ? 'green' : 'muted')}`}>
+                      <span className={`font-bold truncate ${toneClass(autoTradeOn ? 'green' : 'muted')}`}>
                         {autoTradeOn ? 'Enabled' : 'Disabled'}
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
-                        VPS Uptime
+                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
+                        Broker
                       </span>
-                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
-                        {formatUptime(st.uptimeSec)}
-                      </span>
-                    </div>
-                    <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
-                        Broker Connection
-                      </span>
-                      <span className={`font-bold block break-words ${toneClass(brokerStatus.tone)}`}>
+                      <span className={`font-bold truncate ${toneClass(brokerStatus.tone)}`}>
                         {brokerStatus.text}
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
                         {mtLabel}
                       </span>
-                      <span className={`font-bold block break-words ${toneClass(mtStatus.tone)}`}>
+                      <span className={`font-bold truncate ${toneClass(mtStatus.tone)}`}>
                         {mtStatus.text}
-                        {st.mtAccountNumber ? ` · #${st.mtAccountNumber}` : ''}
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
                         Market Feed
                       </span>
-                      <span className={`font-bold ${toneClass(feedState.tone)}`}>
+                      <span className={`font-bold truncate ${toneClass(feedState.tone)}`}>
                         {feedState.text}
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
-                        Last Tick
-                      </span>
-                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
-                        {formatTimeAgo(st.lastTickAtMs, 'Belum ada tick')}
-                      </span>
-                    </div>
-                    <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
                         Signal Scanner
                       </span>
-                      <span className={`font-bold ${toneClass(scannerRunning ? 'green' : 'red')}`}>
+                      <span className={`font-bold truncate ${toneClass(scannerRunning ? 'green' : 'red')}`}>
                         {scannerRunning ? 'Running' : 'Stopped'} · {st.activeSignalCount} aktif
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
-                        Last Signal
-                      </span>
-                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
-                        {formatTimeAgo(st.lastSignalAtMs ?? st.lastScanAtMs, 'Belum ada')}
-                      </span>
-                    </div>
-                    <div className="fintech-subcard rounded-xl p-2.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
-                        Last Order
-                      </span>
-                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
-                        {formatTimeAgo(st.lastOrderAtMs, 'Belum ada order')}
-                      </span>
-                    </div>
-                    <div className="fintech-subcard rounded-xl p-2.5 col-span-2">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
-                        Sinkronisasi Konfigurasi VPS
+                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
+                        Sinkronisasi
                       </span>
                       <span
-                        className={`font-bold ${toneClass(
+                        className={`font-bold truncate ${toneClass(
                           vpsSnap.isSyncing
                             ? 'amber'
                             : vpsSnap.syncConfirmed
@@ -1492,10 +1439,29 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                         )}`}
                       >
                         {vpsSnap.isSyncing
-                          ? 'Menunggu konfirmasi VPS...'
+                          ? 'Menyinkron...'
                           : vpsSnap.syncConfirmed
-                            ? 'Tersimpan & Terkonfirmasi di VPS'
-                            : 'Belum terkonfirmasi'}
+                            ? 'Terkonfirmasi'
+                            : 'Belum'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-[10.5px] font-mono-num">
+                    <div className="fintech-subcard rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
+                        Signal Terakhir
+                      </span>
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums whitespace-nowrap shrink-0">
+                        {formatTimeAgo(st.lastSignalAtMs ?? st.lastScanAtMs, '—')}
+                      </span>
+                    </div>
+                    <div className="fintech-subcard rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
+                        Order Terakhir
+                      </span>
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums whitespace-nowrap shrink-0">
+                        {formatTimeAgo(st.lastOrderAtMs, '—')}
                       </span>
                     </div>
                   </div>
@@ -1788,12 +1754,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             const cacheStats = st?.cacheStats ?? null;
             const feedSymbols = st?.persistentFeedSymbols ?? [];
 
-            const meterToneColor = (freePct: number | null | undefined) => {
-              if (freePct === null || freePct === undefined) return 'bg-[#059669] dark:bg-[#34d399]';
-              if (freePct < 15) return 'bg-[#dc2626] dark:bg-[#f87171]';
-              if (freePct < 30) return 'bg-[#ea580c] dark:bg-[#fb923c]';
-              return 'bg-[#059669] dark:bg-[#34d399]';
-            };
             const meterTextColor = (freePct: number | null | undefined) => {
               if (freePct === null || freePct === undefined) return 'text-[#059669] dark:text-[#34d399]';
               if (freePct < 15) return 'text-[#dc2626] dark:text-[#f87171]';
@@ -1821,13 +1781,11 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="text-[12px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight">
-                        Sisa Kapasitas &amp; Data VPS
+                        Infrastruktur &amp; Host VPS
                       </div>
                       <div className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
-                        {telemetry?.osName ||
-                          providerText ||
-                          hostInfo?.ip ||
-                          vpsSnap.profile.host}
+                        {hostInfo?.ip || vpsSnap.profile.host}
+                        {providerText ? ` · ${providerText}` : ''}
                       </div>
                     </div>
                   </div>
@@ -1863,84 +1821,41 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                   </div>
                 </div>
 
-                {/* Live OS Resource Headroom Gauges */}
+                {/* Compact complementary headroom strip (no duplicate CPU/RAM/Disk bars) */}
                 {telemetry ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10.5px] font-mono-num">
-                    {/* Sisa RAM */}
-                    <div className="fintech-subcard rounded-xl p-2.5 flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a]">
-                          Sisa RAM
-                        </span>
-                        <span className={`text-[10px] font-extrabold tabular-nums ${meterTextColor(telemetry.ramFreePct)}`}>
-                          {telemetry.ramFreePct}% bebas
-                        </span>
-                      </div>
-                      <div className="text-[12.5px] font-black text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                  <div className="fintech-subcard rounded-xl grid grid-cols-3 divide-x divide-[#e5e5e5] dark:divide-[#2a2e39] text-[10.5px] font-mono-num">
+                    <div className="p-2.5 flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[9px] uppercase text-[#737373] dark:text-[#8a8a8a] truncate">
+                        Sisa RAM
+                      </span>
+                      <span className={`text-[12px] font-black tabular-nums truncate ${meterTextColor(telemetry.ramFreePct)}`}>
                         {formatBytes(telemetry.ramFreeBytes)}
-                      </div>
-                      <div className="h-1.5 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 ${meterToneColor(telemetry.ramFreePct)}`}
-                          style={{ width: `${Math.max(3, Math.min(100, telemetry.ramFreePct))}%` }}
-                        />
-                      </div>
-                      <div className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug tabular-nums">
-                        Pakai {formatBytes(telemetry.ramUsedBytes)} / {formatBytes(telemetry.ramTotalBytes)} · Worker {formatBytes(telemetry.processRssBytes)}
-                      </div>
+                      </span>
+                      <span className="text-[9px] text-[#737373] dark:text-[#8a8a8a] tabular-nums truncate">
+                        App {formatBytes(telemetry.processRssBytes)}
+                      </span>
                     </div>
-
-                    {/* Sisa Disk */}
-                    <div className="fintech-subcard rounded-xl p-2.5 flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a]">
-                          Sisa Disk
-                        </span>
-                        <span className={`text-[10px] font-extrabold tabular-nums ${meterTextColor(telemetry.diskFreePct)}`}>
-                          {telemetry.diskFreePct !== null ? `${telemetry.diskFreePct}% bebas` : '-'}
-                        </span>
-                      </div>
-                      <div className="text-[12.5px] font-black text-[#131722] dark:text-[#e5e5e5] tabular-nums">
-                        {telemetry.diskFreeBytes !== null ? formatBytes(telemetry.diskFreeBytes) : 'Tidak terbaca'}
-                      </div>
-                      {telemetry.diskFreePct !== null && (
-                        <div className="h-1.5 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${meterToneColor(telemetry.diskFreePct)}`}
-                            style={{ width: `${Math.max(3, Math.min(100, telemetry.diskFreePct))}%` }}
-                          />
-                        </div>
-                      )}
-                      <div className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug tabular-nums">
-                        {telemetry.diskTotalBytes !== null
-                          ? `Pakai ${formatBytes(telemetry.diskUsedBytes)} / ${formatBytes(telemetry.diskTotalBytes)}`
-                          : 'Storage worker'}{' '}
-                        · DB {formatBytes(telemetry.dbFileSizeBytes)}
-                      </div>
+                    <div className="p-2.5 flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[9px] uppercase text-[#737373] dark:text-[#8a8a8a] truncate">
+                        Sisa Disk
+                      </span>
+                      <span className={`text-[12px] font-black tabular-nums truncate ${meterTextColor(telemetry.diskFreePct)}`}>
+                        {telemetry.diskFreeBytes !== null ? formatBytes(telemetry.diskFreeBytes) : '—'}
+                      </span>
+                      <span className="text-[9px] text-[#737373] dark:text-[#8a8a8a] tabular-nums truncate">
+                        DB {formatBytes(telemetry.dbFileSizeBytes)}
+                      </span>
                     </div>
-
-                    {/* Sisa CPU */}
-                    <div className="fintech-subcard rounded-xl p-2.5 flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a]">
-                          Sisa CPU
-                        </span>
-                        <span className={`text-[10px] font-extrabold tabular-nums ${meterTextColor(telemetry.cpuRemainingPct)}`}>
-                          {telemetry.cpuCores} vCPU
-                        </span>
-                      </div>
-                      <div className="text-[12.5px] font-black text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                    <div className="p-2.5 flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[9px] uppercase text-[#737373] dark:text-[#8a8a8a] truncate">
+                        Load Avg
+                      </span>
+                      <span className={`text-[12px] font-black tabular-nums truncate ${meterTextColor(telemetry.cpuRemainingPct)}`}>
+                        {telemetry.loadAvg1m.toFixed(2)} / {telemetry.loadAvg5m.toFixed(2)}
+                      </span>
+                      <span className="text-[9px] text-[#737373] dark:text-[#8a8a8a] tabular-nums truncate">
                         {telemetry.cpuRemainingPct}% bebas
-                      </div>
-                      <div className="h-1.5 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 ${meterToneColor(telemetry.cpuRemainingPct)}`}
-                          style={{ width: `${Math.max(3, Math.min(100, telemetry.cpuRemainingPct))}%` }}
-                        />
-                      </div>
-                      <div className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug tabular-nums">
-                        Beban {telemetry.cpuUsagePct}% · Load {telemetry.loadAvg1m.toFixed(2)} / {telemetry.loadAvg5m.toFixed(2)}
-                      </div>
+                      </span>
                     </div>
                   </div>
                 ) : vpsSnap.isLoadingStatus ? (
@@ -2252,29 +2167,50 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               </button>
             </div>
 
-            {vpsSnap.status?.logs && vpsSnap.status.logs.length > 0 ? (
-              <div className="space-y-1.5">
-                {vpsSnap.status.logs.slice(0, 20).map((log, idx) => (
-                  <div
-                    key={`${log.ts}_${idx}`}
-                    className="fintech-subcard rounded-xl px-3 py-2 flex items-start justify-between gap-2.5 text-[10.5px] font-mono-num"
-                  >
-                    <span
-                      className={`leading-snug break-words min-w-0 flex-1 ${
-                        log.level === 'error'
-                          ? 'text-[#e11d48] dark:text-[#fb7185]'
-                          : 'text-[#131722] dark:text-[#e5e5e5]'
-                      }`}
+            {vpsSnap.status?.logs && vpsSnap.status.logs.length > 0 ? (() => {
+              const collapsedLogs: Array<{ ts: number; level: string; message: string; count: number }> = [];
+              for (const entry of vpsSnap.status.logs) {
+                const msg = String(entry.message || '').trim();
+                const lvl = String(entry.level || 'info');
+                const prev = collapsedLogs[collapsedLogs.length - 1];
+                if (prev && prev.level === lvl && prev.message === msg) {
+                  prev.count += 1;
+                } else {
+                  collapsedLogs.push({ ts: entry.ts, level: lvl, message: msg, count: 1 });
+                }
+                if (collapsedLogs.length >= 25) break;
+              }
+              return (
+                <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-0.5">
+                  {collapsedLogs.map((log, idx) => (
+                    <div
+                      key={`${log.ts}_${idx}`}
+                      className="fintech-subcard rounded-xl px-3 py-2 flex items-center justify-between gap-2.5 text-[10.5px] font-mono-num"
                     >
-                      {log.message}
-                    </span>
-                    <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] shrink-0 tabular-nums pt-0.5">
-                      {formatLogTime(log.ts)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : vpsSnap.isLoadingStatus ? (
+                      <span
+                        className={`leading-snug break-words min-w-0 flex-1 ${
+                          log.level === 'error'
+                            ? 'text-[#e11d48] dark:text-[#fb7185]'
+                            : 'text-[#131722] dark:text-[#e5e5e5]'
+                        }`}
+                      >
+                        {log.message}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {log.count > 1 && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#ea580c]/12 text-[#c2410c] dark:text-[#fb923c] text-[9px] font-bold tabular-nums leading-none">
+                            ×{log.count}
+                          </span>
+                        )}
+                        <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] tabular-nums whitespace-nowrap">
+                          {formatLogTime(log.ts)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })() : vpsSnap.isLoadingStatus ? (
               <div aria-busy="true" aria-label="Memuat log aktivitas VPS" className="space-y-1.5">
                 {[0, 1, 2, 3].map((i) => (
                   <div key={i} className="fintech-subcard rounded-xl px-3 py-2.5 flex items-center justify-between gap-3">
