@@ -644,7 +644,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         if (isAtBottomRef.current) {
           const el = scrollContainerRef.current;
           if (el) {
-            el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
+            el.scrollTo({ top: 0, behavior: 'auto' });
           }
           markActiveChannelRead();
         }
@@ -1232,7 +1232,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     const el = scrollContainerRef.current;
     if (!el) return;
     el.scrollTo({
-      top: el.scrollHeight,
+      top: 0,
       behavior: smooth ? 'smooth' : 'auto',
     });
     isAtBottomRef.current = true;
@@ -1245,11 +1245,10 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   const handleScroll = useCallback(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = dist < 72;
-    isAtBottomRef.current = nearBottom;
-    setShowScrollBottom(!nearBottom);
-    if (nearBottom && isActiveRef.current) {
+    const nearTop = el.scrollTop < 120;
+    isAtBottomRef.current = nearTop;
+    setShowScrollBottom(!nearTop);
+    if (nearTop && isActiveRef.current) {
       markActiveChannelRead();
     }
   }, [markActiveChannelRead]);
@@ -1777,12 +1776,15 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     };
   }, [isActive, activeChannelId, secondaryChannelId, syncRoomFromServer, syncSecondaryRoomFromServer]);
 
-  // Auto-scroll when new messages arrive and user is near bottom
+  // Keep feed anchored cleanly at top (newest posts first) when user opens/views feed
   useEffect(() => {
     if (isActive && isAtBottomRef.current) {
-      requestAnimationFrame(() => scrollToBottom(true));
+      const el = scrollContainerRef.current;
+      if (el && el.scrollTop < 120 && activeCommunityTabRef.current !== 'announcements') {
+        markActiveChannelRead();
+      }
     }
-  }, [messages.length, isActive, scrollToBottom]);
+  }, [messages.length, isActive, markActiveChannelRead]);
 
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -3218,7 +3220,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       : "KOTAK MASUK"
                     : activeCommunityTab === "announcements"
                       ? "RESMI MASTERFX"
-                      : "X · KOMUNITAS"}
+                      : "MASTERFX"}
               </span>
               <h1 className="text-[13px] sm:text-sm font-black tracking-tight uppercase leading-tight truncate text-[#131722] dark:text-white">
                 {activeThreadPost
@@ -3299,7 +3301,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
       {showDmView ? (
         <div className="flex-1 min-h-0 flex flex-col pt-[calc(64px+max(8px,env(safe-area-inset-top,8px)))]">
-          <div className="shrink-0 max-w-2xl mx-auto w-full border-b border-neutral-200/80 dark:border-[#222631] grid grid-cols-4 select-none">
+          <div className="shrink-0 max-w-2xl mx-auto w-full border-b border-neutral-200/80 dark:border-[#222631] flex items-center justify-between px-1 select-none">
             {[
               { id: "for-you", label: "Untuk Anda", active: false },
               { id: "following", label: "Mengikuti", active: false },
@@ -3319,15 +3321,15 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     setFeedFilter(t.id === "following" ? "following" : "for-you");
                   }
                 }}
-                className={`relative h-11 px-1 flex items-center justify-center text-[12.5px] sm:text-[13.5px] transition-colors cursor-pointer ${
+                className={`relative flex-auto h-11 px-2 flex items-center justify-center text-[12px] sm:text-[13.5px] whitespace-nowrap transition-colors cursor-pointer ${
                   t.active
                     ? "font-extrabold text-[#131722] dark:text-white"
                     : "font-medium text-neutral-500 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-[#1a1e29]"
                 }`}
               >
-                <span className="truncate">{t.label}</span>
+                <span>{t.label}</span>
                 {t.active && (
-                  <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-12 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+                  <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-10 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
                 )}
               </button>
             ))}
@@ -3439,7 +3441,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 <div
                   role="tablist"
                   aria-label="Saluran Komunitas"
-                  className="border-b border-neutral-200/80 dark:border-[#222631] grid grid-cols-4 select-none bg-white dark:bg-[#131722]"
+                  className="border-b border-neutral-200/80 dark:border-[#222631] flex items-center justify-between px-1 select-none bg-white dark:bg-[#131722]"
                 >
                   <button
                     id="btn_community_tab_public"
@@ -3450,20 +3452,20 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       handleSelectCommunityTab("public");
                       setFeedFilter("for-you");
                     }}
-                    className={`relative h-11 px-1 flex items-center justify-center gap-1 text-[12.5px] sm:text-[13.5px] cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] transition-colors ${
+                    className={`relative flex-auto h-11 px-2 flex items-center justify-center gap-1 text-[12px] sm:text-[13.5px] whitespace-nowrap cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] transition-colors ${
                       activeCommunityTab === "public" && feedFilter === "for-you"
                         ? "font-extrabold text-[#131722] dark:text-white"
                         : "font-medium text-neutral-500 dark:text-neutral-400"
                     }`}
                   >
-                    <span className="truncate">Untuk Anda</span>
+                    <span>Untuk Anda</span>
                     {unreadSnapshot.publicUnreadCount > 0 && (
                       <span className="min-w-[15px] h-[15px] px-1 rounded-full bg-[#ea580c] text-white text-[9px] font-mono-num font-black inline-flex items-center justify-center">
                         {unreadSnapshot.publicUnreadCount > 99 ? "99+" : unreadSnapshot.publicUnreadCount}
                       </span>
                     )}
                     {activeCommunityTab === "public" && feedFilter === "for-you" && (
-                      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+                      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-12 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
                     )}
                   </button>
 
@@ -3475,15 +3477,15 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       handleSelectCommunityTab("public");
                       setFeedFilter("following");
                     }}
-                    className={`relative h-11 px-1 flex items-center justify-center text-[12.5px] sm:text-[13.5px] cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] transition-colors ${
+                    className={`relative flex-auto h-11 px-2 flex items-center justify-center text-[12px] sm:text-[13.5px] whitespace-nowrap cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] transition-colors ${
                       activeCommunityTab === "public" && feedFilter === "following"
                         ? "font-extrabold text-[#131722] dark:text-white"
                         : "font-medium text-neutral-500 dark:text-neutral-400"
                     }`}
                   >
-                    <span className="truncate">Mengikuti</span>
+                    <span>Mengikuti</span>
                     {activeCommunityTab === "public" && feedFilter === "following" && (
-                      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+                      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-12 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
                     )}
                   </button>
 
@@ -3493,13 +3495,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     role="tab"
                     aria-selected={activeCommunityTab === "announcements"}
                     onClick={() => handleSelectCommunityTab("announcements")}
-                    className={`relative h-11 px-1 flex items-center justify-center gap-1 text-[12.5px] sm:text-[13.5px] cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] transition-colors ${
+                    className={`relative flex-auto h-11 px-2 flex items-center justify-center gap-1 text-[12px] sm:text-[13.5px] whitespace-nowrap cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] transition-colors ${
                       activeCommunityTab === "announcements"
                         ? "font-extrabold text-[#131722] dark:text-white"
                         : "font-medium text-neutral-500 dark:text-neutral-400"
                     }`}
                   >
-                    <span className="truncate">Pengumuman</span>
+                    <span>Pengumuman</span>
                     {unreadSnapshot.announcementsUnreadCount > 0 && (
                       <span className="min-w-[15px] h-[15px] px-1 rounded-full bg-[#ea580c] text-white text-[9px] font-mono-num font-black inline-flex items-center justify-center">
                         {unreadSnapshot.announcementsUnreadCount > 99
@@ -3508,7 +3510,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       </span>
                     )}
                     {activeCommunityTab === "announcements" && (
-                      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-16 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
+                      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
                     )}
                   </button>
 
@@ -3521,9 +3523,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       setShowDmView(true);
                       setErrorBanner(null);
                     }}
-                    className="relative h-11 px-1 flex items-center justify-center text-[12.5px] sm:text-[13.5px] font-medium text-neutral-500 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-[#1a1e29] cursor-pointer transition-colors"
+                    className="relative flex-auto h-11 px-2 flex items-center justify-center text-[12px] sm:text-[13.5px] whitespace-nowrap font-medium text-neutral-500 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-[#1a1e29] cursor-pointer transition-colors"
                   >
-                    <span className="truncate">Pesan</span>
+                    <span>Pesan</span>
                   </button>
                 </div>
 
@@ -3606,30 +3608,28 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         </div>
       )}
 
+      {/* Symmetrical Centered Floating Action Stack (Scroll Arrows + Compose FAB) */}
       {!showDmView && (
-        <FloatingScrollButtons
-          containerRef={scrollContainerRef}
-          idPrefix="community"
-          bottomOffset={
-            canComposeInCurrentView
-              ? "calc(140px + env(safe-area-inset-bottom, 0px))"
-              : "calc(76px + env(safe-area-inset-bottom, 0px))"
-          }
-          isActive={isActive}
-        />
-      )}
-
-      {canComposeInCurrentView && (
-        <button
-          id="btn_community_compose_fab"
-          type="button"
-          onClick={() => setComposerModal({ mode: "post" })}
-          aria-label="Buat postingan baru"
-          title="Buat postingan baru"
-          className="fixed right-4 sm:right-6 bottom-[calc(76px+env(safe-area-inset-bottom,0px))] z-30 w-13 h-13 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white shadow-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
-        >
-          <Feather className="w-[22px] h-[22px]" />
-        </button>
+        <div className="pointer-events-none fixed right-4 sm:right-6 bottom-[calc(76px+env(safe-area-inset-bottom,0px))] z-30 flex flex-col items-center gap-2.5">
+          <FloatingScrollButtons
+            containerRef={scrollContainerRef}
+            idPrefix="community"
+            isActive={isActive}
+            embedded
+          />
+          {canComposeInCurrentView && (
+            <button
+              id="btn_community_compose_fab"
+              type="button"
+              onClick={() => setComposerModal({ mode: "post" })}
+              aria-label="Buat postingan baru"
+              title="Buat postingan baru"
+              className="pointer-events-auto w-13 h-13 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white shadow-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+            >
+              <Feather className="w-[22px] h-[22px]" />
+            </button>
+          )}
+        </div>
       )}
 
       {user && (

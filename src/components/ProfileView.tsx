@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   BadgeCheck,
+  Bookmark,
   Calendar,
   Camera,
   CheckCircle2,
-  ChevronLeft,
   ChevronRight,
   Feather,
   Globe,
@@ -15,6 +16,7 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  Menu,
   Moon,
   Server,
   Settings,
@@ -224,7 +226,7 @@ interface ProfileViewProps {
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
-  onBack,
+  onBack: _onBack,
   onNavigate,
   appTheme,
   onToggleAppTheme,
@@ -233,6 +235,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadUserPreferences());
   const [viewMode, setViewMode] = useState<'overview' | 'edit'>('overview');
   const [activeTab, setActiveTab] = useState<ProfileTabId>('posts');
+  const [showNavMenu, setShowNavMenu] = useState(false);
   const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<{
     src: string;
@@ -307,6 +310,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
     return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
   }, []);
+
+  useEffect(() => {
+    if (!showNavMenu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowNavMenu(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showNavMenu]);
 
   useEffect(() => {
     const unsubActive = subscribeActiveIframeServer(() => {
@@ -428,7 +440,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     showToast(value === 'en' ? 'Preference saved.' : 'Preferensi disimpan.');
   };
 
-  const openEditPage = () => {
+  const openEditPage = (options?: { openSecurity?: boolean }) => {
     if (!user) return;
     setProfileName(user.fullName || '');
     setProfileBio(user.bio || '');
@@ -439,7 +451,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setSaveError(null);
     setCurrentPassword('');
     setNewPassword('');
-    setShowPasswordCard(false);
+    setShowPasswordCard(Boolean(options?.openSecurity));
     setViewMode('edit');
   };
 
@@ -1169,10 +1181,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     );
   }
 
-  // OVERVIEW MODE (MasterFX Floating Split-Capsule Header + X.com Profile)
+  // OVERVIEW MODE (MasterFX Floating Split-Capsule Header + Detached Navigation Menu)
   const displayName = user?.fullName || user?.username || 'MasterFX Trader';
   const usernameHandle = user?.username || 'trader';
-  const totalPostsCount = feedPosts.length + feedReplies.length;
   const activeFeedList =
     activeTab === 'posts'
       ? orderedPosts
@@ -1189,78 +1200,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* MasterFX Signature Floating Split-Capsule Header */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-3xl mx-auto w-full flex items-center justify-between gap-2">
-          {/* Left Capsule */}
+          {/* Left Capsule: Menu Title Only (No Back Arrow, No Account Name) */}
           <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={onBack}
-              aria-label={isEnUi ? 'Back to Chart' : 'Kembali ke Chart'}
-              className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
+            <div className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center shrink-0">
+              <UserIcon className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
+            </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-1 min-w-0">
-                <h1 className="text-[13px] sm:text-sm font-black uppercase tracking-tight leading-tight truncate text-[#131722] dark:text-white">
-                  {user ? displayName : isEnUi ? 'Profile' : 'Profil'}
-                </h1>
-                {isAdmin && (
-                  <BadgeCheck className="w-3.5 h-3.5 text-[#1d9bf0] shrink-0 fill-[#1d9bf0]/15" />
-                )}
-              </div>
-              <p className="text-[10px] font-mono-num text-[#ea580c] dark:text-[#fb923c] font-bold leading-none mt-0.5 truncate">
-                {user
-                  ? `${totalPostsCount} ${isEnUi ? 'POSTS' : 'POSTINGAN'}`
-                  : isEnUi
-                    ? 'MASTERFX ACCOUNT'
-                    : 'AKUN MASTERFX'}
-              </p>
+              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5">
+                MASTERFX
+              </span>
+              <h1 className="text-[13.5px] sm:text-sm font-black uppercase tracking-tight leading-tight truncate text-[#131722] dark:text-white">
+                {isEnUi ? 'PROFILE' : 'PROFIL'}
+              </h1>
             </div>
           </div>
 
-          {/* Right Capsule (all header actions consolidated in one clean pill) */}
-          <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-[5px] flex items-center gap-1">
+          {/* Right Capsule: Single Hamburger Navigation Trigger */}
+          <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-[5px] flex items-center">
             <button
+              id="btn_profile_hamburger_menu"
               type="button"
-              onClick={onToggleAppTheme}
-              aria-label={isEnUi ? 'Toggle theme' : 'Ganti tema'}
-              title={
-                appTheme === 'dark'
-                  ? isEnUi
-                    ? 'Light mode'
-                    : 'Mode terang'
-                  : isEnUi
-                    ? 'Dark mode'
-                    : 'Mode gelap'
-              }
+              onClick={() => setShowNavMenu(true)}
+              aria-label={isEnUi ? 'Open navigation menu' : 'Buka menu navigasi'}
+              aria-expanded={showNavMenu}
+              title={isEnUi ? 'Menu' : 'Menu'}
               className="w-[38px] h-[38px] rounded-full flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer active:scale-95"
             >
-              {appTheme === 'dark' ? (
-                <Sun className="w-[17px] h-[17px]" />
-              ) : (
-                <Moon className="w-[17px] h-[17px]" />
-              )}
+              <Menu className="w-[18px] h-[18px]" />
             </button>
-            <button
-              type="button"
-              onClick={() => setShowSettingsSheet(true)}
-              aria-label={isEnUi ? 'Server & Language Settings' : 'Pengaturan Server & Bahasa'}
-              title={isEnUi ? 'Server & Language' : 'Server & Bahasa'}
-              className="w-[38px] h-[38px] rounded-full flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer active:scale-95"
-            >
-              <Settings className="w-[17px] h-[17px]" />
-            </button>
-            {user && (
-              <button
-                type="button"
-                onClick={() => void logout()}
-                aria-label={isEnUi ? 'Log out' : 'Keluar'}
-                title={isEnUi ? 'Log out' : 'Keluar'}
-                className="w-[38px] h-[38px] rounded-full flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer active:scale-95"
-              >
-                <LogOut className="w-[16.5px] h-[16.5px]" />
-              </button>
-            )}
           </div>
         </div>
       </header>
@@ -1329,7 +1296,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={openEditPage}
+                  onClick={() => openEditPage()}
                   className="h-9 px-4.5 mb-0.5 rounded-full border border-neutral-300 dark:border-[#3b4152] bg-white dark:bg-[#131722] hover:bg-neutral-50 dark:hover:bg-[#1e222d] text-[13.5px] font-bold text-[#131722] dark:text-white transition-colors cursor-pointer"
                 >
                   {isEnUi ? 'Edit profile' : 'Edit profil'}
@@ -1362,7 +1329,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={openEditPage}
+                    onClick={() => openEditPage()}
                     className="mt-2 text-[13.5px] text-neutral-400 dark:text-neutral-500 hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors cursor-pointer"
                   >
                     {isEnUi
@@ -1423,24 +1390,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </span>
                   </button>
                 </div>
-
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('admin')}
-                    className="mt-3.5 w-full h-10 px-4 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-[13.5px] font-bold flex items-center justify-between transition-colors cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4" />
-                      {isEnUi ? 'Open Admin Console' : 'Buka Panel Admin'}
-                    </span>
-                    <ChevronRight className="w-4 h-4 opacity-90" />
-                  </button>
-                )}
               </div>
 
-              {/* Sticky 5-Tab Bar (X.com Exact Rhythm + Private Bookmarks) */}
-              <div className="sticky top-0 z-20 bg-white/95 dark:bg-[#131722]/95 backdrop-blur-md border-b border-neutral-200/80 dark:border-[#222631] flex items-center overflow-x-auto no-scrollbar select-none">
+              {/* Sticky 5-Tab Bar (Evenly Spaced Without Clipping) */}
+              <div className="sticky top-0 z-20 bg-white/95 dark:bg-[#131722]/95 backdrop-blur-md border-b border-neutral-200/80 dark:border-[#222631] flex items-center justify-between px-1 overflow-x-auto no-scrollbar select-none">
                 {(
                   [
                     { id: 'posts', label: isEnUi ? 'Posts' : 'Postingan' },
@@ -1456,7 +1409,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       key={tab.id}
                       type="button"
                       onClick={() => setActiveTab(tab.id)}
-                      className={`relative flex-1 min-w-[74px] h-12 px-2 flex items-center justify-center text-[13px] sm:text-[13.5px] whitespace-nowrap transition-colors cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] ${
+                      className={`relative flex-auto h-11 px-1.5 sm:px-2.5 flex items-center justify-center text-[12px] sm:text-[13.5px] whitespace-nowrap transition-colors cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] ${
                         isActive
                           ? 'font-extrabold text-[#131722] dark:text-white'
                           : 'font-medium text-neutral-500 dark:text-neutral-400'
@@ -1466,7 +1419,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       {isActive && (
                         <span
                           aria-hidden="true"
-                          className="absolute bottom-0 left-1/2 -translate-x-1/2 w-12 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]"
+                          className="absolute bottom-0 left-1/2 -translate-x-1/2 w-10 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]"
                         />
                       )}
                     </button>
@@ -1575,30 +1528,318 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       </main>
 
-      {/* Scroll Buttons Stacked Cleanly Above Single Compose FAB */}
-      <FloatingScrollButtons
-        containerRef={mainScrollRef}
-        idPrefix="profile"
-        bottomOffset={
-          user
-            ? 'calc(140px + env(safe-area-inset-bottom, 0px))'
-            : 'calc(76px + env(safe-area-inset-bottom, 0px))'
-        }
-      />
+      {/* Symmetrical Floating Stack: Scroll Buttons Perfectly Centered Above Compose FAB */}
+      <div className="pointer-events-none fixed right-4 sm:right-6 bottom-[calc(76px+env(safe-area-inset-bottom,0px))] z-30 flex flex-col items-center gap-2.5">
+        <FloatingScrollButtons containerRef={mainScrollRef} idPrefix="profile" embedded />
+        {user && (
+          <button
+            id="btn_profile_compose_fab"
+            type="button"
+            onClick={() => setComposerModal({ mode: 'post' })}
+            aria-label={isEnUi ? 'New post' : 'Buat postingan baru'}
+            title={isEnUi ? 'New post' : 'Buat postingan'}
+            className="pointer-events-auto w-13 h-13 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white shadow-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+          >
+            <Feather className="w-[22px] h-[22px]" />
+          </button>
+        )}
+      </div>
 
-      {/* Single Floating X.com Compose Post FAB */}
-      {user && (
-        <button
-          id="btn_profile_compose_fab"
-          type="button"
-          onClick={() => setComposerModal({ mode: 'post' })}
-          aria-label={isEnUi ? 'New post' : 'Buat postingan baru'}
-          title={isEnUi ? 'New post' : 'Buat postingan'}
-          className="fixed right-4 sm:right-6 bottom-[calc(76px+env(safe-area-inset-bottom,0px))] z-30 w-13 h-13 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white shadow-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
-        >
-          <Feather className="w-[22px] h-[22px]" />
-        </button>
-      )}
+      {/* Detached Floating Hamburger Navigation Menu (Centered with Margins on All Sides) */}
+      <AnimatePresence>
+        {showNavMenu && (
+          <motion.div
+            key="profile_nav_backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setShowNavMenu(false)}
+            className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[3px] flex items-center justify-center p-5 sm:p-8"
+          >
+            <motion.nav
+              key="profile_nav_card"
+              role="dialog"
+              aria-modal="true"
+              aria-label={isEnUi ? 'Account navigation menu' : 'Menu navigasi akun'}
+              initial={{ opacity: 0, scale: 0.86 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[360px] max-h-[calc(100dvh-48px)] overflow-y-auto rounded-3xl bg-white dark:bg-[#161a24] border border-neutral-200/90 dark:border-[#2a2e39] shadow-[0_24px_64px_rgba(0,0,0,0.28)]"
+            >
+              {/* Top Identity Header */}
+              <div className="p-5 pb-4 border-b border-neutral-100 dark:border-[#222631]">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {user ? (
+                      <UserAvatar
+                        src={user.avatarUrl}
+                        name={displayName}
+                        seed={user.id}
+                        size="lg"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-full bg-orange-50 dark:bg-orange-500/15 border border-orange-200/70 dark:border-orange-500/30 flex items-center justify-center shrink-0">
+                        <UserIcon className="w-5 h-5 text-[#ea580c] dark:text-[#fb923c]" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <p className="text-[15.5px] font-extrabold text-[#131722] dark:text-white truncate">
+                          {user ? displayName : isEnUi ? 'MasterFX Account' : 'Akun MasterFX'}
+                        </p>
+                        {isAdmin && (
+                          <BadgeCheck className="w-4 h-4 text-[#1d9bf0] shrink-0 fill-[#1d9bf0]/15" />
+                        )}
+                      </div>
+                      <p className="text-[12.5px] text-neutral-500 dark:text-neutral-400 truncate">
+                        {user ? `@${usernameHandle}` : isEnUi ? 'Not signed in' : 'Belum masuk'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowNavMenu(false)}
+                    aria-label={isEnUi ? 'Close menu' : 'Tutup menu'}
+                    className="w-8 h-8 rounded-full bg-neutral-100 dark:bg-[#222735] hover:bg-neutral-200 dark:hover:bg-[#2d3344] text-neutral-600 dark:text-neutral-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {user && (
+                  <div className="mt-3.5 flex items-center gap-4 text-[13px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNavMenu(false);
+                        void openFollowGraph('following');
+                      }}
+                      className="hover:underline cursor-pointer"
+                    >
+                      <strong className="font-extrabold font-mono-num text-[#131722] dark:text-white">
+                        {followingCount.toLocaleString('id-ID')}
+                      </strong>{' '}
+                      <span className="text-neutral-500 dark:text-neutral-400">
+                        {isEnUi ? 'Following' : 'Mengikuti'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNavMenu(false);
+                        void openFollowGraph('followers');
+                      }}
+                      className="hover:underline cursor-pointer"
+                    >
+                      <strong className="font-extrabold font-mono-num text-[#131722] dark:text-white">
+                        {followersCount.toLocaleString('id-ID')}
+                      </strong>{' '}
+                      <span className="text-neutral-500 dark:text-neutral-400">
+                        {isEnUi ? 'Followers' : 'Pengikut'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Navigation Items */}
+              <div className="p-2.5 space-y-1">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNavMenu(false);
+                      onNavigate('admin');
+                    }}
+                    className="w-full px-3.5 py-3 rounded-2xl bg-gradient-to-r from-[#ea580c]/10 via-[#ea580c]/5 to-transparent dark:from-[#fb923c]/15 dark:via-[#fb923c]/5 border border-[#ea580c]/20 dark:border-[#fb923c]/25 hover:border-[#ea580c]/45 flex items-center gap-3 text-left transition-all cursor-pointer mb-1.5"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-[#ea580c] text-white flex items-center justify-center shrink-0 shadow-sm">
+                      <ShieldCheck className="w-4.5 h-4.5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[13.5px] font-extrabold text-[#131722] dark:text-white truncate">
+                          {isEnUi ? 'Admin Console' : 'Panel Admin'}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#ea580c]/15 text-[#ea580c] dark:text-[#fb923c] text-[9.5px] font-bold uppercase tracking-wider shrink-0">
+                          Admin
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-neutral-500 dark:text-neutral-400 truncate">
+                        {isEnUi ? 'Manage users, signals & system' : 'Kelola pengguna, sinyal & sistem'}
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
+                  </button>
+                )}
+
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNavMenu(false);
+                      openEditPage();
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-2xl hover:bg-neutral-100/90 dark:hover:bg-[#1f2433] flex items-center gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#222735] text-[#131722] dark:text-neutral-200 flex items-center justify-center shrink-0">
+                      <UserIcon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[13.5px] font-bold text-[#131722] dark:text-white block">
+                        {isEnUi ? 'Edit Profile' : 'Edit Profil'}
+                      </span>
+                      <span className="text-[11.5px] text-neutral-500 dark:text-neutral-400 block truncate">
+                        {isEnUi ? 'Photo, banner, bio & links' : 'Foto, latar, bio & tautan'}
+                      </span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                  </button>
+                )}
+
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNavMenu(false);
+                      setActiveTab('bookmarks');
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-2xl hover:bg-neutral-100/90 dark:hover:bg-[#1f2433] flex items-center gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#222735] text-[#131722] dark:text-neutral-200 flex items-center justify-center shrink-0">
+                      <Bookmark className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[13.5px] font-bold text-[#131722] dark:text-white block">
+                        {isEnUi ? 'Bookmarks' : 'Marka Tersimpan'}
+                      </span>
+                      <span className="text-[11.5px] text-neutral-500 dark:text-neutral-400 block truncate">
+                        {isEnUi
+                          ? `${feedBookmarks.length} saved posts`
+                          : `${feedBookmarks.length} postingan tersimpan`}
+                      </span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNavMenu(false);
+                    setShowSettingsSheet(true);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-2xl hover:bg-neutral-100/90 dark:hover:bg-[#1f2433] flex items-center gap-3 text-left transition-colors cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#222735] text-[#131722] dark:text-neutral-200 flex items-center justify-center shrink-0">
+                    <Settings className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[13.5px] font-bold text-[#131722] dark:text-white block">
+                      {isEnUi ? 'Server & Language' : 'Server & Bahasa'}
+                    </span>
+                    <span className="text-[11.5px] text-neutral-500 dark:text-neutral-400 block truncate">
+                      {activeServerLabel} · {prefs.language.toUpperCase()}
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleAppTheme}
+                  className="w-full px-3.5 py-2.5 rounded-2xl hover:bg-neutral-100/90 dark:hover:bg-[#1f2433] flex items-center gap-3 text-left transition-colors cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#222735] text-[#131722] dark:text-neutral-200 flex items-center justify-center shrink-0">
+                    {appTheme === 'dark' ? (
+                      <Sun className="w-4 h-4 text-amber-400" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-indigo-500" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[13.5px] font-bold text-[#131722] dark:text-white block">
+                      {isEnUi ? 'Appearance' : 'Tampilan'}
+                    </span>
+                    <span className="text-[11.5px] text-neutral-500 dark:text-neutral-400 block truncate">
+                      {appTheme === 'dark'
+                        ? isEnUi
+                          ? 'Dark mode'
+                          : 'Mode gelap'
+                        : isEnUi
+                          ? 'Light mode'
+                          : 'Mode terang'}
+                    </span>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-neutral-100 dark:bg-[#222735] text-[11px] font-bold text-[#131722] dark:text-neutral-200 shrink-0">
+                    {appTheme === 'dark' ? (isEnUi ? 'Dark' : 'Gelap') : isEnUi ? 'Light' : 'Terang'}
+                  </span>
+                </button>
+
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNavMenu(false);
+                      openEditPage({ openSecurity: true });
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-2xl hover:bg-neutral-100/90 dark:hover:bg-[#1f2433] flex items-center gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#222735] text-[#131722] dark:text-neutral-200 flex items-center justify-center shrink-0">
+                      <KeyRound className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[13.5px] font-bold text-[#131722] dark:text-white block">
+                        {isEnUi ? 'Security & Password' : 'Keamanan & Password'}
+                      </span>
+                      <span className="text-[11.5px] text-neutral-500 dark:text-neutral-400 block truncate">
+                        {isEnUi ? 'Update account password' : 'Ubah kata sandi akun'}
+                      </span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                  </button>
+                )}
+              </div>
+
+              {/* Bottom Action (Logout or Sign In) */}
+              <div className="p-2.5 pt-1.5 border-t border-neutral-100 dark:border-[#222631]">
+                {user ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNavMenu(false);
+                      void logout();
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-2xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/40 flex items-center justify-center shrink-0">
+                      <LogOut className="w-4 h-4" />
+                    </div>
+                    <span className="text-[13.5px] font-bold flex-1">
+                      {isEnUi ? 'Log out' : 'Keluar'}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNavMenu(false);
+                      onNavigate('account');
+                    }}
+                    className="w-full h-11 rounded-2xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-[13.5px] font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <UserIcon className="w-4 h-4" />
+                    {isEnUi ? 'Sign In / Register' : 'Masuk / Daftar'}
+                  </button>
+                )}
+              </div>
+            </motion.nav>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Shared X.com Composer Modal */}
       {user && (
