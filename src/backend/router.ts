@@ -132,6 +132,7 @@ import {
   handleSendTestNotification,
 } from './routes/notifications';
 import {
+  handleAdminUpdatePayqrisSupport,
   handlePayqrisCancelInvoice,
   handlePayqrisCreateInvoice,
   handlePayqrisInvoiceStatus,
@@ -357,6 +358,15 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   }
   if (pathname === '/api/admin/database/schema-sql' && method === 'GET') {
     return handleAdminDatabaseSchemaSql(req, env);
+  }
+  if (
+    pathname.startsWith('/api/admin/payqris/supports/') &&
+    (method === 'PATCH' || method === 'PUT')
+  ) {
+    const invoiceId = decodeURIComponent(
+      pathname.slice('/api/admin/payqris/supports/'.length)
+    );
+    return handleAdminUpdatePayqrisSupport(req, env, invoiceId);
   }
 
   // MasterFX Official Social Links Management

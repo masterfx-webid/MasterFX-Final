@@ -7,11 +7,18 @@ import {
   jsonResponse,
 } from '../utils';
 import {
+  getEffectivePayqrisApiKey,
   getEffectivePayqrisWebhookSecret,
   handleVpsShopPaymentWebhookUpdate,
 } from './vpsShop';
-import { getAuthenticatedUserDetailed } from '../services/authService';
+import {
+  getAuthenticatedUserDetailed,
+  getClientIp,
+  isTrustedMutationRequest,
+  logAudit,
+} from '../services/authService';
 import { runMysqlOperation } from '../db/mysqlClient';
+import { isFullAdminRole } from '../../types/auth';
 
 const PAYQRIS_ORIGIN = 'https://payqris.id';
 const PAYQRIS_API_BASE = `${PAYQRIS_ORIGIN}/api/v1`;
@@ -140,6 +147,20 @@ function getEnvVar(name: string, env?: Env): string {
     // ignore in Workers
   }
   return '';
+}
+
+function getPayqrisKv(env?: Env) {
+  return env?.PAYQRIS_KV || env?.AUTH_KV || env?.COMMUNITY_KV || null;
+}
+
+async function resolvePayqrisApiKey(env?: Env): Promise<string> {
+  const fromEnv = getEnvVar('PAYQRIS_API_KEY', env);
+  if (fromEnv) return fromEnv;
+  try {
+    return await getEffectivePayqrisApiKey(env);
+  } catch {
+    return '';
+  }
 }
 
 function normalizeDeployOrigin(raw?: string | null): string | null {
@@ -632,10 +653,11 @@ async function ensureLedgerLoaded(env?: Env): Promise<void> {
     // Do not permanently latch if DB read fails transiently
   }
 
-  if (!ledgerLoadedFromStorage) {
+  if (!loadedFromMysql) {
     try {
-      if (env?.PAYQRIS_KV && typeof env.PAYQRIS_KV.get === 'function') {
-        const kvRaw = await env.PAYQRIS_KV.get(PAYQRIS_KV_KEY, 'json');
+      const kv = getPayqrisKv(env);
+      if (kv && typeof kv.get === 'function') {
+        const kvRaw = await kv.get(PAYQRIS_KV_KEY, 'json');
         mergeLedgerStateIntoMemory(hydrateLedgerObject(kvRaw));
       }
     } catch {
@@ -660,6 +682,8 @@ async function ensureLedgerLoaded(env?: Env): Promise<void> {
 
   if (loadedFromMysql || !ledgerLoadedFromStorage) {
     ledgerLoadedFromStorage = true;
+    ledgerLoadedAtMs = Date.now();
+  } else {
     ledgerLoadedAtMs = Date.now();
   }
 }
@@ -686,8 +710,9 @@ async function persistLedger(env?: Env): Promise<void> {
       }
 
       try {
-        if (env?.PAYQRIS_KV && typeof env.PAYQRIS_KV.put === 'function') {
-          await env.PAYQRIS_KV.put(PAYQRIS_KV_KEY, snapshot);
+        const kv = getPayqrisKv(env);
+        if (kv && typeof kv.put === 'function') {
+          await kv.put(PAYQRIS_KV_KEY, snapshot);
         }
       } catch {
         // ignore KV write errors
@@ -921,7 +946,7 @@ function mapUpstreamInvoiceData(
 }
 
 async function runPayqrisApiSync(env?: Env): Promise<void> {
-  const apiKey = getEnvVar('PAYQRIS_API_KEY', env);
+  const apiKey = await resolvePayqrisApiKey(env);
   if (!apiKey) {
     throw new Error('PAYQRIS_API_KEY belum dikonfigurasi.');
   }
@@ -972,9 +997,10 @@ async function syncWithLock(env?: Env): Promise<void> {
 
 function buildSummaryPayload(
   env: Env | undefined,
-  options: { cacheHit: boolean; stale: boolean; syncWarning: string | null }
+  options: { cacheHit: boolean; stale: boolean; syncWarning: string | null; apiKeyConfigured?: boolean }
 ): PayqrisSummaryPayload {
-  const apiKeyConfigured = Boolean(getEnvVar('PAYQRIS_API_KEY', env));
+  const apiKeyConfigured =
+    options.apiKeyConfigured ?? Boolean(getEnvVar('PAYQRIS_API_KEY', env));
   const webhookConfigured = Boolean(getEnvVar('PAYQRIS_WEBHOOK_SECRET', env));
   const currentPeriod = getWibWeekInfo(Date.now());
 
@@ -1117,7 +1143,7 @@ export async function handlePayqrisSummary(
     }
   }
 
-  const apiKey = getEnvVar('PAYQRIS_API_KEY', env);
+  const apiKey = await resolvePayqrisApiKey(env);
   const shouldSync =
     Boolean(apiKey) &&
     (memoryLedger.lastSyncedAt === null ||
@@ -1144,7 +1170,12 @@ export async function handlePayqrisSummary(
   }
 
   const payload: PayqrisSummaryPayload = {
-    ...buildSummaryPayload(env, { cacheHit, stale, syncWarning }),
+    ...buildSummaryPayload(env, {
+      cacheHit,
+      stale,
+      syncWarning,
+      apiKeyConfigured: Boolean(apiKey),
+    }),
     configuredOrigin,
     platformOrigin,
   };
@@ -1185,7 +1216,7 @@ export async function handlePayqrisCreateInvoice(
     return errorResponse('Method not allowed', 405);
   }
 
-  const apiKey = getEnvVar('PAYQRIS_API_KEY', env);
+  const apiKey = await resolvePayqrisApiKey(env);
   if (!apiKey) {
     return errorResponse(
       'Layanan pembayaran QRIS sedang tidak tersedia. Silakan coba kembali beberapa saat lagi.',
@@ -1366,7 +1397,7 @@ export async function handlePayqrisInvoiceStatus(
     );
   }
 
-  const apiKey = getEnvVar('PAYQRIS_API_KEY', env);
+  const apiKey = await resolvePayqrisApiKey(env);
   const resolvedInvoiceId = existing?.invoiceId || invoiceIdParam;
   const resolvedReferenceId = existing?.referenceId || referenceIdParam;
 
@@ -1713,6 +1744,137 @@ export async function handlePayqrisWebhook(
       deduplicated: false,
       invoiceId: saved.invoiceId,
       status: saved.status,
+    },
+    200,
+    'no-store'
+  );
+}
+
+/**
+ * Admin-only endpoint to update donor attribution (name, @username, message)
+ * on a stored PayQRIS donation record — useful for historical invoices created
+ * before account attribution tracking was added.
+ */
+export async function handleAdminUpdatePayqrisSupport(
+  req: Request,
+  env: Env | undefined,
+  rawInvoiceId: string
+): Promise<Response> {
+  if (req.method.toUpperCase() !== 'PATCH' && req.method.toUpperCase() !== 'PUT') {
+    return errorResponse('Method not allowed', 405);
+  }
+
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    return errorResponse(
+      transientError
+        ? 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.'
+        : 'Akses ditolak. Silakan masuk terlebih dahulu.',
+      transientError ? 503 : 401
+    );
+  }
+  if (!isTrustedMutationRequest(req, auth.source)) {
+    return errorResponse('Permintaan lintas origin tidak diizinkan.', 403);
+  }
+  if (!isFullAdminRole(auth.user.role)) {
+    return errorResponse('Aksi ini hanya dapat dilakukan oleh Admin atau Super Admin.', 403);
+  }
+
+  const invoiceId = sanitizePayqrisId(rawInvoiceId);
+  if (!invoiceId) {
+    return errorResponse('ID invoice tidak valid.', 400);
+  }
+
+  let body: any = null;
+  try {
+    const raw = await req.text();
+    if (raw.length > MAX_JSON_BODY_BYTES) {
+      return errorResponse('Ukuran permintaan terlalu besar.', 413);
+    }
+    body = JSON.parse(raw || '{}');
+  } catch {
+    return errorResponse('Format permintaan harus JSON valid.', 400);
+  }
+
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return errorResponse('Struktur permintaan tidak valid.', 400);
+  }
+
+  await ensureLedgerLoaded(env);
+  const existing =
+    memoryLedger.invoicesById[invoiceId] ||
+    (memoryLedger.referenceToInvoiceId[invoiceId]
+      ? memoryLedger.invoicesById[memoryLedger.referenceToInvoiceId[invoiceId]]
+      : undefined);
+
+  if (!existing) {
+    return errorResponse('Transaksi donasi tidak ditemukan.', 404);
+  }
+
+  const nextName =
+    body.supporterName !== undefined
+      ? sanitizeText(body.supporterName, 60) || 'Pendukung MasterFX'
+      : existing.supporterName;
+  const nextUsername =
+    body.supporterUsername !== undefined
+      ? sanitizeText(body.supporterUsername, 40)
+        ? sanitizeUsername(body.supporterUsername)
+        : null
+      : existing.supporterUsername;
+  if (
+    body.supporterUsername !== undefined &&
+    sanitizeText(body.supporterUsername, 40).length > 0 &&
+    !nextUsername
+  ) {
+    return errorResponse(
+      'Username tidak valid (gunakan 2–40 huruf, angka, titik, garis bawah, atau strip).',
+      400
+    );
+  }
+  const nextMessage =
+    body.supportMessage !== undefined
+      ? sanitizeOptionalText(body.supportMessage, 250)
+      : existing.supportMessage;
+
+  const updated: StoredPayqrisInvoice = {
+    ...existing,
+    supporterName: nextName,
+    supporterUsername: nextUsername,
+    supportMessage: nextMessage,
+  };
+  memoryLedger.invoicesById[updated.invoiceId] = updated;
+  await persistLedger(env);
+  await purgeEdgeCache();
+
+  await logAudit(env, {
+    actorUserId: auth.user.id,
+    actorEmail: auth.user.email,
+    action: 'payqris.support.update',
+    targetType: 'payqris_invoice',
+    targetId: updated.invoiceId,
+    details: {
+      supporterName: nextName,
+      supporterUsername: nextUsername,
+      hasMessage: Boolean(nextMessage),
+    },
+    ipAddress: getClientIp(req),
+  }).catch(() => {});
+
+  return jsonResponse(
+    {
+      ok: true,
+      support: {
+        orderId: updated.invoiceId,
+        referenceId: updated.referenceId,
+        supporterName: updated.supporterName,
+        supporterUsername: updated.supporterUsername,
+        supportMessage: updated.supportMessage,
+        amountIdr: updated.amountIdr,
+        payAmountIdr: updated.payAmountIdr,
+        netAmountIdr: updated.netAmountIdr,
+        paymentMethod: 'QRIS',
+        updatedAt: updated.paidAt || updated.updatedAt || updated.createdAt,
+      },
     },
     200,
     'no-store'

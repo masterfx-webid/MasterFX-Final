@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Megaphone,
   Menu,
+  Pencil,
   Plus,
   QrCode,
   RefreshCw,
@@ -28,7 +29,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { adminApi } from '../services/authService';
-import { fetchPayqrisSummary, type PayqrisSummaryResponse } from '../services/payqrisService';
+import {
+  fetchPayqrisSummary,
+  updatePayqrisSupportAttribution,
+  type PayqrisSummaryResponse,
+  type PayqrisSupportItem,
+} from '../services/payqrisService';
 import { adminVpsShopApi, formatIdr } from '../services/vpsShopService';
 import {
   USER_ROLES,
@@ -288,8 +294,62 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
   const [annLevel, setAnnLevel] = useState<AnnouncementLevel>('info');
   const [annRole, setAnnRole] = useState<'all' | UserRole>('all');
 
+  // Edit PayQRIS donor attribution modal
+  const [editingSupport, setEditingSupport] = useState<PayqrisSupportItem | null>(null);
+  const [editSupporterName, setEditSupporterName] = useState('');
+  const [editSupporterUsername, setEditSupporterUsername] = useState('');
+  const [editSupportMessage, setEditSupportMessage] = useState('');
+  const [savingSupport, setSavingSupport] = useState(false);
+
   const isAllowed = Boolean(user && isAdminRole(user.role));
   const isFullAdmin = Boolean(user && isFullAdminRole(user.role));
+
+  const openEditSupportModal = (item: PayqrisSupportItem) => {
+    setEditingSupport(item);
+    setEditSupporterName(
+      item.supporterName && item.supporterName !== 'Pendukung MasterFX' ? item.supporterName : ''
+    );
+    setEditSupporterUsername(item.supporterUsername || '');
+    setEditSupportMessage(item.supportMessage || '');
+  };
+
+  const handleSaveSupportEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSupport) return;
+    setSavingSupport(true);
+    try {
+      const updated = await updatePayqrisSupportAttribution(editingSupport.orderId, {
+        supporterName: editSupporterName.trim(),
+        supporterUsername: editSupporterUsername.trim().replace(/^@+/, ''),
+        supportMessage: editSupportMessage.trim(),
+      });
+      setPayqrisSummary((prev) => {
+        if (!prev) return prev;
+        const nextSupports = prev.recentSupports.map((row) =>
+          row.orderId === updated.orderId ? updated : row
+        );
+        const supporterKeys = new Set<string>();
+        for (const row of nextSupports) {
+          supporterKeys.add(
+            row.supporterUsername
+              ? `un:${row.supporterUsername.trim().toLowerCase()}`
+              : (row.supporterName || '').trim().toLowerCase() || row.orderId
+          );
+        }
+        return {
+          ...prev,
+          recentSupports: nextSupports,
+          supporterCount: supporterKeys.size,
+        };
+      });
+      setEditingSupport(null);
+      notify('Data pendonasi berhasil diperbarui.');
+    } catch (err: any) {
+      notify(err?.message || 'Gagal memperbarui data pendonasi.', 'error');
+    } finally {
+      setSavingSupport(false);
+    }
+  };
 
   useEffect(() => {
     const el = mobileTabRefs.current[section];
@@ -1195,8 +1255,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
                                 </div>
                               )}
                             </div>
-                            <div className="font-mono-num tabular-nums font-bold text-[#c2410c] dark:text-[#fb923c] whitespace-nowrap shrink-0">
-                              {formatIdr(item.payAmountIdr || item.amountIdr)}
+                            <div className="flex items-center gap-2 shrink-0">
+                              <div className="font-mono-num tabular-nums font-bold text-[#c2410c] dark:text-[#fb923c] whitespace-nowrap">
+                                {formatIdr(item.payAmountIdr || item.amountIdr)}
+                              </div>
+                              {isFullAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditSupportModal(item)}
+                                  title="Ubah nama, username, dan pesan pendonasi"
+                                  aria-label="Ubah data pendonasi"
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-neutral-500 hover:text-[#ea580c] dark:text-neutral-400 dark:hover:text-[#fb923c] hover:bg-neutral-100 dark:hover:bg-[#1e222d] transition-colors cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))
@@ -1955,6 +2028,117 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
           </div>
         </main>
       </div>
+
+      {/* Edit PayQRIS Donor Attribution Modal */}
+      {editingSupport && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-edit-support-title"
+          onClick={() => {
+            if (!savingSupport) setEditingSupport(null);
+          }}
+        >
+          <form
+            onSubmit={handleSaveSupportEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-[#181b24] border border-neutral-200 dark:border-[#2a2e39] shadow-xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3
+                  id="modal-edit-support-title"
+                  className="text-sm font-bold text-[#131722] dark:text-white"
+                >
+                  Edit Data Pendonasi
+                </h3>
+                <p className="text-[11px] font-mono-num text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">
+                  {formatIdr(editingSupport.payAmountIdr || editingSupport.amountIdr)} ·{' '}
+                  {formatShortDateTime(editingSupport.updatedAt)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingSupport(null)}
+                disabled={savingSupport}
+                aria-label="Tutup"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-500 hover:bg-neutral-100 dark:hover:bg-[#2a2e39] cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
+                  Nama Pendonasi
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={editSupporterName}
+                  onChange={(e) => setEditSupporterName(e.target.value)}
+                  placeholder="Contoh: Fikri Maulana"
+                  className="w-full h-10 px-3 rounded-xl text-sm bg-neutral-50 dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2a2e39] text-[#131722] dark:text-neutral-100 outline-none focus:border-[#ea580c] dark:focus:border-[#fb923c]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
+                  Username Akun (Opsional)
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-mono-num text-neutral-400">
+                    @
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={editSupporterUsername}
+                    onChange={(e) => setEditSupporterUsername(e.target.value.replace(/^@+/, ''))}
+                    placeholder="username"
+                    className="w-full h-10 pl-7 pr-3 rounded-xl text-sm font-mono-num bg-neutral-50 dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2a2e39] text-[#131722] dark:text-neutral-100 outline-none focus:border-[#ea580c] dark:focus:border-[#fb923c]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
+                  Pesan Dukungan (Opsional)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={250}
+                  value={editSupportMessage}
+                  onChange={(e) => setEditSupportMessage(e.target.value)}
+                  placeholder="Tulis pesan dukungan yang dikirim pendonasi"
+                  className="w-full px-3 py-2.5 rounded-xl text-sm bg-neutral-50 dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2a2e39] text-[#131722] dark:text-neutral-100 outline-none focus:border-[#ea580c] dark:focus:border-[#fb923c] resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingSupport(null)}
+                disabled={savingSupport}
+                className="h-9 px-3.5 rounded-xl text-xs font-semibold text-neutral-600 dark:text-neutral-300 border border-neutral-200 dark:border-[#2a2e39] hover:bg-neutral-50 dark:hover:bg-[#1e222d] cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingSupport}
+                className="h-9 px-4 rounded-xl text-xs font-bold text-white bg-[#ea580c] hover:bg-[#c2410c] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {savingSupport ? 'Menyimpan...' : 'Simpan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

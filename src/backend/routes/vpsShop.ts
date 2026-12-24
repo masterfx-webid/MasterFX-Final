@@ -929,6 +929,11 @@ function getEffectivePayqrisKey(env?: Env) {
   return resolveSecret(memoryState.config.payqrisApiKeyEnc, 'PAYQRIS_API_KEY', env);
 }
 
+export async function getEffectivePayqrisApiKey(env?: Env): Promise<string> {
+  await ensureStateLoaded(env);
+  return resolveSecret(memoryState.config.payqrisApiKeyEnc, 'PAYQRIS_API_KEY', env).value;
+}
+
 export async function getEffectivePayqrisWebhookSecret(env?: Env): Promise<string> {
   await ensureStateLoaded(env);
   return resolveSecret(memoryState.config.payqrisWebhookSecretEnc, 'PAYQRIS_WEBHOOK_SECRET', env).value;

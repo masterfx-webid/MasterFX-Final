@@ -594,7 +594,7 @@ export const DonationView: React.FC<DonationViewProps> = React.memo(({ onBack })
       </header>
 
       {/* Scrollable Main Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] pb-28">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 pt-[calc(68px+max(10px,env(safe-area-inset-top,10px)))] pb-28">
         <div className="max-w-2xl mx-auto w-full space-y-4">
           {step === 'overview' ? (
             <>

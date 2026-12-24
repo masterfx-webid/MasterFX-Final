@@ -194,3 +194,41 @@ export async function cancelPayqrisInvoice(invoiceId: string): Promise<PayqrisIn
   }
   return (data.invoice as PayqrisInvoice) || null;
 }
+
+export async function updatePayqrisSupportAttribution(
+  invoiceId: string,
+  payload: {
+    supporterName?: string;
+    supporterUsername?: string;
+    supportMessage?: string;
+  }
+): Promise<PayqrisSupportItem> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    'X-Requested-With': 'MasterFX',
+  };
+  if (isRunningInHostBridgeIframe()) {
+    headers['X-MFX-Bridge'] = '1';
+  }
+  const token = getAuthMemoryToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  const res = await fetch(
+    `/api/admin/payqris/supports/${encodeURIComponent(invoiceId)}`,
+    {
+      method: 'PATCH',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    }
+  );
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || data.ok !== true || !data.support) {
+    throw new Error(data?.error || 'Gagal memperbarui data pendonasi.');
+  }
+  return data.support as PayqrisSupportItem;
+}
