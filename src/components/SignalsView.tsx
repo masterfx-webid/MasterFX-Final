@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { idleScheduler } from '../utils/idleScheduler';
-import masterfxRobot104 from '../assets/images/masterfx_robot_mascot_104.png';
-import masterfxRobot156 from '../assets/images/masterfx_robot_mascot_156.png';
-import masterfxRobot208 from '../assets/images/masterfx_robot_mascot_208.png';
+import femaleRobotImg from '../assets/images/mfx_female_robot_transparent.webp';
 import {
   AutoSignalBbmaConfig,
   AutoSignalBeTriggerMode,
@@ -47,7 +45,7 @@ import { journalService, JournalLoadingState } from '../services/journalService'
 import { mtAutoTradeService, MtAutoTradeSnapshot } from '../services/mtAutoTradeService';
 import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTradeService';
 import { robotVoiceService } from '../services/robotVoiceService';
-import { AnimeRobotMasterFxButton } from './AnimeRobotMasterFxButton';
+import { FemaleRobotButton } from './FemaleRobotButton';
 import {
   areIndicatorSubConfigsEqual,
   collectStrategySymbolIds,
@@ -351,57 +349,6 @@ function formatReasonDescription(reason: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
-
-const TaperedOrbitalRing: React.FC<{
-  radius?: number;
-  maxThickness?: number;
-  durationSec?: number;
-  tone?: 'green' | 'orange';
-  className?: string;
-}> = ({ durationSec = 2.2, tone = 'green', className = '' }) => {
-  const isOrange = tone === 'orange';
-  return (
-    <div
-      aria-hidden="true"
-      className={`pointer-events-none absolute inset-0 w-full h-full ${className}`}
-      style={{ contain: 'strict' }}
-    >
-      {/* Subtle static orbital track */}
-      <span
-        className={`absolute inset-0 rounded-full border ${
-          isOrange ? 'border-[#ea580c]/20' : 'border-[#089981]/20'
-        }`}
-      />
-      {/* Pure CSS GPU-composited rotating tapered comet ring (rasterized once) */}
-      <div
-        className="mfx-orbital-ring-spinner"
-        style={{ animationDuration: `${durationSec}s` }}
-      >
-        <span
-          className={`mfx-orbital-ring-arc ${
-            isOrange ? 'mfx-orbital-ring-orange' : 'mfx-orbital-ring-green'
-          }`}
-        />
-        <span
-          className="absolute inset-0"
-          style={{ transform: 'rotate(242deg)' }}
-        >
-          <span
-            className={`absolute top-0 left-1/2 -translate-x-1/2 w-[10%] h-[10%] rounded-full flex items-center justify-center ${
-              isOrange ? 'bg-[#fb923c]' : 'bg-[#34d399]'
-            }`}
-          >
-            <span
-              className={`w-[45%] h-[45%] rounded-full ${
-                isOrange ? 'bg-[#ffedd5]' : 'bg-[#ecfdf5]'
-              }`}
-            />
-          </span>
-        </span>
-      </div>
-    </div>
-  );
-};
 
 export const SignalsView: React.FC<SignalsViewProps> = ({
   isActive,
@@ -4654,7 +4601,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         </div>
 
         <div className="flex items-center justify-center mt-0.5">
-          <AnimeRobotMasterFxButton
+          <FemaleRobotButton
             id="toggle_mt_autotrade_master"
             active={mtAutoEnabled}
             isVpsActive={isVpsRunningAuto}
@@ -7706,28 +7653,46 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     ? `Pengaturan & Strategi Bot (${activeStrategyCount} aktif)`
                     : 'Pengaturan & Strategi Bot'
               }
-              className="pointer-events-auto relative w-[52px] h-[52px] p-0 border-0 bg-transparent shadow-none flex items-center justify-center cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:outline-none"
+              className="pointer-events-auto relative w-[56px] h-[56px] p-0 border-0 bg-transparent shadow-none flex items-center justify-center cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:outline-none"
               style={{ transform: 'translate3d(0, 0, 0)', contain: 'layout style' }}
             >
-              {(mtAutoEnabled || isVpsRunningAuto) && (
-                <span className="pointer-events-none absolute -inset-1 z-0">
-                  <TaperedOrbitalRing durationSec={2.1} />
-                </span>
-              )}
               <span className="relative z-[1] block w-full h-full pointer-events-none select-none">
                 <img
-                  src={masterfxRobot156}
-                  srcSet={`${masterfxRobot104} 104w, ${masterfxRobot156} 156w, ${masterfxRobot208} 208w`}
-                  sizes="52px"
-                  width={52}
-                  height={52}
+                  src={femaleRobotImg}
+                  width={56}
+                  height={56}
                   decoding="sync"
                   alt="Pengaturan & Strategi Bot MasterFX"
-                  referrerPolicy="no-referrer"
                   className="w-full h-full object-contain select-none pointer-events-none"
                 />
-                <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-left" />
-                <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-right" />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center p-[1.5px]"
+                  style={{
+                    top: '89.2%',
+                    width: '23%',
+                    height: '23%',
+                    background: 'linear-gradient(180deg, #1e293b 0%, #334155 50%, #0f172a 100%)',
+                    boxShadow:
+                      mtAutoEnabled || isVpsRunningAuto
+                        ? '0 0 7px rgba(16, 185, 129, 0.72), inset 0 1px 2px rgba(0, 0, 0, 0.85)'
+                        : '0 0 7px rgba(239, 68, 68, 0.68), inset 0 1px 2px rgba(0, 0, 0, 0.85)',
+                  }}
+                >
+                  <span
+                    className="w-full h-full rounded-full"
+                    style={{
+                      background:
+                        mtAutoEnabled || isVpsRunningAuto
+                          ? 'radial-gradient(circle at 38% 34%, #ecfdf5 0%, #6ee7b7 30%, #10b981 65%, #047857 100%)'
+                          : 'radial-gradient(circle at 38% 34%, #fef2f2 0%, #fca5a5 28%, #ef4444 65%, #991b1b 100%)',
+                      boxShadow:
+                        mtAutoEnabled || isVpsRunningAuto
+                          ? '0 0 6px rgba(16, 185, 129, 0.9)'
+                          : '0 0 6px rgba(239, 68, 68, 0.85)',
+                    }}
+                  />
+                </span>
               </span>
               {activeStrategyCount > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] border border-[#ffffff] dark:border-[#1e222d] text-[9.5px] font-mono-num font-bold flex items-center justify-center tabular-nums">
