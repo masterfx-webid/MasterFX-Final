@@ -194,6 +194,16 @@ async function callInternalJournal(
   return await res.json();
 }
 
+function normalizeTradeSide(raw: unknown): 'BUY' | 'SELL' | null {
+  const cleaned = String(raw ?? '')
+    .toUpperCase()
+    .trim()
+    .replace(/^OP_/, '');
+  if (cleaned === 'BUY') return 'BUY';
+  if (cleaned === 'SELL') return 'SELL';
+  return null;
+}
+
 export class VpsAutoTradeEngine extends EventEmitter {
   private readonly storage: VpsStorage;
   private readonly marketData: VpsMarketDataEngine;
@@ -1617,10 +1627,14 @@ export class VpsAutoTradeEngine extends EventEmitter {
     reasonNote: string
   ): Promise<boolean> {
     if (!rt.mtSessionId) return false;
+    let closeErrMsg = '';
     const res = await this.journalCall('/api/journal/order/close', 'POST', {
       sessionId: rt.mtSessionId,
       ticket,
-    }).catch(() => null);
+    }).catch((err: unknown) => {
+      closeErrMsg = err instanceof Error ? err.message : String(err || '');
+      return null;
+    });
 
     if (res?.success) {
       rt.mtIsInvestor = false;
@@ -1679,6 +1693,12 @@ export class VpsAutoTradeEngine extends EventEmitter {
       this.emit('userUpdated', uid);
       return true;
     }
+    const detail = res?.error || closeErrMsg || 'Broker menolak permintaan tutup posisi';
+    this.storage.addLog(
+      'error',
+      `Gagal Auto-Close tiket #${String(ticket)} (${reasonNote}): ${detail}`,
+      uid
+    );
     return false;
   }
 
@@ -1945,9 +1965,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const signalsById = new Map<string, AutoSignalItem>(allSignals.map((s) => [s.id, s]));
       const oppTrades = rt.mtOpenTrades.filter((t) => {
         if (resolveCanonicalSymbolCode(t.symbol) !== targetCanon) return false;
-        if (t.type.toUpperCase() === sig.side) return false;
+        const tradeSide = normalizeTradeSide(t.type);
+        if (!tradeSide || tradeSide === sig.side) return false;
         const ownership = this.resolveOpenTradeOwnership(t, userState.records, signalsById);
-        return Boolean(ownership && ownership.indicatorKey === sig.primaryIndicator);
+        return Boolean(ownership);
       });
       for (const opp of oppTrades) {
         if (!this.storage.getUserState(uid).autoTradeConfig.enabled) {
@@ -2659,7 +2680,8 @@ export class VpsAutoTradeEngine extends EventEmitter {
     const indicatorKey =
       matchedSig?.primaryIndicator ||
       matchedRec?.primaryIndicator ||
-      parsedComment?.indicatorKey;
+      parsedComment?.indicatorKey ||
+      (isBotOrderComment(comment) ? 'bbma' : undefined);
     if (!indicatorKey) return null;
 
     return {
@@ -2684,12 +2706,16 @@ export class VpsAutoTradeEngine extends EventEmitter {
       trade: MtOpenTradeSnapshot;
       ticketKey: string;
       canonSym: string;
+      side: 'BUY' | 'SELL';
       indicatorKey: AutoSignalIndicatorKey;
+      closeOppositeEnabled: boolean;
       record: MtAutoTradeRecord | null;
       signal?: AutoSignalItem;
     }> = [];
 
     for (const openTrade of [...rt.mtOpenTrades]) {
+      const side = normalizeTradeSide(openTrade.type);
+      if (!side) continue;
       const ticketKey = String(openTrade.ticket);
       const ownership = this.resolveOpenTradeOwnership(openTrade, userState.records, signalsById);
       if (!ownership) continue;
@@ -2699,9 +2725,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
         ownership.indicatorKey,
         userState.autoTradeConfig
       );
-      if (!stratBotRules.autoCloseOnOppositeSignal) continue;
+      const closeOppositeEnabled = Boolean(stratBotRules.autoCloseOnOppositeSignal);
 
       if (
+        closeOppositeEnabled &&
         ownership.signal &&
         ownership.signal.isClosed &&
         ownership.signal.closedReason === 'opposite_signal'
@@ -2728,28 +2755,29 @@ export class VpsAutoTradeEngine extends EventEmitter {
         trade: openTrade,
         ticketKey,
         canonSym: resolveCanonicalSymbolCode(openTrade.symbol || ''),
+        side,
         indicatorKey: ownership.indicatorKey,
+        closeOppositeEnabled,
         record: ownership.record,
         signal: ownership.signal,
       });
     }
 
-    const bySymStrat = new Map<string, typeof openCandidates>();
+    const bySymbol = new Map<string, typeof openCandidates>();
     for (const cand of openCandidates) {
       if (closedTickets.has(cand.ticketKey) || !cand.canonSym) continue;
-      const gKey = `${cand.canonSym}::${cand.indicatorKey}`;
-      let arr = bySymStrat.get(gKey);
+      let arr = bySymbol.get(cand.canonSym);
       if (!arr) {
         arr = [];
-        bySymStrat.set(gKey, arr);
+        bySymbol.set(cand.canonSym, arr);
       }
       arr.push(cand);
     }
 
-    for (const group of bySymStrat.values()) {
+    for (const group of bySymbol.values()) {
       if (group.length <= 1) continue;
-      const hasBuy = group.some((c) => c.trade.type.toUpperCase() === 'BUY');
-      const hasSell = group.some((c) => c.trade.type.toUpperCase() === 'SELL');
+      const hasBuy = group.some((c) => c.side === 'BUY');
+      const hasSell = group.some((c) => c.side === 'SELL');
       if (!hasBuy || !hasSell) continue;
 
       const getOpenTsMs = (c: (typeof group)[number]) => {
@@ -2767,10 +2795,11 @@ export class VpsAutoTradeEngine extends EventEmitter {
           (Number(b.trade.ticket) || 0) - (Number(a.trade.ticket) || 0)
       );
       const newest = sorted[0];
-      const newestSide = newest.trade.type.toUpperCase();
+      const newestSide = newest.side;
 
       for (const older of sorted.slice(1)) {
-        if (older.trade.type.toUpperCase() === newestSide) continue;
+        if (older.side === newestSide) continue;
+        if (!newest.closeOppositeEnabled && !older.closeOppositeEnabled) continue;
         if (!this.storage.getUserState(uid).autoTradeConfig.enabled) break;
         const cdKey = `${uid}::${older.ticketKey}`;
         const lastTry = this.oppositeCloseCooldown.get(cdKey) ?? 0;

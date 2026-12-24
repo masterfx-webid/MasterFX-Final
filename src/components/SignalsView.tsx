@@ -3121,6 +3121,26 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     setScreen('bot_settings');
   };
 
+  const botRulesVpsFlushTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleBotRulesVpsFlush = React.useCallback(() => {
+    if (botRulesVpsFlushTimerRef.current !== null) {
+      clearTimeout(botRulesVpsFlushTimerRef.current);
+    }
+    botRulesVpsFlushTimerRef.current = setTimeout(() => {
+      botRulesVpsFlushTimerRef.current = null;
+      void vpsAutoTradeService.flushPendingSync();
+    }, 220);
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (botRulesVpsFlushTimerRef.current !== null) {
+        clearTimeout(botRulesVpsFlushTimerRef.current);
+        botRulesVpsFlushTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const updateStrategyBotRules = (
     key: AutoSignalIndicatorKey,
     partial: Partial<AutoSignalBotExecutionRules>
@@ -3138,6 +3158,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         },
       },
     });
+    scheduleBotRulesVpsFlush();
   };
 
   const resetStrategyBotRules = (key: AutoSignalIndicatorKey) => {
@@ -3146,6 +3167,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         botRules: { ...DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES },
       },
     });
+    scheduleBotRulesVpsFlush();
   };
 
   const triggerDebouncedIndicatorRescan = React.useCallback(

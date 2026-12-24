@@ -77,6 +77,16 @@ function isEcnStopsRejectedError(errorText?: string): boolean {
   );
 }
 
+function normalizeTradeSide(raw: unknown): 'BUY' | 'SELL' | null {
+  const cleaned = String(raw ?? '')
+    .toUpperCase()
+    .trim()
+    .replace(/^OP_/, '');
+  if (cleaned === 'BUY') return 'BUY';
+  if (cleaned === 'SELL') return 'SELL';
+  return null;
+}
+
 class MtAutoTradeService {
   private config: MtAutoTradeConfig = { ...DEFAULT_MT_AUTOTRADE_CONFIG };
   private recordsMap: Map<string, MtAutoTradeRecord> = new Map();
@@ -1196,7 +1206,8 @@ class MtAutoTradeService {
         const allRecords = this.getRecordsList();
         const openOnSymbol = this.findOpenBrokerTradesForSymbol(sig.symbolCode);
         const oppositeTrades = openOnSymbol.filter((t) => {
-          if (t.type.toUpperCase() === sig.side) return false;
+          const tradeSide = normalizeTradeSide(t.type);
+          if (!tradeSide || tradeSide === sig.side) return false;
           const ownership = this.resolveOpenTradeOwnership(
             t,
             allRecords,
@@ -1204,7 +1215,7 @@ class MtAutoTradeService {
             session.accountNumber,
             session.platform
           );
-          return Boolean(ownership && ownership.indicatorKey === sig.primaryIndicator);
+          return Boolean(ownership);
         });
         for (const opp of oppositeTrades) {
           if (!this.config.enabled || this.externalAutoExecutorGuard?.()) {
@@ -1618,7 +1629,8 @@ class MtAutoTradeService {
     const indicatorKey =
       matchedSig?.primaryIndicator ||
       matchedRec?.primaryIndicator ||
-      parsedComment?.indicatorKey;
+      parsedComment?.indicatorKey ||
+      (isBotOrderComment(comment) ? 'bbma' : undefined);
     if (!indicatorKey) return null;
 
     return {
@@ -1646,12 +1658,16 @@ class MtAutoTradeService {
       trade: JournalTrade;
       ticketKey: string;
       canonSym: string;
+      side: 'BUY' | 'SELL';
       indicatorKey: AutoSignalIndicatorKey;
+      closeOppositeEnabled: boolean;
       record: MtAutoTradeRecord | null;
       signal?: AutoSignalItem;
     }> = [];
 
     for (const openTrade of openTrades) {
+      const side = normalizeTradeSide(openTrade.type);
+      if (!side) continue;
       const ticketKey = String(openTrade.ticket);
       const ownership = this.resolveOpenTradeOwnership(
         openTrade,
@@ -1667,9 +1683,10 @@ class MtAutoTradeService {
         ownership.indicatorKey,
         this.config
       );
-      if (!stratBotRules.autoCloseOnOppositeSignal) continue;
+      const closeOppositeEnabled = Boolean(stratBotRules.autoCloseOnOppositeSignal);
 
       if (
+        closeOppositeEnabled &&
         ownership.signal &&
         ownership.signal.isClosed &&
         ownership.signal.closedReason === 'opposite_signal'
@@ -1696,28 +1713,29 @@ class MtAutoTradeService {
         trade: openTrade,
         ticketKey,
         canonSym: resolveCanonicalSymbolCode(openTrade.symbol || ''),
+        side,
         indicatorKey: ownership.indicatorKey,
+        closeOppositeEnabled,
         record: ownership.record,
         signal: ownership.signal,
       });
     }
 
-    const bySymStrat = new Map<string, typeof openCandidates>();
+    const bySymbol = new Map<string, typeof openCandidates>();
     for (const cand of openCandidates) {
       if (closedTickets.has(cand.ticketKey) || !cand.canonSym) continue;
-      const gKey = `${cand.canonSym}::${cand.indicatorKey}`;
-      let arr = bySymStrat.get(gKey);
+      let arr = bySymbol.get(cand.canonSym);
       if (!arr) {
         arr = [];
-        bySymStrat.set(gKey, arr);
+        bySymbol.set(cand.canonSym, arr);
       }
       arr.push(cand);
     }
 
-    for (const group of bySymStrat.values()) {
+    for (const group of bySymbol.values()) {
       if (group.length <= 1) continue;
-      const hasBuy = group.some((c) => c.trade.type.toUpperCase() === 'BUY');
-      const hasSell = group.some((c) => c.trade.type.toUpperCase() === 'SELL');
+      const hasBuy = group.some((c) => c.side === 'BUY');
+      const hasSell = group.some((c) => c.side === 'SELL');
       if (!hasBuy || !hasSell) continue;
 
       const getOpenTsMs = (c: (typeof group)[number]) => {
@@ -1735,10 +1753,11 @@ class MtAutoTradeService {
           (Number(b.trade.ticket) || 0) - (Number(a.trade.ticket) || 0)
       );
       const newest = sorted[0];
-      const newestSide = newest.trade.type.toUpperCase();
+      const newestSide = newest.side;
 
       for (const older of sorted.slice(1)) {
-        if (older.trade.type.toUpperCase() === newestSide) continue;
+        if (older.side === newestSide) continue;
+        if (!newest.closeOppositeEnabled && !older.closeOppositeEnabled) continue;
         if (!this.config.enabled || this.externalAutoExecutorGuard?.()) break;
         const lastTry = this.oppositeCloseCooldown.get(older.ticketKey) ?? 0;
         if (nowMs - lastTry < 10_000) continue;
