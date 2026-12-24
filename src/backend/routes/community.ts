@@ -5,7 +5,7 @@ import {
   getNodeBuiltin,
   isNodeRuntime,
 } from '../utils';
-import { getMysqlPool } from '../db/mysqlClient';
+import { ensureMysqlSchema, getMysqlPool } from '../db/mysqlClient';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
 import {
   getAuthenticatedUserDetailed,
@@ -510,11 +510,36 @@ function safeJsonParse<T = any>(val: unknown): T | undefined {
   }
 }
 
+function isMissingChatTableError(err: any): boolean {
+  const code = String(err?.code || '');
+  const errno = Number(err?.errno || 0);
+  const msg = String(err?.message || err || '');
+  return code === 'ER_NO_SUCH_TABLE' || errno === 1146 || /doesn't exist/i.test(msg);
+}
+
+let chatSchemaSyncPromise: Promise<void> | null = null;
+
+async function withChatSchemaRetry<T>(pool: any, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isMissingChatTableError(err)) throw err;
+    if (!chatSchemaSyncPromise) {
+      chatSchemaSyncPromise = ensureMysqlSchema(pool).finally(() => {
+        chatSchemaSyncPromise = null;
+      });
+    }
+    await chatSchemaSyncPromise;
+    return fn();
+  }
+}
+
 async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRoomStore> {
   const safeDeletedLimit = Math.max(1, Math.min(2000, Math.floor(MAX_ROOM_DELETED_KEYS)));
   const safeSignalStateLimit = Math.max(1, Math.min(2000, Math.floor(MAX_ROOM_SIGNAL_STATES)));
   const safeMessageLimit = Math.max(1, Math.min(500, Math.floor(MAX_MYSQL_ROOM_MESSAGES)));
-  const [delRowsRaw, sigRowsRaw, msgRowsRaw] = await Promise.all([
+  const [delRowsRaw, sigRowsRaw, msgRowsRaw] = await withChatSchemaRetry(pool, () =>
+    Promise.all([
     pool.execute(
       `SELECT msg_key FROM mfx_chat_deleted_keys
        WHERE room = ?
@@ -545,7 +570,8 @@ async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRo
        ORDER BY m.created_at ASC, m.id ASC`,
       [roomId]
     ),
-  ]);
+    ])
+  );
 
   const delRows = Array.isArray(delRowsRaw?.[0]) ? (delRowsRaw[0] as any[]) : [];
   const sigRows = Array.isArray(sigRowsRaw?.[0]) ? (sigRowsRaw[0] as any[]) : [];
@@ -617,8 +643,9 @@ async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRo
 }
 
 async function upsertMessageToMysql(pool: any, msg: StoredChatMessage): Promise<void> {
-  await pool.execute(
-    `INSERT INTO mfx_chat_messages (
+  await withChatSchemaRetry(pool, () =>
+    pool.execute(
+      `INSERT INTO mfx_chat_messages (
       id, room, sender_id, sender_name, is_admin, text_content,
       image_data_url, signal_json, signal_state_json,
       client_msg_id, reply_to_json, thread_root_id, created_at
@@ -647,6 +674,7 @@ async function upsertMessageToMysql(pool: any, msg: StoredChatMessage): Promise<
       msg.threadRootId || null,
       toMysqlDateTime(msg.createdAt),
     ]
+    )
   );
 
   if (msg.signal && msg.signalState) {
@@ -2081,10 +2109,12 @@ export async function handleGetPublicUserProfile(
   const pool = await getMysqlPool(env);
   if (pool) {
     try {
-      const [rows] = await pool.execute(
-        `SELECT COUNT(*) AS cnt FROM mfx_chat_messages
-         WHERE sender_id = ? AND room IN (?, ?)`,
-        [targetId, DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
+      const [rows] = await withChatSchemaRetry<any>(pool, () =>
+        pool.execute(
+          `SELECT COUNT(*) AS cnt FROM mfx_chat_messages
+           WHERE sender_id = ? AND room IN (?, ?)`,
+          [targetId, DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
+        )
       );
       if (Array.isArray(rows) && rows[0]) {
         messageCount = Number((rows[0] as any).cnt || 0);
@@ -2140,13 +2170,15 @@ export async function handleGetDmThreads(env?: Env, req?: Request): Promise<Resp
     try {
       const patternStart = `dm_${meId}__%`;
       const patternEnd = `dm_%__${meId}`;
-      const [rows] = await pool.execute(
-        `SELECT room, sender_id, text_content, image_data_url, created_at
-         FROM mfx_chat_messages
-         WHERE room LIKE ? OR room LIKE ?
-         ORDER BY created_at DESC, id DESC
-         LIMIT 500`,
-        [patternStart, patternEnd]
+      const [rows] = await withChatSchemaRetry<any>(pool, () =>
+        pool.execute(
+          `SELECT room, sender_id, text_content, image_data_url, created_at
+           FROM mfx_chat_messages
+           WHERE room LIKE ? OR room LIKE ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT 500`,
+          [patternStart, patternEnd]
+        )
       );
       if (Array.isArray(rows)) {
         for (const r of rows as any[]) {

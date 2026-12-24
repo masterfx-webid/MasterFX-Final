@@ -684,13 +684,28 @@ async function openWithRememberedSsl(
 async function verifySchemaFastOrSync(handle: any, key: string): Promise<void> {
   if (mysqlSchemaReady && mysqlSchemaReadyKey === key) return;
   try {
-    // Single fast check avoids extra round-trips on every cold Worker isolate
-    await handle.query('SELECT 1 FROM mfx_users LIMIT 1');
-    mysqlSchemaReady = true;
-    mysqlSchemaReadyKey = key;
-    return;
+    // Single fast metadata check verifies core chat tables and upgraded avatar_url column
+    const [checkRows] = await handle.query(
+      `SELECT
+         (SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME IN ('mfx_users', 'mfx_chat_messages', 'mfx_chat_signal_states', 'mfx_chat_deleted_keys')) AS tbl_cnt,
+         (SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = 'mfx_users'
+            AND COLUMN_NAME = 'avatar_url'
+          LIMIT 1) AS avatar_type`
+    );
+    const row = Array.isArray(checkRows) ? (checkRows[0] as any) : null;
+    const tblCnt = Number(row?.tbl_cnt || 0);
+    const avatarType = String(row?.avatar_type || '').toLowerCase();
+    if (tblCnt === 4 && (avatarType === 'mediumtext' || avatarType === 'longtext')) {
+      mysqlSchemaReady = true;
+      mysqlSchemaReadyKey = key;
+      return;
+    }
   } catch {
-    // Missing table or fresh install — run full idempotent schema sync once
+    // Missing table or schema check failure — run full idempotent schema sync once
   }
   await ensureMysqlSchema(handle);
   mysqlSchemaReadyKey = key;
@@ -966,6 +981,31 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
 
   for (const stmt of MYSQL_SCHEMA_STATEMENTS) {
     await pool.query(stmt);
+  }
+
+  // Fallback data copy if legacy tables still exist alongside newly created mfx_chat_* tables
+  try {
+    const legacyCopyPairs: ReadonlyArray<readonly [string, string]> = [
+      ['mfx_community_messages', 'mfx_chat_messages'],
+      ['mfx_community_signal_states', 'mfx_chat_signal_states'],
+      ['mfx_community_deleted_keys', 'mfx_chat_deleted_keys'],
+    ];
+    for (const [oldTable, newTable] of legacyCopyPairs) {
+      const [oldRows] = await pool.query(
+        `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+        [oldTable]
+      );
+      const oldExists = Array.isArray(oldRows) && Number((oldRows[0] as any)?.cnt || 0) > 0;
+      if (!oldExists) continue;
+      const [newCntRows] = await pool.query(`SELECT COUNT(*) AS cnt FROM \`${newTable}\``);
+      const newCount = Array.isArray(newCntRows) ? Number((newCntRows[0] as any)?.cnt || 0) : 0;
+      if (newCount === 0) {
+        await pool.query(`INSERT IGNORE INTO \`${newTable}\` SELECT * FROM \`${oldTable}\``);
+      }
+    }
+  } catch {
+    // Non-fatal fallback
   }
 
   // Idempotent migration: remove legacy plan index/column and simplify role ENUM to ('admin','user')
