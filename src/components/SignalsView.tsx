@@ -350,105 +350,53 @@ function formatReasonDescription(reason: string): string {
     .trim();
 }
 
-const TAPERED_ORBITAL_SEGMENTS = 26;
-const TAPERED_ORBITAL_ARC_RAD = Math.PI * 1.55; // ~279deg graceful comet tail
-
-function buildTaperedOrbitalSlices(
-  radius: number,
-  maxThickness: number,
-  tone: 'green' | 'orange' = 'green'
-) {
-  const slices: Array<{ d: string; opacity: number; fill: string }> = [];
-  const minW = 0.35;
-  for (let i = 0; i < TAPERED_ORBITAL_SEGMENTS; i++) {
-    const t0 = i / TAPERED_ORBITAL_SEGMENTS;
-    const t1 = Math.min(1, (i + 1.06) / TAPERED_ORBITAL_SEGMENTS); // slight overlap eliminates seams
-    const a0 = t0 * TAPERED_ORBITAL_ARC_RAD;
-    const a1 = t1 * TAPERED_ORBITAL_ARC_RAD;
-    const w0 = minW + (maxThickness - minW) * Math.pow(t0, 1.65);
-    const w1 = minW + (maxThickness - minW) * Math.pow(t1, 1.65);
-
-    const x0Out = (50 + (radius + w0 * 0.5) * Math.cos(a0)).toFixed(2);
-    const y0Out = (50 + (radius + w0 * 0.5) * Math.sin(a0)).toFixed(2);
-    const x1Out = (50 + (radius + w1 * 0.5) * Math.cos(a1)).toFixed(2);
-    const y1Out = (50 + (radius + w1 * 0.5) * Math.sin(a1)).toFixed(2);
-    const x1In = (50 + (radius - w1 * 0.5) * Math.cos(a1)).toFixed(2);
-    const y1In = (50 + (radius - w1 * 0.5) * Math.sin(a1)).toFixed(2);
-    const x0In = (50 + (radius - w0 * 0.5) * Math.cos(a0)).toFixed(2);
-    const y0In = (50 + (radius - w0 * 0.5) * Math.sin(a0)).toFixed(2);
-
-    const tMid = (t0 + t1) * 0.5;
-    const opacity = Number((0.03 + 0.97 * Math.pow(tMid, 1.45)).toFixed(3));
-    const fill =
-      tone === 'orange'
-        ? tMid > 0.85
-          ? '#fb923c'
-          : tMid > 0.55
-            ? '#ea580c'
-            : '#ea580c'
-        : tMid > 0.85
-          ? '#34d399'
-          : tMid > 0.55
-            ? '#10b981'
-            : '#059669';
-
-    slices.push({
-      d: `M ${x0Out} ${y0Out} L ${x1Out} ${y1Out} L ${x1In} ${y1In} L ${x0In} ${y0In} Z`,
-      opacity,
-      fill,
-    });
-  }
-  const headAngle = TAPERED_ORBITAL_ARC_RAD;
-  const headX = Number((50 + radius * Math.cos(headAngle)).toFixed(2));
-  const headY = Number((50 + radius * Math.sin(headAngle)).toFixed(2));
-  return { slices, headX, headY, headRadius: maxThickness * 0.5 };
-}
-
 const TaperedOrbitalRing: React.FC<{
   radius?: number;
   maxThickness?: number;
   durationSec?: number;
   tone?: 'green' | 'orange';
   className?: string;
-}> = ({ radius = 46, maxThickness = 7.5, durationSec = 2.2, tone = 'green', className = '' }) => {
-  const resolvedTone: 'green' | 'orange' = tone === 'orange' ? 'orange' : 'green';
-  const { slices, headX, headY, headRadius } = React.useMemo(
-    () => buildTaperedOrbitalSlices(radius, maxThickness, resolvedTone),
-    [radius, maxThickness, resolvedTone]
-  );
-  const trackStroke = resolvedTone === 'orange' ? '#ea580c' : '#089981';
-  const headFill = resolvedTone === 'orange' ? '#fb923c' : '#34d399';
-  const coreFill = resolvedTone === 'orange' ? '#ffedd5' : '#ecfdf5';
-
+}> = ({ durationSec = 2.2, tone = 'green', className = '' }) => {
+  const isOrange = tone === 'orange';
   return (
     <div
       aria-hidden="true"
       className={`pointer-events-none absolute inset-0 w-full h-full ${className}`}
+      style={{ contain: 'strict' }}
     >
       {/* Subtle static orbital track */}
-      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full">
-        <circle
-          cx="50"
-          cy="50"
-          r={radius}
-          fill="none"
-          stroke={trackStroke}
-          strokeWidth="1"
-          strokeOpacity="0.18"
-        />
-      </svg>
-      {/* Rotating tapered comet ring: thick rounded leading head -> razor-thin tail */}
-      <svg
-        viewBox="0 0 100 100"
-        className="absolute inset-0 w-full h-full animate-spin will-change-transform"
+      <span
+        className={`absolute inset-0 rounded-full border ${
+          isOrange ? 'border-[#ea580c]/20' : 'border-[#089981]/20'
+        }`}
+      />
+      {/* Pure CSS GPU-composited rotating tapered comet ring (rasterized once) */}
+      <div
+        className="mfx-orbital-ring-spinner"
         style={{ animationDuration: `${durationSec}s` }}
       >
-        {slices.map((s, idx) => (
-          <path key={idx} d={s.d} fill={s.fill} fillOpacity={s.opacity} />
-        ))}
-        <circle cx={headX} cy={headY} r={headRadius} fill={headFill} />
-        <circle cx={headX} cy={headY} r={headRadius * 0.45} fill={coreFill} fillOpacity="0.92" />
-      </svg>
+        <span
+          className={`mfx-orbital-ring-arc ${
+            isOrange ? 'mfx-orbital-ring-orange' : 'mfx-orbital-ring-green'
+          }`}
+        />
+        <span
+          className="absolute inset-0"
+          style={{ transform: 'rotate(242deg)' }}
+        >
+          <span
+            className={`absolute top-0 left-1/2 -translate-x-1/2 w-[10%] h-[10%] rounded-full flex items-center justify-center ${
+              isOrange ? 'bg-[#fb923c]' : 'bg-[#34d399]'
+            }`}
+          >
+            <span
+              className={`w-[45%] h-[45%] rounded-full ${
+                isOrange ? 'bg-[#ffedd5]' : 'bg-[#ecfdf5]'
+              }`}
+            />
+          </span>
+        </span>
+      </div>
     </div>
   );
 };
@@ -2654,19 +2602,34 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     setVisibleCount((prev) => Math.min(orderedSignals.length, prev + SCROLL_LOAD_STEP));
   }, [orderedSignals.length]);
 
+  const scrollRafRef = React.useRef<number | null>(null);
+
   const handleBodyScroll = React.useCallback(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    savedScrollTopByScreenRef.current[screen] = el.scrollTop;
-    if (!hasMoreSignals) return;
-    if (el.scrollTop > 12) {
-      hasScrolledRef.current = true;
-    }
-    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (hasScrolledRef.current && distanceToBottom <= 160) {
-      loadMoreBatch();
-    }
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      savedScrollTopByScreenRef.current[screen] = el.scrollTop;
+      if (!hasMoreSignals) return;
+      if (el.scrollTop > 12) {
+        hasScrolledRef.current = true;
+      }
+      const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (hasScrolledRef.current && distanceToBottom <= 160) {
+        loadMoreBatch();
+      }
+    });
   }, [screen, hasMoreSignals, loadMoreBatch]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const rootEl = scrollContainerRef.current;
@@ -5920,14 +5883,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     <div aria-hidden="true" className="signal-border-ring">
       <div
         className={`signal-ring-beam signal-ring-beam-cw ${
-          side === 'BUY' ? 'signal-ring-buy-a' : 'signal-ring-sell-a'
+          side === 'BUY' ? 'signal-ring-buy-dual' : 'signal-ring-sell-dual'
         }`}
       />
-      <div
-        className={`signal-ring-beam signal-ring-beam-ccw ${
-          side === 'BUY' ? 'signal-ring-buy-b' : 'signal-ring-sell-b'
-        }`}
-      />
+      <div className="signal-border-ring-inner" />
     </div>
   );
 
@@ -6891,7 +6850,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       <div
         ref={scrollContainerRef}
         onScroll={handleBodyScroll}
-        className={`flex-1 min-h-0 overflow-y-auto overflow-x-clip px-3 sm:px-5 pb-4 ${
+        className={`flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-y-contain [-webkit-overflow-scrolling:touch] px-3 sm:px-5 pb-4 ${
           screen === 'bot_settings'
             ? 'pt-3.5'
             : 'pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))]'
@@ -7010,160 +6969,43 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     }`}
                   />
 
-                  {/* Large Transparent Directional Watermark Arrow + Side Wind Slipstream Particles */}
+                  {/* Large Transparent Directional Watermark Arrow + GPU Wind Slipstream Layers */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none select-none absolute right-5 sm:right-9 top-11 bottom-2 w-[96px] sm:w-[116px] flex items-center justify-center z-0"
+                    className="pointer-events-none select-none absolute right-5 sm:right-9 top-11 bottom-2 w-[96px] sm:w-[116px] flex items-center justify-center z-0 overflow-hidden"
+                    style={{ contain: 'layout style paint' }}
                   >
-                    {/* Aerodynamic Wind Slipstream Particles Along Arrow Flanks */}
-                    <svg
-                      viewBox="0 0 100 130"
-                      className="absolute inset-0 w-full h-full overflow-visible"
-                      preserveAspectRatio="xMidYMid meet"
-                    >
-                      <defs>
-                        <linearGradient
-                          id={heroSignal.side === 'BUY' ? 'signalWindGradBuy' : 'signalWindGradSell'}
-                          x1="0"
-                          y1="0"
-                          x2="0"
-                          y2="1"
-                        >
-                          <stop
-                            offset="0%"
-                            stopColor={heroSignal.side === 'BUY' ? '#089981' : '#e11d48'}
-                            stopOpacity="0"
-                          />
-                          <stop
-                            offset="32%"
-                            stopColor={heroSignal.side === 'BUY' ? '#089981' : '#e11d48'}
-                            stopOpacity="0.62"
-                          />
-                          <stop
-                            offset="74%"
-                            stopColor={heroSignal.side === 'BUY' ? '#10b981' : '#f43f5e'}
-                            stopOpacity="0.40"
-                          />
-                          <stop
-                            offset="100%"
-                            stopColor={heroSignal.side === 'BUY' ? '#089981' : '#e11d48'}
-                            stopOpacity="0"
-                          />
-                        </linearGradient>
-                      </defs>
-                      {(() => {
-                        const windClass =
-                          heroSignal.side === 'BUY' ? 'signal-wind-down' : 'signal-wind-up';
-                        const windFill =
-                          heroSignal.side === 'BUY'
-                            ? 'url(#signalWindGradBuy)'
-                            : 'url(#signalWindGradSell)';
-                        const particleColor = heroSignal.side === 'BUY' ? '#089981' : '#e11d48';
-                        return (
-                          <>
-                            {/* Left flank wind streaks */}
-                            <rect
-                              x="1"
-                              y="18"
-                              width="3.2"
-                              height="38"
-                              rx="1.6"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.35s', animationDelay: '0s' }}
-                            />
-                            <rect
-                              x="10.5"
-                              y="34"
-                              width="2.6"
-                              height="30"
-                              rx="1.3"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.6s', animationDelay: '-0.55s' }}
-                            />
-                            <rect
-                              x="20"
-                              y="44"
-                              width="3.0"
-                              height="34"
-                              rx="1.5"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.25s', animationDelay: '-0.95s' }}
-                            />
-                            <circle
-                              cx="6.5"
-                              cy="56"
-                              r="2.1"
-                              fill={particleColor}
-                              fillOpacity="0.48"
-                              className={windClass}
-                              style={{ animationDuration: '1.45s', animationDelay: '-0.3s' }}
-                            />
-                            <circle
-                              cx="16.5"
-                              cy="28"
-                              r="1.8"
-                              fill={particleColor}
-                              fillOpacity="0.42"
-                              className={windClass}
-                              style={{ animationDuration: '1.65s', animationDelay: '-1.1s' }}
-                            />
-
-                            {/* Right flank wind streaks */}
-                            <rect
-                              x="76.5"
-                              y="40"
-                              width="3.0"
-                              height="34"
-                              rx="1.5"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.3s', animationDelay: '-0.25s' }}
-                            />
-                            <rect
-                              x="86.5"
-                              y="28"
-                              width="2.6"
-                              height="30"
-                              rx="1.3"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.6s', animationDelay: '-0.85s' }}
-                            />
-                            <rect
-                              x="95.5"
-                              y="18"
-                              width="3.2"
-                              height="38"
-                              rx="1.6"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.4s', animationDelay: '-0.48s' }}
-                            />
-                            <circle
-                              cx="82"
-                              cy="30"
-                              r="1.9"
-                              fill={particleColor}
-                              fillOpacity="0.44"
-                              className={windClass}
-                              style={{ animationDuration: '1.5s', animationDelay: '-0.72s' }}
-                            />
-                            <circle
-                              cx="92.5"
-                              cy="56"
-                              r="2.1"
-                              fill={particleColor}
-                              fillOpacity="0.48"
-                              className={windClass}
-                              style={{ animationDuration: '1.35s', animationDelay: '-0.12s' }}
-                            />
-                          </>
-                        );
-                      })()}
-                    </svg>
+                    {/* Grouped HTML GPU layers (2 layers instead of 10 animated SVG nodes) */}
+                    {(() => {
+                      const isBuyArrow = heroSignal.side === 'BUY';
+                      const windClass = isBuyArrow ? 'signal-wind-down' : 'signal-wind-up';
+                      const streakColor = isBuyArrow ? 'from-transparent via-[#089981]/55 to-transparent' : 'from-transparent via-[#e11d48]/55 to-transparent';
+                      const dotColor = isBuyArrow ? 'bg-[#089981]/45' : 'bg-[#e11d48]/45';
+                      return (
+                        <>
+                          <div
+                            className={`absolute inset-0 ${windClass}`}
+                            style={{ animationDuration: '1.35s' }}
+                          >
+                            <span className={`absolute left-[1%] top-[14%] w-[3px] h-[30%] rounded-full bg-gradient-to-b ${streakColor}`} />
+                            <span className={`absolute left-[20%] top-[34%] w-[3px] h-[26%] rounded-full bg-gradient-to-b ${streakColor}`} />
+                            <span className={`absolute right-[20%] top-[30%] w-[3px] h-[26%] rounded-full bg-gradient-to-b ${streakColor}`} />
+                            <span className={`absolute right-[2%] top-[14%] w-[3px] h-[30%] rounded-full bg-gradient-to-b ${streakColor}`} />
+                            <span className={`absolute left-[6%] top-[44%] w-1 h-1 rounded-full ${dotColor}`} />
+                            <span className={`absolute right-[6%] top-[43%] w-1 h-1 rounded-full ${dotColor}`} />
+                          </div>
+                          <div
+                            className={`absolute inset-0 ${windClass}`}
+                            style={{ animationDuration: '1.65s', animationDelay: '-0.68s' }}
+                          >
+                            <span className={`absolute left-[10%] top-[26%] w-[2.5px] h-[23%] rounded-full bg-gradient-to-b ${streakColor}`} />
+                            <span className={`absolute right-[10%] top-[22%] w-[2.5px] h-[23%] rounded-full bg-gradient-to-b ${streakColor}`} />
+                            <span className={`absolute left-[15%] top-[22%] w-1 h-1 rounded-full ${dotColor}`} />
+                            <span className={`absolute right-[16%] top-[24%] w-1 h-1 rounded-full ${dotColor}`} />
+                          </div>
+                        </>
+                      );
+                    })()}
 
                     {heroSignal.side === 'BUY' ? (
                       <svg
@@ -7883,10 +7725,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     : 'Pengaturan & Strategi Bot'
               }
               className="pointer-events-auto relative w-[52px] h-[52px] p-0 border-0 bg-transparent shadow-none flex items-center justify-center cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:outline-none"
+              style={{ transform: 'translate3d(0, 0, 0)', contain: 'layout style' }}
             >
               {(mtAutoEnabled || isVpsRunningAuto) && (
                 <span className="pointer-events-none absolute -inset-1 z-0">
-                  <TaperedOrbitalRing radius={45.5} maxThickness={6.8} durationSec={2.1} />
+                  <TaperedOrbitalRing durationSec={2.1} />
                 </span>
               )}
               <span className="relative z-[1] block w-full h-full pointer-events-none select-none">

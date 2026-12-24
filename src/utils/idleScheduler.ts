@@ -48,6 +48,7 @@ class IdleTaskScheduler {
     window.addEventListener('pointerdown', onUserInteraction, { passive: true });
     window.addEventListener('wheel', onUserInteraction, { passive: true });
     window.addEventListener('touchmove', onUserInteraction, { passive: true });
+    window.addEventListener('scroll', onUserInteraction, { passive: true, capture: true });
   }
 
   /**

@@ -243,110 +243,166 @@
 
 .signal-wind-down {
   animation: signal-wind-down 1.45s linear infinite;
+  transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   will-change: transform, opacity;
 }
 
 .signal-wind-up {
   animation: signal-wind-up 1.45s linear infinite;
+  transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   will-change: transform, opacity;
 }
 
-/* Thin rotating border beams for active bottom signal cards */
-@keyframes signal-ring-cw {
-  0% { transform: translate(-50%, -50%) rotate(0deg); }
-  100% { transform: translate(-50%, -50%) rotate(360deg); }
+/* Pure GPU-composited tapered orbital comet ring (replaces 26-path SVG rotation) */
+@keyframes mfx-orbital-spin {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  100% { transform: translate3d(0, 0, 0) rotate(360deg); }
 }
 
-@keyframes signal-ring-ccw {
-  0% { transform: translate(-50%, -50%) rotate(360deg); }
-  100% { transform: translate(-50%, -50%) rotate(0deg); }
+.mfx-orbital-ring-spinner {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  will-change: transform;
+  contain: strict;
+  animation: mfx-orbital-spin 2.2s linear infinite;
+}
+
+.mfx-orbital-ring-arc {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  -webkit-mask-image: radial-gradient(closest-side, transparent 84%, #000 85.5%);
+  mask-image: radial-gradient(closest-side, transparent 84%, #000 85.5%);
+}
+
+.mfx-orbital-ring-green {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(5, 150, 105, 0.04) 70deg,
+    rgba(5, 150, 105, 0.28) 145deg,
+    rgba(16, 185, 129, 0.72) 205deg,
+    #34d399 242deg,
+    transparent 246deg
+  );
+}
+
+.mfx-orbital-ring-orange {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(234, 88, 12, 0.04) 70deg,
+    rgba(234, 88, 12, 0.28) 145deg,
+    rgba(234, 88, 12, 0.72) 205deg,
+    #fb923c 242deg,
+    transparent 246deg
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mfx-orbital-ring-spinner,
+  .signal-ring-beam,
+  .signal-arrow-bob-up,
+  .signal-arrow-bob-down,
+  .signal-wind-down,
+  .signal-wind-up {
+    animation: none !important;
+  }
+}
+
+/* Thin GPU-composited rotating border beam for active signal cards (zero mask-composite!) */
+@keyframes signal-ring-cw {
+  0% { transform: translate3d(-50%, -50%, 0) rotate(0deg); }
+  100% { transform: translate3d(-50%, -50%, 0) rotate(360deg); }
 }
 
 .signal-border-ring {
   position: absolute;
   inset: -1px;
   border-radius: inherit;
-  padding: 1.25px;
   overflow: hidden;
   pointer-events: none;
-  z-index: 20;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
+  z-index: 0;
+  contain: strict;
+  isolation: isolate;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+}
+
+.signal-border-ring-inner {
+  position: absolute;
+  inset: 1.5px;
+  border-radius: calc(1rem - 1.5px);
+  background-color: #ffffff;
+  pointer-events: none;
+}
+
+html.dark .signal-border-ring-inner,
+[data-theme="dark"] .signal-border-ring-inner {
+  background-color: #1c202a;
+}
+
+html.black .signal-border-ring-inner,
+[data-theme="black"] .signal-border-ring-inner {
+  background-color: #080808;
 }
 
 .signal-ring-beam {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 185%;
+  width: 170%;
   aspect-ratio: 1 / 1;
   pointer-events: none;
+  transform: translate3d(-50%, -50%, 0);
+  backface-visibility: hidden;
   will-change: transform;
+  contain: strict;
 }
 
-.signal-ring-beam-cw { animation: signal-ring-cw 4.4s linear infinite; }
-.signal-ring-beam-ccw { animation: signal-ring-ccw 5.2s linear infinite; }
+.signal-ring-beam-cw {
+  animation: signal-ring-cw 4.8s linear infinite;
+}
 
-.signal-ring-buy-a {
+.signal-ring-buy-dual {
   background: conic-gradient(
     from 0deg,
     transparent 0deg,
-    rgba(8, 153, 129, 0.06) 14deg,
-    rgba(8, 153, 129, 0.30) 28deg,
-    rgba(8, 153, 129, 0.62) 40deg,
-    rgba(8, 153, 129, 0.62) 56deg,
-    rgba(8, 153, 129, 0.30) 68deg,
-    rgba(8, 153, 129, 0.06) 82deg,
-    transparent 98deg,
-    transparent 360deg
-  );
-}
-
-.signal-ring-buy-b {
-  background: conic-gradient(
-    from 180deg,
-    transparent 0deg,
-    rgba(8, 153, 129, 0.06) 14deg,
-    rgba(8, 153, 129, 0.24) 28deg,
-    rgba(8, 153, 129, 0.52) 40deg,
-    rgba(8, 153, 129, 0.52) 54deg,
-    rgba(8, 153, 129, 0.24) 66deg,
-    rgba(8, 153, 129, 0.06) 80deg,
+    rgba(8, 153, 129, 0.14) 18deg,
+    rgba(8, 153, 129, 0.65) 42deg,
+    rgba(8, 153, 129, 0.65) 56deg,
+    rgba(8, 153, 129, 0.14) 80deg,
     transparent 96deg,
+    transparent 180deg,
+    rgba(8, 153, 129, 0.12) 198deg,
+    rgba(8, 153, 129, 0.55) 222deg,
+    rgba(8, 153, 129, 0.55) 236deg,
+    rgba(8, 153, 129, 0.12) 260deg,
+    transparent 276deg,
     transparent 360deg
   );
 }
 
-.signal-ring-sell-a {
+.signal-ring-sell-dual {
   background: conic-gradient(
     from 0deg,
     transparent 0deg,
-    rgba(242, 54, 69, 0.06) 14deg,
-    rgba(242, 54, 69, 0.30) 28deg,
-    rgba(242, 54, 69, 0.62) 40deg,
-    rgba(242, 54, 69, 0.62) 56deg,
-    rgba(242, 54, 69, 0.30) 68deg,
-    rgba(242, 54, 69, 0.06) 82deg,
-    transparent 98deg,
-    transparent 360deg
-  );
-}
-
-.signal-ring-sell-b {
-  background: conic-gradient(
-    from 180deg,
-    transparent 0deg,
-    rgba(242, 54, 69, 0.06) 14deg,
-    rgba(242, 54, 69, 0.24) 28deg,
-    rgba(242, 54, 69, 0.52) 40deg,
-    rgba(242, 54, 69, 0.52) 54deg,
-    rgba(242, 54, 69, 0.24) 66deg,
-    rgba(242, 54, 69, 0.06) 80deg,
+    rgba(242, 54, 69, 0.14) 18deg,
+    rgba(242, 54, 69, 0.65) 42deg,
+    rgba(242, 54, 69, 0.65) 56deg,
+    rgba(242, 54, 69, 0.14) 80deg,
     transparent 96deg,
+    transparent 180deg,
+    rgba(242, 54, 69, 0.12) 198deg,
+    rgba(242, 54, 69, 0.55) 222deg,
+    rgba(242, 54, 69, 0.55) 236deg,
+    rgba(242, 54, 69, 0.12) 260deg,
+    transparent 276deg,
     transparent 360deg
   );
 }
@@ -1558,6 +1614,8 @@ html.black .mfx-btn-skeleton::after,
   width: 10.6%;
   border-radius: 9999px;
   transform-origin: center top;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
   animation: mfx-robot-eyelid-blink 4.2s ease-in-out infinite;
   pointer-events: none;
   will-change: transform, opacity;
