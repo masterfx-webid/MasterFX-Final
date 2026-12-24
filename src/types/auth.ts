@@ -10,6 +10,7 @@ export interface AuthUser {
   role: UserRole;
   status: UserStatus;
   avatarUrl: string | null;
+  bannerUrl: string | null;
   bio: string | null;
   emailVerified: boolean;
   lastLoginAt: string | null;
@@ -23,6 +24,7 @@ export interface PublicUserProfile {
   fullName: string;
   role: UserRole;
   avatarUrl: string | null;
+  bannerUrl: string | null;
   bio: string | null;
   joinedAt: string;
   messageCount: number;

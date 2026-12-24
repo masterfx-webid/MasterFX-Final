@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Globe,
   Home,
+  ImagePlus,
   KeyRound,
   Loader2,
   LogOut,
@@ -18,7 +19,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { authApi } from '../services/authService';
-import { compressAvatarImageFile } from '../services/communityChatService';
+import {
+  compressAvatarImageFile,
+  compressBannerImageFile,
+  PROFILE_BANNER_PRESETS,
+} from '../services/communityChatService';
 import {
   getCurrentBridgeServerId,
   getPreloadingIframeServer,
@@ -32,6 +37,7 @@ import { isAdminRole } from '../types/auth';
 import type { NavigationTab } from '../types';
 import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 import { UserAvatar } from './UserAvatar';
+import { ProfileBanner } from './ProfileBanner';
 
 export interface UserPreferences {
   language: 'id' | 'en';
@@ -92,13 +98,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const [processingAvatar, setProcessingAvatar] = useState(false);
+  const [processingBanner, setProcessingBanner] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'error' } | null>(null);
 
   // Edit Profile fields
   const [profileName, setProfileName] = useState('');
   const [profileBio, setProfileBio] = useState('');
   const [profileAvatar, setProfileAvatar] = useState<string | null>(null);
+  const [profileBanner, setProfileBanner] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const bannerInputRef = useRef<HTMLInputElement | null>(null);
 
   // Password Change fields (inside dedicated Edit Profile page)
   const [currentPassword, setCurrentPassword] = useState('');
@@ -133,6 +142,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setProfileName(user.fullName || '');
       setProfileBio(user.bio || '');
       setProfileAvatar(user.avatarUrl || null);
+      setProfileBanner(user.bannerUrl || null);
     }
   }, [user]);
 
@@ -141,6 +151,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setProfileName(user.fullName || '');
     setProfileBio(user.bio || '');
     setProfileAvatar(user.avatarUrl || null);
+    setProfileBanner(user.bannerUrl || null);
     setCurrentPassword('');
     setNewPassword('');
     setViewMode('edit');
@@ -179,6 +190,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
+  const handleBannerFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setProcessingBanner(true);
+    try {
+      const compressed = await compressBannerImageFile(file);
+      setProfileBanner(compressed);
+      showToast(
+        prefs.language === 'en'
+          ? 'Background ready. Tap Save Changes.'
+          : 'Background profil siap. Tekan Simpan Perubahan.'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal memproses background profil.', 'error');
+    } finally {
+      setProcessingBanner(false);
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingProfile(true);
@@ -187,6 +218,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         fullName: profileName.trim(),
         bio: profileBio.trim() || null,
         avatarUrl: profileAvatar,
+        bannerUrl: profileBanner,
       });
       setUser(res.user);
       showToast(prefs.language === 'en' ? 'Profile updated.' : 'Profil berhasil diperbarui.');
@@ -319,81 +351,156 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             /* DEDICATED EDIT PROFILE PAGE */
             <>
               <form onSubmit={handleSaveProfile} className="space-y-3">
-                {/* Avatar Upload Card */}
-                <section className="fintech-card rounded-2xl p-4 sm:p-5">
-                  <div className="flex items-center gap-2 mb-4">
-                    <Camera className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                    <h2 className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200">
-                      {isEn ? 'Profile Photo' : 'Foto Profil'}
-                    </h2>
-                  </div>
+                {/* Unified Profile Banner & Avatar Card */}
+                <section className="fintech-card rounded-2xl overflow-hidden">
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => void handleAvatarFileChange(e)}
+                  />
+                  <input
+                    ref={bannerInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => void handleBannerFileChange(e)}
+                  />
 
-                  <div className="flex items-center gap-4">
-                    <div className="relative shrink-0">
-                      <UserAvatar
-                        src={profileAvatar}
-                        name={profileName || user.fullName || user.username}
-                        seed={user.id}
-                        size="xl"
-                        ring
-                      />
+                  {/* Live Banner Preview */}
+                  <ProfileBanner bannerUrl={profileBanner} className="h-28 sm:h-32 w-full">
+                    <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+                      {profileBanner && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileBanner(null)}
+                          aria-label={isEn ? 'Reset background' : 'Reset background'}
+                          className="h-8 w-8 rounded-full bg-black/45 hover:bg-black/65 text-white backdrop-blur-sm flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => avatarInputRef.current?.click()}
-                        disabled={processingAvatar}
-                        aria-label={isEn ? 'Upload photo' : 'Unggah foto profil'}
-                        className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white border-2 border-white dark:border-[#131722] flex items-center justify-center shadow cursor-pointer active:scale-95 transition-colors disabled:opacity-60"
+                        id="btn_profile_upload_banner"
+                        disabled={processingBanner}
+                        onClick={() => bannerInputRef.current?.click()}
+                        className="h-8 px-3 rounded-full bg-black/45 hover:bg-black/65 text-white backdrop-blur-sm text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors disabled:opacity-60 whitespace-nowrap"
                       >
-                        {processingAvatar ? (
+                        {processingBanner ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
-                          <Camera className="w-3.5 h-3.5" />
+                          <ImagePlus className="w-3.5 h-3.5" />
                         )}
+                        <span>{isEn ? 'Change Cover' : 'Ganti Latar'}</span>
                       </button>
                     </div>
+                  </ProfileBanner>
 
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <input
-                        ref={avatarInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        className="hidden"
-                        onChange={(e) => void handleAvatarFileChange(e)}
-                      />
-                      <div className="flex flex-wrap items-center gap-2">
+                  <div className="px-4 sm:px-5 pb-4 sm:pb-5 space-y-4">
+                    {/* Overlapping Avatar + Upload Controls */}
+                    <div className="-mt-10 flex items-end justify-between gap-3 relative z-10">
+                      <div className="relative shrink-0">
+                        <UserAvatar
+                          src={profileAvatar}
+                          name={profileName || user.fullName || user.username}
+                          seed={user.id}
+                          size="xl"
+                          ring
+                        />
+                        <button
+                          type="button"
+                          onClick={() => avatarInputRef.current?.click()}
+                          disabled={processingAvatar}
+                          aria-label={isEn ? 'Upload photo' : 'Unggah foto profil'}
+                          className="absolute -bottom-0.5 -right-0.5 w-8 h-8 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white border-2 border-white dark:border-[#131722] flex items-center justify-center shadow cursor-pointer active:scale-95 transition-colors disabled:opacity-60"
+                        >
+                          {processingAvatar ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Camera className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2 pb-1 flex-wrap justify-end">
                         <button
                           type="button"
                           id="btn_profile_upload_avatar"
                           disabled={processingAvatar}
                           onClick={() => avatarInputRef.current?.click()}
-                          className="h-9 px-4 rounded-full fintech-pill-primary text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                          className="h-8 px-3.5 rounded-full fintech-pill-primary text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                         >
-                          <Camera className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            {profileAvatar
-                              ? isEn
-                                ? 'Change Photo'
-                                : 'Ganti Foto'
-                              : isEn
-                                ? 'Upload Photo'
-                                : 'Unggah Foto'}
-                          </span>
+                          <Camera className="w-3 h-3 shrink-0" />
+                          <span>{isEn ? 'Photo' : 'Foto'}</span>
                         </button>
                         {profileAvatar && (
                           <button
                             type="button"
                             onClick={() => setProfileAvatar(null)}
-                            className="h-9 px-3.5 rounded-full fintech-pill-inactive text-xs font-bold inline-flex items-center gap-1.5 hover:text-red-600 dark:hover:text-red-400 cursor-pointer whitespace-nowrap"
+                            className="h-8 px-3 rounded-full fintech-pill-inactive text-[11px] font-bold inline-flex items-center gap-1 hover:text-red-600 dark:hover:text-red-400 cursor-pointer whitespace-nowrap"
                           >
-                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <Trash2 className="w-3 h-3 shrink-0" />
                             <span>{isEn ? 'Remove' : 'Hapus'}</span>
                           </button>
                         )}
                       </div>
-                      <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-snug">
+                    </div>
+
+                    {/* MasterFX Preset Background Selector */}
+                    <div className="space-y-2 pt-1 border-t border-neutral-200/70 dark:border-[#2a2e39]">
+                      <div className="flex items-center justify-between gap-2 pt-2">
+                        <span className="text-[10.5px] font-black uppercase tracking-wider text-neutral-600 dark:text-neutral-300">
+                          {isEn ? 'Background Theme' : 'Tema Background Profil'}
+                        </span>
+                        <span className="text-[10px] text-neutral-400 dark:text-neutral-500">
+                          {isEn ? 'Or upload custom image' : 'Atau unggah foto sendiri'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                        {PROFILE_BANNER_PRESETS.map((preset) => {
+                          const isSelected =
+                            profileBanner === preset.id ||
+                            (!profileBanner && preset.id === 'preset:mfx-orange');
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setProfileBanner(preset.id)}
+                              className={`group relative h-11 rounded-xl overflow-hidden cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ea580c] ${
+                                isSelected
+                                  ? 'ring-2 ring-[#ea580c] ring-offset-2 ring-offset-white dark:ring-offset-[#131722]'
+                                  : 'border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c]/60'
+                              }`}
+                              style={{ background: preset.background }}
+                              aria-label={preset.label}
+                              title={preset.label}
+                            >
+                              {preset.overlay && (
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-0"
+                                  style={
+                                    preset.id === 'preset:carbon-grid'
+                                      ? { backgroundImage: preset.overlay, backgroundSize: '14px 14px' }
+                                      : { background: preset.overlay }
+                                  }
+                                />
+                              )}
+                              <span className="relative z-10 text-[9px] font-bold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)] px-1 truncate block">
+                                {preset.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <p className="text-[10.5px] text-neutral-500 dark:text-neutral-400 leading-snug">
                         {isEn
-                          ? 'PNG, JPG, or WebP. Automatically cropped square and compressed.'
-                          : 'Format PNG, JPG, atau WebP. Otomatis dipotong persegi dan dikompresi agar cepat di chat.'}
+                          ? 'PNG, JPG, or WebP. Covers are cropped wide (960×360) and synced to your chat profile.'
+                          : 'Format PNG, JPG, atau WebP. Latar dipotong lebar (960×360) dan otomatis tampil di profil chat.'}
                       </p>
                     </div>
                   </div>
@@ -459,7 +566,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <button
                       type="submit"
                       id="btn_profile_save_changes"
-                      disabled={savingProfile || processingAvatar}
+                      disabled={savingProfile || processingAvatar || processingBanner}
                       className="h-10 px-5 rounded-full fintech-pill-primary text-xs font-black disabled:opacity-60 cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
                     >
                       {savingProfile && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -541,57 +648,73 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             /* OVERVIEW PROFILE PAGE */
             <>
               {user && (
-                <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
+                <section className="fintech-card rounded-2xl overflow-hidden">
+                  {/* Profile Cover Background */}
+                  <ProfileBanner bannerUrl={user.bannerUrl} className="h-28 sm:h-32 w-full">
+                    <button
+                      type="button"
+                      onClick={openEditPage}
+                      aria-label={isEn ? 'Edit background' : 'Ubah background profil'}
+                      className="absolute top-2.5 right-2.5 z-10 h-8 px-3 rounded-full bg-black/40 hover:bg-black/60 text-white backdrop-blur-sm text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Cover' : 'Latar'}</span>
+                    </button>
+                  </ProfileBanner>
+
+                  <div className="px-4 sm:px-5 pb-4 sm:pb-5 space-y-3.5">
+                    {/* Overlapping Avatar + Edit CTA */}
+                    <div className="-mt-10 flex items-end justify-between gap-3 relative z-10">
                       <UserAvatar
                         src={user.avatarUrl}
                         name={user.fullName || user.username}
                         seed={user.id}
-                        size="lg"
+                        size="xl"
+                        ring
                       />
-                      <div className="min-w-0">
-                        <h2 className="text-[15px] sm:text-lg font-black tracking-tight truncate">
-                          {user.fullName}
-                        </h2>
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                          @{user.username} · {user.email}
-                        </p>
-                        <p className="text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] mt-0.5 truncate">
-                          {ROLE_LABELS[user.role] || user.role}
-                        </p>
-                      </div>
+                      <button
+                        type="button"
+                        id="btn_profile_open_edit"
+                        onClick={openEditPage}
+                        className="h-9 px-4 mb-0.5 rounded-full fintech-pill-inactive text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Edit
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      id="btn_profile_open_edit"
-                      onClick={openEditPage}
-                      className="h-9 px-4 rounded-full fintech-pill-inactive text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Edit
-                    </button>
+
+                    <div className="min-w-0">
+                      <h2 className="text-[17px] sm:text-xl font-black tracking-tight truncate">
+                        {user.fullName}
+                      </h2>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                        @{user.username} · {user.email}
+                      </p>
+                      <p className="text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] mt-1 truncate">
+                        {ROLE_LABELS[user.role] || user.role}
+                      </p>
+                    </div>
+
+                    {user.bio && (
+                      <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed pt-3 border-t border-neutral-200/70 dark:border-[#2a2e39] whitespace-pre-wrap break-words">
+                        {user.bio}
+                      </p>
+                    )}
+
+                    {isAdminRole(user.role) && (
+                      <button
+                        type="button"
+                        id="btn_profile_open_admin_console"
+                        onClick={() => onNavigate('admin')}
+                        className="w-full h-11 px-4 rounded-full fintech-pill-primary text-xs sm:text-[13px] font-black tracking-wide flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span>{isEn ? 'Open Admin Console' : 'Buka Panel Admin'}</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 shrink-0" />
+                      </button>
+                    )}
                   </div>
-
-                  {user.bio && (
-                    <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed pt-3 border-t border-neutral-200/70 dark:border-[#2a2e39] whitespace-pre-wrap break-words">
-                      {user.bio}
-                    </p>
-                  )}
-
-                  {isAdminRole(user.role) && (
-                    <button
-                      type="button"
-                      id="btn_profile_open_admin_console"
-                      onClick={() => onNavigate('admin')}
-                      className="w-full h-11 px-4 rounded-full fintech-pill-primary text-xs sm:text-[13px] font-black tracking-wide flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                        <ShieldCheck className="w-4 h-4 shrink-0" />
-                        <span>{isEn ? 'Open Admin Console' : 'Buka Panel Admin'}</span>
-                      </span>
-                      <ChevronRight className="w-4 h-4 shrink-0" />
-                    </button>
-                  )}
                 </section>
               )}
 

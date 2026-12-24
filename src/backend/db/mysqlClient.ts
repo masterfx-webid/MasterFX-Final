@@ -19,6 +19,7 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     role ENUM('admin','user') NOT NULL DEFAULT 'user',
     status ENUM('active','suspended','banned') NOT NULL DEFAULT 'active',
     avatar_url MEDIUMTEXT NULL,
+    banner_url MEDIUMTEXT NULL,
     bio VARCHAR(500) NULL,
     email_verified TINYINT(1) NOT NULL DEFAULT 0,
     last_login_at DATETIME(3) NULL,
@@ -172,6 +173,7 @@ export interface LocalUserRecord {
   role: 'admin' | 'user';
   status: 'active' | 'suspended' | 'banned';
   avatar_url: string | null;
+  banner_url?: string | null;
   bio: string | null;
   email_verified: number;
   last_login_at: string | null;
@@ -1063,6 +1065,13 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
         : '';
     if (avatarDataType && avatarDataType !== 'mediumtext' && avatarDataType !== 'longtext') {
       await pool.query(`ALTER TABLE mfx_users MODIFY COLUMN avatar_url MEDIUMTEXT NULL`);
+    }
+    const [bannerColRows] = await pool.query(
+      `SELECT COLUMN_NAME AS column_name FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_users' AND COLUMN_NAME = 'banner_url'`
+    );
+    if (!Array.isArray(bannerColRows) || bannerColRows.length === 0) {
+      await pool.query(`ALTER TABLE mfx_users ADD COLUMN banner_url MEDIUMTEXT NULL AFTER avatar_url`);
     }
   } catch {
     // Non-fatal if user lacks ALTER privileges; schema DDL above already matches new installs

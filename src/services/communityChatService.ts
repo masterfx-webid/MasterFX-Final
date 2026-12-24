@@ -1365,6 +1365,156 @@ const MAX_CLIENT_AVATAR_DATA_URL_LEN = 160_000;
 const DM_ROOM_PREFIX = 'dm_';
 const DM_PARTICIPANT_RE = /^[a-zA-Z0-9_-]{3,28}$/;
 
+const MAX_CLIENT_BANNER_DATA_URL_LEN = 380_000;
+const SAFE_BANNER_PRESET_CLIENT_RE = /^preset:[a-z0-9-]{2,40}$/;
+
+export interface ProfileBannerPreset {
+  id: string;
+  label: string;
+  background: string;
+  overlay?: string;
+}
+
+export const PROFILE_BANNER_PRESETS: ProfileBannerPreset[] = [
+  {
+    id: 'preset:mfx-orange',
+    label: 'MFX Orange',
+    background: 'linear-gradient(135deg, #c2410c 0%, #ea580c 52%, #fb923c 100%)',
+    overlay: 'radial-gradient(circle at 82% 20%, rgba(255,255,255,0.22) 0%, transparent 52%)',
+  },
+  {
+    id: 'preset:obsidian',
+    label: 'Obsidian',
+    background: 'linear-gradient(135deg, #0b0e14 0%, #131722 55%, #2a2e39 100%)',
+    overlay: 'radial-gradient(circle at 85% 15%, rgba(234,88,12,0.34) 0%, transparent 56%)',
+  },
+  {
+    id: 'preset:carbon-grid',
+    label: 'Carbon Grid',
+    background: 'linear-gradient(135deg, #131722 0%, #1c2230 100%)',
+    overlay:
+      'linear-gradient(to right, rgba(234,88,12,0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.06) 1px, transparent 1px)',
+  },
+  {
+    id: 'preset:emerald-pro',
+    label: 'Emerald',
+    background: 'linear-gradient(135deg, #064e3b 0%, #059669 58%, #10b981 100%)',
+    overlay: 'radial-gradient(circle at 78% 18%, rgba(255,255,255,0.18) 0%, transparent 50%)',
+  },
+  {
+    id: 'preset:slate-horizon',
+    label: 'Slate',
+    background: 'linear-gradient(135deg, #1e293b 0%, #334155 55%, #475569 100%)',
+    overlay: 'radial-gradient(circle at 18% 85%, rgba(234,88,12,0.22) 0%, transparent 55%)',
+  },
+  {
+    id: 'preset:graphite-amber',
+    label: 'Amber Ink',
+    background: 'linear-gradient(125deg, #131722 0%, #3b1d0c 58%, #ea580c 100%)',
+    overlay: 'radial-gradient(circle at 70% 10%, rgba(251,146,60,0.25) 0%, transparent 48%)',
+  },
+];
+
+export function sanitizeClientBannerUrl(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (SAFE_BANNER_PRESET_CLIENT_RE.test(trimmed)) {
+    return PROFILE_BANNER_PRESETS.some((p) => p.id === trimmed) ? trimmed : null;
+  }
+  if (trimmed.length <= MAX_CLIENT_BANNER_DATA_URL_LEN && SAFE_CLIENT_AVATAR_DATA_URL_RE.test(trimmed)) {
+    return trimmed;
+  }
+  if (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//'))
+  ) {
+    return trimmed.slice(0, 512);
+  }
+  return null;
+}
+
+export async function compressBannerImageFile(file: File): Promise<string> {
+  const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+  if (!allowed.includes((file.type || '').toLowerCase())) {
+    throw new Error('Format file harus PNG, JPG, atau WebP.');
+  }
+  if (file.size > 6 * 1024 * 1024) {
+    throw new Error('Ukuran gambar terlalu besar (maks. 6 MB sebelum kompresi).');
+  }
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Gagal membaca file gambar.'));
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('File gambar tidak valid atau rusak.'));
+    el.src = dataUrl;
+  });
+
+  const targetW = 960;
+  const targetH = 360;
+  const targetRatio = targetW / targetH;
+  const natW = img.naturalWidth || img.width || targetW;
+  const natH = img.naturalHeight || img.height || targetH;
+  const srcRatio = natW / natH;
+
+  let sx = 0;
+  let sy = 0;
+  let sw = natW;
+  let sh = natH;
+  if (srcRatio > targetRatio) {
+    sw = Math.round(natH * targetRatio);
+    sx = Math.max(0, Math.round((natW - sw) / 2));
+  } else {
+    sh = Math.round(natW / targetRatio);
+    sy = Math.max(0, Math.round((natH - sh) / 2));
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Browser tidak mendukung kompresi gambar.');
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
+  const encode = (mime: string, q: number) => canvas.toDataURL(mime, q);
+  let out = encode('image/webp', 0.82);
+  if (!out.startsWith('data:image/webp;base64,')) {
+    out = encode('image/jpeg', 0.82);
+  }
+  if (out.length > MAX_CLIENT_BANNER_DATA_URL_LEN) {
+    out = encode('image/webp', 0.68);
+    if (!out.startsWith('data:image/webp;base64,' ) || out.length > MAX_CLIENT_BANNER_DATA_URL_LEN) {
+      out = encode('image/jpeg', 0.64);
+    }
+  }
+  if (out.length > MAX_CLIENT_BANNER_DATA_URL_LEN) {
+    canvas.width = 768;
+    canvas.height = 288;
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, 768, 288);
+    out = encode('image/webp', 0.65);
+    if (!out.startsWith('data:image/webp;base64,' ) || out.length > MAX_CLIENT_BANNER_DATA_URL_LEN) {
+      out = encode('image/jpeg', 0.6);
+    }
+  }
+  if (out.length > MAX_CLIENT_BANNER_DATA_URL_LEN) {
+    throw new Error('Gambar background masih terlalu besar setelah kompresi. Pilih gambar lain.');
+  }
+  return out;
+}
+
 export function sanitizeClientAvatarUrl(raw?: string | null): string | null {
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -1429,6 +1579,7 @@ export async function fetchPublicUserProfile(
       profile: {
         ...p,
         avatarUrl: sanitizeClientAvatarUrl(p.avatarUrl),
+        bannerUrl: sanitizeClientBannerUrl(p.bannerUrl),
       },
     };
   } catch {
