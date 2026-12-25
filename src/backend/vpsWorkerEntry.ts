@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { VpsOrchestrator } from './vps/vpsOrchestrator';
+import { sanitizeUserErrorMessage } from '../utils/errorSanitizer';
 
 const PORT = Math.max(1024, Math.min(65535, Number(process.env.PORT || 3847) || 3847));
 const STATE_FILE = process.env.VPS_STATE_FILE || '/opt/masterfx-autotrade/state.json';
@@ -32,7 +33,12 @@ function startWorker() {
     void orchestrator.handleHttpRequest(req, res).catch((err: any) => {
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: err?.message || 'Internal VPS Error' }));
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: sanitizeUserErrorMessage(err?.message, 'Terjadi gangguan sementara pada server VPS.'),
+          })
+        );
       }
     });
   });

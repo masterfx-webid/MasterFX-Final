@@ -773,6 +773,7 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
     path.join(process.cwd(), 'src', 'services', 'smcMtfEngine.ts'),
     path.join(process.cwd(), 'src', 'services', 'patternEngine.ts'),
     path.join(process.cwd(), 'src', 'constants', 'symbols.ts'),
+    path.join(process.cwd(), 'src', 'utils', 'errorSanitizer.ts'),
     path.join(process.cwd(), 'src', 'types.ts'),
   ];
 
@@ -849,7 +850,7 @@ function mapSshConnectError(hostname: string, port: number, err: unknown): Error
       `Koneksi SSH ke ${hostname}:${port} melebihi batas waktu. Periksa IP Publik, Port SSH, dan firewall VPS.`
     );
   }
-  return new Error(`Gagal terhubung via SSH: ${msg}`);
+  return new Error('Gagal terhubung ke server VPS melalui SSH. Periksa alamat IP, port SSH, dan kredensial Anda.');
 }
 
 async function openCloudflareByteSocket(

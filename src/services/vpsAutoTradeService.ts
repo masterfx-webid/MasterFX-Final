@@ -23,6 +23,7 @@ import { mtAutoTradeService } from './mtAutoTradeService';
 import { getAuthMemoryToken } from './authService';
 import { isRunningInHostBridgeIframe } from './serverBridgeService';
 import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
+import { sanitizeOptionalErrorMessage } from '../utils/errorSanitizer';
 import { getOrCreateVpsUserId, vpsStreamService } from './vpsStreamService';
 
 const LS_VPS_PROFILE_KEY = 'mfx_vps_autotrade_profile_v1';
@@ -332,7 +333,7 @@ class VpsAutoTradeService {
         raw.autoTradeStatus ?? (raw.autoTradeEnabled ? 'enabled' : 'disabled'),
       lastSignalAtMs: raw.lastSignalAtMs ?? null,
       lastOrderAtMs: raw.lastOrderAtMs ?? null,
-      lastExecutionError: raw.lastExecutionError ?? raw.lastError ?? null,
+      lastExecutionError: sanitizeOptionalErrorMessage(raw.lastExecutionError ?? raw.lastError),
       hasPersistedConfig:
         raw.hasPersistedConfig ??
         Boolean(

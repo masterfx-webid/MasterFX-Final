@@ -35,6 +35,7 @@ import { journalService } from '../services/journalService';
 import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTradeService';
 import { vpsStreamService, VpsStreamMode } from '../services/vpsStreamService';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
+import { sanitizeUserErrorMessage } from '../utils/errorSanitizer';
 import { VpsTerminalPanel } from './VpsTerminalPanel';
 import { VpsRackFaceplate } from './VpsRackFaceplate';
 import { SkeletonBox, SkeletonLine, VpsStatusGridSkeleton, VpsTelemetrySkeleton } from './SkeletonLoader';
@@ -781,7 +782,8 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
   const activeVpsError =
     vpsSnap.error && vpsSnap.error !== dismissedVpsError ? vpsSnap.error : null;
-  const displayError = formError || activeVpsError;
+  const rawDisplayError = formError || activeVpsError;
+  const displayError = rawDisplayError ? sanitizeUserErrorMessage(rawDisplayError) : null;
 
   const renderSavedVpsCard = () => {
     if (vpsSnap.savedProfiles.length === 0) return null;
@@ -1561,33 +1563,36 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-[10.5px] font-mono-num">
-                    <div className="fintech-subcard rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
-                        Signal Terakhir
+                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase leading-tight">
+                        Sinyal Terakhir
                       </span>
-                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums whitespace-nowrap shrink-0">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums whitespace-nowrap">
                         {formatTimeAgo(st.lastSignalAtMs ?? st.lastScanAtMs, '—')}
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
+                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase leading-tight">
                         Order Terakhir
                       </span>
-                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums whitespace-nowrap shrink-0">
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums whitespace-nowrap">
                         {formatTimeAgo(st.lastOrderAtMs, '—')}
                       </span>
                     </div>
                   </div>
 
                   {st.lastExecutionError && (
-                    <div className="p-2.5 rounded-xl fintech-badge-red text-[10.5px] font-mono-num flex items-start gap-2">
+                    <div className="p-2.5 rounded-xl fintech-badge-red text-[10.5px] flex items-start gap-2">
                       <AlertCircle className="w-3.5 h-3.5 text-[#dc2626] dark:text-[#f87171] shrink-0 mt-0.5" />
                       <div className="min-w-0 flex-1">
                         <span className="font-bold text-[#dc2626] dark:text-[#f87171] uppercase text-[9.5px] block">
-                          Last Execution Error
+                          Kendala Eksekusi Terakhir
                         </span>
-                        <span className="text-[#525252] dark:text-[#e5e5e5] break-words">
-                          {st.lastExecutionError}
+                        <span className="text-[#525252] dark:text-[#e5e5e5] break-words leading-snug">
+                          {sanitizeUserErrorMessage(
+                            st.lastExecutionError,
+                            'Komponen sistem VPS perlu diperbarui agar dapat berjalan normal. Silakan perbarui atau hubungkan ulang VPS via SSH.'
+                          )}
                         </span>
                       </div>
                     </div>

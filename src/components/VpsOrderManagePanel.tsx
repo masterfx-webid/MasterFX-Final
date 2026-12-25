@@ -36,6 +36,7 @@ import {
   vpsShopApi,
 } from '../services/vpsShopService';
 import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
+import { sanitizeUserErrorMessage } from '../utils/errorSanitizer';
 import type {
   VpsAlertsConfig,
   VpsAlertsUpdateInput,
@@ -888,7 +889,7 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
         {vps.lastError && (
           <div className="rounded-xl p-3 bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span className="break-words">{vps.lastError}</span>
+            <span className="break-words">{sanitizeUserErrorMessage(vps.lastError)}</span>
           </div>
         )}
 

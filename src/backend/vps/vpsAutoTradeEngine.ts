@@ -15,6 +15,7 @@ import {
   findAnySymbol,
   resolveCanonicalSymbolCode,
 } from '../../constants/symbols';
+import { sanitizeUserErrorMessage } from '../../utils/errorSanitizer';
 import {
   applySignalSlTpConfig,
   computeAdaptiveBrokerSlippagePoints,
@@ -1234,7 +1235,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       }
 
       const delayMs = this.scheduleMtReconnectBackoff(rt);
-      rt.lastError = res?.error || 'Gagal menghubungkan ke akun MetaTrader.';
+      rt.lastError = sanitizeUserErrorMessage(res?.error, 'Gagal menghubungkan ke akun MetaTrader.');
       this.storage.addLog(
         'error',
         `${rt.lastError} (retry dalam ${Math.round(delayMs / 1000)} dtk)`,
@@ -1244,7 +1245,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       return false;
     } catch (err: any) {
       const delayMs = this.scheduleMtReconnectBackoff(rt);
-      rt.lastError = err?.message || 'Error koneksi MetaTrader';
+      rt.lastError = sanitizeUserErrorMessage(err?.message, 'Koneksi ke akun MetaTrader sedang bermasalah.');
       this.storage.addLog(
         'error',
         `${rt.lastError} (retry dalam ${Math.round(delayMs / 1000)} dtk)`,
@@ -2092,7 +2093,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     }
 
     if (!res?.success) {
-      const errMsg = res?.error || 'Gagal mengirim order VPS ke MetaTrader';
+      const errMsg = sanitizeUserErrorMessage(res?.error, 'Gagal mengirim order VPS ke MetaTrader.');
       if (res?.isReadOnlyInvestor) rt.mtIsInvestor = true;
       this.storage.resolveOrderIntent(uid, sig.id, { status: 'failed', errorMessage: errMsg });
       this.storage.setUserExecutionMeta(uid, { lastExecutionError: errMsg });
@@ -3214,7 +3215,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       rt.lastError = null;
     } catch (err: any) {
       const rt = this.getRuntime(uid);
-      rt.lastError = err?.message || 'Error loop Auto-Trade VPS';
+      rt.lastError = sanitizeUserErrorMessage(err?.message, 'Terjadi gangguan sementara pada sistem Auto-Trade VPS.');
       this.storage.setUserExecutionMeta(uid, { lastExecutionError: rt.lastError });
       this.storage.addLog('error', rt.lastError, uid);
     } finally {

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { idleScheduler } from '../utils/idleScheduler';
+import { sanitizeUserErrorMessage } from '../utils/errorSanitizer';
 import femaleRobotImg from '../assets/images/mfx_female_robot_transparent.webp';
 import mfxLogoWhiteImg from '../assets/images/mfx_logo_white.webp';
 import {
@@ -4860,8 +4861,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       </>
                     )}
                     {vpsSnapshot.status?.lastExecutionError && (
-                      <div className="mt-1 text-[9.5px] font-mono-num text-[#dc2626] dark:text-[#f87171] break-words">
-                        Error Eksekusi: {vpsSnapshot.status.lastExecutionError}
+                      <div className="mt-1 text-[10px] leading-snug text-[#dc2626] dark:text-[#f87171] break-words">
+                        Kendala: {sanitizeUserErrorMessage(
+                          vpsSnapshot.status.lastExecutionError,
+                          'Komponen sistem VPS perlu diperbarui. Silakan buka Kelola Server untuk memperbarui.'
+                        )}
                       </div>
                     )}
                     {typeof vpsSnapshot.profile.expiresAtMs === 'number' &&
