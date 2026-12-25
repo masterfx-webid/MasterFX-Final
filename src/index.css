@@ -1172,55 +1172,44 @@ html.dark .mfx-skeleton::after,
   );
 }
 
-@keyframes mfxBtnSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .mfx-btn-skeleton {
   position: relative;
+  overflow: hidden;
   cursor: progress !important;
 }
 
-.mfx-btn-skeleton::before {
-  content: '';
-  display: inline-block;
-  width: 1.15em;
-  height: 1.15em;
-  min-width: 10px;
-  min-height: 10px;
-  flex-shrink: 0;
-  border-radius: 9999px;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-  opacity: 0.92;
-  animation: mfxBtnSpin 0.68s linear infinite;
-  pointer-events: none;
-  vertical-align: middle;
-  box-sizing: border-box;
-}
-
 .mfx-btn-skeleton::after {
-  content: none !important;
-  display: none !important;
-  animation: none !important;
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.26) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: mfxSkeletonSweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+  will-change: transform;
 }
 
-.mfx-btn-skeleton > svg:first-of-type {
-  display: none !important;
+html.dark .mfx-btn-skeleton::after,
+[data-theme="dark"] .mfx-btn-skeleton::after {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mfx-skeleton::after {
+  .mfx-skeleton::after,
+  .mfx-btn-skeleton::after {
     animation: none !important;
     transform: translate3d(0, 0, 0);
     opacity: 0.45;
-  }
-
-  .mfx-btn-skeleton::before {
-    animation: mfxBtnSpin 1.8s linear infinite;
-    opacity: 0.75;
   }
 }
 

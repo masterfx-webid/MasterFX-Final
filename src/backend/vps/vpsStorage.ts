@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
-import { sanitizeOptionalErrorMessage } from '../../utils/errorSanitizer';
 import {
   AutoSignalIndicatorSettings,
   AutoSignalItem,
@@ -1432,7 +1431,10 @@ export class VpsStorage {
         typeof raw.lastOrderAtMs === 'number' && Number.isFinite(raw.lastOrderAtMs)
           ? raw.lastOrderAtMs
           : null,
-      lastExecutionError: sanitizeOptionalErrorMessage(raw.lastExecutionError),
+      lastExecutionError:
+        typeof raw.lastExecutionError === 'string' && raw.lastExecutionError.trim()
+          ? raw.lastExecutionError
+          : null,
     };
   }
 
@@ -2192,9 +2194,7 @@ export class VpsStorage {
       ...current,
       ...(patch.lastSignalAtMs !== undefined ? { lastSignalAtMs: patch.lastSignalAtMs } : {}),
       ...(patch.lastOrderAtMs !== undefined ? { lastOrderAtMs: patch.lastOrderAtMs } : {}),
-      ...(patch.lastExecutionError !== undefined
-        ? { lastExecutionError: sanitizeOptionalErrorMessage(patch.lastExecutionError) }
-        : {}),
+      ...(patch.lastExecutionError !== undefined ? { lastExecutionError: patch.lastExecutionError } : {}),
     };
     this.users.set(uid, next);
     this.persistUserToSqlite(next);

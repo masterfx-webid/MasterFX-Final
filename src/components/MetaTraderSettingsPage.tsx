@@ -962,7 +962,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                         type="button"
                         disabled={isConnecting}
                         onClick={() => handleQuickReconnect(acc)}
-                        className={`h-8 px-3 ${BTN_PRIMARY_FINTECH} text-[10.5px] font-mono-num font-extrabold uppercase tracking-wide rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${isConnecting ? 'mfx-btn-skeleton opacity-90' : ''}`}
+                        className={`h-8 px-3 ${BTN_PRIMARY_FINTECH} text-[10.5px] font-mono-num font-extrabold uppercase tracking-wide rounded-lg transition-all cursor-pointer flex items-center justify-center whitespace-nowrap ${isConnecting ? 'mfx-btn-skeleton opacity-90' : ''}`}
                       >
                         {isConnecting ? 'Menghubungkan...' : 'Hubungkan'}
                       </button>

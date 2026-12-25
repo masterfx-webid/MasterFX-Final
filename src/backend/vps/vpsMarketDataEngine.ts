@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import * as signalR from '@microsoft/signalr';
 import WsWebSocket from 'ws';
 import type { Candle, VpsMarketSource, VpsSubsystemHealth } from '../../types';
 import {
@@ -14,7 +15,6 @@ import { fetchTradingViewCandles } from '../services/tradingViewService';
 import { handleJournalBars, handleJournalQuotes } from '../routes/journal';
 import { mrpcStreamManager, type DownstreamStreamEvent } from '../services/mrpcStreamManager';
 import { collectStrategySymbolIds } from '../../services/autoSignalEngine';
-import { sanitizeUserErrorMessage } from '../../utils/errorSanitizer';
 import { getMaxBarsForTimeframe, VpsStorage } from './vpsStorage';
 import {
   buildMarketSeriesKey,
@@ -22,10 +22,7 @@ import {
   sanitizeVpsUserId,
 } from './vpsProtocol';
 
-const SIGNALR_RECORD_SEPARATOR = '\x1e';
-const SIGNALR_KEEPALIVE_MS = 15_000;
-
-// Ensure global WebSocket exists in older Node environments
+// Ensure SignalR has global WebSocket in older Node environments
 if (typeof (globalThis as any).WebSocket === 'undefined') {
   (globalThis as any).WebSocket = WsWebSocket;
 }
@@ -108,13 +105,11 @@ export class VpsMarketDataEngine extends EventEmitter {
   // TradingView / BiQuote live stream state
   private watchedTvSymbols = new Set<string>(['XAUUSD']);
   private tvLatestPrices = new Map<string, { price: number; prevPrice: number | null; epochSec: number; updatedAtMs: number }>();
-  private hubSocket: WsWebSocket | null = null;
+  private hubConnection: signalR.HubConnection | null = null;
   private signalRConnected = false;
   private signalRConnecting = false;
   private signalRReconnectAttempt = 0;
   private signalRReconnectTimer: NodeJS.Timeout | null = null;
-  private signalRKeepaliveTimer: NodeJS.Timeout | null = null;
-  private signalRInvocationSeq = 0;
   private pollTimer: NodeJS.Timeout | null = null;
   private brokerPollTimer: NodeJS.Timeout | null = null;
   private xauusdMaintenanceTimer: NodeJS.Timeout | null = null;
@@ -243,7 +238,10 @@ export class VpsMarketDataEngine extends EventEmitter {
       } catch {}
     }
     this.mrpcStreamSubscriptions.clear();
-    this.closeSignalRSocket();
+    if (this.hubConnection) {
+      this.hubConnection.stop().catch(() => {});
+      this.hubConnection = null;
+    }
     this.signalRConnected = false;
     this.signalRConnecting = false;
     for (const dirtyKey of this.dirtyUnpersistedSeries) {
@@ -326,8 +324,10 @@ export class VpsMarketDataEngine extends EventEmitter {
         added = true;
       }
     }
-    if (added && this.hubSocket && this.signalRConnected) {
-      this.sendSignalRSubscribe(Array.from(this.watchedTvSymbols));
+    if (added && this.hubConnection && this.signalRConnected) {
+      this.hubConnection
+        .invoke('Subscribe', Array.from(this.watchedTvSymbols))
+        .catch(() => {});
     }
   }
 
@@ -1101,50 +1101,9 @@ export class VpsMarketDataEngine extends EventEmitter {
     return cleaned;
   }
 
-  private closeSignalRSocket() {
-    if (this.signalRKeepaliveTimer) {
-      clearInterval(this.signalRKeepaliveTimer);
-      this.signalRKeepaliveTimer = null;
-    }
-    const prev = this.hubSocket;
-    this.hubSocket = null;
-    if (prev) {
-      try {
-        prev.removeAllListeners();
-        prev.close(1000, 'closing');
-      } catch {
-        try {
-          prev.terminate();
-        } catch {
-          // ignore
-        }
-      }
-    }
-  }
-
-  private sendSignalRFrame(ws: WsWebSocket, payload: Record<string, unknown>) {
-    if (ws.readyState !== WsWebSocket.OPEN) return;
-    try {
-      ws.send(JSON.stringify(payload) + SIGNALR_RECORD_SEPARATOR);
-    } catch {
-      // ignore closed socket send errors
-    }
-  }
-
-  private sendSignalRSubscribe(symbols: string[]) {
-    if (!this.hubSocket || !this.signalRConnected || symbols.length === 0) return;
-    this.signalRInvocationSeq += 1;
-    this.sendSignalRFrame(this.hubSocket, {
-      type: 1,
-      invocationId: String(this.signalRInvocationSeq),
-      target: 'Subscribe',
-      arguments: [symbols],
-    });
-  }
-
   private scheduleSignalRReconnect() {
     if (!this.started || this.signalRReconnectTimer) return;
-    const delayMs = Math.min(30_000, 1000 * Math.pow(2, Math.min(this.signalRReconnectAttempt, 5)));
+    const delayMs = Math.min(10_000, 500 * Math.pow(2, Math.min(this.signalRReconnectAttempt, 4)));
     this.signalRReconnectAttempt += 1;
     this.signalRReconnectTimer = setTimeout(() => {
       this.signalRReconnectTimer = null;
@@ -1154,156 +1113,72 @@ export class VpsMarketDataEngine extends EventEmitter {
     }, delayMs);
   }
 
-  private async resolveSignalRWebSocketUrl(): Promise<string> {
-    try {
-      const negRes = await fetch('https://biquote.io/hubs/tick/negotiate?negotiateVersion=1', {
-        method: 'POST',
-        headers: { 'User-Agent': 'MasterFX-VPS-Engine/2.0' },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (negRes.ok) {
-        const neg = (await negRes.json()) as { connectionToken?: string; connectionId?: string };
-        const token = neg?.connectionToken || neg?.connectionId;
-        if (token) {
-          return `wss://biquote.io/hubs/tick?id=${encodeURIComponent(token)}`;
-        }
-      }
-    } catch {
-      // Direct WebSocket fallback below
-    }
-    return 'wss://biquote.io/hubs/tick';
-  }
-
   private async initSignalR() {
     if (!this.started || this.signalRConnecting) return;
     this.signalRConnecting = true;
     try {
-      this.closeSignalRSocket();
-      const wsUrl = await this.resolveSignalRWebSocketUrl();
-      if (!this.started) return;
+      if (this.hubConnection) {
+        await this.hubConnection.stop().catch(() => {});
+        this.hubConnection = null;
+      }
 
-      await new Promise<void>((resolve, reject) => {
-        let settled = false;
-        let handshakeDone = false;
-        let buffer = '';
+      const connectWithSkipNeg = async (skipNegotiation: boolean) => {
+        const conn = new signalR.HubConnectionBuilder()
+          .withUrl('https://biquote.io/hubs/tick', {
+            skipNegotiation,
+            transport: skipNegotiation
+              ? signalR.HttpTransportType.WebSockets
+              : signalR.HttpTransportType.WebSockets | signalR.HttpTransportType.LongPolling,
+          })
+          .withAutomaticReconnect([0, 1000, 2500, 5000, 10000])
+          .configureLogging(signalR.LogLevel.None)
+          .build();
 
-        const ws = new WsWebSocket(wsUrl, {
-          headers: { 'User-Agent': 'MasterFX-VPS-Engine/2.0' },
-          handshakeTimeout: 8000,
+        conn.on('ReceiveTick', (tick: any) => {
+          this.handleIncomingTvTick(tick);
         });
-        this.hubSocket = ws;
 
-        const connectTimeout = setTimeout(() => {
-          if (!settled) {
-            settled = true;
-            this.closeSignalRSocket();
-            reject(new Error('Koneksi live feed melebihi batas waktu.'));
-          }
-        }, 10_000);
-
-        const finishReject = (msg: string) => {
-          clearTimeout(connectTimeout);
+        conn.onreconnecting(() => {
           this.signalRConnected = false;
-          if (this.hubSocket === ws) {
-            this.closeSignalRSocket();
-          }
-          if (!settled) {
-            settled = true;
-            reject(new Error(msg));
-          } else {
-            this.scheduleSignalRReconnect();
-          }
-        };
-
-        ws.on('open', () => {
-          this.sendSignalRFrame(ws, { protocol: 'json', version: 1 });
         });
 
-        ws.on('message', (raw) => {
-          buffer += typeof raw === 'string' ? raw : raw.toString('utf8');
-          const frames = buffer.split(SIGNALR_RECORD_SEPARATOR);
-          buffer = frames.pop() ?? '';
-
-          for (const frame of frames) {
-            const trimmed = frame.trim();
-            if (!trimmed) continue;
-            let msg: any;
-            try {
-              msg = JSON.parse(trimmed);
-            } catch {
-              continue;
-            }
-
-            if (!handshakeDone) {
-              if (msg?.error) {
-                finishReject('Live feed menolak koneksi.');
-                return;
-              }
-              handshakeDone = true;
-              clearTimeout(connectTimeout);
-              this.signalRConnected = true;
-              this.signalRReconnectAttempt = 0;
-              this.lastError = null;
-              if (this.signalRReconnectTimer) {
-                clearTimeout(this.signalRReconnectTimer);
-                this.signalRReconnectTimer = null;
-              }
-              if (this.signalRKeepaliveTimer) {
-                clearInterval(this.signalRKeepaliveTimer);
-              }
-              this.signalRKeepaliveTimer = setInterval(() => {
-                if (this.hubSocket === ws && ws.readyState === WsWebSocket.OPEN) {
-                  this.sendSignalRFrame(ws, { type: 6 });
-                }
-              }, SIGNALR_KEEPALIVE_MS);
-              this.sendSignalRSubscribe(Array.from(this.watchedTvSymbols));
-              if (!settled) {
-                settled = true;
-                resolve();
-              }
-              continue;
-            }
-
-            // Ping frame
-            if (msg?.type === 6) {
-              this.sendSignalRFrame(ws, { type: 6 });
-              continue;
-            }
-
-            // Close frame
-            if (msg?.type === 7) {
-              finishReject('Live feed ditutup oleh server.');
-              return;
-            }
-
-            // Invocation frame (ReceiveTick)
-            if (
-              msg?.type === 1 &&
-              typeof msg?.target === 'string' &&
-              msg.target.toLowerCase() === 'receivetick' &&
-              Array.isArray(msg.arguments) &&
-              msg.arguments[0]
-            ) {
-              this.handleIncomingTvTick(msg.arguments[0]);
-            }
+        conn.onreconnected(async () => {
+          this.signalRConnected = true;
+          this.signalRReconnectAttempt = 0;
+          try {
+            await conn.invoke('Subscribe', Array.from(this.watchedTvSymbols));
+          } catch {
+            // ignore
           }
         });
 
-        ws.on('error', () => {
-          finishReject('Live feed sementara beralih ke mode cadangan.');
+        conn.onclose(() => {
+          this.signalRConnected = false;
+          this.scheduleSignalRReconnect();
         });
 
-        ws.on('close', () => {
-          finishReject('Koneksi live feed terputus.');
-        });
-      });
-    } catch (err: any) {
-      this.signalRConnected = false;
-      this.lastError = sanitizeUserErrorMessage(
-        err?.message,
-        'Live feed sementara beralih ke mode cadangan.'
-      );
-      this.scheduleSignalRReconnect();
+        await conn.start();
+        this.hubConnection = conn;
+        this.signalRConnected = true;
+        this.signalRReconnectAttempt = 0;
+        if (this.signalRReconnectTimer) {
+          clearTimeout(this.signalRReconnectTimer);
+          this.signalRReconnectTimer = null;
+        }
+        await conn.invoke('Subscribe', Array.from(this.watchedTvSymbols)).catch(() => {});
+      };
+
+      try {
+        await connectWithSkipNeg(true);
+      } catch {
+        try {
+          await connectWithSkipNeg(false);
+        } catch (err: any) {
+          this.signalRConnected = false;
+          this.lastError = err?.message || 'Live feed fallback ke HTTP polling';
+          this.scheduleSignalRReconnect();
+        }
+      }
     } finally {
       this.signalRConnecting = false;
     }

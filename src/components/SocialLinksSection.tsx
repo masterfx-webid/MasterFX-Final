@@ -555,7 +555,7 @@ export const SocialLinksSection: React.FC<SocialLinksSectionProps> = ({
                         type="button"
                         disabled={isProcessing}
                         onClick={(e) => handleDelete(link.id, e)}
-                        className={`h-6 px-2.5 rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-[#ffffff] font-sans font-bold text-[10px] cursor-pointer disabled:opacity-75 inline-flex items-center justify-center gap-1 ${isProcessing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+                        className={`h-6 px-2.5 rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-[#ffffff] font-sans font-bold text-[10px] cursor-pointer disabled:opacity-75 ${isProcessing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
                       >
                         Hapus
                       </button>

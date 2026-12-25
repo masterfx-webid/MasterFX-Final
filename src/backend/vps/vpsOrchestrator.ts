@@ -36,7 +36,6 @@ import { VpsAutoTradeEngine } from './vpsAutoTradeEngine';
 import { VpsNotificationEngine, validatePushSubscriptionInput } from './vpsNotificationEngine';
 import { VpsTerminalManager } from './vpsTerminalManager';
 import { registerCommunityMessageListener } from '../routes/community';
-import { sanitizeOptionalErrorMessage, sanitizeUserErrorMessage } from '../../utils/errorSanitizer';
 import {
   buildMarketSeriesKey,
   normalizeSymbolCodeForSource,
@@ -295,10 +294,7 @@ export class VpsOrchestrator {
           const msg = JSON.parse(text) as VpsWsClientMessage;
           void this.handleWsClientMessage(session, msg);
         } catch (err: any) {
-          this.sendWs(ws, {
-            type: 'error',
-            message: sanitizeUserErrorMessage(err?.message, 'Pesan koneksi tidak valid.'),
-          });
+          this.sendWs(ws, { type: 'error', message: err?.message || 'Pesan WS tidak valid' });
         }
       });
 
@@ -1363,7 +1359,7 @@ export class VpsOrchestrator {
       autoTradeStatus,
       lastSignalAtMs: userState.lastSignalAtMs ?? null,
       lastOrderAtMs: userState.lastOrderAtMs ?? null,
-      lastExecutionError: sanitizeOptionalErrorMessage(userState.lastExecutionError ?? rt.lastError),
+      lastExecutionError: userState.lastExecutionError ?? rt.lastError ?? null,
       configUpdatedAtMs: userState.configUpdatedAtMs ?? 0,
       lastClientConfigSeq: userState.lastClientConfigSeq ?? 0,
       hasPersistedConfig: Boolean(userState.hasUserConfig),

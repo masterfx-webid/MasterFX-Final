@@ -638,7 +638,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
               <button
                 type="button"
                 onClick={() => handleLanguageChange('id')}
-                className={`h-full px-2.5 rounded-full text-[11px] font-mono-num font-bold uppercase whitespace-nowrap cursor-pointer transition-all border bg-transparent inline-flex items-center justify-center gap-1 ${
+                className={`h-full px-2.5 rounded-full text-[11px] font-mono-num font-bold uppercase whitespace-nowrap cursor-pointer transition-all border bg-transparent ${
                   lang === 'id'
                     ? BTN_TAB_ACTIVE_FINTECH
                     : 'border-transparent text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'

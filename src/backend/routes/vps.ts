@@ -1,5 +1,4 @@
 import { isNodeRuntime, jsonResponse } from '../utils';
-import { sanitizeUserErrorMessage } from '../../utils/errorSanitizer';
 import { SshClient } from '../vendor/undershell.js';
 import { connectAndBridgeCfWebSocket, runCfWsClientSession } from '../vps/cfWebSocketBridge';
 import type { Env, ExecutionContext } from '../types';
@@ -774,7 +773,6 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
     path.join(process.cwd(), 'src', 'services', 'smcMtfEngine.ts'),
     path.join(process.cwd(), 'src', 'services', 'patternEngine.ts'),
     path.join(process.cwd(), 'src', 'constants', 'symbols.ts'),
-    path.join(process.cwd(), 'src', 'utils', 'errorSanitizer.ts'),
     path.join(process.cwd(), 'src', 'types.ts'),
   ];
 
@@ -810,32 +808,18 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
     return await fs.readFile(distPath);
   }
 
-  // In dev mode or if dist bundle is stale/missing, bundle cleanly with esbuild.
-  // If rebuild fails but a valid existing dist bundle is present, fall back to it instead of blocking SSH setup.
-  try {
-    const esbuildMod = await loadNodeOnlyPackage(['es', 'build']);
-    const esbuildBuild = esbuildMod?.build ?? esbuildMod?.default?.build;
-    if (typeof esbuildBuild !== 'function') {
-      throw new Error('esbuild build function unavailable');
-    }
-    await fs.mkdir(path.dirname(distPath), { recursive: true });
-    await esbuildBuild({
-      entryPoints: [entryPath],
-      bundle: true,
-      platform: 'node',
-      format: 'cjs',
-      outfile: distPath,
-      logLevel: 'silent',
-    });
-    return await fs.readFile(distPath);
-  } catch (buildErr) {
-    console.warn('[vps] ensureVpsWorkerBundle rebuild failed, trying existing bundle:', buildErr instanceof Error ? buildErr.message : String(buildErr));
-    const fallbackBytes = await fs.readFile(distPath).catch(() => null);
-    if (fallbackBytes && fallbackBytes.byteLength > 10_000) {
-      return fallbackBytes;
-    }
-    throw new Error('Paket sistem worker VPS belum siap. Silakan coba lagi setelah build server selesai.');
-  }
+  // In dev mode or if dist bundle is stale/missing, bundle cleanly with esbuild
+  const esbuild = await loadNodeOnlyPackage(['es', 'build']);
+  await fs.mkdir(path.dirname(distPath), { recursive: true });
+  await esbuild.build({
+    entryPoints: [entryPath],
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    outfile: distPath,
+    logLevel: 'silent',
+  });
+  return await fs.readFile(distPath);
 }
 
 interface VpsSshSession {
@@ -847,11 +831,7 @@ interface VpsSshSession {
 
 function mapSshConnectError(hostname: string, port: number, err: unknown): Error {
   const msg = err instanceof Error ? err.message : String(err || '');
-  console.warn(`[vps] SSH connect failed (${hostname}:${port}):`, msg);
-  if (/password.*(?:changed first|expired)/i.test(msg)) {
-    return new Error('Server meminta penggantian password SSH terlebih dahulu melalui panel penyedia VPS.');
-  }
-  if (/authentication|auth|userauth|permission denied|all configured authentication/i.test(msg)) {
+  if (/authentication|auth/i.test(msg)) {
     return new Error('Username atau Password SSH VPS ditolak. Periksa kembali kredensial SSH Anda.');
   }
   if (/ECONNREFUSED|connection refused/i.test(msg)) {
@@ -864,32 +844,12 @@ function mapSshConnectError(hostname: string, port: number, err: unknown): Error
       `IP VPS (${hostname}:${port}) tidak dapat dijangkau dari Cloudflare Workers. Pastikan IP publik aktif, bukan IP lokal/Cloudflare proxy, dan firewall VPS membuka port SSH ${port}.`
     );
   }
-  if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|no answer within|timed out|timeout|took longer than/i.test(msg)) {
+  if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|no answer within|timed out|timeout/i.test(msg)) {
     return new Error(
       `Koneksi SSH ke ${hostname}:${port} melebihi batas waktu. Periksa IP Publik, Port SSH, dan firewall VPS.`
     );
   }
-  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(msg)) {
-    return new Error(
-      `Alamat server VPS (${hostname}) tidak ditemukan. Periksa kembali IP Publik atau hostname Anda.`
-    );
-  }
-  if (/ECONNRESET|socket hang up|reset by peer|connection ended|connection lost|closed before|EPIPE/i.test(msg)) {
-    return new Error(
-      `Koneksi SSH ke ${hostname}:${port} terputus oleh server saat negosiasi. Tunggu beberapa detik lalu coba kembali.`
-    );
-  }
-  if (/handshake|no matching|kex|algorithm|signature|host key|ssh-rsa|MAC/i.test(msg)) {
-    return new Error(
-      `Negosiasi keamanan SSH ke ${hostname}:${port} gagal. Pastikan layanan SSH server aktif dengan versi SSH v2 standar.`
-    );
-  }
-  return new Error(
-    sanitizeUserErrorMessage(
-      msg,
-      `Gagal terhubung ke server VPS (${hostname}:${port}) melalui SSH. Periksa IP, Port SSH, dan kredensial Anda.`
-    )
-  );
+  return new Error(`Gagal terhubung via SSH: ${msg}`);
 }
 
 async function openCloudflareByteSocket(
@@ -936,10 +896,7 @@ async function connectSshNode(params: {
   const conn = await new Promise<any>(async (resolve, reject) => {
     try {
       const ssh2Mod = await loadNodeOnlyPackage(['ssh', '2']);
-      const Client = ssh2Mod?.Client ?? ssh2Mod?.default?.Client;
-      if (typeof Client !== 'function') {
-        throw new Error('Komponen SSH server tidak tersedia.');
-      }
+      const Client = ssh2Mod.Client;
       const client = new Client();
       let settled = false;
       const timer = setTimeout(() => {
@@ -952,7 +909,7 @@ async function connectSshNode(params: {
           }
           reject(new Error('Koneksi SSH ke VPS melebihi batas waktu. Periksa IP Publik dan Port SSH.'));
         }
-      }, 28_000);
+      }, 18_000);
 
       client.on('ready', () => {
         clearTimeout(timer);
@@ -975,8 +932,7 @@ async function connectSshNode(params: {
         port: params.port,
         username: params.username,
         password: params.password,
-        readyTimeout: 25_000,
-        keepaliveInterval: 10_000,
+        readyTimeout: 16_000,
       });
     } catch (err) {
       reject(mapSshConnectError(params.host, params.port, err));
@@ -1670,11 +1626,10 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
         180_000
       );
       if (installOut.code !== 0) {
-        console.warn('[vps] Node.js 22 install failed:', (installOut.stderr || installOut.stdout).slice(0, 400));
         return jsonResponse(
           {
             success: false,
-            error: 'Gagal memasang komponen Node.js 22 di VPS. Pastikan koneksi internet VPS aktif dan gunakan akun root.',
+            error: `Gagal memasang Node.js 22 di VPS: ${(installOut.stderr || installOut.stdout).slice(0, 200)}`,
           },
           500,
           'no-store'
@@ -1896,11 +1851,10 @@ WantedBy=multi-user.target
       25_000
     );
     if (startRes.code !== 0) {
-      console.warn('[vps] systemd start failed:', (startRes.stderr || startRes.stdout).slice(0, 400));
       return jsonResponse(
         {
           success: false,
-          error: 'Layanan worker gagal dijalankan di VPS. Pastikan VPS memakai Ubuntu/Debian dengan systemd dan akses root.',
+          error: `Service gagal dijalankan di VPS: ${(startRes.stderr || startRes.stdout).slice(0, 220)}`,
         },
         500,
         'no-store'
@@ -1917,11 +1871,10 @@ WantedBy=multi-user.target
         `${sysPrefix}journalctl -u ${SERVICE_NAME} -n 15 --no-pager 2>/dev/null || true`,
         8000
       );
-      console.warn('[vps] worker health check failed:', (journalLog.stdout || '').slice(-400));
       return jsonResponse(
         {
           success: false,
-          error: 'Worker sudah terpasang di VPS tetapi belum merespons. Periksa port agen atau restart VPS lalu coba hubungkan kembali.',
+          error: `Worker terpasang tetapi belum merespons di VPS. Log: ${journalLog.stdout.slice(-240)}`,
         },
         500,
         'no-store'
@@ -2030,14 +1983,10 @@ WantedBy=multi-user.target
       'no-store'
     );
   } catch (err: any) {
-    console.warn('[vps] handleVpsProvision error:', err instanceof Error ? err.message : String(err));
     return jsonResponse(
       {
         success: false,
-        error: sanitizeUserErrorMessage(
-          err?.message,
-          'Gagal menghubungkan dan memasang Auto-Trade di VPS. Silakan periksa IP, Port SSH, dan kredensial Anda.'
-        ),
+        error: err?.message || 'Gagal menghubungkan dan memasang Auto-Trade di VPS.',
       },
       500,
       'no-store'
