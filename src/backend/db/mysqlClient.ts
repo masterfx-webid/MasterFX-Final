@@ -19,7 +19,6 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     role ENUM('admin','user') NOT NULL DEFAULT 'user',
     status ENUM('active','suspended','banned') NOT NULL DEFAULT 'active',
     avatar_url MEDIUMTEXT NULL,
-    banner_url MEDIUMTEXT NULL,
     bio VARCHAR(500) NULL,
     email_verified TINYINT(1) NOT NULL DEFAULT 0,
     last_login_at DATETIME(3) NULL,
@@ -173,7 +172,6 @@ export interface LocalUserRecord {
   role: 'admin' | 'user';
   status: 'active' | 'suspended' | 'banned';
   avatar_url: string | null;
-  banner_url?: string | null;
   bio: string | null;
   email_verified: number;
   last_login_at: string | null;
@@ -696,22 +694,12 @@ async function verifySchemaFastOrSync(handle: any, key: string): Promise<void> {
           WHERE TABLE_SCHEMA = DATABASE()
             AND TABLE_NAME = 'mfx_users'
             AND COLUMN_NAME = 'avatar_url'
-          LIMIT 1) AS avatar_type,
-         (SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
-          WHERE TABLE_SCHEMA = DATABASE()
-            AND TABLE_NAME = 'mfx_users'
-            AND COLUMN_NAME = 'banner_url'
-          LIMIT 1) AS banner_type`
+          LIMIT 1) AS avatar_type`
     );
     const row = Array.isArray(checkRows) ? (checkRows[0] as any) : null;
     const tblCnt = Number(row?.tbl_cnt || 0);
     const avatarType = String(row?.avatar_type || '').toLowerCase();
-    const bannerType = String(row?.banner_type || '').toLowerCase();
-    if (
-      tblCnt === 4 &&
-      (avatarType === 'mediumtext' || avatarType === 'longtext') &&
-      (bannerType === 'mediumtext' || bannerType === 'longtext')
-    ) {
+    if (tblCnt === 4 && (avatarType === 'mediumtext' || avatarType === 'longtext')) {
       mysqlSchemaReady = true;
       mysqlSchemaReadyKey = key;
       return;
@@ -1075,13 +1063,6 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
         : '';
     if (avatarDataType && avatarDataType !== 'mediumtext' && avatarDataType !== 'longtext') {
       await pool.query(`ALTER TABLE mfx_users MODIFY COLUMN avatar_url MEDIUMTEXT NULL`);
-    }
-    const [bannerColRows] = await pool.query(
-      `SELECT COLUMN_NAME AS column_name FROM INFORMATION_SCHEMA.COLUMNS
-       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mfx_users' AND COLUMN_NAME = 'banner_url'`
-    );
-    if (!Array.isArray(bannerColRows) || bannerColRows.length === 0) {
-      await pool.query(`ALTER TABLE mfx_users ADD COLUMN banner_url MEDIUMTEXT NULL AFTER avatar_url`);
     }
   } catch {
     // Non-fatal if user lacks ALTER privileges; schema DDL above already matches new installs

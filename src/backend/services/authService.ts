@@ -209,43 +209,11 @@ export function sanitizeUrl(raw?: string | null): string | null {
 const SAFE_AVATAR_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 export const MAX_AVATAR_DATA_URL_LEN = 160_000;
 
-export const MAX_BANNER_DATA_URL_LEN = 380_000;
-const SAFE_BANNER_PRESET_RE = /^preset:[a-z0-9-]{2,40}$/;
-
 export function sanitizeAvatarUrl(raw?: string | null): string | null {
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed.length <= MAX_AVATAR_DATA_URL_LEN && SAFE_AVATAR_DATA_URL_RE.test(trimmed)) {
-    return trimmed;
-  }
-  return sanitizeUrl(trimmed);
-}
-
-function isMissingBannerColumnError(err: unknown): boolean {
-  const msg = String((err as any)?.message || err || '').toLowerCase();
-  const code = String((err as any)?.code || '').toUpperCase();
-  return (code === 'ER_BAD_FIELD_ERROR' || msg.includes('unknown column')) && msg.includes('banner_url');
-}
-
-async function ensureBannerUrlColumn(pool: any): Promise<boolean> {
-  try {
-    await pool.query(`ALTER TABLE mfx_users ADD COLUMN banner_url MEDIUMTEXT NULL AFTER avatar_url`);
-    return true;
-  } catch (err: any) {
-    const msg = String(err?.message || err || '').toLowerCase();
-    return msg.includes('duplicate column');
-  }
-}
-
-export function sanitizeBannerUrl(raw?: string | null): string | null {
-  if (!raw || typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (SAFE_BANNER_PRESET_RE.test(trimmed)) {
-    return trimmed;
-  }
-  if (trimmed.length <= MAX_BANNER_DATA_URL_LEN && SAFE_AVATAR_DATA_URL_RE.test(trimmed)) {
     return trimmed;
   }
   return sanitizeUrl(trimmed);
@@ -325,7 +293,6 @@ export function mapDbUserToAuthUser(row: Record<string, any>): AuthUser {
     role: row.role === 'admin' ? 'admin' : 'user',
     status: USER_STATUSES.includes(row.status) ? row.status : 'active',
     avatarUrl: sanitizeAvatarUrl(row.avatar_url ? String(row.avatar_url) : null),
-    bannerUrl: sanitizeBannerUrl(row.banner_url ? String(row.banner_url) : null),
     bio: row.bio ? String(row.bio) : null,
     emailVerified: Boolean(Number(row.email_verified || 0)),
     lastLoginAt: toIso(row.last_login_at),
@@ -342,7 +309,6 @@ function mapDbUserToPublicProfile(row: Record<string, any>): PublicUserProfile {
     fullName: String(row.full_name || row.username || 'Trader'),
     role,
     avatarUrl: sanitizeAvatarUrl(row.avatar_url ? String(row.avatar_url) : null),
-    bannerUrl: sanitizeBannerUrl(row.banner_url ? String(row.banner_url) : null),
     bio: row.bio ? String(row.bio) : null,
     joinedAt: toIso(row.created_at) || new Date().toISOString(),
     messageCount: 0,
@@ -357,26 +323,13 @@ export async function getPublicUserProfile(
   const cleanId = String(userId || '').trim();
   if (!cleanId || cleanId.length > 64) return null;
   const res = await runMysqlOperation(env, async (pool) => {
-    let rows: any;
-    try {
-      [rows] = await pool.execute(
-        `SELECT id, username, full_name, role, status, avatar_url, banner_url, bio, created_at
-         FROM mfx_users
-         WHERE id = ? AND status = 'active'
-         LIMIT 1`,
-        [cleanId]
-      );
-    } catch (err) {
-      if (!isMissingBannerColumnError(err)) throw err;
-      await ensureBannerUrlColumn(pool);
-      [rows] = await pool.execute(
-        `SELECT id, username, full_name, role, status, avatar_url, bio, created_at
-         FROM mfx_users
-         WHERE id = ? AND status = 'active'
-         LIMIT 1`,
-        [cleanId]
-      );
-    }
+    const [rows] = await pool.execute(
+      `SELECT id, username, full_name, role, status, avatar_url, bio, created_at
+       FROM mfx_users
+       WHERE id = ? AND status = 'active'
+       LIMIT 1`,
+      [cleanId]
+    );
     if (Array.isArray(rows) && rows[0]) {
       return mapDbUserToPublicProfile(rows[0] as Record<string, any>);
     }
@@ -400,24 +353,12 @@ export async function getPublicUserProfilesMap(
 
   const res = await runMysqlOperation(env, async (pool) => {
     const placeholders = unique.map(() => '?').join(', ');
-    let rows: any;
-    try {
-      [rows] = await pool.execute(
-        `SELECT id, username, full_name, role, avatar_url, banner_url, bio, created_at
-         FROM mfx_users
-         WHERE id IN (${placeholders})`,
-        unique
-      );
-    } catch (err) {
-      if (!isMissingBannerColumnError(err)) throw err;
-      await ensureBannerUrlColumn(pool);
-      [rows] = await pool.execute(
-        `SELECT id, username, full_name, role, avatar_url, bio, created_at
-         FROM mfx_users
-         WHERE id IN (${placeholders})`,
-        unique
-      );
-    }
+    const [rows] = await pool.execute(
+      `SELECT id, username, full_name, role, avatar_url, bio, created_at
+       FROM mfx_users
+       WHERE id IN (${placeholders})`,
+      unique
+    );
     const map = new Map<string, PublicUserProfile>();
     if (Array.isArray(rows)) {
       for (const row of rows) {
@@ -803,7 +744,6 @@ export async function createUserRecord(
     status: UserStatus;
     bio?: string | null;
     avatarUrl?: string | null;
-    bannerUrl?: string | null;
     emailVerified?: boolean;
   }
 ): Promise<AuthUser> {
@@ -817,7 +757,6 @@ export async function createUserRecord(
     role: input.role,
     status: input.status,
     avatar_url: sanitizeAvatarUrl(input.avatarUrl) || null,
-    banner_url: sanitizeBannerUrl(input.bannerUrl) || null,
     bio: input.bio ? input.bio.trim().slice(0, 500) : null,
     email_verified: input.emailVerified ? 1 : 0,
     last_login_at: null,
@@ -830,8 +769,8 @@ export async function createUserRecord(
     await pool.execute(
       `INSERT INTO mfx_users (
         id, username, email, full_name, password_hash, role, status,
-        avatar_url, banner_url, bio, email_verified, last_login_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        avatar_url, bio, email_verified, last_login_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         record.id,
         record.username,
@@ -841,7 +780,6 @@ export async function createUserRecord(
         record.role,
         record.status,
         record.avatar_url,
-        record.banner_url ?? null,
         record.bio,
         record.email_verified,
         null,
@@ -875,7 +813,6 @@ export async function updateUserRecord(
     role?: UserRole;
     status?: UserStatus;
     avatarUrl?: string | null;
-    bannerUrl?: string | null;
     bio?: string | null;
     emailVerified?: boolean;
     lastLoginAt?: Date;
@@ -895,8 +832,6 @@ export async function updateUserRecord(
     status: patch.status ?? existing.status,
     avatar_url:
       patch.avatarUrl !== undefined ? sanitizeAvatarUrl(patch.avatarUrl) : existing.avatar_url,
-    banner_url:
-      patch.bannerUrl !== undefined ? sanitizeBannerUrl(patch.bannerUrl) : (existing.banner_url ?? null),
     bio: patch.bio !== undefined ? (patch.bio ? patch.bio.trim().slice(0, 500) : null) : existing.bio,
     email_verified:
       patch.emailVerified !== undefined ? (patch.emailVerified ? 1 : 0) : existing.email_verified,
@@ -905,58 +840,26 @@ export async function updateUserRecord(
   };
 
   const res = await runMysqlOperation(env, async (pool) => {
-    const execFull = () =>
-      pool.execute(
-        `UPDATE mfx_users SET
-          username = ?, email = ?, full_name = ?, password_hash = ?, role = ?, status = ?,
-          avatar_url = ?, banner_url = ?, bio = ?, email_verified = ?, last_login_at = ?, updated_at = ?
-         WHERE id = ?`,
-        [
-          next.username,
-          next.email,
-          next.full_name,
-          next.password_hash,
-          next.role,
-          next.status,
-          next.avatar_url,
-          next.banner_url ?? null,
-          next.bio,
-          next.email_verified,
-          next.last_login_at,
-          next.updated_at,
-          userId,
-        ]
-      );
-    try {
-      await execFull();
-    } catch (err) {
-      if (!isMissingBannerColumnError(err)) throw err;
-      const healed = await ensureBannerUrlColumn(pool);
-      if (healed) {
-        await execFull();
-      } else {
-        await pool.execute(
-          `UPDATE mfx_users SET
-            username = ?, email = ?, full_name = ?, password_hash = ?, role = ?, status = ?,
-            avatar_url = ?, bio = ?, email_verified = ?, last_login_at = ?, updated_at = ?
-           WHERE id = ?`,
-          [
-            next.username,
-            next.email,
-            next.full_name,
-            next.password_hash,
-            next.role,
-            next.status,
-            next.avatar_url,
-            next.bio,
-            next.email_verified,
-            next.last_login_at,
-            next.updated_at,
-            userId,
-          ]
-        );
-      }
-    }
+    await pool.execute(
+      `UPDATE mfx_users SET
+        username = ?, email = ?, full_name = ?, password_hash = ?, role = ?, status = ?,
+        avatar_url = ?, bio = ?, email_verified = ?, last_login_at = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        next.username,
+        next.email,
+        next.full_name,
+        next.password_hash,
+        next.role,
+        next.status,
+        next.avatar_url,
+        next.bio,
+        next.email_verified,
+        next.last_login_at,
+        next.updated_at,
+        userId,
+      ]
+    );
     return mapDbUserToAuthUser(next);
   });
   invalidateSessionCacheForUser(userId);
@@ -1142,7 +1045,6 @@ function mapVerifiedPayloadToUser(verified: SignedSessionPayload): AuthUser {
     role: verified.r,
     status: verified.st,
     avatarUrl: verified.av,
-    bannerUrl: null,
     bio: verified.bio,
     emailVerified: Boolean(verified.ev),
     lastLoginAt: createdIso,

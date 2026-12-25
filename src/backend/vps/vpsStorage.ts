@@ -2655,18 +2655,8 @@ export class VpsStorage {
     }
 
     const userState = this.getUserState(uid);
-    const hasRealTicket = (ticket: unknown) => {
-      if (ticket === undefined || ticket === null) return false;
-      const t = String(ticket).trim();
-      return t !== '' && t !== '0' && !t.startsWith('opt_');
-    };
     const protectedSignalIds = new Set(
       userState.records.filter((r) => r.status === 'ordered').map((r) => r.signalId)
-    );
-    const protectedClosedSignalIds = new Set(
-      userState.records
-        .filter((r) => r.status === 'ordered' || (r.status === 'closed' && hasRealTicket(r.ticket)))
-        .map((r) => r.signalId)
     );
     const nowSec = Math.floor(Date.now() / 1000);
     const removedIds: string[] = [];
@@ -2676,7 +2666,7 @@ export class VpsStorage {
       if (existing.isClosed) {
         if (
           options?.pruneMismatchedClosed &&
-          !protectedClosedSignalIds.has(id) &&
+          !protectedSignalIds.has(id) &&
           !isSignalMatchingUserConfig(existing, userState.signalScope, userState.indicatorConfig, {
             checkClosedConfig: true,
           })
@@ -2873,7 +2863,6 @@ export class VpsStorage {
     incoming: AutoSignalItem[],
     options?: {
       protectedSignalIds?: Set<string>;
-      protectedClosedSignalIds?: Set<string>;
       livePrice?: number | null;
       latestBarTime?: number | null;
       scannedMinTimeSec?: number;
@@ -2893,7 +2882,6 @@ export class VpsStorage {
     const removedIds: string[] = [];
     const incomingIds = new Set(incoming.map((s) => s.id));
     const protectedIds = options?.protectedSignalIds;
-    const protectedClosedIds = options?.protectedClosedSignalIds ?? protectedIds;
 
     const pendingUpserts: Array<{ dataSource: VpsMarketSource; sig: AutoSignalItem }> = [];
     const pendingDeletes: string[] = [];
@@ -2985,20 +2973,20 @@ export class VpsStorage {
       const isMismatchedClosedConfig =
         !incomingIds.has(id) &&
         existing.isClosed &&
-        !protectedClosedIds?.has(id) &&
+        !protectedIds?.has(id) &&
         !isSignalMatchingUserConfig(existing, undefined, activeIndCfg, { checkClosedConfig: true });
 
       const isReplacedClosedInWindow =
         !incomingIds.has(id) &&
         existing.isClosed &&
-        !protectedClosedIds?.has(id) &&
+        !protectedIds?.has(id) &&
         scannedMinTimeSec !== undefined &&
         existing.createdAtSec >= scannedMinTimeSec;
 
       const isDeactivatedClosed =
         !incomingIds.has(id) &&
         existing.isClosed &&
-        !protectedClosedIds?.has(id) &&
+        !protectedIds?.has(id) &&
         Boolean(options?.isDeactivatedTf);
 
       if (

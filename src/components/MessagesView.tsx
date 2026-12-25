@@ -17,21 +17,7 @@ import {
   MessageSquare,
   MessageCircle,
   LogIn,
-  Bookmark,
-  Copy,
-  Heart,
-  MoreHorizontal,
-  Repeat2,
-  Share,
-  User as UserIcon,
 } from 'lucide-react';
-import {
-  buildSocialHandle,
-  formatXShortTime,
-  loadSocialIdList,
-  renderSocialText,
-  saveSocialIdList,
-} from '../utils/socialText';
 import { useAuth } from '../contexts/AuthContext';
 import type { PublicUserProfile } from '../types/auth';
 import { notificationService } from '../services/notificationService';
@@ -223,71 +209,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   const currentUserId = user?.id || '';
   const currentDisplayName = (user?.fullName || user?.username || '').trim();
 
-  useEffect(() => {
-    if (!currentUserId) {
-      setLikedPostIds([]);
-      setBookmarkedPostIds([]);
-      setRepostedPostIds([]);
-      return;
-    }
-    setLikedPostIds(loadSocialIdList(`masterfx_profile_likes_${currentUserId}`));
-    setBookmarkedPostIds(loadSocialIdList(`masterfx_profile_bookmarks_${currentUserId}`));
-    setRepostedPostIds(loadSocialIdList(`masterfx_profile_reposts_${currentUserId}`));
-  }, [currentUserId]);
-
-
-
-  const showQuickToast = useCallback((text: string) => {
-    setCopyToast(text);
-    window.setTimeout(() => {
-      setCopyToast((cur) => (cur === text ? null : cur));
-    }, 2400);
-  }, []);
-
-  const togglePostEngagement = useCallback(
-    (kind: 'like' | 'bookmark' | 'repost', msgId: string) => {
-      if (!currentUserId) {
-        showQuickToast('Masuk untuk menyimpan interaksi.');
-        return;
-      }
-      if (kind === 'like') {
-        setLikedPostIds((prev) => {
-          const next = prev.includes(msgId) ? prev.filter((id) => id !== msgId) : [msgId, ...prev];
-          saveSocialIdList(`masterfx_profile_likes_${currentUserId}`, next);
-          return next;
-        });
-      } else if (kind === 'bookmark') {
-        setBookmarkedPostIds((prev) => {
-          const exists = prev.includes(msgId);
-          const next = exists ? prev.filter((id) => id !== msgId) : [msgId, ...prev];
-          saveSocialIdList(`masterfx_profile_bookmarks_${currentUserId}`, next);
-          showQuickToast(exists ? 'Dihapus dari marka.' : 'Disimpan ke marka.');
-          return next;
-        });
-      } else {
-        setRepostedPostIds((prev) => {
-          const next = prev.includes(msgId) ? prev.filter((id) => id !== msgId) : [msgId, ...prev];
-          saveSocialIdList(`masterfx_profile_reposts_${currentUserId}`, next);
-          return next;
-        });
-      }
-    },
-    [currentUserId, showQuickToast]
-  );
-
-  const handleCopyPostText = useCallback(
-    async (text: string) => {
-      if (!text.trim()) return;
-      try {
-        await navigator.clipboard.writeText(text);
-        showQuickToast('Teks disalin.');
-      } catch {
-        showQuickToast('Tidak dapat menyalin teks.');
-      }
-    },
-    [showQuickToast]
-  );
-
   const [activeCommunityTab, setActiveCommunityTab] = useState<CommunityTabMode>(() =>
     getSavedCommunityTab()
   );
@@ -340,18 +261,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   const lastFocusAtRef = useRef<number>(0);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
-  const [openPostMenuId, setOpenPostMenuId] = useState<string | null>(null);
-  const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
-  const [bookmarkedPostIds, setBookmarkedPostIds] = useState<string[]>([]);
-  const [repostedPostIds, setRepostedPostIds] = useState<string[]>([]);
-  const [copyToast, setCopyToast] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!openPostMenuId) return;
-    const onDocClick = () => setOpenPostMenuId(null);
-    window.addEventListener('click', onDocClick);
-    return () => window.removeEventListener('click', onDocClick);
-  }, [openPostMenuId]);
   const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
   const [openAnnouncementThreads, setOpenAnnouncementThreads] = useState<Record<string, boolean>>({});
   const [threadDrafts, setThreadDrafts] = useState<Record<string, string>>({});
@@ -2874,56 +2783,48 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     <div className="w-full h-full flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] relative overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]">
       {/* Subtle Institutional Ledger Texture */}
 
-      {/* Sticky X.com-style Top Header (non-overlapping normal flex layout) */}
-      <header className="shrink-0 z-30 bg-white/95 dark:bg-[#131722]/95 backdrop-blur-md border-b border-neutral-200/80 dark:border-[#222631] select-none">
-        <div className="max-w-2xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <UserAvatar
-              src={user?.avatarUrl}
-              name={currentDisplayName || 'MasterFX'}
-              seed={currentUserId || 'masterfx'}
-              size="sm"
-              className="bg-white dark:bg-[#1e222d] border border-neutral-200/80 dark:border-[#2a2e39]"
-            />
-            <div className="min-w-0">
-              <h1 className="text-[16px] font-extrabold tracking-tight leading-tight truncate text-[#131722] dark:text-white">
-                {showDmView
-                  ? activeDmPeer
-                    ? activeDmPeer.fullName
-                    : 'Pesan'
-                  : activeCommunityTab === 'announcements'
-                    ? 'Pengumuman'
-                    : 'Komunitas'}
-              </h1>
-              <p className="text-[11.5px] text-neutral-500 dark:text-neutral-400 truncate leading-tight">
-                {showDmView
-                  ? activeDmPeer
-                    ? `@${activeDmPeer.username}`
-                    : 'Pesan pribadi antar trader'
-                  : activeCommunityTab === 'announcements'
-                    ? 'Informasi resmi MasterFX'
-                    : onlineCount > 0
-                      ? `Diskusi & sinyal · ${onlineCount} online`
-                      : 'Diskusi & sinyal trader'}
-              </p>
+      {/* Top Floating Split-Capsule Institutional Header */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
+        <div className="pointer-events-none max-w-4xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
+          {/* Left Floating Capsule: Chat Identity */}
+          <div className="pointer-events-auto relative h-[50px] pl-2 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 min-w-0">
+            <div className="w-[34px] h-[34px] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
+              <MessageCircle className="w-[18px] h-[18px]" />
             </div>
+              <div className="min-w-0 text-left">
+                <h1 className="text-[13px] sm:text-sm font-black tracking-tight uppercase truncate leading-tight">
+                  Chat
+                </h1>
+                <p className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] truncate leading-tight">
+                  {showDmView
+                    ? activeDmPeer
+                      ? `Pesan pribadi dengan ${activeDmPeer.fullName}`
+                      : 'Kotak masuk pesan pribadi'
+                    : activeCommunityTab === 'announcements'
+                      ? 'Pengumuman resmi Admin'
+                      : onlineCount > 0
+                        ? `Diskusi & sinyal • ${onlineCount} online`
+                        : 'Diskusi & sinyal trader'}
+                </p>
+              </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          {/* Right Floating Capsule: Admin Clear & Refresh Actions */}
+          <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-[5px] flex items-center gap-1">
             {!showDmView && isStaff &&
               (confirmClearAll ? (
-                <div className="inline-flex items-center gap-1 pr-1">
+                <div className="inline-flex items-center gap-1 pl-2 pr-1">
                   <button
                     type="button"
                     onClick={handleClearAllMessages}
-                    className="h-7 px-2.5 rounded-full bg-rose-600 text-white text-[11px] font-bold cursor-pointer hover:opacity-90"
+                    className="h-[34px] px-2.5 rounded-full bg-[#dc2626] text-[#ffffff] text-[10px] font-bold uppercase cursor-pointer hover:opacity-90"
                   >
                     Hapus
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClearAll(false)}
-                    className="h-7 px-2 rounded-full text-[11px] font-semibold text-neutral-500 hover:bg-neutral-100 dark:hover:bg-[#1e222d] cursor-pointer"
+                    className="h-[34px] px-2 rounded-full text-[10px] font-bold uppercase text-[#737373] dark:text-[#a3a3a3] cursor-pointer hover:opacity-80"
                   >
                     Batal
                   </button>
@@ -2932,13 +2833,14 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setConfirmClearAll(true)}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer active:scale-95 transition-colors shrink-0"
-                  title="Bersihkan postingan di saluran ini"
-                  aria-label="Bersihkan postingan di saluran ini"
+                  className="w-[38px] h-[38px] rounded-full flex items-center justify-center hover:text-[#dc2626] text-[#737373] dark:text-[#a3a3a3] cursor-pointer active:scale-95 transition-colors shrink-0"
+                  title="Bersihkan pesan di saluran ini"
+                  aria-label="Bersihkan pesan di saluran ini"
                 >
-                  <Trash2 className="w-[17px] h-[17px]" />
+                  <Trash2 className="w-[15px] h-[15px]" />
                 </button>
               ))}
+
             <button
               type="button"
               onClick={() => {
@@ -2949,108 +2851,95 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 }
               }}
               disabled={!showDmView && isRefreshing}
-              className={`w-9 h-9 rounded-full flex items-center justify-center text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-[#1e222d] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95 transition-colors shrink-0 ${!showDmView && isRefreshing ? 'animate-spin text-[#ea580c]' : ''}`}
-              title="Segarkan"
-              aria-label="Segarkan"
+              className={`w-[38px] h-[38px] rounded-full flex items-center justify-center hover:text-[#ea580c] dark:hover:text-[#fb923c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-colors shrink-0 ${!showDmView && isRefreshing ? 'mfx-btn-skeleton opacity-90' : ''}`}
+              title="Segarkan Chat"
+              aria-label="Segarkan Chat"
             >
-              <RefreshCw className="w-[17px] h-[17px]" />
+              <RefreshCw className={`w-[15px] h-[15px] ${!showDmView && isRefreshing ? 'text-[#ea580c] dark:text-[#fb923c]' : ''}`} />
             </button>
           </div>
         </div>
 
-        {/* Full-width X.com Underline Tabs: Publik | Pengumuman | Pesan */}
-        <div
-          role="tablist"
-          aria-label="Saluran Komunitas"
-          className="max-w-2xl mx-auto grid grid-cols-3"
-        >
-          <button
-            id="btn_community_tab_public"
-            type="button"
-            role="tab"
-            aria-selected={!showDmView && activeCommunityTab === 'public'}
-            onClick={() => handleSelectCommunityTab('public')}
-            className={`relative h-11 px-1 flex items-center justify-center gap-1.5 text-[13.5px] transition-colors cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] ${
-              !showDmView && activeCommunityTab === 'public'
-                ? 'font-bold text-[#131722] dark:text-white'
-                : 'font-medium text-neutral-500 dark:text-neutral-400'
-            }`}
+        {/* Sticky Sub-Tabs directly under Header: Publik, Pengumuman & Pesan */}
+        <div className="pointer-events-auto max-w-4xl lg:max-w-5xl mx-auto mt-2">
+          <div
+            role="tablist"
+            aria-label="Saluran Chat"
+            className="w-full h-[40px] rounded-full fintech-capsule p-[3px] grid grid-cols-3 gap-1"
           >
-            <span>Publik</span>
-            {unreadSnapshot.publicUnreadCount > 0 && (
-              <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#ea580c] text-white text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
-                {unreadSnapshot.publicUnreadCount > 99 ? '99+' : unreadSnapshot.publicUnreadCount}
-              </span>
-            )}
-            {!showDmView && activeCommunityTab === 'public' && (
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]"
-              />
-            )}
-          </button>
+            <button
+              id="btn_community_tab_public"
+              type="button"
+              role="tab"
+              aria-selected={!showDmView && activeCommunityTab === 'public'}
+              onClick={() => handleSelectCommunityTab('public')}
+              className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
+                !showDmView && activeCommunityTab === 'public'
+                  ? 'fintech-nav-pill-active font-extrabold'
+                  : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+              }`}
+            >
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Publik</span>
+              {unreadSnapshot.publicUnreadCount > 0 && (
+                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
+                  {unreadSnapshot.publicUnreadCount > 99 ? '99+' : unreadSnapshot.publicUnreadCount}
+                </span>
+              )}
+            </button>
 
-          <button
-            id="btn_community_tab_announcements"
-            type="button"
-            role="tab"
-            aria-selected={!showDmView && activeCommunityTab === 'announcements'}
-            onClick={() => handleSelectCommunityTab('announcements')}
-            className={`relative h-11 px-1 flex items-center justify-center gap-1.5 text-[13.5px] transition-colors cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] ${
-              !showDmView && activeCommunityTab === 'announcements'
-                ? 'font-bold text-[#131722] dark:text-white'
-                : 'font-medium text-neutral-500 dark:text-neutral-400'
-            }`}
-          >
-            <span className="truncate">Pengumuman</span>
-            {unreadSnapshot.announcementsUnreadCount > 0 && (
-              <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#ea580c] text-white text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
-                {unreadSnapshot.announcementsUnreadCount > 99
-                  ? '99+'
-                  : unreadSnapshot.announcementsUnreadCount}
-              </span>
-            )}
-            {!showDmView && activeCommunityTab === 'announcements' && (
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0 left-1/2 -translate-x-1/2 w-20 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]"
-              />
-            )}
-          </button>
+            <button
+              id="btn_community_tab_announcements"
+              type="button"
+              role="tab"
+              aria-selected={!showDmView && activeCommunityTab === 'announcements'}
+              onClick={() => handleSelectCommunityTab('announcements')}
+              className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
+                !showDmView && activeCommunityTab === 'announcements'
+                  ? 'fintech-nav-pill-active font-extrabold'
+                  : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+              }`}
+            >
+              <Megaphone className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Pengumuman</span>
+              {unreadSnapshot.announcementsUnreadCount > 0 && (
+                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
+                  {unreadSnapshot.announcementsUnreadCount > 99
+                    ? '99+'
+                    : unreadSnapshot.announcementsUnreadCount}
+                </span>
+              )}
+            </button>
 
-          <button
-            id="btn_community_tab_dm"
-            type="button"
-            role="tab"
-            aria-selected={showDmView}
-            onClick={() => {
-              setShowDmView(true);
-              setErrorBanner(null);
-            }}
-            className={`relative h-11 px-1 flex items-center justify-center gap-1.5 text-[13.5px] transition-colors cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#1a1e29] ${
-              showDmView
-                ? 'font-bold text-[#131722] dark:text-white'
-                : 'font-medium text-neutral-500 dark:text-neutral-400'
-            }`}
-          >
-            <span>Pesan</span>
-            {showDmView && (
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]"
-              />
-            )}
-          </button>
+            <button
+              id="btn_community_tab_dm"
+              type="button"
+              role="tab"
+              aria-selected={showDmView}
+              onClick={() => {
+                setShowDmView(true);
+                setErrorBanner(null);
+              }}
+              className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
+                showDmView
+                  ? 'fintech-nav-pill-active font-extrabold'
+                  : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+              }`}
+            >
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Pesan</span>
+            </button>
+          </div>
         </div>
 
-        {/* Inline Error Recovery Banner */}
+        {/* Error Recovery Banner */}
         <AnimatePresence>
           {errorBanner && (
             <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              className="max-w-2xl mx-auto px-3 sm:px-4 py-1.5 bg-orange-50/90 dark:bg-orange-950/35 border-t border-orange-200/70 dark:border-orange-900/40 text-[12px] text-[#ea580c] dark:text-[#fb923c] font-medium flex items-center justify-between gap-2"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              className="pointer-events-auto mt-2 fintech-chip rounded-full px-3.5 py-1.5 text-[11px] text-[#ea580c] dark:text-[#fb923c] font-medium flex items-center justify-between gap-2 max-w-4xl lg:max-w-5xl mx-auto w-full"
             >
               <span className="truncate">{errorBanner}</span>
               <button
@@ -3098,7 +2987,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         }}
         className="relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain flex flex-col"
       >
-        <div className="w-full max-w-2xl mx-auto pt-1 pb-2 grow shrink-0 flex flex-col">
+        <div
+          className="w-full max-w-4xl lg:max-w-5xl mx-auto px-3 sm:px-6 pt-[calc(112px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(118px+max(10px,env(safe-area-inset-top,10px)))] pb-2 grow shrink-0 flex flex-col gap-2.5"
+        >
           {messagesWithDates.length === 0 ? (
             isRoomSyncing ? (
               <MessagesChatSkeleton count={5} />
@@ -3164,332 +3055,214 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               };
               const bubbleAvatarSrc = isMine ? user?.avatarUrl || msg.avatarUrl : msg.avatarUrl;
 
-              const isPostLiked = likedPostIds.includes(msgIdStr);
-              const isPostBookmarked = bookmarkedPostIds.includes(msgIdStr);
-              const isPostReposted = repostedPostIds.includes(msgIdStr);
-              const isPostMenuOpen = openPostMenuId === msgIdStr;
-              const postHandle = buildSocialHandle(msg.sender);
-              const publicReplyCount = isAnnouncementCard
-                ? threadComments.length
-                : messages.reduce((acc, m) => {
-                    if (m.replyTo && String(m.replyTo.id) === msgIdStr) return acc + 1;
-                    return acc;
-                  }, 0);
-
               return (
-                <article
+                <div
                   key={entry.key}
                   id={`chat_msg_${msgIdStr}`}
                   data-msg-client-id={msg.clientMsgId || undefined}
-                  className={`px-4 py-3 border-b border-neutral-100 dark:border-[#222631] hover:bg-neutral-50/70 dark:hover:bg-[#1a1e29]/55 transition-colors select-text ${
-                    isHighlighted ? 'bg-orange-50/60 dark:bg-orange-500/10' : ''
-                  } ${msg.pending ? 'opacity-70' : ''}`}
+                  className={`flex flex-col min-w-0 ${isMine ? 'items-end' : 'items-start'}`}
                 >
-                  <div className="flex gap-3 min-w-0">
-                    {/* Left Avatar Column */}
-                    <div className="shrink-0 pt-0.5">
-                      <UserAvatar
-                        src={bubbleAvatarSrc}
-                        name={msg.sender}
-                        seed={msg.senderId}
-                        size="md"
-                        onClick={openSenderProfile}
-                        title={`Lihat profil ${msg.sender}`}
-                        className="bg-white dark:bg-[#1e222d] border border-neutral-200/80 dark:border-[#2a2e39]"
-                      />
-                    </div>
-
-                    {/* Right X.com Content Column */}
-                    <div className="flex-1 min-w-0">
-                      {/* Header Row: Display Name + Verified + @handle · Time + ••• Menu */}
-                      <div className="flex items-start justify-between gap-2">
+                  <div
+                    className={`flex items-start gap-2 min-w-0 w-full ${
+                      isMine ? 'justify-end' : 'justify-start'
+                    }`}
+                  >
+                    {!isMine && (
+                      <div className="pt-0.5 shrink-0">
+                        <UserAvatar
+                          src={bubbleAvatarSrc}
+                          name={msg.sender}
+                          seed={msg.senderId}
+                          size="sm"
+                          onClick={openSenderProfile}
+                          title={`Lihat profil ${msg.sender}`}
+                        />
+                      </div>
+                    )}
+                    <div
+                      className={`group rounded-2xl px-3.5 py-2.5 transition-all select-text min-w-0 ${
+                        hasRichCard
+                          ? 'w-[86%] sm:w-[74%] max-w-md'
+                          : 'max-w-[82%] sm:max-w-[70%]'
+                      } ${isHighlighted ? 'ring-2 ring-[#ea580c] dark:ring-[#fb923c]' : ''} ${
+                        isMine
+                          ? 'fintech-bubble-mine'
+                          : 'fintech-card text-[#131722] dark:text-[#e5e5e5]'
+                      } ${msg.pending ? 'opacity-70' : ''}`}
+                    >
+                      {/* Sender Header */}
+                      <div className="flex items-center justify-between gap-3 mb-1">
                         <button
                           type="button"
                           onClick={openSenderProfile}
-                          className="min-w-0 flex items-center flex-wrap gap-x-1 text-left leading-tight cursor-pointer group"
+                          className="inline-flex items-center gap-1 min-w-0 text-left cursor-pointer hover:underline decoration-[#ea580c]/60"
                           title={`Lihat profil ${msg.sender}`}
                         >
-                          <span className="text-[14.5px] font-bold text-[#131722] dark:text-white group-hover:underline truncate max-w-[165px] sm:max-w-[240px]">
-                            {msg.sender}
+                          <span className="text-[10.5px] font-mono-num font-black uppercase tracking-tight text-[#ea580c] dark:text-[#fb923c] truncate">
+                            {isMine ? `${msg.sender} (Anda)` : msg.sender}
                           </span>
-                          {msg.isAdmin && <TwitterVerifiedBadge className="w-[15px] h-[15px] shrink-0" />}
-                          <span className="text-[13.5px] text-neutral-500 dark:text-neutral-400 truncate max-w-[115px] sm:max-w-[160px]">
-                            @{postHandle}
-                          </span>
-                          <span className="text-[13.5px] text-neutral-400 dark:text-neutral-500">·</span>
-                          <span className="text-[13px] text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-                            {msg.pending
-                              ? 'Mengirim…'
-                              : msg.sendFailed
-                                ? 'Gagal'
-                                : formatXShortTime(msg.createdAt) || formatMessageTime(msg.createdAt)}
-                          </span>
+                          {msg.isAdmin && <TwitterVerifiedBadge className="w-3.5 h-3.5" />}
                         </button>
-
-                        {/* ••• Options Dropdown */}
-                        {!msg.pending && (
-                          <div className="relative shrink-0">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenPostMenuId(isPostMenuOpen ? null : msgIdStr);
-                              }}
-                              aria-label="Opsi postingan"
-                              className="w-7 h-7 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-neutral-400 hover:text-[#ea580c] hover:bg-orange-50 dark:hover:bg-orange-500/10 transition-colors cursor-pointer"
-                            >
-                              <MoreHorizontal className="w-4 h-4" />
-                            </button>
-                            {isPostMenuOpen && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-7 z-30 w-44 rounded-xl bg-white dark:bg-[#1e222d] border border-neutral-200 dark:border-[#2e3342] shadow-lg py-1 overflow-hidden"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenPostMenuId(null);
-                                    openSenderProfile();
-                                  }}
-                                  className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-50 dark:hover:bg-[#2a2e39] flex items-center gap-2.5 cursor-pointer"
-                                >
-                                  <UserIcon className="w-4 h-4 text-neutral-500" />
-                                  Lihat profil
-                                </button>
-                                {canPostInActiveChannel && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenPostMenuId(null);
-                                      if (isAnnouncementCard) {
-                                        handleToggleAnnouncementThread(msg);
-                                      } else {
-                                        handleReplyTo(msg);
-                                      }
-                                    }}
-                                    className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-50 dark:hover:bg-[#2a2e39] flex items-center gap-2.5 cursor-pointer"
-                                  >
-                                    <Reply className="w-4 h-4 text-[#ea580c]" />
-                                    Balas
-                                  </button>
-                                )}
-                                {msg.text && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenPostMenuId(null);
-                                      void handleCopyPostText(msg.text);
-                                    }}
-                                    className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-50 dark:hover:bg-[#2a2e39] flex items-center gap-2.5 cursor-pointer"
-                                  >
-                                    <Copy className="w-4 h-4 text-neutral-500" />
-                                    Salin teks
-                                  </button>
-                                )}
-                                {(isMine || isStaff) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenPostMenuId(null);
-                                      setConfirmDeleteMsgId(msg.clientMsgId || msgIdStr);
-                                    }}
-                                    className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2.5 cursor-pointer"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                    Hapus
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
+                        <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
+                          {msg.pending
+                            ? 'Mengirim...'
+                            : msg.sendFailed
+                              ? 'Gagal terkirim'
+                              : formatMessageTime(msg.createdAt)}
+                        </span>
                       </div>
 
-                      {/* X.com Reply Context */}
-                      {msg.replyTo && (
-                        <button
-                          type="button"
-                          onClick={() => handleJumpToMessage(msg.replyTo!.id)}
-                          className="mt-0.5 text-left text-[13px] text-neutral-500 dark:text-neutral-400 hover:underline leading-snug cursor-pointer block max-w-full truncate"
-                        >
-                          Membalas{' '}
-                          <span className="text-[#ea580c] dark:text-[#fb923c] font-medium">
-                            @{buildSocialHandle(msg.replyTo.sender)}
-                          </span>
-                          {msg.replyTo.text ? (
-                            <span className="opacity-75"> · {msg.replyTo.text.slice(0, 60)}</span>
-                          ) : null}
-                        </button>
-                      )}
-
-                      {/* Post Body Text with @mentions / #hashtags / links */}
-                      {msg.text && !hasSignalResult && (
-                        <p className="text-[14.5px] leading-[1.45] text-[#131722] dark:text-[#e5e5e5] whitespace-pre-wrap break-words mt-1">
-                          {renderSocialText(msg.text)}
-                        </p>
-                      )}
-
-                      {/* Attached Signal Card */}
-                      {hasSignal && <div className="mt-2.5 max-w-md">{renderSignalCard(msg)}</div>}
-
-                      {/* Attached Signal Result Card */}
-                      {hasSignalResult && (
-                        <div className="mt-2.5 max-w-md">{renderSignalResultCard(msg)}</div>
-                      )}
-
-                      {/* Attached Image Preview */}
-                      {msg.imageDataUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setLightboxImage(msg.imageDataUrl || null)}
-                          className="mt-2.5 block w-full overflow-hidden rounded-2xl border border-neutral-200 dark:border-[#2a2e39] bg-neutral-100 dark:bg-[#1e222d] cursor-zoom-in group"
-                          title="Lihat gambar penuh"
-                        >
-                          <img
-                            src={msg.imageDataUrl}
-                            alt={`Lampiran dari ${msg.sender}`}
-                            loading="lazy"
-                            className="w-full max-h-[340px] object-cover block group-hover:scale-[1.01] transition-transform duration-200"
-                          />
-                        </button>
-                      )}
-
-                      {/* Inline Delete Confirmation */}
-                      {confirmDeleteMsgId === (msg.clientMsgId || msgIdStr) && (
-                        <div className="mt-2 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-center justify-between gap-2 text-[12px]">
-                          <span className="font-semibold text-rose-700 dark:text-rose-300">
-                            Hapus postingan ini?
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteMessage(msg)}
-                              className="px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11.5px] font-bold cursor-pointer hover:opacity-90"
-                            >
-                              Ya, Hapus
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteMsgId(null)}
-                              className="px-2.5 py-1 rounded-full border border-neutral-300 dark:border-[#3b4152] text-[11.5px] font-semibold cursor-pointer hover:bg-white dark:hover:bg-[#1e222d]"
-                            >
-                              Batal
-                            </button>
+                    {/* Quoted Reply Snippet */}
+                    {msg.replyTo && (
+                      <button
+                        type="button"
+                        onClick={() => handleJumpToMessage(msg.replyTo!.id)}
+                        className="w-full text-left mb-1.5 px-2.5 py-1.5 rounded-xl fintech-subcard flex items-stretch gap-2 text-[11px] cursor-pointer transition-opacity hover:opacity-90 text-[#525252] dark:text-[#e5e5e5]"
+                      >
+                        <span className="w-[3px] rounded-full bg-[#ea580c] dark:bg-[#fb923c] shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <div className="inline-flex items-center gap-1 font-bold text-[10px] max-w-full">
+                            <span className="truncate">{msg.replyTo.sender}</span>
+                            {msg.replyTo.senderIsAdmin && <TwitterVerifiedBadge className="w-3 h-3" />}
                           </div>
+                          <div className="truncate opacity-85">{msg.replyTo.text}</div>
                         </div>
-                      )}
+                      </button>
+                    )}
 
-                      {/* Failed Retry Bar OR Exact X.com 5-Icon Action Bar */}
-                      {msg.sendFailed ? (
-                        <div className="mt-2 flex items-center gap-4 text-[12px] font-semibold">
+                    {/* Attached Signal Card */}
+                    {hasSignal && renderSignalCard(msg)}
+
+                    {/* Attached Signal Result Card */}
+                    {hasSignalResult && renderSignalResultCard(msg)}
+
+                    {/* Attached Image */}
+                    {msg.imageDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setLightboxImage(msg.imageDataUrl || null)}
+                        className={`block w-full rounded-xl overflow-hidden border cursor-zoom-in ${
+                          hasRichCard ? 'mt-2' : ''
+                        } ${msg.text ? 'mb-1.5' : ''} ${
+                          isMine
+                            ? 'border-[#e5e5e5] dark:border-[#2a2e39]'
+                            : 'border-[#e5e5e5] dark:border-[#2a2e39]'
+                        }`}
+                        title="Lihat gambar penuh"
+                      >
+                        <img
+                          src={msg.imageDataUrl}
+                          alt={`Lampiran dari ${msg.sender}`}
+                          loading="lazy"
+                          className="max-h-64 w-full object-contain bg-black/5 dark:bg-black/25 block"
+                        />
+                      </button>
+                    )}
+
+                    {/* Message Body */}
+                    {msg.text && !hasSignalResult && (
+                      <p className={`text-[13px] leading-relaxed whitespace-pre-wrap break-words ${hasRichCard ? 'mt-2' : ''}`}>
+                        {msg.text}
+                      </p>
+                    )}
+
+                    {/* Action Footer: Retry / Delete / Comments Dropdown / Reply */}
+                    {msg.sendFailed ? (
+                      <div className="mt-1.5 flex items-center justify-end gap-3">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMessage(msg)}
+                          className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a]"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Hapus</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRetryFailedMessage(msg)}
+                          className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer text-[#dc2626] hover:underline"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Kirim ulang</span>
+                        </button>
+                      </div>
+                    ) : !msg.pending ? (
+                      <div className="mt-1.5 flex items-center justify-end flex-wrap gap-x-3 gap-y-1">
+                        {(isMine || isStaff) &&
+                          (confirmDeleteMsgId === (msg.clientMsgId || msgIdStr) ? (
+                            <div className="inline-flex items-center gap-2 text-[10px] font-mono-num font-bold uppercase">
+                              <span className="text-[#dc2626]">Hapus pesan?</span>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMessage(msg)}
+                                className="px-2 py-0.5 rounded-md bg-[#dc2626] text-[#ffffff] cursor-pointer hover:opacity-90"
+                              >
+                                Ya
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteMsgId(null)}
+                                className="px-2 py-0.5 rounded-md border border-[#e5e5e5] dark:border-[#363a45] text-[#737373] dark:text-[#e5e5e5] cursor-pointer hover:opacity-80"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteMsgId(msg.clientMsgId || msgIdStr)}
+                              className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer transition-opacity opacity-80 hover:opacity-100 text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a] min-h-[28px]"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Hapus</span>
+                            </button>
+                          ))}
+                        {isAnnouncementCard ? (
                           <button
                             type="button"
-                            onClick={() => handleRetryFailedMessage(msg)}
-                            className="inline-flex items-center gap-1 text-rose-600 hover:underline cursor-pointer"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            Kirim ulang
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteMessage(msg)}
-                            className="inline-flex items-center gap-1 text-neutral-500 hover:text-rose-600 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Hapus
-                          </button>
-                        </div>
-                      ) : !msg.pending ? (
-                        <div className="mt-2.5 flex items-center justify-between max-w-[380px] text-neutral-500 dark:text-neutral-400 select-none">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isAnnouncementCard) {
-                                handleToggleAnnouncementThread(msg);
-                              } else if (canPostInActiveChannel) {
-                                handleReplyTo(msg);
-                              }
-                            }}
-                            title={isAnnouncementCard ? 'Buka komentar' : 'Balas'}
-                            className={`flex items-center gap-1.5 -ml-1.5 px-1.5 py-1 rounded-full transition-colors cursor-pointer ${
+                            onClick={() => handleToggleAnnouncementThread(msg)}
+                            aria-expanded={isThreadOpen}
+                            className={`inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer transition-colors min-h-[28px] ${
                               isThreadOpen
                                 ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                : 'hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10'
+                                : 'text-[#737373] hover:text-[#ea580c] dark:text-[#8a8a8a] dark:hover:text-[#fb923c]'
                             }`}
                           >
-                            <MessageCircle className="w-[16.5px] h-[16.5px]" strokeWidth={1.75} />
-                            {publicReplyCount > 0 && (
-                              <span className="text-[12px] font-mono-num">{publicReplyCount}</span>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => togglePostEngagement('repost', msgIdStr)}
-                            title="Posting ulang"
-                            className={`flex items-center gap-1.5 px-1.5 py-1 rounded-full transition-colors cursor-pointer ${
-                              isPostReposted
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'hover:text-emerald-600 hover:bg-emerald-500/10'
-                            }`}
-                          >
-                            <Repeat2 className="w-[17px] h-[17px]" strokeWidth={1.75} />
-                            {isPostReposted && <span className="text-[12px] font-mono-num">1</span>}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => togglePostEngagement('like', msgIdStr)}
-                            title="Suka"
-                            className={`flex items-center gap-1.5 px-1.5 py-1 rounded-full transition-colors cursor-pointer ${
-                              isPostLiked
-                                ? 'text-rose-500'
-                                : 'hover:text-rose-500 hover:bg-rose-500/10'
-                            }`}
-                          >
-                            <Heart
-                              className={`w-[16.5px] h-[16.5px] ${isPostLiked ? 'fill-rose-500' : ''}`}
-                              strokeWidth={1.75}
-                            />
-                            {isPostLiked && <span className="text-[12px] font-mono-num">1</span>}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => togglePostEngagement('bookmark', msgIdStr)}
-                            title="Simpan marka"
-                            className={`flex items-center gap-1.5 px-1.5 py-1 rounded-full transition-colors cursor-pointer ${
-                              isPostBookmarked
-                                ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                : 'hover:text-[#ea580c] hover:bg-orange-500/10'
-                            }`}
-                          >
-                            <Bookmark
-                              className={`w-[16.5px] h-[16.5px] ${
-                                isPostBookmarked ? 'fill-[#ea580c] dark:fill-[#fb923c]' : ''
+                            <Reply className="w-3 h-3" />
+                            <span>
+                              Balas{threadComments.length > 0 ? ` (${threadComments.length})` : ''}
+                            </span>
+                            <ChevronDown
+                              className={`w-3 h-3 transition-transform duration-150 ${
+                                isThreadOpen ? 'rotate-180' : ''
                               }`}
-                              strokeWidth={1.75}
                             />
                           </button>
-
+                        ) : canPostInActiveChannel ? (
                           <button
                             type="button"
-                            onClick={() =>
-                              void handleCopyPostText(
-                                msg.text ||
-                                  (msg.signal
-                                    ? `${msg.signal.side} ${msg.signal.symbolCode} @ ${msg.signal.entry.toFixed(msg.signal.decimals)}`
-                                    : `${msg.sender} (@${postHandle})`)
-                              )
-                            }
-                            title="Bagikan"
-                            className="flex items-center gap-1.5 -mr-1.5 px-1.5 py-1 rounded-full hover:text-[#ea580c] hover:bg-orange-500/10 transition-colors cursor-pointer"
+                            onClick={() => handleReplyTo(msg)}
+                            className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase cursor-pointer transition-opacity opacity-80 hover:opacity-100 text-[#737373] hover:text-[#ea580c] dark:text-[#8a8a8a] dark:hover:text-[#fb923c] min-h-[28px]"
                           >
-                            <Share className="w-[16px] h-[16px]" strokeWidth={1.75} />
+                            <Reply className="w-3 h-3" />
+                            <span>Balas</span>
                           </button>
-                        </div>
-                      ) : null}
+                        ) : null}
+                      </div>
+                    ) : null}
                     </div>
+                    {isMine && (
+                      <div className="pt-0.5 shrink-0">
+                        <UserAvatar
+                          src={bubbleAvatarSrc}
+                          name={msg.sender}
+                          seed={msg.senderId}
+                          size="sm"
+                          onClick={openSenderProfile}
+                          title="Lihat profil Anda"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* Announcement Comment Dropdown (visible to all users including non-admin when opened) */}
@@ -3768,14 +3541,14 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       )}
                     </div>
                   )}
-                </article>
+                </div>
               );
             })
           )}
         </div>
-      {/* Docked Frosted X.com Composer Bar */}
+      {/* Sticky Floating iPhone-style Bottom Composer Bar inside Scroll Container */}
       <div
-        className="sticky bottom-0 z-30 shrink-0 w-full px-3 sm:px-4 pt-2 bg-white/95 dark:bg-[#131722]/95 backdrop-blur-md border-t border-neutral-200/70 dark:border-[#222631] pointer-events-auto"
+        className="sticky bottom-0 z-30 shrink-0 w-full px-3 sm:px-6 pt-1.5 fintech-floating-footer pointer-events-none"
         style={{
           paddingBottom: isComposerFocused
             ? 'max(10px, calc(env(safe-area-inset-bottom, 0px) + 6px))'
@@ -3838,7 +3611,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         <form
           onSubmit={handleSendMessage}
           onClick={(e) => e.stopPropagation()}
-          className="max-w-2xl mx-auto flex flex-col gap-2"
+          className="pointer-events-none max-w-4xl lg:max-w-5xl mx-auto flex flex-col gap-2"
         >
           {/* Compact centered dismiss hint when only focused without extra panels */}
           {isComposerFocused && !isSignalComposerOpen && !replyTarget && !pendingImage && !isProcessingImage && (
@@ -4334,12 +4107,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         )}
       </div>
     </div>
-      )}
-
-      {copyToast && (
-        <div className="fixed bottom-28 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#131722] dark:bg-white text-white dark:text-[#131722] text-[12.5px] font-semibold shadow-lg pointer-events-none whitespace-nowrap">
-          {copyToast}
-        </div>
       )}
 
       {/* Fullscreen Image Lightbox */}

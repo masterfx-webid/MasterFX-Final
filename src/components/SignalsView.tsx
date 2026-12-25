@@ -66,7 +66,6 @@ import {
   isBrokerTradeConsistentWithSignal,
   isRecordScopedToSignalAndAccount,
   matchesBotOrderComment,
-  parseBotOrderComment,
 } from '../services/botOrderMatcher';
 import { getInstitutionalSpreadBaseline } from '../services/institutionalRobotGuard';
 import { marketPriceService, MarketTicker } from '../services/marketPriceService';
@@ -249,59 +248,6 @@ function formatSignedPips(pips: number, decimals = 1): string {
   if (rounded > 0) return `+${formatted}`;
   if (rounded < 0) return `-${formatted}`;
   return formatted;
-}
-
-function parseTimeframeLabelToSec(rawLabel?: string | null): number {
-  const label = String(rawLabel || '').trim().toUpperCase();
-  const m = /^([MHDW])(d+)$/.exec(label);
-  if (!m) return 180;
-  const n = Math.max(1, Number(m[2]) || 1);
-  if (m[1] === 'M') return n * 60;
-  if (m[1] === 'H') return n * 3600;
-  if (m[1] === 'D') return n * 86400;
-  if (m[1] === 'W') return n * 604800;
-  return 180;
-}
-
-function parseBrokerTimeToSec(raw?: string | null): number | null {
-  if (!raw) return null;
-  const s = String(raw).trim();
-  if (!s) return null;
-  const numeric = Number(s);
-  if (Number.isFinite(numeric) && numeric > 1_000_000_000) {
-    return numeric > 10_000_000_000 ? Math.floor(numeric / 1000) : Math.floor(numeric);
-  }
-  const normalized = /^\d{4}[.-]\d{2}[.-]\d{2}\s+\d{2}:\d{2}/.test(s)
-    ? s.replace(/\./g, '-').replace(/\s+/, 'T')
-    : s;
-  const ms = Date.parse(normalized);
-  return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : null;
-}
-
-function hasRealBotTicket(ticket: unknown): boolean {
-  if (ticket === undefined || ticket === null) return false;
-  const t = String(ticket).trim();
-  return t !== '' && t !== '0' && !t.startsWith('opt_');
-}
-
-function inferClosedOutcomeFromNote(
-  note: string | undefined,
-  netProfit: number | undefined
-): { status: AutoSignalItem['status']; closedReason: AutoSignalItem['closedReason'] } {
-  const upper = String(note || '').toUpperCase();
-  if (upper.includes('TP3')) return { status: 'TP3', closedReason: 'tp' };
-  if (upper.includes('TP2')) return { status: 'TP2', closedReason: 'tp' };
-  if (upper.includes('TP1')) return { status: 'TP1', closedReason: 'tp' };
-  if (upper.includes('SL')) return { status: 'SL', closedReason: 'sl' };
-  if (upper.includes('BE') || upper.includes('BREAK EVEN')) {
-    return { status: 'RUNNING', closedReason: 'be' };
-  }
-  if (typeof netProfit === 'number' && Number.isFinite(netProfit)) {
-    if (netProfit > 0.05) return { status: 'TP1', closedReason: 'tp' };
-    if (netProfit < -0.05) return { status: 'SL', closedReason: 'sl' };
-    return { status: 'RUNNING', closedReason: 'be' };
-  }
-  return { status: 'RUNNING', closedReason: 'opposite_signal' };
 }
 
 function formatShortIndoDateTime(epochSec: number): string {
@@ -1651,35 +1597,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
   };
 
-  // Track real executed MetaTrader order signal IDs so they are never hidden by config filters
-  const executedSignalIds = useMemo(() => {
-    const ids = new Set<string>();
-    const activeAcc =
-      mtSession?.accountNumber
-        ? String(mtSession.accountNumber).trim()
-        : vpsSnapshot.status?.mtConnected && vpsSnapshot.status?.mtAccountNumber
-          ? String(vpsSnapshot.status.mtAccountNumber).trim()
-          : vpsSnapshot.profile?.mtAccountNumber
-            ? String(vpsSnapshot.profile.mtAccountNumber).trim()
-            : '';
-    for (const rec of combinedAutoRecords) {
-      if (rec.status !== 'ordered' && rec.status !== 'closed') continue;
-      if (activeAcc && rec.accountNumber && String(rec.accountNumber).trim() !== activeAcc) {
-        continue;
-      }
-      if (rec.signalId) ids.add(rec.signalId);
-    }
-    return ids;
-  }, [
-    combinedAutoRecords,
-    mtSession?.accountNumber,
-    vpsSnapshot.status?.mtConnected,
-    vpsSnapshot.status?.mtAccountNumber,
-    vpsSnapshot.profile?.mtAccountNumber,
-  ]);
-
   // Scope by chosen pair(s) (and strictly exclude sub-minute timeframes)
-  // Also reconcile executed bot orders whose signal was pruned or replaced on VPS/backend
   const symbolScopedSignals = useMemo(() => {
     if (!isActive) return [];
     const allowedIds = new Set(selectedTargetSymbols.map((s) => s.id));
@@ -1692,290 +1610,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         exactMatchCanonCodes.add(resolveCanonicalSymbolCode(s.symbolCode));
       }
     }
-    const baseSignals = snapshot.signals.filter((s) => {
+    return snapshot.signals.filter((s) => {
       if (s.timeframeSec < 60) return false;
       if (allowedIds.has(s.symbolId)) return true;
       const canon = resolveCanonicalSymbolCode(s.symbolCode);
       if (!allowedCanonCodes.has(canon)) return false;
       return !exactMatchCanonCodes.has(canon);
     });
-
-    const presentSignalIds = new Set(snapshot.signals.map((s) => s.id));
-    const presentTickets = new Set<string>();
-    for (const rec of combinedAutoRecords) {
-      if (
-        (rec.status === 'ordered' || rec.status === 'closed') &&
-        presentSignalIds.has(rec.signalId) &&
-        hasRealBotTicket(rec.ticket)
-      ) {
-        presentTickets.add(String(rec.ticket).trim());
-      }
-    }
-
-    const activeAcc =
-      mtSession?.accountNumber
-        ? String(mtSession.accountNumber).trim()
-        : vpsSnapshot.status?.mtConnected && vpsSnapshot.status?.mtAccountNumber
-          ? String(vpsSnapshot.status.mtAccountNumber).trim()
-          : vpsSnapshot.profile?.mtAccountNumber
-            ? String(vpsSnapshot.profile.mtAccountNumber).trim()
-            : '';
-
-    const synthesized: AutoSignalItem[] = [];
-    const seenSynthIds = new Set<string>();
-    const seenSynthTickets = new Set<string>(presentTickets);
-
-    const resolveSymbolMeta = (codeRaw: string) => {
-      const canon = resolveCanonicalSymbolCode(codeRaw);
-      return (
-        selectedTargetSymbols.find((s) => resolveCanonicalSymbolCode(s.code) === canon) ||
-        selectedTargetSymbols[0] ||
-        activeTargetSymbol
-      );
-    };
-
-    const computePipsBetween = (
-      side: 'BUY' | 'SELL',
-      entry: number,
-      exit: number,
-      symCode: string,
-      decimals: number,
-      pipSize?: number
-    ) => {
-      if (!Number.isFinite(entry) || !Number.isFinite(exit) || entry <= 0 || exit <= 0) return 0;
-      const diff = side === 'BUY' ? exit - entry : entry - exit;
-      return computePricePips(diff, symCode, decimals, pipSize, undefined, entry);
-    };
-
-    // A) Reconcile VPS/Client executed records whose signalId was pruned from snapshot.signals
-    for (const rec of combinedAutoRecords) {
-      if (rec.status !== 'ordered' && rec.status !== 'closed') continue;
-      if (activeAcc && rec.accountNumber && String(rec.accountNumber).trim() !== activeAcc) {
-        continue;
-      }
-      if (!rec.signalId || presentSignalIds.has(rec.signalId) || seenSynthIds.has(rec.signalId)) {
-        continue;
-      }
-      const ticketKey = hasRealBotTicket(rec.ticket) ? String(rec.ticket).trim() : '';
-      if (ticketKey && seenSynthTickets.has(ticketKey)) continue;
-
-      const recCanon = resolveCanonicalSymbolCode(rec.symbolCode || rec.brokerSymbol);
-      if (!allowedCanonCodes.has(recCanon)) continue;
-
-      const openMatch = ticketKey ? mtOpenTradesByTicket.get(ticketKey) : undefined;
-      const closedMatch = ticketKey ? mtClosedTradesByTicket.get(ticketKey) : undefined;
-      const symMeta = resolveSymbolMeta(rec.brokerSymbol || rec.symbolCode);
-      const side: 'BUY' | 'SELL' = rec.side === 'SELL' ? 'SELL' : 'BUY';
-      const parsedComment = parseBotOrderComment(
-        rec.comment || openMatch?.comment || closedMatch?.comment
-      );
-      const tfLabel = rec.timeframeLabel || parsedComment?.timeframeLabel || 'M3';
-      const tfSec = parseTimeframeLabelToSec(tfLabel);
-      const indicatorKey =
-        rec.primaryIndicator || parsedComment?.indicatorKey || 'grid';
-      const entryPrice =
-        (typeof openMatch?.openPrice === 'number' && openMatch.openPrice > 0
-          ? openMatch.openPrice
-          : typeof closedMatch?.openPrice === 'number' && closedMatch.openPrice > 0
-            ? closedMatch.openPrice
-            : rec.entryPrice) || 0;
-      if (entryPrice <= 0) continue;
-
-      const slPrice =
-        typeof openMatch?.stopLoss === 'number' && openMatch.stopLoss > 0
-          ? openMatch.stopLoss
-          : typeof closedMatch?.stopLoss === 'number' && closedMatch.stopLoss > 0
-            ? closedMatch.stopLoss
-            : rec.stopLoss ?? entryPrice;
-      const tpPrice =
-        typeof openMatch?.takeProfit === 'number' && openMatch.takeProfit > 0
-          ? openMatch.takeProfit
-          : typeof closedMatch?.takeProfit === 'number' && closedMatch.takeProfit > 0
-            ? closedMatch.takeProfit
-            : rec.takeProfit ?? entryPrice;
-
-      const isActuallyOpen = Boolean(openMatch) || (rec.status === 'ordered' && !closedMatch);
-      const isClosed = !isActuallyOpen;
-      const createdAtSec =
-        parsedComment?.confirmTimeSec && parsedComment.confirmTimeSec > 0
-          ? parsedComment.confirmTimeSec
-          : parseBrokerTimeToSec(openMatch?.openTime || closedMatch?.openTime) ??
-            Math.max(1, Math.floor((rec.createdAtMs || Date.now()) / 1000));
-      const closedAtSec = isClosed
-        ? parseBrokerTimeToSec(closedMatch?.closeTime) ??
-          Math.max(createdAtSec, Math.floor((rec.closedAtMs || rec.createdAtMs || Date.now()) / 1000))
-        : undefined;
-      const closePrice =
-        isClosed && typeof closedMatch?.closePrice === 'number' && closedMatch.closePrice > 0
-          ? closedMatch.closePrice
-          : undefined;
-      const outcome = isClosed
-        ? inferClosedOutcomeFromNote(rec.note, closedMatch?.netProfit)
-        : { status: 'RUNNING' as const, closedReason: undefined };
-      const resultPips =
-        isClosed && closePrice
-          ? computePipsBetween(side, entryPrice, closePrice, symMeta.code, symMeta.decimals, symMeta.pipSize)
-          : !isClosed && typeof openMatch?.netProfit === 'number'
-            ? 0
-            : 0;
-
-      seenSynthIds.add(rec.signalId);
-      if (ticketKey) seenSynthTickets.add(ticketKey);
-
-      synthesized.push({
-        id: rec.signalId,
-        symbolId: symMeta.id,
-        symbolCode: rec.brokerSymbol || symMeta.code,
-        symbolName: symMeta.name,
-        decimals: symMeta.decimals,
-        pipSize: symMeta.pipSize,
-        timeframeSec: tfSec,
-        timeframeLabel: tfLabel,
-        side,
-        zoneTouchTime: createdAtSec,
-        confirmCandleTime: createdAtSec,
-        createdAtSec,
-        entryPrice,
-        slPrice,
-        slEnabled: Boolean(rec.stopLoss && rec.stopLoss > 0),
-        tp1Enabled: true,
-        tp2Enabled: outcome.status === 'TP2' || outcome.status === 'TP3',
-        tp3Enabled: outcome.status === 'TP3',
-        atrValue: 0,
-        rrRatio: 1,
-        tp1Price: tpPrice,
-        tp2Price: tpPrice,
-        tp3Price: tpPrice,
-        zoneTop: entryPrice,
-        zoneBottom: entryPrice,
-        primaryIndicator: indicatorKey,
-        indicators:
-          Array.isArray(rec.indicators) && rec.indicators.length > 0
-            ? rec.indicators
-            : [indicatorKey],
-        zonesUsed: [],
-        reasons: [
-          ticketKey
-            ? `Disinkronkan dari order MetaTrader #${ticketKey}${rec.note ? ` · ${rec.note}` : ''}`
-            : rec.note || 'Disinkronkan dari riwayat eksekusi bot',
-        ],
-        status: outcome.status,
-        activatedAtSec: createdAtSec,
-        closedAtSec,
-        closedReason: outcome.closedReason,
-        closedPrice: closePrice,
-        isClosed,
-        resultPips,
-        resultR: 0,
-        verificationMethod: 'live_tick',
-        isHistoricalReconstruction: true,
-        lastEvaluatedAtSec: Math.floor(Date.now() / 1000),
-      });
-    }
-
-    // B) Reconcile verified MT4/MT5 bot-commented trades (MFX_/MFXVPS_) not represented in records/signals
-    const allMtTrades: JournalTrade[] = [...mtOpenTrades, ...mtClosedTrades];
-    for (const trade of allMtTrades) {
-      const ticketKey = hasRealBotTicket(trade.ticket) ? String(trade.ticket).trim() : '';
-      if (!ticketKey || seenSynthTickets.has(ticketKey)) continue;
-      const parsed = parseBotOrderComment(trade.comment);
-      if (!parsed) continue;
-      const tradeCanon = resolveCanonicalSymbolCode(trade.symbol);
-      if (!allowedCanonCodes.has(tradeCanon)) continue;
-
-      const symMeta = resolveSymbolMeta(trade.symbol);
-      const side: 'BUY' | 'SELL' =
-        String(trade.type || '').toUpperCase().includes('SELL') ? 'SELL' : 'BUY';
-      const entryPrice = Number(trade.openPrice) || 0;
-      if (entryPrice <= 0) continue;
-      const tfLabel = parsed.timeframeLabel || 'M3';
-      const tfSec = parseTimeframeLabelToSec(tfLabel);
-      const indicatorKey = parsed.indicatorKey || 'grid';
-      const isClosed = trade.state === 'closed';
-      const createdAtSec =
-        parsed.confirmTimeSec && parsed.confirmTimeSec > 0
-          ? parsed.confirmTimeSec
-          : parseBrokerTimeToSec(trade.openTime) ?? Math.floor(Date.now() / 1000);
-      const closedAtSec = isClosed
-        ? parseBrokerTimeToSec(trade.closeTime) ?? createdAtSec
-        : undefined;
-      const closePrice =
-        isClosed && typeof trade.closePrice === 'number' && trade.closePrice > 0
-          ? trade.closePrice
-          : undefined;
-      const outcome = isClosed
-        ? inferClosedOutcomeFromNote(trade.comment, trade.netProfit)
-        : { status: 'RUNNING' as const, closedReason: undefined };
-      const resultPips =
-        isClosed && closePrice
-          ? computePipsBetween(side, entryPrice, closePrice, symMeta.code, symMeta.decimals, symMeta.pipSize)
-          : 0;
-      const synthId = `botmt_${ticketKey}`;
-      if (seenSynthIds.has(synthId)) continue;
-      seenSynthIds.add(synthId);
-      seenSynthTickets.add(ticketKey);
-
-      synthesized.push({
-        id: synthId,
-        symbolId: symMeta.id,
-        symbolCode: trade.symbol || symMeta.code,
-        symbolName: symMeta.name,
-        decimals: symMeta.decimals,
-        pipSize: symMeta.pipSize,
-        timeframeSec: tfSec,
-        timeframeLabel: tfLabel,
-        side,
-        zoneTouchTime: createdAtSec,
-        confirmCandleTime: createdAtSec,
-        createdAtSec,
-        entryPrice,
-        slPrice: typeof trade.stopLoss === 'number' && trade.stopLoss > 0 ? trade.stopLoss : entryPrice,
-        slEnabled: Boolean(trade.stopLoss && trade.stopLoss > 0),
-        tp1Enabled: true,
-        tp2Enabled: outcome.status === 'TP2' || outcome.status === 'TP3',
-        tp3Enabled: outcome.status === 'TP3',
-        atrValue: 0,
-        rrRatio: 1,
-        tp1Price: typeof trade.takeProfit === 'number' && trade.takeProfit > 0 ? trade.takeProfit : entryPrice,
-        tp2Price: typeof trade.takeProfit === 'number' && trade.takeProfit > 0 ? trade.takeProfit : entryPrice,
-        tp3Price: typeof trade.takeProfit === 'number' && trade.takeProfit > 0 ? trade.takeProfit : entryPrice,
-        zoneTop: entryPrice,
-        zoneBottom: entryPrice,
-        primaryIndicator: indicatorKey,
-        indicators: [indicatorKey],
-        zonesUsed: [],
-        reasons: [`Disinkronkan langsung dari order bot MetaTrader #${ticketKey}`],
-        status: outcome.status,
-        activatedAtSec: createdAtSec,
-        closedAtSec,
-        closedReason: outcome.closedReason,
-        closedPrice: closePrice,
-        isClosed,
-        resultPips,
-        resultR: 0,
-        verificationMethod: 'live_tick',
-        isHistoricalReconstruction: true,
-        lastEvaluatedAtSec: Math.floor(Date.now() / 1000),
-      });
-    }
-
-    if (synthesized.length === 0) return baseSignals;
-    return [...baseSignals, ...synthesized].sort((a, b) => b.createdAtSec - a.createdAtSec);
-  }, [
-    isActive,
-    snapshot.signals,
-    selectedTargetSymbols,
-    activeTargetSymbol,
-    combinedAutoRecords,
-    mtOpenTrades,
-    mtClosedTrades,
-    mtOpenTradesByTicket,
-    mtClosedTradesByTicket,
-    mtSession?.accountNumber,
-    vpsSnapshot.status?.mtConnected,
-    vpsSnapshot.status?.mtAccountNumber,
-    vpsSnapshot.profile?.mtAccountNumber,
-  ]);
+  }, [isActive, snapshot.signals, selectedTargetSymbols]);
 
   const indicatorCardStatsMap = useMemo(() => {
     type StrategyCardRecapStats = {
@@ -2284,21 +1926,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   ]);
 
   // Apply indicator & timeframe configuration filter (validates closed history sub-configs too)
-  // Always keep signals that actually executed real MetaTrader orders so history never diverges from broker/VPS.
   const applySecondaryFilters = React.useCallback(
     (list: AutoSignalItem[]) => {
       const indCfg = snapshot.indicatorConfig;
-      return list.filter((sig) => {
-        if (
-          executedSignalIds.has(sig.id) ||
-          sig.id.startsWith('botmt_')
-        ) {
-          return true;
-        }
-        return isSignalMatchingUserConfig(sig, null, indCfg, { checkClosedConfig: true });
-      });
+      return list.filter((sig) =>
+        isSignalMatchingUserConfig(sig, null, indCfg, { checkClosedConfig: true })
+      );
     },
-    [snapshot.indicatorConfig, executedSignalIds]
+    [snapshot.indicatorConfig]
   );
 
   // Main Screen: Hero live signal = active (RUNNING > fresh PENDING > open bot-managed order).
@@ -3121,26 +2756,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     setScreen('bot_settings');
   };
 
-  const botRulesVpsFlushTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scheduleBotRulesVpsFlush = React.useCallback(() => {
-    if (botRulesVpsFlushTimerRef.current !== null) {
-      clearTimeout(botRulesVpsFlushTimerRef.current);
-    }
-    botRulesVpsFlushTimerRef.current = setTimeout(() => {
-      botRulesVpsFlushTimerRef.current = null;
-      void vpsAutoTradeService.flushPendingSync();
-    }, 220);
-  }, []);
-
-  React.useEffect(() => {
-    return () => {
-      if (botRulesVpsFlushTimerRef.current !== null) {
-        clearTimeout(botRulesVpsFlushTimerRef.current);
-        botRulesVpsFlushTimerRef.current = null;
-      }
-    };
-  }, []);
-
   const updateStrategyBotRules = (
     key: AutoSignalIndicatorKey,
     partial: Partial<AutoSignalBotExecutionRules>
@@ -3158,7 +2773,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         },
       },
     });
-    scheduleBotRulesVpsFlush();
   };
 
   const resetStrategyBotRules = (key: AutoSignalIndicatorKey) => {
@@ -3167,7 +2781,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         botRules: { ...DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES },
       },
     });
-    scheduleBotRulesVpsFlush();
   };
 
   const triggerDebouncedIndicatorRescan = React.useCallback(

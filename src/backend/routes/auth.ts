@@ -25,7 +25,6 @@ import {
   refreshSessionIfExpiringSoon,
   revokeSessionToken,
   sanitizeAvatarUrl,
-  sanitizeBannerUrl,
   updateUserRecord,
   verifyPassword,
 } from '../services/authService';
@@ -412,21 +411,6 @@ export async function handleUpdateProfile(req: Request, env?: Env): Promise<Resp
         );
       }
       patch.avatarUrl = safeAvatar;
-    }
-  }
-  if (typeof body?.bannerUrl === 'string' || body?.bannerUrl === null) {
-    if (body.bannerUrl === null || body.bannerUrl.trim() === '') {
-      patch.bannerUrl = null;
-    } else {
-      const safeBanner = sanitizeBannerUrl(body.bannerUrl);
-      if (!safeBanner) {
-        return authError(
-          req,
-          'Format atau ukuran background profil tidak valid. Gunakan PNG, JPG, WebP (maks. 280 KB) atau preset MasterFX.',
-          400
-        );
-      }
-      patch.bannerUrl = safeBanner;
     }
   }
 

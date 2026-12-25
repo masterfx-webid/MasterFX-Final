@@ -293,7 +293,7 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
   // Inbox view (thread list)
   if (!activePeer) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col max-w-2xl w-full mx-auto px-3 sm:px-4 pt-3 pb-28 overflow-y-auto">
+      <div className="flex-1 min-h-0 flex flex-col max-w-4xl lg:max-w-5xl w-full mx-auto px-3 sm:px-6 pt-[calc(112px+max(10px,env(safe-area-inset-top,10px)))] pb-28 overflow-y-auto">
         {error && (
           <div className="mb-3 px-3.5 py-2 rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
             <span>{error}</span>
@@ -362,7 +362,7 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
 
   // Active 1-on-1 DM Conversation View
   return (
-    <div className="flex-1 min-h-0 flex flex-col max-w-2xl w-full mx-auto pt-1">
+    <div className="flex-1 min-h-0 flex flex-col max-w-4xl lg:max-w-5xl w-full mx-auto pt-[calc(110px+max(8px,env(safe-area-inset-top,8px)))]">
       {/* Peer Sub-Header Bar */}
       <div className="px-3 sm:px-6 pb-2 shrink-0">
         <div className="fintech-card rounded-2xl px-3 py-2 flex items-center justify-between gap-2.5">
@@ -435,7 +435,7 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
       )}
 
       {/* Messages Feed */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 py-2.5 space-y-2.5">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-2 space-y-2.5">
         {msgsLoading && messages.length === 0 ? (
           <div className="flex items-center justify-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 py-14">
             <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" />

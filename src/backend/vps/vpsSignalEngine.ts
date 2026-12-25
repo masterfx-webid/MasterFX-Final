@@ -585,16 +585,6 @@ export class VpsSignalEngine extends EventEmitter {
       const protectedSignalIds = new Set(
         userState.records.filter((r) => r.status === 'ordered').map((r) => r.signalId)
       );
-      const protectedClosedSignalIds = new Set(
-        userState.records
-          .filter((r) => {
-            if (r.status === 'ordered') return true;
-            if (r.status !== 'closed' || r.ticket === undefined || r.ticket === null) return false;
-            const t = String(r.ticket).trim();
-            return t !== '' && t !== '0' && !t.startsWith('opt_');
-          })
-          .map((r) => r.signalId)
-      );
 
       const configVersionKey = `${userState.configUpdatedAtMs || 0}:${userState.updatedAtMs || 0}`;
       const blockedBucket = this.getBlockedBucket(uid, userState);
@@ -992,7 +982,6 @@ export class VpsSignalEngine extends EventEmitter {
               reconciledList,
               {
                 protectedSignalIds,
-                protectedClosedSignalIds,
                 livePrice: livePx,
                 latestBarTime,
                 scannedMinTimeSec: tfCandles[0]?.time,

@@ -199,7 +199,6 @@ export const authApi = {
     fullName?: string;
     bio?: string | null;
     avatarUrl?: string | null;
-    bannerUrl?: string | null;
   }): Promise<{ user: AuthUser }> {
     return apiRequest('/api/auth/profile', {
       method: 'PATCH',

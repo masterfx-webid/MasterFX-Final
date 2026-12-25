@@ -9,7 +9,6 @@ import {
   X,
 } from 'lucide-react';
 import { UserAvatar } from './UserAvatar';
-import { ProfileBanner } from './ProfileBanner';
 import { fetchPublicUserProfile } from '../services/communityChatService';
 import type { PublicUserProfile } from '../types/auth';
 
@@ -105,7 +104,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const isSelf = Boolean(currentUserId && target.userId === currentUserId);
   const displayName = profile?.fullName || target.displayName || 'Trader';
   const displayAvatar = profile?.avatarUrl ?? target.avatarUrl ?? null;
-  const displayBanner = profile?.bannerUrl ?? null;
   const isVerified = profile?.isVerified ?? Boolean(target.isAdmin);
   const roleLabel = profile?.role === 'admin' || target.isAdmin ? 'Admin MasterFX' : 'Trader';
 
@@ -133,10 +131,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
         {/* Single Scrollable Container so overlapping avatar (-mt-10) is never clipped */}
         <div className="overflow-y-auto overscroll-contain flex-1">
-          {/* Top Profile Background Banner */}
-          <ProfileBanner bannerUrl={displayBanner} className="relative z-0 h-28 shrink-0">
-            <div className="sm:hidden absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full bg-white/45" />
-          </ProfileBanner>
+          {/* Top Accent Banner */}
+          <div className="relative z-0 h-24 bg-gradient-to-br from-[#ea580c] via-[#f97316] to-[#fb923c] shrink-0">
+            <div className="sm:hidden absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full bg-white/40" />
+          </div>
 
           {/* Profile Content */}
           <div className="relative z-10 px-5 pb-6">
