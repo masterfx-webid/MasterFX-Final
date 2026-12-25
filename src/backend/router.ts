@@ -111,27 +111,6 @@ import {
   handleVpsShopUserProvision,
   handleVpsShopRefreshVps,
   handleVpsShopConnectOrder,
-  handleVpsShopPowerAction,
-  handleVpsShopRenameVps,
-  handleVpsShopResetPassword,
-  handleVpsShopReinstallVps,
-  handleVpsShopGetPanelLogin,
-  handleVpsShopGetResources,
-  handleVpsShopGetEvents,
-  handleVpsShopGetAlerts,
-  handleVpsShopUpdateAlerts,
-  handleVpsShopGetDomains,
-  handleVpsShopAddDomain,
-  handleVpsShopUpdateDomainPort,
-  handleVpsShopDeleteDomain,
-  handleVpsShopEnableSubdomain,
-  handleVpsShopUpdateSubdomainPort,
-  handleVpsShopDisableSubdomain,
-  handleVpsShopGetPrivateNetwork,
-  handleVpsShopUpdatePrivateNetwork,
-  handleVpsShopGetSmtp,
-  handleVpsShopRequestSmtp,
-  handleVpsShopCancelSmtp,
   handleAdminVpsShopGetConfig,
   handleAdminVpsShopUpdateConfig,
   handleAdminVpsShopTestTokenKoding,
@@ -564,39 +543,9 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length, -'/connect'.length));
     return handleVpsShopConnectOrder(req, id, env);
   }
-  if (pathname.startsWith('/api/vps-shop/orders/')) {
-    const rest = pathname.slice('/api/vps-shop/orders/'.length);
-    const parts = rest.split('/').filter(Boolean);
-    if (parts.length === 2) {
-      const orderId = decodeURIComponent(parts[0]);
-      const action = parts[1];
-      if (action === 'power' && method === 'POST') return handleVpsShopPowerAction(req, orderId, env);
-      if (action === 'rename' && (method === 'PATCH' || method === 'PUT')) return handleVpsShopRenameVps(req, orderId, env);
-      if (action === 'password' && method === 'POST') return handleVpsShopResetPassword(req, orderId, env);
-      if (action === 'reinstall' && method === 'POST') return handleVpsShopReinstallVps(req, orderId, env);
-      if (action === 'panel-login' && method === 'GET') return handleVpsShopGetPanelLogin(req, orderId, env);
-      if (action === 'resources' && method === 'GET') return handleVpsShopGetResources(req, orderId, url, env);
-      if (action === 'events' && method === 'GET') return handleVpsShopGetEvents(req, orderId, env);
-      if (action === 'alerts' && method === 'GET') return handleVpsShopGetAlerts(req, orderId, env);
-      if (action === 'alerts' && (method === 'PUT' || method === 'PATCH')) return handleVpsShopUpdateAlerts(req, orderId, env);
-      if (action === 'domains' && method === 'GET') return handleVpsShopGetDomains(req, orderId, env);
-      if (action === 'domains' && method === 'POST') return handleVpsShopAddDomain(req, orderId, env);
-      if (action === 'subdomain' && method === 'POST') return handleVpsShopEnableSubdomain(req, orderId, env);
-      if (action === 'subdomain' && (method === 'PATCH' || method === 'PUT')) return handleVpsShopUpdateSubdomainPort(req, orderId, env);
-      if (action === 'subdomain' && method === 'DELETE') return handleVpsShopDisableSubdomain(req, orderId, env);
-      if (action === 'private-network' && method === 'GET') return handleVpsShopGetPrivateNetwork(req, orderId, env);
-      if (action === 'private-network' && (method === 'PUT' || method === 'PATCH')) return handleVpsShopUpdatePrivateNetwork(req, orderId, env);
-      if (action === 'smtp' && method === 'GET') return handleVpsShopGetSmtp(req, orderId, env);
-      if (action === 'smtp' && method === 'POST') return handleVpsShopRequestSmtp(req, orderId, env);
-      if (action === 'smtp' && method === 'DELETE') return handleVpsShopCancelSmtp(req, orderId, env);
-    } else if (parts.length === 3 && parts[1] === 'domains') {
-      const orderId = decodeURIComponent(parts[0]);
-      const domain = decodeURIComponent(parts[2]);
-      if (method === 'PATCH' || method === 'PUT') return handleVpsShopUpdateDomainPort(req, orderId, domain, env);
-      if (method === 'DELETE') return handleVpsShopDeleteDomain(req, orderId, domain, env);
-    } else if (parts.length === 1 && method === 'GET') {
-      return handleVpsShopGetOrder(req, decodeURIComponent(parts[0]), env);
-    }
+  if (pathname.startsWith('/api/vps-shop/orders/') && method === 'GET') {
+    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length));
+    return handleVpsShopGetOrder(req, id, env);
   }
   if (pathname === '/api/admin/vps-shop/config' && method === 'GET') {
     return handleAdminVpsShopGetConfig(req, url, env);

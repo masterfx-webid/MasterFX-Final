@@ -6701,10 +6701,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <button
                 type="button"
                 id="btn_refresh_vps_status"
-                disabled={vpsSnapshot.isLoadingStatus}
+                disabled={vpsSnapshot.isSyncing}
                 onClick={() => void vpsAutoTradeService.refreshStatus(true)}
                 aria-label="Segarkan Status VPS"
-                className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${vpsSnapshot.isLoadingStatus ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+                className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${vpsSnapshot.isSyncing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
