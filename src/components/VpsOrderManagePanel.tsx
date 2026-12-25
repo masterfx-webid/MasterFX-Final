@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bell,
+  Bot,
   Check,
   CheckCircle2,
   Copy,
@@ -14,13 +15,9 @@ import {
   Eye,
   EyeOff,
   Gauge,
-  Globe,
   HardDrive,
   KeyRound,
   Loader2,
-  Mail,
-  Network,
-  Plus,
   Power,
   RefreshCw,
   RotateCcw,
@@ -28,7 +25,6 @@ import {
   Server,
   ShieldAlert,
   Terminal,
-  Trash2,
   X,
   Zap,
 } from 'lucide-react';
@@ -43,16 +39,13 @@ import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import type {
   VpsAlertsConfig,
   VpsAlertsUpdateInput,
-  VpsDomainListResponse,
   VpsEventItem,
   VpsPanelLoginResponse,
   VpsPowerAction,
-  VpsPrivateNetworkResponse,
   VpsResourceRange,
   VpsResourcesResponse,
   VpsShopCatalogResponse,
   VpsShopOrder,
-  VpsSmtpInfoResponse,
 } from '../types/vpsShop';
 
 export interface VpsOrderManagePanelProps {
@@ -69,11 +62,9 @@ export interface VpsOrderManagePanelProps {
   onBack: () => void;
 }
 
-type ManageTab = 'overview' | 'usage' | 'access' | 'network' | 'activity';
+type ManageTab = 'overview' | 'usage' | 'access' | 'activity';
 
 const VPS_NAME_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
-const DOMAIN_NAME_RE =
-  /^(?=.{3,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 function isSafeExternalHttpUrl(raw?: string | null): boolean {
   if (!raw) return false;
@@ -373,34 +364,6 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
   const [reinstalling, setReinstalling] = useState(false);
   const [reinstallErr, setReinstallErr] = useState<string | null>(null);
 
-  // Network tab state
-  const [domains, setDomains] = useState<VpsDomainListResponse | null>(null);
-  const [domainsLoading, setDomainsLoading] = useState(false);
-  const [domainsErr, setDomainsErr] = useState<string | null>(null);
-  const [newDomain, setNewDomain] = useState('');
-  const [newDomainPort, setNewDomainPort] = useState('80');
-  const [newDomainTujuan, setNewDomainTujuan] = useState<'situs' | 'panel'>('situs');
-  const [newDomainWaitDns, setNewDomainWaitDns] = useState(true);
-  const [domainBusy, setDomainBusy] = useState(false);
-  const [editingDomainPorts, setEditingDomainPorts] = useState<Record<string, string>>({});
-  const [subdomainPortInput, setSubdomainPortInput] = useState('80');
-  const [confirmDeleteDomain, setConfirmDeleteDomain] = useState<string | null>(null);
-  const [confirmDisableSubdomain, setConfirmDisableSubdomain] = useState(false);
-
-  const [privNet, setPrivNet] = useState<VpsPrivateNetworkResponse | null>(null);
-  const [privNetLoading, setPrivNetLoading] = useState(false);
-  const [privNetBusy, setPrivNetBusy] = useState(false);
-
-  const [smtp, setSmtp] = useState<VpsSmtpInfoResponse | null>(null);
-  const [smtpLoading, setSmtpLoading] = useState(false);
-  const [smtpDomain, setSmtpDomain] = useState('');
-  const [smtpKind, setSmtpKind] = useState<'transaksional' | 'newsletter' | 'server_email'>('transaksional');
-  const [smtpVolume, setSmtpVolume] = useState('100');
-  const [smtpNote, setSmtpNote] = useState('');
-  const [smtpAgree, setSmtpAgree] = useState(false);
-  const [smtpBusy, setSmtpBusy] = useState(false);
-  const [smtpErr, setSmtpErr] = useState<string | null>(null);
-
   // Activity tab state
   const [events, setEvents] = useState<VpsEventItem[]>([]);
   const [eventsLoading, setEventsLoading] = useState(false);
@@ -507,29 +470,6 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
     [order.id]
   );
 
-  const loadNetworkData = useCallback(async () => {
-    setDomainsLoading(true);
-    setDomainsErr(null);
-    setPrivNetLoading(true);
-    setSmtpLoading(true);
-    const [domRes, pnRes, smtpRes] = await Promise.allSettled([
-      vpsShopApi.getDomains(order.id),
-      vpsShopApi.getPrivateNetwork(order.id),
-      vpsShopApi.getSmtp(order.id),
-    ]);
-    if (domRes.status === 'fulfilled') {
-      setDomains(domRes.value);
-      setSubdomainPortInput(String(domRes.value.subdomain_port || 80));
-    } else {
-      setDomainsErr(domRes.reason?.message || 'Gagal memuat domain VPS.');
-    }
-    setDomainsLoading(false);
-    if (pnRes.status === 'fulfilled') setPrivNet(pnRes.value);
-    setPrivNetLoading(false);
-    if (smtpRes.status === 'fulfilled') setSmtp(smtpRes.value);
-    setSmtpLoading(false);
-  }, [order.id]);
-
   const loadEvents = useCallback(async () => {
     setEventsLoading(true);
     setEventsErr(null);
@@ -545,9 +485,8 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
 
   useEffect(() => {
     if (activeTab === 'usage') void loadResources(resourceRange);
-    if (activeTab === 'network') void loadNetworkData();
     if (activeTab === 'activity') void loadEvents();
-  }, [activeTab, resourceRange, loadResources, loadNetworkData, loadEvents]);
+  }, [activeTab, resourceRange, loadResources, loadEvents]);
 
   // Handlers
   const handlePower = async (action: VpsPowerAction) => {
@@ -703,201 +642,14 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
     }
   };
 
-  const handleAddDomain = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const d = newDomain.trim().toLowerCase();
-    if (!DOMAIN_NAME_RE.test(d)) {
-      setDomainsErr('Format domain tidak valid (contoh: app.domainku.com).');
-      return;
-    }
-    const p = Math.round(Number(newDomainPort));
-    if (!Number.isInteger(p) || p < 80 || p > 65535) {
-      setDomainsErr('Port target domain harus antara 80–65535.');
-      return;
-    }
-    setDomainBusy(true);
-    setDomainsErr(null);
-    try {
-      const res = await vpsShopApi.addDomain(order.id, {
-        domain: d,
-        port: p,
-        tujuan: newDomainTujuan,
-        tunggu_dns: newDomainWaitDns,
-      });
-      setDomains(res);
-      setNewDomain('');
-      showToast(
-        res.hasil?.message ||
-          (res.hasil?.status === 'menunggu'
-            ? `Domain ${d} masuk antrean menunggu DNS/TXT.`
-            : `Domain ${d} berhasil ditambahkan.`),
-        'success'
-      );
-    } catch (err: any) {
-      setDomainsErr(err?.message || 'Gagal menambahkan domain.');
-    } finally {
-      setDomainBusy(false);
-    }
-  };
-
-  const handleUpdateDomainPort = async (domain: string) => {
-    const raw = editingDomainPorts[domain];
-    const p = Math.round(Number(raw));
-    if (!Number.isInteger(p) || p < 80 || p > 65535) {
-      setDomainsErr('Port harus antara 80–65535.');
-      return;
-    }
-    setDomainBusy(true);
-    setDomainsErr(null);
-    try {
-      const res = await vpsShopApi.updateDomainPort(order.id, domain, p);
-      setDomains(res);
-      showToast(`Port ${domain} diubah ke ${p}.`, 'success');
-    } catch (err: any) {
-      setDomainsErr(err?.message || 'Gagal mengubah port domain.');
-    } finally {
-      setDomainBusy(false);
-    }
-  };
-
-  const handleDeleteDomain = async (domain: string) => {
-    setDomainBusy(true);
-    setConfirmDeleteDomain(null);
-    setDomainsErr(null);
-    try {
-      const res = await vpsShopApi.deleteDomain(order.id, domain);
-      setDomains(res);
-      showToast(`Domain ${domain} dihapus.`, 'success');
-    } catch (err: any) {
-      setDomainsErr(err?.message || 'Gagal menghapus domain.');
-    } finally {
-      setDomainBusy(false);
-    }
-  };
-
-  const handleToggleSubdomain = async (enable: boolean) => {
-    setDomainBusy(true);
-    setConfirmDisableSubdomain(false);
-    setDomainsErr(null);
-    try {
-      const res = enable
-        ? await vpsShopApi.enableSubdomain(order.id)
-        : await vpsShopApi.disableSubdomain(order.id);
-      setDomains(res);
-      if (res.subdomain_port) setSubdomainPortInput(String(res.subdomain_port));
-      showToast(
-        enable ? 'Subdomain sementara diaktifkan.' : 'Subdomain sementara dinonaktifkan.',
-        'success'
-      );
-    } catch (err: any) {
-      setDomainsErr(err?.message || 'Gagal memperbarui subdomain sementara.');
-    } finally {
-      setDomainBusy(false);
-    }
-  };
-
-  const handleUpdateSubdomainPort = async () => {
-    const p = Math.round(Number(subdomainPortInput));
-    if (!Number.isInteger(p) || p < 80 || p > 65535) {
-      setDomainsErr('Port subdomain harus antara 80–65535.');
-      return;
-    }
-    setDomainBusy(true);
-    setDomainsErr(null);
-    try {
-      const res = await vpsShopApi.updateSubdomainPort(order.id, p);
-      setDomains(res);
-      showToast(`Port subdomain diubah ke ${p}.`, 'success');
-    } catch (err: any) {
-      setDomainsErr(err?.message || 'Gagal mengubah port subdomain.');
-    } finally {
-      setDomainBusy(false);
-    }
-  };
-
-  const handleTogglePrivateNetwork = async () => {
-    if (!privNet) return;
-    setPrivNetBusy(true);
-    try {
-      const res = await vpsShopApi.updatePrivateNetwork(order.id, !privNet.enabled);
-      setPrivNet(res);
-      onOrderUpdated({
-        ...order,
-        vps: {
-          ...vps,
-          privateNetwork: res.enabled,
-          privateIp: res.private_ip,
-        },
-      });
-      showToast(
-        res.enabled ? 'Jaringan privat diaktifkan.' : 'Jaringan privat dinonaktifkan.',
-        'success'
-      );
-    } catch (err: any) {
-      showToast(err?.message || 'Gagal memperbarui jaringan privat.', 'error');
-    } finally {
-      setPrivNetBusy(false);
-    }
-  };
-
-  const handleSubmitSmtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSmtpErr(null);
-    const d = smtpDomain.trim().toLowerCase();
-    if (!DOMAIN_NAME_RE.test(d)) {
-      setSmtpErr('Format domain pengirim tidak valid.');
-      return;
-    }
-    const vol = Math.round(Number(smtpVolume));
-    if (!Number.isInteger(vol) || vol < 1 || vol > 1_000_000) {
-      setSmtpErr('Volume per hari harus 1–1.000.000 email.');
-      return;
-    }
-    if (!smtpAgree) {
-      setSmtpErr('Centang persetujuan aturan anti-spam.');
-      return;
-    }
-    setSmtpBusy(true);
-    try {
-      const res = await vpsShopApi.requestSmtp(order.id, {
-        sender_domain: d,
-        mail_kind: smtpKind,
-        volume_per_day: vol,
-        ...(smtpNote.trim() ? { note: smtpNote.trim() } : {}),
-        agree: true,
-      });
-      setSmtp(res);
-      showToast('Pengajuan pembukaan port 25 / SMTP dikirim.', 'success');
-    } catch (err: any) {
-      setSmtpErr(err?.message || 'Gagal mengajukan SMTP.');
-    } finally {
-      setSmtpBusy(false);
-    }
-  };
-
-  const handleCancelSmtp = async () => {
-    setSmtpBusy(true);
-    setSmtpErr(null);
-    try {
-      const res = await vpsShopApi.cancelSmtp(order.id);
-      setSmtp(res);
-      showToast('Pengajuan SMTP dibatalkan.', 'success');
-    } catch (err: any) {
-      setSmtpErr(err?.message || 'Gagal membatalkan pengajuan SMTP.');
-    } finally {
-      setSmtpBusy(false);
-    }
-  };
-
   const inputCls =
     'w-full h-9 px-3 rounded-xl border border-neutral-200 dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-xs text-[#131722] dark:text-[#e5e5e5] outline-none focus:border-[#ea580c]';
 
   const tabs: Array<{ id: ManageTab; label: string; icon: React.ReactNode }> = [
-    { id: 'overview', label: 'Ringkasan', icon: <Server className="w-3.5 h-3.5" /> },
-    { id: 'usage', label: 'Pemakaian', icon: <Gauge className="w-3.5 h-3.5" /> },
-    { id: 'access', label: 'Akses', icon: <KeyRound className="w-3.5 h-3.5" /> },
-    { id: 'network', label: 'Jaringan', icon: <Globe className="w-3.5 h-3.5" /> },
-    { id: 'activity', label: 'Aktivitas', icon: <Activity className="w-3.5 h-3.5" /> },
+    { id: 'overview', label: 'Ringkasan', icon: <Server className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'usage', label: 'Pemakaian', icon: <Gauge className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'access', label: 'Akses', icon: <KeyRound className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'activity', label: 'Aktivitas', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
   ];
 
   const activeAlertsCount = alertsData?.active?.length || 0;
@@ -1164,10 +916,10 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
 
           <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
             <div className="text-[10.5px] text-neutral-500">Sistem operasi</div>
-            <div className="text-sm font-black text-[#131722] dark:text-white mt-0.5 truncate">
+            <div className="text-sm font-black text-[#131722] dark:text-white mt-0.5 leading-tight break-words">
               {osLabel}
             </div>
-            <div className="text-[10px] text-neutral-500 mt-0.5 truncate">
+            <div className="text-[10px] text-neutral-500 mt-0.5">
               akses root penuh
             </div>
           </div>
@@ -1183,9 +935,49 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
           </div>
         </div>
 
-        {/* Navigation Tabs matching TokenKoding screenshot */}
-        <div className="border-b border-neutral-200 dark:border-[#2a2e39] -mx-4 px-4 sm:-mx-5 sm:px-5 overflow-x-auto no-scrollbar">
-          <div className="flex items-center gap-1 min-w-max">
+        {/* Prominent Connect to Trading Robot Button */}
+        {connectError && (
+          <div className="rounded-xl p-3 bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span className="break-words">{connectError}</span>
+          </div>
+        )}
+
+        {isRunning && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              disabled={connectingAutoTrade}
+              onClick={() => onConnectAutoTrade(effectiveAgentPort)}
+              className={`w-full h-12 sm:h-[52px] px-4 rounded-2xl ${BTN_PRIMARY_FINTECH} text-sm font-extrabold tracking-tight inline-flex items-center justify-center gap-2.5 shadow-sm cursor-pointer disabled:opacity-60`}
+            >
+              {connectingAutoTrade ? (
+                <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+              ) : (
+                <Bot className="w-5 h-5 shrink-0" />
+              )}
+              <span>
+                {connectingAutoTrade
+                  ? 'Menghubungkan ke Robot Trading...'
+                  : 'Hubungkan ke Robot Trading'}
+              </span>
+            </button>
+            {order.hasSavedPassword && (
+              <button
+                type="button"
+                disabled={connectingAutoTrade}
+                onClick={() => onConnectAutoTrade(effectiveAgentPort, true)}
+                className="w-full h-9 rounded-full border border-neutral-200 dark:border-[#2a2e39] text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 hover:border-[#ea580c] cursor-pointer disabled:opacity-50"
+              >
+                Atur Manual di Pengaturan VPS
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Symmetrical 4-Tab Bar */}
+        <div className="border-b border-neutral-200 dark:border-[#2a2e39] -mx-4 px-2 sm:-mx-5 sm:px-5">
+          <div className="grid grid-cols-4 gap-0.5">
             {tabs.map((t) => {
               const active = activeTab === t.id;
               return (
@@ -1193,7 +985,7 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`h-9 px-3 text-xs font-bold inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`h-10 px-1 text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'border-[#ea580c] text-[#ea580c]'
                       : 'border-transparent text-neutral-500 hover:text-[#131722] dark:hover:text-neutral-200'
@@ -1210,44 +1002,28 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
         {/* ==================== TAB: RINGKASAN ==================== */}
         {activeTab === 'overview' && (
           <div className="space-y-3.5">
-            {/* Quick action buttons matching screenshot */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                disabled={connectingAutoTrade || !isRunning}
-                onClick={() => onConnectAutoTrade(effectiveAgentPort)}
-                className="h-11 px-3 rounded-xl border-2 border-[#ea580c]/70 bg-[#ea580c]/6 hover:bg-[#ea580c]/12 text-[#131722] dark:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {connectingAutoTrade ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" />
-                ) : (
-                  <Terminal className="w-4 h-4 text-[#ea580c]" />
-                )}
-                <span className="truncate">Auto-Trade Bot</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !alertsOpen;
-                  setAlertsOpen(next);
-                  if (next && !alertsData) void loadAlerts();
-                }}
-                className={`h-11 px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                  alertsOpen
-                    ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#ea580c]'
-                    : 'border-neutral-200 dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]'
-                }`}
-              >
-                <Bell className="w-4 h-4" />
-                <span>Peringatan</span>
-                {activeAlertsCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-mono leading-none">
-                    {activeAlertsCount}
-                  </span>
-                )}
-              </button>
-            </div>
+            {/* Alerts Quick Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                const next = !alertsOpen;
+                setAlertsOpen(next);
+                if (next && !alertsData) void loadAlerts();
+              }}
+              className={`w-full h-10 px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                alertsOpen
+                  ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#ea580c]'
+                  : 'border-neutral-200 dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]'
+              }`}
+            >
+              <Bell className="w-4 h-4" />
+              <span>Peringatan Server</span>
+              {activeAlertsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-mono leading-none">
+                  {activeAlertsCount}
+                </span>
+              )}
+            </button>
 
             {/* Inline Alerts Card */}
             {alertsOpen && (
@@ -1530,44 +1306,6 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
               </a>
             )}
 
-            {connectError && (
-              <div className="rounded-xl p-3 bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span className="break-words">{connectError}</span>
-              </div>
-            )}
-
-            {isRunning && (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  disabled={connectingAutoTrade}
-                  onClick={() => onConnectAutoTrade(effectiveAgentPort)}
-                  className={`w-full h-10 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60`}
-                >
-                  {connectingAutoTrade ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Server className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {connectingAutoTrade
-                      ? 'Menghubungkan ke Auto-Trade...'
-                      : 'Hubungkan ke Auto-Trade Bot'}
-                  </span>
-                </button>
-                {order.hasSavedPassword && (
-                  <button
-                    type="button"
-                    disabled={connectingAutoTrade}
-                    onClick={() => onConnectAutoTrade(effectiveAgentPort, true)}
-                    className="w-full h-9 rounded-full border border-neutral-200 dark:border-[#2a2e39] text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 hover:border-[#ea580c] cursor-pointer disabled:opacity-50"
-                  >
-                    Atur Manual di Pengaturan VPS
-                  </button>
-                )}
-              </div>
-            )}
           </div>
         )}
 
@@ -1961,457 +1699,6 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Install Ulang OS</span>
                 </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ==================== TAB: JARINGAN ==================== */}
-        {activeTab === 'network' && (
-          <div className="space-y-4">
-            {/* NAT Range Info */}
-            <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] space-y-1">
-              <div className="text-xs font-bold text-[#131722] dark:text-white inline-flex items-center gap-1.5">
-                <Network className="w-3.5 h-3.5 text-[#ea580c]" />
-                <span>Port Forwarding / NAT</span>
-              </div>
-              <div className="text-[11px] text-neutral-600 dark:text-neutral-300 font-mono">
-                {natRange.isSharedNat
-                  ? `Rentang: ${natRange.label} (${natRange.totalCount} port TCP & UDP)`
-                  : vps.sharedPorts === false
-                    ? 'IPv4 Dedicated · Semua port terbuka'
-                    : '—'}
-              </div>
-              <div className="text-[10.5px] text-neutral-500">
-                Port SSH: <span className="font-mono font-bold">{sshPort}</span> · Worker Auto-Trade:{' '}
-                <span className="font-mono font-bold">{effectiveAgentPort}</span>
-              </div>
-            </div>
-
-            {domainsErr && (
-              <div className="rounded-xl p-3 bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300">
-                {domainsErr}
-              </div>
-            )}
-
-            {/* Temp Subdomain */}
-            <div className="rounded-xl p-3.5 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-bold text-[#131722] dark:text-white">
-                  Subdomain Sementara
-                </div>
-                {domainsLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ea580c]" />}
-              </div>
-
-              {domains?.subdomain ? (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-[#131722] border border-neutral-200 dark:border-[#2a2e39]">
-                    <code className="text-[11px] font-mono font-bold text-[#ea580c] truncate">
-                      {domains.subdomain}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => copyText(`https://${domains.subdomain}`, 'subdom')}
-                      className="text-[10.5px] font-bold text-[#131722] dark:text-neutral-200 shrink-0 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      {copiedKey === 'subdom' ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedKey === 'subdom' ? 'Disalin' : 'Salin'}</span>
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={80}
-                      max={65535}
-                      value={subdomainPortInput}
-                      onChange={(e) => setSubdomainPortInput(e.target.value)}
-                      className={`${inputCls} w-28 font-mono h-8`}
-                    />
-                    <button
-                      type="button"
-                      disabled={domainBusy}
-                      onClick={() => void handleUpdateSubdomainPort()}
-                      className="h-8 px-3 rounded-lg border border-neutral-200 dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-[11px] font-bold cursor-pointer hover:border-[#ea580c]"
-                    >
-                      Ubah Port
-                    </button>
-                    {confirmDisableSubdomain ? (
-                      <button
-                        type="button"
-                        disabled={domainBusy}
-                        onClick={() => void handleToggleSubdomain(false)}
-                        className="h-8 px-2.5 rounded-lg bg-red-600 text-white text-[11px] font-bold cursor-pointer"
-                      >
-                        Konfirmasi
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={domainBusy}
-                        onClick={() => setConfirmDisableSubdomain(true)}
-                        className="h-8 px-2.5 rounded-lg border border-red-300 dark:border-red-500/40 text-red-600 dark:text-red-400 text-[11px] font-bold cursor-pointer ml-auto"
-                      >
-                        Matikan
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={domainBusy || domainsLoading}
-                  onClick={() => void handleToggleSubdomain(true)}
-                  className="h-9 px-3.5 rounded-full border border-[#ea580c] text-[#ea580c] hover:bg-[#ea580c]/10 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Aktifkan Subdomain Sementara</span>
-                </button>
-              )}
-            </div>
-
-            {/* Custom Domains */}
-            <div className="rounded-xl p-3.5 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] space-y-3">
-              <div className="text-xs font-bold text-[#131722] dark:text-white inline-flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-[#ea580c]" />
-                <span>Domain Sendiri (HTTPS Otomatis)</span>
-              </div>
-
-              {(domains?.public_ip || domains?.txt_value) && (
-                <div className="rounded-lg p-2.5 bg-white dark:bg-[#131722] border border-neutral-200 dark:border-[#2a2e39] text-[10.5px] space-y-1.5">
-                  {domains.public_ip && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-neutral-500">A Record:</span>
-                      <button
-                        type="button"
-                        onClick={() => copyText(domains.public_ip || '', 'a_rec')}
-                        className="font-mono font-bold text-[#131722] dark:text-white inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <span>{domains.public_ip}</span>
-                        {copiedKey === 'a_rec' ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3 opacity-60" />}
-                      </button>
-                    </div>
-                  )}
-                  {domains.txt_name && domains.txt_value && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-neutral-500 truncate">TXT {domains.txt_name}:</span>
-                      <button
-                        type="button"
-                        onClick={() => copyText(domains.txt_value || '', 'txt_rec')}
-                        className="font-mono font-bold text-[#131722] dark:text-white inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                      >
-                        <span className="max-w-[140px] truncate">{domains.txt_value}</span>
-                        {copiedKey === 'txt_rec' ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3 opacity-60" />}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Active domains */}
-              {domains?.domains && domains.domains.length > 0 && (
-                <div className="space-y-2">
-                  {domains.domains.map((dom) => (
-                    <div
-                      key={dom.domain}
-                      className="rounded-lg p-2.5 bg-white dark:bg-[#131722] border border-neutral-200 dark:border-[#2a2e39] space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-mono font-bold text-[#131722] dark:text-white truncate">
-                          {dom.domain}
-                        </span>
-                        <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 shrink-0">
-                          :{dom.port}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={80}
-                          max={65535}
-                          value={editingDomainPorts[dom.domain] ?? String(dom.port)}
-                          onChange={(e) =>
-                            setEditingDomainPorts((prev) => ({
-                              ...prev,
-                              [dom.domain]: e.target.value,
-                            }))
-                          }
-                          className={`${inputCls} w-24 h-7 font-mono text-[11px]`}
-                        />
-                        <button
-                          type="button"
-                          disabled={domainBusy}
-                          onClick={() => void handleUpdateDomainPort(dom.domain)}
-                          className="h-7 px-2.5 rounded-lg border border-neutral-200 dark:border-[#2a2e39] text-[10.5px] font-bold cursor-pointer hover:border-[#ea580c]"
-                        >
-                          Simpan
-                        </button>
-                        {confirmDeleteDomain === dom.domain ? (
-                          <button
-                            type="button"
-                            disabled={domainBusy}
-                            onClick={() => void handleDeleteDomain(dom.domain)}
-                            className="h-7 px-2.5 rounded-lg bg-red-600 text-white text-[10.5px] font-bold ml-auto cursor-pointer"
-                          >
-                            Hapus?
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={domainBusy}
-                            onClick={() => setConfirmDeleteDomain(dom.domain)}
-                            aria-label={`Hapus ${dom.domain}`}
-                            className="h-7 w-7 rounded-lg border border-red-200 dark:border-red-500/30 text-red-500 ml-auto inline-flex items-center justify-center cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Pending domains */}
-              {domains?.menunggu && domains.menunggu.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="text-[10.5px] font-bold text-amber-600 dark:text-amber-400">
-                    Menunggu Verifikasi DNS/TXT
-                  </div>
-                  {domains.menunggu.map((m) => (
-                    <div
-                      key={m.domain}
-                      className="rounded-lg p-2.5 bg-amber-500/8 border border-amber-500/25 flex items-center justify-between gap-2 text-[11px]"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-mono font-bold truncate">{m.domain}</div>
-                        <div className="text-[10px] text-neutral-500">
-                          {m.status} · port {m.port}
-                          {m.pesan ? ` · ${m.pesan}` : ''}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={domainBusy}
-                        onClick={() => void handleDeleteDomain(m.domain)}
-                        className="text-red-500 shrink-0 cursor-pointer"
-                        aria-label={`Batalkan ${m.domain}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Add domain form */}
-              <form onSubmit={(e) => void handleAddDomain(e)} className="space-y-2 pt-1">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input
-                    type="text"
-                    value={newDomain}
-                    onChange={(e) => setNewDomain(e.target.value.toLowerCase())}
-                    placeholder="app.domainku.com"
-                    className={`${inputCls} sm:col-span-2 font-mono`}
-                  />
-                  <input
-                    type="number"
-                    min={80}
-                    max={65535}
-                    value={newDomainPort}
-                    onChange={(e) => setNewDomainPort(e.target.value)}
-                    placeholder="Port (80)"
-                    className={`${inputCls} font-mono`}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <div className="flex items-center gap-3">
-                    <select
-                      value={newDomainTujuan}
-                      onChange={(e) => setNewDomainTujuan(e.target.value === 'panel' ? 'panel' : 'situs')}
-                      className="h-7 px-2 rounded-lg border border-neutral-200 dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-[11px]"
-                    >
-                      <option value="situs">Tujuan: Situs</option>
-                      <option value="panel">Tujuan: Panel</option>
-                    </select>
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={newDomainWaitDns}
-                        onChange={(e) => setNewDomainWaitDns(e.target.checked)}
-                        className="accent-[#ea580c]"
-                      />
-                      <span>Tunggu DNS</span>
-                    </label>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={domainBusy}
-                    className={`h-8 px-3.5 rounded-full ${BTN_PRIMARY_FINTECH} text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60`}
-                  >
-                    {domainBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
-                    <span>Tambah Domain</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-
-            {/* Private Network */}
-            <div className="rounded-xl p-3.5 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-[#131722] dark:text-white">
-                    Jaringan Privat
-                  </div>
-                  <div className="text-[10.5px] text-neutral-500">
-                    {privNet?.enabled
-                      ? `Aktif · IP Privat: ${privNet.private_ip || 'menyiapkan...'}`
-                      : 'Nonaktif'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={privNetBusy || privNetLoading || !privNet}
-                  onClick={() => void handleTogglePrivateNetwork()}
-                  className={`h-8 px-3 rounded-full text-[11px] font-bold border cursor-pointer disabled:opacity-50 ${
-                    privNet?.enabled
-                      ? 'border-neutral-300 dark:border-[#2a2e39] text-neutral-700 dark:text-neutral-200'
-                      : 'bg-[#ea580c] border-[#ea580c] text-white'
-                  }`}
-                >
-                  {privNetBusy ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : privNet?.enabled ? (
-                    'Matikan'
-                  ) : (
-                    'Aktifkan'
-                  )}
-                </button>
-              </div>
-
-              {/* Peers only returned by backend for admin role */}
-              {privNet?.peers && privNet.peers.length > 0 && (
-                <div className="space-y-1 pt-1 border-t border-neutral-200/70 dark:border-[#2a2e39]">
-                  <div className="text-[10px] font-bold uppercase text-neutral-500">
-                    Peers Jaringan (Khusus Admin)
-                  </div>
-                  {privNet.peers.map((peer) => (
-                    <div
-                      key={peer.id}
-                      className="text-[10.5px] font-mono flex items-center justify-between gap-2"
-                    >
-                      <span className="truncate">{peer.name}</span>
-                      <span className="text-neutral-500 shrink-0">
-                        {peer.private_ip || '—'} · {peer.connected ? 'terhubung' : 'offline'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* SMTP Port 25 */}
-            <div className="rounded-xl p-3.5 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-bold text-[#131722] dark:text-white inline-flex items-center gap-1.5">
-                  <Mail className="w-3.5 h-3.5 text-[#ea580c]" />
-                  <span>Port 25 / SMTP Keluar</span>
-                </div>
-                {smtpLoading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ea580c]" />
-                ) : smtp ? (
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase ${
-                      smtp.status === 'terbuka'
-                        ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                        : smtp.status === 'menunggu'
-                          ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                          : 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300 border-neutral-400/30'
-                    }`}
-                  >
-                    {smtp.status}
-                  </span>
-                ) : null}
-              </div>
-
-              {smtp?.reason && (
-                <div className="text-[11px] text-neutral-500">{smtp.reason}</div>
-              )}
-
-              {smtp?.request && smtp.request.status === 'pending' && (
-                <div className="rounded-lg p-2.5 bg-amber-500/8 border border-amber-500/25 space-y-1.5 text-[11px]">
-                  <div>
-                    Pengajuan menunggu review: <span className="font-mono font-bold">{smtp.request.sender_domain}</span> ({smtp.request.mail_kind}, {smtp.request.volume_per_day}/hari)
-                  </div>
-                  <button
-                    type="button"
-                    disabled={smtpBusy}
-                    onClick={() => void handleCancelSmtp()}
-                    className="h-7 px-3 rounded-lg border border-red-300 dark:border-red-500/40 text-red-600 dark:text-red-400 text-[10.5px] font-bold cursor-pointer"
-                  >
-                    Batalkan Pengajuan
-                  </button>
-                </div>
-              )}
-
-              {smtp?.eligible && smtp.status === 'tertutup' && (
-                <form onSubmit={(e) => void handleSubmitSmtp(e)} className="space-y-2">
-                  <input
-                    type="text"
-                    value={smtpDomain}
-                    onChange={(e) => setSmtpDomain(e.target.value.toLowerCase())}
-                    placeholder="Domain pengirim (contoh: domainku.com)"
-                    className={`${inputCls} font-mono`}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={smtpKind}
-                      onChange={(e) =>
-                        setSmtpKind(e.target.value as 'transaksional' | 'newsletter' | 'server_email')
-                      }
-                      className={inputCls}
-                    >
-                      <option value="transaksional">Transaksional</option>
-                      <option value="newsletter">Newsletter</option>
-                      <option value="server_email">Server Email</option>
-                    </select>
-                    <input
-                      type="number"
-                      min={1}
-                      max={1000000}
-                      value={smtpVolume}
-                      onChange={(e) => setSmtpVolume(e.target.value)}
-                      placeholder="Email/hari"
-                      className={`${inputCls} font-mono`}
-                    />
-                  </div>
-                  <textarea
-                    value={smtpNote}
-                    onChange={(e) => setSmtpNote(e.target.value)}
-                    placeholder="Catatan penggunaan (opsional)"
-                    rows={2}
-                    className="w-full p-2.5 rounded-xl border border-neutral-200 dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-[11px] outline-none focus:border-[#ea580c]"
-                  />
-                  <label className="flex items-start gap-2 text-[10.5px] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={smtpAgree}
-                      onChange={(e) => setSmtpAgree(e.target.checked)}
-                      className="accent-[#ea580c] mt-0.5"
-                    />
-                    <span>
-                      {smtp.agreement || 'Saya menyetujui aturan anti-spam dan penggunaan SMTP yang sah.'}
-                    </span>
-                  </label>
-                  {smtpErr && <div className="text-[11px] text-red-600 dark:text-red-400">{smtpErr}</div>}
-                  <button
-                    type="submit"
-                    disabled={smtpBusy}
-                    className={`h-9 px-4 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60`}
-                  >
-                    {smtpBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Ajukan Pembukaan SMTP</span>
-                  </button>
-                </form>
               )}
             </div>
           </div>

@@ -224,7 +224,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Symmetrical Floating Split-Capsule Header */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-2xl mx-auto w-full flex items-center justify-between gap-2.5">
-          <div className="pointer-events-auto relative h-[48px] pl-1.5 pr-4 sm:pr-5 py-1 rounded-full fintech-capsule flex items-center gap-2.5 min-w-0">
+          <div
+            className={`pointer-events-auto relative h-[48px] py-1 rounded-full fintech-capsule flex items-center min-w-0 ${
+              isEditPage ? 'pl-1.5 pr-4 sm:pr-5 gap-2.5' : 'pl-2 pr-4 sm:pr-5 gap-2'
+            }`}
+          >
             {isEditPage ? (
               <button
                 type="button"
@@ -237,7 +241,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             ) : (
               <div
                 aria-hidden="true"
-                className="w-[36px] h-[36px] rounded-full bg-[#ea580c]/10 dark:bg-[#fb923c]/15 text-[#ea580c] dark:text-[#fb923c] border border-[#ea580c]/20 dark:border-[#fb923c]/25 flex items-center justify-center shrink-0"
+                className="w-[34px] h-[34px] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0"
               >
                 <UserIcon className="w-[18px] h-[18px]" />
               </div>
