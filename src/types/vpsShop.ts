@@ -347,6 +347,7 @@ export interface VpsShopConnectPrefill {
   orderId?: string;
   vpsName?: string;
   host: string;
+  publicIpv6?: string | null;
   sshPort: number;
   username: string;
   agentPort: number;

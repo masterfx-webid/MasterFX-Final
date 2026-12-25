@@ -74,6 +74,7 @@ function buildConnectPrefillFromOrder(
     orderId: order.id,
     vpsName: order.vpsName,
     host,
+    publicIpv6: order.vps?.publicIpv6 || null,
     sshPort,
     username,
     agentPort,

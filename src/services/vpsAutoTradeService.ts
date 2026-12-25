@@ -1494,6 +1494,8 @@ class VpsAutoTradeService {
   public async provisionWithSsh(params: {
     host: string;
     sshPort: number;
+    fallbackHost?: string | null;
+    fallbackPort?: number;
     username: string;
     password: string;
     agentPort?: number;
@@ -1535,6 +1537,7 @@ class VpsAutoTradeService {
           body: JSON.stringify({
             host: params.host.trim(),
             sshPort: params.sshPort,
+            ...(params.fallbackHost ? { fallbackHost: params.fallbackHost.trim(), fallbackPort: params.fallbackPort || 22 } : {}),
             username: params.username.trim(),
             password: params.password,
             agentPort: params.agentPort || 3847,

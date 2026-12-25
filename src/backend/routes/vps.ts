@@ -10,7 +10,18 @@ const SERVICE_NAME = 'masterfx-autotrade';
 
 const SAFE_USERNAME_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
 const SAFE_HOSTNAME_RE = /^[a-zA-Z0-9.-]{3,120}$/;
+const SAFE_IPV6_RE = /^[0-9a-fA-F:]{2,45}$/;
 const SAFE_USER_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function isRawIpv6Literal(rawHost: string): boolean {
+  const h = (rawHost || '').trim().replace(/^\[|\]$/g, '');
+  return h.includes(':') && SAFE_IPV6_RE.test(h);
+}
+
+function formatHostForUrl(rawHost: string): string {
+  const h = (rawHost || '').trim().replace(/^\[|\]$/g, '');
+  return h.includes(':') ? `[${h}]` : h;
+}
 
 function quoteShellArg(value: string): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
@@ -155,8 +166,12 @@ function isPrivateOrBlockedIpv6(rawIp: string): boolean {
 }
 
 function isPrivateOrBlockedHostLiteral(rawHost: string): boolean {
-  const host = (rawHost || '').trim().toLowerCase();
-  if (!host || !SAFE_HOSTNAME_RE.test(host)) return true;
+  const host = (rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (isRawIpv6Literal(host)) {
+    return isPrivateOrBlockedIpv6(host);
+  }
+  if (!SAFE_HOSTNAME_RE.test(host)) return true;
   if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
     return isPrivateOrBlockedIpv4(host);
@@ -194,7 +209,7 @@ async function resolveDnsViaDoh(host: string): Promise<Array<{ family: 4 | 6; ad
 }
 
 export async function validatePublicTargetHost(rawHost: string): Promise<{ ok: boolean; host: string; error?: string }> {
-  const host = (rawHost || '').trim();
+  const host = (rawHost || '').trim().replace(/^\[|\]$/g, '');
   if (isPrivateOrBlockedHostLiteral(host)) {
     return {
       ok: false,
@@ -202,7 +217,7 @@ export async function validatePublicTargetHost(rawHost: string): Promise<{ ok: b
       error: 'IP Publik atau hostname VPS tidak valid (alamat lokal/privat tidak diizinkan).',
     };
   }
-  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && !isRawIpv6Literal(host)) {
     try {
       let resolved: Array<{ family: number; address: string }> = [];
       if (isNodeRuntime()) {
@@ -841,12 +856,12 @@ function mapSshConnectError(hostname: string, port: number, err: unknown): Error
   }
   if (/HTTP-based service|proxy request failed/i.test(msg)) {
     return new Error(
-      `IP VPS (${hostname}:${port}) tidak dapat dijangkau dari Cloudflare Workers. Pastikan IP publik aktif, bukan IP lokal/Cloudflare proxy, dan firewall VPS membuka port SSH ${port}.`
+      `IP VPS (${hostname}:${port}) tidak dapat dijangkau langsung dari Cloudflare Workers (proxy request failed). Gunakan perintah pemasangan manual 1 baris di Terminal/Console VPS di bawah lalu sambungkan dengan Token Agen.`
     );
   }
   if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|no answer within|timed out|timeout/i.test(msg)) {
     return new Error(
-      `Koneksi SSH ke ${hostname}:${port} melebihi batas waktu. Periksa IP Publik, Port SSH, dan firewall VPS.`
+      `Koneksi SSH ke ${hostname}:${port} melebihi batas waktu. Periksa IP Publik, Port SSH, firewall VPS, atau gunakan perintah pemasangan manual 1 baris di bawah.`
     );
   }
   return new Error(`Gagal terhubung via SSH: ${msg}`);
@@ -862,7 +877,9 @@ async function openCloudflareByteSocket(
   close: () => Promise<void>;
 }> {
   const connect = await getCloudflareSocketConnector();
-  const socket = connect({ hostname, port }, { allowHalfOpen: false });
+  // Cloudflare Workers cloudflare:sockets requires bracketed raw IPv6 literals: "[2607:...]"
+  const socketHostname = formatHostForUrl(hostname);
+  const socket = connect({ hostname: socketHostname, port }, { allowHalfOpen: false });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
@@ -1176,7 +1193,7 @@ async function cloudflareHttpRequest(params: {
     const bodyBytes = params.body !== undefined ? new TextEncoder().encode(params.body) : null;
     const headers = [
       `${params.method} ${params.path} HTTP/1.1`,
-      `Host: ${params.host}:${params.port}`,
+      `Host: ${formatHostForUrl(params.host)}:${params.port}`,
       `Authorization: Bearer ${params.agentToken}`,
       'Accept: application/json',
       'Connection: close',
@@ -1307,7 +1324,7 @@ async function vpsAgentHttpRequest(params: {
 }): Promise<{ ok: boolean; status: number; text: string }> {
   if (isNodeRuntime()) {
     const hasBody = params.method !== 'GET' && params.body !== undefined;
-    const res = await fetch(`http://${params.host}:${params.port}${params.path}`, {
+    const res = await fetch(`http://${formatHostForUrl(params.host)}:${params.port}${params.path}`, {
       method: params.method,
       headers: {
         Authorization: `Bearer ${params.agentToken}`,
@@ -1586,12 +1603,46 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
     const syncPayload = (body.syncPayload || {}) as Partial<VpsSyncPayload>;
     const workerBundle = await ensureVpsWorkerBundle(req, env);
 
-    session = await connectSsh({
-      host: hostCheck.host,
-      port: sshPort,
-      username,
-      password,
-    });
+    const rawFallbackHost = typeof body.fallbackHost === 'string' ? body.fallbackHost.trim() : '';
+    const fallbackPort = Number(body.fallbackPort ?? 22);
+    const validFallbackPort = Number.isInteger(fallbackPort) && fallbackPort >= 1 && fallbackPort <= 65535 ? fallbackPort : 22;
+
+    try {
+      session = await connectSsh({
+        host: hostCheck.host,
+        port: sshPort,
+        username,
+        password,
+      });
+    } catch (primaryErr: any) {
+      const primaryMsg = String(primaryErr?.message || primaryErr || '');
+      const isNetworkFailure =
+        /tidak dapat dijangkau|proxy request failed|HTTP-based service|melebihi batas waktu|ETIMEDOUT|ECONNREFUSED|ditolak oleh VPS|timed out|no answer within/i.test(
+          primaryMsg
+        );
+      if (isNetworkFailure && rawFallbackHost) {
+        const fbCheck = await validatePublicTargetHost(rawFallbackHost);
+        if (fbCheck.ok && fbCheck.host !== hostCheck.host) {
+          try {
+            session = await connectSsh({
+              host: fbCheck.host,
+              port: validFallbackPort,
+              username,
+              password,
+            });
+          } catch {
+            // Preserve the primary actionable error message (with IPv6 note)
+            throw new Error(
+              `${primaryMsg} (Percobaan otomatis via IPv6 ${fbCheck.host}:${validFallbackPort} juga belum berhasil.)`
+            );
+          }
+        } else {
+          throw primaryErr;
+        }
+      } else {
+        throw primaryErr;
+      }
+    }
 
     // 1. Check Node.js >= 20 and curl on VPS; install Node 22 LTS if needed (root/sudo)
     const nodeCheck = await session.exec(
@@ -1995,6 +2046,34 @@ WantedBy=multi-user.target
     if (session) {
       await session.close().catch(() => {});
     }
+  }
+}
+
+/**
+ * GET /api/vps/worker-bundle
+ * Serves the compiled standalone vps-worker.cjs bundle so users whose VPS blocks
+ * Cloudflare Workers outbound TCP SSH can install the agent with one curl command.
+ */
+export async function handleVpsWorkerBundle(req: Request, env?: Env): Promise<Response> {
+  try {
+    const bytes = await ensureVpsWorkerBundle(req, env);
+    return new Response(bytes.slice().buffer as ArrayBuffer, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'Content-Disposition': 'attachment; filename="vps-worker.cjs"',
+      },
+    });
+  } catch (err: any) {
+    return jsonResponse(
+      {
+        success: false,
+        error: err?.message || 'Bundle worker VPS belum tersedia.',
+      },
+      503,
+      'no-store'
+    );
   }
 }
 

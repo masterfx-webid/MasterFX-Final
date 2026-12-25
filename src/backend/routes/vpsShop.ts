@@ -2569,6 +2569,7 @@ export async function handleVpsShopConnectOrder(
   const forwardPayload = {
     host: order.vps.publicIp.trim(),
     sshPort,
+    ...(order.vps.publicIpv6 ? { fallbackHost: order.vps.publicIpv6.trim(), fallbackPort: 22 } : {}),
     username,
     password: sshPassword,
     agentPort,

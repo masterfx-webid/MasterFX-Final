@@ -351,6 +351,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   const [dismissedVpsError, setDismissedVpsError] = useState<string | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
   const [copiedSsh, setCopiedSsh] = useState(false);
+  const [copiedManualCmd, setCopiedManualCmd] = useState(false);
   const [showConnectionEditor, setShowConnectionEditor] = useState(() => Boolean(connectPrefill));
 
   // Saved VPS inline SSH reconnect state (when external agent port is blocked by firewall/NAT)
@@ -556,6 +557,8 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         : await vpsAutoTradeService.provisionWithSsh({
             host: cleanHost,
             sshPort: parsedSshPort,
+            fallbackHost: connectPrefill?.publicIpv6 || null,
+            fallbackPort: 22,
             username: cleanUser,
             password: sshPassword,
             agentPort: parsedAgentPort,
@@ -1296,28 +1299,98 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
   return (
     <div className="flex flex-col gap-3.5">
-      {displayError && (
-        <div className="p-3.5 fintech-badge-red rounded-2xl flex items-start gap-2.5 text-xs">
-          <AlertCircle className="w-4 h-4 text-[#dc2626] dark:text-[#f87171] shrink-0 mt-0.5" />
-          <div className="flex-1 min-w-0">
-            <p className="font-bold text-[#dc2626] dark:text-[#f87171]">Status Koneksi VPS</p>
-            <p className="mt-0.5 text-[#525252] dark:text-[#e5e5e5] break-words">{displayError}</p>
+      {displayError && (() => {
+        const showManualInstall =
+          /tidak dapat dijangkau|Cloudflare Workers|proxy request failed|melebihi batas waktu/i.test(
+            displayError
+          );
+        const safePortNum = Math.max(
+          1024,
+          Math.min(65535, parseInt(agentPort, 10) || vpsSnap.profile?.agentPort || 3847)
+        );
+        const bundleUrl =
+          typeof window !== 'undefined' && window.location?.origin
+            ? `${window.location.origin}/api/vps/worker-bundle`
+            : '/api/vps/worker-bundle';
+        const manualCmd = `sudo bash -lc 'set -e; command -v node >/dev/null && [ "$(node -p "process.versions.node.split(\".\")[0]")" -ge 20 ] || (apt-get update -y && apt-get install -y curl ca-certificates gnupg && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs); mkdir -p /opt/masterfx-autotrade; curl -fsSL "${bundleUrl}" -o /opt/masterfx-autotrade/vps-worker.cjs; chmod 700 /opt/masterfx-autotrade/vps-worker.cjs; T=$(node -e "const fs=require(\"fs\"),c=require(\"crypto\"),p=\"/opt/masterfx-autotrade/state.json\";let s={};try{s=JSON.parse(fs.readFileSync(p,\"utf8\"))}catch{}if(!s.agentToken||s.agentToken.length<32){s.agentToken=c.randomBytes(32).toString(\"hex\");fs.writeFileSync(p,JSON.stringify(s,null,2),{mode:0o600})}console.log(s.agentToken)"); printf "[Unit]\\nDescription=MasterFX 24/7 MetaTrader Auto-Trade Worker\\nAfter=network-online.target\\n[Service]\\nType=simple\\nWorkingDirectory=/opt/masterfx-autotrade\\nEnvironment=NODE_ENV=production\\nEnvironment=PORT=${safePortNum}\\nEnvironment=VPS_STATE_FILE=/opt/masterfx-autotrade/state.json\\nExecStart=$(command -v node) /opt/masterfx-autotrade/vps-worker.cjs\\nRestart=always\\nRestartSec=5\\n[Install]\\nWantedBy=multi-user.target\\n" > /etc/systemd/system/masterfx-autotrade.service; (ufw allow ${safePortNum}/tcp >/dev/null 2>&1 || true); systemctl daemon-reload && systemctl enable --now masterfx-autotrade && systemctl restart masterfx-autotrade; sleep 2; echo "=== TOKEN_AGEN ==="; echo "$T"'`;
+
+        return (
+          <div className="p-3.5 fintech-badge-red rounded-2xl flex flex-col gap-2.5 text-xs">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-[#dc2626] dark:text-[#f87171] shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <p className="font-bold text-[#dc2626] dark:text-[#f87171]">Status Koneksi VPS</p>
+                <p className="mt-0.5 text-[#525252] dark:text-[#e5e5e5] break-words">
+                  {displayError}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setFormError(null);
+                  if (vpsSnap.error) {
+                    setDismissedVpsError(vpsSnap.error);
+                  }
+                  vpsAutoTradeService.clearError();
+                }}
+                className="relative z-10 text-[#dc2626] dark:text-[#f87171] hover:underline active:scale-95 text-[11px] font-bold cursor-pointer px-2.5 py-1 -mr-1 -mt-0.5 rounded-lg shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+
+            {showManualInstall && (
+              <div className="p-3 rounded-xl bg-white/90 dark:bg-[#131722] border border-[#ea580c]/30 space-y-2 text-[11px]">
+                <div className="font-bold text-[#131722] dark:text-[#e5e5e5]">
+                  Alternatif Cepat: Pasang Worker Manual di Terminal/Console VPS (Port{' '}
+                  <span className="font-mono-num text-[#ea580c]">{safePortNum}</span>)
+                </div>
+                <p className="text-[#525252] dark:text-[#a3a3a3] leading-snug">
+                  Jalankan 1 perintah ini di Terminal SSH / Console VPS Anda. Setelah selesai, salin{' '}
+                  <span className="font-mono-num font-bold">TOKEN_AGEN</span> yang muncul lalu
+                  tempel di tab <strong>Token Agen</strong>.
+                </p>
+                <div className="p-2 rounded-lg bg-neutral-900 text-neutral-100 font-mono text-[10px] break-all max-h-24 overflow-y-auto select-text">
+                  {manualCmd}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(manualCmd).catch(() => {});
+                      setCopiedManualCmd(true);
+                      window.setTimeout(() => setCopiedManualCmd(false), 2000);
+                    }}
+                    className={`h-8 px-3 rounded-lg ${BTN_PRIMARY_FINTECH} text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer`}
+                  >
+                    {copiedManualCmd ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Perintah Disalin!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Salin Perintah 1 Baris</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('token');
+                      setShowConnectionEditor(true);
+                    }}
+                    className="h-8 px-3 rounded-lg border border-neutral-300 dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] text-[11px] font-bold hover:border-[#ea580c] cursor-pointer"
+                  >
+                    Pakai Token Agen →
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setFormError(null);
-              if (vpsSnap.error) {
-                setDismissedVpsError(vpsSnap.error);
-              }
-              vpsAutoTradeService.clearError();
-            }}
-            className="relative z-10 text-[#dc2626] dark:text-[#f87171] hover:underline active:scale-95 text-[11px] font-bold cursor-pointer px-2.5 py-1 -mr-1 -mt-0.5 rounded-lg shrink-0"
-          >
-            Tutup
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {/* MetaTrader Readiness Check */}
       {!isMtReadyForVps && (
