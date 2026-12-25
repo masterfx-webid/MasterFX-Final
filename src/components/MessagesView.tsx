@@ -684,111 +684,120 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   const annUnread = unreadSnapshot.announcementsCount || 0;
 
   return (
-    <div className="relative w-full h-full flex flex-col bg-white dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] overflow-hidden select-none">
-      {/* Compact Single-Row Top Header */}
-      <header className="shrink-0 h-[56px] px-4 sm:px-6 border-b border-neutral-200/80 dark:border-[#222735] bg-white/90 dark:bg-[#131722]/90 backdrop-blur-md flex items-center justify-between gap-3 z-20">
-        <div className="flex items-center gap-2.5 min-w-0">
-          {activeTab === 'dm' && activeDmPeer ? (
-            <button
-              type="button"
-              onClick={() => setActiveDmPeer(null)}
-              className="min-w-[38px] min-h-[38px] -ml-2 rounded-xl flex items-center justify-center text-[#131722] dark:text-white hover:bg-neutral-100 dark:hover:bg-[#1e222d] cursor-pointer"
-              aria-label="Kembali ke daftar pesan"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-          ) : null}
-
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[16px] font-bold tracking-tight text-[#131722] dark:text-white whitespace-nowrap shrink-0">
-                {activeTab === 'dm' && activeDmPeer ? activeDmPeer.fullName : 'Trading Floor'}
+    <div className="relative w-full h-full flex flex-col bg-[#eef0f3] dark:bg-[#0d111a] text-[#131722] dark:text-[#e5e5e5] overflow-hidden select-none">
+      {/* Native Floating Split-Capsule Header — matches other MasterFX menus */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
+        <div className="pointer-events-none max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
+          {/* Left Floating Capsule */}
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0 text-left shadow-sm">
+            {activeTab === 'dm' && activeDmPeer ? (
+              <button
+                type="button"
+                onClick={() => setActiveDmPeer(null)}
+                aria-label="Kembali ke daftar pesan"
+                className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] cursor-pointer shrink-0 active:scale-95 transition-all"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            ) : (
+              <div className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
+                <TrendingUp className="w-[18px] h-[18px]" />
+              </div>
+            )}
+            <div className="min-w-0 text-left">
+              <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
+                {activeTab === 'dm' && activeDmPeer
+                  ? 'PESAN PRIBADI'
+                  : currentSymbol?.code
+                    ? `MASTERFX · ${currentSymbol.code}`
+                    : 'MASTERFX'}
               </span>
-              {activeTab !== 'dm' && currentSymbol?.code && (
-                <span className="hidden sm:inline text-[12px] font-mono-num text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
-                  · {currentSymbol.code}
-                  {typeof livePrice === 'number' && Number.isFinite(livePrice)
-                    ? ` ${livePrice.toFixed(currentSymbol.decimals ?? 2)}`
-                    : ''}
-                </span>
-              )}
+              <h1 className="text-[13.5px] sm:text-[15px] font-black font-sans tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight whitespace-nowrap truncate">
+                {activeTab === 'dm' && activeDmPeer ? activeDmPeer.fullName : 'TRADING FLOOR'}
+              </h1>
             </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {activeTab !== 'dm' && (
+          {/* Right Floating Capsule Action Group */}
+          <div className="pointer-events-auto h-[50px] px-1.5 rounded-full fintech-capsule flex items-center gap-1 shrink-0 shadow-sm">
+            {activeTab !== 'dm' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSearchOpen((v) => !v);
+                  if (isSearchOpen) setSearchQuery('');
+                }}
+                aria-label="Cari diskusi"
+                className={`w-[38px] h-[38px] rounded-full flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
+                  isSearchOpen
+                    ? 'bg-[#ea580c] text-white'
+                    : 'text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-100 dark:hover:bg-[#1e222d]'
+                }`}
+              >
+                <Search className="w-[17px] h-[17px]" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
-                setIsSearchOpen((v) => !v);
-                if (isSearchOpen) setSearchQuery('');
+                if (activeTab === 'dm') setDmRefreshSignal((n) => n + 1);
+                else void syncRoom(activeRoomId, true);
               }}
-              aria-label="Cari diskusi"
-              className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
-                isSearchOpen
-                  ? 'bg-[#ea580c] text-white'
-                  : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-[#1e222d]'
-              }`}
+              aria-label="Segarkan"
+              className="w-[38px] h-[38px] rounded-full flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:bg-neutral-100 dark:hover:bg-[#1e222d] transition-all cursor-pointer active:scale-95"
             >
-              <Search className="w-4.5 h-4.5" />
+              <RefreshCw className={`w-[17px] h-[17px] ${isRefreshing ? 'animate-spin text-[#ea580c]' : ''}`} />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              if (activeTab === 'dm') setDmRefreshSignal((n) => n + 1);
-              else void syncRoom(activeRoomId, true);
-            }}
-            aria-label="Segarkan"
-            className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-[#1e222d] transition-colors cursor-pointer"
-          >
-            <RefreshCw className={`w-4.5 h-4.5 ${isRefreshing ? 'animate-spin text-[#ea580c]' : ''}`} />
-          </button>
+          </div>
         </div>
       </header>
 
-      {/* 3 Unique Room Tabs: Floor | Pengumuman | Pesan */}
+      {/* Top Spacer to clear Floating Header */}
+      <div className="shrink-0 h-[calc(64px+max(10px,env(safe-area-inset-top,10px)))]" />
+
+      {/* 3 Symmetrical Room Tabs: Floor | Pengumuman | Pesan */}
       {!(activeTab === 'dm' && activeDmPeer) && (
-        <div className="shrink-0 px-4 sm:px-6 border-b border-neutral-200/80 dark:border-[#222735] bg-white dark:bg-[#131722] flex items-center gap-6 overflow-x-auto no-scrollbar">
-          {(
-            [
-              { id: 'public', label: 'Floor', icon: TrendingUp, unread: floorUnread },
-              { id: 'announcements', label: 'Pengumuman', icon: Megaphone, unread: annUnread },
-              { id: 'dm', label: 'Pesan', icon: MessageCircle, unread: 0 },
-            ] as Array<{
-              id: FloorViewTab;
-              label: string;
-              icon: React.ComponentType<{ className?: string }>;
-              unread: number;
-            }>
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const isTabActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleTabChange(tab.id)}
-                className={`relative py-3 text-[13.5px] font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  isTabActive
-                    ? 'text-[#131722] dark:text-white'
-                    : 'text-neutral-500 dark:text-neutral-400 hover:text-[#131722] dark:hover:text-white'
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${isTabActive ? 'text-[#ea580c]' : ''}`} />
-                <span>{tab.label}</span>
-                {tab.unread > 0 && !isTabActive && (
-                  <span className="text-[11px] font-mono-num font-bold text-[#ea580c]">
-                    {tab.unread > 99 ? '99+' : tab.unread}
-                  </span>
-                )}
-                {isTabActive && (
-                  <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#ea580c] rounded-full" />
-                )}
-              </button>
-            );
-          })}
+        <div className="shrink-0 px-3 sm:px-6 pb-2">
+          <div className="max-w-4xl mx-auto rounded-2xl fintech-card px-1.5 grid grid-cols-3">
+            {(
+              [
+                { id: 'public', label: 'Floor', icon: TrendingUp, unread: floorUnread },
+                { id: 'announcements', label: 'Pengumuman', icon: Megaphone, unread: annUnread },
+                { id: 'dm', label: 'Pesan', icon: MessageCircle, unread: 0 },
+              ] as Array<{
+                id: FloorViewTab;
+                label: string;
+                icon: React.ComponentType<{ className?: string }>;
+                unread: number;
+              }>
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const isTabActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleTabChange(tab.id)}
+                  className={`relative py-2.5 px-1 text-[12.5px] sm:text-[13px] font-semibold whitespace-nowrap flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    isTabActive
+                      ? 'text-[#131722] dark:text-white'
+                      : 'text-neutral-500 dark:text-neutral-400 hover:text-[#131722] dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isTabActive ? 'text-[#ea580c]' : ''}`} />
+                  <span className="truncate">{tab.label}</span>
+                  {tab.unread > 0 && !isTabActive && (
+                    <span className="text-[10.5px] font-mono-num font-bold text-[#ea580c]">
+                      {tab.unread > 99 ? '99+' : tab.unread}
+                    </span>
+                  )}
+                  {isTabActive && (
+                    <span className="absolute inset-x-3 bottom-0 h-[2.5px] bg-[#ea580c] rounded-full" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -800,9 +809,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.15 }}
-            className="shrink-0 px-4 sm:px-6 py-2.5 border-b border-neutral-100 dark:border-[#222735] bg-neutral-50/70 dark:bg-[#1a1f2c]"
+            className="shrink-0 px-3 sm:px-6 pb-2"
           >
-            <div className="max-w-4xl mx-auto flex items-center gap-2">
+            <div className="max-w-4xl mx-auto px-3.5 py-2 rounded-2xl fintech-card flex items-center gap-2">
               <Search className="w-4 h-4 text-neutral-400 shrink-0" />
               <input
                 type="text"
@@ -854,10 +863,10 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         <div className="flex-1 min-h-0 flex flex-col">
           {/* Live Sentiment Pulse & Filter Strip (Floor Tab Only) */}
           {activeTab === 'public' && (
-            <div className="shrink-0 border-b border-neutral-100 dark:border-[#222735] bg-neutral-50/60 dark:bg-[#161b26]">
-              <div className="max-w-4xl mx-auto px-4 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                {/* Interactive Topic Filters */}
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <div className="shrink-0 px-3 sm:px-6 pb-2 border-b border-neutral-200/70 dark:border-[#1e2433]">
+              <div className="max-w-4xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                {/* Symmetrical 4-Filter Control */}
+                <div className="grid grid-cols-4 sm:flex sm:items-center gap-1.5">
                   {(
                     [
                       { id: 'all', label: 'Semua' },
@@ -870,10 +879,10 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       key={f.id}
                       type="button"
                       onClick={() => setContentFilter(f.id)}
-                      className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[12px] font-semibold whitespace-nowrap text-center transition-colors cursor-pointer ${
                         contentFilter === f.id
                           ? 'bg-[#131722] dark:bg-white text-white dark:text-[#131722]'
-                          : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200/70 dark:hover:bg-[#222735]'
+                          : 'bg-white/80 dark:bg-[#1a202e] text-neutral-600 dark:text-neutral-400 border border-neutral-200/70 dark:border-[#2a3142] hover:text-[#131722] dark:hover:text-white'
                       }`}
                     >
                       {f.label}
@@ -883,7 +892,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     <button
                       type="button"
                       onClick={() => setPairFilter(null)}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#ea580c] text-white text-[12px] font-mono-num font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="col-span-4 sm:col-span-1 px-2.5 py-1.5 rounded-xl bg-[#ea580c] text-white text-[12px] font-mono-num font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <span>{pairFilter}</span>
                       <X className="w-3 h-3" />
@@ -892,228 +901,216 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 </div>
 
                 {/* Real-Time Market Bias Meter & Active Pair Shortcuts */}
-                <div className="flex items-center gap-3 overflow-x-auto no-scrollbar text-[11.5px]">
-                  {floorInsights.totalSignals > 0 && (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono-num font-semibold text-[#089981]">
-                        BUY {floorInsights.buyPct}%
-                      </span>
-                      <div className="w-16 h-1.5 rounded-full bg-neutral-200 dark:bg-[#2a2e39] overflow-hidden flex">
-                        <div
-                          className="h-full bg-[#089981]"
-                          style={{ width: `${floorInsights.buyPct}%` }}
-                        />
-                        <div
-                          className="h-full bg-[#f23645]"
-                          style={{ width: `${floorInsights.sellPct}%` }}
-                        />
+                {(floorInsights.totalSignals > 0 || floorInsights.hotPairs.length > 0) && (
+                  <div className="flex items-center justify-between sm:justify-end gap-3 overflow-x-auto no-scrollbar text-[11px]">
+                    {floorInsights.totalSignals > 0 && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono-num font-semibold text-[#089981]">
+                          BUY {floorInsights.buyPct}%
+                        </span>
+                        <div className="w-16 h-1.5 rounded-full bg-neutral-300/70 dark:bg-[#2a2e39] overflow-hidden flex">
+                          <div
+                            className="h-full bg-[#089981]"
+                            style={{ width: `${floorInsights.buyPct}%` }}
+                          />
+                          <div
+                            className="h-full bg-[#f23645]"
+                            style={{ width: `${floorInsights.sellPct}%` }}
+                          />
+                        </div>
+                        <span className="font-mono-num font-semibold text-[#f23645]">
+                          SELL {floorInsights.sellPct}%
+                        </span>
                       </div>
-                      <span className="font-mono-num font-semibold text-[#f23645]">
-                        SELL {floorInsights.sellPct}%
-                      </span>
-                    </div>
-                  )}
+                    )}
 
-                  {floorInsights.hotPairs.length > 0 && (
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {floorInsights.hotPairs.map((p) => (
-                        <button
-                          key={p.code}
-                          type="button"
-                          onClick={() =>
-                            setPairFilter((cur) => (cur === p.code ? null : p.code))
-                          }
-                          className={`px-2 py-1 rounded-md font-mono-num font-semibold transition-colors cursor-pointer ${
-                            pairFilter === p.code
-                              ? 'bg-[#ea580c]/15 text-[#ea580c]'
-                              : 'text-neutral-500 dark:text-neutral-400 hover:text-[#131722] dark:hover:text-white'
-                          }`}
-                        >
-                          {p.code}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                    {floorInsights.hotPairs.length > 0 && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {floorInsights.hotPairs.map((p) => (
+                          <button
+                            key={p.code}
+                            type="button"
+                            onClick={() =>
+                              setPairFilter((cur) => (cur === p.code ? null : p.code))
+                            }
+                            className={`px-2 py-1 rounded-lg font-mono-num font-semibold transition-colors cursor-pointer ${
+                              pairFilter === p.code
+                                ? 'bg-[#ea580c]/15 text-[#ea580c]'
+                                : 'text-neutral-500 dark:text-neutral-400 hover:text-[#131722] dark:hover:text-white'
+                            }`}
+                          >
+                            {p.code}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* Real-Time Message Stream */}
-          <div
-            ref={scrollContainerRef}
-            onScroll={handleScroll}
-            className="flex-1 min-h-0 overflow-y-auto overscroll-contain relative"
-          >
-            <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4 space-y-1">
-              {isLoadingRoom && rawMessages.length === 0 ? (
-                <MessagesChatSkeleton />
-              ) : filteredMessages.length === 0 ? (
-                <div className="py-20 text-center max-w-sm mx-auto space-y-2">
-                  <p className="text-[15px] font-bold text-[#131722] dark:text-white">
-                    {activeTab === 'announcements'
-                      ? 'Belum ada pengumuman resmi'
-                      : pairFilter || contentFilter !== 'all' || searchQuery
-                        ? 'Tidak ada pesan yang cocok'
-                        : 'Ruang Trading Floor siap digunakan'}
-                  </p>
-                  <p className="text-[13px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                    {activeTab === 'announcements'
-                      ? 'Pembaruan sistem dan briefing pasar resmi MasterFX akan tampil di sini.'
-                      : 'Bagikan analisis pasar, tangkapan chart SMC, atau setup Entry/SL/TP bersama trader lain.'}
-                  </p>
-                </div>
-              ) : (
-                filteredMessages.map((msg, idx) => {
-                  const prev = idx > 0 ? filteredMessages[idx - 1] : null;
-                  const dateKey = getDateKey(msg.createdAt);
-                  const showDate = !prev || getDateKey(prev.createdAt) !== dateKey;
-                  const msgKey = msg.clientMsgId || String(msg.id);
-                  const sigKey = msg.clientMsgId ? `cid:${msg.clientMsgId}` : `id:${String(msg.id)}`;
-                  const resolvedSignalState = msg.signalState || roomSignalStates[sigKey];
-                  const isMine = Boolean(currentUserId && msg.senderId === currentUserId);
-                  const canDelete = isMine || isAdmin;
-                  const isGrouped =
-                    !showDate &&
-                    Boolean(prev) &&
-                    prev!.senderId === msg.senderId &&
-                    !msg.replyTo &&
-                    !msg.signal &&
-                    !prev!.signal;
-                  const mentionedPair = extractMentionedPair(msg);
+          {/* Real-Time Message Stream Wrapper (Scroll arrows anchored INSIDE so they NEVER overlap composer/setup card) */}
+          <div className="relative flex-1 min-h-0 flex flex-col">
+            <div
+              ref={scrollContainerRef}
+              onScroll={handleScroll}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
+            >
+              <div className="max-w-4xl mx-auto px-3 sm:px-6 py-3 space-y-1.5">
+                {isLoadingRoom && rawMessages.length === 0 ? (
+                  <MessagesChatSkeleton />
+                ) : filteredMessages.length === 0 ? (
+                  <div className="py-16 text-center max-w-sm mx-auto space-y-2 px-4">
+                    <p className="text-[15px] font-bold text-[#131722] dark:text-white">
+                      {activeTab === 'announcements'
+                        ? 'Belum ada pengumuman resmi'
+                        : pairFilter || contentFilter !== 'all' || searchQuery
+                          ? 'Tidak ada pesan yang cocok'
+                          : 'Ruang Trading Floor siap digunakan'}
+                    </p>
+                    <p className="text-[13px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                      {activeTab === 'announcements'
+                        ? 'Pembaruan sistem dan briefing pasar resmi MasterFX akan tampil di sini.'
+                        : 'Bagikan analisis pasar, tangkapan chart SMC, atau setup Entry/SL/TP bersama trader lain.'}
+                    </p>
+                  </div>
+                ) : (
+                  filteredMessages.map((msg, idx) => {
+                    const prev = idx > 0 ? filteredMessages[idx - 1] : null;
+                    const dateKey = getDateKey(msg.createdAt);
+                    const showDate = !prev || getDateKey(prev.createdAt) !== dateKey;
+                    const msgKey = msg.clientMsgId || String(msg.id);
+                    const sigKey = msg.clientMsgId ? `cid:${msg.clientMsgId}` : `id:${String(msg.id)}`;
+                    const resolvedSignalState = msg.signalState || roomSignalStates[sigKey];
+                    const isMine = Boolean(currentUserId && msg.senderId === currentUserId);
+                    const canDelete = isMine || isAdmin;
+                    const isGrouped =
+                      !showDate &&
+                      Boolean(prev) &&
+                      prev!.senderId === msg.senderId &&
+                      !msg.replyTo &&
+                      !msg.signal &&
+                      !prev!.signal;
+                    const mentionedPair = extractMentionedPair(msg);
 
-                  return (
-                    <React.Fragment key={msgKey}>
-                      {showDate && (
-                        <div className="py-3 flex items-center gap-3">
-                          <div className="flex-1 h-px bg-neutral-200/80 dark:bg-[#222735]" />
-                          <span className="text-[11.5px] font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-                            {formatDateDivider(msg.createdAt)}
-                          </span>
-                          <div className="flex-1 h-px bg-neutral-200/80 dark:bg-[#222735]" />
-                        </div>
-                      )}
-
-                      <article
-                        className={`group rounded-xl px-2 sm:px-3 transition-colors hover:bg-neutral-50/90 dark:hover:bg-[#1a1f2c]/80 ${
-                          isGrouped ? 'py-1' : 'py-2.5 mt-1'
-                        } ${msg.pending ? 'opacity-65' : ''}`}
-                      >
-                        <div className="flex items-start gap-3">
-                          {/* Avatar Column */}
-                          <div className="w-9 shrink-0 flex justify-center pt-0.5">
-                            {isGrouped ? (
-                              <span className="text-[10px] font-mono-num text-neutral-400 opacity-0 group-hover:opacity-100 transition-opacity mt-1">
-                                {formatMsgTime(msg.createdAt)}
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDossierTarget({
-                                    userId: msg.senderId,
-                                    displayName: msg.sender,
-                                    avatarUrl: msg.avatarUrl,
-                                    isAdmin: msg.isAdmin,
-                                  })
-                                }
-                                className="rounded-xl overflow-hidden cursor-pointer hover:opacity-85 transition-opacity"
-                                aria-label={`Lihat kartu trader ${msg.sender}`}
-                              >
-                                <UserAvatar
-                                  src={msg.avatarUrl}
-                                  name={msg.sender}
-                                  seed={msg.senderId}
-                                  size="sm"
-                                  className="rounded-xl"
-                                />
-                              </button>
-                            )}
+                    return (
+                      <React.Fragment key={msgKey}>
+                        {showDate && (
+                          <div className="py-3 flex items-center justify-center">
+                            <span className="px-3 py-1 rounded-full bg-white/85 dark:bg-[#1c212e]/90 border border-neutral-200/75 dark:border-[#2a3142] text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+                              {formatDateDivider(msg.createdAt)}
+                            </span>
                           </div>
+                        )}
 
-                          {/* Message Body Column */}
-                          <div className="min-w-0 flex-1 space-y-1.5">
-                            {!isGrouped && (
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setDossierTarget({
-                                        userId: msg.senderId,
-                                        displayName: msg.sender,
-                                        avatarUrl: msg.avatarUrl,
-                                        isAdmin: msg.isAdmin,
-                                      })
-                                    }
-                                    className="text-[13.5px] font-bold text-[#131722] dark:text-white hover:text-[#ea580c] transition-colors truncate cursor-pointer"
-                                  >
-                                    {msg.sender}
-                                  </button>
-                                  {msg.isAdmin && (
+                        <article
+                          className={`group flex items-end gap-2 ${
+                            isMine ? 'justify-end' : 'justify-start'
+                          } ${isGrouped ? 'mt-0.5' : 'mt-2'} ${msg.pending ? 'opacity-70' : ''}`}
+                        >
+                          {/* Peer Avatar Column (left side only, like WhatsApp) */}
+                          {!isMine && (
+                            <div className="w-8 shrink-0 flex justify-center self-start pt-0.5">
+                              {!isGrouped && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDossierTarget({
+                                      userId: msg.senderId,
+                                      displayName: msg.sender,
+                                      avatarUrl: msg.avatarUrl,
+                                      isAdmin: msg.isAdmin,
+                                    })
+                                  }
+                                  className="rounded-full overflow-hidden cursor-pointer hover:opacity-85 transition-opacity"
+                                  aria-label={`Lihat kartu trader ${msg.sender}`}
+                                >
+                                  <UserAvatar
+                                    src={msg.avatarUrl}
+                                    name={msg.sender}
+                                    seed={msg.senderId}
+                                    size="sm"
+                                    className="w-8 h-8 rounded-full"
+                                  />
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          {/* WhatsApp-Style Chat Bubble: Own = Translucent Gray (Right) | Peer = White Card (Left) */}
+                          <div
+                            className={`min-w-[116px] max-w-[85%] sm:max-w-[70%] px-3.5 py-2.5 space-y-1.5 transition-colors ${
+                              isMine
+                                ? 'bg-neutral-400/20 dark:bg-white/[0.11] backdrop-blur-md border border-neutral-400/30 dark:border-white/[0.16] text-[#131722] dark:text-[#f1f3f5] rounded-2xl rounded-tr-[5px] shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
+                                : 'bg-white dark:bg-[#1c212e] border border-neutral-200/80 dark:border-[#2a3142] text-[#131722] dark:text-[#eceef2] rounded-2xl rounded-tl-[5px] shadow-[0_1px_3px_rgba(15,23,42,0.06)]'
+                            }`}
+                          >
+                            {/* Peer Sender Header */}
+                            {!isMine && !isGrouped && (
+                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDossierTarget({
+                                      userId: msg.senderId,
+                                      displayName: msg.sender,
+                                      avatarUrl: msg.avatarUrl,
+                                      isAdmin: msg.isAdmin,
+                                    })
+                                  }
+                                  className="text-[12.5px] font-bold text-[#131722] dark:text-white hover:text-[#ea580c] transition-colors truncate cursor-pointer"
+                                >
+                                  {msg.sender}
+                                </button>
+                                {msg.isAdmin && (
+                                  <>
                                     <ShieldCheck
                                       className="w-3.5 h-3.5 text-[#ea580c] shrink-0"
                                       aria-label="Admin Desk"
                                     />
-                                  )}
-                                  {msg.isAdmin && (
-                                    <span className="text-[11px] font-semibold text-[#ea580c]">
+                                    <span className="text-[10.5px] font-semibold text-[#ea580c]">
                                       Admin Desk
                                     </span>
-                                  )}
-                                  <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-600">
-                                    ·
-                                  </span>
-                                  <span className="text-[11.5px] font-mono-num text-neutral-500 dark:text-neutral-400">
-                                    {msg.pending
-                                      ? 'Mengirim...'
-                                      : msg.sendFailed
-                                        ? 'Gagal kirim'
-                                        : formatMsgTime(msg.createdAt)}
-                                  </span>
-                                  {mentionedPair && !msg.signal && (
-                                    <>
-                                      <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-600">
-                                        ·
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => setPairFilter(mentionedPair)}
-                                        className="text-[11.5px] font-mono-num font-semibold text-[#ea580c] hover:underline cursor-pointer"
-                                      >
-                                        {mentionedPair}
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
+                                  </>
+                                )}
+                                {mentionedPair && !msg.signal && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPairFilter(mentionedPair)}
+                                    className="text-[10.5px] font-mono-num font-semibold text-[#ea580c] hover:underline cursor-pointer"
+                                  >
+                                    #{mentionedPair}
+                                  </button>
+                                )}
                               </div>
                             )}
 
-                            {/* Reply Reference (Clean tinted block, no thick left bar) */}
+                            {/* Own pair shortcut if mentioned */}
+                            {isMine && mentionedPair && !msg.signal && (
+                              <div className="flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => setPairFilter(mentionedPair)}
+                                  className="text-[10.5px] font-mono-num font-semibold text-[#ea580c] hover:underline cursor-pointer"
+                                >
+                                  #{mentionedPair}
+                                </button>
+                              </div>
+                            )}
+
+                            {/* Reply Reference */}
                             {msg.replyTo && (
-                              <div className="rounded-lg bg-neutral-100 dark:bg-[#1e222d] px-3 py-1.5 text-[12px] text-neutral-600 dark:text-neutral-300 flex items-center gap-2 min-w-0">
-                                <Reply className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                              <div
+                                className={`rounded-xl px-2.5 py-1.5 text-[11.5px] flex items-center gap-1.5 min-w-0 ${
+                                  isMine
+                                    ? 'bg-black/[0.06] dark:bg-black/25 text-[#131722]/85 dark:text-neutral-200'
+                                    : 'bg-neutral-100 dark:bg-[#141824] text-neutral-600 dark:text-neutral-300'
+                                }`}
+                              >
+                                <Reply className="w-3 h-3 text-[#ea580c] shrink-0" />
                                 <span className="font-semibold shrink-0">{msg.replyTo.sender}:</span>
                                 <span className="truncate">{msg.replyTo.text}</span>
-                              </div>
-                            )}
-
-                            {/* Message Text */}
-                            {msg.text && (
-                              <p className="text-[14px] leading-relaxed text-[#131722] dark:text-[#e5e5e5] whitespace-pre-wrap break-words select-text max-w-2xl">
-                                {msg.text}
-                              </p>
-                            )}
-
-                            {/* Structured Trade Setup Ticket */}
-                            {msg.signal && (
-                              <div className="max-w-lg pt-0.5">
-                                <TradeSetupTicket
-                                  signal={msg.signal}
-                                  signalState={resolvedSignalState}
-                                  signalResult={msg.signalResult}
-                                  onSelectSymbol={(sym) => setPairFilter(sym)}
-                                />
                               </div>
                             )}
 
@@ -1124,22 +1121,41 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                 onClick={() =>
                                   setLightbox({ src: msg.imageDataUrl!, caption: msg.text || undefined })
                                 }
-                                className="block max-w-md rounded-xl overflow-hidden border border-neutral-200 dark:border-[#2a2e39] bg-neutral-100 dark:bg-[#1e222d] cursor-zoom-in"
+                                className="block w-full max-w-sm rounded-xl overflow-hidden border border-black/10 dark:border-white/10 bg-black/5 dark:bg-black/30 cursor-zoom-in"
                               >
                                 <img
                                   src={msg.imageDataUrl}
                                   alt="Tangkapan chart komunitas"
                                   loading="lazy"
                                   referrerPolicy="no-referrer"
-                                  className="max-h-72 w-auto object-contain block"
+                                  className="max-h-72 w-full object-cover block"
                                 />
                               </button>
                             )}
 
-                            {/* Minimal Functional Actions (Reply, Copy, Delete — NO Like/Repost/Bookmark!) */}
-                            {!msg.pending && (
-                              <div className="pt-0.5 flex items-center gap-3 text-[11.5px] text-neutral-500 dark:text-neutral-400">
-                                {canComposeInCurrentTab && (
+                            {/* Structured Trade Setup Ticket */}
+                            {msg.signal && (
+                              <div className="pt-0.5">
+                                <TradeSetupTicket
+                                  signal={msg.signal}
+                                  signalState={resolvedSignalState}
+                                  signalResult={msg.signalResult}
+                                  onSelectSymbol={(sym) => setPairFilter(sym)}
+                                />
+                              </div>
+                            )}
+
+                            {/* Message Text */}
+                            {msg.text && (
+                              <p className="text-[13.5px] sm:text-[14px] leading-relaxed whitespace-pre-wrap break-words select-text">
+                                {msg.text}
+                              </p>
+                            )}
+
+                            {/* Bubble Footer: Actions (left) + Timestamp (right) */}
+                            <div className="pt-0.5 flex items-center justify-between gap-4 text-[10.5px] text-neutral-500 dark:text-neutral-400">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                {!msg.pending && canComposeInCurrentTab && (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1151,35 +1167,36 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                       });
                                       composerInputRef.current?.focus();
                                     }}
-                                    className="inline-flex items-center gap-1 hover:text-[#ea580c] transition-colors cursor-pointer py-0.5"
+                                    className="inline-flex items-center gap-1 hover:text-[#ea580c] transition-colors cursor-pointer"
                                   >
-                                    <Reply className="w-3.5 h-3.5" />
+                                    <Reply className="w-3 h-3" />
                                     <span>Balas</span>
                                   </button>
                                 )}
 
-                                {msg.text && (
+                                {!msg.pending && msg.text && (
                                   <button
                                     type="button"
                                     onClick={() => void handleCopyText(msg)}
-                                    className="inline-flex items-center gap-1 hover:text-[#131722] dark:hover:text-white transition-colors cursor-pointer py-0.5"
+                                    className="inline-flex items-center gap-1 hover:text-[#131722] dark:hover:text-white transition-colors cursor-pointer"
                                   >
                                     {copiedKey === msgKey ? (
-                                      <Check className="w-3.5 h-3.5 text-[#089981]" />
+                                      <Check className="w-3 h-3 text-[#089981]" />
                                     ) : (
-                                      <Copy className="w-3.5 h-3.5" />
+                                      <Copy className="w-3 h-3" />
                                     )}
                                     <span>Salin</span>
                                   </button>
                                 )}
 
-                                {canDelete &&
+                                {!msg.pending &&
+                                  canDelete &&
                                   (confirmDeleteKey === msgKey ? (
-                                    <span className="inline-flex items-center gap-2">
+                                    <span className="inline-flex items-center gap-1.5">
                                       <button
                                         type="button"
                                         onClick={() => void handleDeleteMsg(msg)}
-                                        className="px-2 py-0.5 rounded bg-[#f23645] text-white font-semibold cursor-pointer"
+                                        className="px-1.5 py-0.5 rounded bg-[#f23645] text-white font-semibold cursor-pointer"
                                       >
                                         Hapus
                                       </button>
@@ -1195,30 +1212,51 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                     <button
                                       type="button"
                                       onClick={() => setConfirmDeleteKey(msgKey)}
-                                      className="inline-flex items-center gap-1 hover:text-[#f23645] transition-colors cursor-pointer py-0.5"
+                                      aria-label="Hapus pesan"
+                                      className="inline-flex items-center gap-1 hover:text-[#f23645] transition-colors cursor-pointer"
                                     >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                      <span>Hapus</span>
+                                      <Trash2 className="w-3 h-3" />
+                                      <span className="hidden sm:inline">Hapus</span>
                                     </button>
                                   ))}
                               </div>
-                            )}
+
+                              <span
+                                className={`font-mono-num shrink-0 whitespace-nowrap ${
+                                  msg.sendFailed ? 'text-[#f23645] font-semibold' : ''
+                                }`}
+                              >
+                                {msg.pending
+                                  ? 'Mengirim...'
+                                  : msg.sendFailed
+                                    ? 'Gagal'
+                                    : formatMsgTime(msg.createdAt)}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                      </article>
-                    </React.Fragment>
-                  );
-                })
-              )}
-              <div className="h-3" />
+                        </article>
+                      </React.Fragment>
+                    );
+                  })
+                )}
+                <div className="h-3" />
+              </div>
             </div>
+
+            {/* Scroll Arrows anchored inside the message stream wrapper — NEVER overlaps setup builder or composer */}
+            <FloatingScrollButtons
+              containerRef={scrollContainerRef}
+              idPrefix="floor"
+              isActive={isActive && activeTab !== 'dm'}
+              bottomOffset="12px"
+            />
           </div>
 
-          {/* Dedicated Floor Composer Dock (NOT a Twitter Feather FAB) */}
-          <div className="shrink-0 border-t border-neutral-200 dark:border-[#222735] bg-white dark:bg-[#131722] pb-[calc(66px+env(safe-area-inset-bottom,0px))]">
-            <div className="max-w-4xl mx-auto px-3 sm:px-6 pt-2.5 pb-2 space-y-2">
+          {/* Floating Capsule Composer Dock (sits cleanly above bottom nav bar) */}
+          <div className="shrink-0 px-3 sm:px-6 pt-2 pb-[calc(76px+max(8px,env(safe-area-inset-bottom,0px)))] bg-gradient-to-t from-[#eef0f3] via-[#eef0f3]/95 to-transparent dark:from-[#0d111a] dark:via-[#0d111a]/95">
+            <div className="max-w-4xl mx-auto space-y-2">
               {!canComposeInCurrentTab ? (
-                <div className="py-2 text-center text-[12.5px] text-neutral-500 dark:text-neutral-400">
+                <div className="py-2.5 px-4 rounded-2xl fintech-capsule text-center text-[12.5px] text-neutral-500 dark:text-neutral-400">
                   Saluran Pengumuman resmi hanya dapat diterbitkan oleh Admin Desk.
                 </div>
               ) : (
@@ -1249,17 +1287,17 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   <AnimatePresence>
                     {showSetupBuilder && (
                       <motion.div
-                        initial={{ opacity: 0, y: 6 }}
+                        initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: 6 }}
-                        transition={{ duration: 0.15 }}
-                        className="p-3 rounded-xl border border-neutral-200 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#1a1f2c] space-y-2.5"
+                        exit={{ opacity: 0, y: 8 }}
+                        transition={{ duration: 0.16 }}
+                        className="p-3.5 rounded-2xl fintech-card shadow-md space-y-2.5"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12px] font-bold text-[#131722] dark:text-white">
+                          <span className="text-[12.5px] font-bold text-[#131722] dark:text-white">
                             Lampirkan Setup Trading
                           </span>
-                          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-neutral-200/70 dark:bg-[#131722]">
+                          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-neutral-100 dark:bg-[#141824]">
                             <button
                               type="button"
                               onClick={() => setSetupSide('BUY')}
@@ -1347,7 +1385,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     </div>
                   )}
 
-                  {/* Input Row */}
+                  {/* Floating Capsule Input Row */}
                   <div className="flex items-end gap-2">
                     <input
                       ref={fileInputRef}
@@ -1361,7 +1399,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       onClick={() => fileInputRef.current?.click()}
                       title="Lampirkan tangkapan chart"
                       aria-label="Lampirkan gambar"
-                      className="min-w-[42px] min-h-[42px] rounded-xl border border-neutral-200 dark:border-[#2a2e39] hover:bg-neutral-50 dark:hover:bg-[#1e222d] flex items-center justify-center text-neutral-600 dark:text-neutral-300 shrink-0 cursor-pointer transition-colors"
+                      className="w-[46px] h-[46px] rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] shrink-0 cursor-pointer transition-all active:scale-95 shadow-sm"
                     >
                       <ImagePlus className="w-[18px] h-[18px]" />
                     </button>
@@ -1370,16 +1408,16 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       onClick={() => setShowSetupBuilder((v) => !v)}
                       title="Lampirkan setup BUY/SELL"
                       aria-label="Buat setup trading"
-                      className={`min-w-[42px] min-h-[42px] rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                      className={`w-[46px] h-[46px] rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-95 shadow-sm ${
                         showSetupBuilder
-                          ? 'bg-[#ea580c] border-[#ea580c] text-white'
-                          : 'border-neutral-200 dark:border-[#2a2e39] hover:bg-neutral-50 dark:hover:bg-[#1e222d] text-neutral-600 dark:text-neutral-300'
+                          ? 'bg-[#ea580c] border border-[#ea580c] text-white'
+                          : 'fintech-capsule hover:border-[#ea580c]/50 text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c]'
                       }`}
                     >
                       <SlidersHorizontal className="w-[18px] h-[18px]" />
                     </button>
 
-                    <div className="flex-1 min-w-0 rounded-xl border border-neutral-200 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#1a1f2c] px-3 py-2 flex items-end gap-2 focus-within:border-[#ea580c] transition-colors">
+                    <div className="flex-1 min-w-0 min-h-[46px] rounded-[23px] fintech-capsule pl-4 pr-1.5 py-1.5 flex items-end gap-2 focus-within:border-[#ea580c]/70 transition-colors shadow-sm">
                       <textarea
                         ref={composerInputRef}
                         rows={1}
@@ -1396,19 +1434,19 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                         placeholder={
                           isAuthenticated
                             ? activeTab === 'announcements'
-                              ? 'Tulis pengumuman resmi MasterFX...'
-                              : 'Tulis analisis atau diskusi pasar...'
-                            : 'Masuk untuk ikut berdiskusi...'
+                              ? 'Tulis pengumuman...'
+                              : 'Tulis pesan...'
+                            : 'Masuk untuk diskusi...'
                         }
                         maxLength={2000}
-                        className="flex-1 min-w-0 max-h-24 bg-transparent text-[14px] leading-snug text-[#131722] dark:text-white placeholder:text-neutral-400 outline-none resize-none select-text"
+                        className="flex-1 min-w-0 max-h-24 py-1.5 bg-transparent text-[14px] leading-[1.35] text-[#131722] dark:text-white placeholder:text-neutral-400 outline-none resize-none no-scrollbar select-text"
                       />
                       <button
                         type="button"
                         disabled={sending || (!draft.trim() && !pendingImage && !showSetupBuilder)}
                         onClick={handleSend}
                         aria-label="Kirim pesan"
-                        className="w-8 h-8 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white flex items-center justify-center shrink-0 disabled:opacity-40 transition-colors cursor-pointer"
+                        className="w-[34px] h-[34px] rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white flex items-center justify-center shrink-0 disabled:opacity-40 transition-all cursor-pointer active:scale-95"
                       >
                         {sending ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -1422,13 +1460,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               )}
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Floating Scroll Buttons */}
-      {activeTab !== 'dm' && (
-        <div className="pointer-events-none fixed right-4 sm:right-6 bottom-[calc(140px+env(safe-area-inset-bottom,0px))] z-20">
-          <FloatingScrollButtons containerRef={scrollContainerRef} idPrefix="floor" embedded />
         </div>
       )}
 

@@ -7863,6 +7863,10 @@ export default function App() {
               onNavigate={handleSelectTab}
               appTheme={appTheme}
               onToggleAppTheme={handleToggleAppTheme}
+              tradingMode={tradingMode}
+              activeAccount={activeAccount}
+              journalSession={journalSession}
+              journalSummary={journalSummary}
             />
           </div>
         )}

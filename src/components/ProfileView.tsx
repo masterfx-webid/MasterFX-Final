@@ -47,7 +47,13 @@ import {
   subscribePreloadingIframeServer,
 } from '../services/serverBridgeService';
 import { isAdminRole } from '../types/auth';
-import type { BacktestAccountState, NavigationTab } from '../types';
+import type {
+  BacktestAccountState,
+  JournalAccountSession,
+  JournalAccountSummary,
+  NavigationTab,
+  TradingAccountMode,
+} from '../types';
 import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 import { UserAvatar } from './UserAvatar';
 import { TradeSetupTicket } from './TradeSetupTicket';
@@ -177,6 +183,10 @@ interface ProfileViewProps {
   onNavigate: (tab: NavigationTab) => void;
   appTheme: 'light' | 'dark';
   onToggleAppTheme: () => void;
+  tradingMode?: TradingAccountMode;
+  activeAccount?: BacktestAccountState | null;
+  journalSession?: JournalAccountSession | null;
+  journalSummary?: JournalAccountSummary | null;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -184,6 +194,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onNavigate,
   appTheme,
   onToggleAppTheme,
+  tradingMode = 'backtest',
+  activeAccount = null,
+  journalSession = null,
+  journalSummary = null,
 }) => {
   const { user, setUser, logout, isLoading } = useAuth();
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadUserPreferences());
@@ -200,8 +214,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     getPreloadingIframeServer()
   );
 
-  // Real backtest account metrics
-  const [accountState, setAccountState] = useState<BacktestAccountState | null>(() => {
+  // Fallback backtest account state (when activeAccount prop is not passed)
+  const [fallbackAccountState, setFallbackAccountState] = useState<BacktestAccountState | null>(() => {
     try {
       return loadBacktestAccount();
     } catch {
@@ -259,11 +273,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     };
   }, []);
 
-  // Sync account & playbook on user state hydration
+  // Sync fallback account & playbook on user state hydration
   useEffect(() => {
     const reload = () => {
       try {
-        setAccountState(loadBacktestAccount());
+        setFallbackAccountState(loadBacktestAccount());
       } catch {
         // ignore
       }
@@ -300,24 +314,53 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const marketSessions = useMemo(() => getMarketSessions(nowTick), [nowTick]);
 
+  const isMetaTraderMode = tradingMode === 'metatrader' && Boolean(journalSession);
+  const resolvedAccount = activeAccount || fallbackAccountState;
+
   const performance = useMemo(() => {
-    const balance = accountState ? accountState.balance : 0;
-    const currency = accountState ? accountState.currency : 'USD';
-    const openCount = accountState ? accountState.openPositions.length : 0;
-    const closedTrades = accountState ? accountState.closedTrades : [];
+    const balance = isMetaTraderMode
+      ? (journalSummary?.balance ?? resolvedAccount?.balance ?? 0)
+      : (resolvedAccount ? resolvedAccount.balance : 0);
+    const equity = isMetaTraderMode
+      ? (journalSummary?.equity ?? resolvedAccount?.equity ?? balance)
+      : (resolvedAccount ? resolvedAccount.equity : balance);
+    const currency = isMetaTraderMode
+      ? (resolvedAccount?.currency || 'USD')
+      : (resolvedAccount ? resolvedAccount.currency : 'USD');
+    const openCount = resolvedAccount ? resolvedAccount.openPositions.length : 0;
+    const closedTrades = resolvedAccount ? resolvedAccount.closedTrades : [];
     const closedCount = closedTrades.length;
     const wins = closedTrades.filter((t) => (t.realizedPnl ?? 0) > 0).length;
     const winRate = closedCount > 0 ? Math.round((wins / closedCount) * 100) : null;
     const totalPnl = closedTrades.reduce((sum, t) => sum + (Number(t.realizedPnl) || 0), 0);
+    const hasBalance = isMetaTraderMode ? Boolean(journalSummary || resolvedAccount) : Boolean(resolvedAccount);
+    const accountLabel = isMetaTraderMode
+      ? `${journalSession?.platform || 'MT5'} · ${journalSession?.tradeMode || 'LIVE'}`
+      : isEn
+        ? 'Backtest Account'
+        : 'Akun Backtest';
+    const brokerSubtitle = isMetaTraderMode
+      ? [journalSession?.brokerName || journalSession?.companyName, journalSession?.accountNumber ? `#${journalSession.accountNumber}` : '']
+          .filter(Boolean)
+          .join(' · ')
+      : isEn
+        ? 'Simulation Mode'
+        : 'Mode Simulasi';
     return {
-      balanceFormatted: accountState ? formatCurrencyCompact(balance, currency) : '—',
+      balanceFormatted: hasBalance ? formatCurrencyCompact(balance, currency) : '—',
+      equityFormatted: hasBalance ? formatCurrencyCompact(equity, currency) : '—',
+      balanceLabel: isMetaTraderMode
+        ? (isEn ? 'MT Balance' : 'Saldo MetaTrader')
+        : (isEn ? 'Sim Balance' : 'Saldo Simulasi'),
       openCount,
       closedCount,
       winRate,
       totalPnl,
       currency,
+      accountLabel,
+      brokerSubtitle,
     };
-  }, [accountState]);
+  }, [isMetaTraderMode, journalSummary, journalSession, resolvedAccount, isEn]);
 
   const activeServerLabel = useMemo(() => {
     if (!activeServerId) return isEn ? 'Home' : 'Utama';
@@ -451,48 +494,56 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   }, [nowTick]);
 
   return (
-    <div className="relative w-full h-full flex flex-col bg-white dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] overflow-hidden select-none">
-      {/* Compact Single-Row Top Header */}
-      <header className="shrink-0 h-[56px] px-4 sm:px-6 border-b border-neutral-200/80 dark:border-[#222735] bg-white/90 dark:bg-[#131722]/90 backdrop-blur-md flex items-center justify-between gap-4 z-20">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="text-[16px] font-bold tracking-tight text-[#131722] dark:text-white whitespace-nowrap shrink-0">
-            {isEn ? 'Trader Desk' : 'Identitas Trader'}
-          </span>
-          {user && (
-            <span className="hidden sm:inline text-[12.5px] text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
-              · {activeServerLabel}
-            </span>
-          )}
-        </div>
+    <div className="relative w-full h-full flex flex-col bg-[#f6f7f9] dark:bg-[#0e121a] text-[#131722] dark:text-[#e5e5e5] overflow-hidden select-none">
+      {/* Native Floating Split-Capsule Header — matches other MasterFX menus */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
+        <div className="pointer-events-none max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
+          {/* Left Floating Capsule */}
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0 text-left shadow-sm">
+            <div className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
+              <UserIcon className="w-[18px] h-[18px]" />
+            </div>
+            <div className="min-w-0 text-left">
+              <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
+                {user ? (isMetaTraderMode ? `${journalSession?.platform || 'MT5'} TERHUBUNG` : 'MASTERFX') : 'MASTERFX'}
+              </span>
+              <h1 className="text-[13.5px] sm:text-[15px] font-black font-sans tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight whitespace-nowrap truncate">
+                {isEn ? 'TRADER DESK' : 'IDENTITAS TRADER'}
+              </h1>
+            </div>
+          </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {user && (
+          {/* Right Floating Capsule Buttons */}
+          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+            {user && (
+              <button
+                type="button"
+                onClick={openEditSheet}
+                aria-label={isEn ? 'Edit profile' : 'Ubah profil'}
+                className="h-[50px] px-4 rounded-full fintech-capsule hover:border-[#ea580c]/50 text-[12.5px] font-bold text-[#131722] dark:text-[#e5e5e5] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all cursor-pointer active:scale-95 shadow-sm"
+              >
+                <Pencil className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
+                <span>{isEn ? 'Edit' : 'Ubah'}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={openEditSheet}
-              className="min-h-[40px] px-3.5 rounded-xl border border-neutral-200 dark:border-[#2a2e39] hover:bg-neutral-50 dark:hover:bg-[#1e222d] text-[13px] font-semibold text-[#131722] dark:text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              onClick={() => setShowNavMenu(true)}
+              aria-label={isEn ? 'Open settings & servers' : 'Buka pengaturan & server'}
+              className="w-[50px] h-[50px] rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer shrink-0 active:scale-95 shadow-sm"
             >
-              <Pencil className="w-3.5 h-3.5 text-[#ea580c]" />
-              <span>{isEn ? 'Edit' : 'Ubah'}</span>
+              <Menu className="w-[18px] h-[18px]" />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setShowNavMenu(true)}
-            aria-label={isEn ? 'Open settings & servers' : 'Buka pengaturan & server'}
-            className="min-w-[40px] min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#2a2e39] hover:bg-neutral-50 dark:hover:bg-[#1e222d] flex items-center justify-center text-[#131722] dark:text-white transition-colors cursor-pointer shrink-0"
-          >
-            <Menu className="w-4.5 h-4.5" />
-          </button>
+          </div>
         </div>
       </header>
 
       {/* Main Scrollable Content */}
       <main
         ref={mainScrollRef}
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-[calc(92px+env(safe-area-inset-bottom,0px))]"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-[calc(98px+env(safe-area-inset-bottom,0px))]"
       >
-        <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 space-y-6">
+        <div className="w-full max-w-4xl mx-auto px-3 sm:px-6 pt-[calc(66px+max(10px,env(safe-area-inset-top,10px)))] space-y-4 sm:space-y-5">
           {isLoading ? (
             <div className="py-20 flex items-center justify-center gap-2.5 text-[13.5px] text-neutral-500">
               <Loader2 className="w-4.5 h-4.5 animate-spin text-[#ea580c]" />
@@ -500,7 +551,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           ) : !user ? (
             <div className="py-16 px-4 text-center max-w-md mx-auto space-y-4">
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-neutral-100 dark:bg-[#1e222d] flex items-center justify-center text-[#ea580c]">
+              <div className="w-14 h-14 mx-auto rounded-2xl fintech-card flex items-center justify-center text-[#ea580c]">
                 <UserIcon className="w-6 h-6" />
               </div>
               <div className="space-y-1.5">
@@ -523,14 +574,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           ) : (
             <>
-              {/* Trader Passport Card (Non-Twitter Horizontal Layout) */}
-              <section className="rounded-2xl border border-neutral-200 dark:border-[#2a2e39] bg-neutral-50/70 dark:bg-[#1a1f2c] p-5 sm:p-6">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5">
+              {/* Trader Passport Card (Symmetric Horizontal Layout) */}
+              <section className="rounded-2xl fintech-card p-4 sm:p-5">
+                <div className="flex items-start sm:items-center gap-3.5 sm:gap-5">
                   <button
                     type="button"
                     onClick={openEditSheet}
                     aria-label={isEn ? 'Change avatar' : 'Ubah foto'}
-                    className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden bg-white dark:bg-[#131722] border border-neutral-200 dark:border-[#2a2e39] shrink-0 cursor-pointer group self-start"
+                    className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden bg-neutral-100 dark:bg-[#131722] border border-neutral-200 dark:border-[#2a2e39] shrink-0 cursor-pointer group"
                   >
                     <UserAvatar
                       src={user.avatarUrl}
@@ -544,11 +595,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </span>
                   </button>
 
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <h1 className="text-[21px] sm:text-[23px] font-bold tracking-tight text-[#131722] dark:text-white leading-tight truncate">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <h2 className="text-[19px] sm:text-[22px] font-bold tracking-tight text-[#131722] dark:text-white leading-tight truncate">
                         {displayName}
-                      </h1>
+                      </h2>
                       {isAdmin && (
                         <ShieldCheck
                           className="w-4.5 h-4.5 text-[#ea580c] shrink-0"
@@ -557,8 +608,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       )}
                     </div>
 
-                    {/* Clean Unboxed Metadata Line */}
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-neutral-600 dark:text-neutral-400">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-neutral-600 dark:text-neutral-400">
                       <span className={isAdmin ? 'font-semibold text-[#ea580c]' : 'font-medium'}>
                         {isAdmin ? 'Admin Desk' : 'Trader Member'}
                       </span>
@@ -569,11 +619,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </div>
 
                     {user.bio ? (
-                      <p className="text-[13.5px] text-neutral-700 dark:text-neutral-300 leading-relaxed pt-1 max-w-2xl">
+                      <p className="text-[13px] text-neutral-700 dark:text-neutral-300 leading-relaxed pt-1">
                         {user.bio}
                       </p>
                     ) : (
-                      <p className="text-[13px] text-neutral-400 dark:text-neutral-500 pt-1">
+                      <p className="text-[12.5px] text-neutral-400 dark:text-neutral-500 pt-1">
                         {isEn
                           ? 'Add your strategy notes in Edit to complete your trader desk.'
                           : 'Tambahkan catatan strategi Anda melalui tombol Ubah untuk melengkapi profil trader.'}
@@ -582,8 +632,37 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
                 </div>
 
+                {/* Active Trading Account Mode Strip (Adapts to MetaTrader vs Backtest) */}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('account')}
+                  className="mt-4 w-full rounded-xl fintech-subcard px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:border-[#ea580c]/40 transition-colors cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          isMetaTraderMode ? 'bg-[#089981]' : 'bg-[#ea580c]'
+                        }`}
+                      />
+                      <span className="text-[12.5px] font-bold text-[#131722] dark:text-white truncate">
+                        {performance.accountLabel}
+                      </span>
+                    </div>
+                    {performance.brokerSubtitle && (
+                      <p className="text-[11px] font-mono-num text-neutral-500 dark:text-neutral-400 truncate mt-0.5 pl-4">
+                        {performance.brokerSubtitle}
+                      </p>
+                    )}
+                  </div>
+                  <span className="text-[11.5px] font-semibold text-[#ea580c] shrink-0 inline-flex items-center gap-0.5">
+                    {isEn ? 'Manage' : 'Kelola'}
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+
                 {/* Live Global Market Sessions Strip */}
-                <div className="mt-5 pt-4 border-t border-neutral-200/80 dark:border-[#2a2e39]">
+                <div className="mt-4 pt-4 border-t border-neutral-200/70 dark:border-[#252a37]">
                   <div className="flex items-center justify-between gap-2 mb-2.5 text-[12px] text-neutral-500 dark:text-neutral-400">
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <Clock className="w-3.5 h-3.5" />
@@ -595,10 +674,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     {marketSessions.map((s) => (
                       <div
                         key={s.id}
-                        className={`rounded-xl px-3 py-2 border transition-colors ${
+                        className={`rounded-xl px-3 py-2.5 border transition-colors ${
                           s.open
-                            ? 'bg-white dark:bg-[#131722] border-[#089981]/35'
-                            : 'bg-neutral-100/70 dark:bg-[#131722]/50 border-neutral-200/70 dark:border-[#252a37]'
+                            ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-[#089981]/35'
+                            : 'fintech-subcard'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -624,60 +703,76 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
               </section>
 
-              {/* 4-Column Real Performance Strip */}
-              <section className="grid grid-cols-2 sm:grid-cols-4 border border-neutral-200 dark:border-[#2a2e39] rounded-2xl overflow-hidden divide-y sm:divide-y-0 sm:divide-x divide-neutral-200 dark:divide-[#2a2e39] bg-white dark:bg-[#131722]">
-                <div className="p-4">
-                  <div className="text-[12px] text-neutral-500 dark:text-neutral-400">
-                    {isEn ? 'Account Balance' : 'Saldo Simulasi'}
+              {/* 4-Tile Symmetrical Real Performance Grid (Adapts to Backtest vs MetaTrader) */}
+              <section className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+                <div className="rounded-2xl fintech-card p-3.5 sm:p-4 flex flex-col justify-between min-h-[82px]">
+                  <div className="text-[11.5px] font-medium text-neutral-500 dark:text-neutral-400 truncate">
+                    {performance.balanceLabel}
                   </div>
-                  <div className="mt-1 text-[19px] font-bold font-mono-num tabular-nums text-[#131722] dark:text-white">
+                  <div className="mt-1.5 text-[18px] sm:text-[19px] font-bold font-mono-num tabular-nums text-[#131722] dark:text-white truncate">
                     {performance.balanceFormatted}
                   </div>
+                  {isMetaTraderMode && (
+                    <div className="text-[10.5px] font-mono-num text-neutral-400 dark:text-neutral-500 truncate mt-0.5">
+                      Eq {performance.equityFormatted}
+                    </div>
+                  )}
                 </div>
-                <div className="p-4 border-l sm:border-l-0 border-neutral-200 dark:border-[#2a2e39]">
-                  <div className="text-[12px] text-neutral-500 dark:text-neutral-400">
+
+                <div className="rounded-2xl fintech-card p-3.5 sm:p-4 flex flex-col justify-between min-h-[82px]">
+                  <div className="text-[11.5px] font-medium text-neutral-500 dark:text-neutral-400 truncate">
                     {isEn ? 'Recorded Trades' : 'Riwayat Trade'}
                   </div>
-                  <div className="mt-1 text-[19px] font-bold font-mono-num tabular-nums text-[#131722] dark:text-white">
-                    {performance.closedCount}
+                  <div className="mt-1.5 flex items-baseline gap-1.5 text-[18px] sm:text-[19px] font-bold font-mono-num tabular-nums text-[#131722] dark:text-white">
+                    <span>{performance.closedCount}</span>
                     {performance.openCount > 0 && (
-                      <span className="text-[12.5px] font-medium text-[#ea580c] ml-1.5">
+                      <span className="text-[11.5px] font-semibold text-[#ea580c] whitespace-nowrap">
                         +{performance.openCount} aktif
                       </span>
                     )}
                   </div>
                 </div>
-                <div className="p-4">
-                  <div className="text-[12px] text-neutral-500 dark:text-neutral-400">
+
+                <div className="rounded-2xl fintech-card p-3.5 sm:p-4 flex flex-col justify-between min-h-[82px]">
+                  <div className="text-[11.5px] font-medium text-neutral-500 dark:text-neutral-400 truncate">
                     Win Rate
                   </div>
-                  <div className="mt-1 text-[19px] font-bold font-mono-num tabular-nums text-[#131722] dark:text-white">
+                  <div
+                    className={`mt-1.5 text-[18px] sm:text-[19px] font-bold font-mono-num tabular-nums ${
+                      performance.winRate === null
+                        ? 'text-[#131722] dark:text-white'
+                        : performance.winRate >= 50
+                          ? 'text-[#089981] dark:text-[#22c55e]'
+                          : 'text-[#f23645]'
+                    }`}
+                  >
                     {performance.winRate !== null ? `${performance.winRate}%` : '—'}
                   </div>
                 </div>
-                <div className="p-4 border-l sm:border-l-0 border-neutral-200 dark:border-[#2a2e39]">
-                  <div className="text-[12px] text-neutral-500 dark:text-neutral-400">
+
+                <div className="rounded-2xl fintech-card p-3.5 sm:p-4 flex flex-col justify-between min-h-[82px]">
+                  <div className="text-[11.5px] font-medium text-neutral-500 dark:text-neutral-400 truncate">
                     {isEn ? 'Shared Setups' : 'Setup Dibagikan'}
                   </div>
-                  <div className="mt-1 text-[19px] font-bold font-mono-num tabular-nums text-[#131722] dark:text-white">
+                  <div className="mt-1.5 text-[18px] sm:text-[19px] font-bold font-mono-num tabular-nums text-[#131722] dark:text-white">
                     {activityCounts.setups}
                   </div>
                 </div>
               </section>
 
-              {/* 3 Unique Functional Underline Tabs */}
-              <div className="border-b border-neutral-200 dark:border-[#222735] flex items-center gap-6 overflow-x-auto no-scrollbar">
+              {/* 3 Symmetrical Underline Tabs */}
+              <div className="rounded-2xl fintech-card px-2 grid grid-cols-3">
                 {(
                   [
                     { id: 'playbook', label: 'Playbook' },
                     {
                       id: 'signals',
-                      label: isEn ? 'Signal Ledger' : 'Jejak Sinyal',
+                      label: isEn ? 'Signals' : 'Jejak Sinyal',
                       count: activityCounts.setups,
                     },
                     {
                       id: 'charts',
-                      label: isEn ? 'Chart Archive' : 'Arsip Chart',
+                      label: isEn ? 'Charts' : 'Arsip Chart',
                       count: activityCounts.media,
                     },
                   ] as Array<{ id: ProfileDeskTab; label: string; count?: number }>
@@ -688,20 +783,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       key={tab.id}
                       type="button"
                       onClick={() => setActiveTab(tab.id)}
-                      className={`relative py-3 text-[13.5px] font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      className={`relative py-3 px-1 text-[13px] font-semibold whitespace-nowrap flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                         isActive
                           ? 'text-[#131722] dark:text-white'
                           : 'text-neutral-500 dark:text-neutral-400 hover:text-[#131722] dark:hover:text-white'
                       }`}
                     >
-                      <span>{tab.label}</span>
+                      <span className="truncate">{tab.label}</span>
                       {typeof tab.count === 'number' && tab.count > 0 && (
-                        <span className="text-[12px] font-mono-num text-neutral-400 dark:text-neutral-500">
+                        <span className="text-[11.5px] font-mono-num text-neutral-400 dark:text-neutral-500">
                           {tab.count}
                         </span>
                       )}
                       {isActive && (
-                        <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#ea580c] rounded-full" />
+                        <span className="absolute inset-x-4 bottom-0 h-[2.5px] bg-[#ea580c] rounded-full" />
                       )}
                     </button>
                   );
@@ -712,11 +807,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {activeTab === 'playbook' && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {/* Trading Playbook Specs */}
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-[15px] font-bold text-[#131722] dark:text-white">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between px-0.5">
+                      <h3 className="text-[14.5px] font-bold text-[#131722] dark:text-white">
                         {isEn ? 'Trading Blueprint' : 'Parameter Trading'}
-                      </h2>
+                      </h3>
                       <button
                         type="button"
                         onClick={openEditSheet}
@@ -725,7 +820,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         {isEn ? 'Customize' : 'Sesuaikan'}
                       </button>
                     </div>
-                    <div className="rounded-2xl border border-neutral-200 dark:border-[#2a2e39] divide-y divide-neutral-100 dark:divide-[#222735] overflow-hidden">
+                    <div className="rounded-2xl fintech-card divide-y divide-neutral-100 dark:divide-[#222735] overflow-hidden">
                       <div className="px-4 py-3.5 flex items-center justify-between gap-3">
                         <span className="text-[13px] text-neutral-500 dark:text-neutral-400">
                           {isEn ? 'Trading Style' : 'Gaya Trading'}
@@ -762,11 +857,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
 
                   {/* Workspace Shortcuts */}
-                  <div className="space-y-4">
-                    <h2 className="text-[15px] font-bold text-[#131722] dark:text-white">
+                  <div className="space-y-3">
+                    <h3 className="text-[14.5px] font-bold text-[#131722] dark:text-white px-0.5">
                       {isEn ? 'Workspace Shortcuts' : 'Pintasan Ruang Kerja'}
-                    </h2>
-                    <div className="grid grid-cols-2 gap-3">
+                    </h3>
+                    <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
                       {(
                         [
                           { tab: 'chart', icon: LineChart, title: 'Chart SMC', desc: isEn ? 'Open live chart' : 'Analisis grafik' },
@@ -781,7 +876,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             key={item.tab}
                             type="button"
                             onClick={() => onNavigate(item.tab)}
-                            className="p-4 rounded-2xl border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c]/50 bg-white dark:bg-[#1a1f2c] text-left transition-colors cursor-pointer group"
+                            className="p-4 rounded-2xl fintech-card hover:border-[#ea580c]/50 text-left transition-colors cursor-pointer group"
                           >
                             <Icon className="w-5 h-5 text-[#ea580c] mb-2.5" />
                             <div className="text-[13.5px] font-bold text-[#131722] dark:text-white group-hover:text-[#ea580c] transition-colors">
@@ -952,10 +1047,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       </main>
 
-      {/* Scroll Buttons Only — No Twitter Feather FAB */}
-      <div className="pointer-events-none fixed right-4 sm:right-6 bottom-[calc(78px+env(safe-area-inset-bottom,0px))] z-30">
-        <FloatingScrollButtons containerRef={mainScrollRef} idPrefix="profile" embedded />
-      </div>
+      {/* Scroll Buttons — cleanly docked right above bottom nav */}
+      <FloatingScrollButtons
+        containerRef={mainScrollRef}
+        idPrefix="profile"
+        bottomOffset="calc(86px + max(10px, env(safe-area-inset-bottom, 0px)))"
+      />
 
       {/* Edit Trader Identity & Playbook Modal */}
       <AnimatePresence>

@@ -474,17 +474,17 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                   />
                 )}
                 <div
-                  className={`max-w-[78%] sm:max-w-[68%] rounded-2xl px-3.5 py-2.5 ${
+                  className={`min-w-[100px] max-w-[82%] sm:max-w-[70%] px-3.5 py-2.5 transition-colors ${
                     isMine
-                      ? 'fintech-bubble-mine'
-                      : 'fintech-card text-[#131722] dark:text-[#e5e5e5]'
+                      ? 'bg-neutral-400/20 dark:bg-white/[0.11] backdrop-blur-md border border-neutral-400/30 dark:border-white/[0.16] text-[#131722] dark:text-[#f1f3f5] rounded-2xl rounded-tr-[5px] shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
+                      : 'bg-white dark:bg-[#1c212e] border border-neutral-200/80 dark:border-[#2a3142] text-[#131722] dark:text-[#eceef2] rounded-2xl rounded-tl-[5px] shadow-[0_1px_3px_rgba(15,23,42,0.06)]'
                   } ${msg.pending ? 'opacity-70' : ''}`}
                 >
                   {msg.imageDataUrl && (
                     <button
                       type="button"
                       onClick={() => onLightboxImage(msg.imageDataUrl!)}
-                      className="block w-full mb-1.5 rounded-xl overflow-hidden border border-neutral-200 dark:border-[#2a2e39] cursor-zoom-in"
+                      className="block w-full mb-1.5 rounded-xl overflow-hidden border border-black/10 dark:border-white/10 cursor-zoom-in"
                     >
                       <img
                         src={msg.imageDataUrl}
@@ -495,11 +495,11 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                     </button>
                   )}
                   {msg.text && (
-                    <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
+                    <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap break-words select-text">
                       {msg.text}
                     </p>
                   )}
-                  <div className="mt-1 flex items-center justify-end gap-2.5 text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
+                  <div className="mt-1 flex items-center justify-end gap-2.5 text-[10.5px] font-mono-num text-neutral-500 dark:text-neutral-400">
                     {isMine &&
                       !msg.pending &&
                       (confirmDeleteKey === msgKey ? (
@@ -507,7 +507,7 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleDeleteMsg(msg)}
-                            className="px-1.5 py-0.5 rounded bg-[#dc2626] text-white text-[9.5px] font-bold uppercase cursor-pointer"
+                            className="px-1.5 py-0.5 rounded bg-[#f23645] text-white text-[9.5px] font-bold uppercase cursor-pointer"
                           >
                             Hapus
                           </button>
@@ -524,7 +524,7 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                           type="button"
                           onClick={() => setConfirmDeleteKey(msgKey)}
                           aria-label="Hapus pesan"
-                          className="opacity-70 hover:opacity-100 hover:text-[#dc2626] cursor-pointer"
+                          className="opacity-70 hover:opacity-100 hover:text-[#f23645] cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -538,14 +538,6 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                     </span>
                   </div>
                 </div>
-                {isMine && (
-                  <UserAvatar
-                    src={avatarSrc}
-                    name={senderDisplay}
-                    seed={currentUserId}
-                    size="xs"
-                  />
-                )}
               </div>
             );
           })
