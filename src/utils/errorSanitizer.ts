@@ -12,8 +12,8 @@ const TECHNICAL_ERROR_PATTERNS: RegExp[] = [
   /\bat\s+[^\n()]{1,120}\s*\([^)]*:\d+:\d+\)/i,
   /\bat\s+[^\n()]{1,120}:\d+:\d+/i,
   /(?:\/opt\/|\/usr\/|\/var\/|\/home\/|\/app\/|\/tmp\/|node_modules\/|[a-z]:\\)/i,
-  /\b[\w-]+\.(?:cjs|mjs|jsx?|tsx?)(?::\d+(?::\d+)?)?\b/i,
-  /\b(?:econnrefused|econnreset|etimedout|enotfound|ehostunreach|enetunreach|eaddrinuse|eacces|epipe|eperm|enoent|enospc)\b/i,
+  /\b(?!node\.js\b)[\w-]+\.(?:cjs|mjs|jsx?|tsx?)(?::\d+(?::\d+)?)?\b/i,
+  /\b(?:econnrefused|econnreset|etimedout|enotfound|ehostunreach|enetunreach|eaddrinuse|eacces|epipe|eperm|enoent|enospc|eai_again)\b/i,
   /\b(?:sqlite(?:_error|_corrupt|_busy|_constraint)?|sqlstate|syntax\s+error\s+at\s+or\s+near|foreign\s+key\s+constraint|unique\s+constraint)\b/i,
   /<!doctype\s+html|<html[\s>]|<\/body>|<\/script>/i,
   /\b(?:stack\s*trace|traceback|uncaught\s+exception|unhandled\s+rejection|segmentation\s+fault)\b/i,
@@ -34,6 +34,38 @@ function mapKnownTechnicalError(raw: string): string | null {
     return 'Komponen sistem VPS perlu diperbarui agar dapat berjalan normal. Silakan buka Kelola Server lalu perbarui/hubungkan ulang VPS via SSH.';
   }
 
+  if (lower.includes('bundle worker vps')) {
+    return 'Paket sistem worker VPS belum tersedia di server. Silakan coba kembali setelah pembaruan server selesai.';
+  }
+
+  if (lower.includes('worker terpasang tetapi belum merespons')) {
+    return 'Worker sudah terpasang di VPS tetapi belum merespons. Periksa layanan dan port agen di VPS lalu coba hubungkan kembali.';
+  }
+
+  if (lower.includes('service gagal dijalankan')) {
+    return 'Layanan worker gagal dijalankan di VPS. Pastikan VPS menggunakan Ubuntu/Debian dengan systemd dan akses root.';
+  }
+
+  if (lower.includes('gagal memasang node')) {
+    return 'Gagal memasang komponen Node.js di VPS. Pastikan koneksi internet VPS aktif dan gunakan akun root.';
+  }
+
+  if (
+    lower.includes('password') &&
+    (lower.includes('changed first') || lower.includes('expired'))
+  ) {
+    return 'Server meminta penggantian password SSH terlebih dahulu melalui panel penyedia VPS.';
+  }
+
+  if (
+    lower.includes('userauth') ||
+    lower.includes('permission denied') ||
+    lower.includes('all configured authentication') ||
+    (lower.includes('authentication') && lower.includes('fail'))
+  ) {
+    return 'Username atau Password SSH VPS ditolak. Periksa kembali kredensial SSH Anda.';
+  }
+
   if (
     lower.includes('econnrefused') ||
     lower.includes('connection refused')
@@ -45,14 +77,18 @@ function mapKnownTechnicalError(raw: string): string | null {
     lower.includes('etimedout') ||
     lower.includes('timeout') ||
     lower.includes('timed out') ||
+    lower.includes('took longer than') ||
+    lower.includes('no answer within') ||
     lower.includes('aborted') ||
     lower.includes('abort_err')
   ) {
-    return 'Waktu koneksi ke server habis. Periksa koneksi jaringan Anda lalu coba kembali.';
+    return 'Waktu koneksi ke server habis. Periksa alamat IP, port, dan koneksi jaringan lalu coba kembali.';
   }
 
   if (
     lower.includes('enotfound') ||
+    lower.includes('eai_again') ||
+    lower.includes('getaddrinfo') ||
     lower.includes('ehostunreach') ||
     lower.includes('enetunreach') ||
     lower.includes('fetch failed') ||
@@ -62,8 +98,24 @@ function mapKnownTechnicalError(raw: string): string | null {
     return 'Server tidak dapat dijangkau saat ini. Periksa alamat server dan koneksi internet.';
   }
 
-  if (lower.includes('econnreset') || lower.includes('socket hang up') || lower.includes('epipe')) {
-    return 'Koneksi ke server terputus di tengah proses. Silakan coba ulangi.';
+  if (
+    lower.includes('econnreset') ||
+    lower.includes('socket hang up') ||
+    lower.includes('reset by peer') ||
+    lower.includes('connection ended') ||
+    lower.includes('connection lost') ||
+    lower.includes('epipe')
+  ) {
+    return 'Koneksi ke server terputus di tengah proses. Tunggu beberapa detik lalu coba ulangi.';
+  }
+
+  if (
+    lower.includes('handshake') ||
+    lower.includes('no matching') ||
+    lower.includes('host key') ||
+    lower.includes('ssh-rsa')
+  ) {
+    return 'Negosiasi keamanan SSH dengan server VPS gagal. Pastikan layanan SSH server aktif dengan versi SSH v2 standar.';
   }
 
   if (lower.includes('eaddrinuse')) {
@@ -74,7 +126,7 @@ function mapKnownTechnicalError(raw: string): string | null {
     return 'Ruang penyimpanan server VPS penuh. Kosongkan sebagian file di server lalu coba lagi.';
   }
 
-  if (lower.includes('eacces') || lower.includes('eperm') || lower.includes('permission denied')) {
+  if (lower.includes('eacces') || lower.includes('eperm')) {
     return 'Akses pada server ditolak. Periksa kembali hak akses atau kredensial server Anda.';
   }
 
