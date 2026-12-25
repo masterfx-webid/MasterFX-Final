@@ -48,7 +48,28 @@ interface VpsShopViewProps {
   onOpenVpsSettings?: (prefill?: VpsShopConnectPrefill) => void;
 }
 
-function buildConnectPrefillFromOrder(order: VpsShopOrder): VpsShopConnectPrefill | null {
+function isSafeExternalHttpUrl(raw?: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function resolveSshCommand(vps: NonNullable<VpsShopOrder['vps']>): string {
+  if (vps.sshCommand && vps.sshCommand.trim()) return vps.sshCommand.trim();
+  if (!vps.publicIp) return '';
+  const user = (vps.loginUser || 'root').trim() || 'root';
+  const port = Number(vps.sshPort || 22);
+  return port !== 22 ? `ssh -p ${port} ${user}@${vps.publicIp}` : `ssh ${user}@${vps.publicIp}`;
+}
+
+function buildConnectPrefillFromOrder(
+  order: VpsShopOrder,
+  preferredAgentPort?: number | null
+): VpsShopConnectPrefill | null {
   const host = order.vps?.publicIp?.trim() || '';
   if (!host) return null;
   const sshPort = Number(order.vps?.sshPort || 22);
@@ -56,7 +77,15 @@ function buildConnectPrefillFromOrder(order: VpsShopOrder): VpsShopConnectPrefil
   const ports = Array.isArray(order.vps?.ports)
     ? order.vps.ports.filter((p) => Number.isInteger(p) && p >= 1024 && p <= 65535 && p !== sshPort)
     : [];
-  const agentPort = ports[0] || 3847;
+  const validPreferred =
+    preferredAgentPort &&
+    Number.isInteger(preferredAgentPort) &&
+    preferredAgentPort >= 1024 &&
+    preferredAgentPort <= 65535 &&
+    preferredAgentPort !== sshPort
+      ? preferredAgentPort
+      : null;
+  const agentPort = validPreferred || ports[0] || 3847;
   const rawPeriodEndMs = order.vps?.currentPeriodEnd ? Date.parse(order.vps.currentPeriodEnd) : NaN;
   const expiresAtMs =
     Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > Date.now() ? Math.round(rawPeriodEndMs) : null;
@@ -180,6 +209,9 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
   const [forcePasswordRecovery, setForcePasswordRecovery] = useState(false);
   const [connectingAutoTrade, setConnectingAutoTrade] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [orderActionError, setOrderActionError] = useState<string | null>(null);
+  const [refreshingVps, setRefreshingVps] = useState(false);
+  const [selectedAgentPort, setSelectedAgentPort] = useState<number | null>(null);
   const [activePicker, setActivePicker] = useState<'os' | 'location' | 'template' | null>(null);
 
   const periodsRef = React.useRef(periods);
@@ -266,8 +298,21 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
     setRetryPassword('');
     setShowRetryPassword(false);
     setRetryError(null);
+    setOrderActionError(null);
+    setConnectError(null);
     setForcePasswordRecovery(false);
-  }, [activeOrder?.id]);
+    if (activeOrder?.vps) {
+      const sshPort = Number(activeOrder.vps.sshPort || 22);
+      const natPorts = Array.isArray(activeOrder.vps.ports)
+        ? activeOrder.vps.ports.filter(
+            (p) => Number.isInteger(p) && p >= 1024 && p <= 65535 && p !== sshPort
+          )
+        : [];
+      setSelectedAgentPort(natPorts[0] || 3847);
+    } else {
+      setSelectedAgentPort(null);
+    }
+  }, [activeOrder?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Countdown tick for active QRIS payment
   useEffect(() => {
@@ -375,6 +420,20 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
     setTemplateKey('');
     setTemplateAgreed(false);
     setVpsName((prev) => prev.trim() || DEFAULT_VPS_NAME);
+    if (userId) {
+      void vpsShopApi
+        .suggestName()
+        .then((res) => {
+          if (res?.suggestedName && VPS_NAME_RE.test(res.suggestedName)) {
+            setVpsName((prev) =>
+              !prev.trim() || prev.trim() === DEFAULT_VPS_NAME || activeOrderNames.has(prev.trim().toLowerCase())
+                ? res.suggestedName
+                : prev
+            );
+          }
+        })
+        .catch(() => {});
+    }
     if (catalog) {
       const preferred = catalog.osList.find((o) => o.key === catalog.config.defaultOs);
       setOsKey(preferred?.key || catalog.osList[0]?.key || '');
@@ -455,27 +514,57 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
   const handleCheckActiveOrder = async () => {
     if (!activeOrder) return;
     setBusyAction(true);
+    setOrderActionError(null);
     try {
       const res = await vpsShopApi.getOrder(activeOrder.id);
       setActiveOrder(res.order);
       setOrders((prev) => prev.map((o) => (o.id === res.order.id ? res.order : o)));
-    } catch {
-      // ignore
+    } catch (err: any) {
+      setOrderActionError(err?.message || 'Gagal memeriksa status pesanan VPS.');
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handleRefreshActiveVps = async () => {
+    if (!activeOrder) return;
+    setRefreshingVps(true);
+    setOrderActionError(null);
+    try {
+      const res = await vpsShopApi.refreshVps(activeOrder.id);
+      setActiveOrder(res.order);
+      setOrders((prev) => prev.map((o) => (o.id === res.order.id ? res.order : o)));
+      if (res.order.vps) {
+        const sshPort = Number(res.order.vps.sshPort || 22);
+        const natPorts = Array.isArray(res.order.vps.ports)
+          ? res.order.vps.ports.filter(
+              (p) => Number.isInteger(p) && p >= 1024 && p <= 65535 && p !== sshPort
+            )
+          : [];
+        setSelectedAgentPort((prev) =>
+          prev && prev !== sshPort && (natPorts.length === 0 || natPorts.includes(prev))
+            ? prev
+            : natPorts[0] || 3847
+        );
+      }
+    } catch (err: any) {
+      setOrderActionError(err?.message || 'Gagal menyegarkan detail server VPS.');
+    } finally {
+      setRefreshingVps(false);
     }
   };
 
   const handleCancelActiveOrder = async () => {
     if (!activeOrder) return;
     setBusyAction(true);
+    setOrderActionError(null);
     try {
       const res = await vpsShopApi.cancelOrder(activeOrder.id);
       setActiveOrder(res.order);
       setOrders((prev) => prev.map((o) => (o.id === res.order.id ? res.order : o)));
       void vpsShopApi.getCatalog().then(setCatalog).catch(() => {});
-    } catch {
-      // ignore
+    } catch (err: any) {
+      setOrderActionError(err?.message || 'Gagal membatalkan pesanan VPS.');
     } finally {
       setBusyAction(false);
     }
@@ -727,137 +816,341 @@ export const VpsShopView: React.FC<VpsShopViewProps> = ({ onOpenVpsSettings }) =
             </div>
           )}
 
+          {orderActionError && (
+            <div className="rounded-xl p-3 bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="break-words">{orderActionError}</span>
+            </div>
+          )}
+
           {/* RUNNING: CONNECTION DETAILS */}
-          {activeOrder.vps && (
-            <div className="space-y-3 pt-2 border-t border-neutral-200/70 dark:border-[#2a2e39]">
-              <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Detail Koneksi Server VPS</span>
-              </div>
+          {activeOrder.vps && (() => {
+            const vps = activeOrder.vps;
+            const sshPort = Number(vps.sshPort || 22);
+            const sshCmd = resolveSshCommand(vps);
+            const natAgentPorts = Array.isArray(vps.ports)
+              ? vps.ports.filter(
+                  (p) => Number.isInteger(p) && p >= 1024 && p <= 65535 && p !== sshPort
+                )
+              : [];
+            const effectiveAgentPort =
+              selectedAgentPort &&
+              Number.isInteger(selectedAgentPort) &&
+              selectedAgentPort >= 1024 &&
+              selectedAgentPort <= 65535 &&
+              selectedAgentPort !== sshPort
+                ? selectedAgentPort
+                : natAgentPorts[0] || 3847;
+            const locationLabel = (() => {
+              const key = vps.location || activeOrder.locationKey || '';
+              if (!key) return null;
+              const match = catalog?.locations.find((l) => l.key === key);
+              return match ? `${match.name}${match.city ? ` (${match.city})` : ''}` : key.toUpperCase();
+            })();
+            const safePanelUrl = isSafeExternalHttpUrl(vps.panelUrl) ? vps.panelUrl! : null;
 
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
-                  <div className="text-[10px] text-neutral-500">IP Publik</div>
-                  <div className="font-mono font-bold truncate mt-0.5">{activeOrder.vps.publicIp || '—'}</div>
-                </div>
-                <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
-                  <div className="text-[10px] text-neutral-500">User Login</div>
-                  <div className="font-mono font-bold truncate mt-0.5">{activeOrder.vps.loginUser || 'root'}</div>
-                </div>
-                <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
-                  <div className="text-[10px] text-neutral-500">Port SSH</div>
-                  <div className="font-mono font-bold truncate mt-0.5">{activeOrder.vps.sshPort || '—'}</div>
-                </div>
-                <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
-                  <div className="text-[10px] text-neutral-500">Aktif Hingga</div>
-                  <div className="font-mono font-bold truncate mt-0.5">
-                    {activeOrder.vps.currentPeriodEnd
-                      ? new Date(activeOrder.vps.currentPeriodEnd).toLocaleDateString('id-ID')
-                      : '—'}
-                  </div>
-                </div>
-              </div>
-
-              {activeOrder.vps.sshCommand && (
-                <div className="rounded-xl p-3 bg-neutral-900 text-neutral-100 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Terminal className="w-3.5 h-3.5 text-[#fb923c] shrink-0" />
-                    <code className="text-[11px] font-mono truncate">
-                      {activeOrder.vps.sshCommand}
-                    </code>
+            return (
+              <div className="space-y-3 pt-2 border-t border-neutral-200/70 dark:border-[#2a2e39]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 min-w-0">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Detail Koneksi Server VPS</span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => copyText(activeOrder.vps?.sshCommand || '', 'cmd')}
-                    className="text-[11px] font-bold text-[#fb923c] shrink-0 inline-flex items-center gap-1 cursor-pointer"
+                    disabled={refreshingVps || connectingAutoTrade}
+                    onClick={() => void handleRefreshActiveVps()}
+                    className="h-7 px-2.5 rounded-full border border-neutral-200 dark:border-[#2a2e39] text-[10.5px] font-bold text-neutral-700 dark:text-neutral-200 hover:border-[#ea580c] inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
-                    {copiedKey === 'cmd' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedKey === 'cmd' ? 'Disalin' : 'Salin'}</span>
+                    <RefreshCw className={`w-3 h-3 ${refreshingVps ? 'animate-spin' : ''}`} />
+                    <span>{refreshingVps ? 'Cek...' : 'Segarkan'}</span>
                   </button>
                 </div>
-              )}
 
-              {activeOrder.vps.panelUrl && (
-                <a
-                  href={activeOrder.vps.panelUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full h-9 rounded-full border border-neutral-200 dark:border-[#2a2e39] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-[#ea580c]"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Buka Panel Aplikasi</span>
-                </a>
-              )}
+                {vps.lastError && (
+                  <div className="rounded-xl p-3 bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span className="break-words">{vps.lastError}</span>
+                  </div>
+                )}
 
-              {connectError && (
-                <div className="rounded-xl p-3 bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{connectError}</span>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <button
+                    type="button"
+                    disabled={!vps.publicIp}
+                    onClick={() => copyText(vps.publicIp || '', 'ip')}
+                    className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c]/60 text-left transition-colors cursor-pointer disabled:cursor-default"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-500">
+                      <span>IP Publik</span>
+                      {vps.publicIp && (
+                        copiedKey === 'ip' ? (
+                          <Check className="w-3 h-3 text-emerald-500 shrink-0" />
+                        ) : (
+                          <Copy className="w-3 h-3 opacity-60 shrink-0" />
+                        )
+                      )}
+                    </div>
+                    <div className="font-mono font-bold truncate mt-0.5 text-[#131722] dark:text-[#e5e5e5]">
+                      {vps.publicIp || '—'}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => copyText(vps.loginUser || 'root', 'user')}
+                    className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c]/60 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-500">
+                      <span>User Login</span>
+                      {copiedKey === 'user' ? (
+                        <Check className="w-3 h-3 text-emerald-500 shrink-0" />
+                      ) : (
+                        <Copy className="w-3 h-3 opacity-60 shrink-0" />
+                      )}
+                    </div>
+                    <div className="font-mono font-bold truncate mt-0.5 text-[#131722] dark:text-[#e5e5e5]">
+                      {vps.loginUser || 'root'}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!vps.sshPort}
+                    onClick={() => copyText(String(vps.sshPort || ''), 'sshPort')}
+                    className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c]/60 text-left transition-colors cursor-pointer disabled:cursor-default"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-500">
+                      <span>Port SSH</span>
+                      {vps.sshPort ? (
+                        copiedKey === 'sshPort' ? (
+                          <Check className="w-3 h-3 text-emerald-500 shrink-0" />
+                        ) : (
+                          <Copy className="w-3 h-3 opacity-60 shrink-0" />
+                        )
+                      ) : null}
+                    </div>
+                    <div className="font-mono font-bold truncate mt-0.5 text-[#131722] dark:text-[#e5e5e5]">
+                      {vps.sshPort || '—'}
+                    </div>
+                  </button>
+
+                  <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
+                    <div className="text-[10px] text-neutral-500">Aktif Hingga</div>
+                    <div className="font-mono font-bold truncate mt-0.5 text-[#131722] dark:text-[#e5e5e5]">
+                      {vps.currentPeriodEnd
+                        ? new Date(vps.currentPeriodEnd).toLocaleDateString('id-ID')
+                        : '—'}
+                    </div>
+                  </div>
                 </div>
-              )}
 
-              {onOpenVpsSettings && activeOrder.status === 'RUNNING' && (
-                <button
-                  type="button"
-                  disabled={connectingAutoTrade}
-                  onClick={() => {
-                    const prefill = buildConnectPrefillFromOrder(activeOrder);
-                    if (!prefill) {
-                      setConnectError('IP publik VPS belum tersedia. Coba segarkan status server.');
-                      return;
-                    }
-                    setConnectError(null);
-                    if (activeOrder.hasSavedPassword) {
-                      setConnectingAutoTrade(true);
-                      void vpsAutoTradeService
-                        .connectFromShopOrder({
-                          orderId: activeOrder.id,
-                          agentPort: prefill.agentPort,
-                          expiresAtMs: prefill.expiresAtMs,
-                          billingCycleDays: prefill.billingCycleDays,
-                        })
-                        .then((res) => {
-                          if (res.success) {
-                            setOrders((prev) =>
-                              prev.map((o) =>
-                                o.id === activeOrder.id ? { ...o, hasSavedPassword: false } : o
-                              )
-                            );
-                            onOpenVpsSettings(undefined);
-                          } else if (res.code === 'PASSWORD_REQUIRED') {
-                            onOpenVpsSettings({ ...prefill, hasSavedPassword: false });
-                          } else {
-                            setConnectError(res.error || 'Gagal menghubungkan ke Auto-Trade Bot.');
+                {(locationLabel || vps.vpsStatus || vps.setupStatus) && (
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    {locationLabel && (
+                      <div className="rounded-xl p-2.5 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39]">
+                        <div className="text-[10px] text-neutral-500">Lokasi Server</div>
+                        <div className="font-semibold truncate mt-0.5 text-[#131722] dark:text-[#e5e5e5]">
+                          {locationLabel}
+                        </div>
+                      </div>
+                    )}
+                    {(vps.vpsStatus || vps.setupStatus) && (
+                      <div className={`rounded-xl p-2.5 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] ${!locationLabel ? 'col-span-2' : ''}`}>
+                        <div className="text-[10px] text-neutral-500">Status Mesin</div>
+                        <div className="font-mono font-bold truncate mt-0.5 text-[#131722] dark:text-[#e5e5e5] uppercase text-[11px]">
+                          {vps.vpsStatus || '—'}
+                          {vps.setupStatus ? ` · ${vps.setupStatus}` : ''}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {natAgentPorts.length > 0 && (
+                  <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5]">
+                        Port Terbuka (Pilih Port Agen Worker)
+                      </span>
+                      <span className="text-[10px] font-mono text-neutral-500">
+                        Aktif: {effectiveAgentPort}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {natAgentPorts.map((p) => {
+                        const isPicked = effectiveAgentPort === p;
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => {
+                              setSelectedAgentPort(p);
+                              copyText(String(p), `port_${p}`);
+                            }}
+                            className={`h-7 px-2.5 rounded-lg text-[11px] font-mono font-bold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              isPicked
+                                ? 'bg-[#ea580c] border-[#ea580c] text-white'
+                                : 'bg-white dark:bg-[#131722] border-neutral-200 dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/60'
+                            }`}
+                          >
+                            <span>{p}</span>
+                            {copiedKey === `port_${p}` && <Check className="w-3 h-3" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-neutral-500 leading-snug">
+                      VPS ini memakai port NAT. Gunakan port terbuka di atas agar Auto-Trade Bot bisa diakses langsung dari luar tanpa terblokir firewall.
+                    </p>
+                  </div>
+                )}
+
+                {sshCmd && (
+                  <div className="rounded-xl p-3 bg-neutral-900 text-neutral-100 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Terminal className="w-3.5 h-3.5 text-[#fb923c] shrink-0" />
+                      <code className="text-[11px] font-mono truncate">{sshCmd}</code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyText(sshCmd, 'cmd')}
+                      className="text-[11px] font-bold text-[#fb923c] shrink-0 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedKey === 'cmd' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedKey === 'cmd' ? 'Disalin' : 'Salin'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {vps.publicIpv6 && (
+                  <div className="rounded-xl p-3 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-neutral-500">IPv6</div>
+                      <code className="text-[10.5px] font-mono font-semibold text-[#131722] dark:text-[#e5e5e5] block truncate">
+                        {vps.publicIpv6}
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyText(vps.sshCommandIpv6 || vps.publicIpv6 || '', 'ipv6')}
+                      className="text-[10.5px] font-bold text-[#ea580c] shrink-0 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedKey === 'ipv6' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedKey === 'ipv6' ? 'Disalin' : vps.sshCommandIpv6 ? 'Salin SSH' : 'Salin'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {safePanelUrl && (
+                  <a
+                    href={safePanelUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full h-9 rounded-full border border-neutral-200 dark:border-[#2a2e39] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-[#ea580c]"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Buka Panel Aplikasi</span>
+                  </a>
+                )}
+
+                {connectError && (
+                  <div className="rounded-xl p-3 bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span className="break-words">{connectError}</span>
+                  </div>
+                )}
+
+                {onOpenVpsSettings && activeOrder.status === 'RUNNING' && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      disabled={connectingAutoTrade}
+                      onClick={() => {
+                        const prefill = buildConnectPrefillFromOrder(activeOrder, effectiveAgentPort);
+                        if (!prefill) {
+                          setConnectError('IP publik VPS belum tersedia. Coba segarkan status server.');
+                          return;
+                        }
+                        setConnectError(null);
+                        if (activeOrder.hasSavedPassword) {
+                          setConnectingAutoTrade(true);
+                          void vpsAutoTradeService
+                            .connectFromShopOrder({
+                              orderId: activeOrder.id,
+                              agentPort: prefill.agentPort,
+                              expiresAtMs: prefill.expiresAtMs,
+                              billingCycleDays: prefill.billingCycleDays,
+                            })
+                            .then((res) => {
+                              if (res.success) {
+                                setActiveOrder((cur) =>
+                                  cur && cur.id === activeOrder.id
+                                    ? { ...cur, hasSavedPassword: false }
+                                    : cur
+                                );
+                                setOrders((prev) =>
+                                  prev.map((o) =>
+                                    o.id === activeOrder.id ? { ...o, hasSavedPassword: false } : o
+                                  )
+                                );
+                                onOpenVpsSettings(undefined);
+                              } else if (res.code === 'PASSWORD_REQUIRED') {
+                                onOpenVpsSettings({ ...prefill, hasSavedPassword: false });
+                              } else {
+                                setConnectError(res.error || 'Gagal menghubungkan ke Auto-Trade Bot.');
+                              }
+                            })
+                            .finally(() => {
+                              setConnectingAutoTrade(false);
+                            });
+                          return;
+                        }
+                        onOpenVpsSettings(prefill);
+                      }}
+                      className={`w-full h-10 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60`}
+                    >
+                      {connectingAutoTrade ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Server className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {connectingAutoTrade
+                          ? 'Menghubungkan ke Auto-Trade...'
+                          : 'Hubungkan ke Auto-Trade Bot'}
+                      </span>
+                    </button>
+
+                    {activeOrder.hasSavedPassword && (
+                      <button
+                        type="button"
+                        disabled={connectingAutoTrade}
+                        onClick={() => {
+                          const prefill = buildConnectPrefillFromOrder(activeOrder, effectiveAgentPort);
+                          if (!prefill) {
+                            setConnectError('IP publik VPS belum tersedia. Coba segarkan status server.');
+                            return;
                           }
-                        })
-                        .finally(() => {
-                          setConnectingAutoTrade(false);
-                        });
-                      return;
-                    }
-                    onOpenVpsSettings(prefill);
-                  }}
-                  className={`w-full h-10 rounded-full ${BTN_PRIMARY_FINTECH} text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60`}
-                >
-                  {connectingAutoTrade ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Server className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {connectingAutoTrade
-                      ? 'Menghubungkan ke Auto-Trade...'
-                      : 'Hubungkan ke Auto-Trade Bot'}
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
+                          setConnectError(null);
+                          onOpenVpsSettings(prefill);
+                        }}
+                        className="w-full h-9 rounded-full border border-neutral-200 dark:border-[#2a2e39] text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 hover:border-[#ea580c] cursor-pointer disabled:opacity-50"
+                      >
+                        Atur Manual di Pengaturan VPS
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <button
             type="button"
             onClick={() => {
               setConnectError(null);
+              setOrderActionError(null);
               setActiveOrder(null);
               setShopTab('orders');
             }}

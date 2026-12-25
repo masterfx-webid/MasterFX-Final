@@ -10,6 +10,11 @@ const SERVICE_NAME = 'masterfx-autotrade';
 
 const SAFE_USERNAME_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
 const SAFE_HOSTNAME_RE = /^[a-zA-Z0-9.-]{3,120}$/;
+const SAFE_USER_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function quoteShellArg(value: string): string {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
 
 type CloudflareConnectFn = (
   address: { hostname: string; port: number } | string,
@@ -1567,6 +1572,16 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
     if (!Number.isInteger(agentPort) || agentPort < 1024 || agentPort > 65535) {
       return jsonResponse({ success: false, error: 'Port Agen VPS harus antara 1024 sampai 65535.' }, 400, 'no-store');
     }
+    if (agentPort === sshPort) {
+      return jsonResponse(
+        {
+          success: false,
+          error: `Port Agen (${agentPort}) tidak boleh sama dengan Port SSH (${sshPort}). Pilih port NAT terbuka lainnya (mis. 3847 atau port kedua dari VPS Anda).`,
+        },
+        400,
+        'no-store'
+      );
+    }
 
     const syncPayload = (body.syncPayload || {}) as Partial<VpsSyncPayload>;
     const workerBundle = await ensureVpsWorkerBundle(req, env);
@@ -1638,9 +1653,11 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
       );
     }
 
+    const safeInstallDir = quoteShellArg(INSTALL_DIR);
+    const safeOwner = quoteShellArg(`${username}:${username}`);
     const prepDirCmd = isRoot
-      ? `mkdir -p ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR}`
-      : `sudo -n mkdir -p ${INSTALL_DIR} && sudo -n chown ${username}:${username} ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR}`;
+      ? `mkdir -p ${safeInstallDir} && chmod 700 ${safeInstallDir}`
+      : `sudo -n mkdir -p ${safeInstallDir} && sudo -n chown ${safeOwner} ${safeInstallDir} && chmod 700 ${safeInstallDir}`;
     await session.exec(prepDirCmd, 10_000);
 
     // 3. Upload standalone worker + merged state.json via SFTP
@@ -1700,9 +1717,17 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
         ? Math.round(existingState.lastClientConfigSeq)
         : 0;
 
+    const rawIncomingUserId = typeof syncPayload.userId === 'string' ? syncPayload.userId.trim() : '';
+    const rawExistingUserId = typeof existingState.userId === 'string' ? existingState.userId.trim() : '';
+    const safeUserId = SAFE_USER_ID_RE.test(rawIncomingUserId)
+      ? rawIncomingUserId
+      : SAFE_USER_ID_RE.test(rawExistingUserId)
+        ? rawExistingUserId
+        : 'default';
+
     const mergedState = {
       agentToken,
-      userId: syncPayload.userId || existingState.userId || 'default',
+      userId: safeUserId,
       _provisionedSyncAtMs: Date.now(),
       hasUserConfig: true,
       lastClientConfigSeq: Math.max(existingProvisionSeq, incomingProvisionSeq),
@@ -1904,7 +1929,7 @@ WantedBy=multi-user.target
     if (!externalStatus) {
       try {
         const localRes = await session.exec(
-          `curl -fsS -H "Authorization: Bearer ${agentToken}" "http://127.0.0.1:${agentPort}/api/vps/status?userId=${encodeURIComponent(mergedState.userId)}" 2>/dev/null || true`,
+          `curl -fsS -H ${quoteShellArg(`Authorization: Bearer ${agentToken}`)} ${quoteShellArg(`http://127.0.0.1:${agentPort}/api/vps/status?userId=${encodeURIComponent(mergedState.userId)}`)} 2>/dev/null || true`,
           6000
         );
         const rawJson = (localRes.stdout || '').trim();

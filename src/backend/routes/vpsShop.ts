@@ -2391,6 +2391,9 @@ export async function handleVpsShopRefreshVps(
     }
     return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
+  if (!isTrustedMutationRequest(req, auth.source)) {
+    return shopError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
+  }
   await ensureStateLoaded(env);
   let order: StoredVpsShopOrder | null = null;
   try {
@@ -2480,6 +2483,19 @@ export async function handleVpsShopConnectOrder(
 
   const sshPort = Number(order.vps.sshPort || 22);
   const username = String(order.vps.loginUser || 'root').trim() || 'root';
+  if (body.agentPort !== undefined && body.agentPort !== null && String(body.agentPort).trim() !== '') {
+    const requestedPort = Number(body.agentPort);
+    if (!Number.isInteger(requestedPort) || requestedPort < 1024 || requestedPort > 65535) {
+      return shopError(req, 'Port Agen VPS harus antara 1024 sampai 65535.', 400);
+    }
+    if (requestedPort === sshPort) {
+      return shopError(
+        req,
+        `Port Agen (${requestedPort}) tidak boleh sama dengan Port SSH (${sshPort}). Pilih port NAT terbuka lainnya.`,
+        400
+      );
+    }
+  }
   const agentPort = pickBestAgentPort(sshPort, order.vps.ports, body.agentPort);
 
   const rawPeriodEndMs = order.vps.currentPeriodEnd ? Date.parse(order.vps.currentPeriodEnd) : NaN;
@@ -2494,6 +2510,13 @@ export async function handleVpsShopConnectOrder(
     ? (body.syncPayload as Record<string, any>)
     : {};
 
+  // Preserve the client's VPS userId (used by browser polling/WebSocket) when valid
+  // so provisioned worker state and live UI status stay in the exact same bucket.
+  const incomingUserId =
+    typeof incomingSync.userId === 'string' && /^[a-zA-Z0-9_-]{6,64}$/.test(incomingSync.userId.trim())
+      ? incomingSync.userId.trim()
+      : '';
+
   const forwardPayload = {
     host: order.vps.publicIp.trim(),
     sshPort,
@@ -2502,7 +2525,7 @@ export async function handleVpsShopConnectOrder(
     agentPort,
     syncPayload: {
       ...incomingSync,
-      userId: auth.user.id,
+      userId: incomingUserId || auth.user.id,
       expiresAtMs:
         incomingSync.expiresAtMs !== undefined ? incomingSync.expiresAtMs : derivedExpiresAtMs,
       billingCycleDays:
