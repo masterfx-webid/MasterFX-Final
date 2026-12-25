@@ -350,6 +350,8 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [dismissedVpsError, setDismissedVpsError] = useState<string | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [copiedSsh, setCopiedSsh] = useState(false);
+  const [showConnectionEditor, setShowConnectionEditor] = useState(() => Boolean(connectPrefill));
 
   // Saved VPS inline SSH reconnect state (when external agent port is blocked by firewall/NAT)
   const [reconnectingSavedId, setReconnectingSavedId] = useState<string | null>(null);
@@ -424,18 +426,23 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   useEffect(() => {
     if (!connectPrefill) return;
     setTab('ssh');
+    setShowConnectionEditor(true);
     setHost(connectPrefill.host);
     setSshPort(String(connectPrefill.sshPort || 22));
     setUsername(connectPrefill.username || 'root');
     setAgentPort(String(connectPrefill.agentPort || 3847));
+    setSshPassword('');
     if (connectPrefill.billingCycleDays && connectPrefill.billingCycleDays > 0) {
       setSetupExpiryDays(String(connectPrefill.billingCycleDays));
     }
     setFormError(null);
-    const t = window.setTimeout(() => {
-      sshPasswordInputRef.current?.focus();
-    }, 120);
-    return () => window.clearTimeout(t);
+    if (!connectPrefill.hasSavedPassword) {
+      const t = window.setTimeout(() => {
+        sshPasswordInputRef.current?.focus();
+      }, 120);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
   }, [connectPrefill]);
 
   const effectiveSchedule = resolveEffectiveVpsSchedule(vpsSnap.profile, vpsSnap.status, nowMs);
@@ -474,6 +481,35 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
     };
   };
 
+  const cleanFormHost = host.trim();
+  const parsedFormSshPort = parseInt(sshPort, 10) || 22;
+  const cleanFormUser = username.trim() || 'root';
+  const usesShopOrderConnect = Boolean(
+    connectPrefill?.orderId &&
+      cleanFormHost === connectPrefill.host &&
+      parsedFormSshPort === (connectPrefill.sshPort || 22) &&
+      cleanFormUser === (connectPrefill.username || 'root')
+  );
+  const canSkipPasswordForOrder = Boolean(
+    tab === 'ssh' && usesShopOrderConnect && connectPrefill?.hasSavedPassword
+  );
+
+  const openEditorForActiveProfile = (presetAgentPort?: number) => {
+    const prof = vpsSnap.profile;
+    if (!prof) return;
+    setTab('ssh');
+    setHost(prof.host);
+    setSshPort(String(prof.sshPort || 22));
+    setUsername(prof.username || 'root');
+    setAgentPort(String(presetAgentPort ?? prof.agentPort ?? 3847));
+    setSshPassword('');
+    setFormError(null);
+    setShowConnectionEditor(true);
+    window.setTimeout(() => {
+      sshPasswordInputRef.current?.focus();
+    }, 120);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -485,21 +521,35 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       setFormError('Masukkan IP Publik atau hostname VPS Anda.');
       return;
     }
+    if (parsedAgentPort < 1024 || parsedAgentPort > 65535) {
+      setFormError('Port Agen Worker harus antara 1024 sampai 65535.');
+      return;
+    }
 
     const setupSchedule = parseSetupSchedule();
 
     if (tab === 'ssh') {
       const parsedSshPort = parseInt(sshPort, 10) || 22;
       const cleanUser = username.trim() || 'root';
-      if (!sshPassword) {
+      if (parsedSshPort < 1 || parsedSshPort > 65535) {
+        setFormError('Port SSH harus antara 1 sampai 65535.');
+        return;
+      }
+      if (parsedAgentPort === parsedSshPort) {
+        setFormError(
+          `Port Agen (${parsedAgentPort}) tidak boleh sama dengan Port SSH (${parsedSshPort}). Gunakan port terbuka lain.`
+        );
+        return;
+      }
+      if (!sshPassword && !canSkipPasswordForOrder) {
         setFormError('Masukkan Password SSH VPS Anda.');
         return;
       }
-      const res = connectPrefill?.orderId && cleanHost === connectPrefill.host
+      const res = usesShopOrderConnect && connectPrefill?.orderId
         ? await vpsAutoTradeService.connectFromShopOrder({
             orderId: connectPrefill.orderId,
             agentPort: parsedAgentPort,
-            password: sshPassword,
+            ...(sshPassword ? { password: sshPassword } : {}),
             expiresAtMs: setupSchedule.expiresAtMs ?? connectPrefill.expiresAtMs,
             billingCycleDays: setupSchedule.billingCycleDays ?? connectPrefill.billingCycleDays,
           })
@@ -517,6 +567,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         setFormError(res.error || 'Gagal memasang worker Auto-Trade di VPS.');
       } else {
         setSetupExpiryDays('');
+        setShowConnectionEditor(false);
         onClearConnectPrefill?.();
       }
       return;
@@ -537,6 +588,8 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       setFormError(res.error || 'Gagal terhubung ke agen VPS.');
     } else {
       setSetupExpiryDays('');
+      setShowConnectionEditor(false);
+      onClearConnectPrefill?.();
     }
   };
 
@@ -626,6 +679,22 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       await navigator.clipboard.writeText(vpsSnap.profile.agentToken);
       setCopiedToken(true);
       setTimeout(() => setCopiedToken(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleCopySshCommand = async () => {
+    const prof = vpsSnap.profile;
+    if (!prof?.host) return;
+    const cmd =
+      Number(prof.sshPort || 22) !== 22
+        ? `ssh -p ${prof.sshPort} ${prof.username || 'root'}@${prof.host}`
+        : `ssh ${prof.username || 'root'}@${prof.host}`;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedSsh(true);
+      setTimeout(() => setCopiedSsh(false), 1800);
     } catch {
       // ignore clipboard errors
     }
@@ -956,7 +1025,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               </div>
               <div className="text-[11px] opacity-90 mt-0.5">
                 IP <span className="font-mono font-semibold">{connectPrefill.host}</span> · Port SSH{' '}
-                <span className="font-mono font-semibold">{connectPrefill.sshPort}</span>. Masukkan Password SSH untuk langsung memasang &amp; menghubungkan.
+                <span className="font-mono font-semibold">{connectPrefill.sshPort}</span>.{' '}
+                {canSkipPasswordForOrder
+                  ? 'Password SSH sudah tersimpan aman satu kali dari pesanan — biarkan kosong untuk langsung memasang, atau isi ulang untuk mengganti.'
+                  : 'Masukkan Password SSH untuk langsung memasang & menghubungkan.'}
               </div>
             </div>
           </div>
@@ -1066,10 +1138,14 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 <input
                   ref={sshPasswordInputRef}
                   type={showSshPassword ? 'text' : 'password'}
-                  required
+                  required={!canSkipPasswordForOrder}
                   value={sshPassword}
                   onChange={(e) => setSshPassword(e.target.value)}
-                  placeholder="Password VPS Anda"
+                  placeholder={
+                    canSkipPasswordForOrder
+                      ? 'Opsional (pakai password pesanan)'
+                      : 'Password VPS Anda'
+                  }
                   className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 pr-10 rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
                 />
                 <button
@@ -1198,7 +1274,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         disabled={
           isBusy ||
           !host.trim() ||
-          (tab === 'ssh' ? !sshPassword : !tokenInput.trim())
+          (tab === 'ssh' ? !sshPassword && !canSkipPasswordForOrder : !tokenInput.trim())
         }
         className={`w-full h-11 px-4 rounded-xl ${BTN_PRIMARY_FINTECH} active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed font-mono-num font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all whitespace-nowrap ${isBusy ? 'mfx-btn-skeleton !opacity-95' : ''}`}
       >
@@ -1209,7 +1285,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               ? 'Memasang Worker 24/7 di VPS...'
               : 'Menghubungkan Agen VPS...'
             : tab === 'ssh'
-              ? isConnected
+              ? isConnected && !connectPrefill
                 ? 'Perbarui & Pasang Ulang VPS'
                 : 'Hubungkan & Pasang Worker 24/7'
               : 'Hubungkan dengan Token'}
@@ -1273,6 +1349,33 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
       {isConnected && vpsSnap.profile ? (
         <>
+          {(showConnectionEditor || Boolean(connectPrefill)) && (
+            <section
+              aria-label="Konfigurasi atau Ganti Server VPS"
+              className="fintech-card rounded-2xl p-4 flex flex-col gap-3 border border-[#ea580c]/40"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#ea580c] dark:text-[#fb923c]">
+                  {connectPrefill ? 'HUBUNGKAN VPS BARU' : 'PERBARUI / GANTI KONEKSI VPS'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowConnectionEditor(false);
+                    setSshPassword('');
+                    setFormError(null);
+                    onClearConnectPrefill?.();
+                  }}
+                  className="h-7 px-2.5 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#525252] dark:text-[#e5e5e5] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Tutup</span>
+                </button>
+              </div>
+              {renderConnectionFormCard()}
+            </section>
+          )}
+
           {/* Panel Hardware Rack-Mount VPS MasterFX (Pure JS & CSS) */}
           <VpsRackFaceplate
             host={vpsSnap.profile.host}
@@ -1355,15 +1458,25 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             )}
 
             {!vpsSnap.reachableExternally && !vpsSnap.isLoadingStatus && (
-              <div className="p-2.5 rounded-xl bg-[#ea580c]/10 border border-[#ea580c]/30 text-[11px] text-[#525252] dark:text-[#e5e5e5] space-y-1">
-                <p className="font-bold text-[#c2410c] dark:text-[#fb923c]">
-                  Port {vpsSnap.profile.agentPort} TCP belum terbuka di firewall provider VPS
-                </p>
-                <p className="leading-snug">
-                  Service sudah aktif di dalam VPS, namun agar aplikasi bisa memantau log &amp; sinkronisasi dari jarak jauh, buka port{' '}
-                  <span className="font-mono-num font-bold">{vpsSnap.profile.agentPort}/tcp</span>{' '}
-                  di panel Firewall / Security Group VPS Anda.
-                </p>
+              <div className="p-2.5 rounded-xl bg-[#ea580c]/10 border border-[#ea580c]/30 text-[11px] text-[#525252] dark:text-[#e5e5e5] space-y-2">
+                <div className="space-y-1">
+                  <p className="font-bold text-[#c2410c] dark:text-[#fb923c]">
+                    Port {vpsSnap.profile.agentPort} TCP belum terbuka di firewall provider VPS
+                  </p>
+                  <p className="leading-snug">
+                    Service sudah aktif di dalam VPS, namun agar aplikasi bisa memantau log &amp; sinkronisasi dari jarak jauh, buka port{' '}
+                    <span className="font-mono-num font-bold">{vpsSnap.profile.agentPort}/tcp</span>{' '}
+                    di panel Firewall VPS atau pindah ke port NAT yang terbuka via SSH.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openEditorForActiveProfile()}
+                  className="h-8 px-3 rounded-lg border border-[#ea580c]/40 bg-white/70 dark:bg-[#131722]/70 text-[10.5px] font-mono-num font-bold text-[#c2410c] dark:text-[#fb923c] inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#ea580c]/15"
+                >
+                  <Terminal className="w-3.5 h-3.5" />
+                  <span>Ubah Port Agen / Sambung Ulang SSH</span>
+                </button>
               </div>
             )}
 
@@ -1668,6 +1781,26 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               );
             })()}
 
+            {/* SSH Command Copy Row */}
+            <div className="rounded-xl p-2.5 bg-neutral-900 text-neutral-100 flex items-center justify-between gap-2 text-[10.5px] font-mono-num">
+              <div className="flex items-center gap-2 min-w-0">
+                <Terminal className="w-3.5 h-3.5 text-[#fb923c] shrink-0" />
+                <code className="truncate">
+                  {Number(vpsSnap.profile.sshPort || 22) !== 22
+                    ? `ssh -p ${vpsSnap.profile.sshPort} ${vpsSnap.profile.username || 'root'}@${vpsSnap.profile.host}`
+                    : `ssh ${vpsSnap.profile.username || 'root'}@${vpsSnap.profile.host}`}
+                </code>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopySshCommand()}
+                className="text-[10.5px] font-bold text-[#fb923c] shrink-0 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                {copiedSsh ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedSsh ? 'Disalin' : 'Salin SSH'}</span>
+              </button>
+            </div>
+
             {/* Agent Token Copy Row */}
             <div className="fintech-subcard rounded-xl p-2.5 flex items-center justify-between gap-2 text-[10.5px] font-mono-num">
               <div className="min-w-0">
@@ -1698,8 +1831,8 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               </button>
             </div>
 
-            {/* Management Action Buttons (Symmetrical, single disconnect action) */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {/* Management Action Buttons */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <button
                 type="button"
                 disabled={vpsSnap.isSyncing}
@@ -1723,11 +1856,20 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
               <button
                 type="button"
+                onClick={() => openEditorForActiveProfile()}
+                className="h-9 px-3 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer whitespace-nowrap"
+              >
+                <Server className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
+                <span>Atur SSH</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   setShowTerminal(false);
                   void vpsAutoTradeService.disconnectProfile(true);
                 }}
-                className="col-span-2 sm:col-span-1 h-9 px-3 rounded-xl border border-[#e11d48]/40 bg-[#e11d48]/10 hover:bg-[#e11d48]/16 flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold text-[#be123c] dark:text-[#fda4af] cursor-pointer whitespace-nowrap"
+                className="h-9 px-3 rounded-xl border border-[#e11d48]/40 bg-[#e11d48]/10 hover:bg-[#e11d48]/16 flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold text-[#be123c] dark:text-[#fda4af] cursor-pointer whitespace-nowrap"
               >
                 <Power className="w-3.5 h-3.5 shrink-0" />
                 <span>Jeda &amp; Putus</span>
@@ -1805,18 +1947,19 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </span>
                     )}
                     {workerVer !== null && (
-                      <span
-                        className={`px-2 py-0.5 rounded-lg border text-[9.5px] font-mono-num font-bold ${
-                          workerVer < EXPECTED_VPS_WORKER_BUILD_VERSION
-                            ? 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
-                            : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
-                        }`}
-                      >
-                        v{workerVer}
-                        {workerVer < EXPECTED_VPS_WORKER_BUILD_VERSION
-                          ? ` (perlu v${EXPECTED_VPS_WORKER_BUILD_VERSION})`
-                          : ''}
-                      </span>
+                      workerVer < EXPECTED_VPS_WORKER_BUILD_VERSION ? (
+                        <button
+                          type="button"
+                          onClick={() => openEditorForActiveProfile()}
+                          className="px-2 py-0.5 rounded-lg border border-[#ea580c]/35 bg-[#ea580c]/10 hover:bg-[#ea580c]/20 text-[#c2410c] dark:text-[#fb923c] text-[9.5px] font-mono-num font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          v{workerVer} → Perbarui v{EXPECTED_VPS_WORKER_BUILD_VERSION}
+                        </button>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-lg border fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5] text-[9.5px] font-mono-num font-bold">
+                          v{workerVer}
+                        </span>
+                      )
                     )}
                   </div>
                 </div>
