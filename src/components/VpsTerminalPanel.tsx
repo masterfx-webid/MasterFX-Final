@@ -81,7 +81,8 @@ interface MasterFxHelpItem {
 }
 
 function getMasterFxHelpCommands(agentPort: number): MasterFxHelpItem[] {
-  const port = Math.max(1024, Math.min(65535, Math.round(Number(agentPort) || 3847)));
+  const raw = Math.round(Number(agentPort) || 3847);
+  const port = raw === 443 ? 443 : Math.max(1024, Math.min(65535, raw));
   return [
     {
       cmd: 'systemctl status masterfx-autotrade',
@@ -148,7 +149,8 @@ function writeMasterFxWelcomeBanner(
   _username: string,
   agentPort: number
 ) {
-  const port = Math.max(1024, Math.min(65535, Math.round(Number(agentPort) || 3847)));
+  const raw = Math.round(Number(agentPort) || 3847);
+  const port = raw === 443 ? 443 : Math.max(1024, Math.min(65535, raw));
   const topBorder = `\x1b[38;5;244m╭${'─'.repeat(43)}╮\x1b[0m`;
   const midBorder = `\x1b[38;5;244m├${'─'.repeat(43)}┤\x1b[0m`;
   const botBorder = `\x1b[38;5;244m╰${'─'.repeat(43)}╯\x1b[0m`;

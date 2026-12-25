@@ -100,6 +100,7 @@ import {
   handleVpsTerminalAudit,
   handleVpsWsTicket,
   handleVpsWsUpgrade,
+  handleVpsInstallScript,
   handleVpsWorkerBundle,
 } from './routes/vps';
 import {
@@ -492,6 +493,9 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   // MasterFX 24/7 VPS Auto-Trade Provisioning & Remote Control
   if (pathname === '/api/vps/worker-bundle' && method === 'GET') {
     return handleVpsWorkerBundle(req, env);
+  }
+  if (pathname === '/api/vps/install.sh' && method === 'GET') {
+    return handleVpsInstallScript(req, url);
   }
   if (pathname === '/api/vps/provision' && method === 'POST') {
     return handleVpsProvision(req, env);

@@ -522,8 +522,15 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       setFormError('Masukkan IP Publik atau hostname VPS Anda.');
       return;
     }
-    if (parsedAgentPort < 1024 || parsedAgentPort > 65535) {
-      setFormError('Port Agen Worker harus antara 1024 sampai 65535.');
+    const isDomainHost =
+      Boolean(cleanHost) &&
+      !/^\d{1,3}(\.\d{1,3}){3}$/.test(cleanHost) &&
+      !cleanHost.includes(':');
+    const isValidAgentPort =
+      (parsedAgentPort >= 1024 && parsedAgentPort <= 65535) ||
+      (tab === 'token' && isDomainHost && parsedAgentPort === 443);
+    if (!isValidAgentPort) {
+      setFormError('Port Agen Worker harus antara 1024 sampai 65535 (atau 443 untuk subdomain HTTPS).');
       return;
     }
 
@@ -1308,11 +1315,11 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
           1024,
           Math.min(65535, parseInt(agentPort, 10) || vpsSnap.profile?.agentPort || 3847)
         );
-        const bundleUrl =
+        const installOrigin =
           typeof window !== 'undefined' && window.location?.origin
-            ? `${window.location.origin}/api/vps/worker-bundle`
-            : '/api/vps/worker-bundle';
-        const manualCmd = `sudo bash -lc 'set -e; command -v node >/dev/null && [ "$(node -p "process.versions.node.split(\".\")[0]")" -ge 20 ] || (apt-get update -y && apt-get install -y curl ca-certificates gnupg && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs); mkdir -p /opt/masterfx-autotrade; curl -fsSL "${bundleUrl}" -o /opt/masterfx-autotrade/vps-worker.cjs; chmod 700 /opt/masterfx-autotrade/vps-worker.cjs; T=$(node -e "const fs=require(\"fs\"),c=require(\"crypto\"),p=\"/opt/masterfx-autotrade/state.json\";let s={};try{s=JSON.parse(fs.readFileSync(p,\"utf8\"))}catch{}if(!s.agentToken||s.agentToken.length<32){s.agentToken=c.randomBytes(32).toString(\"hex\");fs.writeFileSync(p,JSON.stringify(s,null,2),{mode:0o600})}console.log(s.agentToken)"); printf "[Unit]\\nDescription=MasterFX 24/7 MetaTrader Auto-Trade Worker\\nAfter=network-online.target\\n[Service]\\nType=simple\\nWorkingDirectory=/opt/masterfx-autotrade\\nEnvironment=NODE_ENV=production\\nEnvironment=PORT=${safePortNum}\\nEnvironment=VPS_STATE_FILE=/opt/masterfx-autotrade/state.json\\nExecStart=$(command -v node) /opt/masterfx-autotrade/vps-worker.cjs\\nRestart=always\\nRestartSec=5\\n[Install]\\nWantedBy=multi-user.target\\n" > /etc/systemd/system/masterfx-autotrade.service; (ufw allow ${safePortNum}/tcp >/dev/null 2>&1 || true); systemctl daemon-reload && systemctl enable --now masterfx-autotrade && systemctl restart masterfx-autotrade; sleep 2; echo "=== TOKEN_AGEN ==="; echo "$T"'`;
+            ? window.location.origin
+            : '';
+        const manualCmd = `curl -fsSL "${installOrigin}/api/vps/install.sh?port=${safePortNum}" | sudo bash`;
 
         return (
           <div className="p-3.5 fintech-badge-red rounded-2xl flex flex-col gap-2.5 text-xs">

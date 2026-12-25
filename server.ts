@@ -287,6 +287,8 @@ Sitemap: ${baseUrl}/sitemap.xml
     mrpcStreamManager: typeof import('./src/backend/services/mrpcStreamManager').mrpcStreamManager;
     consumeVpsWsTicket: typeof import('./src/backend/routes/vps').consumeVpsWsTicket;
     validatePublicTargetHost: typeof import('./src/backend/routes/vps').validatePublicTargetHost;
+    isHttpsAgentTarget: typeof import('./src/backend/routes/vps').isHttpsAgentTarget;
+    isValidAgentPortForHost: typeof import('./src/backend/routes/vps').isValidAgentPortForHost;
     stopCommunityDaemon: typeof import('./src/backend/routes/community').stopCommunitySignalTrackerDaemon;
     registerCommunityRoomListener: typeof import('./src/backend/routes/community').registerCommunityRoomListener;
     sanitizeCommunityRoomId: typeof import('./src/backend/routes/community').sanitizeCommunityRoomId;
@@ -332,6 +334,8 @@ Sitemap: ${baseUrl}/sitemap.xml
           mrpcStreamManager: mrpcMod.mrpcStreamManager,
           consumeVpsWsTicket: vpsRouteMod.consumeVpsWsTicket,
           validatePublicTargetHost: vpsRouteMod.validatePublicTargetHost,
+          isHttpsAgentTarget: vpsRouteMod.isHttpsAgentTarget,
+          isValidAgentPortForHost: vpsRouteMod.isValidAgentPortForHost,
           stopCommunityDaemon: communityMod.stopCommunitySignalTrackerDaemon,
           registerCommunityRoomListener: communityMod.registerCommunityRoomListener,
           sanitizeCommunityRoomId: communityMod.sanitizeCommunityRoomId,
@@ -686,12 +690,15 @@ Sitemap: ${baseUrl}/sitemap.xml
           const rawHost = reqUrl.searchParams.get('host') || '';
           const port = Number(reqUrl.searchParams.get('port') || 3847);
           const token = reqUrl.searchParams.get('token') || '';
-          if (!Number.isInteger(port) || port < 1024 || port > 65535 || !token) {
+          if (!token) {
             return { ok: false, statusLine: 'HTTP/1.1 400 Bad Request\r\n\r\n' };
           }
           const check = await backend.validatePublicTargetHost(rawHost);
           if (!check.ok) {
             return { ok: false, statusLine: 'HTTP/1.1 403 Forbidden\r\n\r\n' };
+          }
+          if (!backend.isValidAgentPortForHost(check.host, port)) {
+            return { ok: false, statusLine: 'HTTP/1.1 400 Bad Request\r\n\r\n' };
           }
           return { ok: true, host: check.host, port, token };
         };
@@ -708,7 +715,10 @@ Sitemap: ${baseUrl}/sitemap.xml
             const resolvedToken = target.token;
             const check = { ok: true, host: target.host };
             remoteProxyWss.handleUpgrade(req, socket, head, (clientWs) => {
-              const upstreamUrl = `ws://${check.host}:${resolvedPort}/ws?userId=${encodeURIComponent(userId)}`;
+              const useWss = backend.isHttpsAgentTarget(check.host, resolvedPort);
+              const upstreamUrl = useWss
+                ? `wss://${check.host}/ws?userId=${encodeURIComponent(userId)}`
+                : `ws://${check.host.includes(':') ? `[${check.host}]` : check.host}:${resolvedPort}/ws?userId=${encodeURIComponent(userId)}`;
               const upstreamWs = new WsClient(upstreamUrl, {
                 headers: { Authorization: `Bearer ${resolvedToken}` },
                 handshakeTimeout: 10_000,
