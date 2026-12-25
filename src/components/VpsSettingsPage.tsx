@@ -992,7 +992,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleQuickReconnectSaved(saved)}
-                      className={`h-8 px-3 ${BTN_PRIMARY_FINTECH} text-[10.5px] font-mono-num font-extrabold uppercase tracking-wide rounded-lg transition-all cursor-pointer disabled:opacity-60 flex items-center justify-center whitespace-nowrap ${reconnectingSavedId === saved.id ? 'mfx-btn-skeleton opacity-90' : ''}`}
+                      className={`h-8 px-3 ${BTN_PRIMARY_FINTECH} text-[10.5px] font-mono-num font-extrabold uppercase tracking-wide rounded-lg transition-all cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5 whitespace-nowrap ${reconnectingSavedId === saved.id ? 'mfx-btn-skeleton opacity-90' : ''}`}
                     >
                       {reconnectingSavedId === saved.id ? 'Menghubungkan...' : 'Hubungkan'}
                     </button>
