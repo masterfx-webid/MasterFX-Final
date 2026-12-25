@@ -6,12 +6,11 @@ import {
   MessageCircle,
   RefreshCw,
   Send,
-  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
 import { UserAvatar } from './UserAvatar';
-import type { TraderDossierTarget } from './TraderDossierSheet';
+import type { UserProfileModalTarget } from './UserProfileModal';
 import {
   buildDmRoomId,
   fetchCommunityRoomState,
@@ -30,10 +29,9 @@ interface DirectMessagePanelProps {
   isAuthenticated: boolean;
   activePeer: PublicUserProfile | null;
   onSelectPeer: (peer: PublicUserProfile | null) => void;
-  onViewProfile: (target: TraderDossierTarget) => void;
+  onViewProfile: (target: UserProfileModalTarget) => void;
   onLightboxImage: (src: string) => void;
   refreshSignal?: number;
-  hideHeader?: boolean;
 }
 
 function formatDmTime(iso: string): string {
@@ -102,7 +100,18 @@ async function compressChatImageFile(file: File): Promise<string> {
   return out;
 }
 
-
+const VerifiedIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg viewBox="0 0 22 22" aria-label="Terverifikasi" className={`${className} shrink-0`}>
+    <path
+      fill="#1D9BF0"
+      d="M20.396 11c-.018-.646-.215-1.275-.57-1.816-.354-.54-.852-.972-1.438-1.246.223-.607.27-1.264.14-1.897-.131-.634-.437-1.218-.882-1.687-.47-.445-1.053-.75-1.687-.882-.633-.13-1.29-.083-1.897.14-.273-.587-.704-1.086-1.245-1.44S11.647 1.62 11 1.604c-.646.017-1.273.213-1.813.568s-.969.854-1.24 1.44c-.608-.223-1.267-.272-1.902-.14-.635.13-1.22.436-1.69.882-.445.47-.749 1.055-.878 1.688-.13.633-.08 1.29.144 1.896-.587.274-1.087.705-1.443 1.245-.356.54-.555 1.17-.574 1.817.02.647.218 1.276.574 1.817.356.54.856.972 1.443 1.245-.224.606-.274 1.263-.144 1.896.13.634.433 1.218.877 1.688.47.443 1.054.747 1.687.878.633.132 1.29.084 1.897-.136.274.586.705 1.084 1.246 1.439.54.354 1.17.551 1.816.569.647-.016 1.276-.213 1.817-.567s.972-.854 1.245-1.44c.604.239 1.266.296 1.903.164.636-.132 1.22-.447 1.68-.907.46-.46.776-1.044.908-1.681s.075-1.299-.165-1.903c.586-.274 1.084-.705 1.439-1.246.354-.54.551-1.17.569-1.816z"
+    />
+    <path
+      fill="#ffffff"
+      d="M9.662 14.85l-3.429-3.428 1.293-1.302 2.072 2.072 4.4-4.794 1.347 1.246z"
+    />
+  </svg>
+);
 
 export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
   currentUserId,
@@ -115,7 +124,6 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
   onViewProfile,
   onLightboxImage,
   refreshSignal = 0,
-  hideHeader = false,
 }) => {
   const [threads, setThreads] = useState<DmThreadSummary[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(false);
@@ -309,7 +317,7 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
               Belum Ada Pesan Pribadi
             </h3>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-xs leading-relaxed">
-              Ketuk nama atau avatar trader di ruang Floor untuk melihat kartu trader dan memulai pesan pribadi.
+              Ketuk foto profil atau nama trader di tab Publik untuk melihat profil lengkap dan mulai mengirim pesan pribadi.
             </p>
           </div>
         ) : (
@@ -333,9 +341,7 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                       <span className="text-[13px] font-black text-[#131722] dark:text-[#e5e5e5] truncate">
                         {thread.peer.fullName}
                       </span>
-                      {thread.peer.isVerified && (
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#ea580c] shrink-0" aria-label="Admin Desk" />
-                      )}
+                      {thread.peer.isVerified && <VerifiedIcon className="w-3.5 h-3.5" />}
                     </span>
                     <span className="text-[10px] font-mono-num text-neutral-400 dark:text-neutral-500 shrink-0">
                       {formatDmTime(thread.lastMessageAt)}
@@ -357,69 +363,65 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
   // Active 1-on-1 DM Conversation View
   return (
     <div className="flex-1 min-h-0 flex flex-col max-w-2xl w-full mx-auto pt-1">
-      {/* Peer Sub-Header Bar (hidden when parent renders floating header) */}
-      {!hideHeader && (
-        <div className="px-3 sm:px-6 pb-2 shrink-0">
-          <div className="fintech-card rounded-2xl px-3 py-2 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => onSelectPeer(null)}
-                aria-label="Kembali ke daftar pesan"
-                className="w-8 h-8 rounded-full fintech-pill-inactive flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <UserAvatar
-                src={activePeer.avatarUrl}
-                name={activePeer.fullName}
-                seed={activePeer.id}
-                size="sm"
-                onClick={() =>
-                  onViewProfile({
-                    userId: activePeer.id,
-                    displayName: activePeer.fullName,
-                    avatarUrl: activePeer.avatarUrl,
-                    isAdmin: activePeer.isVerified,
-                  })
-                }
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  onViewProfile({
-                    userId: activePeer.id,
-                    displayName: activePeer.fullName,
-                    avatarUrl: activePeer.avatarUrl,
-                    isAdmin: activePeer.isVerified,
-                  })
-                }
-                className="min-w-0 text-left cursor-pointer hover:opacity-80"
-              >
-                <div className="inline-flex items-center gap-1 max-w-full">
-                  <span className="text-[13px] font-black text-[#131722] dark:text-[#e5e5e5] truncate">
-                    {activePeer.fullName}
-                  </span>
-                  {activePeer.isVerified && (
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#ea580c] shrink-0" aria-label="Admin Desk" />
-                  )}
-                </div>
-                <span className="block text-[11px] text-neutral-500 dark:text-neutral-400 truncate leading-tight">
-                  {activePeer.isVerified ? 'Admin Desk' : 'Trader Member'} · Pesan Pribadi
-                </span>
-              </button>
-            </div>
+      {/* Peer Sub-Header Bar */}
+      <div className="px-3 sm:px-6 pb-2 shrink-0">
+        <div className="fintech-card rounded-2xl px-3 py-2 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={() => void loadRoomMessages(false)}
-              aria-label="Segarkan percakapan"
+              onClick={() => onSelectPeer(null)}
+              aria-label="Kembali ke daftar pesan"
               className="w-8 h-8 rounded-full fintech-pill-inactive flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${msgsLoading ? 'animate-spin text-[#ea580c]' : ''}`} />
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <UserAvatar
+              src={activePeer.avatarUrl}
+              name={activePeer.fullName}
+              seed={activePeer.id}
+              size="sm"
+              onClick={() =>
+                onViewProfile({
+                  userId: activePeer.id,
+                  displayName: activePeer.fullName,
+                  avatarUrl: activePeer.avatarUrl,
+                  isAdmin: activePeer.isVerified,
+                })
+              }
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onViewProfile({
+                  userId: activePeer.id,
+                  displayName: activePeer.fullName,
+                  avatarUrl: activePeer.avatarUrl,
+                  isAdmin: activePeer.isVerified,
+                })
+              }
+              className="min-w-0 text-left cursor-pointer hover:opacity-80"
+            >
+              <div className="inline-flex items-center gap-1 max-w-full">
+                <span className="text-[13px] font-black text-[#131722] dark:text-[#e5e5e5] truncate">
+                  {activePeer.fullName}
+                </span>
+                {activePeer.isVerified && <VerifiedIcon className="w-3.5 h-3.5" />}
+              </div>
+              <span className="block text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate leading-tight">
+                @{activePeer.username} • Pesan Pribadi
+              </span>
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => void loadRoomMessages(false)}
+            aria-label="Segarkan percakapan"
+            className="w-8 h-8 rounded-full fintech-pill-inactive flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${msgsLoading ? 'animate-spin text-[#ea580c]' : ''}`} />
+          </button>
         </div>
-      )}
+      </div>
 
       {error && (
         <div className="px-3 sm:px-6 pb-2 shrink-0">
@@ -474,17 +476,17 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                   />
                 )}
                 <div
-                  className={`min-w-[100px] max-w-[82%] sm:max-w-[70%] px-3.5 py-2.5 transition-colors ${
+                  className={`max-w-[78%] sm:max-w-[68%] rounded-2xl px-3.5 py-2.5 ${
                     isMine
-                      ? 'bg-neutral-400/20 dark:bg-white/[0.11] backdrop-blur-md border border-neutral-400/30 dark:border-white/[0.16] text-[#131722] dark:text-[#f1f3f5] rounded-2xl rounded-tr-[5px] shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
-                      : 'bg-white dark:bg-[#1c212e] border border-neutral-200/80 dark:border-[#2a3142] text-[#131722] dark:text-[#eceef2] rounded-2xl rounded-tl-[5px] shadow-[0_1px_3px_rgba(15,23,42,0.06)]'
+                      ? 'fintech-bubble-mine'
+                      : 'fintech-card text-[#131722] dark:text-[#e5e5e5]'
                   } ${msg.pending ? 'opacity-70' : ''}`}
                 >
                   {msg.imageDataUrl && (
                     <button
                       type="button"
                       onClick={() => onLightboxImage(msg.imageDataUrl!)}
-                      className="block w-full mb-1.5 rounded-xl overflow-hidden border border-black/10 dark:border-white/10 cursor-zoom-in"
+                      className="block w-full mb-1.5 rounded-xl overflow-hidden border border-neutral-200 dark:border-[#2a2e39] cursor-zoom-in"
                     >
                       <img
                         src={msg.imageDataUrl}
@@ -495,11 +497,11 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                     </button>
                   )}
                   {msg.text && (
-                    <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap break-words select-text">
+                    <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
                       {msg.text}
                     </p>
                   )}
-                  <div className="mt-1 flex items-center justify-end gap-2.5 text-[10.5px] font-mono-num text-neutral-500 dark:text-neutral-400">
+                  <div className="mt-1 flex items-center justify-end gap-2.5 text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
                     {isMine &&
                       !msg.pending &&
                       (confirmDeleteKey === msgKey ? (
@@ -507,7 +509,7 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleDeleteMsg(msg)}
-                            className="px-1.5 py-0.5 rounded bg-[#f23645] text-white text-[9.5px] font-bold uppercase cursor-pointer"
+                            className="px-1.5 py-0.5 rounded bg-[#dc2626] text-white text-[9.5px] font-bold uppercase cursor-pointer"
                           >
                             Hapus
                           </button>
@@ -524,7 +526,7 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                           type="button"
                           onClick={() => setConfirmDeleteKey(msgKey)}
                           aria-label="Hapus pesan"
-                          className="opacity-70 hover:opacity-100 hover:text-[#f23645] cursor-pointer"
+                          className="opacity-70 hover:opacity-100 hover:text-[#dc2626] cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -538,6 +540,14 @@ export const DirectMessagePanel: React.FC<DirectMessagePanelProps> = ({
                     </span>
                   </div>
                 </div>
+                {isMine && (
+                  <UserAvatar
+                    src={avatarSrc}
+                    name={senderDisplay}
+                    seed={currentUserId}
+                    size="xs"
+                  />
+                )}
               </div>
             );
           })

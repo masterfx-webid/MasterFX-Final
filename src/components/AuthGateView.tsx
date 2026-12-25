@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUp, ChevronDown, ChevronLeft, Eye, EyeOff, Home, Lock, Server } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Eye, EyeOff, Home, Lock, Server } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { authApi } from '../services/authService';
 import {
@@ -458,7 +457,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       onClick={() => setIsServerMenuOpen((prev) => !prev)}
                       className={`h-11 px-3 sm:px-3.5 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors active:scale-95 ${
                         isServerMenuOpen
-                          ? 'border-[#ea580c] bg-neutral-100/90 dark:bg-white/[0.08] text-[#ea580c] dark:text-[#fb923c]'
+                          ? 'border-[#ea580c] bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
                           : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/60 hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                       }`}
                     >
@@ -515,7 +514,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                           onClick={() => handleSelectServer(null)}
                           className={`w-full h-9 rounded-full border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                             isHomeServerActive
-                              ? 'border-[#ea580c]/40 bg-neutral-100/90 dark:bg-white/[0.08] text-[#ea580c] dark:text-[#fb923c]'
+                              ? 'border-[#ea580c]/40 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
                               : 'border-neutral-200 dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                           }`}
                         >
@@ -526,37 +525,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     )}
                   </div>
                 </div>
-
-                {/* Compact animated pointer hint under Ganti Server */}
-                <AnimatePresence>
-                  {!isServerMenuOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -2 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -2 }}
-                      transition={{ duration: 0.18 }}
-                      className="flex justify-end -mt-1 pr-1"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setIsServerMenuOpen(true)}
-                        className="group inline-flex flex-col items-center gap-0.5 text-neutral-500 dark:text-neutral-400 hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors cursor-pointer"
-                      >
-                        <motion.span
-                          animate={{ y: [0, -3.5, 0] }}
-                          transition={{ duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
-                          aria-hidden="true"
-                          className="text-[#ea580c] dark:text-[#fb923c] leading-none"
-                        >
-                          <ArrowUp className="w-3 h-3 stroke-[2.5]" />
-                        </motion.span>
-                        <span className="text-[10px] font-medium tracking-tight leading-none whitespace-nowrap">
-                          Susah login? Ganti server
-                        </span>
-                      </button>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
               </form>
             ) : (
               <form onSubmit={handleRegister} className="space-y-3">

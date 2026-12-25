@@ -6051,21 +6051,65 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
 
               {/* Signpost */}
               {isSignpostTool && (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-[14px] font-normal">Warna signpost</span>
-                  <div className={`${RIGHT_COL_CLS} flex items-center gap-1.5`}>
-                    <div className="flex-1 min-w-0">
-                      <ColorPickerButton
-                        fullWidth
-                        value={annCfg.lineColor || draft.color}
-                        onChange={(lineColor) =>
-                          updateAnnotationConfig({ lineColor, textBgColor: lineColor }, { color: lineColor })
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <TvCheckbox
+                      checked={annCfg.pinEmoji}
+                      onChange={(pinEmoji) => updateAnnotationConfig({ pinEmoji })}
+                      label="Pin emoji"
+                      isDarkTheme={isDarkTheme}
+                    />
+                    <div className={`${RIGHT_COL_CLS} flex items-center gap-1.5`}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveSubPopover((p) => (p === 'signpost-emoji' ? 'none' : 'signpost-emoji'))
                         }
-                        title="Warna signpost"
-                        modalTitle="WARNA SIGNPOST"
-                      />
+                        className={`w-10 h-10 shrink-0 rounded-lg border flex items-center justify-center text-lg cursor-pointer ${controlBorderCls}`}
+                        title="Pilih emoji"
+                      >
+                        {annCfg.emoji || '🙂'}
+                      </button>
+                      <div className="flex-1 min-w-0">
+                        <ColorPickerButton
+                          fullWidth
+                          value={annCfg.lineColor || draft.color}
+                          onChange={(lineColor) =>
+                            updateAnnotationConfig({ lineColor, textBgColor: lineColor }, { color: lineColor })
+                          }
+                          title="Warna signpost"
+                          modalTitle="WARNA SIGNPOST"
+                        />
+                      </div>
                     </div>
                   </div>
+                  {activeSubPopover === 'signpost-emoji' && (
+                    <div className={`p-3 border rounded-xl grid grid-cols-8 gap-1.5 ${popoverPanelCls}`}>
+                      {['🙂', '🚀', '🔥', '⚠️', '✅', '❌', '💡', '🎯', '📈', '📉', '💰', '⭐', '📌', '🏆', '👀', '⚡'].map(
+                        (em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() => {
+                              updateAnnotationConfig({ emoji: em, pinEmoji: true });
+                              setActiveSubPopover('none');
+                            }}
+                            className={`h-9 rounded-lg flex items-center justify-center text-lg cursor-pointer transition-colors ${
+                              annCfg.emoji === em
+                                ? isDarkTheme
+                                  ? 'bg-[#d4d4d4]/18 text-[#fb923c]'
+                                  : 'bg-[#f0f0f0]/92 text-[#ea580c]'
+                                : isDarkTheme
+                                  ? 'hover:bg-[#2a2e39]'
+                                  : 'hover:bg-[#f0f0f0]'
+                            }`}
+                          >
+                            {em}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

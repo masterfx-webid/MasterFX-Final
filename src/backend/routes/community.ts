@@ -1286,12 +1286,10 @@ export async function handleGetCommunityMessages(
   const visibleMessages = room.messages
     .filter((m) => !getMessageKeys(m).some((k) => deletedSet.has(k)))
     .map((m) => {
-      if (m.signal) {
-        const sKey = getSignalKey(m);
-        const merged = mergeSignalStates(room.signalStates[sKey], m.signalState);
-        if (merged) return { ...m, signalState: merged };
-      }
-      return m;
+      if (!m.signal) return m;
+      const sKey = getSignalKey(m);
+      const merged = mergeSignalStates(room.signalStates[sKey], m.signalState);
+      return merged ? { ...m, signalState: merged } : m;
     });
 
   return communityJson(req, {
@@ -2140,10 +2138,7 @@ export async function handleGetPublicUserProfile(
 
   return communityJson(req, {
     status: 'success',
-    profile: {
-      ...profile,
-      messageCount,
-    },
+    profile: { ...profile, messageCount },
   });
 }
 
@@ -2183,12 +2178,11 @@ export async function handleGetPublicUserPosts(
     text: string;
     imageDataUrl?: string;
     signal?: StoredSignalPayload;
-    signalState?: StoredSignalLifecycleState;
     replyTo?: StoredReplyRef;
     replyCount: number;
   }
 
-  const rawAllPosts: UserPostRow[] = [];
+  const allItems: UserPostRow[] = [];
   const replyCountMap = new Map<string, number>();
 
   const pool = await getMysqlPool(env);
@@ -2197,20 +2191,31 @@ export async function handleGetPublicUserPosts(
       const [rows] = await withChatSchemaRetry<any>(pool, () =>
         pool.execute(
           `SELECT id, room, sender_id, sender_name, is_admin, text_content,
-                  image_data_url, signal_json, signal_state_json, reply_to_json, created_at
+                  image_data_url, signal_json, reply_to_json, created_at
            FROM mfx_chat_messages
-           WHERE room IN (?, ?)
+           WHERE sender_id = ? AND room IN (?, ?)
            ORDER BY created_at DESC, id DESC
-           LIMIT 300`,
+           LIMIT 120`,
+          [targetId, DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
+        )
+      );
+      const [replyRows] = await withChatSchemaRetry<any>(pool, () =>
+        pool.execute(
+          `SELECT reply_to_json FROM mfx_chat_messages
+           WHERE room IN (?, ?) AND reply_to_json IS NOT NULL
+           ORDER BY created_at DESC
+           LIMIT 500`,
           [DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
         )
       );
-      if (Array.isArray(rows)) {
-        for (const rr of rows) {
+      if (Array.isArray(replyRows)) {
+        for (const rr of replyRows) {
           const ref = safeJsonParse<StoredReplyRef>(rr?.reply_to_json);
           const refId = ref?.id !== undefined ? String(ref.id) : '';
           if (refId) replyCountMap.set(refId, (replyCountMap.get(refId) || 0) + 1);
         }
+      }
+      if (Array.isArray(rows)) {
         for (const r of rows) {
           const id = String(r?.id || '').trim();
           if (!id) continue;
@@ -2219,19 +2224,18 @@ export async function handleGetPublicUserPosts(
             typeof r?.image_data_url === 'string' && SAFE_IMAGE_DATA_URL_RE.test(r.image_data_url)
               ? r.image_data_url
               : undefined;
-          rawAllPosts.push({
+          allItems.push({
             id,
             room: String(r?.room || DEFAULT_PUBLIC_ROOM_ID),
             createdAt: Number.isFinite(tsVal) ? tsVal : Date.now(),
             sender: String(r?.sender_name || 'Trader').trim().slice(0, 40) || 'Trader',
-            senderId: String(r?.sender_id || ''),
+            senderId: String(r?.sender_id || targetId),
             isAdmin: Boolean(Number(r?.is_admin || 0)),
             text: String(r?.text_content || ''),
             imageDataUrl: img,
             signal: safeJsonParse<StoredSignalPayload>(r?.signal_json),
-            signalState: safeJsonParse<StoredSignalLifecycleState>(r?.signal_state_json),
             replyTo: safeJsonParse<StoredReplyRef>(r?.reply_to_json),
-            replyCount: 0,
+            replyCount: replyCountMap.get(id) || 0,
           });
         }
       }
@@ -2250,51 +2254,45 @@ export async function handleGetPublicUserPosts(
           const refId = String(m.replyTo.id);
           replyCountMap.set(refId, (replyCountMap.get(refId) || 0) + 1);
         }
-        const parsedTs =
-          typeof m.createdAt === 'number'
-            ? m.createdAt
-            : Date.parse(String(m.createdAt || '')) || Date.now();
-        rawAllPosts.push({
+      }
+      for (const m of room.messages) {
+        if (m.senderId !== targetId) continue;
+        if (getMessageKeys(m).some((k) => deletedSet.has(k))) continue;
+        allItems.push({
           id: String(m.id),
           room: rId,
-          createdAt: parsedTs,
+          createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.now(),
           sender: m.sender || 'Trader',
-          senderId: m.senderId || '',
+          senderId: m.senderId || targetId,
           isAdmin: Boolean(m.isAdmin),
           text: m.text || '',
           imageDataUrl: m.imageDataUrl,
           signal: m.signal,
-          signalState: m.signalState,
           replyTo: m.replyTo,
           replyCount: 0,
         });
       }
     }
+    allItems.sort((a, b) => b.createdAt - a.createdAt);
+    for (const item of allItems) {
+      item.replyCount = replyCountMap.get(item.id) || 0;
+    }
   }
 
-  for (const item of rawAllPosts) {
-    item.replyCount = replyCountMap.get(item.id) || 0;
-  }
-  rawAllPosts.sort((a, b) => b.createdAt - a.createdAt);
-
-  const authored = rawAllPosts.filter((i) => i.senderId === targetId);
-  const setups = authored.filter((i) => Boolean(i.signal));
-  const replies = authored.filter((i) => Boolean(i.replyTo));
-  const media = authored.filter((i) => Boolean(i.imageDataUrl));
-  const discussions = authored.filter((i) => !i.replyTo && !i.signal);
+  const posts = allItems.filter((i) => !i.replyTo);
+  const replies = allItems.filter((i) => Boolean(i.replyTo));
+  const media = allItems.filter((i) => Boolean(i.imageDataUrl));
 
   return communityJson(req, {
     status: 'success',
-    posts: authored.slice(0, 80),
-    setups: setups.slice(0, 80),
-    replies: replies.slice(0, 80),
-    media: media.slice(0, 80),
+    posts: posts.slice(0, 60),
+    replies: replies.slice(0, 60),
+    media: media.slice(0, 60),
     counts: {
-      posts: discussions.length,
-      setups: setups.length,
+      posts: posts.length,
       replies: replies.length,
       media: media.length,
-      total: authored.length,
+      total: allItems.length,
     },
   });
 }

@@ -58,7 +58,6 @@ import {
   getStrategyBotRules,
   getStrategySlTpConfig,
   getStrategySymbolId,
-  isIndicatorActiveOnSymbolAndTimeframe,
   isIndicatorActiveOnTimeframe,
   isSignalMatchingUserConfig,
   normalizeIndicatorSettings,
@@ -2284,31 +2283,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     formatSlTpSummaryText,
   ]);
 
-  // Apply indicator, symbol & timeframe configuration filter strictly so disabled strategies
-  // never appear in Robot History or stats (even for executed/synthesized MetaTrader orders).
+  // Apply indicator & timeframe configuration filter (validates closed history sub-configs too)
+  // Always keep signals that actually executed real MetaTrader orders so history never diverges from broker/VPS.
   const applySecondaryFilters = React.useCallback(
     (list: AutoSignalItem[]) => {
       const indCfg = snapshot.indicatorConfig;
-      const normInd = normalizeIndicatorSettings(indCfg);
       return list.filter((sig) => {
-        if (!sig || sig.timeframeSec < 60) return false;
-        const isExecutedOrMt = executedSignalIds.has(sig.id) || sig.id.startsWith('botmt_');
-        if (isExecutedOrMt) {
-          const inds =
-            Array.isArray(sig.indicators) && sig.indicators.length > 0
-              ? sig.indicators
-              : sig.primaryIndicator
-                ? [sig.primaryIndicator]
-                : [];
-          return inds.some((ind) =>
-            isIndicatorActiveOnSymbolAndTimeframe(
-              normInd,
-              ind,
-              sig.symbolId,
-              sig.timeframeSec,
-              sig.symbolCode
-            )
-          );
+        if (
+          executedSignalIds.has(sig.id) ||
+          sig.id.startsWith('botmt_')
+        ) {
+          return true;
         }
         return isSignalMatchingUserConfig(sig, null, indCfg, { checkClosedConfig: true });
       });

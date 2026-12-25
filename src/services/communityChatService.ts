@@ -1564,19 +1564,16 @@ export interface UserProfilePostItem {
   text: string;
   imageDataUrl?: string;
   signal?: ChatSignalPayload;
-  signalState?: SignalLifecycleState;
   replyTo?: ChatReplyRef;
   replyCount: number;
 }
 
 export interface UserProfilePostsResponse {
   posts: UserProfilePostItem[];
-  setups: UserProfilePostItem[];
   replies: UserProfilePostItem[];
   media: UserProfilePostItem[];
   counts: {
     posts: number;
-    setups: number;
     replies: number;
     media: number;
     total: number;
@@ -1589,10 +1586,9 @@ export async function fetchPublicUserPosts(
 ): Promise<UserProfilePostsResponse> {
   const empty: UserProfilePostsResponse = {
     posts: [],
-    setups: [],
     replies: [],
     media: [],
-    counts: { posts: 0, setups: 0, replies: 0, media: 0, total: 0 },
+    counts: { posts: 0, replies: 0, media: 0, total: 0 },
   };
   const cleanId = String(userId || '').trim();
   if (!cleanId) return { ...empty, error: 'ID pengguna tidak valid.' };
@@ -1608,38 +1604,21 @@ export async function fetchPublicUserPosts(
         error:
           typeof json?.message === 'string' && json.message.trim()
             ? json.message
-            : 'Gagal memuat riwayat aktivitas.',
+            : 'Gagal memuat postingan.',
       };
     }
     const posts = Array.isArray(json.posts) ? (json.posts as UserProfilePostItem[]) : [];
-    const setups = Array.isArray(json.setups)
-      ? (json.setups as UserProfilePostItem[])
-      : posts.filter((p) => Boolean(p.signal));
     const replies = Array.isArray(json.replies) ? (json.replies as UserProfilePostItem[]) : [];
     const media = Array.isArray(json.media) ? (json.media as UserProfilePostItem[]) : [];
-    const counts =
-      json.counts && typeof json.counts === 'object'
-        ? {
-            posts: Number(json.counts.posts) || posts.filter((p) => !p.replyTo && !p.signal).length,
-            setups: Number(json.counts.setups) || setups.length,
-            replies: Number(json.counts.replies) || replies.length,
-            media: Number(json.counts.media) || media.length,
-            total: Number(json.counts.total) || posts.length,
-          }
-        : {
-            posts: posts.filter((p) => !p.replyTo && !p.signal).length,
-            setups: setups.length,
-            replies: replies.length,
-            media: media.length,
-            total: posts.length,
-          };
-    return {
-      posts,
-      setups,
-      replies,
-      media,
-      counts,
-    };
+    const counts = json.counts && typeof json.counts === 'object'
+      ? {
+          posts: Number(json.counts.posts) || posts.length,
+          replies: Number(json.counts.replies) || replies.length,
+          media: Number(json.counts.media) || media.length,
+          total: Number(json.counts.total) || posts.length + replies.length,
+        }
+      : { posts: posts.length, replies: replies.length, media: media.length, total: posts.length + replies.length };
+    return { posts, replies, media, counts };
   } catch {
     return { ...empty, error: 'Gagal terhubung ke server.' };
   }

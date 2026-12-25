@@ -29,9 +29,6 @@ export interface PublicUserProfile {
   joinedAt: string;
   messageCount: number;
   isVerified: boolean;
-  followersCount?: number;
-  followingCount?: number;
-  isFollowing?: boolean;
 }
 
 export interface DmThreadSummary {

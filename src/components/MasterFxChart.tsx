@@ -3763,7 +3763,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         if (toolId === 'signpost') {
           const postCol = stroke.color || '#131722';
-          const txt = stroke.labelText?.trim() || 'Tanda Petunjuk';
+          const txt = `${annCfg.pinEmoji && annCfg.emoji ? `${annCfg.emoji} ` : ''}${stroke.labelText?.trim() || 'Tanda Petunjuk'}`;
           const fz = stroke.fontSize ?? 9.5;
           const timeAxisInset = bottomOverlayInsetRef.current > 0 ? bottomOverlayInsetRef.current + 26 : 26;
           const plotBottomY = Math.max(cy + 16, chartDrawHeight - timeAxisInset);
