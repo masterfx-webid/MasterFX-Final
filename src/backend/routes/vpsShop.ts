@@ -13,6 +13,8 @@ import type {
   VpsCatalogTemplate,
   VpsConnectionDetails,
   VpsOrderStatus,
+  VpsPowerAction,
+  VpsResourceRange,
   VpsShopAdminConfig,
   VpsShopCatalogResponse,
   VpsShopOrder,
@@ -1293,6 +1295,7 @@ function mapTokenKodingVpsObject(raw: any): VpsConnectionDetails | null {
   const ports: number[] = Array.isArray(raw.ports)
     ? raw.ports.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n) && n > 0)
     : [];
+  // Intentionally omit wholesale `price_idr`, reseller balance, and billing details.
   return {
     vpsId: String(raw.id),
     vpsStatus: String(raw.status || 'preparing'),
@@ -1303,6 +1306,7 @@ function mapTokenKodingVpsObject(raw: any): VpsConnectionDetails | null {
     region: typeof raw.region === 'string' ? raw.region : null,
     sshPort: Number.isFinite(Number(raw.ssh_port)) ? Number(raw.ssh_port) : null,
     ports,
+    sharedPorts: typeof raw.shared_ports === 'boolean' ? raw.shared_ports : undefined,
     sshCommand: typeof raw.ssh_command === 'string' ? raw.ssh_command : null,
     sshCommandIpv6: typeof raw.ssh_command_ipv6 === 'string' ? raw.ssh_command_ipv6 : null,
     loginUser: typeof raw.login_user === 'string' ? raw.login_user : null,
@@ -1314,6 +1318,13 @@ function mapTokenKodingVpsObject(raw: any): VpsConnectionDetails | null {
       typeof raw.subscription?.current_period_end === 'string'
         ? raw.subscription.current_period_end
         : null,
+    privateNetwork: typeof raw.private_network === 'boolean' ? raw.private_network : undefined,
+    privateIp: typeof raw.private_ip === 'string' ? raw.private_ip : null,
+    extraDiskGb: Number.isFinite(Number(raw.extra_disk_gb)) ? Number(raw.extra_disk_gb) : undefined,
+    totalDiskGb: Number.isFinite(Number(raw.total_disk_gb)) ? Number(raw.total_disk_gb) : undefined,
+    template: typeof raw.template === 'string' ? raw.template : null,
+    deleteAfter: typeof raw.delete_after === 'string' ? raw.delete_after : null,
+    osFamily: typeof raw.os_family === 'string' ? raw.os_family : null,
   };
 }
 
@@ -2413,15 +2424,27 @@ export async function handleVpsShopRefreshVps(
   return shopJson(req, { status: 'success', data: { order: serializeOrderForClient(order, env) } });
 }
 
-function pickBestAgentPort(sshPort: number, ports: number[] | undefined, requested?: unknown): number {
+function pickBestAgentPort(
+  sshPort: number,
+  ports: number[] | undefined,
+  requested?: unknown,
+  sharedPorts?: boolean
+): number {
   const reqPort = Number(requested);
   if (Number.isInteger(reqPort) && reqPort >= 1024 && reqPort <= 65535 && reqPort !== sshPort) {
     return reqPort;
   }
-  if (Array.isArray(ports)) {
-    const candidate = ports.find(
-      (p) => Number.isInteger(p) && p >= 1024 && p <= 65535 && p !== sshPort
-    );
+  if (sharedPorts !== false && Array.isArray(ports) && ports.length > 0) {
+    const valid = ports
+      .map((p) => Math.round(Number(p)))
+      .filter((p) => Number.isInteger(p) && p >= 1024 && p <= 65535);
+    // TokenKoding returns `ports` as [start, end] inclusive range when shared_ports is true.
+    if (valid.length === 2 && valid[0] < valid[1] && valid[1] - valid[0] <= 500) {
+      for (let p = valid[0]; p <= valid[1]; p++) {
+        if (p !== sshPort) return p;
+      }
+    }
+    const candidate = valid.find((p) => p !== sshPort);
     if (candidate) return candidate;
   }
   return 3847;
@@ -2496,7 +2519,7 @@ export async function handleVpsShopConnectOrder(
       );
     }
   }
-  const agentPort = pickBestAgentPort(sshPort, order.vps.ports, body.agentPort);
+  const agentPort = pickBestAgentPort(sshPort, order.vps.ports, body.agentPort, order.vps.sharedPorts);
 
   const rawPeriodEndMs = order.vps.currentPeriodEnd ? Date.parse(order.vps.currentPeriodEnd) : NaN;
   const derivedExpiresAtMs = Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > Date.now()
@@ -2577,6 +2600,967 @@ export async function handleVpsShopConnectOrder(
       order: serializeOrderForClient(order, env),
     },
   });
+}
+
+// ==================== VPS LIFECYCLE MANAGEMENT HANDLERS ====================
+
+const DOMAIN_NAME_RE =
+  /^(?=.{3,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const SAFE_SSH_KEY_RE = /^(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-nistp(?:256|384|521)|sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\s+[A-Za-z0-9+/=]{20,}(?:\s+[^\r\n]*)?$/;
+const VALID_POWER_ACTIONS = new Set<VpsPowerAction>(['start', 'stop', 'reboot', 'poweroff']);
+const VALID_RESOURCE_RANGES = new Set<VpsResourceRange>(['1h', '24h', '7d', '30d']);
+const VALID_SMTP_KINDS = new Set(['transaksional', 'newsletter', 'server_email']);
+
+interface OwnedVpsContext {
+  user: AuthUser;
+  isAdmin: boolean;
+  order: StoredVpsShopOrder;
+  vpsId: string;
+  tkApiKey: string;
+}
+
+async function loadOwnedVpsOrder(
+  req: Request,
+  orderId: string,
+  env: Env | undefined,
+  options: { requireMutationTrust: boolean }
+): Promise<OwnedVpsContext | Response> {
+  const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
+  if (!auth) {
+    if (transientError) {
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    }
+    return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
+  }
+  if (options.requireMutationTrust && !isTrustedMutationRequest(req, auth.source)) {
+    return shopError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
+  }
+  await ensureStateLoaded(env);
+  let order: StoredVpsShopOrder | null = null;
+  try {
+    order = await findOrderByIdFromDb(orderId, env);
+  } catch {
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+  }
+  if (!order) return shopError(req, 'Pesanan VPS tidak ditemukan.', 404);
+  const admin = isAdminRole(auth.user.role);
+  if (order.userId !== auth.user.id && !admin) {
+    return shopError(req, 'Akses ditolak.', 403);
+  }
+  if (!order.vps?.vpsId) {
+    return shopError(req, 'Server VPS belum tersedia untuk dikelola.', 409);
+  }
+  const tk = getEffectiveTokenKodingKey(env);
+  if (!tk.value) {
+    return shopError(req, 'Layanan penyedia VPS belum dikonfigurasi di server.', 503);
+  }
+  return {
+    user: auth.user,
+    isAdmin: admin,
+    order,
+    vpsId: order.vps.vpsId,
+    tkApiKey: tk.value,
+  };
+}
+
+function mapTokenKodingErrorMessage(status: number, json: any, fallback: string): string {
+  const code = String(json?.code || json?.error || '').trim();
+  const map: Record<string, string> = {
+    insufficient_scope: 'API Key penyedia belum memiliki izin kelola VPS.',
+    agent_key_mcp_only: 'API Key penyedia tidak valid untuk REST API.',
+    not_found: 'Server VPS tidak ditemukan di provider.',
+    invalid_state: 'Aksi tidak dapat dijalankan pada status VPS saat ini.',
+    vps_paused: 'VPS sedang dijeda. Hubungi admin untuk informasi lebih lanjut.',
+    dns_not_ready: 'DNS domain belum mengarah ke IP publik VPS. Tunggu propagasi DNS lalu coba lagi.',
+    txt_not_ready: 'Record TXT verifikasi belum terdeteksi pada DNS domain.',
+    domain_limit_reached: 'Batas jumlah domain untuk VPS ini sudah tercapai.',
+    domain_exists: 'Domain sudah terdaftar pada VPS.',
+    invalid_domain: 'Format domain tidak valid.',
+    invalid_port: 'Port harus antara 80 sampai 65535.',
+    invalid_name: 'Nama VPS tidak valid (3–32 karakter huruf kecil, angka, tanda hubung).',
+    name_taken: 'Nama VPS sudah dipakai. Gunakan nama lain.',
+    rate_limited: 'Terlalu banyak permintaan. Coba kembali beberapa saat lagi.',
+  };
+  if (map[code]) return map[code];
+  const rawMsg = sanitizeText(json?.message || json?.error, 220);
+  if (rawMsg && !/sk_|tk_|bearer|api.?key|saldo|balance/i.test(rawMsg)) {
+    return rawMsg;
+  }
+  if (status === 404) return 'Data tidak ditemukan di provider.';
+  if (status === 409) return 'Status VPS saat ini belum mendukung aksi tersebut.';
+  if (status === 429) return 'Terlalu banyak permintaan. Silakan tunggu sebentar.';
+  return fallback;
+}
+
+async function callTokenKodingVpsApi(
+  tkApiKey: string,
+  subPath: string,
+  options: {
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+    body?: unknown;
+    timeoutMs?: number;
+  }
+): Promise<{ ok: boolean; status: number; json: any }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs || TOKENKODING_TIMEOUT_MS);
+  try {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${tkApiKey}`,
+      Accept: 'application/json',
+      'User-Agent': 'MasterFX-VPS-Shop/1.0',
+    };
+    let bodyStr: string | undefined;
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      bodyStr = JSON.stringify(options.body);
+    }
+    const res = await fetch(`${TOKENKODING_API_BASE}${subPath}`, {
+      method: options.method,
+      headers,
+      body: bodyStr,
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    return { ok: res.ok, status: res.status, json };
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: err?.name === 'AbortError' ? 504 : 502,
+      json: {
+        message:
+          err?.name === 'AbortError'
+            ? 'Koneksi ke server provider melebihi batas waktu.'
+            : 'Gagal menghubungi server provider VPS.',
+      },
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function applyVpsDetailToOrder(
+  order: StoredVpsShopOrder,
+  raw: any,
+  env?: Env
+): Promise<boolean> {
+  const vpsObj = mapTokenKodingVpsObject(raw);
+  if (!vpsObj) return false;
+  order.vps = vpsObj;
+  if (typeof raw?.name === 'string' && VPS_NAME_RE.test(raw.name)) {
+    order.vpsName = raw.name;
+  }
+  if (typeof raw?.os === 'string' && raw.os.trim()) {
+    order.osKey = raw.os.trim();
+  }
+  if (vpsObj.vpsStatus === 'running' || vpsObj.vpsStatus === 'stopped' || vpsObj.vpsStatus === 'paused') {
+    order.status = 'RUNNING';
+  } else if (vpsObj.vpsStatus === 'preparing' || vpsObj.vpsStatus === 'creating') {
+    order.status = 'PREPARING';
+  } else if (vpsObj.vpsStatus === 'error') {
+    order.status = 'PROVISION_FAILED';
+    order.provisionError = vpsObj.lastError || 'VPS mengalami error di provider.';
+  }
+  order.updatedAt = new Date().toISOString();
+  await persistOrder(order, env).catch(() => {});
+  return true;
+}
+
+function parseValidatedDomainParam(raw: string): string | null {
+  const d = String(raw || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!DOMAIN_NAME_RE.test(d)) return null;
+  return d;
+}
+
+function parseValidatedWebPort(raw: unknown): number | null {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 80 || n > 65535) return null;
+  return n;
+}
+
+// POST /api/vps-shop/orders/:id/power
+export async function handleVpsShopPowerAction(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const body = (await req.json().catch(() => null)) as { action?: unknown } | null;
+  const action = String(body?.action || '').trim().toLowerCase() as VpsPowerAction;
+  if (!VALID_POWER_ACTIONS.has(action)) {
+    return shopError(req, 'Aksi daya tidak valid. Gunakan start, stop, reboot, atau poweroff.', 400);
+  }
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/${action}`,
+    { method: 'POST', timeoutMs: 35_000 }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal menjalankan aksi daya VPS.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  const updated = await applyVpsDetailToOrder(ctx.order, upstream.json?.data || upstream.json, env);
+  if (!updated) {
+    await refreshTokenKodingVpsDetails(ctx.order, env);
+  }
+
+  await logAudit(env, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    action: `vps_shop.vps.power.${action}`,
+    targetType: 'vps_order',
+    targetId: ctx.order.id,
+    details: { vpsId: ctx.vpsId, vpsStatus: ctx.order.vps?.vpsStatus || null },
+    ipAddress: getClientIp(req),
+  });
+
+  return shopJson(req, {
+    status: 'success',
+    data: { action, order: serializeOrderForClient(ctx.order, env) },
+  });
+}
+
+// PATCH /api/vps-shop/orders/:id/rename
+export async function handleVpsShopRenameVps(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const body = (await req.json().catch(() => null)) as { name?: unknown } | null;
+  const nextName = String(body?.name || '').trim().toLowerCase();
+  if (!VPS_NAME_RE.test(nextName)) {
+    return shopError(
+      req,
+      'Nama VPS harus 3–32 karakter (huruf kecil, angka, tanda hubung -).',
+      400
+    );
+  }
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}`,
+    { method: 'PATCH', body: { name: nextName } }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal mengubah nama VPS.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  ctx.order.vpsName = nextName;
+  const updated = await applyVpsDetailToOrder(ctx.order, upstream.json?.data || upstream.json, env);
+  if (!updated) {
+    ctx.order.updatedAt = new Date().toISOString();
+    await persistOrder(ctx.order, env).catch(() => {});
+  }
+
+  return shopJson(req, {
+    status: 'success',
+    data: { order: serializeOrderForClient(ctx.order, env) },
+  });
+}
+
+// POST /api/vps-shop/orders/:id/password
+export async function handleVpsShopResetPassword(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const body = (await req.json().catch(() => null)) as { password?: unknown } | null;
+  const password = typeof body?.password === 'string' ? body.password : '';
+  const pwErr = validateVpsPassword(password);
+  if (pwErr) return shopError(req, pwErr, 400);
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/password`,
+    { method: 'POST', body: { password }, timeoutMs: 30_000 }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal mengganti password root VPS.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  // Never keep old saved password once rotated
+  if (ctx.order.passwordEnc) {
+    ctx.order.passwordEnc = null;
+    ctx.order.updatedAt = new Date().toISOString();
+    await persistOrder(ctx.order, env).catch(() => {});
+  }
+
+  await logAudit(env, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    action: 'vps_shop.vps.password_reset',
+    targetType: 'vps_order',
+    targetId: ctx.order.id,
+    details: { vpsId: ctx.vpsId },
+    ipAddress: getClientIp(req),
+  });
+
+  return shopJson(req, {
+    status: 'success',
+    data: { ok: true, message: 'Password root VPS berhasil diperbarui.' },
+  });
+}
+
+// POST /api/vps-shop/orders/:id/reinstall
+export async function handleVpsShopReinstallVps(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const body = (await req.json().catch(() => null)) as Record<string, any> | null;
+  if (!body || body.confirmWipe !== true) {
+    return shopError(
+      req,
+      'Centang konfirmasi penghapusan seluruh data disk sebelum install ulang OS.',
+      400
+    );
+  }
+
+  const os = String(body.os || '').trim();
+  if (!/^[a-z0-9][a-z0-9._-]{1,40}$/i.test(os)) {
+    return shopError(req, 'Pilihan sistem operasi tidak valid.', 400);
+  }
+
+  const password = typeof body.password === 'string' ? body.password : '';
+  const sshKey = typeof body.sshKey === 'string' ? body.sshKey.trim() : '';
+  if (!password && !sshKey) {
+    return shopError(req, 'Isi password root baru atau SSH public key untuk install ulang OS.', 400);
+  }
+  if (password) {
+    const pwErr = validateVpsPassword(password);
+    if (pwErr) return shopError(req, pwErr, 400);
+  }
+  if (sshKey) {
+    if (sshKey.length > 2000 || !SAFE_SSH_KEY_RE.test(sshKey)) {
+      return shopError(req, 'Format SSH public key tidak valid.', 400);
+    }
+  }
+
+  const payload: Record<string, unknown> = { os };
+  if (password) payload.password = password;
+  if (sshKey) payload.ssh_key = sshKey;
+  if (typeof body.template === 'string' && body.template.trim()) {
+    const tpl = body.template.trim();
+    if (!/^[a-z0-9][a-z0-9._-]{1,29}$/i.test(tpl)) {
+      return shopError(req, 'Template aplikasi tidak valid.', 400);
+    }
+    payload.template = tpl;
+    payload.template_agreed = Boolean(body.templateAgreed);
+  }
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/reinstall`,
+    { method: 'POST', body: payload, timeoutMs: 60_000 }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal menjalankan install ulang OS.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  ctx.order.passwordEnc = null;
+  ctx.order.osKey = os;
+  ctx.order.templateKey = typeof payload.template === 'string' ? payload.template : null;
+  const updated = await applyVpsDetailToOrder(ctx.order, upstream.json?.data || upstream.json, env);
+  if (!updated) {
+    ctx.order.status = 'PREPARING';
+    ctx.order.updatedAt = new Date().toISOString();
+    await persistOrder(ctx.order, env).catch(() => {});
+  }
+
+  await logAudit(env, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    action: 'vps_shop.vps.reinstall',
+    targetType: 'vps_order',
+    targetId: ctx.order.id,
+    details: { vpsId: ctx.vpsId, os, template: payload.template || null },
+    ipAddress: getClientIp(req),
+  });
+
+  return shopJson(req, {
+    status: 'success',
+    data: { order: serializeOrderForClient(ctx.order, env) },
+  });
+}
+
+// GET /api/vps-shop/orders/:id/panel-login
+export async function handleVpsShopGetPanelLogin(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: false });
+  if (ctx instanceof Response) return ctx;
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/panel-login`,
+    { method: 'GET' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Info login panel belum tersedia.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  const data = upstream.json?.data || upstream.json || {};
+  return shopJson(req, {
+    status: 'success',
+    data: {
+      file: typeof data.file === 'string' ? data.file : '',
+      text: typeof data.text === 'string' ? data.text : '',
+    },
+  });
+}
+
+// GET /api/vps-shop/orders/:id/resources?range=1h|24h|7d|30d
+export async function handleVpsShopGetResources(
+  req: Request,
+  orderId: string,
+  url: URL,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: false });
+  if (ctx instanceof Response) return ctx;
+
+  const rawRange = String(url.searchParams.get('range') || '24h').trim();
+  const range = VALID_RESOURCE_RANGES.has(rawRange as VpsResourceRange)
+    ? (rawRange as VpsResourceRange)
+    : '24h';
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/resources?range=${encodeURIComponent(range)}`,
+    { method: 'GET' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal memuat metrik pemakaian VPS.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  const data = upstream.json?.data || upstream.json || {};
+  return shopJson(req, { status: 'success', data });
+}
+
+// GET /api/vps-shop/orders/:id/events
+export async function handleVpsShopGetEvents(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: false });
+  if (ctx instanceof Response) return ctx;
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/events`,
+    { method: 'GET' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal memuat riwayat aktivitas VPS.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  const rawEvents = Array.isArray(upstream.json?.data) ? upstream.json.data : [];
+  const events = rawEvents.slice(0, 100).map((ev: any) => ({
+    type: String(ev?.type || 'unknown'),
+    actor: String(ev?.actor || 'system'),
+    detail: ev?.detail && typeof ev.detail === 'object' ? ev.detail : undefined,
+    at: String(ev?.at || ''),
+  }));
+
+  return shopJson(req, { status: 'success', data: { events } });
+}
+
+// GET /api/vps-shop/orders/:id/alerts
+export async function handleVpsShopGetAlerts(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: false });
+  if (ctx instanceof Response) return ctx;
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/alerts`,
+    { method: 'GET' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal memuat pengaturan peringatan VPS.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  const data = upstream.json?.data || upstream.json || {};
+  return shopJson(req, { status: 'success', data });
+}
+
+// PUT /api/vps-shop/orders/:id/alerts
+export async function handleVpsShopUpdateAlerts(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const body = (await req.json().catch(() => null)) as Record<string, any> | null;
+  if (!body || typeof body !== 'object') {
+    return shopError(req, 'Format JSON peringatan tidak valid.', 400);
+  }
+
+  const payload = {
+    enabled: Boolean(body.enabled),
+    on_down: Boolean(body.on_down),
+    on_disk: Boolean(body.on_disk),
+    on_cpu: Boolean(body.on_cpu),
+    on_ram: Boolean(body.on_ram),
+    via_email: Boolean(body.via_email),
+    via_telegram: Boolean(body.via_telegram),
+  };
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/alerts`,
+    { method: 'PUT', body: payload }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal menyimpan pengaturan peringatan VPS.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  const data = upstream.json?.data || upstream.json || payload;
+  return shopJson(req, { status: 'success', data });
+}
+
+// GET /api/vps-shop/orders/:id/domains
+export async function handleVpsShopGetDomains(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: false });
+  if (ctx instanceof Response) return ctx;
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/domains`,
+    { method: 'GET' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal memuat daftar domain VPS.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
+}
+
+// POST /api/vps-shop/orders/:id/domains
+export async function handleVpsShopAddDomain(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const body = (await req.json().catch(() => null)) as Record<string, any> | null;
+  const domain = parseValidatedDomainParam(String(body?.domain || ''));
+  if (!domain) {
+    return shopError(req, 'Format nama domain tidak valid (contoh: app.domainku.com).', 400);
+  }
+  const port = body?.port !== undefined ? parseValidatedWebPort(body.port) : 80;
+  if (!port) {
+    return shopError(req, 'Port target domain harus antara 80 sampai 65535.', 400);
+  }
+  const tujuan = body?.tujuan === 'panel' ? 'panel' : 'situs';
+  const tunggu_dns = Boolean(body?.tunggu_dns);
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/domains`,
+    { method: 'POST', body: { domain, port, tujuan, tunggu_dns }, timeoutMs: 45_000 }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal menambahkan domain VPS.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
+}
+
+// PATCH /api/vps-shop/orders/:id/domains/:domain
+export async function handleVpsShopUpdateDomainPort(
+  req: Request,
+  orderId: string,
+  rawDomain: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const domain = parseValidatedDomainParam(rawDomain);
+  if (!domain) return shopError(req, 'Format domain tidak valid.', 400);
+
+  const body = (await req.json().catch(() => null)) as { port?: unknown } | null;
+  const port = parseValidatedWebPort(body?.port);
+  if (!port) return shopError(req, 'Port harus antara 80 sampai 65535.', 400);
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/domains/${encodeURIComponent(domain)}`,
+    { method: 'PATCH', body: { port } }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal mengubah port domain.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
+}
+
+// DELETE /api/vps-shop/orders/:id/domains/:domain
+export async function handleVpsShopDeleteDomain(
+  req: Request,
+  orderId: string,
+  rawDomain: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const domain = parseValidatedDomainParam(rawDomain);
+  if (!domain) return shopError(req, 'Format domain tidak valid.', 400);
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/domains/${encodeURIComponent(domain)}`,
+    { method: 'DELETE' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal menghapus domain.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
+}
+
+// POST /api/vps-shop/orders/:id/subdomain
+export async function handleVpsShopEnableSubdomain(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/subdomain`,
+    { method: 'POST' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal mengaktifkan subdomain sementara.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
+}
+
+// PATCH /api/vps-shop/orders/:id/subdomain
+export async function handleVpsShopUpdateSubdomainPort(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const body = (await req.json().catch(() => null)) as { port?: unknown } | null;
+  const port = parseValidatedWebPort(body?.port);
+  if (!port) return shopError(req, 'Port subdomain harus antara 80 sampai 65535.', 400);
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/subdomain`,
+    { method: 'PATCH', body: { port } }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal mengubah port subdomain.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
+}
+
+// DELETE /api/vps-shop/orders/:id/subdomain
+export async function handleVpsShopDisableSubdomain(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/subdomain`,
+    { method: 'DELETE' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal menonaktifkan subdomain sementara.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
+}
+
+function sanitizePrivateNetworkResponse(raw: any, isAdmin: boolean) {
+  const data = raw?.data || raw || {};
+  const result: Record<string, any> = {
+    enabled: Boolean(data.enabled),
+    private_ip: typeof data.private_ip === 'string' ? data.private_ip : null,
+  };
+  // Never expose reseller-wide `peers` (other users' VPS names/IPs) to regular users.
+  if (isAdmin && Array.isArray(data.peers)) {
+    result.peers = data.peers;
+  }
+  return result;
+}
+
+// GET /api/vps-shop/orders/:id/private-network
+export async function handleVpsShopGetPrivateNetwork(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: false });
+  if (ctx instanceof Response) return ctx;
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/private-network`,
+    { method: 'GET' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal memuat status jaringan privat.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, {
+    status: 'success',
+    data: sanitizePrivateNetworkResponse(upstream.json, ctx.isAdmin),
+  });
+}
+
+// PUT /api/vps-shop/orders/:id/private-network
+export async function handleVpsShopUpdatePrivateNetwork(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const body = (await req.json().catch(() => null)) as { enabled?: unknown } | null;
+  if (!body || typeof body.enabled !== 'boolean') {
+    return shopError(req, 'Parameter enabled harus berupa boolean.', 400);
+  }
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/private-network`,
+    { method: 'PUT', body: { enabled: body.enabled } }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal memperbarui jaringan privat.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  const clean = sanitizePrivateNetworkResponse(upstream.json, ctx.isAdmin);
+  if (ctx.order.vps) {
+    ctx.order.vps.privateNetwork = clean.enabled;
+    ctx.order.vps.privateIp = clean.private_ip;
+    ctx.order.updatedAt = new Date().toISOString();
+    await persistOrder(ctx.order, env).catch(() => {});
+  }
+
+  return shopJson(req, { status: 'success', data: clean });
+}
+
+// GET /api/vps-shop/orders/:id/smtp
+export async function handleVpsShopGetSmtp(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: false });
+  if (ctx instanceof Response) return ctx;
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/smtp`,
+    { method: 'GET' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal memuat status port 25 / SMTP.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
+}
+
+// POST /api/vps-shop/orders/:id/smtp
+export async function handleVpsShopRequestSmtp(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const body = (await req.json().catch(() => null)) as Record<string, any> | null;
+  const senderDomain = parseValidatedDomainParam(String(body?.sender_domain || ''));
+  if (!senderDomain) {
+    return shopError(req, 'Domain pengirim email tidak valid.', 400);
+  }
+  const mailKind = String(body?.mail_kind || '').trim();
+  if (!VALID_SMTP_KINDS.has(mailKind)) {
+    return shopError(req, 'Jenis email tidak valid.', 400);
+  }
+  const volumePerDay = Math.round(Number(body?.volume_per_day));
+  if (!Number.isInteger(volumePerDay) || volumePerDay < 1 || volumePerDay > 1_000_000) {
+    return shopError(req, 'Perkiraan volume email per hari harus 1–1.000.000.', 400);
+  }
+  if (body?.agree !== true) {
+    return shopError(req, 'Centang persetujuan aturan anti-spam terlebih dahulu.', 400);
+  }
+  const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 1000) : '';
+
+  const payload: Record<string, unknown> = {
+    sender_domain: senderDomain,
+    mail_kind: mailKind,
+    volume_per_day: volumePerDay,
+    agree: true,
+  };
+  if (note) payload.note = note;
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/smtp`,
+    { method: 'POST', body: payload }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal mengajukan pembukaan port 25 / SMTP.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
+}
+
+// DELETE /api/vps-shop/orders/:id/smtp
+export async function handleVpsShopCancelSmtp(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const upstream = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/smtp`,
+    { method: 'DELETE' }
+  );
+  if (!upstream.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(upstream.status, upstream.json, 'Gagal membatalkan pengajuan SMTP.'),
+      upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+    );
+  }
+
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
 }
 
 // ==================== ADMIN HANDLERS ====================

@@ -134,6 +134,7 @@ export interface VpsConnectionDetails {
   region: string | null;
   sshPort: number | null;
   ports: number[];
+  sharedPorts?: boolean;
   sshCommand: string | null;
   sshCommandIpv6: string | null;
   loginUser: string | null;
@@ -142,6 +143,164 @@ export interface VpsConnectionDetails {
   lastError: string | null;
   readyAt: string | null;
   currentPeriodEnd: string | null;
+  privateNetwork?: boolean;
+  privateIp?: string | null;
+  extraDiskGb?: number;
+  totalDiskGb?: number;
+  template?: string | null;
+  deleteAfter?: string | null;
+  osFamily?: string | null;
+}
+
+export type VpsPowerAction = 'start' | 'stop' | 'reboot' | 'poweroff';
+export type VpsResourceRange = '1h' | '24h' | '7d' | '30d';
+
+export interface VpsResourcesResponse {
+  kind?: string;
+  range: string;
+  step_s: number;
+  from: number;
+  to: number;
+  t: number[];
+  cpu_avg: Array<number | null>;
+  ram_avg: Array<number | null>;
+  disk: Array<number | null>;
+  net_rx_bps: Array<number | null>;
+  net_tx_bps: Array<number | null>;
+  totals?: Record<string, any> | null;
+  latest?: Record<string, any> | null;
+}
+
+export interface VpsEventItem {
+  type: string;
+  actor: string;
+  detail?: Record<string, any>;
+  at: string;
+}
+
+export interface VpsAlertsUpdateInput {
+  enabled: boolean;
+  on_down: boolean;
+  on_disk: boolean;
+  on_cpu: boolean;
+  on_ram: boolean;
+  via_email: boolean;
+  via_telegram: boolean;
+}
+
+export interface VpsAlertsConfig extends VpsAlertsUpdateInput {
+  active?: Array<{
+    kind: 'down' | 'disk' | 'cpu' | 'ram' | string;
+    since: string;
+  }>;
+  telegram?: Record<string, any> | null;
+}
+
+export interface VpsDomainEntry {
+  domain: string;
+  port: number;
+  created_at: string;
+  a_record_now?: string | null;
+  a_record_saran?: string | null;
+}
+
+export interface VpsPendingDomainEntry {
+  domain: string;
+  port: number;
+  tujuan: 'situs' | 'panel' | string;
+  status: 'menunggu_dns' | 'menunggu_txt' | 'menunggu' | 'berhenti' | string;
+  pesan?: string | null;
+  dibuat: string;
+  dicek_terakhir?: string | null;
+  cek_berikutnya?: string | null;
+  percobaan?: number;
+}
+
+export interface VpsDomainListResponse {
+  panel?: Record<string, any> | null;
+  subdomain: string | null;
+  subdomain_zone?: string;
+  subdomain_port?: number;
+  public_ip: string | null;
+  txt_name?: string;
+  txt_value?: string;
+  max?: number | null;
+  domains: VpsDomainEntry[];
+  menunggu: VpsPendingDomainEntry[];
+}
+
+export interface VpsDomainAddInput {
+  domain: string;
+  port?: number;
+  tujuan?: 'situs' | 'panel';
+  tunggu_dns?: boolean;
+}
+
+export interface VpsDomainAddResponse extends VpsDomainListResponse {
+  hasil?: {
+    domain: string;
+    status: 'terpasang' | 'menunggu' | string;
+    code?: string;
+    message?: string;
+  };
+}
+
+export interface VpsPrivateNetworkPeer {
+  id: string;
+  name: string;
+  private_ip: string | null;
+  os?: string;
+  enabled: boolean;
+  connected: boolean;
+}
+
+export interface VpsPrivateNetworkResponse {
+  enabled: boolean;
+  private_ip: string | null;
+  peers?: VpsPrivateNetworkPeer[];
+}
+
+export interface VpsSmtpInfoResponse {
+  status: 'tertutup' | 'menunggu' | 'terbuka' | string;
+  eligible: boolean;
+  reason?: string | null;
+  reapply_after?: string | null;
+  request?: {
+    id: string;
+    status: 'pending' | 'approved' | 'rejected' | 'revoked' | 'canceled' | string;
+    sender_domain: string;
+    mail_kind: string;
+    volume_per_day: number;
+    note?: string | null;
+    created_at: string;
+    decided_at?: string | null;
+    decision_note?: string | null;
+    level?: number | null;
+  } | null;
+  agreement?: string;
+  mail_kinds?: Array<{ key: string; label: string }>;
+}
+
+export interface VpsSmtpRequestInput {
+  sender_domain: string;
+  mail_kind: 'transaksional' | 'newsletter' | 'server_email';
+  volume_per_day: number;
+  note?: string;
+  agree: true;
+}
+
+export interface VpsPanelLoginResponse {
+  file: string;
+  text: string;
+}
+
+export interface VpsReinstallInput {
+  os: string;
+  password?: string;
+  sshKey?: string;
+  template?: string;
+  templateAgreed?: boolean;
+  confirmWipe: true;
 }
 
 export interface VpsShopOrder {
