@@ -135,6 +135,7 @@ export interface VpsConnectionDetails {
   sshPort: number | null;
   ports: number[];
   sharedPorts?: boolean;
+  dedicatedIpv4?: string[];
   sshCommand: string | null;
   sshCommandIpv6: string | null;
   loginUser: string | null;

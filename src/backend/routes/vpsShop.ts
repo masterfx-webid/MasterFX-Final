@@ -1295,6 +1295,11 @@ function mapTokenKodingVpsObject(raw: any): VpsConnectionDetails | null {
   const ports: number[] = Array.isArray(raw.ports)
     ? raw.ports.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n) && n > 0)
     : [];
+  const dedicatedIpv4: string[] = Array.isArray(raw.ipv4?.addresses)
+    ? raw.ipv4.addresses
+        .map((a: any) => (typeof a === 'string' ? a : typeof a?.ip === 'string' ? a.ip : ''))
+        .filter((ip: string) => Boolean(ip))
+    : [];
   // Intentionally omit wholesale `price_idr`, reseller balance, and billing details.
   return {
     vpsId: String(raw.id),
@@ -1306,7 +1311,13 @@ function mapTokenKodingVpsObject(raw: any): VpsConnectionDetails | null {
     region: typeof raw.region === 'string' ? raw.region : null,
     sshPort: Number.isFinite(Number(raw.ssh_port)) ? Number(raw.ssh_port) : null,
     ports,
-    sharedPorts: typeof raw.shared_ports === 'boolean' ? raw.shared_ports : undefined,
+    sharedPorts:
+      typeof raw.shared_ports === 'boolean'
+        ? raw.shared_ports
+        : dedicatedIpv4.length > 0
+          ? false
+          : undefined,
+    dedicatedIpv4: dedicatedIpv4.length > 0 ? dedicatedIpv4 : undefined,
     sshCommand: typeof raw.ssh_command === 'string' ? raw.ssh_command : null,
     sshCommandIpv6: typeof raw.ssh_command_ipv6 === 'string' ? raw.ssh_command_ipv6 : null,
     loginUser: typeof raw.login_user === 'string' ? raw.login_user : null,
@@ -1540,11 +1551,17 @@ async function provisionOrderOnTokenKoding(
           order.status = 'PROVISION_FAILED';
           order.provisionError = 'Respons pembuatan VPS dari provider tidak lengkap.';
         }
-      } else if (res.status === 409 && json?.code === 'idempotency_in_progress') {
+      } else if (
+        res.status === 409 &&
+        (json?.error?.code === 'idempotency_in_progress' || json?.code === 'idempotency_in_progress')
+      ) {
         order.status = 'PROVISIONING';
         order.provisionError = 'Pembuatan VPS sedang diproses oleh provider. Coba segarkan beberapa saat lagi.';
       } else {
-        const code = String(json?.code || json?.error || '').trim();
+        const errObj = json?.error && typeof json.error === 'object' ? json.error : null;
+        const code = String(
+          errObj?.code || json?.code || (typeof json?.error === 'string' ? json.error : '')
+        ).trim();
         const msgMap: Record<string, string> = {
           insufficient_balance: 'Saldo reseller TokenKoding tidak mencukupi. Hubungi admin untuk memproses ulang.',
           out_of_stock: 'Stok paket VPS sedang habis di provider. Hubungi admin.',
@@ -1553,8 +1570,17 @@ async function provisionOrderOnTokenKoding(
           agent_key_mcp_only: 'API Key yang dipakai adalah key MCP, bukan REST API Key.',
           vps_create_failed: 'Pembuatan VM gagal di provider (saldo tidak terpotong). Admin dapat mencoba ulang.',
         };
+        const rawCandidate =
+          typeof errObj?.message === 'string'
+            ? errObj.message
+            : typeof json?.message === 'string'
+              ? json.message
+              : typeof json?.error === 'string'
+                ? json.error
+                : '';
         order.status = 'PROVISION_FAILED';
-        order.provisionError = msgMap[code] || sanitizeText(json?.message || json?.error, 240) || `Provider mengembalikan HTTP ${res.status}.`;
+        order.provisionError =
+          msgMap[code] || sanitizeText(rawCandidate, 240) || `Provider mengembalikan HTTP ${res.status}.`;
       }
     } catch (err: any) {
       order.status = 'PROVISION_FAILED';
@@ -2664,25 +2690,57 @@ async function loadOwnedVpsOrder(
 }
 
 function mapTokenKodingErrorMessage(status: number, json: any, fallback: string): string {
-  const code = String(json?.code || json?.error || '').trim();
+  // TokenKoding uses OpenAI-compatible errors: { error: { message, type, code, param } }
+  const errObj = json?.error && typeof json.error === 'object' ? json.error : null;
+  const code = String(
+    errObj?.code || json?.code || (typeof json?.error === 'string' ? json.error : '')
+  ).trim();
   const map: Record<string, string> = {
     insufficient_scope: 'API Key penyedia belum memiliki izin kelola VPS.',
     agent_key_mcp_only: 'API Key penyedia tidak valid untuk REST API.',
-    not_found: 'Server VPS tidak ditemukan di provider.',
+    not_found: 'Server VPS atau domain tidak ditemukan di provider.',
     invalid_state: 'Aksi tidak dapat dijalankan pada status VPS saat ini.',
     vps_paused: 'VPS sedang dijeda. Hubungi admin untuk informasi lebih lanjut.',
-    dns_not_ready: 'DNS domain belum mengarah ke IP publik VPS. Tunggu propagasi DNS lalu coba lagi.',
-    txt_not_ready: 'Record TXT verifikasi belum terdeteksi pada DNS domain.',
+    vps_preparing: 'VPS masih dalam persiapan awal. Tunggu hingga status Menyala.',
+    vps_not_ready: 'VPS belum siap atau sedang tidak dapat diubah.',
+    vps_not_running: 'Aksi ini membutuhkan VPS dalam kondisi menyala.',
+    account_suspended: 'Akses VPS ditangguhkan oleh provider.',
+    dns_not_ready: 'A record domain belum mengarah ke IP publik VPS. Tunggu propagasi DNS atau aktifkan antrean DNS otomatis.',
+    txt_not_ready: 'Record TXT verifikasi (_domain-verify) belum terdeteksi atau nilainya belum sesuai.',
     domain_limit_reached: 'Batas jumlah domain untuk VPS ini sudah tercapai.',
     domain_exists: 'Domain sudah terdaftar pada VPS.',
+    domain_taken: 'Domain sudah dipakai layanan TokenKoding lain.',
+    pending_limit: 'Antrean domain menunggu DNS sudah penuh (maks. 500 per VPS).',
+    platform_domain: 'Domain milik platform TokenKoding tidak dapat digunakan.',
     invalid_domain: 'Format domain tidak valid.',
-    invalid_port: 'Port harus antara 80 sampai 65535.',
-    invalid_name: 'Nama VPS tidak valid (3–32 karakter huruf kecil, angka, tanda hubung).',
+    invalid_port: 'Port tujuan domain harus antara 80 sampai 65535.',
+    no_panel: 'Tujuan "panel" hanya untuk VPS dengan template berpanel.',
+    panel_port_locked: 'Port domain panel terkunci otomatis ke port panel.',
+    slug_exhausted: 'Alamat subdomain sementara belum tersedia. Silakan coba lagi.',
+    smtp_not_eligible: 'Port 25 / SMTP hanya bisa diajukan oleh VPS dengan IPv4 Dedicated aktif.',
+    smtp_request_exists: 'Pengajuan pembukaan port 25 / SMTP masih menunggu peninjauan.',
+    invalid_mail_kind: 'Jenis email harus transaksional, newsletter, atau server_email.',
+    invalid_volume: 'Perkiraan volume email per hari harus antara 1–1.000.000.',
+    agreement_required: 'Centang persetujuan aturan anti-spam terlebih dahulu.',
+    invalid_name: 'Nama VPS tidak valid (1–40 karakter huruf, angka, spasi, titik, garis bawah/hubung).',
     name_taken: 'Nama VPS sudah dipakai. Gunakan nama lain.',
+    edge_failed: 'Pintu masuk domain mengalami gangguan. Coba lagi beberapa menit lagi.',
+    edge_unavailable: 'Layanan domain sementara tidak tersedia.',
+    vps_unreachable: 'Server VPS tidak dapat dihubungi. Coba lagi beberapa saat.',
+    vps_agent_error: 'Perintah ke server VPS gagal dijalankan. Coba lagi.',
+    vps_unavailable: 'Layanan VPS sementara tidak tersedia.',
     rate_limited: 'Terlalu banyak permintaan. Coba kembali beberapa saat lagi.',
   };
-  if (map[code]) return map[code];
-  const rawMsg = sanitizeText(json?.message || json?.error, 220);
+  if (code && map[code]) return map[code];
+  const rawCandidate =
+    typeof errObj?.message === 'string'
+      ? errObj.message
+      : typeof json?.message === 'string'
+        ? json.message
+        : typeof json?.error === 'string'
+          ? json.error
+          : '';
+  const rawMsg = sanitizeText(rawCandidate, 240);
   if (rawMsg && !/sk_|tk_|bearer|api.?key|saldo|balance/i.test(rawMsg)) {
     return rawMsg;
   }
@@ -3239,7 +3297,8 @@ export async function handleVpsShopAddDomain(
     );
   }
 
-  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} });
+  const responseStatus = upstream.status === 202 ? 202 : 200;
+  return shopJson(req, { status: 'success', data: upstream.json?.data || upstream.json || {} }, responseStatus);
 }
 
 // PATCH /api/vps-shop/orders/:id/domains/:domain
@@ -3671,13 +3730,24 @@ export async function handleAdminVpsShopTestTokenKoding(
     });
     const json = await res.json().catch(() => null);
     if (!res.ok) {
-      const code = String(json?.code || '').trim();
+      const errObj = json?.error && typeof json.error === 'object' ? json.error : null;
+      const code = String(
+        errObj?.code || json?.code || (typeof json?.error === 'string' ? json.error : '')
+      ).trim();
+      const rawCandidate =
+        typeof errObj?.message === 'string'
+          ? errObj.message
+          : typeof json?.message === 'string'
+            ? json.message
+            : typeof json?.error === 'string'
+              ? json.error
+              : '';
       const hint =
         code === 'insufficient_scope'
           ? 'API Key harus memiliki scope infra:manage.'
           : code === 'agent_key_mcp_only'
             ? 'Gunakan REST API Key biasa, bukan MCP Agent Key.'
-            : sanitizeText(json?.message || json?.error, 200) || `HTTP ${res.status}`;
+            : sanitizeText(rawCandidate, 200) || `HTTP ${res.status}`;
       return shopError(req, `Koneksi TokenKoding gagal: ${hint}`, 400);
     }
     const vpsList = Array.isArray(json?.data) ? json.data : [];

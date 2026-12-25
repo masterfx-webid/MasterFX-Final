@@ -15,6 +15,7 @@ import {
   Eye,
   EyeOff,
   Gauge,
+  Globe,
   HardDrive,
   KeyRound,
   Loader2,
@@ -36,6 +37,7 @@ import {
   vpsShopApi,
 } from '../services/vpsShopService';
 import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
+import { VpsNetworkTab } from './VpsNetworkTab';
 import type {
   VpsAlertsConfig,
   VpsAlertsUpdateInput,
@@ -62,7 +64,7 @@ export interface VpsOrderManagePanelProps {
   onBack: () => void;
 }
 
-type ManageTab = 'overview' | 'usage' | 'access' | 'activity';
+type ManageTab = 'overview' | 'usage' | 'network' | 'access' | 'activity';
 
 const VPS_NAME_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
 
@@ -648,6 +650,7 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
   const tabs: Array<{ id: ManageTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Ringkasan', icon: <Server className="w-3.5 h-3.5 shrink-0" /> },
     { id: 'usage', label: 'Pemakaian', icon: <Gauge className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'network', label: 'Jaringan', icon: <Globe className="w-3.5 h-3.5 shrink-0" /> },
     { id: 'access', label: 'Akses', icon: <KeyRound className="w-3.5 h-3.5 shrink-0" /> },
     { id: 'activity', label: 'Aktivitas', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
   ];
@@ -975,9 +978,9 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
           </div>
         )}
 
-        {/* Symmetrical 4-Tab Bar */}
+        {/* Responsive 5-Tab Bar */}
         <div className="border-b border-neutral-200 dark:border-[#2a2e39] -mx-4 px-2 sm:-mx-5 sm:px-5">
-          <div className="grid grid-cols-4 gap-0.5">
+          <div className="flex overflow-x-auto no-scrollbar gap-0.5">
             {tabs.map((t) => {
               const active = activeTab === t.id;
               return (
@@ -985,7 +988,7 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`h-10 px-1 text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 shrink-0 h-10 px-2 text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'border-[#ea580c] text-[#ea580c]'
                       : 'border-transparent text-neutral-500 hover:text-[#131722] dark:hover:text-neutral-200'
@@ -1245,10 +1248,33 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
                 {customPortError && (
                   <div className="text-[10.5px] text-red-600 dark:text-red-400">{customPortError}</div>
                 )}
+
+                <div className="pt-1.5 border-t border-neutral-200/80 dark:border-[#2a2e39] flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-neutral-500">
+                  <span>
+                    Port NAT sudah otomatis diteruskan (TCP &amp; UDP ke port yang sama). Tidak perlu tambah rule manual.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('network')}
+                    className="font-bold text-[#ea580c] hover:underline shrink-0 cursor-pointer"
+                  >
+                    Kelola Domain &amp; Jaringan →
+                  </button>
+                </div>
               </div>
-            ) : vps.sharedPorts === false ? (
-              <div className="rounded-xl p-3 bg-emerald-500/8 border border-emerald-500/25 text-[11px] text-emerald-800 dark:text-emerald-300">
-                IPv4 Dedicated aktif — seluruh port 1024–65535 terbuka langsung (default agen: <span className="font-mono font-bold">{effectiveAgentPort}</span>).
+            ) : vps.sharedPorts === false || Boolean(vps.dedicatedIpv4?.length) ? (
+              <div className="rounded-xl p-3 bg-emerald-500/8 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-800 dark:text-emerald-300">
+                <span>
+                  IPv4 Dedicated aktif — seluruh port TCP &amp; UDP terbuka langsung (default agen:{' '}
+                  <span className="font-mono font-bold">{effectiveAgentPort}</span>).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('network')}
+                  className="font-bold underline shrink-0 cursor-pointer"
+                >
+                  Kelola Jaringan →
+                </button>
               </div>
             ) : null}
 
@@ -1441,6 +1467,20 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
               </div>
             ) : null}
           </div>
+        )}
+
+        {/* ==================== TAB: JARINGAN ==================== */}
+        {activeTab === 'network' && (
+          <VpsNetworkTab
+            order={order}
+            natRange={natRange}
+            effectiveAgentPort={effectiveAgentPort}
+            onSelectAgentPort={onSelectAgentPort}
+            onOrderUpdated={onOrderUpdated}
+            showToast={showToast}
+            copyText={copyText}
+            copiedKey={copiedKey}
+          />
         )}
 
         {/* ==================== TAB: AKSES ==================== */}
