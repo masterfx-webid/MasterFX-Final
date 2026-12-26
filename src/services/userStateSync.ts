@@ -231,6 +231,8 @@ function updatePendingStatus(extra?: {
   phase?: 'idle' | 'hydrating' | 'saving' | 'saved' | 'offline' | 'error';
   lastError?: string | null;
   lastSavedAtMs?: number | null;
+  decryptBlocked?: boolean;
+  pendingCount?: number;
 }): void {
   const pendingCount = dirtySetMap.size + dirtyRemovedSet.size;
   setDbSyncStatus({
@@ -532,7 +534,8 @@ export async function flushDirtyUserState(options?: {
           serverDecryptBlocked = true;
           updatePendingStatus({
             phase: 'error',
-            lastError: 'Konflik versi atau kunci enkripsi database berbeda.',
+            decryptBlocked: true,
+            lastError: 'Data akun lama tidak terbaca (kunci enkripsi berubah).',
           });
           return;
         }
@@ -553,6 +556,7 @@ export async function flushDirtyUserState(options?: {
       } else {
         updatePendingStatus({
           phase: 'saved',
+          decryptBlocked: false,
           lastSavedAtMs: Date.now(),
           lastError: null,
         });
@@ -656,11 +660,16 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
 
   let hydratedCount = 0;
 
+  if (!serverDecryptError && fetchedOk) {
+    serverDecryptBlocked = false;
+    updatePendingStatus({ decryptBlocked: false });
+  }
   if (serverDecryptError) {
     serverDecryptBlocked = true;
     updatePendingStatus({
       phase: 'error',
-      lastError: 'Kunci enkripsi data akun berbeda — penyimpanan ditahan untuk melindungi data lama.',
+      decryptBlocked: true,
+      lastError: 'Data akun lama tidak terbaca (kunci enkripsi berubah).',
     });
   } else if (fetchedOk) {
     // Load authoritative database state into RAM
@@ -779,6 +788,7 @@ export async function stopAndFlushUserStateOnLogout(): Promise<void> {
     lastSavedAtMs: null,
     lastError: null,
     serverVersion: 0,
+    decryptBlocked: false,
   });
 }
 
@@ -794,4 +804,71 @@ export function captureCurrentUserStateNow(): void {
     dirtySetMap.set(k, v);
   }
   scheduleFlush();
+}
+
+/**
+ * Explicitly triggered by the user when an old server row was encrypted with an
+ * unrecoverable volatile key (before persistent DB master key storage existed).
+ * Replaces the unreadable row with the current RAM snapshot encrypted using the
+ * permanent server master key, unblocking auto-save permanently.
+ */
+export async function resetUnreadableUserStateAndResync(): Promise<boolean> {
+  const uid = activeUserId;
+  if (!uid) return false;
+  clearRetryTimer();
+  clearSavedBadgeTimer();
+  updatePendingStatus({
+    phase: 'saving',
+    decryptBlocked: false,
+    lastError: null,
+  });
+  try {
+    const snap = collectMemorySyncableState();
+    const res = await fetch('/api/user/state', {
+      method: 'PUT',
+      headers: buildHeaders(),
+      credentials: 'include',
+      body: JSON.stringify({
+        state: snap,
+        removedKeys: [],
+        mode: 'replace',
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const json = await res.json().catch(() => null);
+    if (json?.data?.version) {
+      lastServerVersion = Number(json.data.version) || lastServerVersion;
+    }
+    if (json?.data?.dbEngine === 'mysql' || json?.data?.dbEngine === 'local-fallback') {
+      lastDbEngine = json.data.dbEngine;
+    }
+    serverDecryptBlocked = false;
+    retryAttempt = 0;
+    dirtySetMap.clear();
+    dirtyRemovedSet.clear();
+    updatePendingStatus({
+      phase: 'saved',
+      decryptBlocked: false,
+      lastError: null,
+      lastSavedAtMs: Date.now(),
+      pendingCount: 0,
+    });
+    savedBadgeTimer = setTimeout(() => {
+      savedBadgeTimer = null;
+      if (dirtySetMap.size === 0 && dirtyRemovedSet.size === 0) {
+        updatePendingStatus({ phase: 'idle' });
+      }
+    }, 1800);
+    return true;
+  } catch (err: any) {
+    serverDecryptBlocked = true;
+    updatePendingStatus({
+      phase: 'error',
+      decryptBlocked: true,
+      lastError: 'Gagal mereset sinkronisasi database. Coba lagi.',
+    });
+    return false;
+  }
 }

@@ -15,6 +15,7 @@ export interface DbSyncStatus {
   lastError: string | null;
   dbEngine: 'mysql' | 'local-fallback' | null;
   serverVersion: number;
+  decryptBlocked?: boolean;
 }
 
 type ChangeAction = 'set' | 'remove' | 'clear';
@@ -152,6 +153,7 @@ let currentSyncStatus: DbSyncStatus = {
   lastError: null,
   dbEngine: null,
   serverVersion: 0,
+  decryptBlocked: false,
 };
 
 const syncStatusListeners = new Set<SyncStatusListener>();
