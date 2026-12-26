@@ -723,7 +723,11 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   };
 
   const activeVpsError =
-    vpsSnap.error && vpsSnap.error !== dismissedVpsError ? vpsSnap.error : null;
+    vpsSnap.error &&
+    vpsSnap.error !== dismissedVpsError &&
+    !/cloud vps engine hanya tersedia/i.test(vpsSnap.error)
+      ? vpsSnap.error
+      : null;
   const displayError = formError || activeVpsError;
 
   const renderSavedVpsCard = () => {

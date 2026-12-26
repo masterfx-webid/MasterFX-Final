@@ -2261,7 +2261,11 @@ class VpsAutoTradeService {
             return accepted;
           }
           this.syncConfirmed = false;
-          this.error = data?.error || 'Konfirmasi sinkronisasi VPS gagal.';
+          if (res.status === 501 || /cloud vps engine/i.test(String(data?.error || ''))) {
+            this.error = null;
+          } else {
+            this.error = data?.error || 'Konfirmasi sinkronisasi VPS gagal.';
+          }
           return false;
         }
 
