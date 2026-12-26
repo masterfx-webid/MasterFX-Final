@@ -5240,7 +5240,7 @@ export default function App() {
       }
 
       const vpsBrokerStale =
-        !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 250;
+        !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
       if (
         vpsBrokerStale &&
         (tradingModeRef.current === 'metatrader' || curSym.isBrokerLive) &&
@@ -5348,7 +5348,7 @@ export default function App() {
       if (
         journalService.isQuoteStreamHealthy() &&
         lastTickAt > 0 &&
-        Date.now() - lastTickAt < 300
+        Date.now() - lastTickAt < 2000
       ) {
         return;
       }
@@ -5405,7 +5405,7 @@ export default function App() {
         }
 
         const vpsBrokerStale =
-          !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 250;
+          !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
         if (
           vpsBrokerStale &&
           (tradingModeRef.current === 'metatrader' || curSym.isBrokerLive) &&
@@ -5440,8 +5440,8 @@ export default function App() {
       }
     };
 
-    const initialTimer = window.setTimeout(pollQuotesFallback, 0);
-    const intervalMs = isPairPageOpen ? 400 : 150;
+    const initialTimer = window.setTimeout(pollQuotesFallback, 150);
+    const intervalMs = isPairPageOpen ? 1500 : 1000;
     const timer = window.setInterval(pollQuotesFallback, intervalMs);
     return () => {
       isCancelled = true;

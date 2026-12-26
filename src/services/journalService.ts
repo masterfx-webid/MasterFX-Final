@@ -732,7 +732,7 @@ class JournalService {
       this.livePollIntervalId = null;
     }
 
-    // 3. Ultra-low-latency adaptive live data sync (50ms gap when positions/orders are open, 1000ms when flat)
+    // 3. Adaptive non-blocking live data sync (immediate initial fetch, 1000ms gap when positions open, 2500ms when flat)
     let lastLiveFinishedAtMs = 0;
     this.livePollIntervalId = setInterval(async () => {
       if (!this.isStreamingActive || !this.activeSession) return;
@@ -743,7 +743,7 @@ class JournalService {
       if (this.isFetchingLive) return;
       const hasActivePositions =
         this.latestOpenTrades.length > 0 || this.latestPendingOrders.length > 0;
-      const minGapMs = hasActivePositions ? 50 : 1000;
+      const minGapMs = hasActivePositions ? 1000 : 2500;
       if (lastLiveFinishedAtMs > 0 && Date.now() - lastLiveFinishedAtMs < minGapMs) {
         return;
       }
@@ -754,7 +754,7 @@ class JournalService {
         lastLiveFinishedAtMs = Date.now();
         this.isFetchingLive = false;
       }
-    }, 50);
+    }, 500);
   }
 
   /**
@@ -1083,7 +1083,7 @@ class JournalService {
     const attempt = this.quoteWsReconnectAttempt;
     this.quoteWsReconnectAttempt = Math.min(attempt + 1, 7);
     this.quoteStreamStatus = 'reconnecting';
-    const delayMs = Math.min(3000, Math.round(50 * Math.pow(1.6, attempt)));
+    const delayMs = Math.min(4000, Math.round(150 * Math.pow(1.6, attempt)));
     this.quoteWsReconnectTimer = setTimeout(() => {
       this.quoteWsReconnectTimer = null;
       this.ensureQuoteStreamRunning();

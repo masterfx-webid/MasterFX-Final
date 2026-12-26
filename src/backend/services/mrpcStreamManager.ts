@@ -124,6 +124,7 @@ interface TerminalStreamState {
   >;
   selectedReadySymbols: Set<string>;
   selectingSymbols: Set<string>;
+  snapshotInFlight: boolean;
   syncingOperation: Promise<void> | null;
   disposed: boolean;
 }
@@ -138,9 +139,9 @@ const SUBSCRIBE_DEBOUNCE_MS = 0;
 const IDLE_DISPOSE_GRACE_MS = 1_500;
 const HEARTBEAT_INTERVAL_MS = 20_000;
 const STALE_SOCKET_TIMEOUT_MS = 65_000;
-const FALLBACK_CHECK_INTERVAL_MS = 100;
-const FALLBACK_STALE_THRESHOLD_MS = 150;
-const WS_QUIET_PROBE_THRESHOLD_MS = 400;
+const FALLBACK_CHECK_INTERVAL_MS = 1_000;
+const FALLBACK_STALE_THRESHOLD_MS = 1_200;
+const WS_QUIET_PROBE_THRESHOLD_MS = 4_000;
 
 function toFiniteNum(v: any, fallback = 0): number {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -365,6 +366,7 @@ export class MrpcStreamManager {
         lastTickBySymbol: new Map(),
         selectedReadySymbols: new Set(),
         selectingSymbols: new Set(),
+        snapshotInFlight: false,
         syncingOperation: null,
         disposed: false,
       };
@@ -1045,6 +1047,8 @@ export class MrpcStreamManager {
   ): Promise<void> {
     if (!this.adapter || state.disposed || symbols.length === 0) return;
     if (session.priorityOrderUntil && Date.now() < session.priorityOrderUntil) return;
+    if (!resyncReason && state.snapshotInFlight) return;
+    state.snapshotInFlight = true;
 
     try {
       const rawQuotes = await this.adapter.fetchSnapshotQuotes(session, symbols, state.env);
@@ -1119,6 +1123,8 @@ export class MrpcStreamManager {
       }
     } catch {
       // keep existing state; fallback / reconnect loop will retry
+    } finally {
+      state.snapshotInFlight = false;
     }
   }
 
