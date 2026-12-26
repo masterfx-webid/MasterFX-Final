@@ -2484,7 +2484,9 @@ function stripAnsiForSerial(raw: string): string {
   return raw
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    .replace(/\r/g, '');
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
 }
 
 async function decodeWsDataToText(data: unknown): Promise<string> {
@@ -2590,12 +2592,23 @@ async function provisionViaTokenKodingSerialConsole(params: {
   password: string;
   agentPort: number;
   installUrl: string;
-}): Promise<{ ok: true; agentToken: string } | { ok: false; error: string }> {
+}): Promise<
+  | { ok: true; agentToken: string; loginUser: string }
+  | { ok: false; code?: 'VPS_AUTH_FAILED' | 'CONSOLE_FAILED'; error: string }
+> {
   const safeUsername = String(params.username || '').replace(/[\r\n\0]/g, '').trim();
   const safePassword = String(params.password || '').replace(/[\r\n\0]/g, '');
   if (!/^[a-z_][a-z0-9_-]{0,31}$/i.test(safeUsername) || !safePassword) {
-    return { ok: false, error: 'Kredensial VPS untuk Serial Console tidak valid.' };
+    return {
+      ok: false,
+      code: 'VPS_AUTH_FAILED',
+      error: 'Kredensial VPS untuk Serial Console tidak valid.',
+    };
   }
+
+  const candidateUsers =
+    safeUsername.toLowerCase() === 'root' ? [safeUsername] : [safeUsername, 'root'];
+
   // 1. Request one-time serial console ticket from TokenKoding API (HTTPS)
   const ticketRes = await callTokenKodingVpsApi(
     params.tkApiKey,
@@ -2605,6 +2618,7 @@ async function provisionViaTokenKodingSerialConsole(params: {
   if (!ticketRes.ok) {
     return {
       ok: false,
+      code: 'CONSOLE_FAILED',
       error: mapTokenKodingErrorMessage(
         ticketRes.status,
         ticketRes.json,
@@ -2620,10 +2634,18 @@ async function provisionViaTokenKodingSerialConsole(params: {
         ? `/api/vps/console?ticket=${encodeURIComponent(ticketData.ticket)}`
         : '';
   if (!ticketPath) {
-    return { ok: false, error: 'Tiket Serial Console VPS tidak valid.' };
+    return {
+      ok: false,
+      code: 'CONSOLE_FAILED',
+      error: 'Tiket Serial Console VPS tidak valid.',
+    };
   }
   if (ticketData.mode && String(ticketData.mode).toLowerCase() !== 'serial') {
-    return { ok: false, error: 'Mode konsol VPS bukan Linux serial console.' };
+    return {
+      ok: false,
+      code: 'CONSOLE_FAILED',
+      error: 'Mode konsol VPS bukan Linux serial console.',
+    };
   }
 
   const httpsWsUrl = `https://api.tokenkoding.id${ticketPath}`;
@@ -2634,6 +2656,8 @@ async function provisionViaTokenKodingSerialConsole(params: {
 
   let ws: any = null;
   let wakeTimer: ReturnType<typeof setInterval> | null = null;
+  let openWakeTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingSendTimer: ReturnType<typeof setTimeout> | null = null;
   let overallTimer: ReturnType<typeof setTimeout> | null = null;
 
   try {
@@ -2645,6 +2669,7 @@ async function provisionViaTokenKodingSerialConsole(params: {
       if (!ws) {
         return {
           ok: false,
+          code: 'CONSOLE_FAILED',
           error: `Gagal membuka koneksi Serial Console WebSocket (HTTP ${upRes.status}).`,
         };
       }
@@ -2659,238 +2684,360 @@ async function provisionViaTokenKodingSerialConsole(params: {
       ws = new WsCtor(wssUrl);
     }
 
-    const result = await new Promise<{ ok: true; agentToken: string } | { ok: false; error: string }>(
-      (resolve) => {
-        let settled = false;
-        let phase: 'init' | 'sent_user' | 'sent_password' | 'installing' | 'done' = 'init';
-        let cleanBuf = '';
-        let wakeCount = 0;
-        let authAttempts = 0;
-        let lastActionAtMs = Date.now();
-        let commandSent = false;
+    const result = await new Promise<
+      | { ok: true; agentToken: string; loginUser: string }
+      | { ok: false; code?: 'VPS_AUTH_FAILED' | 'CONSOLE_FAILED'; error: string }
+    >((resolve) => {
+      let settled = false;
+      let phase: 'init' | 'sent_user' | 'sent_password' | 'resetting' | 'installing' | 'done' = 'init';
+      let cleanBuf = '';
+      let receivedAnyOutput = false;
+      let wakeCount = 0;
+      let userIndex = 0;
+      let attemptsForCurrentUser = 0;
+      let stalePasswordResets = 0;
+      let activeUser = candidateUsers[0];
+      let lastActionAtMs = Date.now();
+      const startedAtMs = Date.now();
+      let commandSent = false;
 
-        const finish = (res: { ok: true; agentToken: string } | { ok: false; error: string }) => {
-          if (settled) return;
-          settled = true;
-          if (wakeTimer) {
-            clearInterval(wakeTimer);
-            wakeTimer = null;
-          }
-          if (overallTimer) {
-            clearTimeout(overallTimer);
-            overallTimer = null;
-          }
-          resolve(res);
-        };
+      const clearTimers = () => {
+        if (wakeTimer) {
+          clearInterval(wakeTimer);
+          wakeTimer = null;
+        }
+        if (openWakeTimer) {
+          clearTimeout(openWakeTimer);
+          openWakeTimer = null;
+        }
+        if (pendingSendTimer) {
+          clearTimeout(pendingSendTimer);
+          pendingSendTimer = null;
+        }
+        if (overallTimer) {
+          clearTimeout(overallTimer);
+          overallTimer = null;
+        }
+      };
 
-        const safeSend = (text: string) => {
-          if (settled || !ws) return;
-          try {
-            ws.send(text);
-          } catch {
-            // ignore closed socket
-          }
-        };
+      const finish = (
+        res:
+          | { ok: true; agentToken: string; loginUser: string }
+          | { ok: false; code?: 'VPS_AUTH_FAILED' | 'CONSOLE_FAILED'; error: string }
+      ) => {
+        if (settled) return;
+        settled = true;
+        clearTimers();
+        resolve(res);
+      };
 
-        const sendInstallerCommand = () => {
-          if (commandSent || settled) return;
-          commandSent = true;
-          phase = 'installing';
+      const safeSend = (text: string) => {
+        if (settled || !ws) return;
+        try {
+          ws.send(text);
+        } catch {
+          // ignore closed socket
+        }
+      };
+
+      const scheduleSend = (delayMs: number, fn: () => void) => {
+        if (pendingSendTimer) {
+          clearTimeout(pendingSendTimer);
+          pendingSendTimer = null;
+        }
+        pendingSendTimer = setTimeout(() => {
+          pendingSendTimer = null;
+          if (!settled) fn();
+        }, delayMs);
+      };
+
+      const sendInstallerCommand = () => {
+        if (commandSent || settled) return;
+        commandSent = true;
+        phase = 'installing';
+        lastActionAtMs = Date.now();
+        if (pendingSendTimer) {
+          clearTimeout(pendingSendTimer);
+          pendingSendTimer = null;
+        }
+        const safeUrl = params.installUrl;
+        // Widen virtual UART first so TOKEN_AGEN (75 chars) never wraps at 80 cols.
+        const cmd =
+          `stty cols 200 rows 50 2>/dev/null || true; unset HISTFILE; ` +
+          `command -v curl >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -y && apt-get install -y curl ca-certificates); ` +
+          `if [ "$(id -u)" -eq 0 ]; then curl -fsSL "${safeUrl}" | bash; else curl -fsSL "${safeUrl}" | sudo -n bash; fi; ` +
+          `printf "\\n__MFX_DONE_${nonce}_%s__\\n" "$?"\r`;
+        scheduleSend(250, () => safeSend(cmd));
+      };
+
+      const handleAuthRejection = () => {
+        if (attemptsForCurrentUser < 2) {
+          // First failure may be due to UART flush race or stale ttyS0 garbage: reset line cleanly & retry once.
+          phase = 'resetting';
           lastActionAtMs = Date.now();
-          const safeUrl = params.installUrl;
-          const cmd =
-            `unset HISTFILE; command -v curl >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -y && apt-get install -y curl ca-certificates); ` +
-            `if [ "$(id -u)" -eq 0 ]; then curl -fsSL "${safeUrl}" | bash; else curl -fsSL "${safeUrl}" | sudo -n bash; fi; ` +
-            `printf "\\n__MFX_DONE_${nonce}_%s__\\n" "$?"\r`;
-          safeSend(cmd);
-        };
+          cleanBuf = '';
+          scheduleSend(450, () => {
+            safeSend('\x15\x03\r');
+            phase = 'init';
+          });
+          return;
+        }
+        if (userIndex + 1 < candidateUsers.length) {
+          userIndex += 1;
+          activeUser = candidateUsers[userIndex];
+          attemptsForCurrentUser = 0;
+          phase = 'resetting';
+          lastActionAtMs = Date.now();
+          cleanBuf = '';
+          scheduleSend(450, () => {
+            safeSend('\x15\x03\r');
+            phase = 'init';
+          });
+          return;
+        }
+        finish({
+          ok: false,
+          code: 'VPS_AUTH_FAILED',
+          error:
+            'Password VPS ditolak saat masuk otomatis via Serial Console. Periksa kembali password root VPS Anda atau gunakan Reset Password Otomatis.',
+        });
+      };
 
-        const unwrapSerialText = (raw: string): string => {
-          const trimmed = raw.trim();
-          if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-            try {
-              const obj = JSON.parse(trimmed);
-              if (typeof obj?.data === 'string') return obj.data;
-              if (typeof obj?.output === 'string') return obj.output;
-              if (typeof obj?.text === 'string') return obj.text;
-              if (typeof obj?.error === 'string') return `ERROR: ${obj.error}`;
-              if (typeof obj?.message === 'string') return obj.message;
-              if (obj?.type === 'ping' || obj?.type === 'pong' || obj?.type === 'ready') return '';
-            } catch {
-              // not JSON control frame, treat as raw serial text
-            }
+      const unwrapSerialText = (raw: string): string => {
+        const trimmed = raw.trim();
+        if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+          try {
+            const obj = JSON.parse(trimmed);
+            if (typeof obj?.data === 'string') return obj.data;
+            if (typeof obj?.output === 'string') return obj.output;
+            if (typeof obj?.text === 'string') return obj.text;
+            if (typeof obj?.error === 'string') return `ERROR: ${obj.error}`;
+            if (typeof obj?.message === 'string') return obj.message;
+            if (obj?.type === 'ping' || obj?.type === 'pong' || obj?.type === 'ready') return '';
+          } catch {
+            // not JSON control frame, treat as raw serial text
           }
-          return raw;
-        };
+        }
+        return raw;
+      };
 
-        const processChunk = (rawChunk: string) => {
-          if (settled || !rawChunk) return;
-          const chunk = unwrapSerialText(rawChunk);
-          if (!chunk) return;
-          const cleaned = stripAnsiForSerial(chunk);
-          if (!cleaned) return;
-          cleanBuf += cleaned;
-          if (cleanBuf.length > 64_000) {
-            cleanBuf = cleanBuf.slice(-48_000);
-          }
+      const processChunk = (rawChunk: string) => {
+        if (settled || !rawChunk) return;
+        const chunk = unwrapSerialText(rawChunk);
+        if (!chunk) return;
+        const cleaned = stripAnsiForSerial(chunk);
+        if (!cleaned) return;
+        receivedAnyOutput = true;
+        if (openWakeTimer) {
+          clearTimeout(openWakeTimer);
+          openWakeTimer = null;
+        }
+        cleanBuf += cleaned;
+        if (cleanBuf.length > 64_000) {
+          cleanBuf = cleanBuf.slice(-48_000);
+        }
 
-          if (phase === 'installing') {
-            const doneMatch = doneRe.exec(cleanBuf);
-            if (doneMatch) {
-              phase = 'done';
-              const exitCode = Number(doneMatch[1]);
-              const tokMatch = tokenRe.exec(cleanBuf);
-              if (exitCode === 0 && tokMatch?.[1]) {
-                safeSend('exit\r');
-                finish({ ok: true, agentToken: tokMatch[1].trim() });
-              } else {
-                const errLine = cleanBuf
-                  .split('\n')
-                  .map((l) => l.trim())
-                  .filter((l) => /ERROR:|curl:|failed|gagal|permission denied/i.test(l))
-                  .slice(-1)[0];
-                finish({
-                  ok: false,
-                  error: errLine
-                    ? `Pemasangan agen via konsol VPS gagal: ${errLine.slice(0, 180)}`
-                    : `Pemasangan agen via konsol VPS selesai dengan kode ${exitCode}.`,
-                });
-              }
-            }
-            return;
-          }
-
-          const tail = cleanBuf.slice(-500);
-
-          if (
-            phase === 'sent_password' &&
-            /login incorrect|authentication failure|incorrect password/i.test(tail)
-          ) {
-            finish({
-              ok: false,
-              error: 'Username atau Password VPS ditolak saat masuk via Serial Console.',
-            });
-            return;
-          }
-
-          const isPasswordPrompt = /(?:password|passphrase)\s*:\s*$/i.test(tail);
-          if (isPasswordPrompt && (phase === 'sent_user' || phase === 'init')) {
-            phase = 'sent_password';
-            lastActionAtMs = Date.now();
-            safeSend(`${safePassword}\r`);
-            return;
-          }
-
-          const isLoginPrompt = /(?:^|\n)[^\n]*\blogin:\s*$/i.test(tail);
-          if (isLoginPrompt) {
-            if (phase === 'sent_password' || authAttempts >= 2) {
+        if (phase === 'installing') {
+          const doneMatch = doneRe.exec(cleanBuf);
+          if (doneMatch) {
+            phase = 'done';
+            const exitCode = Number(doneMatch[1]);
+            const tokMatch = tokenRe.exec(cleanBuf);
+            if (exitCode === 0 && tokMatch?.[1]) {
+              safeSend('exit\r');
+              finish({ ok: true, agentToken: tokMatch[1].trim(), loginUser: activeUser });
+            } else {
+              const errLine = cleanBuf
+                .split('\n')
+                .map((l) => l.trim())
+                .filter((l) => /ERROR:|curl:|failed|gagal|permission denied|sudo:/i.test(l))
+                .slice(-1)[0];
               finish({
                 ok: false,
-                error: 'Username atau Password VPS ditolak saat masuk via Serial Console.',
+                code: 'CONSOLE_FAILED',
+                error: errLine
+                  ? `Pemasangan agen via konsol VPS gagal: ${errLine.slice(0, 180)}`
+                  : `Pemasangan agen via konsol VPS selesai dengan kode ${exitCode}.`,
               });
-              return;
             }
-            if (phase === 'init' || Date.now() - lastActionAtMs > 1500) {
-              authAttempts += 1;
-              phase = 'sent_user';
-              lastActionAtMs = Date.now();
-              safeSend(`${safeUsername}\r`);
-            }
+          }
+          return;
+        }
+
+        if (phase === 'resetting') return;
+
+        const tail = cleanBuf.slice(-600);
+        const lastLine =
+          tail
+            .split('\n')
+            .map((l) => l.replace(/\s+$/, ''))
+            .filter((l) => l.length > 0)
+            .slice(-1)[0] || '';
+
+        if (
+          phase === 'sent_password' &&
+          /login incorrect|authentication failure|incorrect password|invalid password/i.test(tail)
+        ) {
+          handleAuthRejection();
+          return;
+        }
+
+        const isPasswordPrompt = /(?:password|passphrase)\s*:\s*$/i.test(lastLine);
+        if (isPasswordPrompt) {
+          if (phase === 'init' && stalePasswordResets < 2) {
+            // Persistent ttyS0 may have a stale Password: prompt from an earlier session; abort it cleanly first.
+            stalePasswordResets += 1;
+            phase = 'resetting';
+            cleanBuf = '';
+            scheduleSend(250, () => {
+              safeSend('\x15\x03\r');
+              phase = 'init';
+            });
             return;
           }
-
-          const isShellPrompt =
-            /(?:^|\n)[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:[^\n]*[$#]\s*$/.test(tail) ||
-            /(?:^|\n)(?:root\s*#|[#$])\s*$/.test(tail);
-          if (isShellPrompt && (phase === 'init' || phase === 'sent_password')) {
-            sendInstallerCommand();
-          }
-        };
-
-        const onMessage = (ev: any) => {
-          void decodeWsDataToText(ev?.data).then(processChunk).catch(() => {});
-        };
-        const onClose = (ev?: any) => {
-          if (!settled) {
-            const code = typeof ev?.code === 'number' ? ev.code : 0;
-            const reason = typeof ev?.reason === 'string' && ev.reason.trim() ? ev.reason.trim().slice(0, 100) : '';
-            const lastSnippet = cleanBuf.trim().replace(/\s+/g, ' ').slice(-120);
-            const details: string[] = [];
-            if (code) details.push(`kode ${code}`);
-            if (reason) details.push(reason);
-            if (lastSnippet) details.push(`"${lastSnippet}"`);
-            finish({
-              ok: false,
-              error:
-                details.length > 0
-                  ? `Koneksi konsol VPS tertutup sebelum selesai (${details.join(' · ')}). Gunakan tombol Konsol di Pesanan Saya untuk pemasangan manual.`
-                  : 'Koneksi konsol VPS tertutup sebelum pemasangan selesai. Gunakan tombol Konsol di Pesanan Saya untuk pemasangan manual.',
-            });
-          }
-        };
-        const onError = () => {
-          if (!settled) {
-            finish({
-              ok: false,
-              error: 'Terjadi gangguan pada koneksi konsol VPS.',
-            });
-          }
-        };
-        const onOpen = () => {
-          setTimeout(() => safeSend('\r'), 700);
-        };
-
-        if (typeof ws.addEventListener === 'function') {
-          ws.addEventListener('message', onMessage);
-          ws.addEventListener('close', onClose);
-          ws.addEventListener('error', onError);
-          if (ws.readyState === 1) {
-            onOpen();
-          } else {
-            ws.addEventListener('open', onOpen);
-          }
-        } else {
-          ws.on?.('message', (data: any) => {
-            void decodeWsDataToText(data).then(processChunk).catch(() => {});
-          });
-          ws.on?.('close', onClose);
-          ws.on?.('error', onError);
-          if (ws.readyState === 1) {
-            onOpen();
-          } else {
-            ws.on?.('open', onOpen);
+          if (phase === 'sent_user' || phase === 'init') {
+            phase = 'sent_password';
+            lastActionAtMs = Date.now();
+            // Short delay avoids racing /bin/login echo-off + tcflush(TCIFLUSH) on virtual UART.
+            scheduleSend(400, () => safeSend(`${safePassword}\r`));
+            return;
           }
         }
 
-        // Send a gentle carriage return to wake idle serial getty if no prompt arrived yet
-        wakeTimer = setInterval(() => {
-          if (settled || phase !== 'init') return;
+        const isLoginPrompt = /\blogin:\s*$/i.test(lastLine) && !/\blast login:/i.test(lastLine);
+        if (isLoginPrompt) {
+          if (phase === 'sent_password') {
+            handleAuthRejection();
+            return;
+          }
+          if (phase === 'init' || (phase === 'sent_user' && Date.now() - lastActionAtMs > 4000)) {
+            attemptsForCurrentUser += 1;
+            phase = 'sent_user';
+            lastActionAtMs = Date.now();
+            const userToSend = activeUser;
+            scheduleSend(220, () => safeSend(`${userToSend}\r`));
+          }
+          return;
+        }
+
+        const isShellPrompt =
+          /[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:[^\n]*[$#]\s*$/.test(lastLine) ||
+          /^(?:root\s*#|[#$])\s*$/.test(lastLine.trim());
+        if (isShellPrompt && (phase === 'init' || phase === 'sent_password' || phase === 'sent_user')) {
+          sendInstallerCommand();
+        }
+      };
+
+      const onMessage = (ev: any) => {
+        void decodeWsDataToText(ev?.data).then(processChunk).catch(() => {});
+      };
+
+      const onClose = (ev?: any) => {
+        if (!settled) {
+          const code = typeof ev?.code === 'number' ? ev.code : 0;
+          const reason =
+            typeof ev?.reason === 'string' && ev.reason.trim()
+              ? ev.reason.trim().slice(0, 100)
+              : '';
+          const lastSnippet = cleanBuf.trim().replace(/\s+/g, ' ').slice(-120);
+          const details: string[] = [];
+          if (code) details.push(`kode ${code}`);
+          if (reason) details.push(reason);
+          if (lastSnippet) details.push(`"${lastSnippet}"`);
+          finish({
+            ok: false,
+            code: 'CONSOLE_FAILED',
+            error:
+              details.length > 0
+                ? `Koneksi konsol VPS tertutup sebelum selesai (${details.join(' · ')}).`
+                : 'Koneksi konsol VPS tertutup sebelum pemasangan selesai.',
+          });
+        }
+      };
+
+      const onError = () => {
+        if (!settled) {
+          finish({
+            ok: false,
+            code: 'CONSOLE_FAILED',
+            error: 'Terjadi gangguan pada koneksi konsol VPS.',
+          });
+        }
+      };
+
+      const onOpen = () => {
+        // Wait briefly for initial banner/login prompt before sending wake CR so we never submit an empty username.
+        openWakeTimer = setTimeout(() => {
+          openWakeTimer = null;
+          if (!settled && phase === 'init' && !receivedAnyOutput) {
+            safeSend('\r');
+          }
+        }, 1200);
+      };
+
+      if (typeof ws.addEventListener === 'function') {
+        ws.addEventListener('message', onMessage);
+        ws.addEventListener('close', onClose);
+        ws.addEventListener('error', onError);
+        if (ws.readyState === 1) {
+          onOpen();
+        } else {
+          ws.addEventListener('open', onOpen);
+        }
+      } else {
+        ws.on?.('message', (data: any) => {
+          void decodeWsDataToText(data).then(processChunk).catch(() => {});
+        });
+        ws.on?.('close', onClose);
+        ws.on?.('error', onError);
+        if (ws.readyState === 1) {
+          onOpen();
+        } else {
+          ws.on?.('open', onOpen);
+        }
+      }
+
+      // Send a gentle carriage return to wake idle serial getty only when silent; fail fast if login never opens.
+      wakeTimer = setInterval(() => {
+        if (settled) return;
+        if (phase === 'init' && !receivedAnyOutput) {
           wakeCount += 1;
           if (wakeCount <= 4) {
             safeSend('\r');
           }
-        }, 2500);
-
-        overallTimer = setTimeout(() => {
+        }
+        if (phase !== 'installing' && phase !== 'done' && Date.now() - startedAtMs > 45_000) {
           finish({
             ok: false,
-            error:
-              phase === 'installing'
-                ? 'Pemasangan agen via konsol VPS melebihi batas waktu.'
-                : 'Serial Console VPS tidak menampilkan prompt login/shell tepat waktu.',
+            code: 'CONSOLE_FAILED',
+            error: 'Serial Console VPS tidak menampilkan prompt login/shell tepat waktu.',
           });
-        }, 120_000);
-      }
-    );
+        }
+      }, 2500);
+
+      overallTimer = setTimeout(() => {
+        finish({
+          ok: false,
+          code: 'CONSOLE_FAILED',
+          error:
+            phase === 'installing'
+              ? 'Pemasangan agen via konsol VPS melebihi batas waktu.'
+              : 'Serial Console VPS tidak menampilkan prompt login/shell tepat waktu.',
+        });
+      }, 120_000);
+    });
 
     return result;
   } catch (err: any) {
     return {
       ok: false,
+      code: 'CONSOLE_FAILED',
       error: `Gagal menghubungkan Serial Console VPS: ${sanitizeText(err?.message, 160)}`,
     };
   } finally {
     if (wakeTimer) clearInterval(wakeTimer);
+    if (openWakeTimer) clearTimeout(openWakeTimer);
+    if (pendingSendTimer) clearTimeout(pendingSendTimer);
     if (overallTimer) clearTimeout(overallTimer);
     if (ws) {
       try {
@@ -3013,11 +3160,171 @@ export async function handleVpsShopConnectOrder(
 
   const tk = getEffectiveTokenKodingKey(env);
   const isLinuxVps = Boolean(order.vps.vpsId) && String(order.vps.osFamily || '').toLowerCase() !== 'windows';
+  const publicIp = order.vps.publicIp.trim();
+  const isRawIpv4Target = /^\d{1,3}(\.\d{1,3}){3}$/.test(publicIp);
+  const reqUrlObj = new URL(req.url);
+  const publicOrigin = resolveCallbackOrigin(req, reqUrlObj, env);
+  const canUseSerialConsole = Boolean(isLinuxVps && tk.value && order.vps.vpsId && publicOrigin);
+  // Cloudflare Workers blocks outbound raw TCP to IPv4 non-HTTP ports, so skip doomed SSH
+  // and bundle fetch and provision directly via outbound WSS/443 Serial Console + HTTPS subdomain.
+  const preferDirectSerialOnWorker = !isNodeRuntime() && canUseSerialConsole && isRawIpv4Target;
+
+  const activateViaSerialConsole = async (): Promise<Response> => {
+    const installUrl = `${publicOrigin}/api/vps/install.sh?port=${agentPort}`;
+    const consoleRes = await provisionViaTokenKodingSerialConsole({
+      tkApiKey: tk.value,
+      vpsId: order.vps!.vpsId!,
+      username,
+      password: sshPassword,
+      agentPort,
+      installUrl,
+    });
+
+    if (consoleRes.ok) {
+      const agentToken = consoleRes.agentToken;
+      const connectedUser = consoleRes.loginUser || username;
+      let targetHost = publicIp;
+      let targetPort = agentPort;
+      let reachable = false;
+      let extStatus: any = null;
+      let extLatencyMs: number | null = null;
+
+      // On Cloudflare Workers with raw IPv4, enable TokenKoding HTTPS temporary subdomain (port 443) first
+      // so status checks, sync, and live WebSockets run over HTTPS/443 without raw TCP failures.
+      const trySubdomainFirst = async () => {
+        const subdomainHost = await ensureTokenKodingHttpsSubdomain(
+          tk.value,
+          order.vps!.vpsId!,
+          agentPort
+        );
+        if (!subdomainHost) return false;
+        const subProbe = await waitForVpsAgentStatus({
+          host: subdomainHost,
+          port: 443,
+          userId: effectiveUserId,
+          agentToken,
+          attempts: 8,
+          delayMs: 1200,
+          timeoutMs: 5000,
+        });
+        if (subProbe.ok) {
+          targetHost = subdomainHost;
+          targetPort = 443;
+          reachable = true;
+          extStatus = subProbe.status;
+          extLatencyMs = subProbe.latencyMs;
+          return true;
+        }
+        return false;
+      };
+
+      const tryDirectIp = async () => {
+        const directProbe = await waitForVpsAgentStatus({
+          host: publicIp,
+          port: agentPort,
+          userId: effectiveUserId,
+          agentToken,
+          attempts: 2,
+          delayMs: 800,
+          timeoutMs: 4000,
+        });
+        if (directProbe.ok) {
+          reachable = true;
+          extStatus = directProbe.status;
+          extLatencyMs = directProbe.latencyMs;
+          return true;
+        }
+        return false;
+      };
+
+      if (!isNodeRuntime() && isRawIpv4Target) {
+        const subOk = await trySubdomainFirst();
+        if (!subOk) await tryDirectIp();
+      } else {
+        const directOk = await tryDirectIp();
+        if (!directOk) await trySubdomainFirst();
+      }
+
+      // Push initial MT credentials & Auto-Trade config to the worker immediately if reachable
+      if (reachable) {
+        try {
+          const syncRes = await vpsAgentHttpRequest({
+            host: targetHost,
+            port: targetPort,
+            path: `/api/vps/sync?userId=${encodeURIComponent(effectiveUserId)}`,
+            method: 'POST',
+            agentToken,
+            body: JSON.stringify(mergedSyncPayload),
+            timeoutMs: 9000,
+          });
+          if (syncRes.ok) {
+            const parsedSync = JSON.parse(syncRes.text);
+            if (parsedSync && parsedSync.ok !== false) {
+              extStatus = parsedSync;
+            }
+          }
+        } catch {
+          // client will also sync after activation
+        }
+      }
+
+      const hostInfo = await resolveVpsHostNetworkInfo(publicIp).catch(() => null);
+      const profile = {
+        host: targetHost,
+        sshPort,
+        username: connectedUser,
+        agentPort: targetPort,
+        agentToken,
+        label: `${connectedUser}@${targetHost}`,
+        provisionedAtMs: Date.now(),
+        lastSyncedAtMs: Date.now(),
+        expiresAtMs: mergedSyncPayload.expiresAtMs ?? null,
+        billingCycleDays: mergedSyncPayload.billingCycleDays ?? null,
+        hostInfo: hostInfo
+          ? { ...hostInfo, ...(extLatencyMs !== null ? { latencyMs: extLatencyMs } : {}) }
+          : null,
+      };
+
+      if (order.passwordEnc) {
+        order.passwordEnc = null;
+        order.updatedAt = new Date().toISOString();
+        await persistOrder(order, env).catch(() => {});
+      }
+
+      return shopJson(req, {
+        status: 'success',
+        success: true,
+        data: {
+          profile,
+          status: extStatus,
+          reachableExternally: reachable,
+          viaConsole: true,
+          order: serializeOrderForClient(order, env),
+        },
+      });
+    }
+
+    const consoleError = 'error' in consoleRes ? consoleRes.error : 'tidak diketahui';
+    const consoleCode = 'code' in consoleRes ? consoleRes.code : 'CONSOLE_FAILED';
+    return shopJson(
+      req,
+      {
+        status: 'error',
+        code: consoleCode,
+        message: consoleError,
+      },
+      consoleCode === 'VPS_AUTH_FAILED' ? 401 : 502
+    );
+  };
+
+  if (preferDirectSerialOnWorker) {
+    return await activateViaSerialConsole();
+  }
 
   const forwardHeaders = new Headers();
   forwardHeaders.set('Content-Type', 'application/json');
   // Fast-fail direct SSH when we have a Serial Console fallback available so users never wait 25-50s
-  if (isLinuxVps && tk.value && order.vps.vpsId) {
+  if (canUseSerialConsole) {
     forwardHeaders.set('X-MFX-Fast-Fail', '1');
   }
   const authHeader = req.headers.get('Authorization');
@@ -3033,8 +3340,6 @@ export async function handleVpsShopConnectOrder(
 
   const provisionRes = await handleVpsProvision(provisionReq, env);
   const provisionData = (await provisionRes.json().catch(() => ({}))) as Record<string, any>;
-
-
 
   // Case 1: SSH succeeded — if direct IP:port is unreachable from Cloudflare Workers,
   // auto-enable TokenKoding's HTTPS temporary subdomain so HTTP/WS work over port 443.
@@ -3097,140 +3402,8 @@ export async function handleVpsShopConnectOrder(
       sshErrorMsg
     );
 
-  if (isNetworkSshError && isLinuxVps && tk.value && order.vps.vpsId) {
-    const reqUrlObj = new URL(req.url);
-    const publicOrigin = resolveCallbackOrigin(req, reqUrlObj, env);
-    if (publicOrigin) {
-      const installUrl = `${publicOrigin}/api/vps/install.sh?port=${agentPort}`;
-      const consoleRes = await provisionViaTokenKodingSerialConsole({
-        tkApiKey: tk.value,
-        vpsId: order.vps.vpsId,
-        username,
-        password: sshPassword,
-        agentPort,
-        installUrl,
-      });
-
-      if (consoleRes.ok) {
-        const agentToken = consoleRes.agentToken;
-        const publicIp = order.vps.publicIp.trim();
-        let targetHost = publicIp;
-        let targetPort = agentPort;
-        let reachable = false;
-        let extStatus: any = null;
-        let extLatencyMs: number | null = null;
-
-        // First try direct IP:port
-        const directProbe = await waitForVpsAgentStatus({
-          host: publicIp,
-          port: agentPort,
-          userId: effectiveUserId,
-          agentToken,
-          attempts: 2,
-          delayMs: 800,
-          timeoutMs: 4000,
-        });
-        if (directProbe.ok) {
-          reachable = true;
-          extStatus = directProbe.status;
-          extLatencyMs = directProbe.latencyMs;
-        } else {
-          // Direct raw TCP IP:port blocked -> enable TokenKoding HTTPS temporary subdomain (port 443)
-          const subdomainHost = await ensureTokenKodingHttpsSubdomain(
-            tk.value,
-            order.vps.vpsId,
-            agentPort
-          );
-          if (subdomainHost) {
-            const subProbe = await waitForVpsAgentStatus({
-              host: subdomainHost,
-              port: 443,
-              userId: effectiveUserId,
-              agentToken,
-              attempts: 8,
-              delayMs: 1200,
-              timeoutMs: 5000,
-            });
-            if (subProbe.ok) {
-              targetHost = subdomainHost;
-              targetPort = 443;
-              reachable = true;
-              extStatus = subProbe.status;
-              extLatencyMs = subProbe.latencyMs;
-            }
-          }
-        }
-
-        // Push initial MT credentials & Auto-Trade config to the worker immediately if reachable
-        if (reachable) {
-          try {
-            const syncRes = await vpsAgentHttpRequest({
-              host: targetHost,
-              port: targetPort,
-              path: `/api/vps/sync?userId=${encodeURIComponent(effectiveUserId)}`,
-              method: 'POST',
-              agentToken,
-              body: JSON.stringify(mergedSyncPayload),
-              timeoutMs: 9000,
-            });
-            if (syncRes.ok) {
-              const parsedSync = JSON.parse(syncRes.text);
-              if (parsedSync && parsedSync.ok !== false) {
-                extStatus = parsedSync;
-              }
-            }
-          } catch {
-            // client will also sync after activation
-          }
-        }
-
-        const hostInfo = await resolveVpsHostNetworkInfo(publicIp).catch(() => null);
-        const profile = {
-          host: targetHost,
-          sshPort,
-          username,
-          agentPort: targetPort,
-          agentToken,
-          label: `${username}@${targetHost}`,
-          provisionedAtMs: Date.now(),
-          lastSyncedAtMs: Date.now(),
-          expiresAtMs: mergedSyncPayload.expiresAtMs ?? null,
-          billingCycleDays: mergedSyncPayload.billingCycleDays ?? null,
-          hostInfo: hostInfo
-            ? { ...hostInfo, ...(extLatencyMs !== null ? { latencyMs: extLatencyMs } : {}) }
-            : null,
-        };
-
-        if (order.passwordEnc) {
-          order.passwordEnc = null;
-          order.updatedAt = new Date().toISOString();
-          await persistOrder(order, env).catch(() => {});
-        }
-
-        return shopJson(req, {
-          status: 'success',
-          success: true,
-          data: {
-            profile,
-            status: extStatus,
-            reachableExternally: reachable,
-            viaConsole: true,
-            order: serializeOrderForClient(order, env),
-          },
-        });
-      }
-
-      // Both SSH and Serial Console failed -> report combined actionable reason
-      const consoleError = 'error' in consoleRes ? consoleRes.error : 'tidak diketahui';
-      return shopJson(
-        req,
-        {
-          status: 'error',
-          message: `${sshErrorMsg || 'Koneksi SSH tidak dapat dijangkau.'} (Jalur otomatis Konsol VPS: ${consoleError})`,
-        },
-        502
-      );
-    }
+  if (isNetworkSshError && canUseSerialConsole) {
+    return await activateViaSerialConsole();
   }
 
   return shopJson(

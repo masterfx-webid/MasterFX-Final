@@ -33,6 +33,7 @@ import {
 import { MetaTraderIcon } from './MetaTraderIcon';
 import { journalService } from '../services/journalService';
 import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTradeService';
+import { vpsShopApi } from '../services/vpsShopService';
 import { vpsStreamService, VpsStreamMode } from '../services/vpsStreamService';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { VpsTerminalPanel } from './VpsTerminalPanel';
@@ -353,6 +354,9 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   const [copiedToken, setCopiedToken] = useState(false);
   const [copiedSsh, setCopiedSsh] = useState(false);
   const [copiedManualCmd, setCopiedManualCmd] = useState(false);
+  const [resetRootPassword, setResetRootPassword] = useState('');
+  const [showResetRootPassword, setShowResetRootPassword] = useState(false);
+  const [isResettingRootPw, setIsResettingRootPw] = useState(false);
   const [showConnectionEditor, setShowConnectionEditor] = useState(() => Boolean(connectPrefill));
 
   // Saved VPS inline SSH reconnect state (when external agent port is blocked by firewall/NAT)
@@ -601,6 +605,50 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       setSetupExpiryDays('');
       setShowConnectionEditor(false);
       onClearConnectPrefill?.();
+    }
+  };
+
+  const handleResetPasswordAndConnect = async () => {
+    const orderId = connectPrefill?.orderId;
+    if (!orderId) return;
+    const nextPw = resetRootPassword;
+    if (nextPw.length < 8) {
+      setFormError('Password root baru minimal 8 karakter.');
+      return;
+    }
+    const parsedAgentPort = Math.max(
+      1024,
+      Math.min(65535, parseInt(agentPort, 10) || connectPrefill.agentPort || 3847)
+    );
+    const setupSchedule = parseSetupSchedule();
+    setIsResettingRootPw(true);
+    setFormError(null);
+    if (vpsSnap.error) {
+      setDismissedVpsError(vpsSnap.error);
+    }
+    vpsAutoTradeService.clearError();
+    try {
+      await vpsShopApi.resetPassword(orderId, nextPw);
+      setResetRootPassword('');
+      const res = await vpsAutoTradeService.connectFromShopOrder({
+        orderId,
+        agentPort: parsedAgentPort,
+        password: nextPw,
+        expiresAtMs: setupSchedule.expiresAtMs ?? connectPrefill.expiresAtMs,
+        billingCycleDays: setupSchedule.billingCycleDays ?? connectPrefill.billingCycleDays,
+      });
+      if (!res.success) {
+        setFormError(res.error || 'Gagal menghubungkan VPS setelah reset password.');
+      } else {
+        setSshPassword('');
+        setSetupExpiryDays('');
+        setShowConnectionEditor(false);
+        onClearConnectPrefill?.();
+      }
+    } catch (err: any) {
+      setFormError(err?.message || 'Gagal mengganti password root VPS.');
+    } finally {
+      setIsResettingRootPw(false);
     }
   };
 
@@ -1309,7 +1357,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   return (
     <div className="flex flex-col gap-3.5">
       {displayError && (() => {
+        const isShopAuthError = Boolean(
+          connectPrefill?.orderId &&
+            /password vps ditolak|username atau password vps ditolak/i.test(displayError)
+        );
         const showManualInstall =
+          !isShopAuthError &&
           /tidak dapat dijangkau|server MasterFX|proxy request failed|melebihi batas waktu/i.test(
             displayError
           );
@@ -1348,6 +1401,55 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               </button>
             </div>
 
+            {isShopAuthError && (
+              <div className="p-3 rounded-xl bg-white/90 dark:bg-[#131722] border border-[#ea580c]/30 space-y-2 text-[11px]">
+                <div className="font-bold text-[#131722] dark:text-[#e5e5e5]">
+                  Perbaiki Otomatis: Reset Password Root &amp; Hubungkan
+                </div>
+                <p className="text-[#525252] dark:text-[#a3a3a3] leading-snug">
+                  Password VPS tidak cocok saat login otomatis via Serial Console. Atur password
+                  root baru di sini — MasterFX akan otomatis mengganti password dan memasang agen
+                  tanpa terminal manual.
+                </p>
+                <div className="relative">
+                  <input
+                    type={showResetRootPassword ? 'text' : 'password'}
+                    value={resetRootPassword}
+                    onChange={(e) => setResetRootPassword(e.target.value)}
+                    placeholder="Password root baru (min. 8 karakter)"
+                    autoComplete="new-password"
+                    className="w-full h-9 pl-3 pr-9 rounded-lg border border-neutral-300 dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowResetRootPassword((prev) => !prev)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
+                    aria-label={
+                      showResetRootPassword ? 'Sembunyikan password baru' : 'Tampilkan password baru'
+                    }
+                  >
+                    {showResetRootPassword ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={isResettingRootPw || isBusy || resetRootPassword.length < 8}
+                  onClick={() => void handleResetPasswordAndConnect()}
+                  className={`h-8 px-3 rounded-lg ${BTN_PRIMARY_FINTECH} disabled:opacity-60 disabled:cursor-not-allowed text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>
+                    {isResettingRootPw
+                      ? 'Mereset & Menghubungkan...'
+                      : 'Reset Password & Hubungkan Otomatis'}
+                  </span>
+                </button>
+              </div>
+            )}
             {showManualInstall && (
               <div className="p-3 rounded-xl bg-white/90 dark:bg-[#131722] border border-[#ea580c]/30 space-y-2 text-[11px]">
                 <div className="font-bold text-[#131722] dark:text-[#e5e5e5]">
