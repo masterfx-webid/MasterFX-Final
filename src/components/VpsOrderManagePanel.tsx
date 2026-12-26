@@ -1258,7 +1258,7 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
                     onClick={() => setActiveTab('network')}
                     className="font-bold text-[#ea580c] hover:underline shrink-0 cursor-pointer"
                   >
-                    Kelola Domain &amp; Jaringan →
+                    Kelola Port &amp; Jaringan →
                   </button>
                 </div>
               </div>
@@ -1580,7 +1580,7 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
                 <div>
                   <div className="text-xs font-bold">Install Ulang Sistem Operasi</div>
                   <p className="text-[11px] opacity-90 mt-0.5">
-                    Seluruh data, file, dan worker Auto-Trade di dalam disk VPS akan dihapus permanen.
+                    Seluruh data, file, dan agen Auto-Trade di dalam disk VPS akan dihapus permanen.
                   </p>
                 </div>
               </div>

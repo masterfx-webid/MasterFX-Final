@@ -122,7 +122,7 @@ async function getCloudflareSocketConnector(): Promise<CloudflareConnectFn> {
   const spec = ['cloudflare', 'sockets'].join(':');
   const mod = (await import(/* @vite-ignore */ spec)) as { connect?: CloudflareConnectFn };
   if (typeof mod?.connect !== 'function') {
-    throw new Error('Runtime Cloudflare Workers tidak menyediakan cloudflare:sockets.');
+    throw new Error('Runtime server tidak mendukung koneksi TCP langsung.');
   }
   registeredCfConnect = mod.connect;
   return mod.connect;
@@ -850,13 +850,13 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
     }
     if (!res || !res.ok) {
       throw new Error(
-        'Bundle worker VPS (/vps-worker.cjs) tidak ditemukan di aset deploy Cloudflare Workers. Pastikan proses build selesai sebelum deploy.'
+        'Paket agen VPS tidak ditemukan di aset deploy server. Pastikan proses build selesai sebelum deploy.'
       );
     }
     const bytes = new Uint8Array(await res.arrayBuffer());
     const preview = new TextDecoder().decode(bytes.subarray(0, 64)).trimStart();
     if (bytes.byteLength < 10_000 || preview.startsWith('<')) {
-      throw new Error('Bundle worker VPS (/vps-worker.cjs) di aset deploy tidak valid.');
+      throw new Error('Paket agen VPS di aset deploy tidak valid.');
     }
     return bytes;
   }
@@ -939,7 +939,7 @@ function mapSshConnectError(hostname: string, port: number, err: unknown): Error
   }
   if (/HTTP-based service|proxy request failed/i.test(msg)) {
     return new Error(
-      `IP VPS (${hostname}:${port}) tidak dapat dijangkau langsung dari Cloudflare Workers (proxy request failed). Gunakan perintah pemasangan manual 1 baris di Terminal/Console VPS di bawah lalu sambungkan dengan Token Agen.`
+      `IP VPS (${hostname}:${port}) tidak dapat dijangkau langsung dari server MasterFX. Gunakan perintah pemasangan manual 1 baris di Terminal/Console VPS di bawah lalu sambungkan dengan Token Agen.`
     );
   }
   if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|no answer within|timed out|timeout/i.test(msg)) {
@@ -1591,7 +1591,7 @@ export async function proxyToRemoteVps(params: {
           {
             success: false,
             error:
-              'Worker VPS Anda versi lama dan belum memiliki fitur Push Notifikasi. Silakan hubungkan ulang VPS via SSH di menu VPS untuk memperbarui worker otomatis.',
+              'Agen VPS Anda versi lama dan belum memiliki fitur Push Notifikasi. Silakan hubungkan ulang VPS via SSH di menu VPS untuk memperbarui agen otomatis.',
           },
           426,
           'no-store'
@@ -1602,7 +1602,7 @@ export async function proxyToRemoteVps(params: {
           {
             success: false,
             error:
-              'Worker VPS Anda masih versi lama dan belum mendukung Terminal PTY. Silakan putus lalu hubungkan ulang VPS via SSH di menu Kelola Server VPS untuk memperbarui worker otomatis.',
+              'Agen VPS Anda masih versi lama dan belum mendukung Terminal PTY. Silakan putus lalu hubungkan ulang VPS via SSH di menu Kelola Server VPS untuk memperbarui agen otomatis.',
           },
           426,
           'no-store'
@@ -1939,7 +1939,7 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
     const nodeBin = (nodeBinRes.stdout || '').trim().split('\n')[0] || '/usr/bin/node';
 
     const serviceUnit = `[Unit]
-Description=MasterFX 24/7 MetaTrader Auto-Trade Worker
+Description=MasterFX 24/7 MetaTrader Auto-Trade Agent
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -2014,7 +2014,7 @@ WantedBy=multi-user.target
       return jsonResponse(
         {
           success: false,
-          error: `Worker terpasang tetapi belum merespons di VPS. Log: ${journalLog.stdout.slice(-240)}`,
+          error: `Agen terpasang tetapi belum merespons di VPS. Log: ${journalLog.stdout.slice(-240)}`,
         },
         500,
         'no-store'
@@ -2158,7 +2158,7 @@ export async function handleVpsWorkerBundle(req: Request, env?: Env): Promise<Re
     return jsonResponse(
       {
         success: false,
-        error: err?.message || 'Bundle worker VPS belum tersedia.',
+        error: err?.message || 'Paket agen VPS belum tersedia.',
       },
       503,
       'no-store'
@@ -2253,7 +2253,7 @@ chmod 600 "$INSTALL_DIR/state.json"
 NODE_BIN="$(command -v node)"
 cat > "/etc/systemd/system/\${SERVICE_NAME}.service" <<EOF
 [Unit]
-Description=MasterFX 24/7 MetaTrader Auto-Trade Worker
+Description=MasterFX 24/7 MetaTrader Auto-Trade Agent
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -2310,7 +2310,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 
 if [ "$HEALTH_OK" -ne 1 ]; then
-  echo "ERROR: Worker gagal merespons di 127.0.0.1:\${AGENT_PORT}/health" >&2
+  echo "ERROR: Agen gagal merespons di 127.0.0.1:\${AGENT_PORT}/health" >&2
   journalctl -u "$SERVICE_NAME" -n 20 --no-pager >&2 || true
   exit 1
 fi

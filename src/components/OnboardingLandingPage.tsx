@@ -51,7 +51,7 @@ const FEATURE_ITEMS = [
     title: 'Bot Sinyal Otomatis & Auto-Trade VPS 24/7',
     shortLabel: 'Bot Pemindai & Eksekusi VPS',
     meta: 'Auto Signal · SSH · Token Agen',
-    desc: 'Bot pemindai sinyal otomatis dengan pengaturan SL/TP dan filter pair, terhubung ke worker VPS 24/7 (via SSH atau Token Agen) agar eksekusi tetap berjalan meski HP offline.',
+    desc: 'Bot pemindai sinyal otomatis dengan pengaturan SL/TP dan filter pair, terhubung ke agen VPS 24/7 (via SSH atau Token Agen) agar eksekusi tetap berjalan meski HP offline.',
     icon: Zap,
   },
   {

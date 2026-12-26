@@ -969,7 +969,7 @@ export const AdminVpsShopSection: React.FC<AdminVpsShopSectionProps> = ({ onNoti
                       <Server className="w-4 h-4 text-[#ea580c] shrink-0" />
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-[#131722] dark:text-white truncate">
-                          Penyedia VPS (TokenKoding)
+                          Penyedia VPS
                         </div>
                         <div
                           className={`text-[11px] font-medium ${

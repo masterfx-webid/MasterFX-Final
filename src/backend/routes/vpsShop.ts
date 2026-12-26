@@ -1382,7 +1382,7 @@ async function fetchTokenKodingCatalog(forceRefresh = false): Promise<{
         warning: 'Menampilkan katalog tersimpan sementara karena server provider lambat merespons.',
       };
     }
-    throw new Error(`Gagal memuat katalog VPS TokenKoding: ${err?.message || 'Koneksi gagal'}`);
+    throw new Error(`Gagal memuat katalog VPS: ${err?.message || 'Koneksi gagal'}`);
   } finally {
     clearTimeout(timer);
   }
@@ -1567,10 +1567,10 @@ async function provisionOrderOnTokenKoding(
           errObj?.code || json?.code || (typeof json?.error === 'string' ? json.error : '')
         ).trim();
         const msgMap: Record<string, string> = {
-          insufficient_balance: 'Saldo reseller TokenKoding tidak mencukupi. Hubungi admin untuk memproses ulang.',
+          insufficient_balance: 'Saldo penyedia VPS tidak mencukupi. Hubungi admin untuk memproses ulang.',
           out_of_stock: 'Stok paket VPS sedang habis di provider. Hubungi admin.',
           ipv4_out_of_stock: 'Stok IPv4 dedicated habis di lokasi ini.',
-          insufficient_scope: 'API Key TokenKoding tidak memiliki izin infra:manage.',
+          insufficient_scope: 'Konfigurasi API penyedia VPS tidak memiliki izin yang dibutuhkan.',
           agent_key_mcp_only: 'API Key yang dipakai adalah key MCP, bukan REST API Key.',
           vps_create_failed: 'Pembuatan VM gagal di provider (saldo tidak terpotong). Admin dapat mencoba ulang.',
         };
@@ -1591,7 +1591,7 @@ async function provisionOrderOnTokenKoding(
       order.provisionError =
         err?.name === 'AbortError'
           ? 'Permintaan pembuatan VPS melebihi batas waktu. Tekan "Coba Buat Ulang" (aman dengan Idempotency-Key).'
-          : `Gagal menghubungi API TokenKoding: ${sanitizeText(err?.message, 160)}`;
+          : `Gagal menghubungi penyedia VPS: ${sanitizeText(err?.message, 160)}`;
     } finally {
       clearTimeout(timer);
     }
@@ -2732,8 +2732,8 @@ async function provisionViaTokenKodingSerialConsole(params: {
                 finish({
                   ok: false,
                   error: errLine
-                    ? `Pemasangan worker via Serial Console gagal: ${errLine.slice(0, 180)}`
-                    : `Pemasangan worker via Serial Console selesai dengan kode ${exitCode}.`,
+                    ? `Pemasangan agen via konsol VPS gagal: ${errLine.slice(0, 180)}`
+                    : `Pemasangan agen via konsol VPS selesai dengan kode ${exitCode}.`,
                 });
               }
             }
@@ -2846,7 +2846,7 @@ async function provisionViaTokenKodingSerialConsole(params: {
             ok: false,
             error:
               phase === 'installing'
-                ? 'Pemasangan worker via Serial Console melebihi batas waktu.'
+                ? 'Pemasangan agen via konsol VPS melebihi batas waktu.'
                 : 'Serial Console VPS tidak menampilkan prompt login/shell tepat waktu.',
           });
         }, 120_000);
@@ -2920,7 +2920,7 @@ export async function handleVpsShopConnectOrder(
       {
         status: 'error',
         code: 'PASSWORD_REQUIRED',
-        message: 'Masukkan Password SSH VPS untuk memasang worker Auto-Trade.',
+        message: 'Masukkan Password SSH VPS untuk memasang agen Auto-Trade.',
       },
       422
     );
@@ -3201,7 +3201,7 @@ export async function handleVpsShopConnectOrder(
     req,
     {
       status: 'error',
-      message: provisionData?.error || 'Gagal memasang worker Auto-Trade di VPS.',
+      message: provisionData?.error || 'Gagal memasang agen Auto-Trade di VPS.',
     },
     provisionRes.status >= 400 && provisionRes.status < 600 ? provisionRes.status : 500
   );
@@ -3288,9 +3288,9 @@ function mapTokenKodingErrorMessage(status: number, json: any, fallback: string)
     txt_not_ready: 'Record TXT verifikasi (_domain-verify) belum terdeteksi atau nilainya belum sesuai.',
     domain_limit_reached: 'Batas jumlah domain untuk VPS ini sudah tercapai.',
     domain_exists: 'Domain sudah terdaftar pada VPS.',
-    domain_taken: 'Domain sudah dipakai layanan TokenKoding lain.',
+    domain_taken: 'Domain sudah dipakai layanan lain.',
     pending_limit: 'Antrean domain menunggu DNS sudah penuh (maks. 500 per VPS).',
-    platform_domain: 'Domain milik platform TokenKoding tidak dapat digunakan.',
+    platform_domain: 'Domain milik platform tidak dapat digunakan.',
     invalid_domain: 'Format domain tidak valid.',
     invalid_port: 'Port tujuan domain harus antara 80 sampai 65535.',
     no_panel: 'Tujuan "panel" hanya untuk VPS dengan template berpanel.',
@@ -4292,7 +4292,7 @@ export async function handleAdminVpsShopTestTokenKoding(
 
   const effectiveKey = getEffectiveTokenKodingKey(env).value;
   if (!effectiveKey) {
-    return shopError(req, 'Koneksi TokenKoding belum dikonfigurasi di server.', 400);
+    return shopError(req, 'Koneksi penyedia VPS belum dikonfigurasi di server.', 400);
   }
 
   const controller = new AbortController();
@@ -4327,7 +4327,7 @@ export async function handleAdminVpsShopTestTokenKoding(
           : code === 'agent_key_mcp_only'
             ? 'Gunakan REST API Key biasa, bukan MCP Agent Key.'
             : sanitizeText(rawCandidate, 200) || `HTTP ${res.status}`;
-      return shopError(req, `Koneksi TokenKoding gagal: ${hint}`, 400);
+      return shopError(req, `Koneksi penyedia VPS gagal: ${hint}`, 400);
     }
     const vpsList = Array.isArray(json?.data) ? json.data : [];
     return shopJson(req, {
@@ -4335,11 +4335,11 @@ export async function handleAdminVpsShopTestTokenKoding(
       data: {
         ok: true,
         activeVpsCount: vpsList.length,
-        message: `Terhubung ke TokenKoding API (${vpsList.length} VPS aktif di akun reseller).`,
+        message: `Terhubung ke API penyedia VPS (${vpsList.length} VPS aktif).`,
       },
     });
   } catch (err: any) {
-    return shopError(req, `Gagal menghubungi API TokenKoding: ${err?.message || 'timeout'}`, 502);
+    return shopError(req, `Gagal menghubungi API penyedia VPS: ${err?.message || 'timeout'}`, 502);
   } finally {
     clearTimeout(timer);
   }

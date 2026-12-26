@@ -86,7 +86,7 @@ function getMasterFxHelpCommands(agentPort: number): MasterFxHelpItem[] {
   return [
     {
       cmd: 'systemctl status masterfx-autotrade',
-      desc: 'Cek status service worker 24/7',
+      desc: 'Cek status layanan Auto-Trade 24/7',
       showInBanner: true,
     },
     {
@@ -106,12 +106,12 @@ function getMasterFxHelpCommands(agentPort: number): MasterFxHelpItem[] {
     },
     {
       cmd: `curl -s http://127.0.0.1:${port}/health`,
-      desc: 'Cek status HTTP & SQLite worker',
+      desc: 'Cek status HTTP & SQLite agen',
       showInBanner: true,
     },
     {
       cmd: 'ls -lh /opt/masterfx-autotrade',
-      desc: 'Cek worker, state.json & folder data/',
+      desc: 'Cek file agen, state.json & folder data/',
       showInBanner: true,
     },
     {
@@ -121,11 +121,11 @@ function getMasterFxHelpCommands(agentPort: number): MasterFxHelpItem[] {
     },
     {
       cmd: 'systemctl stop masterfx-autotrade',
-      desc: 'Hentikan sementara worker 24/7',
+      desc: 'Hentikan sementara layanan 24/7',
     },
     {
       cmd: 'systemctl start masterfx-autotrade',
-      desc: 'Jalankan kembali worker 24/7',
+      desc: 'Jalankan kembali layanan 24/7',
     },
     {
       cmd: 'ls -lh /opt/masterfx-autotrade/data',

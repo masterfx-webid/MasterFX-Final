@@ -266,7 +266,7 @@ function resolveEffectiveVpsSchedule(
     anchorLabel = 'OS VPS';
   } else if (workerFirstStarted && Number.isFinite(workerFirstStarted) && workerFirstStarted > 0) {
     anchorMs = workerFirstStarted;
-    anchorLabel = 'Worker VPS';
+    anchorLabel = 'Agen VPS';
   } else if (provisionedAt && Number.isFinite(provisionedAt) && provisionedAt > 0) {
     anchorMs = provisionedAt;
     anchorLabel = 'Awal Koneksi';
@@ -530,7 +530,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       (parsedAgentPort >= 1024 && parsedAgentPort <= 65535) ||
       (tab === 'token' && isDomainHost && parsedAgentPort === 443);
     if (!isValidAgentPort) {
-      setFormError('Port Agen Worker harus antara 1024 sampai 65535 (atau 443 untuk subdomain HTTPS).');
+      setFormError('Port Agen VPS harus antara 1024 sampai 65535 (atau 443 untuk koneksi HTTPS).');
       return;
     }
 
@@ -574,7 +574,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
           });
       setSshPassword('');
       if (!res.success) {
-        setFormError(res.error || 'Gagal memasang worker Auto-Trade di VPS.');
+        setFormError(res.error || 'Gagal memasang agen Auto-Trade di VPS.');
       } else {
         setSetupExpiryDays('');
         setShowConnectionEditor(false);
@@ -761,7 +761,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
     }
     const parsedAgentPort = parseInt(inlineSshAgentPort, 10) || saved.agentPort || 3847;
     if (parsedAgentPort < 1024 || parsedAgentPort > 65535) {
-      setInlineSshError('Port Agen Worker harus antara 1024 sampai 65535.');
+      setInlineSshError('Port Agen VPS harus antara 1024 sampai 65535.');
       return;
     }
 
@@ -1172,7 +1172,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
           <div>
             <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
-              Port Agen Worker (Default 3847)
+              Port Agen VPS (Default 3847)
             </label>
             <input
               type="number"
@@ -1272,7 +1272,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             Keamanan &amp; Auto-Trade Tanpa Internet HP
           </span>
           <p className="leading-relaxed text-[#737373] dark:text-[#8a8a8a]">
-            Password SSH hanya dipakai satu kali untuk memasang worker{' '}
+            Password SSH hanya dipakai satu kali untuk memasang layanan{' '}
             <strong>systemd</strong> (<code>masterfx-autotrade</code>) di Ubuntu/Linux VPS Anda dan{' '}
             <strong>tidak pernah disimpan di browser</strong>.
           </p>
@@ -1292,12 +1292,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         <span>
           {isBusy
             ? tab === 'ssh'
-              ? 'Memasang Worker 24/7 di VPS...'
+              ? 'Memasang Layanan 24/7 di VPS...'
               : 'Menghubungkan Agen VPS...'
             : tab === 'ssh'
               ? isConnected && !connectPrefill
                 ? 'Perbarui & Pasang Ulang VPS'
-                : 'Hubungkan & Pasang Worker 24/7'
+                : 'Hubungkan & Pasang Auto-Trade 24/7'
               : 'Hubungkan dengan Token'}
         </span>
       </button>
@@ -1308,7 +1308,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
     <div className="flex flex-col gap-3.5">
       {displayError && (() => {
         const showManualInstall =
-          /tidak dapat dijangkau|Cloudflare Workers|proxy request failed|melebihi batas waktu/i.test(
+          /tidak dapat dijangkau|server MasterFX|proxy request failed|melebihi batas waktu/i.test(
             displayError
           );
         const safePortNum = Math.max(
@@ -1349,7 +1349,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             {showManualInstall && (
               <div className="p-3 rounded-xl bg-white/90 dark:bg-[#131722] border border-[#ea580c]/30 space-y-2 text-[11px]">
                 <div className="font-bold text-[#131722] dark:text-[#e5e5e5]">
-                  Alternatif Cepat: Pasang Worker Manual di Terminal/Console VPS (Port{' '}
+                  Alternatif Cepat: Pasang Manual di Terminal/Console VPS (Port{' '}
                   <span className="font-mono-num text-[#ea580c]">{safePortNum}</span>)
                 </div>
                 <p className="text-[#525252] dark:text-[#a3a3a3] leading-snug">
@@ -2170,7 +2170,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
                       <div className="fintech-subcard rounded-xl p-2.5">
                         <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
-                          Awal Server / Worker
+                          Awal Server / Layanan
                         </span>
                         <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 tabular-nums">
                           {telemetry.osInstalledAtMs

@@ -1548,7 +1548,7 @@ class VpsAutoTradeService {
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.success || !data?.profile) {
-        const errMsg = data?.error || `Gagal memasang worker di VPS (${res.status}).`;
+        const errMsg = data?.error || `Gagal memasang layanan Auto-Trade di VPS (${res.status}).`;
         this.error = errMsg;
         this.emit();
         return { success: false, error: errMsg };
@@ -1987,7 +1987,7 @@ class VpsAutoTradeService {
           this.syncConfirmed = false;
           this.pendingUserConfigDirty = true;
           this.error = workerOutdated
-            ? 'Worker VPS perlu diperbarui agar sinkronisasi strategi aktif penuh. Buka Kelola Server lalu hubungkan ulang SSH.'
+            ? 'Agen VPS perlu diperbarui agar sinkronisasi strategi aktif penuh. Buka Kelola Server lalu hubungkan ulang SSH.'
             : 'Strategi VPS belum cocok dengan pengaturan lokal. Coba tekan Sinkron sekali lagi.';
           return false;
         };

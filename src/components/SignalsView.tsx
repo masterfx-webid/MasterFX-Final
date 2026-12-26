@@ -4796,12 +4796,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       <>
                         <div className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug">
                           {!vpsSnapshot.reachableExternally
-                            ? `Worker terpasang · Buka port ${vpsSnapshot.profile.agentPort}/tcp`
+                            ? `Agen terpasang · Buka port ${vpsSnapshot.profile.agentPort}/tcp`
                             : isVpsRunningAuto
                               ? `Auto-Trade Enabled · ${vpsSnapshot.status?.activeSignalCount ?? 0} robot aktif`
                               : vpsSnapshot.status?.vpsProcessRunning
                                 ? 'VPS Process Running · Auto-Trade Disabled'
-                                : 'Worker terpasang · Siap sinkronisasi'}
+                                : 'Agen terpasang · Siap sinkronisasi'}
                         </div>
                         {vpsSnapshot.status && vpsSnapshot.reachableExternally && (
                           <div className="mt-1.5 flex flex-wrap gap-1.5 text-[9.5px] font-mono-num">
@@ -4967,7 +4967,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             (!vpsSnapshot.status.workerBuildVersion ||
               vpsSnapshot.status.workerBuildVersion < EXPECTED_VPS_WORKER_BUILD_VERSION) && (
               <div className="rounded-xl px-3 py-2 border border-[#ea580c]/30 bg-[#ea580c]/8 text-[10.5px] font-sans text-[#c2410c] dark:text-[#fb923c] leading-snug">
-                Worker VPS perlu diperbarui (v{vpsSnapshot.status.workerBuildVersion ?? 0} → v{EXPECTED_VPS_WORKER_BUILD_VERSION}) agar aturan eksekusi order &amp; sinkronisasi strategi aktif penuh. Buka <span className="font-bold">Kelola Server</span> lalu hubungkan ulang SSH.
+                Agen VPS perlu diperbarui (v{vpsSnapshot.status.workerBuildVersion ?? 0} → v{EXPECTED_VPS_WORKER_BUILD_VERSION}) agar aturan eksekusi order &amp; sinkronisasi strategi aktif penuh. Buka <span className="font-bold">Kelola Server</span> lalu hubungkan ulang SSH.
               </div>
             )}
 
