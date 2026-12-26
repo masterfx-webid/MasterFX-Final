@@ -1488,9 +1488,12 @@ function finalizeAccountSummary(
   }
 
   if (openTrades.length > 0 && cleanSummary.balance > 0 && liveFloating !== null) {
+    const roundedLiveFloating = Number(liveFloating.toFixed(2));
     if (cleanSummary.profit === 0 && liveFloating !== 0) {
-      cleanSummary.profit = Number(liveFloating.toFixed(2));
+      cleanSummary.profit = roundedLiveFloating;
       cleanSummary.equity = Number((cleanSummary.balance + liveFloating).toFixed(2));
+    } else if (Math.abs(cleanSummary.profit - roundedLiveFloating) >= 0.01) {
+      cleanSummary.profit = roundedLiveFloating;
     }
   }
 

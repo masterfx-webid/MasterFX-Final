@@ -38,7 +38,7 @@ import {
 } from '../types';
 import { ChartEconomicMarkersOverlay, clusterChartEconomicEvents, PositionedChartEvent } from './ChartEconomicMarkersOverlay';
 import { FloatingTimeAxisOverlay } from './FloatingTimeAxisOverlay';
-import { calculatePositionPnl, formatCurrencyCompact } from '../services/backtestService';
+import { calculatePositionPnl, formatCurrencyCompact, getOpenPositionFloatingPnl } from '../services/backtestService';
 import { matchesImpactFilter, matchesPair } from '../services/economicCalendarService';
 import {
   renderSmcOverlay,
@@ -839,7 +839,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 }
               } else {
                 const floatingPnl =
-                  snapRefPrice > 0
+                  typeof ord.unrealizedPnl === 'number' && Number.isFinite(ord.unrealizedPnl)
+                    ? getOpenPositionFloatingPnl(ord, snapRefPrice, backtestCurrency)
+                    : snapRefPrice > 0
                     ? calculatePositionPnl({ ...ord, entryPrice: effEntry }, snapRefPrice, backtestCurrency)
                     : 0;
                 entryRightText = formatCurrencyCompact(floatingPnl, backtestCurrency, { signed: true });

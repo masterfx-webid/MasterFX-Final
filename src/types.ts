@@ -2662,6 +2662,7 @@ export interface BacktestPosition {
   swap?: number;
   brokerTicket?: string | number;
   unrealizedPnl?: number;
+  currentPrice?: number;
 }
 
 export interface BacktestTransaction {

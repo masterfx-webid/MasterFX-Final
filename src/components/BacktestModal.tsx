@@ -468,8 +468,16 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
     () => calculateTotalFloatingPnl(account, currentSymbol.id, activeLivePrice),
     [account, currentSymbol.id, activeLivePrice, liveUsdIdrRate]
   );
+  const hasAuthoritativeMtOpenPnl =
+    isMtConnected &&
+    account.openPositions.length > 0 &&
+    account.openPositions.every((p) => typeof p.unrealizedPnl === 'number' && Number.isFinite(p.unrealizedPnl));
   const floatingPnl =
-    isMtConnected && journalSummary && typeof journalSummary.profit === 'number'
+    isMtConnected && !isMtOpenTradesLoading && account.openPositions.length === 0
+      ? 0
+      : hasAuthoritativeMtOpenPnl
+      ? calculatedFloatingPnl
+      : isMtConnected && journalSummary && typeof journalSummary.profit === 'number'
       ? roundCurrencyAmount(journalSummary.profit, accountCurrency)
       : calculatedFloatingPnl;
   const equity =
@@ -1253,7 +1261,12 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                                   {formatMoneySigned(pnl)}
                                 </div>
                                 <div className={`text-[11px] mt-0.5 ${textMuted}`}>
-                                  {formatPrice(livePx, pos.decimals)}
+                                  {formatPrice(
+                                    isMtConnected && typeof pos.currentPrice === 'number' && pos.currentPrice > 0
+                                      ? pos.currentPrice
+                                      : livePx,
+                                    pos.decimals
+                                  )}
                                 </div>
                               </div>
                               <button
@@ -2902,7 +2915,15 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                           ? selectedOrder.closePrice
                             ? formatPrice(selectedOrder.closePrice, selectedOrder.decimals)
                             : '—'
-                          : formatPrice(selectedOrderLivePrice, selectedOrder.decimals)}
+                          : formatPrice(
+                              isMtConnected &&
+                                selectedOrder.status === 'open' &&
+                                typeof selectedOrder.currentPrice === 'number' &&
+                                selectedOrder.currentPrice > 0
+                                ? selectedOrder.currentPrice
+                                : selectedOrderLivePrice,
+                              selectedOrder.decimals
+                            )}
                       </div>
                     </div>
                   </div>
@@ -3299,7 +3320,10 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                         <>
                           <div className="space-y-2">
                             {oppositeOrders.map((opp) => {
-                              const oppPnl = calculatePositionPnl(opp, selectedOrderLivePrice, accountCurrency);
+                              const oppPnl =
+                                isMtConnected && typeof opp.unrealizedPnl === 'number'
+                                  ? opp.unrealizedPnl
+                                  : calculatePositionPnl(opp, selectedOrderLivePrice, accountCurrency);
                               const isSelected = selectedOppositeId === opp.id;
                               return (
                                 <button
@@ -3352,16 +3376,26 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                               const opp = oppositeOrders.find((o) => o.id === selectedOppositeId);
                               if (!opp) return null;
                               const matchedLots = Math.min(selectedOrder.lots, opp.lots);
-                              const p1 = calculatePositionPnl(
-                                { ...selectedOrder, lots: matchedLots },
-                                selectedOrderLivePrice,
-                                accountCurrency
-                              );
-                              const p2 = calculatePositionPnl(
-                                { ...opp, lots: matchedLots },
-                                selectedOrderLivePrice,
-                                accountCurrency
-                              );
+                              const p1 =
+                                isMtConnected &&
+                                typeof selectedOrder.unrealizedPnl === 'number' &&
+                                selectedOrder.lots > 0
+                                  ? selectedOrder.unrealizedPnl * Math.max(0, Math.min(1, matchedLots / selectedOrder.lots))
+                                  : calculatePositionPnl(
+                                      { ...selectedOrder, lots: matchedLots },
+                                      selectedOrderLivePrice,
+                                      accountCurrency
+                                    );
+                              const p2 =
+                                isMtConnected &&
+                                typeof opp.unrealizedPnl === 'number' &&
+                                opp.lots > 0
+                                  ? opp.unrealizedPnl * Math.max(0, Math.min(1, matchedLots / opp.lots))
+                                  : calculatePositionPnl(
+                                      { ...opp, lots: matchedLots },
+                                      selectedOrderLivePrice,
+                                      accountCurrency
+                                    );
                               const combined = p1 + p2;
                               return (
                                 <div className="flex items-center justify-between pt-2 border-t border-dashed border-[#e5e5e5]/60 dark:border-[#2a2e39]">

@@ -1528,6 +1528,7 @@ class JournalService {
         x.type !== y.type ||
         x.lots !== y.lots ||
         x.openPrice !== y.openPrice ||
+        x.closePrice !== y.closePrice ||
         x.stopLoss !== y.stopLoss ||
         x.takeProfit !== y.takeProfit ||
         x.netProfit !== y.netProfit ||
@@ -3968,6 +3969,7 @@ function getCachedMappedOpenOrders(
       commission: tr.commission,
       swap: tr.swap,
       unrealizedPnl: tr.netProfit,
+      currentPrice: typeof tr.closePrice === 'number' && tr.closePrice > 0 ? tr.closePrice : undefined,
     };
   });
   lastMappedOpenRef = openTrades;
