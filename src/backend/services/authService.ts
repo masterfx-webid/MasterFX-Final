@@ -519,28 +519,35 @@ export async function logAudit(
         );
         return true;
       },
-      { maxRetries: 2 }
+      { maxRetries: 0 }
     );
     if (res.usedMysql) return;
   } catch {
-    // fall through
+    // Non-fatal: audit logging must never break login/register/account mutations
   }
-  const state = await loadFallbackState(env);
-  state.auditLogs.unshift({
-    id,
-    actorUserId: entry.actorUserId || null,
-    actorEmail: entry.actorEmail || null,
-    action: entry.action.slice(0, 100),
-    targetType: entry.targetType || null,
-    targetId: entry.targetId || null,
-    details: entry.details || null,
-    ipAddress: entry.ipAddress || null,
-    createdAt: now.toISOString(),
-  });
-  if (state.auditLogs.length > 500) {
-    state.auditLogs = state.auditLogs.slice(0, 500);
+  if (resolveMysqlConfig(env).configured) {
+    return;
   }
-  await saveFallbackState(env);
+  try {
+    const state = await loadFallbackState(env);
+    state.auditLogs.unshift({
+      id,
+      actorUserId: entry.actorUserId || null,
+      actorEmail: entry.actorEmail || null,
+      action: entry.action.slice(0, 100),
+      targetType: entry.targetType || null,
+      targetId: entry.targetId || null,
+      details: entry.details || null,
+      ipAddress: entry.ipAddress || null,
+      createdAt: now.toISOString(),
+    });
+    if (state.auditLogs.length > 500) {
+      state.auditLogs = state.auditLogs.slice(0, 500);
+    }
+    await saveFallbackState(env);
+  } catch {
+    // Non-fatal fallback audit failure
+  }
 }
 
 export async function getPlatformSettings(env?: Env): Promise<AppPlatformSettings> {
@@ -725,6 +732,44 @@ export async function findUserRowByEmailOrUsername(
   );
 }
 
+export function isDuplicateEntryError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as any).code || '').toUpperCase();
+  const errno = Number((err as any).errno || 0);
+  const msg = String((err as any).message || '').toLowerCase();
+  return code === 'ER_DUP_ENTRY' || errno === 1062 || msg.includes('duplicate entry');
+}
+
+export async function checkDuplicateEmailOrUsername(
+  env: Env | undefined,
+  email: string,
+  username: string
+): Promise<'email' | 'username' | null> {
+  const normEmail = email.trim().toLowerCase();
+  const normUser = username.trim().toLowerCase();
+  const res = await runMysqlOperation(
+    env,
+    async (pool) => {
+      const [rows] = await pool.query(
+        `SELECT email, username FROM mfx_users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1`,
+        [normEmail, normUser]
+      );
+      if (Array.isArray(rows) && rows[0]) {
+        const row = rows[0] as Record<string, any>;
+        if (String(row.email || '').trim().toLowerCase() === normEmail) return 'email' as const;
+        return 'username' as const;
+      }
+      return null;
+    },
+    { maxRetries: 1 }
+  );
+  if (res.usedMysql) return res.value;
+  const state = await loadFallbackState(env);
+  if (state.users.some((u) => u.email.toLowerCase() === normEmail)) return 'email';
+  if (state.users.some((u) => u.username.toLowerCase() === normUser)) return 'username';
+  return null;
+}
+
 export async function findUserRowById(env: Env | undefined, id: string): Promise<LocalUserRecord | null> {
   const res = await runMysqlOperation(env, async (pool) => {
     const [rows] = await pool.query(`SELECT * FROM mfx_users WHERE id = ? LIMIT 1`, [id]);
@@ -734,6 +779,44 @@ export async function findUserRowById(env: Env | undefined, id: string): Promise
   if (res.usedMysql) return res.value;
   const state = await loadFallbackState(env);
   return state.users.find((u) => u.id === id) || null;
+}
+
+export async function touchUserLastLogin(
+  env: Env | undefined,
+  userId: string,
+  at: Date = new Date()
+): Promise<void> {
+  const tsMysql = toMysqlDateTime(at);
+  try {
+    const res = await runMysqlOperation(
+      env,
+      async (pool) => {
+        await pool.query(
+          `UPDATE mfx_users SET last_login_at = ?, updated_at = ? WHERE id = ?`,
+          [tsMysql, tsMysql, userId]
+        );
+        return true;
+      },
+      { maxRetries: 0 }
+    );
+    if (res.usedMysql) return;
+  } catch {
+    // Non-fatal: login already succeeded and session is persisted
+  }
+  if (resolveMysqlConfig(env).configured) {
+    return;
+  }
+  try {
+    const state = await loadFallbackState(env);
+    const idx = state.users.findIndex((u) => u.id === userId);
+    if (idx !== -1) {
+      state.users[idx].last_login_at = at.toISOString();
+      state.users[idx].updated_at = at.toISOString();
+      await saveFallbackState(env);
+    }
+  } catch {
+    // non-fatal
+  }
 }
 
 export async function createUserRecord(

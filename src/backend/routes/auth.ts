@@ -1,9 +1,16 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { getDatabaseHealthSummary, getMysqlPool, resolveMysqlConfig } from '../db/mysqlClient';
+import {
+  getDatabaseHealthSummary,
+  getMysqlPool,
+  isMysqlUnavailableError,
+  isTransientMysqlError,
+  resolveMysqlConfig,
+} from '../db/mysqlClient';
 import {
   buildClearSessionCookie,
   buildSessionCookie,
+  checkDuplicateEmailOrUsername,
   checkRateLimit,
   clearFailedAttempts,
   createSession,
@@ -15,6 +22,7 @@ import {
   getClientIp,
   getPlatformSettings,
   hasAnyAdmin,
+  isDuplicateEntryError,
   isTrustedMutationRequest,
   isValidEmail,
   isValidUsername,
@@ -25,6 +33,7 @@ import {
   refreshSessionIfExpiringSoon,
   revokeSessionToken,
   sanitizeAvatarUrl,
+  touchUserLastLogin,
   updateUserRecord,
   verifyPassword,
 } from '../services/authService';
@@ -218,8 +227,8 @@ export async function handleBootstrapAdmin(req: Request, env?: Env): Promise<Res
     return authError(req, 'Password minimal 8 karakter.', 400);
   }
 
-  const existing = (await findUserRowByEmailOrUsername(env, email)) || (await findUserRowByEmailOrUsername(env, username));
-  if (existing) {
+  const duplicate = await checkDuplicateEmailOrUsername(env, email, username);
+  if (duplicate) {
     return authError(req, 'Email atau username sudah digunakan.', 409);
   }
 
@@ -234,9 +243,11 @@ export async function handleBootstrapAdmin(req: Request, env?: Env): Promise<Res
       emailVerified: true,
     });
 
-    const settings = await getPlatformSettings(env);
-    const session = await createSession(env, user.id, req, settings.authPolicy.sessionTtlHours, user);
-    await updateUserRecord(env, user.id, { lastLoginAt: new Date() });
+    const settings = await getPlatformSettings(env).catch(() => DEFAULT_APP_SETTINGS);
+    const now = new Date();
+    const userWithLogin = { ...user, lastLoginAt: now.toISOString(), updatedAt: now.toISOString() };
+    const session = await createSession(env, user.id, req, settings.authPolicy.sessionTtlHours, userWithLogin);
+    await touchUserLastLogin(env, user.id, now);
 
     await logAudit(env, {
       actorUserId: user.id,
@@ -252,12 +263,18 @@ export async function handleBootstrapAdmin(req: Request, env?: Env): Promise<Res
       req,
       {
         status: 'success',
-        data: { user, token: session.token, expiresAt: session.expiresAt.toISOString() },
+        data: { user: userWithLogin, token: session.token, expiresAt: session.expiresAt.toISOString() },
       },
       201,
       buildSessionCookie(session.token, session.maxAgeSeconds, req)
     );
   } catch (err: any) {
+    if (isDuplicateEntryError(err)) {
+      return authError(req, 'Email atau username sudah digunakan.', 409);
+    }
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return authError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    }
     recordFailedAttempt(`bootstrap:${ip}`, 15);
     return authError(req, 'Gagal membuat akun Admin pertama.', 500);
   }
@@ -301,13 +318,12 @@ export async function handleRegister(req: Request, env?: Env): Promise<Response>
     return authError(req, 'Password minimal 8 karakter.', 400);
   }
 
-  const dupEmail = await findUserRowByEmailOrUsername(env, email);
-  if (dupEmail) {
+  const duplicate = await checkDuplicateEmailOrUsername(env, email, username);
+  if (duplicate === 'email') {
     recordFailedAttempt(`register:${ip}`, 15);
     return authError(req, 'Email sudah terdaftar.', 409);
   }
-  const dupUsername = await findUserRowByEmailOrUsername(env, username);
-  if (dupUsername) {
+  if (duplicate === 'username') {
     recordFailedAttempt(`register:${ip}`, 15);
     return authError(req, 'Username sudah digunakan.', 409);
   }
@@ -324,8 +340,10 @@ export async function handleRegister(req: Request, env?: Env): Promise<Response>
       emailVerified: !settings.authPolicy.requireEmailVerification,
     });
 
-    const session = await createSession(env, user.id, req, settings.authPolicy.sessionTtlHours, user);
-    await updateUserRecord(env, user.id, { lastLoginAt: new Date() });
+    const now = new Date();
+    const userWithLogin = { ...user, lastLoginAt: now.toISOString(), updatedAt: now.toISOString() };
+    const session = await createSession(env, user.id, req, settings.authPolicy.sessionTtlHours, userWithLogin);
+    await touchUserLastLogin(env, user.id, now);
 
     await logAudit(env, {
       actorUserId: user.id,
@@ -341,12 +359,18 @@ export async function handleRegister(req: Request, env?: Env): Promise<Response>
       req,
       {
         status: 'success',
-        data: { user, token: session.token, expiresAt: session.expiresAt.toISOString() },
+        data: { user: userWithLogin, token: session.token, expiresAt: session.expiresAt.toISOString() },
       },
       201,
       buildSessionCookie(session.token, session.maxAgeSeconds, req)
     );
-  } catch {
+  } catch (err: any) {
+    if (isDuplicateEntryError(err)) {
+      return authError(req, 'Email atau username sudah terdaftar.', 409);
+    }
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return authError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    }
     return authError(req, 'Gagal mendaftarkan akun. Periksa kembali data Anda.', 500);
   }
 }
@@ -354,7 +378,7 @@ export async function handleRegister(req: Request, env?: Env): Promise<Response>
 // POST /api/auth/login
 export async function handleLogin(req: Request, env?: Env): Promise<Response> {
   const ip = getClientIp(req);
-  const settings = await getPlatformSettings(env);
+  const settings = await getPlatformSettings(env).catch(() => DEFAULT_APP_SETTINGS);
   const maxAttempts = settings.authPolicy.maxLoginAttempts;
   const lockoutMinutes = settings.authPolicy.lockoutMinutes;
 
@@ -393,28 +417,48 @@ export async function handleLogin(req: Request, env?: Env): Promise<Response> {
 
   clearFailedAttempts(rateKey);
 
+  const now = new Date();
   const mappedUser = mapDbUserToAuthUser(userRow);
-  const session = await createSession(env, userRow.id, req, settings.authPolicy.sessionTtlHours, mappedUser);
-  const updated = (await updateUserRecord(env, userRow.id, { lastLoginAt: new Date() })) || mappedUser;
+  const userWithLogin = {
+    ...mappedUser,
+    lastLoginAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+  };
 
-  await logAudit(env, {
-    actorUserId: updated.id,
-    actorEmail: updated.email,
-    action: 'auth.login',
-    targetType: 'user',
-    targetId: updated.id,
-    ipAddress: ip,
-  });
+  try {
+    const session = await createSession(
+      env,
+      userRow.id,
+      req,
+      settings.authPolicy.sessionTtlHours,
+      userWithLogin
+    );
+    await touchUserLastLogin(env, userRow.id, now);
 
-  return authJson(
-    req,
-    {
-      status: 'success',
-      data: { user: updated, token: session.token, expiresAt: session.expiresAt.toISOString() },
-    },
-    200,
-    buildSessionCookie(session.token, session.maxAgeSeconds, req)
-  );
+    await logAudit(env, {
+      actorUserId: userWithLogin.id,
+      actorEmail: userWithLogin.email,
+      action: 'auth.login',
+      targetType: 'user',
+      targetId: userWithLogin.id,
+      ipAddress: ip,
+    });
+
+    return authJson(
+      req,
+      {
+        status: 'success',
+        data: { user: userWithLogin, token: session.token, expiresAt: session.expiresAt.toISOString() },
+      },
+      200,
+      buildSessionCookie(session.token, session.maxAgeSeconds, req)
+    );
+  } catch (err: any) {
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return authError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    }
+    return authError(req, 'Gagal masuk ke akun. Silakan coba lagi.', 500);
+  }
 }
 
 // POST /api/auth/logout

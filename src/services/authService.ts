@@ -42,13 +42,19 @@ interface ApiEnvelope<T> {
   data?: T;
 }
 
-async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers || {});
+interface ApiRequestOptions extends RequestInit {
+  timeoutMs?: number;
+  allowRetry?: boolean;
+}
+
+async function apiRequest<T>(path: string, init: ApiRequestOptions = {}): Promise<T> {
+  const { timeoutMs, allowRetry, ...fetchInit } = init;
+  const headers = new Headers(fetchInit.headers || {});
   headers.set('X-Requested-With', 'MasterFX');
   if (isRunningInHostBridgeIframe()) {
     headers.set('X-MFX-Bridge', '1');
   }
-  if (init.body && !headers.has('Content-Type')) {
+  if (fetchInit.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   const activeToken = getAuthMemoryToken();
@@ -56,29 +62,46 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${activeToken}`);
   }
 
-  const method = (init.method || 'GET').toUpperCase();
-  const maxAttempts = method === 'GET' ? 3 : 2;
+  const method = (fetchInit.method || 'GET').toUpperCase();
+  const maxAttempts = allowRetry === false ? 1 : method === 'GET' ? 3 : 2;
+  const effectiveTimeoutMs = timeoutMs ?? (method === 'GET' ? 12_000 : 15_000);
 
   let res: Response | null = null;
   let payload: ApiEnvelope<T> | null = null;
   let lastFetchError: unknown = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => controller.abort(), effectiveTimeoutMs)
+      : null;
+    let timedOut = false;
+
     try {
       res = await fetch(path, {
-        ...init,
+        ...fetchInit,
         headers,
         credentials: 'include',
         cache: 'no-store',
+        signal: fetchInit.signal ?? controller?.signal,
       });
       lastFetchError = null;
-    } catch (err) {
-      lastFetchError = err;
-      if (method === 'GET' && attempt + 1 < maxAttempts) {
+    } catch (err: any) {
+      if (err?.name === 'AbortError' && !fetchInit.signal?.aborted) {
+        timedOut = true;
+        lastFetchError = new Error(
+          'Koneksi ke server melebihi batas waktu. Periksa jaringan Anda lalu coba lagi.'
+        );
+      } else {
+        lastFetchError = err;
+      }
+      if (!timedOut && method === 'GET' && attempt + 1 < maxAttempts) {
         await new Promise((resolve) => setTimeout(resolve, 150 + attempt * 200));
         continue;
       }
-      throw err;
+      throw lastFetchError;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
 
     try {
@@ -136,7 +159,7 @@ export const authApi = {
   }): Promise<{ user: AuthUser; token: string; expiresAt: string }> {
     const data = await apiRequest<{ user: AuthUser; token: string; expiresAt: string }>(
       '/api/auth/bootstrap-admin',
-      { method: 'POST', body: JSON.stringify(input) }
+      { method: 'POST', body: JSON.stringify(input), timeoutMs: 18_000, allowRetry: false }
     );
     if (data.token) setAuthMemoryToken(data.token);
     return data;
@@ -150,7 +173,7 @@ export const authApi = {
   }): Promise<{ user: AuthUser; token: string; expiresAt: string }> {
     const data = await apiRequest<{ user: AuthUser; token: string; expiresAt: string }>(
       '/api/auth/register',
-      { method: 'POST', body: JSON.stringify(input) }
+      { method: 'POST', body: JSON.stringify(input), timeoutMs: 18_000, allowRetry: false }
     );
     if (data.token) {
       setAuthMemoryToken(data.token);
@@ -165,7 +188,7 @@ export const authApi = {
   }): Promise<{ user: AuthUser; token: string; expiresAt: string }> {
     const data = await apiRequest<{ user: AuthUser; token: string; expiresAt: string }>(
       '/api/auth/login',
-      { method: 'POST', body: JSON.stringify(input) }
+      { method: 'POST', body: JSON.stringify(input), timeoutMs: 15_000, allowRetry: true }
     );
     if (data.token) {
       setAuthMemoryToken(data.token);
