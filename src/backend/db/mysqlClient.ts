@@ -711,6 +711,16 @@ async function verifySchemaFastOrSync(handle: any, key: string): Promise<void> {
   mysqlSchemaReadyKey = key;
 }
 
+/**
+ * Closes any idle per-request MySQL connection held on Cloudflare Workers
+ * before long-running external I/O (e.g. VPS Serial Console / SSH) so shared
+ * hosting limits (mantahost.com wait_timeout / max_user_connections) are not hit.
+ */
+export async function releaseWorkerMysqlConnection(env?: Env): Promise<void> {
+  if (isNodeRuntime()) return;
+  await resetActiveConnection(env);
+}
+
 async function resetActiveConnection(env?: Env): Promise<void> {
   if (!isNodeRuntime()) {
     const scope = mysqlRequestAls.getStore();

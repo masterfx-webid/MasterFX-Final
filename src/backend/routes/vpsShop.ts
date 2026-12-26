@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Env } from '../types';
 import { corsHeadersForRequest, getNodeBuiltin, isNodeRuntime } from '../utils';
-import { runMysqlOperation } from '../db/mysqlClient';
+import { releaseWorkerMysqlConnection, runMysqlOperation } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, getClientIp, isTrustedMutationRequest, logAudit } from '../services/authService';
 import { isAdminRole, isFullAdminRole, type AuthUser } from '../../types/auth';
 import {
@@ -2689,17 +2689,19 @@ async function provisionViaTokenKodingSerialConsole(params: {
       | { ok: false; code?: 'VPS_AUTH_FAILED' | 'CONSOLE_FAILED'; error: string }
     >((resolve) => {
       let settled = false;
-      let phase: 'init' | 'sent_user' | 'sent_password' | 'resetting' | 'installing' | 'done' = 'init';
+      let phase: 'init' | 'sent_user' | 'sent_password' | 'installing' | 'done' = 'init';
       let cleanBuf = '';
-      let receivedAnyOutput = false;
+      let lastOutputAtMs = Date.now();
+      let lastActionAtMs = 0;
       let wakeCount = 0;
+      let userWakeRetries = 0;
       let userIndex = 0;
       let attemptsForCurrentUser = 0;
-      let stalePasswordResets = 0;
+      let stalePasswordAborts = 0;
       let activeUser = candidateUsers[0];
-      let lastActionAtMs = Date.now();
       const startedAtMs = Date.now();
       let commandSent = false;
+      let msgQueue: Promise<void> = Promise.resolve();
 
       const clearTimers = () => {
         if (wakeTimer) {
@@ -2718,6 +2720,14 @@ async function provisionViaTokenKodingSerialConsole(params: {
           clearTimeout(overallTimer);
           overallTimer = null;
         }
+      };
+
+      const sanitizeDiagnosticSnippet = (raw: string): string => {
+        let s = raw.replace(/\s+/g, ' ').trim();
+        if (safePassword && s.includes(safePassword)) {
+          s = s.split(safePassword).join('***');
+        }
+        return s.slice(-110);
       };
 
       const finish = (
@@ -2771,28 +2781,21 @@ async function provisionViaTokenKodingSerialConsole(params: {
       };
 
       const handleAuthRejection = () => {
+        if (Date.now() - lastActionAtMs < 600) return;
         if (attemptsForCurrentUser < 2) {
-          // First failure may be due to UART flush race or stale ttyS0 garbage: reset line cleanly & retry once.
-          phase = 'resetting';
+          // First failure may be UART flush race or stale ttyS0 buffer: wait for fresh login prompt cleanly.
+          phase = 'init';
           lastActionAtMs = Date.now();
-          cleanBuf = '';
-          scheduleSend(450, () => {
-            safeSend('\x15\x03\r');
-            phase = 'init';
-          });
+          scheduleSend(350, () => safeSend('\r'));
           return;
         }
         if (userIndex + 1 < candidateUsers.length) {
           userIndex += 1;
           activeUser = candidateUsers[userIndex];
           attemptsForCurrentUser = 0;
-          phase = 'resetting';
+          phase = 'init';
           lastActionAtMs = Date.now();
-          cleanBuf = '';
-          scheduleSend(450, () => {
-            safeSend('\x15\x03\r');
-            phase = 'init';
-          });
+          scheduleSend(350, () => safeSend('\r'));
           return;
         }
         finish({
@@ -2827,11 +2830,7 @@ async function provisionViaTokenKodingSerialConsole(params: {
         if (!chunk) return;
         const cleaned = stripAnsiForSerial(chunk);
         if (!cleaned) return;
-        receivedAnyOutput = true;
-        if (openWakeTimer) {
-          clearTimeout(openWakeTimer);
-          openWakeTimer = null;
-        }
+        lastOutputAtMs = Date.now();
         cleanBuf += cleaned;
         if (cleanBuf.length > 64_000) {
           cleanBuf = cleanBuf.slice(-48_000);
@@ -2864,9 +2863,7 @@ async function provisionViaTokenKodingSerialConsole(params: {
           return;
         }
 
-        if (phase === 'resetting') return;
-
-        const tail = cleanBuf.slice(-600);
+        const tail = cleanBuf.slice(-700);
         const lastLine =
           tail
             .split('\n')
@@ -2874,43 +2871,55 @@ async function provisionViaTokenKodingSerialConsole(params: {
             .filter((l) => l.length > 0)
             .slice(-1)[0] || '';
 
+        // Immediately wake banners that explicitly wait for Enter/key press.
+        if (
+          phase === 'init' &&
+          /escape character is|press enter|hit enter|press any key|connected to/i.test(lastLine) &&
+          Date.now() - lastActionAtMs > 1200
+        ) {
+          lastActionAtMs = Date.now();
+          scheduleSend(300, () => safeSend('\r'));
+          return;
+        }
+
         if (
           phase === 'sent_password' &&
-          /login incorrect|authentication failure|incorrect password|invalid password/i.test(tail)
+          /login incorrect|authentication failure|incorrect password|invalid password/i.test(tail.slice(-240))
         ) {
           handleAuthRejection();
           return;
         }
 
-        const isPasswordPrompt = /(?:password|passphrase)\s*:\s*$/i.test(lastLine);
+        const isPasswordPrompt = /(?:password|passphrase)(?:\s+for\s+[^:\n]+)?\s*:\s*$/i.test(lastLine);
         if (isPasswordPrompt) {
-          if (phase === 'init' && stalePasswordResets < 2) {
-            // Persistent ttyS0 may have a stale Password: prompt from an earlier session; abort it cleanly first.
-            stalePasswordResets += 1;
-            phase = 'resetting';
-            cleanBuf = '';
-            scheduleSend(250, () => {
-              safeSend('\x15\x03\r');
-              phase = 'init';
-            });
+          if (phase === 'init' && stalePasswordAborts < 1) {
+            // Persistent ttyS0 may have a stale Password: prompt; send a single CR (never Ctrl+C) to trigger a clean login: prompt.
+            stalePasswordAborts += 1;
+            lastActionAtMs = Date.now();
+            cleanBuf = cleanBuf.slice(-120) + '\n';
+            scheduleSend(250, () => safeSend('\r'));
             return;
           }
           if (phase === 'sent_user' || phase === 'init') {
             phase = 'sent_password';
             lastActionAtMs = Date.now();
             // Short delay avoids racing /bin/login echo-off + tcflush(TCIFLUSH) on virtual UART.
-            scheduleSend(400, () => safeSend(`${safePassword}\r`));
+            scheduleSend(420, () => safeSend(`${safePassword}\r`));
             return;
           }
         }
 
-        const isLoginPrompt = /\blogin:\s*$/i.test(lastLine) && !/\blast login:/i.test(lastLine);
+        const isLoginPrompt =
+          /(?:\blogin|\busername):\s*$/i.test(lastLine) && !/\blast login:/i.test(lastLine);
         if (isLoginPrompt) {
           if (phase === 'sent_password') {
             handleAuthRejection();
             return;
           }
-          if (phase === 'init' || (phase === 'sent_user' && Date.now() - lastActionAtMs > 4000)) {
+          if (
+            phase === 'init' ||
+            (phase === 'sent_user' && Date.now() - lastActionAtMs > 4500)
+          ) {
             attemptsForCurrentUser += 1;
             phase = 'sent_user';
             lastActionAtMs = Date.now();
@@ -2920,17 +2929,27 @@ async function provisionViaTokenKodingSerialConsole(params: {
           return;
         }
 
+        const trimmedLast = lastLine.trim();
         const isShellPrompt =
-          /[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:[^\n]*[$#]\s*$/.test(lastLine) ||
-          /^(?:root\s*#|[#$])\s*$/.test(lastLine.trim());
+          /[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+[:\s][^\n]*[$#]\s*$/.test(trimmedLast) ||
+          /^\[[^\]]+@[^\]]+\][^\n]*[$#]\s*$/.test(trimmedLast) ||
+          /^(?:root|ubuntu|debian|admin|bash-[0-9.]+|sh-[0-9.]+)[#$]\s*$/i.test(trimmedLast) ||
+          /^[#$]\s*$/.test(trimmedLast);
         if (isShellPrompt && (phase === 'init' || phase === 'sent_password' || phase === 'sent_user')) {
           sendInstallerCommand();
         }
       };
 
-      const onMessage = (ev: any) => {
-        void decodeWsDataToText(ev?.data).then(processChunk).catch(() => {});
+      // Guarantee strict wire order even when Blob decoding resolves asynchronously.
+      const enqueueData = (data: unknown) => {
+        if (settled) return;
+        msgQueue = msgQueue
+          .then(() => decodeWsDataToText(data))
+          .then(processChunk)
+          .catch(() => {});
       };
+
+      const onMessage = (ev: any) => enqueueData(ev?.data);
 
       const onClose = (ev?: any) => {
         if (!settled) {
@@ -2939,7 +2958,7 @@ async function provisionViaTokenKodingSerialConsole(params: {
             typeof ev?.reason === 'string' && ev.reason.trim()
               ? ev.reason.trim().slice(0, 100)
               : '';
-          const lastSnippet = cleanBuf.trim().replace(/\s+/g, ' ').slice(-120);
+          const lastSnippet = sanitizeDiagnosticSnippet(cleanBuf);
           const details: string[] = [];
           if (code) details.push(`kode ${code}`);
           if (reason) details.push(reason);
@@ -2966,13 +2985,12 @@ async function provisionViaTokenKodingSerialConsole(params: {
       };
 
       const onOpen = () => {
-        // Wait briefly for initial banner/login prompt before sending wake CR so we never submit an empty username.
         openWakeTimer = setTimeout(() => {
           openWakeTimer = null;
-          if (!settled && phase === 'init' && !receivedAnyOutput) {
+          if (!settled && phase === 'init' && Date.now() - lastOutputAtMs >= 900) {
             safeSend('\r');
           }
-        }, 1200);
+        }, 1000);
       };
 
       if (typeof ws.addEventListener === 'function') {
@@ -2985,9 +3003,7 @@ async function provisionViaTokenKodingSerialConsole(params: {
           ws.addEventListener('open', onOpen);
         }
       } else {
-        ws.on?.('message', (data: any) => {
-          void decodeWsDataToText(data).then(processChunk).catch(() => {});
-        });
+        ws.on?.('message', enqueueData);
         ws.on?.('close', onClose);
         ws.on?.('error', onError);
         if (ws.readyState === 1) {
@@ -2997,32 +3013,40 @@ async function provisionViaTokenKodingSerialConsole(params: {
         }
       }
 
-      // Send a gentle carriage return to wake idle serial getty only when silent; fail fast if login never opens.
+      // Periodically wake idle ttyS0 whenever no output arrived recently (even after a banner/MOTD).
       wakeTimer = setInterval(() => {
         if (settled) return;
-        if (phase === 'init' && !receivedAnyOutput) {
+        const silentMs = Date.now() - lastOutputAtMs;
+        if (phase === 'init' && silentMs >= 2800 && wakeCount < 6) {
           wakeCount += 1;
-          if (wakeCount <= 4) {
-            safeSend('\r');
-          }
+          safeSend(wakeCount % 2 === 0 ? '\r' : '\x15\r');
+        } else if (phase === 'sent_user' && silentMs >= 6000 && userWakeRetries < 2) {
+          userWakeRetries += 1;
+          safeSend('\r');
         }
-        if (phase !== 'installing' && phase !== 'done' && Date.now() - startedAtMs > 45_000) {
+        if (phase !== 'installing' && phase !== 'done' && Date.now() - startedAtMs > 50_000) {
+          const snippet = sanitizeDiagnosticSnippet(cleanBuf);
           finish({
             ok: false,
             code: 'CONSOLE_FAILED',
-            error: 'Serial Console VPS tidak menampilkan prompt login/shell tepat waktu.',
+            error: snippet
+              ? `Serial Console VPS tidak menampilkan prompt login/shell tepat waktu (terakhir: "${snippet}").`:
+                'Serial Console VPS tidak menampilkan prompt login/shell tepat waktu (belum ada output dari konsol).',
           });
         }
       }, 2500);
 
       overallTimer = setTimeout(() => {
+        const snippet = sanitizeDiagnosticSnippet(cleanBuf);
         finish({
           ok: false,
           code: 'CONSOLE_FAILED',
           error:
             phase === 'installing'
               ? 'Pemasangan agen via konsol VPS melebihi batas waktu.'
-              : 'Serial Console VPS tidak menampilkan prompt login/shell tepat waktu.',
+              : snippet
+                ? `Serial Console VPS tidak menampilkan prompt login/shell tepat waktu (terakhir: "${snippet}").`:
+                  'Serial Console VPS tidak menampilkan prompt login/shell tepat waktu (belum ada output dari konsol).',
         });
       }, 120_000);
     });
@@ -3170,6 +3194,8 @@ export async function handleVpsShopConnectOrder(
   const preferDirectSerialOnWorker = !isNodeRuntime() && canUseSerialConsole && isRawIpv4Target;
 
   const activateViaSerialConsole = async (): Promise<Response> => {
+    // Release idle Worker MySQL connection (mantahost.com wait_timeout / max_user_connections) before long WS session.
+    await releaseWorkerMysqlConnection(env).catch(() => {});
     const installUrl = `${publicOrigin}/api/vps/install.sh?port=${agentPort}`;
     const consoleRes = await provisionViaTokenKodingSerialConsole({
       tkApiKey: tk.value,
@@ -3338,6 +3364,7 @@ export async function handleVpsShopConnectOrder(
     body: JSON.stringify(forwardPayload),
   });
 
+  await releaseWorkerMysqlConnection(env).catch(() => {});
   const provisionRes = await handleVpsProvision(provisionReq, env);
   const provisionData = (await provisionRes.json().catch(() => ({}))) as Record<string, any>;
 
