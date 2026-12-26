@@ -649,9 +649,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       setInlineSshAgentPort(String(saved.agentPort || 3847));
       setInlineSshPassword('');
       setShowInlineSshPassword(false);
-      setInlineSshError(
-        'Token agen VPS perlu diperbarui (kunci enkripsi berubah atau belum tersimpan). Masukkan Password SSH untuk menyambungkan dan menyimpannya kembali.'
-      );
+      setInlineSshError(null);
       setReconnectingSavedId(null);
       return;
     }
@@ -838,17 +836,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     onSubmit={(e) => void handleSubmitInlineSshReconnect(saved, e)}
                     className="pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2.5"
                   >
-                    <div className="p-2.5 rounded-xl bg-[#ea580c]/10 border border-[#ea580c]/30 text-[10.5px] text-[#525252] dark:text-[#e5e5e5] leading-snug">
-                      <span className="font-bold text-[#c2410c] dark:text-[#fb923c] block mb-0.5">
-                        Port Agen {saved.agentPort} tertutup firewall / NAT provider
-                      </span>
-                      Masukkan Password SSH untuk menyambungkan ulang{' '}
-                      <span className="font-mono-num font-bold">
-                        {saved.username}@{saved.host}:{saved.sshPort}
-                      </span>
-                      , atau ubah Port Agen ke port NAT yang terbuka agar selanjutnya bisa 1-tap.
-                    </div>
-
                     {inlineSshError && (
                       <div className="p-2 rounded-lg fintech-badge-red text-[10.5px] text-[#dc2626] dark:text-[#f87171] font-medium break-words">
                         {inlineSshError}
