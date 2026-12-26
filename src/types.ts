@@ -3200,6 +3200,9 @@ export interface VpsConnectionProfile {
   osInstalledAtMs?: number | null;
   workerFirstStartedAtMs?: number | null;
   hostInfo?: VpsHostNetworkInfo | null;
+  shopOrderId?: string | null;
+  shopOrderCode?: string | null;
+  expiryLocked?: boolean;
 }
 
 export interface SavedVpsProfile extends VpsConnectionProfile {

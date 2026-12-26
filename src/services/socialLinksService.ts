@@ -85,20 +85,45 @@ class SocialLinksService {
     };
   }
 
+  private async fetchSocialWithRetry(url: string, init: RequestInit = {}): Promise<Response> {
+    const delays = [160, 380];
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        const res = await fetch(url, init);
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < delays.length) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+        return res;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < delays.length) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Permintaan belum dapat diproses.');
+  }
+
   public async fetchSocialLinks(): Promise<SocialLinkItem[]> {
     try {
-      const res = await fetch('/api/social-links');
+      const res = await this.fetchSocialWithRetry('/api/social-links', {
+        method: 'GET',
+        cache: 'no-store',
+      });
       if (res.ok) {
-        const data = await res.json();
-        if (data.status === 'success' && Array.isArray(data.data)) {
+        const data = await res.json().catch(() => null);
+        if (data?.status === 'success' && Array.isArray(data.data)) {
           this.links = data.data;
           this.isLoadedFromApi = true;
           this.notify();
           return this.links;
         }
       }
-    } catch (err) {
-      console.warn('[SocialLinksService] Failed to fetch from API, using cached data:', err);
+    } catch {
+      // keep cached social links silently on transient blips
     }
     return this.links;
   }
@@ -116,7 +141,7 @@ class SocialLinksService {
     this.notify();
 
     try {
-      const res = await fetch(`/api/social-links/${id}/toggle`, {
+      const res = await this.fetchSocialWithRetry(`/api/social-links/${id}/toggle`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -162,7 +187,7 @@ class SocialLinksService {
     this.notify();
 
     try {
-      const res = await fetch(`/api/social-links/${id}`, {
+      const res = await this.fetchSocialWithRetry(`/api/social-links/${id}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -215,7 +240,7 @@ class SocialLinksService {
   }
 
   public async deleteSocialLink(id: string): Promise<void> {
-    const res = await fetch(`/api/social-links/${id}`, {
+    const res = await this.fetchSocialWithRetry(`/api/social-links/${id}`, {
       method: 'DELETE',
     });
 
@@ -229,7 +254,7 @@ class SocialLinksService {
   }
 
   public async resetToDefaults(): Promise<SocialLinkItem[]> {
-    const res = await fetch('/api/social-links/reset', {
+    const res = await this.fetchSocialWithRetry('/api/social-links/reset', {
       method: 'POST',
     });
 

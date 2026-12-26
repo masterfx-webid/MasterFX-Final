@@ -1083,7 +1083,7 @@ export class MysqlUnavailableError extends Error {
     super(
       message ||
         (configured
-          ? 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.'
+          ? 'Permintaan belum dapat diproses. Silakan coba lagi.'
           : 'Layanan belum tersedia.')
     );
     this.name = 'MysqlUnavailableError';
@@ -1109,7 +1109,7 @@ export async function requireMysqlPool(env?: Env): Promise<any> {
   }
   const pool = await getMysqlPool(env);
   if (!pool) {
-    throw new MysqlUnavailableError('Layanan sedang disinkronkan. Silakan coba lagi sebentar.', true);
+    throw new MysqlUnavailableError('Permintaan belum dapat diproses. Silakan coba lagi.', true);
   }
   return pool;
 }
@@ -1135,7 +1135,7 @@ export async function retryWithMysqlSchema<T>(
         await sleep(60);
         continue;
       }
-      throw new MysqlUnavailableError('Layanan sedang disinkronkan. Silakan coba lagi sebentar.', true);
+      throw new MysqlUnavailableError('Permintaan belum dapat diproses. Silakan coba lagi.', true);
     }
     try {
       return await fn(pool);
@@ -1550,7 +1550,7 @@ export async function saveFallbackState(env?: Env): Promise<void> {
   const cfg = resolveMysqlConfig(env);
   if (cfg.configured) {
     throw new MysqlUnavailableError(
-      'Gagal menyimpan data: koneksi ke database MySQL MantaHost terputus. Penyimpanan lokal telah dinonaktifkan.',
+      'Permintaan belum dapat diproses. Silakan coba lagi.',
       true
     );
   }

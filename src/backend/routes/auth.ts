@@ -434,7 +434,7 @@ export async function handleAuthMe(req: Request, env?: Env): Promise<Response> {
   const result = await getAuthenticatedUserDetailed(req, env);
   if (!result.auth) {
     if (result.transientError) {
-      return authError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+      return authError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return authError(req, 'Sesi tidak valid atau telah berakhir.', 401);
   }
@@ -446,7 +446,7 @@ export async function handleUpdateProfile(req: Request, env?: Env): Promise<Resp
   const result = await getAuthenticatedUserDetailed(req, env);
   if (!result.auth) {
     if (result.transientError) {
-      return authError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+      return authError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return authError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -500,7 +500,7 @@ export async function handleChangePassword(req: Request, env?: Env): Promise<Res
   const result = await getAuthenticatedUserDetailed(req, env);
   if (!result.auth) {
     if (result.transientError) {
-      return authError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+      return authError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return authError(req, 'Silakan masuk terlebih dahulu.', 401);
   }

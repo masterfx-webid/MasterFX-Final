@@ -59,10 +59,18 @@ function buildConnectPrefillFromOrder(order: VpsShopOrder): VpsShopConnectPrefil
   const agentPort = ports[0] || 3847;
   const rawPeriodEndMs = order.vps?.currentPeriodEnd ? Date.parse(order.vps.currentPeriodEnd) : NaN;
   const expiresAtMs =
-    Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > Date.now() ? Math.round(rawPeriodEndMs) : null;
-  const billingCycleDays = expiresAtMs
-    ? Math.max(1, Math.min(3650, Math.ceil((expiresAtMs - Date.now()) / 86_400_000)))
-    : Math.max(1, Math.round(Number(order.periods || 1) * 30));
+    Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > 0 ? Math.round(rawPeriodEndMs) : null;
+  const startCandidateMs =
+    Date.parse(String(order.vps?.readyAt || '')) ||
+    Date.parse(String(order.paidAt || '')) ||
+    Date.parse(String(order.createdAt || ''));
+  const billingCycleDays =
+    expiresAtMs &&
+    Number.isFinite(startCandidateMs) &&
+    startCandidateMs > 0 &&
+    expiresAtMs - startCandidateMs > 86_400_000
+      ? Math.max(1, Math.min(3650, Math.round((expiresAtMs - startCandidateMs) / 86_400_000)))
+      : Math.max(1, Math.min(3650, Math.round(Number(order.periods || 1) * 30)));
 
   return {
     orderId: order.id,

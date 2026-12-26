@@ -15,7 +15,13 @@ interface ApiEnvelope<T> {
   data?: T;
 }
 
-async function vpsShopRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+const VPS_SHOP_RETRY_DELAYS_MS = [160, 380];
+
+async function vpsShopRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  options?: { retryable?: boolean }
+): Promise<T> {
   const headers = new Headers(init.headers || {});
   headers.set('X-Requested-With', 'MasterFX');
   if (isRunningInHostBridgeIframe()) {
@@ -29,27 +35,64 @@ async function vpsShopRequest<T>(path: string, init: RequestInit = {}): Promise<
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(path, {
-    ...init,
-    headers,
-    credentials: 'include',
-    cache: 'no-store',
-  });
+  const method = (init.method || 'GET').toUpperCase();
+  const canRetry =
+    typeof options?.retryable === 'boolean'
+      ? options.retryable
+      : method === 'GET' || method === 'HEAD' || method === 'PUT' || method === 'DELETE';
+  const maxAttempts = canRetry ? VPS_SHOP_RETRY_DELAYS_MS.length + 1 : 1;
 
+  let res: Response | null = null;
   let payload: ApiEnvelope<T> | null = null;
-  try {
-    payload = (await res.json()) as ApiEnvelope<T>;
-  } catch {
-    payload = null;
+  let lastFetchError: unknown = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      res = await fetch(path, {
+        ...init,
+        headers,
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      lastFetchError = null;
+    } catch (err) {
+      lastFetchError = err;
+      if (canRetry && attempt + 1 < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, VPS_SHOP_RETRY_DELAYS_MS[attempt]));
+        continue;
+      }
+      throw err;
+    }
+
+    try {
+      payload = (await res.json()) as ApiEnvelope<T>;
+    } catch {
+      payload = null;
+    }
+
+    if (
+      canRetry &&
+      (res.status === 502 || res.status === 503 || res.status === 504) &&
+      attempt + 1 < maxAttempts
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, VPS_SHOP_RETRY_DELAYS_MS[attempt]));
+      continue;
+    }
+    break;
   }
 
-  if (!res.ok || !payload || payload.status === 'error') {
-    const err = new Error(payload?.message || `Permintaan gagal (${res.status}).`) as Error & {
+  if (lastFetchError) {
+    throw lastFetchError;
+  }
+
+  if (!res || !res.ok || !payload || payload.status === 'error') {
+    const statusCode = res?.status ?? 0;
+    const err = new Error(payload?.message || `Permintaan gagal (${statusCode}).`) as Error & {
       code?: string;
       status?: number;
     };
     if (payload?.code) err.code = payload.code;
-    err.status = res.status;
+    err.status = statusCode;
     throw err;
   }
 
@@ -113,22 +156,30 @@ export const vpsShopApi = {
   },
 
   cancelOrder(orderId: string): Promise<{ order: VpsShopOrder }> {
-    return vpsShopRequest(`/api/vps-shop/orders/${encodeURIComponent(orderId)}/cancel`, {
-      method: 'POST',
-    });
+    return vpsShopRequest(
+      `/api/vps-shop/orders/${encodeURIComponent(orderId)}/cancel`,
+      { method: 'POST' },
+      { retryable: true }
+    );
   },
 
   provisionOrder(orderId: string, password?: string): Promise<{ order: VpsShopOrder }> {
-    return vpsShopRequest(`/api/vps-shop/orders/${encodeURIComponent(orderId)}/provision`, {
-      method: 'POST',
-      body: password ? JSON.stringify({ password }) : undefined,
-    });
+    return vpsShopRequest(
+      `/api/vps-shop/orders/${encodeURIComponent(orderId)}/provision`,
+      {
+        method: 'POST',
+        body: password ? JSON.stringify({ password }) : undefined,
+      },
+      { retryable: false }
+    );
   },
 
   refreshVps(orderId: string): Promise<{ order: VpsShopOrder }> {
-    return vpsShopRequest(`/api/vps-shop/orders/${encodeURIComponent(orderId)}/refresh-vps`, {
-      method: 'POST',
-    });
+    return vpsShopRequest(
+      `/api/vps-shop/orders/${encodeURIComponent(orderId)}/refresh-vps`,
+      { method: 'POST' },
+      { retryable: true }
+    );
   },
 };
 
@@ -163,15 +214,21 @@ export const adminVpsShopApi = {
   },
 
   syncOrder(orderId: string): Promise<{ order: VpsShopOrder }> {
-    return vpsShopRequest(`/api/admin/vps-shop/orders/${encodeURIComponent(orderId)}/sync`, {
-      method: 'POST',
-    });
+    return vpsShopRequest(
+      `/api/admin/vps-shop/orders/${encodeURIComponent(orderId)}/sync`,
+      { method: 'POST' },
+      { retryable: true }
+    );
   },
 
   provisionOrder(orderId: string, password?: string): Promise<{ order: VpsShopOrder }> {
-    return vpsShopRequest(`/api/admin/vps-shop/orders/${encodeURIComponent(orderId)}/provision`, {
-      method: 'POST',
-      body: password ? JSON.stringify({ password }) : undefined,
-    });
+    return vpsShopRequest(
+      `/api/admin/vps-shop/orders/${encodeURIComponent(orderId)}/provision`,
+      {
+        method: 'POST',
+        body: password ? JSON.stringify({ password }) : undefined,
+      },
+      { retryable: false }
+    );
   },
 };

@@ -181,13 +181,35 @@ class VpsAutoTradeService {
     return this.lastVpsDbError;
   }
 
+  private async fetchVpsAccountApiWithRetry(url: string, init: RequestInit): Promise<Response> {
+    const delays = [160, 380];
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        const res = await fetch(url, init);
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < delays.length) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+        return res;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < delays.length) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Permintaan belum dapat diproses.');
+  }
+
   private async persistVpsAccountToMysql(
     profile: SavedVpsProfile,
     isActive: boolean
   ): Promise<void> {
     if (typeof window === 'undefined' || !profile.host) return;
     try {
-      const res = await fetch('/api/vps/accounts', {
+      const res = await this.fetchVpsAccountApiWithRetry('/api/vps/accounts', {
         method: 'PUT',
         headers: this.buildAuthHeaders(),
         credentials: 'include',
@@ -210,11 +232,10 @@ class VpsAutoTradeService {
   private async setActiveVpsAccountInMysql(profileId: string | null): Promise<void> {
     if (typeof window === 'undefined') return;
     try {
-      const res = await fetch('/api/vps/accounts/active', {
+      await this.fetchVpsAccountApiWithRetry('/api/vps/accounts/active', {
         method: 'POST',
         headers: this.buildAuthHeaders(),
         credentials: 'include',
-        keepalive: true,
         cache: 'no-store',
         body: JSON.stringify({ profileId }),
       });
@@ -227,11 +248,10 @@ class VpsAutoTradeService {
   private async deleteVpsAccountFromMysql(profileId: string): Promise<void> {
     if (typeof window === 'undefined' || !profileId) return;
     try {
-      const res = await fetch(`/api/vps/accounts/${encodeURIComponent(profileId)}`, {
+      await this.fetchVpsAccountApiWithRetry(`/api/vps/accounts/${encodeURIComponent(profileId)}`, {
         method: 'DELETE',
         headers: this.buildAuthHeaders(),
         credentials: 'include',
-        keepalive: true,
         cache: 'no-store',
       });
       this.lastVpsDbError = null;
@@ -245,7 +265,7 @@ class VpsAutoTradeService {
     if (this.mysqlSyncInFlight) return this.mysqlSyncInFlight;
     const task = (async () => {
       try {
-        const res = await fetch('/api/vps/accounts', {
+        const res = await this.fetchVpsAccountApiWithRetry('/api/vps/accounts', {
           method: 'GET',
           headers: this.buildAuthHeaders(),
           credentials: 'include',
@@ -352,8 +372,43 @@ class VpsAutoTradeService {
               osInstalledAtMs: matched.osInstalledAtMs ?? null,
               workerFirstStartedAtMs: matched.workerFirstStartedAtMs ?? null,
               hostInfo: matched.hostInfo ?? null,
+              ...(matched.shopOrderId ? { shopOrderId: matched.shopOrderId } : {}),
+              ...(matched.shopOrderCode ? { shopOrderCode: matched.shopOrderCode } : {}),
+              ...(matched.expiryLocked ? { expiryLocked: true } : {}),
             };
             appMemoryStore.setItemSilent(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
+          }
+        } else if (this.profile) {
+          // Keep authoritative expiry / shop lock metadata synchronized on the active profile
+          const activeId = this.getSavedProfileId(this.profile.host, this.profile.agentPort);
+          const matched = this.savedProfiles.find((p) => p.id === activeId);
+          if (matched) {
+            const shopLockChanged =
+              Boolean(matched.expiryLocked) !== Boolean(this.profile.expiryLocked) ||
+              (matched.shopOrderId || null) !== (this.profile.shopOrderId || null) ||
+              (matched.expiryLocked &&
+                (matched.expiresAtMs !== this.profile.expiresAtMs ||
+                  matched.billingCycleDays !== this.profile.billingCycleDays));
+            if (shopLockChanged) {
+              this.profile = {
+                ...this.profile,
+                ...(matched.expiryLocked
+                  ? {
+                      expiresAtMs: matched.expiresAtMs ?? this.profile.expiresAtMs ?? null,
+                      billingCycleDays:
+                        matched.billingCycleDays ?? this.profile.billingCycleDays ?? null,
+                      shopOrderId: matched.shopOrderId ?? null,
+                      shopOrderCode: matched.shopOrderCode ?? null,
+                      expiryLocked: true,
+                    }
+                  : {
+                      shopOrderId: null,
+                      shopOrderCode: null,
+                      expiryLocked: false,
+                    }),
+              };
+              appMemoryStore.setItemSilent(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
+            }
           }
         }
 
@@ -1818,14 +1873,22 @@ class VpsAutoTradeService {
     syncPayload: VpsSyncPayload;
   }): { success: true; reachableExternally: boolean } {
     const { returnedProfile, remoteStatus, reachableExternally, syncPayload } = args;
-    const resolvedExpiry =
-      args.expiresAtMs !== undefined
+    const isLockedFromShop = Boolean(
+      returnedProfile.expiryLocked || returnedProfile.shopOrderId
+    );
+    const resolvedExpiry = isLockedFromShop
+      ? returnedProfile.expiresAtMs ?? args.expiresAtMs ?? remoteStatus?.expiresAtMs ?? null
+      : args.expiresAtMs !== undefined
         ? args.expiresAtMs && Number.isFinite(args.expiresAtMs) && args.expiresAtMs > 0
           ? Math.round(args.expiresAtMs)
           : null
         : returnedProfile.expiresAtMs ?? remoteStatus?.expiresAtMs ?? this.profile?.expiresAtMs ?? null;
-    const resolvedBillingCycleDays =
-      args.billingCycleDays !== undefined
+    const resolvedBillingCycleDays = isLockedFromShop
+      ? returnedProfile.billingCycleDays ??
+        args.billingCycleDays ??
+        remoteStatus?.billingCycleDays ??
+        null
+      : args.billingCycleDays !== undefined
         ? args.billingCycleDays && Number.isFinite(args.billingCycleDays) && args.billingCycleDays >= 1
           ? Math.min(3650, Math.round(args.billingCycleDays))
           : null
@@ -1851,6 +1914,13 @@ class VpsAutoTradeService {
         null,
       hostInfo:
         remoteStatus?.hostInfo ?? returnedProfile.hostInfo ?? this.profile?.hostInfo ?? null,
+      ...(isLockedFromShop
+        ? {
+            shopOrderId: returnedProfile.shopOrderId ?? null,
+            shopOrderCode: returnedProfile.shopOrderCode ?? null,
+            expiryLocked: true,
+          }
+        : {}),
     };
     this.reachableExternally = reachableExternally;
     const hadPendingBeforeProvision =
@@ -2499,6 +2569,9 @@ class VpsAutoTradeService {
     billingCycleDays?: number | null;
   }): Promise<void> {
     if (!this.profile) return;
+    if (this.profile.expiryLocked) {
+      return;
+    }
     const normalizedExpiry =
       typeof params.expiresAtMs === 'number' &&
       Number.isFinite(params.expiresAtMs) &&

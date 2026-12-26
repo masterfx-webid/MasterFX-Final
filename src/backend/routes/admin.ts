@@ -66,7 +66,7 @@ async function requireAdmin(
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return adminError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+      return adminError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return adminError(req, 'Akses ditolak. Silakan masuk terlebih dahulu.', 401);
   }
@@ -146,7 +146,7 @@ export async function handleAdminOverview(req: Request, env?: Env): Promise<Resp
     } else {
       return adminError(
         req,
-        'Database MySQL MantaHost tidak tersedia. Dashboard admin memerlukan koneksi database aktif.',
+        'Permintaan belum dapat diproses. Silakan coba lagi.',
         503
       );
     }
@@ -178,7 +178,7 @@ export async function handleAdminOverview(req: Request, env?: Env): Promise<Resp
 
     return adminJson(req, { status: 'success', data: stats });
   } catch {
-    return adminError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+    return adminError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
   }
 }
 

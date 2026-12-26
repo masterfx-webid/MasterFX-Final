@@ -87,7 +87,7 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
       payload = null;
     }
 
-    if (res.status === 503 && attempt + 1 < maxAttempts) {
+    if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt + 1 < maxAttempts) {
       await new Promise((resolve) => setTimeout(resolve, 150 + attempt * 200));
       continue;
     }
@@ -102,7 +102,7 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     const statusCode = res?.status ?? 0;
     const defaultMsg =
       statusCode === 503
-        ? 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.'
+        ? 'Permintaan belum dapat diproses. Silakan coba lagi.'
         : `Permintaan gagal (${statusCode}).`;
     throw new Error(payload?.message || defaultMsg);
   }
