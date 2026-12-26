@@ -743,25 +743,61 @@ async function openWithRememberedSsl(
   }
 }
 
+export function isNoSuchTableError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as any).code || '').toUpperCase();
+  const errno = Number((err as any).errno || 0);
+  const msg = String((err as any).message || '');
+  return (
+    code === 'ER_NO_SUCH_TABLE' ||
+    errno === 1146 ||
+    /table\s+['`][^'`]+['`]\s+doesn't exist/i.test(msg)
+  );
+}
+
+function isForeignKeyDdlError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const errno = Number((err as any).errno || 0);
+  const msg = String((err as any).message || '').toLowerCase();
+  return (
+    errno === 1005 ||
+    errno === 1215 ||
+    errno === 1822 ||
+    errno === 3780 ||
+    msg.includes('foreign key constraint is incorrectly formed') ||
+    msg.includes('cannot add foreign key constraint') ||
+    msg.includes('incompatible') && msg.includes('foreign key')
+  );
+}
+
+function stripForeignKeyConstraints(ddl: string): string {
+  return ddl.replace(/,\s*CONSTRAINT\s+[`a-zA-Z0-9_]+\s+FOREIGN\s+KEY\s*\([^)]+\)\s*REFERENCES\s+[^,)\n]+(?:\s+ON\s+(?:DELETE|UPDATE)\s+(?:CASCADE|SET\s+NULL|RESTRICT|NO\s+ACTION))*/gi, '');
+}
+
 async function verifySchemaFastOrSync(handle: any, key: string): Promise<void> {
   if (mysqlSchemaReady && mysqlSchemaReadyKey === key) return;
   try {
-    // Single fast metadata check verifies core chat tables and upgraded avatar_url column
+    // Verify ALL core tables (including newly added mfx_metatrader_accounts, mfx_vps_accounts, mfx_social_links)
+    const placeholders = CORE_TABLE_NAMES.map(() => '?').join(', ');
     const [checkRows] = await handle.query(
       `SELECT
          (SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES
           WHERE TABLE_SCHEMA = DATABASE()
-            AND TABLE_NAME IN ('mfx_users', 'mfx_chat_messages', 'mfx_chat_signal_states', 'mfx_chat_deleted_keys')) AS tbl_cnt,
+            AND TABLE_NAME IN (${placeholders})) AS tbl_cnt,
          (SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
           WHERE TABLE_SCHEMA = DATABASE()
             AND TABLE_NAME = 'mfx_users'
             AND COLUMN_NAME = 'avatar_url'
-          LIMIT 1) AS avatar_type`
+          LIMIT 1) AS avatar_type`,
+      [...CORE_TABLE_NAMES]
     );
     const row = Array.isArray(checkRows) ? (checkRows[0] as any) : null;
     const tblCnt = Number(row?.tbl_cnt || 0);
     const avatarType = String(row?.avatar_type || '').toLowerCase();
-    if (tblCnt === 4 && (avatarType === 'mediumtext' || avatarType === 'longtext')) {
+    if (
+      tblCnt === CORE_TABLE_NAMES.length &&
+      (avatarType === 'mediumtext' || avatarType === 'longtext')
+    ) {
       mysqlSchemaReady = true;
       mysqlSchemaReadyKey = key;
       return;
@@ -854,9 +890,9 @@ export async function getMysqlPool(
             try {
               await verifySchemaFastOrSync(conn, key);
             } catch (ddlErr) {
-              console.warn('[MySQL][Worker] Schema check skipped:', sanitizeDbError(ddlErr));
-              mysqlSchemaReady = true;
-              mysqlSchemaReadyKey = key;
+              console.warn('[MySQL][Worker] Schema check failed, will retry:', sanitizeDbError(ddlErr));
+              mysqlSchemaReady = false;
+              mysqlSchemaReadyKey = '';
             }
           }
 
@@ -1059,39 +1095,75 @@ export async function requireMysqlPool(env?: Env): Promise<any> {
 /**
  * Executes a callback inside a MySQL transaction (BEGIN / COMMIT / ROLLBACK).
  */
+export async function retryWithMysqlSchema<T>(
+  env: Env | undefined,
+  fn: (pool: any) => Promise<T>
+): Promise<T> {
+  const pool = await requireMysqlPool(env);
+  try {
+    return await fn(pool);
+  } catch (err) {
+    if (isNoSuchTableError(err)) {
+      mysqlSchemaReady = false;
+      mysqlSchemaReadyKey = '';
+      await ensureMysqlSchema(pool);
+      const cfg = resolveMysqlConfig(env);
+      if (cfg.configured) mysqlSchemaReadyKey = buildConfigKey(cfg);
+      return await fn(pool);
+    }
+    throw err;
+  }
+}
+
 export async function runMysqlTransaction<T>(
   env: Env | undefined,
   fn: (conn: any) => Promise<T>
 ): Promise<T> {
-  const pool = await requireMysqlPool(env);
-  const conn = typeof pool.getConnection === 'function' ? await pool.getConnection() : pool;
-  const hasDedicatedConn = conn !== pool && typeof conn.release === 'function';
-  try {
-    if (typeof conn.beginTransaction === 'function') {
-      await conn.beginTransaction();
-    }
-    const result = await fn(conn);
-    if (typeof conn.commit === 'function') {
-      await conn.commit();
-    }
-    return result;
-  } catch (err) {
-    if (typeof conn.rollback === 'function') {
-      try {
-        await conn.rollback();
-      } catch {
-        // ignore rollback failure
+  const runOnce = async (pool: any): Promise<T> => {
+    const conn = typeof pool.getConnection === 'function' ? await pool.getConnection() : pool;
+    const hasDedicatedConn = conn !== pool && typeof conn.release === 'function';
+    try {
+      if (typeof conn.beginTransaction === 'function') {
+        await conn.beginTransaction();
       }
+      const result = await fn(conn);
+      if (typeof conn.commit === 'function') {
+        await conn.commit();
+      }
+      return result;
+    } catch (err) {
+      if (typeof conn.rollback === 'function') {
+        try {
+          await conn.rollback();
+        } catch {
+          // ignore rollback failure
+        }
+      }
+      throw err;
+    } finally {
+      if (hasDedicatedConn) {
+        try {
+          conn.release();
+        } catch {
+          // ignore release failure
+        }
+      }
+    }
+  };
+
+  const pool = await requireMysqlPool(env);
+  try {
+    return await runOnce(pool);
+  } catch (err) {
+    if (isNoSuchTableError(err)) {
+      mysqlSchemaReady = false;
+      mysqlSchemaReadyKey = '';
+      await ensureMysqlSchema(pool);
+      const cfg = resolveMysqlConfig(env);
+      if (cfg.configured) mysqlSchemaReadyKey = buildConfigKey(cfg);
+      return await runOnce(pool);
     }
     throw err;
-  } finally {
-    if (hasDedicatedConn) {
-      try {
-        conn.release();
-      } catch {
-        // ignore release failure
-      }
-    }
   }
 }
 
@@ -1125,7 +1197,18 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
   }
 
   for (const stmt of MYSQL_SCHEMA_STATEMENTS) {
-    await pool.query(stmt);
+    try {
+      await pool.query(stmt);
+    } catch (ddlErr) {
+      if (isForeignKeyDdlError(ddlErr) && /FOREIGN\s+KEY/i.test(stmt)) {
+        // Legacy shared-hosting tables may have mismatched collation/engine on parent table;
+        // retry creation without the FK constraint so app-scoped user_id queries stay operational.
+        console.warn('[MySQL] Retrying CREATE TABLE without FK constraint:', sanitizeDbError(ddlErr));
+        await pool.query(stripForeignKeyConstraints(stmt));
+      } else {
+        throw ddlErr;
+      }
+    }
   }
 
   // Fallback data copy if legacy tables still exist alongside newly created mfx_chat_* tables

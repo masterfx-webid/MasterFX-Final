@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { requireMysqlPool, runMysqlTransaction } from '../db/mysqlClient';
+import { retryWithMysqlSchema, runMysqlTransaction } from '../db/mysqlClient';
 import { decryptJsonPayload, encryptJsonPayload } from './userStateService';
 
 export interface StoredVpsAccountInput {
@@ -84,17 +84,18 @@ export async function listUserVpsAccounts(
   activeProfileId: string | null;
   decryptErrorCount: number;
 }> {
-  const pool = await requireMysqlPool(env);
-  const [rows] = await pool.execute(
-    `SELECT
-       profile_id, label, host, ssh_port, username, agent_port,
-       credentials_ciphertext, is_active, last_mt_account_number,
-       reachable_externally, meta_json, last_connected_at
-     FROM mfx_vps_accounts
-     WHERE user_id = ?
-     ORDER BY is_active DESC, last_connected_at DESC
-     LIMIT 30`,
-    [userId]
+  const [rows] = await retryWithMysqlSchema<any>(env, (pool) =>
+    pool.execute(
+      `SELECT
+         profile_id, label, host, ssh_port, username, agent_port,
+         credentials_ciphertext, is_active, last_mt_account_number,
+         reachable_externally, meta_json, last_connected_at
+       FROM mfx_vps_accounts
+       WHERE user_id = ?
+       ORDER BY is_active DESC, last_connected_at DESC
+       LIMIT 30`,
+      [userId]
+    )
   );
 
   const profiles: StoredVpsProfileRecord[] = [];
@@ -311,12 +312,13 @@ export async function deleteUserVpsAccount(
   userId: string,
   profileId: string
 ): Promise<boolean> {
-  const pool = await requireMysqlPool(env);
   const cleanId = String(profileId || '').trim().slice(0, 120);
   if (!cleanId) return false;
-  const [res] = await pool.execute(
-    `DELETE FROM mfx_vps_accounts WHERE user_id = ? AND profile_id = ?`,
-    [userId, cleanId]
+  const [res] = await retryWithMysqlSchema<any>(env, (pool) =>
+    pool.execute(
+      `DELETE FROM mfx_vps_accounts WHERE user_id = ? AND profile_id = ?`,
+      [userId, cleanId]
+    )
   );
   return Number((res as any)?.affectedRows || 0) > 0;
 }

@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { requireMysqlPool, runMysqlTransaction } from '../db/mysqlClient';
+import { retryWithMysqlSchema, runMysqlTransaction } from '../db/mysqlClient';
 import { decryptJsonPayload, encryptJsonPayload } from './userStateService';
 import type { MetaTraderPlatform, SavedJournalAccount } from '../../types';
 
@@ -64,15 +64,16 @@ export async function listUserMetatraderAccounts(
   env: Env | undefined,
   userId: string
 ): Promise<ListedMtAccountsResult> {
-  const pool = await requireMysqlPool(env);
-  const [rows] = await pool.execute(
-    `SELECT id, platform, account_number, credentials_ciphertext, broker_name, server_name, host, port,
-            access_list_json, is_investor, is_active, last_balance, last_equity, last_currency, last_connected_at
-     FROM mfx_metatrader_accounts
-     WHERE user_id = ?
-     ORDER BY is_active DESC, last_connected_at DESC
-     LIMIT 50`,
-    [userId]
+  const [rows] = await retryWithMysqlSchema<any>(env, (pool) =>
+    pool.execute(
+      `SELECT id, platform, account_number, credentials_ciphertext, broker_name, server_name, host, port,
+              access_list_json, is_investor, is_active, last_balance, last_equity, last_currency, last_connected_at
+       FROM mfx_metatrader_accounts
+       WHERE user_id = ?
+       ORDER BY is_active DESC, last_connected_at DESC
+       LIMIT 50`,
+      [userId]
+    )
   );
 
   const accounts: SavedJournalAccount[] = [];
@@ -251,12 +252,13 @@ export async function deleteUserMetatraderAccount(
   platform: MetaTraderPlatform,
   accountNumber: string
 ): Promise<boolean> {
-  const pool = await requireMysqlPool(env);
   const cleanAcc = String(accountNumber || '').trim();
-  const [res] = await pool.execute(
-    `DELETE FROM mfx_metatrader_accounts
-     WHERE user_id = ? AND platform = ? AND account_number = ?`,
-    [userId, normalizePlatform(platform), cleanAcc]
+  const [res] = await retryWithMysqlSchema<any>(env, (pool) =>
+    pool.execute(
+      `DELETE FROM mfx_metatrader_accounts
+       WHERE user_id = ? AND platform = ? AND account_number = ?`,
+      [userId, normalizePlatform(platform), cleanAcc]
+    )
   );
   return Number((res as any)?.affectedRows || 0) > 0;
 }
