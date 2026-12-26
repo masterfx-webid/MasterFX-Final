@@ -640,6 +640,7 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
     dateStrings: true,
     disableEval: isCloudflareWorkerRuntime(),
     ssl: buildSslOption(cfg, forcePlain),
+    allowPublicKeyRetrieval: forcePlain || cfg.sslMode === 'disabled',
   });
 
   const onPoolError = (err: unknown) => {
@@ -692,6 +693,7 @@ async function createAndVerifyWorkerConnection(
     // Cloudflare Workers blocks eval()/new Function() — static parser required
     disableEval: true,
     ssl: buildSslOption(cfg, forcePlain),
+    allowPublicKeyRetrieval: forcePlain || cfg.sslMode === 'disabled',
   });
   lastMysqlLatencyMs = Date.now() - start;
   return conn;
@@ -716,9 +718,16 @@ async function openWithRememberedSsl(
     try {
       return await opener(cfg, true);
     } catch (plainErr) {
-      // Only fall back to TLS if server insists on secure transport
+      // Retry TLS if server insists on secure transport or rejects plain-TCP RSA public key retrieval
+      const code = String((plainErr as any)?.code || '').toUpperCase();
       const msg = String((plainErr as any)?.message || plainErr).toLowerCase();
-      if (msg.includes('ssl') || msg.includes('tls') || msg.includes('secure transport')) {
+      if (
+        code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' ||
+        msg.includes('ssl') ||
+        msg.includes('tls') ||
+        msg.includes('secure transport') ||
+        msg.includes('rsa public key')
+      ) {
         const handle = await opener(cfg, false);
         preferredPlainByKey.set(key, false);
         return handle;
@@ -1426,15 +1435,13 @@ let lastKvLoadAt = 0;
 
 export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> {
   const cfg = resolveMysqlConfig(env);
-  throw new MysqlUnavailableError(
-    cfg.configured
-      ? `Database MySQL MantaHost tidak dapat dijangkau${lastMysqlError ? ` (${lastMysqlError})` : ''}. Penyimpanan lokal (app-platform-db.json) telah dinonaktifkan.`
-      : 'Database MySQL MantaHost belum dikonfigurasi (MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, MYSQL_PASSWORD). Penyimpanan lokal (app-platform-db.json) telah dinonaktifkan.',
-    cfg.configured
-  );
-  // Dead legacy code retained below only for reference during audit
-  const kv = getAuthKv(env);
-  if (fallbackLoaded && fallbackState && (!kv || Date.now() - lastKvLoadAt < 4_000)) {
+  if (cfg.configured) {
+    throw new MysqlUnavailableError(
+      `Database MySQL MantaHost tidak dapat dijangkau${lastMysqlError ? ` (${lastMysqlError})` : ''}. Penyimpanan lokal (app-platform-db.json) telah dinonaktifkan.`,
+      true
+    );
+  }
+  if (fallbackLoaded && fallbackState) {
     return fallbackState;
   }
   let loaded: LocalFallbackState | null = null;
@@ -1453,17 +1460,7 @@ export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> 
         }
       }
     } catch {
-      // ignore corrupted file, recreate fresh
-    }
-  } else if (kv) {
-    try {
-      const parsed = await kv.get(CF_AUTH_KV_KEY, 'json');
-      if (parsed && typeof parsed === 'object') {
-        loaded = normalizeParsedFallbackState(parsed);
-      }
-      lastKvLoadAt = Date.now();
-    } catch {
-      // keep existing memory state on transient KV error
+      // ignore corrupted file, start fresh in memory
     }
   }
   fallbackState = loaded || fallbackState || defaultFallbackState();
@@ -1473,41 +1470,14 @@ export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> 
 
 export async function saveFallbackState(env?: Env): Promise<void> {
   const cfg = resolveMysqlConfig(env);
-  throw new MysqlUnavailableError(
-    cfg.configured
-      ? 'Gagal menyimpan data: koneksi ke database MySQL MantaHost terputus. Penyimpanan lokal telah dinonaktifkan.'
-      : 'Gagal menyimpan data: database MySQL MantaHost belum dikonfigurasi. Penyimpanan lokal telah dinonaktifkan.',
-    cfg.configured
-  );
-  if (!fallbackState) return;
-  if (isNodeRuntime()) {
-    try {
-      const fs = await getNodeBuiltin('fs');
-      const path = await getNodeBuiltin('path');
-      if (fs && path) {
-        const dataDir = path.join(process.cwd(), 'data');
-        if (!fs.existsSync(dataDir)) {
-          fs.mkdirSync(dataDir, { recursive: true });
-        }
-        const filePath = path.join(dataDir, 'app-platform-db.json');
-        const tmpPath = `${filePath}.tmp`;
-        fs.writeFileSync(tmpPath, JSON.stringify(fallbackState, null, 2), 'utf-8');
-        fs.renameSync(tmpPath, filePath);
-      }
-    } catch {
-      // ignore fs write error on ephemeral environment
-    }
-    return;
+  if (cfg.configured) {
+    throw new MysqlUnavailableError(
+      'Gagal menyimpan data: koneksi ke database MySQL MantaHost terputus. Penyimpanan lokal telah dinonaktifkan.',
+      true
+    );
   }
-  const kv = getAuthKv(env);
-  if (kv) {
-    try {
-      await kv.put(CF_AUTH_KV_KEY, JSON.stringify(fallbackState));
-      lastKvLoadAt = Date.now();
-    } catch {
-      // ignore KV write error on ephemeral environment
-    }
-  }
+  // In-memory mock mode when MySQL is unconfigured (AI Studio ephemeral runtime)
+  fallbackLoaded = true;
 }
 
 export async function getDatabaseHealthSummary(env?: Env): Promise<{

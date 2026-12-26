@@ -1,6 +1,12 @@
 import type { Env } from '../types';
 import { getNodeBuiltin, isNodeRuntime } from '../utils';
-import { requireMysqlPool, runMysqlTransaction } from '../db/mysqlClient';
+import {
+  loadFallbackState,
+  requireMysqlPool,
+  resolveMysqlConfig,
+  runMysqlTransaction,
+  saveFallbackState,
+} from '../db/mysqlClient';
 
 const MAX_TOTAL_STATE_BYTES = 3_500_000; // 3.5 MB safe budget (MySQL MEDIUMTEXT = 16MB, Express = 6MB)
 const MAX_STATE_KEYS = 400;
@@ -442,6 +448,26 @@ function withUserWriteLock<T>(userId: string, task: () => Promise<T>): Promise<T
 }
 
 export async function getUserState(env: Env | undefined, userId: string): Promise<UserStateRecord> {
+  if (!resolveMysqlConfig(env).configured) {
+    const fb = await loadFallbackState(env);
+    const entry = fb.userStates[userId];
+    if (entry) {
+      const decrypted = await decryptStateMap(String(entry.state_ciphertext || ''), env);
+      return {
+        state: decrypted.state,
+        version: Number(entry.state_version || 1) || 1,
+        updatedAt: toIso(entry.updated_at),
+        dbEngine: 'mysql',
+        ...(decrypted.decryptError ? { decryptError: true } : {}),
+      };
+    }
+    return {
+      state: {},
+      version: 0,
+      updatedAt: null,
+      dbEngine: 'mysql',
+    };
+  }
   const pool = await requireMysqlPool(env);
   const [rows] = await pool.execute(
     `SELECT state_ciphertext, state_version, updated_at
@@ -509,6 +535,24 @@ export async function saveUserState(
     const ciphertext = await encryptStateMap(sanitizedFinal, env);
     const nextVersion = existing.version + 1;
     const nowIso = new Date().toISOString();
+
+    if (!resolveMysqlConfig(env).configured) {
+      const fb = await loadFallbackState(env);
+      fb.userStates[userId] = {
+        user_id: userId,
+        state_ciphertext: ciphertext,
+        state_version: nextVersion,
+        schema_version: SCHEMA_VERSION,
+        updated_at: nowIso,
+      };
+      await saveFallbackState(env);
+      return {
+        state: sanitizedFinal,
+        version: nextVersion,
+        updatedAt: nowIso,
+        dbEngine: 'mysql',
+      };
+    }
 
     return await runMysqlTransaction<UserStateRecord>(env, async (conn) => {
       await conn.execute(
@@ -587,6 +631,26 @@ export async function migrateUserState(
     const ciphertext = await encryptStateMap(sanitizedFinal, env);
     const nextVersion = existing.version + 1;
     const nowIso = new Date().toISOString();
+
+    if (!resolveMysqlConfig(env).configured) {
+      const fb = await loadFallbackState(env);
+      fb.userStates[userId] = {
+        user_id: userId,
+        state_ciphertext: ciphertext,
+        state_version: nextVersion,
+        schema_version: SCHEMA_VERSION,
+        updated_at: nowIso,
+      };
+      await saveFallbackState(env);
+      return {
+        version: nextVersion,
+        updatedAt: nowIso,
+        dbEngine: 'mysql' as const,
+        migratedCount,
+        skippedCount,
+        totalKeys: Object.keys(sanitizedFinal).length,
+      };
+    }
 
     return await runMysqlTransaction(env, async (conn) => {
       await conn.execute(

@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { retryWithMysqlSchema, runMysqlTransaction } from '../db/mysqlClient';
+import { retryWithMysqlSchema, resolveMysqlConfig, runMysqlTransaction } from '../db/mysqlClient';
 import { decryptJsonPayload, encryptJsonPayload } from './userStateService';
 import type { MetaTraderPlatform, SavedJournalAccount } from '../../types';
 
@@ -64,6 +64,9 @@ export async function listUserMetatraderAccounts(
   env: Env | undefined,
   userId: string
 ): Promise<ListedMtAccountsResult> {
+  if (!resolveMysqlConfig(env).configured) {
+    return { accounts: [], activeAccountId: null, decryptErrorCount: 0 };
+  }
   const [rows] = await retryWithMysqlSchema<any>(env, (pool) =>
     pool.execute(
       `SELECT id, platform, account_number, credentials_ciphertext, broker_name, server_name, host, port,

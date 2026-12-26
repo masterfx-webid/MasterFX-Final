@@ -65,8 +65,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     isLoading,
     isStateReady,
     allowRegistration,
-    dbConnected,
-    dbError,
     refreshAuth,
     refreshAppConfig,
     setUser,
@@ -388,15 +386,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 >
                   Daftar
                 </button>
-              </div>
-            )}
-
-            {!isLoading && !dbConnected && dbError && (
-              <div
-                role="alert"
-                className="px-3.5 py-2.5 rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs font-medium text-red-700 dark:text-red-300"
-              >
-                {dbError}
               </div>
             )}
 

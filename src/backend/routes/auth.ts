@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { getDatabaseHealthSummary } from '../db/mysqlClient';
+import { getDatabaseHealthSummary, resolveMysqlConfig } from '../db/mysqlClient';
 import {
   buildClearSessionCookie,
   buildSessionCookie,
@@ -47,7 +47,7 @@ function authError(req: Request, message: string, status = 400): Response {
 // GET /api/app-config (public, sanitized config used by live UI menus & banners)
 export async function handleGetPublicAppConfig(req: Request, env?: Env): Promise<Response> {
   const dbStatus = await getDatabaseHealthSummary(env);
-  if (!dbStatus.connected) {
+  if (dbStatus.configured && !dbStatus.connected) {
     return authError(
       req,
       dbStatus.error || 'Database MySQL MantaHost belum tersedia. Konfigurasikan environment MySQL di server.',
@@ -75,8 +75,9 @@ export async function handleGetPublicAppConfig(req: Request, env?: Env): Promise
 
 // GET /api/auth/status
 export async function handleAuthStatus(req: Request, env?: Env): Promise<Response> {
+  const mysqlConfigured = resolveMysqlConfig(env).configured;
   const dbStatus = await getDatabaseHealthSummary(env);
-  if (!dbStatus.connected) {
+  if (mysqlConfigured && !dbStatus.connected) {
     return authJson(req, {
       status: 'success',
       data: {

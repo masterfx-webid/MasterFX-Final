@@ -5,7 +5,7 @@ import {
   getNodeBuiltin,
   isNodeRuntime,
 } from '../utils';
-import { ensureMysqlSchema, getMysqlPool, MysqlUnavailableError } from '../db/mysqlClient';
+import { ensureMysqlSchema, getMysqlPool, MysqlUnavailableError, resolveMysqlConfig } from '../db/mysqlClient';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
 import {
   getAuthenticatedUserDetailed,
@@ -411,12 +411,15 @@ async function loadDb(env?: Env): Promise<CommunityDb> {
 }
 
 async function saveDb(db: CommunityDb, env?: Env): Promise<void> {
-  throw new MysqlUnavailableError(
-    'Penyimpanan komunitas lokal (community_rooms.json / KV) dinonaktifkan. Pastikan koneksi database MySQL MantaHost aktif.',
-    false
-  );
+  if (resolveMysqlConfig(env).configured) {
+    throw new MysqlUnavailableError(
+      'Penyimpanan komunitas lokal (community_rooms.json / KV) dinonaktifkan. Pastikan koneksi database MySQL MantaHost aktif.',
+      true
+    );
+  }
   communityMemoryStore = db;
   communityKvLoadedAtMs = Date.now();
+  return;
 
   const kv = env?.COMMUNITY_KV;
   if (kv && typeof kv.put === 'function') {

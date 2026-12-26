@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { retryWithMysqlSchema, runMysqlTransaction } from '../db/mysqlClient';
+import { retryWithMysqlSchema, resolveMysqlConfig, runMysqlTransaction } from '../db/mysqlClient';
 import { decryptJsonPayload, encryptJsonPayload } from './userStateService';
 
 export interface StoredVpsAccountInput {
@@ -84,6 +84,9 @@ export async function listUserVpsAccounts(
   activeProfileId: string | null;
   decryptErrorCount: number;
 }> {
+  if (!resolveMysqlConfig(env).configured) {
+    return { profiles: [], activeProfileId: null, decryptErrorCount: 0 };
+  }
   const [rows] = await retryWithMysqlSchema<any>(env, (pool) =>
     pool.execute(
       `SELECT
