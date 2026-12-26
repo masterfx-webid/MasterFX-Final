@@ -15,7 +15,6 @@ import {
   Globe,
   HardDrive,
   KeyRound,
-  Lock,
   Power,
   RefreshCw,
   Server,
@@ -1163,7 +1162,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         <div className="p-3 fintech-subcard rounded-xl flex items-center justify-between gap-2 text-[11px] font-mono-num">
           <div className="min-w-0">
             <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a] block">
-              Masa Aktif VPS (Otomatis)
+              Masa Aktif VPS
             </span>
             <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block">
               {connectPrefill.expiresAtMs
@@ -1171,10 +1170,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 : `${connectPrefill.billingCycleDays || 30} hari`}
             </span>
           </div>
-          <span className="px-2 py-1 rounded-md border border-[#059669]/30 bg-[#059669]/10 text-[#059669] dark:text-[#34d399] inline-flex items-center gap-1 text-[10px] font-bold shrink-0">
-            <Lock className="w-3 h-3" />
-            <span>Terkunci</span>
-          </span>
         </div>
       ) : (
         <div>
@@ -1636,15 +1631,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       )}
                     </div>
 
-                    {effectiveSchedule.isLocked ? (
-                      <div
-                        className="h-8 px-2.5 rounded-lg border border-[#059669]/30 bg-[#059669]/10 flex items-center gap-1.5 text-[10px] font-bold text-[#059669] dark:text-[#34d399] shrink-0 whitespace-nowrap select-none"
-                        title="Masa aktif otomatis dari pembelian VPS di MasterFX dan tidak dapat diubah manual"
-                      >
-                        <Lock className="w-3 h-3 shrink-0" />
-                        <span>Otomatis</span>
-                      </div>
-                    ) : (
+                    {!effectiveSchedule.isLocked && (
                       <button
                         type="button"
                         id="btn_vps_expiry_toggle"
