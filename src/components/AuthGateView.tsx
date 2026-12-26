@@ -247,7 +247,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy) return;
     setErrorMsg(null);
     setBusy(true);
     try {
@@ -257,7 +256,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       });
       setLoginPassword('');
       setUser(res.user);
-      void refreshAppConfig();
+      await Promise.all([refreshAuth(), refreshAppConfig()]);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Gagal masuk. Periksa email/username dan password Anda.');
     } finally {
@@ -267,7 +266,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy) return;
     setErrorMsg(null);
     if (password !== confirmPassword) {
       setErrorMsg('Konfirmasi password tidak cocok.');
@@ -284,7 +282,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       setPassword('');
       setConfirmPassword('');
       setUser(res.user);
-      void refreshAppConfig();
+      await Promise.all([refreshAuth(), refreshAppConfig()]);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Gagal mendaftar akun. Silakan coba lagi.');
     } finally {

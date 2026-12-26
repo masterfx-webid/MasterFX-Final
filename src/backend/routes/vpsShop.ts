@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Env } from '../types';
 import { corsHeadersForRequest, getNodeBuiltin, isNodeRuntime } from '../utils';
-import { MysqlUnavailableError, runMysqlOperation } from '../db/mysqlClient';
+import { requireMysqlPool, runMysqlOperation } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, getClientIp, isTrustedMutationRequest, logAudit } from '../services/authService';
 import { isAdminRole, isFullAdminRole, type AuthUser } from '../../types/auth';
 import { handleVpsProvision } from './vps';
@@ -322,7 +322,7 @@ async function ensurePersistentEncKey(env?: Env): Promise<Buffer | null> {
     // 4. Persist atomically into MySQL with INSERT IGNORE so concurrent isolates converge on one key
     try {
       const writeRes = await runMysqlOperation(env, async (pool) => {
-        await pool.query(
+        await pool.execute(
           `INSERT IGNORE INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
            VALUES (?, ?, 'system', UTC_TIMESTAMP(3))`,
           [ENC_KEY_DB_KEY, jsonPayload]
@@ -736,7 +736,7 @@ async function ensureOrdersTableAndMigrate(pool: any): Promise<void> {
     // 3. Seed config into CONFIG_DB_KEY only if it doesn't exist yet
     if (legacyConfig) {
       try {
-        await pool.query(
+        await pool.execute(
           `INSERT IGNORE INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
            VALUES (?, ?, ?, UTC_TIMESTAMP(3))`,
           [CONFIG_DB_KEY, JSON.stringify(legacyConfig), null]
@@ -752,7 +752,7 @@ async function ensureOrdersTableAndMigrate(pool: any): Promise<void> {
       if (seenIds.has(order.id)) continue;
       seenIds.add(order.id);
       try {
-        await pool.query(
+        await pool.execute(
           `INSERT IGNORE INTO mfx_vps_shop_orders
              (id, user_id, user_email, user_name, status, vps_name, plan_key, payqris_invoice_id, order_json, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -856,23 +856,15 @@ async function ensureStateLoaded(env?: Env, options: { force?: boolean } = {}): 
 }
 
 async function saveConfigToStore(env: Env | undefined, next: StoredVpsShopConfig, updatedBy?: string | null): Promise<void> {
+  const pool = await requireMysqlPool(env);
+  await ensureOrdersTableAndMigrate(pool);
   const serialized = JSON.stringify(next);
-  const op = await runMysqlOperation(
-    env,
-    async (pool) => {
-      await ensureOrdersTableAndMigrate(pool);
-      await pool.query(
-        `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-         VALUES (?, ?, ?, UTC_TIMESTAMP(3))
-         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = UTC_TIMESTAMP(3)`,
-        [CONFIG_DB_KEY, serialized, updatedBy || null]
-      );
-    },
-    { maxRetries: 2 }
+  await pool.execute(
+    `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+     VALUES (?, ?, ?, UTC_TIMESTAMP(3))
+     ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = UTC_TIMESTAMP(3)`,
+    [CONFIG_DB_KEY, serialized, updatedBy || null]
   );
-  if (!op.usedMysql) {
-    throw new MysqlUnavailableError(undefined, true);
-  }
   memoryState.config = next;
   configLoadedAtMs = Date.now();
 }
@@ -890,46 +882,38 @@ function upsertMemoryOrder(order: StoredVpsShopOrder): void {
 }
 
 async function persistOrder(order: StoredVpsShopOrder, env?: Env): Promise<void> {
+  const pool = await requireMysqlPool(env);
+  await ensureOrdersTableAndMigrate(pool);
   const serialized = JSON.stringify(order);
   const createdAt = toMysqlDatetime(order.createdAt);
   const updatedAt = toMysqlDatetime(order.updatedAt || order.createdAt);
-  const op = await runMysqlOperation(
-    env,
-    async (pool) => {
-      await ensureOrdersTableAndMigrate(pool);
-      await pool.query(
-        `INSERT INTO mfx_vps_shop_orders
-           (id, user_id, user_email, user_name, status, vps_name, plan_key, payqris_invoice_id, order_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE
-           user_email = VALUES(user_email),
-           user_name = VALUES(user_name),
-           status = VALUES(status),
-           vps_name = VALUES(vps_name),
-           plan_key = VALUES(plan_key),
-           payqris_invoice_id = VALUES(payqris_invoice_id),
-           order_json = VALUES(order_json),
-           updated_at = VALUES(updated_at)`,
-        [
-          order.id,
-          order.userId,
-          String(order.userEmail || '').slice(0, 191),
-          String(order.userName || '').slice(0, 120),
-          String(order.status || 'AWAITING_PAYMENT').slice(0, 32),
-          String(order.vpsName || '').slice(0, 64),
-          String(order.planKey || '').slice(0, 40),
-          order.payqrisInvoiceId ? String(order.payqrisInvoiceId).slice(0, 128) : null,
-          serialized,
-          createdAt,
-          updatedAt,
-        ]
-      );
-    },
-    { maxRetries: 2 }
+  await pool.execute(
+    `INSERT INTO mfx_vps_shop_orders
+       (id, user_id, user_email, user_name, status, vps_name, plan_key, payqris_invoice_id, order_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       user_email = VALUES(user_email),
+       user_name = VALUES(user_name),
+       status = VALUES(status),
+       vps_name = VALUES(vps_name),
+       plan_key = VALUES(plan_key),
+       payqris_invoice_id = VALUES(payqris_invoice_id),
+       order_json = VALUES(order_json),
+       updated_at = VALUES(updated_at)`,
+    [
+      order.id,
+      order.userId,
+      String(order.userEmail || '').slice(0, 191),
+      String(order.userName || '').slice(0, 120),
+      String(order.status || 'AWAITING_PAYMENT').slice(0, 32),
+      String(order.vpsName || '').slice(0, 64),
+      String(order.planKey || '').slice(0, 40),
+      order.payqrisInvoiceId ? String(order.payqrisInvoiceId).slice(0, 128) : null,
+      serialized,
+      createdAt,
+      updatedAt,
+    ]
   );
-  if (!op.usedMysql) {
-    throw new MysqlUnavailableError(undefined, true);
-  }
   upsertMemoryOrder(order);
 }
 
@@ -1693,7 +1677,7 @@ async function requireAdmin(
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return shopError(req, 'Akses ditolak. Silakan masuk terlebih dahulu.', 401);
   }
@@ -1888,7 +1872,7 @@ export async function handleVpsShopSuggestName(req: Request, env?: Env): Promise
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -1902,7 +1886,7 @@ export async function handleVpsShopSuggestName(req: Request, env?: Env): Promise
     const rec = recommendVpsNames(base, usedNames, 3);
     return shopJson(req, { status: 'success', data: rec });
   } catch {
-    return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
 }
 
@@ -1911,7 +1895,7 @@ export async function handleVpsShopListOrders(req: Request, env?: Env): Promise<
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return shopError(req, 'Silakan masuk terlebih dahulu untuk melihat pesanan VPS.', 401);
   }
@@ -1931,7 +1915,7 @@ export async function handleVpsShopCreateOrder(req: Request, url: URL, env?: Env
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return shopError(req, 'Silakan masuk terlebih dahulu untuk membeli VPS.', 401);
   }
@@ -1979,7 +1963,7 @@ export async function handleVpsShopCreateOrder(req: Request, url: URL, env?: Env
       );
     }
   } catch {
-    return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
 
   const planKey = sanitizeText(body?.plan, 32);
@@ -2081,7 +2065,7 @@ export async function handleVpsShopCreateOrder(req: Request, url: URL, env?: Env
       try {
         stockUsedMap = await countStockUsedByPlanFromDb(env);
       } catch {
-        return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+        return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
       }
       const used = stockUsedMap[normalizedPlanKey] || 0;
       if (used >= stockLimit) {
@@ -2148,7 +2132,7 @@ export async function handleVpsShopCreateOrder(req: Request, url: URL, env?: Env
               { method: 'POST', apiKey: pq.value }
             ).catch(() => {});
           }
-          return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+          return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
         }
       }
 
@@ -2227,7 +2211,7 @@ export async function handleVpsShopGetOrder(
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -2236,7 +2220,7 @@ export async function handleVpsShopGetOrder(
   try {
     order = await findOrderByIdFromDb(orderId, env);
   } catch {
-    return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
   if (!order) {
     return shopError(req, 'Pesanan VPS tidak ditemukan.', 404);
@@ -2265,7 +2249,7 @@ export async function handleVpsShopCancelOrder(
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -2277,7 +2261,7 @@ export async function handleVpsShopCancelOrder(
   try {
     order = await findOrderByIdFromDb(orderId, env);
   } catch {
-    return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
   if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
   if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
@@ -2312,7 +2296,7 @@ export async function handleVpsShopUserProvision(
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -2324,7 +2308,7 @@ export async function handleVpsShopUserProvision(
   try {
     order = await findOrderByIdFromDb(orderId, env);
   } catch {
-    return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
   if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
   if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
@@ -2376,7 +2360,7 @@ export async function handleVpsShopRefreshVps(
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -2385,7 +2369,7 @@ export async function handleVpsShopRefreshVps(
   try {
     order = await findOrderByIdFromDb(orderId, env);
   } catch {
-    return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
   if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
   if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
@@ -2422,7 +2406,7 @@ export async function handleVpsShopConnectOrder(
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return shopError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -2434,7 +2418,7 @@ export async function handleVpsShopConnectOrder(
   try {
     order = await findOrderByIdFromDb(orderId, env);
   } catch {
-    return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
   if (!order) return shopError(req, 'Pesanan VPS tidak ditemukan.', 404);
   if (order.userId !== auth.user.id && !isAdminRole(auth.user.role)) {
@@ -2472,17 +2456,12 @@ export async function handleVpsShopConnectOrder(
   const agentPort = pickBestAgentPort(sshPort, order.vps.ports, body.agentPort);
 
   const rawPeriodEndMs = order.vps.currentPeriodEnd ? Date.parse(order.vps.currentPeriodEnd) : NaN;
-  const derivedExpiresAtMs = Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > 0
+  const derivedExpiresAtMs = Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > Date.now()
     ? Math.round(rawPeriodEndMs)
     : null;
-  const startCandidateMs =
-    Date.parse(String(order.vps.readyAt || '')) ||
-    Date.parse(String(order.paidAt || '')) ||
-    Date.parse(String(order.createdAt || ''));
-  const derivedBillingDays =
-    derivedExpiresAtMs && Number.isFinite(startCandidateMs) && startCandidateMs > 0 && derivedExpiresAtMs - startCandidateMs > 86_400_000
-      ? Math.max(1, Math.min(3650, Math.round((derivedExpiresAtMs - startCandidateMs) / 86_400_000)))
-      : Math.max(1, Math.min(3650, Math.round(Number(order.periods || 1) * 30)));
+  const derivedBillingDays = derivedExpiresAtMs
+    ? Math.max(1, Math.min(3650, Math.ceil((derivedExpiresAtMs - Date.now()) / 86_400_000)))
+    : Math.max(1, Math.round(Number(order.periods || 1) * 30));
 
   const incomingSync = body.syncPayload && typeof body.syncPayload === 'object'
     ? (body.syncPayload as Record<string, any>)
@@ -2498,12 +2477,9 @@ export async function handleVpsShopConnectOrder(
       ...incomingSync,
       userId: auth.user.id,
       expiresAtMs:
-        derivedExpiresAtMs !== null
-          ? derivedExpiresAtMs
-          : incomingSync.expiresAtMs !== undefined
-            ? incomingSync.expiresAtMs
-            : null,
-      billingCycleDays: derivedBillingDays,
+        incomingSync.expiresAtMs !== undefined ? incomingSync.expiresAtMs : derivedExpiresAtMs,
+      billingCycleDays:
+        incomingSync.billingCycleDays !== undefined ? incomingSync.billingCycleDays : derivedBillingDays,
     },
   };
 
@@ -2541,20 +2517,11 @@ export async function handleVpsShopConnectOrder(
     await persistOrder(order, env).catch(() => {});
   }
 
-  const lockedProfile = {
-    ...provisionData.profile,
-    ...(derivedExpiresAtMs !== null ? { expiresAtMs: derivedExpiresAtMs } : {}),
-    billingCycleDays: derivedBillingDays,
-    shopOrderId: order.id,
-    shopOrderCode: order.id.slice(-8).toUpperCase(),
-    expiryLocked: true,
-  };
-
   return shopJson(req, {
     status: 'success',
     success: true,
     data: {
-      profile: lockedProfile,
+      profile: provisionData.profile,
       status: provisionData.status || null,
       reachableExternally: provisionData.reachableExternally !== false,
       order: serializeOrderForClient(order, env),
@@ -2759,7 +2726,7 @@ export async function handleAdminVpsShopSyncOrder(
   try {
     order = await findOrderByIdFromDb(orderId, env);
   } catch {
-    return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
   if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
 
@@ -2784,7 +2751,7 @@ export async function handleAdminVpsShopProvisionOrder(
   try {
     order = await findOrderByIdFromDb(orderId, env);
   } catch {
-    return shopError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    return shopError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
   if (!order) return shopError(req, 'Pesanan tidak ditemukan.', 404);
   if (order.status !== 'PAID' && order.status !== 'PROVISION_FAILED') {

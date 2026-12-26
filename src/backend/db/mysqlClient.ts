@@ -446,20 +446,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function withPromiseTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const timeoutPromise = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      const err = new Error(`${label} timeout (${timeoutMs}ms)`) as Error & { code?: string };
-      err.code = 'ETIMEDOUT';
-      reject(err);
-    }, timeoutMs);
-  });
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
-}
-
 function readEnvVal(key: string, env?: Env): string {
   const fromEnvObj = env && typeof env[key] === 'string' ? (env[key] as string) : '';
   const fromProc =
@@ -744,12 +730,9 @@ async function openWithRememberedSsl(
     return opener(cfg, false);
   }
   // preferred mode: try last-known working transport first
-  const attemptOpen = (plain: boolean) =>
-    withPromiseTimeout(opener(cfg, plain), 6_000, plain ? 'Koneksi MySQL' : 'Koneksi TLS MySQL');
-
   if (rememberPlain) {
     try {
-      return await attemptOpen(true);
+      return await opener(cfg, true);
     } catch (plainErr) {
       // Retry TLS if server insists on secure transport or rejects plain-TCP RSA public key retrieval
       const code = String((plainErr as any)?.code || '').toUpperCase();
@@ -761,7 +744,7 @@ async function openWithRememberedSsl(
         msg.includes('secure transport') ||
         msg.includes('rsa public key')
       ) {
-        const handle = await attemptOpen(false);
+        const handle = await opener(cfg, false);
         preferredPlainByKey.set(key, false);
         return handle;
       }
@@ -769,7 +752,7 @@ async function openWithRememberedSsl(
     }
   }
   try {
-    const handle = await attemptOpen(false);
+    const handle = await opener(cfg, false);
     preferredPlainByKey.set(key, false);
     return handle;
   } catch (sslErr) {
@@ -779,7 +762,7 @@ async function openWithRememberedSsl(
     if (code === 'ER_ACCESS_DENIED_ERROR' || errno === 1045 || isConnectionLimitError(sslErr)) {
       throw sslErr;
     }
-    const handle = await attemptOpen(true);
+    const handle = await opener(cfg, true);
     preferredPlainByKey.set(key, true);
     return handle;
   }
@@ -930,19 +913,11 @@ export async function getMysqlPool(
 
           if (!mysqlSchemaReady || mysqlSchemaReadyKey !== key) {
             try {
-              await withPromiseTimeout(
-                verifySchemaFastOrSync(conn, key),
-                5_000,
-                'Verifikasi skema MySQL'
-              );
+              await verifySchemaFastOrSync(conn, key);
             } catch (ddlErr) {
               console.warn('[MySQL][Worker] Schema check failed, will retry:', sanitizeDbError(ddlErr));
               mysqlSchemaReady = false;
               mysqlSchemaReadyKey = '';
-              if (isTransientMysqlError(ddlErr)) {
-                await safelyCloseHandle(conn, 600);
-                throw ddlErr;
-              }
             }
           }
 
@@ -997,15 +972,14 @@ export async function getMysqlPool(
     return null;
   }
 
-  const prevConfigKey = mysqlConfigKey;
   mysqlConfigKey = key;
 
   const initTask = (async (): Promise<any | null> => {
-    if (mysqlPool && (prevConfigKey !== key || options.forceRetry || !mysqlAvailable)) {
+    if (mysqlPool && (mysqlConfigKey !== key || options.forceRetry || !mysqlAvailable)) {
       const old = mysqlPool;
       mysqlPool = null;
       await safelyCloseHandle(old);
-      if (prevConfigKey !== key) {
+      if (mysqlConfigKey !== key) {
         mysqlSchemaReady = false;
         mysqlSchemaReadyKey = '';
       }
@@ -1089,9 +1063,6 @@ export async function runMysqlOperation<T>(
       if (isTransientMysqlError(err)) {
         lastMysqlError = sanitizeDbError(err);
         mysqlAvailable = false;
-        if (!isNodeRuntime()) {
-          await resetActiveConnection(env);
-        }
         triggerBackgroundReconnect(env);
         throw err;
       }
@@ -1112,7 +1083,7 @@ export class MysqlUnavailableError extends Error {
     super(
       message ||
         (configured
-          ? 'Permintaan belum dapat diproses. Silakan coba lagi.'
+          ? 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.'
           : 'Layanan belum tersedia.')
     );
     this.name = 'MysqlUnavailableError';
@@ -1138,7 +1109,7 @@ export async function requireMysqlPool(env?: Env): Promise<any> {
   }
   const pool = await getMysqlPool(env);
   if (!pool) {
-    throw new MysqlUnavailableError('Permintaan belum dapat diproses. Silakan coba lagi.', true);
+    throw new MysqlUnavailableError('Layanan sedang disinkronkan. Silakan coba lagi sebentar.', true);
   }
   return pool;
 }
@@ -1164,7 +1135,7 @@ export async function retryWithMysqlSchema<T>(
         await sleep(60);
         continue;
       }
-      throw new MysqlUnavailableError('Permintaan belum dapat diproses. Silakan coba lagi.', true);
+      throw new MysqlUnavailableError('Layanan sedang disinkronkan. Silakan coba lagi sebentar.', true);
     }
     try {
       return await fn(pool);
@@ -1579,7 +1550,7 @@ export async function saveFallbackState(env?: Env): Promise<void> {
   const cfg = resolveMysqlConfig(env);
   if (cfg.configured) {
     throw new MysqlUnavailableError(
-      'Permintaan belum dapat diproses. Silakan coba lagi.',
+      'Gagal menyimpan data: koneksi ke database MySQL MantaHost terputus. Penyimpanan lokal telah dinonaktifkan.',
       true
     );
   }

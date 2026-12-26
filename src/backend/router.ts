@@ -206,7 +206,7 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
           JSON.stringify({
             status: 'error',
             code: 'MYSQL_UNAVAILABLE',
-            message: 'Permintaan belum dapat diproses. Silakan coba lagi.',
+            message: 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
           }),
           {
             status: 503,

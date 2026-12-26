@@ -14,16 +14,7 @@ function stateJson(req: Request, data: unknown, status = 200): Response {
 }
 
 function stateError(req: Request, message: string, status = 400, code?: string): Response {
-  const headers = new Headers(
-    corsHeadersForRequest(req, 'application/json; charset=utf-8', {
-      'Cache-Control': 'no-cache, no-store, must-revalidate',
-      ...(status === 503 ? { 'Retry-After': '1' } : {}),
-    })
-  );
-  return new Response(
-    JSON.stringify({ status: 'error', message, ...(code ? { code } : {}) }),
-    { status, headers }
-  );
+  return stateJson(req, { status: 'error', message, ...(code ? { code } : {}) }, status);
 }
 
 // GET /api/user/state
@@ -33,7 +24,7 @@ export async function handleGetUserState(req: Request, env?: Env): Promise<Respo
     if (result.transientError) {
       return stateError(
         req,
-        'Permintaan belum dapat diproses. Silakan coba lagi.',
+        'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
         503,
         'MYSQL_UNAVAILABLE'
       );
@@ -51,13 +42,13 @@ export async function handleGetUserState(req: Request, env?: Env): Promise<Respo
     if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
       return stateError(
         req,
-        'Permintaan belum dapat diproses. Silakan coba lagi.',
+        'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
         503,
         'MYSQL_UNAVAILABLE'
       );
     }
     console.error('[UserState] Failed to load user state:', err);
-    return stateError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+    return stateError(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
   }
 }
 
@@ -68,7 +59,7 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
     if (result.transientError) {
       return stateError(
         req,
-        'Permintaan belum dapat diproses. Silakan coba lagi.',
+        'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
         503,
         'MYSQL_UNAVAILABLE'
       );
@@ -112,7 +103,7 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
     if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
       return stateError(
         req,
-        'Permintaan belum dapat diproses. Silakan coba lagi.',
+        'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
         503,
         'MYSQL_UNAVAILABLE'
       );
@@ -133,7 +124,7 @@ export async function handleMigrateUserState(req: Request, env?: Env): Promise<R
     if (result.transientError) {
       return stateError(
         req,
-        'Permintaan belum dapat diproses. Migrasi ditunda agar data lama tetap aman.',
+        'Layanan sedang disinkronkan. Migrasi ditunda agar data lama tetap aman.',
         503,
         'MYSQL_UNAVAILABLE'
       );
@@ -167,7 +158,7 @@ export async function handleMigrateUserState(req: Request, env?: Env): Promise<R
     if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
       return stateError(
         req,
-        'Permintaan belum dapat diproses. Silakan coba lagi.',
+        'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
         503,
         'MYSQL_UNAVAILABLE'
       );

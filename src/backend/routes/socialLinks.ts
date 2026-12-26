@@ -1,13 +1,6 @@
 import type { Env } from '../types';
 import { jsonResponse, errorResponse } from '../utils';
-import {
-  isMysqlUnavailableError,
-  isTransientMysqlError,
-  MysqlUnavailableError,
-  resolveMysqlConfig,
-  runMysqlOperation,
-  runMysqlTransaction,
-} from '../db/mysqlClient';
+import { isMysqlUnavailableError, requireMysqlPool, resolveMysqlConfig, runMysqlTransaction } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
 import { isAdminRole } from '../../types/auth';
 import { SocialLinkItem, DEFAULT_SOCIAL_LINKS } from '../../types/social';
@@ -34,7 +27,7 @@ async function ensureAdmin(req: Request, env?: Env): Promise<Response | null> {
   const result = await getAuthenticatedUserDetailed(req, env);
   if (!result.auth) {
     if (result.transientError) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return errorResponse('Koneksi database MySQL MantaHost sedang terputus.', 503);
     }
     return errorResponse('Akses ditolak. Silakan masuk terlebih dahulu.', 401);
   }
@@ -54,31 +47,15 @@ async function loadSocialLinks(env?: Env, skipCache = false): Promise<SocialLink
   if (!skipCache && socialLinksCache && Date.now() - socialLinksCache.at < CACHE_TTL_MS) {
     return socialLinksCache.items.map((item) => ({ ...item }));
   }
-  try {
-    const op = await runMysqlOperation(
-      env,
-      (pool) =>
-        pool.query(
-          `SELECT id, platform, title, description, url, is_enabled, sort_order, badge, updated_at
-           FROM mfx_social_links
-           ORDER BY sort_order ASC, id ASC`
-        ),
-      { maxRetries: 2 }
-    );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
-    }
-    const [rows] = op.value as any;
-    const items = Array.isArray(rows) ? rows.map((r: any) => mapRowToSocialLink(r)) : [];
-    socialLinksCache = { items, at: Date.now() };
-    return items.map((item) => ({ ...item }));
-  } catch (err) {
-    // Serve last cached snapshot seamlessly on brief DB blips instead of breaking the menu
-    if (socialLinksCache && (isMysqlUnavailableError(err) || isTransientMysqlError(err))) {
-      return socialLinksCache.items.map((item) => ({ ...item }));
-    }
-    throw err;
-  }
+  const pool = await requireMysqlPool(env);
+  const [rows] = await pool.execute(
+    `SELECT id, platform, title, description, url, is_enabled, sort_order, badge, updated_at
+     FROM mfx_social_links
+     ORDER BY sort_order ASC, id ASC`
+  );
+  const items = Array.isArray(rows) ? rows.map((r: any) => mapRowToSocialLink(r)) : [];
+  socialLinksCache = { items, at: Date.now() };
+  return items.map((item) => ({ ...item }));
 }
 
 async function replaceAllSocialLinks(env: Env | undefined, links: SocialLinkItem[]): Promise<void> {
@@ -88,10 +65,10 @@ async function replaceAllSocialLinks(env: Env | undefined, links: SocialLinkItem
     return;
   }
   await runMysqlTransaction(env, async (conn) => {
-    await conn.query(`DELETE FROM mfx_social_links`);
+    await conn.execute(`DELETE FROM mfx_social_links`);
     for (let i = 0; i < links.length; i += 1) {
       const item = links[i];
-      await conn.query(
+      await conn.execute(
         `INSERT INTO mfx_social_links (id, platform, title, description, url, is_enabled, sort_order, badge, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
         [
@@ -120,10 +97,10 @@ export async function handleGetSocialLinks(_req: Request, env?: Env): Promise<Re
       timestamp: new Date().toISOString(),
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    if (isMysqlUnavailableError(err)) {
+      return errorResponse(err.message, 503);
     }
-    return errorResponse(err?.message || 'Gagal memuat media sosial.', 500);
+    return errorResponse(err?.message || 'Gagal memuat media sosial dari MySQL MantaHost.', 500);
   }
 }
 
@@ -150,12 +127,12 @@ export async function handleUpdateSocialLinks(req: Request, env?: Env): Promise<
     await replaceAllSocialLinks(env, cleaned);
     return jsonResponse({
       status: 'success',
-      message: 'Daftar media sosial berhasil disimpan',
+      message: 'Daftar media sosial berhasil disimpan ke MySQL MantaHost',
       data: cleaned,
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    if (isMysqlUnavailableError(err)) {
+      return errorResponse(err.message, 503);
     }
     return errorResponse(err?.message || 'Gagal memproses permintaan', 400);
   }
@@ -192,28 +169,21 @@ export async function handleCreateSocialLink(req: Request, env?: Env): Promise<R
         data: newLink,
       }, 201, 'no-cache');
     }
-    const op = await runMysqlOperation(
-      env,
-      (pool) =>
-        pool.query(
-          `INSERT INTO mfx_social_links (id, platform, title, description, url, is_enabled, sort_order, badge, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
-          [
-            newLink.id,
-            String(newLink.platform).slice(0, 40),
-            newLink.title,
-            newLink.description,
-            newLink.url,
-            newLink.isEnabled ? 1 : 0,
-            newLink.order,
-            newLink.badge || null,
-          ]
-        ),
-      { maxRetries: 2 }
+    const pool = await requireMysqlPool(env);
+    await pool.execute(
+      `INSERT INTO mfx_social_links (id, platform, title, description, url, is_enabled, sort_order, badge, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
+      [
+        newLink.id,
+        String(newLink.platform).slice(0, 40),
+        newLink.title,
+        newLink.description,
+        newLink.url,
+        newLink.isEnabled ? 1 : 0,
+        newLink.order,
+        newLink.badge || null,
+      ]
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
-    }
     socialLinksCache = null;
     return jsonResponse({
       status: 'success',
@@ -221,8 +191,8 @@ export async function handleCreateSocialLink(req: Request, env?: Env): Promise<R
       data: newLink,
     }, 201, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    if (isMysqlUnavailableError(err)) {
+      return errorResponse(err.message, 503);
     }
     return errorResponse(err?.message || 'Gagal menambahkan link', 400);
   }
@@ -264,29 +234,22 @@ export async function handlePatchSocialLink(req: Request, url: URL, env?: Env): 
         data: updated,
       }, 200, 'no-cache');
     }
-    const op = await runMysqlOperation(
-      env,
-      (pool) =>
-        pool.query(
-          `UPDATE mfx_social_links
-           SET platform = ?, title = ?, description = ?, url = ?, is_enabled = ?, sort_order = ?, badge = ?, updated_at = UTC_TIMESTAMP(3)
-           WHERE id = ?`,
-          [
-            String(updated.platform).slice(0, 40),
-            updated.title,
-            updated.description,
-            updated.url,
-            updated.isEnabled ? 1 : 0,
-            updated.order,
-            updated.badge || null,
-            linkId,
-          ]
-        ),
-      { maxRetries: 2 }
+    const pool = await requireMysqlPool(env);
+    await pool.execute(
+      `UPDATE mfx_social_links
+       SET platform = ?, title = ?, description = ?, url = ?, is_enabled = ?, sort_order = ?, badge = ?, updated_at = UTC_TIMESTAMP(3)
+       WHERE id = ?`,
+      [
+        String(updated.platform).slice(0, 40),
+        updated.title,
+        updated.description,
+        updated.url,
+        updated.isEnabled ? 1 : 0,
+        updated.order,
+        updated.badge || null,
+        linkId,
+      ]
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
-    }
     socialLinksCache = null;
     return jsonResponse({
       status: 'success',
@@ -294,8 +257,8 @@ export async function handlePatchSocialLink(req: Request, url: URL, env?: Env): 
       data: updated,
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    if (isMysqlUnavailableError(err)) {
+      return errorResponse(err.message, 503);
     }
     return errorResponse(err?.message || 'Gagal memperbarui link', 400);
   }
@@ -339,18 +302,11 @@ export async function handleToggleSocialLink(req: Request, url: URL, env?: Env):
         data: updated,
       }, 200, 'no-cache');
     }
-    const op = await runMysqlOperation(
-      env,
-      (pool) =>
-        pool.query(
-          `UPDATE mfx_social_links SET is_enabled = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ?`,
-          [nextEnabledState ? 1 : 0, linkId]
-        ),
-      { maxRetries: 2 }
+    const pool = await requireMysqlPool(env);
+    await pool.execute(
+      `UPDATE mfx_social_links SET is_enabled = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ?`,
+      [nextEnabledState ? 1 : 0, linkId]
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
-    }
     socialLinksCache = null;
     return jsonResponse({
       status: 'success',
@@ -358,8 +314,8 @@ export async function handleToggleSocialLink(req: Request, url: URL, env?: Env):
       data: updated,
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    if (isMysqlUnavailableError(err)) {
+      return errorResponse(err.message, 503);
     }
     return errorResponse(err?.message || 'Gagal memperbarui status', 400);
   }
@@ -387,15 +343,8 @@ export async function handleDeleteSocialLink(req: Request, url: URL, env?: Env):
         message: 'Media sosial berhasil dihapus',
       }, 200, 'no-cache');
     }
-    const op = await runMysqlOperation(
-      env,
-      (pool) => pool.query(`DELETE FROM mfx_social_links WHERE id = ?`, [linkId]),
-      { maxRetries: 2 }
-    );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
-    }
-    const [result] = op.value as any;
+    const pool = await requireMysqlPool(env);
+    const [result] = await pool.execute(`DELETE FROM mfx_social_links WHERE id = ?`, [linkId]);
     const affected = Number((result as any)?.affectedRows || 0);
     if (affected === 0) {
       return errorResponse('Media sosial tidak ditemukan', 404);
@@ -406,8 +355,8 @@ export async function handleDeleteSocialLink(req: Request, url: URL, env?: Env):
       message: 'Media sosial berhasil dihapus',
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    if (isMysqlUnavailableError(err)) {
+      return errorResponse(err.message, 503);
     }
     return errorResponse(err?.message || 'Gagal menghapus link', 400);
   }
@@ -421,12 +370,12 @@ export async function handleResetSocialLinks(req: Request, env?: Env): Promise<R
     await replaceAllSocialLinks(env, DEFAULT_SOCIAL_LINKS);
     return jsonResponse({
       status: 'success',
-      message: 'Media sosial berhasil dikembalikan ke pengaturan awal',
+      message: 'Media sosial berhasil dikembalikan ke pengaturan awal di MySQL MantaHost',
       data: DEFAULT_SOCIAL_LINKS,
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    if (isMysqlUnavailableError(err)) {
+      return errorResponse(err.message, 503);
     }
     return errorResponse(err?.message || 'Gagal mereset media sosial', 400);
   }

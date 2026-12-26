@@ -20,16 +20,7 @@ function jsonRes(req: Request, data: unknown, status = 200): Response {
 }
 
 function errRes(req: Request, message: string, status = 400, code?: string): Response {
-  const headers = new Headers(
-    corsHeadersForRequest(req, 'application/json; charset=utf-8', {
-      'Cache-Control': 'no-cache, no-store, must-revalidate',
-      ...(status === 503 ? { 'Retry-After': '1' } : {}),
-    })
-  );
-  return new Response(
-    JSON.stringify({ status: 'error', message, ...(code ? { code } : {}) }),
-    { status, headers }
-  );
+  return jsonRes(req, { status: 'error', message, ...(code ? { code } : {}) }, status);
 }
 
 function mapVpsAccountInput(raw: any, forceActive?: boolean): StoredVpsAccountInput | null {
@@ -90,7 +81,7 @@ export async function handleListVpsAccounts(req: Request, env?: Env): Promise<Re
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+      return errRes(req, 'Koneksi ke database MySQL MantaHost sedang terputus.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -99,7 +90,7 @@ export async function handleListVpsAccounts(req: Request, env?: Env): Promise<Re
     return jsonRes(req, { status: 'success', data });
   } catch (err: any) {
     if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal memuat akun VPS dari database.', 500);
   }
@@ -110,7 +101,7 @@ export async function handleUpsertVpsAccount(req: Request, env?: Env): Promise<R
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+      return errRes(req, 'Koneksi ke database MySQL MantaHost sedang terputus.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -132,7 +123,7 @@ export async function handleUpsertVpsAccount(req: Request, env?: Env): Promise<R
     return jsonRes(req, { status: 'success', data: { profile } });
   } catch (err: any) {
     if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menyimpan akun VPS ke MySQL MantaHost.', 500);
   }
@@ -143,7 +134,7 @@ export async function handleSyncVpsAccounts(req: Request, env?: Env): Promise<Re
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+      return errRes(req, 'Koneksi ke database MySQL MantaHost sedang terputus.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -179,7 +170,7 @@ export async function handleSyncVpsAccounts(req: Request, env?: Env): Promise<Re
     return jsonRes(req, { status: 'success', data: { ...data, syncedCount } });
   } catch (err: any) {
     if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menyinkronkan akun VPS.', 500);
   }
@@ -190,7 +181,7 @@ export async function handleSetActiveVpsAccount(req: Request, env?: Env): Promis
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+      return errRes(req, 'Koneksi ke database MySQL MantaHost sedang terputus.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -210,7 +201,7 @@ export async function handleSetActiveVpsAccount(req: Request, env?: Env): Promis
     return jsonRes(req, { status: 'success', data: { updated, activeProfileId: profileId } });
   } catch (err: any) {
     if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal memperbarui VPS aktif di database.', 500);
   }
@@ -225,7 +216,7 @@ export async function handleDeleteVpsAccount(
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+      return errRes(req, 'Koneksi ke database MySQL MantaHost sedang terputus.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -237,7 +228,7 @@ export async function handleDeleteVpsAccount(
     return jsonRes(req, { status: 'success', data: { deleted } });
   } catch (err: any) {
     if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menghapus akun VPS dari MySQL.', 500);
   }

@@ -27,9 +27,6 @@ export interface StoredVpsAccountInput {
   workerFirstStartedAtMs?: number | null;
   hostInfo?: Record<string, any> | null;
   lastConnectedAtMs?: number;
-  shopOrderId?: string | null;
-  shopOrderCode?: string | null;
-  expiryLocked?: boolean;
 }
 
 export interface StoredVpsProfileRecord {
@@ -50,9 +47,6 @@ export interface StoredVpsProfileRecord {
   lastConnectedAtMs: number;
   lastMtAccountNumber?: string;
   reachableExternally?: boolean;
-  shopOrderId?: string | null;
-  shopOrderCode?: string | null;
-  expiryLocked?: boolean;
 }
 
 function toMysqlDateTime(ms: number): string {
@@ -88,94 +82,6 @@ function parseOptionalPosInt(val: unknown, maxVal?: number): number | null {
   return maxVal ? Math.min(maxVal, rounded) : rounded;
 }
 
-interface AuthoritativeShopVpsExpiry {
-  orderId: string;
-  orderCode: string;
-  expiresAtMs: number;
-  billingCycleDays: number;
-}
-
-const INACTIVE_SHOP_ORDER_STATUSES = new Set(['CANCELLED', 'EXPIRED', 'FAILED']);
-
-function extractShopOrderExpiry(rawOrder: Record<string, any>): {
-  hostKey: string;
-  info: AuthoritativeShopVpsExpiry;
-} | null {
-  const status = String(rawOrder?.status || '').toUpperCase();
-  if (INACTIVE_SHOP_ORDER_STATUSES.has(status)) return null;
-  const host = String(rawOrder?.vps?.publicIp || '').trim().toLowerCase();
-  if (!host) return null;
-  const periodEndRaw = rawOrder?.vps?.currentPeriodEnd;
-  const expiresAtMs = periodEndRaw ? Date.parse(String(periodEndRaw)) : NaN;
-  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= 0) return null;
-  const orderId = String(rawOrder?.id || '').trim();
-  if (!orderId) return null;
-  const startCandidate =
-    Date.parse(String(rawOrder?.vps?.readyAt || '')) ||
-    Date.parse(String(rawOrder?.paidAt || '')) ||
-    Date.parse(String(rawOrder?.createdAt || ''));
-  const billingCycleDays =
-    Number.isFinite(startCandidate) && startCandidate > 0 && expiresAtMs - startCandidate > 86_400_000
-      ? Math.max(1, Math.min(3650, Math.round((expiresAtMs - startCandidate) / 86_400_000)))
-      : Math.max(1, Math.min(3650, Math.round(Number(rawOrder?.periods || 1) * 30)));
-  const orderCode = orderId.slice(-8).toUpperCase();
-  return {
-    hostKey: host,
-    info: {
-      orderId,
-      orderCode,
-      expiresAtMs: Math.round(expiresAtMs),
-      billingCycleDays,
-    },
-  };
-}
-
-async function loadActiveShopOrdersByHost(
-  env: Env | undefined,
-  userId: string
-): Promise<Map<string, AuthoritativeShopVpsExpiry>> {
-  const map = new Map<string, AuthoritativeShopVpsExpiry>();
-  if (!resolveMysqlConfig(env).configured || !userId) return map;
-  try {
-    const op = await runMysqlOperation(
-      env,
-      (pool) =>
-        pool.query(
-          `SELECT order_json FROM mfx_vps_shop_orders
-           WHERE user_id = ? AND status NOT IN ('CANCELLED', 'EXPIRED', 'FAILED')
-           ORDER BY created_at DESC
-           LIMIT 50`,
-          [userId]
-        ),
-      { maxRetries: 1 }
-    );
-    if (!op.usedMysql) return map;
-    const [rows] = op.value as any;
-    if (!Array.isArray(rows)) return map;
-    for (const row of rows) {
-      let parsed: Record<string, any> | null = null;
-      try {
-        parsed =
-          typeof row?.order_json === 'string'
-            ? JSON.parse(row.order_json)
-            : row?.order_json && typeof row.order_json === 'object'
-              ? row.order_json
-              : null;
-      } catch {
-        parsed = null;
-      }
-      if (!parsed) continue;
-      const extracted = extractShopOrderExpiry(parsed);
-      if (extracted && !map.has(extracted.hostKey)) {
-        map.set(extracted.hostKey, extracted.info);
-      }
-    }
-  } catch {
-    // non-fatal: keep profile listing resilient
-  }
-  return map;
-}
-
 export async function listUserVpsAccounts(
   env: Env | undefined,
   userId: string
@@ -207,7 +113,6 @@ export async function listUserVpsAccounts(
     throw new MysqlUnavailableError(undefined, true);
   }
   const [rows] = op.value as any;
-  const shopOrdersByHost = await loadActiveShopOrdersByHost(env, userId);
 
   const profiles: StoredVpsProfileRecord[] = [];
   let activeProfileId: string | null = null;
@@ -266,7 +171,6 @@ export async function listUserVpsAccounts(
         activeProfileId = profileId;
       }
 
-      const shopOrder = shopOrdersByHost.get(host.toLowerCase()) || null;
       profiles.push({
         id: profileId,
         host,
@@ -279,10 +183,8 @@ export async function listUserVpsAccounts(
         ...(parseOptionalPosInt(meta.lastSyncedAtMs)
           ? { lastSyncedAtMs: parseOptionalPosInt(meta.lastSyncedAtMs)! }
           : {}),
-        expiresAtMs: shopOrder ? shopOrder.expiresAtMs : parseOptionalPosInt(meta.expiresAtMs),
-        billingCycleDays: shopOrder
-          ? shopOrder.billingCycleDays
-          : parseOptionalPosInt(meta.billingCycleDays, 3650),
+        expiresAtMs: parseOptionalPosInt(meta.expiresAtMs),
+        billingCycleDays: parseOptionalPosInt(meta.billingCycleDays, 3650),
         osInstalledAtMs: parseOptionalPosInt(meta.osInstalledAtMs),
         workerFirstStartedAtMs: parseOptionalPosInt(meta.workerFirstStartedAtMs),
         hostInfo: meta.hostInfo && typeof meta.hostInfo === 'object' ? meta.hostInfo : null,
@@ -292,13 +194,6 @@ export async function listUserVpsAccounts(
           : {}),
         ...(r.reachable_externally === 0 || r.reachable_externally === 1
           ? { reachableExternally: Boolean(r.reachable_externally) }
-          : {}),
-        ...(shopOrder
-          ? {
-              shopOrderId: shopOrder.orderId,
-              shopOrderCode: shopOrder.orderCode,
-              expiryLocked: true,
-            }
           : {}),
       });
     }
@@ -333,26 +228,14 @@ export async function upsertUserVpsAccount(
   const reachableExternally =
     typeof input.reachableExternally === 'boolean' ? (input.reachableExternally ? 1 : 0) : null;
 
-  const shopOrdersByHost = await loadActiveShopOrdersByHost(env, userId);
-  const shopOrder = shopOrdersByHost.get(host.toLowerCase()) || null;
-
   const meta = {
     provisionedAtMs: parseOptionalPosInt(input.provisionedAtMs) || lastConnectedAtMs,
     lastSyncedAtMs: parseOptionalPosInt(input.lastSyncedAtMs) || undefined,
-    expiresAtMs: shopOrder ? shopOrder.expiresAtMs : parseOptionalPosInt(input.expiresAtMs),
-    billingCycleDays: shopOrder
-      ? shopOrder.billingCycleDays
-      : parseOptionalPosInt(input.billingCycleDays, 3650),
+    expiresAtMs: parseOptionalPosInt(input.expiresAtMs),
+    billingCycleDays: parseOptionalPosInt(input.billingCycleDays, 3650),
     osInstalledAtMs: parseOptionalPosInt(input.osInstalledAtMs),
     workerFirstStartedAtMs: parseOptionalPosInt(input.workerFirstStartedAtMs),
     hostInfo: input.hostInfo && typeof input.hostInfo === 'object' ? input.hostInfo : null,
-    ...(shopOrder
-      ? {
-          shopOrderId: shopOrder.orderId,
-          shopOrderCode: shopOrder.orderCode,
-          expiryLocked: true,
-        }
-      : {}),
   };
 
   const rowId = makeRowId(userId, profileId);
@@ -432,13 +315,6 @@ export async function upsertUserVpsAccount(
     ...(lastMtAccountNumber ? { lastMtAccountNumber } : {}),
     ...(typeof input.reachableExternally === 'boolean'
       ? { reachableExternally: input.reachableExternally }
-      : {}),
-    ...(shopOrder
-      ? {
-          shopOrderId: shopOrder.orderId,
-          shopOrderCode: shopOrder.orderCode,
-          expiryLocked: true,
-        }
       : {}),
   };
 }

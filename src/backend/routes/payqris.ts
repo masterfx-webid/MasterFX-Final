@@ -17,7 +17,7 @@ import {
   isTrustedMutationRequest,
   logAudit,
 } from '../services/authService';
-import { MysqlUnavailableError, runMysqlOperation } from '../db/mysqlClient';
+import { requireMysqlPool, runMysqlOperation } from '../db/mysqlClient';
 import { isFullAdminRole } from '../../types/auth';
 
 const PAYQRIS_ORIGIN = 'https://payqris.id';
@@ -693,22 +693,17 @@ async function persistLedger(env?: Env): Promise<void> {
   ledgerLoadedFromStorage = true;
   ledgerLoadedAtMs = Date.now();
 
-  ledgerWriteQueue = ledgerWriteQueue.then(async () => {
-    const op = await runMysqlOperation(
-      env,
-      (pool) =>
-        pool.query(
-          `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-           VALUES (?, ?, NULL, UTC_TIMESTAMP(3))
-           ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = UTC_TIMESTAMP(3)`,
-          [PAYQRIS_DB_KEY, snapshot]
-        ),
-      { maxRetries: 2 }
-    );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
-    }
-  });
+  ledgerWriteQueue = ledgerWriteQueue
+    .then(async () => {
+      const pool = await requireMysqlPool(env);
+      await pool.execute(
+        `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+         VALUES (?, ?, NULL, UTC_TIMESTAMP(3))
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = UTC_TIMESTAMP(3)`,
+        [PAYQRIS_DB_KEY, snapshot]
+      );
+    })
+    ;
 
   await ledgerWriteQueue;
 }
@@ -1746,7 +1741,7 @@ export async function handleAdminUpdatePayqrisSupport(
   if (!auth) {
     return errorResponse(
       transientError
-        ? 'Permintaan belum dapat diproses. Silakan coba lagi.'
+        ? 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.'
         : 'Akses ditolak. Silakan masuk terlebih dahulu.',
       transientError ? 503 : 401
     );
