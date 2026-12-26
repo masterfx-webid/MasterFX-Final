@@ -113,6 +113,9 @@ import {
   handleVpsShopUserProvision,
   handleVpsShopRefreshVps,
   handleVpsShopConnectOrder,
+  handleVpsShopCreateConsoleTicket,
+  handleVpsShopConsoleWsUpgrade,
+  handleVpsShopBindAgentToken,
   handleVpsShopPowerAction,
   handleVpsShopRenameVps,
   handleVpsShopResetPassword,
@@ -578,6 +581,9 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     if (parts.length === 2) {
       const orderId = decodeURIComponent(parts[0]);
       const action = parts[1];
+      if (action === 'console-ticket' && method === 'POST') return handleVpsShopCreateConsoleTicket(req, orderId, env);
+      if (action === 'console' && method === 'GET') return handleVpsShopConsoleWsUpgrade(req, orderId, url, env);
+      if (action === 'bind-agent-token' && method === 'POST') return handleVpsShopBindAgentToken(req, orderId, env);
       if (action === 'power' && method === 'POST') return handleVpsShopPowerAction(req, orderId, env);
       if (action === 'rename' && (method === 'PATCH' || method === 'PUT')) return handleVpsShopRenameVps(req, orderId, env);
       if (action === 'password' && method === 'POST') return handleVpsShopResetPassword(req, orderId, env);

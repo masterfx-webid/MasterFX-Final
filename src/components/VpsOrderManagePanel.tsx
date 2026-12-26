@@ -38,6 +38,8 @@ import {
 } from '../services/vpsShopService';
 import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { VpsNetworkTab } from './VpsNetworkTab';
+import { VpsSerialConsoleModal } from './VpsSerialConsoleModal';
+import { vpsAutoTradeService } from '../services/vpsAutoTradeService';
 import type {
   VpsAlertsConfig,
   VpsAlertsUpdateInput,
@@ -328,6 +330,7 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(order.vpsName);
   const [renaming, setRenaming] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(false);
 
   // Custom NAT port input
   const [customPortInput, setCustomPortInput] = useState('');
@@ -817,6 +820,16 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
               </button>
             </>
           )}
+
+          <button
+            type="button"
+            disabled={!isRunning}
+            onClick={() => setConsoleOpen(true)}
+            className="h-8 px-3 rounded-xl border border-[#ea580c]/40 bg-[#ea580c]/10 hover:bg-[#ea580c]/20 text-xs font-bold text-[#c2410c] dark:text-[#fb923c] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Terminal className="w-3.5 h-3.5" />
+            <span>Konsol</span>
+          </button>
 
           <button
             type="button"
@@ -1486,6 +1499,28 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
         {/* ==================== TAB: AKSES ==================== */}
         {activeTab === 'access' && (
           <div className="space-y-4">
+            {/* Quick Console Launcher */}
+            <div className="rounded-xl p-3.5 bg-neutral-50 dark:bg-[#1e222d]/80 border border-neutral-200 dark:border-[#2a2e39] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[#131722] dark:text-white inline-flex items-center gap-1.5">
+                  <Terminal className="w-3.5 h-3.5 text-[#ea580c]" />
+                  <span>Konsol VPS Langsung</span>
+                </div>
+                <p className="text-[11px] text-neutral-500 mt-0.5 leading-snug">
+                  Akses terminal VPS langsung dari aplikasi untuk pemasangan agen atau pengecekan server.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!isRunning}
+                onClick={() => setConsoleOpen(true)}
+                className={`h-8 px-3 rounded-xl ${BTN_PRIMARY_FINTECH} text-xs font-bold shrink-0 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+              >
+                <Terminal className="w-3.5 h-3.5" />
+                <span>Buka Konsol</span>
+              </button>
+            </div>
+
             {/* Reset Root Password */}
             <form
               onSubmit={(e) => void handleResetPassword(e)}
@@ -1802,6 +1837,40 @@ export const VpsOrderManagePanel: React.FC<VpsOrderManagePanelProps> = ({
           </div>
         )}
       </div>
+
+      {consoleOpen && (
+        <VpsSerialConsoleModal
+          orderId={order.id}
+          vpsName={order.vpsName}
+          publicIp={vps.publicIp}
+          loginUser={vps.loginUser}
+          agentPort={effectiveAgentPort}
+          onDetectedAgentToken={(token, port) => {
+            setConsoleOpen(false);
+            showToast('Menghubungkan agen MasterFX...', 'success');
+            void vpsShopApi
+              .bindAgentToken(order.id, { agentToken: token, agentPort: port })
+              .then(async (res) => {
+                if (res?.profile) {
+                  await vpsAutoTradeService.connectWithToken({
+                    host: res.profile.host,
+                    agentPort: res.profile.agentPort,
+                    agentToken: res.profile.agentToken,
+                    sshPort: res.profile.sshPort,
+                    username: res.profile.username,
+                    expiresAtMs: res.profile.expiresAtMs,
+                    billingCycleDays: res.profile.billingCycleDays,
+                  });
+                  showToast('Agen MasterFX berhasil terhubung!', 'success');
+                }
+              })
+              .catch((err: any) => {
+                showToast(err?.message || 'Gagal menghubungkan token agen.', 'error');
+              });
+          }}
+          onClose={() => setConsoleOpen(false)}
+        />
+      )}
     </div>
   );
 };

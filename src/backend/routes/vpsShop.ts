@@ -2705,8 +2705,28 @@ async function provisionViaTokenKodingSerialConsole(params: {
           safeSend(cmd);
         };
 
-        const processChunk = (chunk: string) => {
-          if (settled || !chunk) return;
+        const unwrapSerialText = (raw: string): string => {
+          const trimmed = raw.trim();
+          if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+            try {
+              const obj = JSON.parse(trimmed);
+              if (typeof obj?.data === 'string') return obj.data;
+              if (typeof obj?.output === 'string') return obj.output;
+              if (typeof obj?.text === 'string') return obj.text;
+              if (typeof obj?.error === 'string') return `ERROR: ${obj.error}`;
+              if (typeof obj?.message === 'string') return obj.message;
+              if (obj?.type === 'ping' || obj?.type === 'pong' || obj?.type === 'ready') return '';
+            } catch {
+              // not JSON control frame, treat as raw serial text
+            }
+          }
+          return raw;
+        };
+
+        const processChunk = (rawChunk: string) => {
+          if (settled || !rawChunk) return;
+          const chunk = unwrapSerialText(rawChunk);
+          if (!chunk) return;
           const cleaned = stripAnsiForSerial(chunk);
           if (!cleaned) return;
           cleanBuf += cleaned;
@@ -2754,7 +2774,7 @@ async function provisionViaTokenKodingSerialConsole(params: {
           }
 
           const isPasswordPrompt = /(?:password|passphrase)\s*:\s*$/i.test(tail);
-          if (isPasswordPrompt && phase === 'sent_user') {
+          if (isPasswordPrompt && (phase === 'sent_user' || phase === 'init')) {
             phase = 'sent_password';
             lastActionAtMs = Date.now();
             safeSend(`${safePassword}\r`);
@@ -2790,11 +2810,21 @@ async function provisionViaTokenKodingSerialConsole(params: {
         const onMessage = (ev: any) => {
           void decodeWsDataToText(ev?.data).then(processChunk).catch(() => {});
         };
-        const onClose = () => {
+        const onClose = (ev?: any) => {
           if (!settled) {
+            const code = typeof ev?.code === 'number' ? ev.code : 0;
+            const reason = typeof ev?.reason === 'string' && ev.reason.trim() ? ev.reason.trim().slice(0, 100) : '';
+            const lastSnippet = cleanBuf.trim().replace(/\s+/g, ' ').slice(-120);
+            const details: string[] = [];
+            if (code) details.push(`kode ${code}`);
+            if (reason) details.push(reason);
+            if (lastSnippet) details.push(`"${lastSnippet}"`);
             finish({
               ok: false,
-              error: 'Koneksi Serial Console VPS tertutup sebelum pemasangan selesai.',
+              error:
+                details.length > 0
+                  ? `Koneksi konsol VPS tertutup sebelum selesai (${details.join(' · ')}). Gunakan tombol Konsol di Pesanan Saya untuk pemasangan manual.`
+                  : 'Koneksi konsol VPS tertutup sebelum pemasangan selesai. Gunakan tombol Konsol di Pesanan Saya untuk pemasangan manual.',
             });
           }
         };
@@ -2802,12 +2832,12 @@ async function provisionViaTokenKodingSerialConsole(params: {
           if (!settled) {
             finish({
               ok: false,
-              error: 'Terjadi gangguan pada koneksi Serial Console VPS.',
+              error: 'Terjadi gangguan pada koneksi konsol VPS.',
             });
           }
         };
         const onOpen = () => {
-          setTimeout(() => safeSend('\r'), 400);
+          setTimeout(() => safeSend('\r'), 700);
         };
 
         if (typeof ws.addEventListener === 'function') {
@@ -2981,8 +3011,15 @@ export async function handleVpsShopConnectOrder(
     syncPayload: mergedSyncPayload,
   };
 
+  const tk = getEffectiveTokenKodingKey(env);
+  const isLinuxVps = Boolean(order.vps.vpsId) && String(order.vps.osFamily || '').toLowerCase() !== 'windows';
+
   const forwardHeaders = new Headers();
   forwardHeaders.set('Content-Type', 'application/json');
+  // Fast-fail direct SSH when we have a Serial Console fallback available so users never wait 25-50s
+  if (isLinuxVps && tk.value && order.vps.vpsId) {
+    forwardHeaders.set('X-MFX-Fast-Fail', '1');
+  }
   const authHeader = req.headers.get('Authorization');
   if (authHeader) forwardHeaders.set('Authorization', authHeader);
   const cookieHeader = req.headers.get('Cookie');
@@ -2997,8 +3034,7 @@ export async function handleVpsShopConnectOrder(
   const provisionRes = await handleVpsProvision(provisionReq, env);
   const provisionData = (await provisionRes.json().catch(() => ({}))) as Record<string, any>;
 
-  const tk = getEffectiveTokenKodingKey(env);
-  const isLinuxVps = Boolean(order.vps.vpsId) && String(order.vps.osFamily || '').toLowerCase() !== 'windows';
+
 
   // Case 1: SSH succeeded — if direct IP:port is unreachable from Cloudflare Workers,
   // auto-enable TokenKoding's HTTPS temporary subdomain so HTTP/WS work over port 443.
@@ -3190,7 +3226,7 @@ export async function handleVpsShopConnectOrder(
         req,
         {
           status: 'error',
-          message: `${sshErrorMsg || 'Koneksi SSH tidak dapat dijangkau.'} (Jalur otomatis Serial Console: ${consoleError})`,
+          message: `${sshErrorMsg || 'Koneksi SSH tidak dapat dijangkau.'} (Jalur otomatis Konsol VPS: ${consoleError})`,
         },
         502
       );
@@ -3205,6 +3241,310 @@ export async function handleVpsShopConnectOrder(
     },
     provisionRes.status >= 400 && provisionRes.status < 600 ? provisionRes.status : 500
   );
+}
+
+// ==================== VPS INTERACTIVE CONSOLE PROXY ====================
+
+export interface ConsoleProxyTicketPayload {
+  orderId: string;
+  userId: string;
+  upstreamPath: string;
+  mode: string;
+  exp: number;
+}
+
+export function verifyVpsShopConsoleTicket(
+  ticket: string,
+  expectedOrderId: string,
+  env?: Env
+): ConsoleProxyTicketPayload | null {
+  const clean = String(ticket || '').trim();
+  if (!clean) return null;
+  const raw = decryptSecret(clean, env);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as ConsoleProxyTicketPayload;
+    if (
+      !parsed ||
+      parsed.orderId !== expectedOrderId ||
+      typeof parsed.upstreamPath !== 'string' ||
+      !parsed.upstreamPath.startsWith('/api/vps/console?ticket=') ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp <= Date.now()
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+// POST /api/vps-shop/orders/:id/console-ticket
+export async function handleVpsShopCreateConsoleTicket(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const ticketRes = await callTokenKodingVpsApi(
+    ctx.tkApiKey,
+    `/${encodeURIComponent(ctx.vpsId)}/console-ticket`,
+    { method: 'POST', timeoutMs: 12_000 }
+  );
+  if (!ticketRes.ok) {
+    return shopError(
+      req,
+      mapTokenKodingErrorMessage(
+        ticketRes.status,
+        ticketRes.json,
+        'Gagal membuka sesi konsol VPS. Pastikan VPS dalam kondisi menyala.'
+      ),
+      ticketRes.status >= 400 && ticketRes.status < 600 ? ticketRes.status : 502
+    );
+  }
+
+  const ticketData = ticketRes.json?.data || ticketRes.json || {};
+  const ticketPath =
+    typeof ticketData.path === 'string' && ticketData.path.startsWith('/api/vps/console?ticket=')
+      ? ticketData.path
+      : typeof ticketData.ticket === 'string' && ticketData.ticket
+        ? `/api/vps/console?ticket=${encodeURIComponent(ticketData.ticket)}`
+        : '';
+
+  if (!ticketPath) {
+    return shopError(req, 'Sesi konsol VPS tidak valid dari server penyedia.', 502);
+  }
+
+  const mode = String(ticketData.mode || 'serial').toLowerCase();
+  const payload: ConsoleProxyTicketPayload = {
+    orderId: ctx.order.id,
+    userId: ctx.user.id,
+    upstreamPath: ticketPath,
+    mode,
+    exp: Date.now() + 120_000,
+  };
+  const localTicket = encryptSecret(JSON.stringify(payload), env);
+  const wsPath = `/api/vps-shop/orders/${encodeURIComponent(ctx.order.id)}/console?ticket=${encodeURIComponent(localTicket)}`;
+
+  return shopJson(req, {
+    status: 'success',
+    data: {
+      ok: true,
+      mode,
+      wsPath,
+      expiresInSec: 120,
+    },
+  });
+}
+
+// GET /api/vps-shop/orders/:id/console?ticket=... (Cloudflare Workers WebSocketPair upgrade)
+export async function handleVpsShopConsoleWsUpgrade(
+  req: Request,
+  orderId: string,
+  url: URL,
+  env?: Env
+): Promise<Response> {
+  const upgradeHeader = (req.headers.get('upgrade') || '').trim().toLowerCase();
+  if (upgradeHeader !== 'websocket') {
+    return shopError(req, 'Koneksi WebSocket diperlukan untuk konsol VPS.', 426);
+  }
+
+  const originHeader = req.headers.get('origin');
+  if (originHeader) {
+    try {
+      const originHostname = new URL(originHeader).hostname.toLowerCase();
+      const forwardedHost =
+        req.headers.get('x-forwarded-host') || req.headers.get('host') || url.host || '';
+      const expectedHostname = forwardedHost.split(',')[0].trim().split(':')[0].toLowerCase();
+      const isLocalOrigin =
+        (originHostname === 'localhost' || originHostname === '127.0.0.1') &&
+        (!expectedHostname ||
+          expectedHostname === 'localhost' ||
+          expectedHostname === '127.0.0.1' ||
+          expectedHostname === '0.0.0.0');
+      if (expectedHostname && originHostname !== expectedHostname && !isLocalOrigin) {
+        return shopError(req, 'Origin konsol WebSocket tidak diizinkan.', 403);
+      }
+    } catch {
+      return shopError(req, 'Origin konsol WebSocket tidak valid.', 403);
+    }
+  }
+
+  const ticket = url.searchParams.get('ticket') || '';
+  const payload = verifyVpsShopConsoleTicket(ticket, orderId, env);
+  if (!payload) {
+    return shopError(req, 'Tiket konsol VPS tidak valid atau sudah kedaluwarsa.', 401);
+  }
+
+  try {
+    const upstreamRes = await fetch(`https://api.tokenkoding.id${payload.upstreamPath}`, {
+      headers: { Upgrade: 'websocket' },
+    });
+    const upstreamWs = (upstreamRes as any)?.webSocket;
+    const WsPairCtor = (globalThis as any).WebSocketPair;
+    if (!upstreamWs || typeof WsPairCtor !== 'function') {
+      return shopError(req, 'Gagal menyambungkan WebSocket konsol VPS.', 502);
+    }
+
+    const pair = new WsPairCtor();
+    const clientWs = pair[0];
+    const serverWs = pair[1];
+    upstreamWs.accept();
+    serverWs.accept();
+
+    let closed = false;
+    const closeBoth = (code = 1000, reason = '') => {
+      if (closed) return;
+      closed = true;
+      const safeCode =
+        code >= 1000 && code <= 4999 && code !== 1004 && code !== 1005 && code !== 1006 && code !== 1015
+          ? code
+          : 1000;
+      try {
+        serverWs.close(safeCode, reason);
+      } catch {
+        // ignore
+      }
+      try {
+        upstreamWs.close(safeCode, reason);
+      } catch {
+        // ignore
+      }
+    };
+
+    upstreamWs.addEventListener('message', (ev: any) => {
+      if (!closed) {
+        try {
+          serverWs.send(ev.data);
+        } catch {
+          closeBoth(1011, 'send error');
+        }
+      }
+    });
+    serverWs.addEventListener('message', (ev: any) => {
+      if (!closed) {
+        try {
+          upstreamWs.send(ev.data);
+        } catch {
+          closeBoth(1011, 'upstream send error');
+        }
+      }
+    });
+    upstreamWs.addEventListener('close', (ev: any) =>
+      closeBoth(ev?.code || 1000, ev?.reason || '')
+    );
+    serverWs.addEventListener('close', (ev: any) =>
+      closeBoth(ev?.code || 1000, ev?.reason || '')
+    );
+    upstreamWs.addEventListener('error', () => closeBoth(1011, 'upstream error'));
+    serverWs.addEventListener('error', () => closeBoth(1011, 'client error'));
+
+    return new Response(null, { status: 101, webSocket: clientWs } as any);
+  } catch (err: any) {
+    return shopError(
+      req,
+      err?.message || 'Gagal membuka koneksi konsol VPS.',
+      502
+    );
+  }
+}
+
+// POST /api/vps-shop/orders/:id/bind-agent-token
+// Checks direct IP:port first, and if blocked, automatically enables HTTPS fallback on port 443.
+export async function handleVpsShopBindAgentToken(
+  req: Request,
+  orderId: string,
+  env?: Env
+): Promise<Response> {
+  const ctx = await loadOwnedVpsOrder(req, orderId, env, { requireMutationTrust: true });
+  if (ctx instanceof Response) return ctx;
+
+  const body = (await req.json().catch(() => ({}))) as Record<string, any>;
+  const agentToken = String(body.agentToken || '').trim();
+  if (!/^[0-9a-f]{32,128}$/i.test(agentToken)) {
+    return shopError(req, 'Format Token Agen tidak valid.', 400);
+  }
+  const publicIp = String(ctx.order.vps?.publicIp || '').trim();
+  if (!publicIp) {
+    return shopError(req, 'IP Publik VPS belum tersedia.', 409);
+  }
+  const sshPort = Number(ctx.order.vps?.sshPort || 22);
+  const username = String(ctx.order.vps?.loginUser || 'root').trim() || 'root';
+  const agentPort = pickBestAgentPort(
+    sshPort,
+    ctx.order.vps?.ports,
+    body.agentPort,
+    ctx.order.vps?.sharedPorts
+  );
+
+  let targetHost = publicIp;
+  let targetPort = agentPort;
+  let reachable = false;
+
+  const directProbe = await waitForVpsAgentStatus({
+    host: publicIp,
+    port: agentPort,
+    userId: ctx.user.id,
+    agentToken,
+    attempts: 2,
+    delayMs: 600,
+    timeoutMs: 3000,
+  });
+  if (directProbe.ok) {
+    reachable = true;
+  } else if (ctx.tkApiKey && ctx.vpsId) {
+    const subdomainHost = await ensureTokenKodingHttpsSubdomain(
+      ctx.tkApiKey,
+      ctx.vpsId,
+      agentPort
+    );
+    if (subdomainHost) {
+      const subProbe = await waitForVpsAgentStatus({
+        host: subdomainHost,
+        port: 443,
+        userId: ctx.user.id,
+        agentToken,
+        attempts: 5,
+        delayMs: 1000,
+        timeoutMs: 4000,
+      });
+      if (subProbe.ok) {
+        targetHost = subdomainHost;
+        targetPort = 443;
+        reachable = true;
+      }
+    }
+  }
+
+  const rawPeriodEndMs = ctx.order.vps?.currentPeriodEnd
+    ? Date.parse(ctx.order.vps.currentPeriodEnd)
+    : NaN;
+  const expiresAtMs =
+    Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > Date.now()
+      ? Math.round(rawPeriodEndMs)
+      : null;
+  const billingCycleDays = expiresAtMs
+    ? Math.max(1, Math.min(3650, Math.ceil((expiresAtMs - Date.now()) / 86_400_000)))
+    : Math.max(1, Math.round(Number(ctx.order.periods || 1) * 30));
+
+  return shopJson(req, {
+    status: 'success',
+    data: {
+      profile: {
+        host: targetHost,
+        agentPort: targetPort,
+        agentToken,
+        sshPort,
+        username,
+        expiresAtMs,
+        billingCycleDays,
+      },
+      reachableExternally: reachable,
+    },
+  });
 }
 
 // ==================== VPS LIFECYCLE MANAGEMENT HANDLERS ====================

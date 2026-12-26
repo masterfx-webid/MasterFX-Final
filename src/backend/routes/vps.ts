@@ -992,12 +992,15 @@ async function connectSshNode(params: {
   port: number;
   username: string;
   password: string;
+  connectTimeoutMs?: number;
+  handshakeTimeoutMs?: number;
 }): Promise<VpsSshSession> {
   const conn = await new Promise<any>(async (resolve, reject) => {
     try {
       const ssh2Mod = await loadNodeOnlyPackage(['ssh', '2']);
       const Client = ssh2Mod.Client;
       const client = new Client();
+      const timeoutMs = Math.max(4_000, params.handshakeTimeoutMs ?? 12_000);
       let settled = false;
       const timer = setTimeout(() => {
         if (!settled) {
@@ -1009,7 +1012,7 @@ async function connectSshNode(params: {
           }
           reject(new Error('Koneksi SSH ke VPS melebihi batas waktu. Periksa IP Publik dan Port SSH.'));
         }
-      }, 18_000);
+      }, timeoutMs);
 
       client.on('ready', () => {
         clearTimeout(timer);
@@ -1032,7 +1035,7 @@ async function connectSshNode(params: {
         port: params.port,
         username: params.username,
         password: params.password,
-        readyTimeout: 16_000,
+        readyTimeout: Math.max(3_500, params.connectTimeoutMs ?? 10_000),
       });
     } catch (err) {
       reject(mapSshConnectError(params.host, params.port, err));
@@ -1124,10 +1127,16 @@ async function connectSshCloudflare(params: {
   port: number;
   username: string;
   password: string;
+  connectTimeoutMs?: number;
+  handshakeTimeoutMs?: number;
 }): Promise<VpsSshSession> {
   let socket;
   try {
-    socket = await openCloudflareByteSocket(params.host, params.port, 16_000);
+    socket = await openCloudflareByteSocket(
+      params.host,
+      params.port,
+      params.connectTimeoutMs ?? 8_000
+    );
   } catch (err) {
     throw mapSshConnectError(params.host, params.port, err);
   }
@@ -1145,7 +1154,7 @@ async function connectSshCloudflare(params: {
         },
       ],
       verifyHostKey: async () => true,
-      timeoutMs: 25_000,
+      timeoutMs: params.handshakeTimeoutMs ?? 12_000,
     });
   } catch (err) {
     throw mapSshConnectError(params.host, params.port, err);
@@ -1200,6 +1209,8 @@ function connectSsh(params: {
   port: number;
   username: string;
   password: string;
+  connectTimeoutMs?: number;
+  handshakeTimeoutMs?: number;
 }): Promise<VpsSshSession> {
   if (isNodeRuntime()) {
     return connectSshNode(params);
@@ -1695,20 +1706,30 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
     const fallbackPort = Number(body.fallbackPort ?? 22);
     const validFallbackPort = Number.isInteger(fallbackPort) && fallbackPort >= 1 && fallbackPort <= 65535 ? fallbackPort : 22;
 
+    const fastFail = req.headers.get('x-mfx-fast-fail') === '1';
+    const primaryConnectMs = fastFail ? 5_000 : 8_000;
+    const primaryHandshakeMs = fastFail ? 8_000 : 12_000;
+
     try {
       session = await connectSsh({
         host: hostCheck.host,
         port: sshPort,
         username,
         password,
+        connectTimeoutMs: primaryConnectMs,
+        handshakeTimeoutMs: primaryHandshakeMs,
       });
     } catch (primaryErr: any) {
       const primaryMsg = String(primaryErr?.message || primaryErr || '');
+      // If the runtime itself blocks raw TCP (proxy request failed / HTTP-based service),
+      // skip IPv6 raw TCP fallback immediately so Serial Console kicks in without 25s delay.
+      const isRuntimeRawTcpBlock =
+        /tidak dapat dijangkau langsung|proxy request failed|HTTP-based service/i.test(primaryMsg);
       const isNetworkFailure =
-        /tidak dapat dijangkau|proxy request failed|HTTP-based service|melebihi batas waktu|ETIMEDOUT|ECONNREFUSED|ditolak oleh VPS|timed out|no answer within/i.test(
+        /tidak dapat dijangkau|melebihi batas waktu|ETIMEDOUT|ECONNREFUSED|ditolak oleh VPS|timed out|no answer within/i.test(
           primaryMsg
         );
-      if (isNetworkFailure && rawFallbackHost) {
+      if (isNetworkFailure && !isRuntimeRawTcpBlock && rawFallbackHost && !fastFail) {
         const fbCheck = await validatePublicTargetHost(rawFallbackHost);
         if (fbCheck.ok && fbCheck.host !== hostCheck.host) {
           try {
@@ -1717,6 +1738,8 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
               port: validFallbackPort,
               username,
               password,
+              connectTimeoutMs: 6_000,
+              handshakeTimeoutMs: 8_000,
             });
           } catch (fbErr: any) {
             const fbRaw = String(fbErr?.message || fbErr || '').trim();
@@ -2232,7 +2255,7 @@ fi
 mkdir -p "$INSTALL_DIR"
 chmod 700 "$INSTALL_DIR"
 
-curl -fsSL "$BUNDLE_URL" -o "$INSTALL_DIR/vps-worker.cjs.tmp"
+curl -fsSL --connect-timeout 10 --max-time 60 "$BUNDLE_URL" -o "$INSTALL_DIR/vps-worker.cjs.tmp"
 mv -f "$INSTALL_DIR/vps-worker.cjs.tmp" "$INSTALL_DIR/vps-worker.cjs"
 chmod 700 "$INSTALL_DIR/vps-worker.cjs"
 

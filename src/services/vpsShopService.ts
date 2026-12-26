@@ -226,6 +226,35 @@ export const vpsShopApi = {
     });
   },
 
+  createConsoleTicket(
+    orderId: string
+  ): Promise<{ ok: boolean; mode: string; wsPath: string; expiresInSec: number }> {
+    return vpsShopRequest(`/api/vps-shop/orders/${encodeURIComponent(orderId)}/console-ticket`, {
+      method: 'POST',
+    });
+  },
+
+  bindAgentToken(
+    orderId: string,
+    input: { agentToken: string; agentPort: number }
+  ): Promise<{
+    profile: {
+      host: string;
+      agentPort: number;
+      agentToken: string;
+      sshPort: number;
+      username: string;
+      expiresAtMs?: number | null;
+      billingCycleDays?: number | null;
+    };
+    reachableExternally: boolean;
+  }> {
+    return vpsShopRequest(`/api/vps-shop/orders/${encodeURIComponent(orderId)}/bind-agent-token`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
   powerAction(orderId: string, action: VpsPowerAction): Promise<{ order: VpsShopOrder; action: VpsPowerAction }> {
     return vpsShopRequest(`/api/vps-shop/orders/${encodeURIComponent(orderId)}/power`, {
       method: 'POST',

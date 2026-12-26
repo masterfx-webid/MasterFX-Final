@@ -328,6 +328,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   const [tab, setTab] = useState<VpsTabMode>('ssh');
   const [showTerminal, setShowTerminal] = useState<boolean>(false);
   const sshPasswordInputRef = React.useRef<HTMLInputElement | null>(null);
+  const tokenInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // SSH fields (password is NEVER persisted)
   const [host, setHost] = useState(
@@ -1210,6 +1211,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             Token Agen VPS
           </label>
           <input
+            ref={tokenInputRef}
             type="text"
             required
             value={tokenInput}
@@ -1387,8 +1389,18 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     onClick={() => {
                       setTab('token');
                       setShowConnectionEditor(true);
+                      setFormError(null);
+                      if (vpsSnap.error) {
+                        setDismissedVpsError(vpsSnap.error);
+                      }
+                      vpsAutoTradeService.clearError();
+                      window.setTimeout(() => {
+                        const formEl = document.getElementById('vps_connect_form');
+                        formEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        tokenInputRef.current?.focus({ preventScroll: true });
+                      }, 80);
                     }}
-                    className="h-8 px-3 rounded-lg border border-neutral-300 dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] text-[11px] font-bold hover:border-[#ea580c] cursor-pointer"
+                    className="h-8 px-3 rounded-lg border border-neutral-300 dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] text-[11px] font-bold hover:border-[#ea580c] active:scale-95 cursor-pointer relative z-10 touch-manipulation"
                   >
                     Pakai Token Agen →
                   </button>
