@@ -928,6 +928,40 @@ function buildAuthHeaders(extra?: Record<string, string>): Record<string, string
   return headers;
 }
 
+const COMMUNITY_RETRY_DELAYS_MS = [160, 380];
+
+function isRetryableCommunityStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
+function delayCommunityMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchCommunityWithRetry(
+  url: string,
+  init: RequestInit,
+  maxAttempts = 3
+): Promise<Response | null> {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      const res = await fetch(url, init);
+      if (isRetryableCommunityStatus(res.status) && attempt < maxAttempts - 1) {
+        await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+        continue;
+      }
+      return res;
+    } catch {
+      if (attempt < maxAttempts - 1) {
+        await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+        continue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function fetchCommunityRoomState(channelId: string): Promise<{
   messages: ChatMessageItem[];
   signalStates: Record<string, SignalLifecycleState>;
@@ -936,12 +970,14 @@ export async function fetchCommunityRoomState(channelId: string): Promise<{
 } | null> {
   if (typeof window === 'undefined' || !channelId) return null;
   try {
-    const res = await fetch(
+    const res = await fetchCommunityWithRetry(
       `/api/community/messages?room=${encodeURIComponent(channelId)}`,
-      { cache: 'no-store', credentials: 'include', headers: buildAuthHeaders() }
+      { cache: 'no-store', credentials: 'include', headers: buildAuthHeaders() },
+      3
     );
-    if (!res.ok) return null;
-    const json = await res.json();
+    if (!res || !res.ok) return null;
+    const json = await res.json().catch(() => null);
+    if (!json) return null;
     const serverTimeMs =
       typeof json?.serverTimeMs === 'number' && Number.isFinite(json.serverTimeMs)
         ? json.serverTimeMs
@@ -995,37 +1031,62 @@ export async function persistCommunityMessage(
       // ignore if VPS state unavailable
     }
 
-    const res = await fetch('/api/community/messages', {
-      method: 'POST',
-      headers: buildAuthHeaders(extra),
-      credentials: 'include',
-      body: JSON.stringify({
-        room: channelId,
-        message,
-      }),
-      keepalive: true,
+    const payload = JSON.stringify({
+      room: channelId,
+      message,
     });
-    const json = await res.json().catch(() => null);
-    if (!res.ok) {
+    const maxAttempts = 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const res = await fetchCommunityWithRetry(
+        '/api/community/messages',
+        {
+          method: 'POST',
+          headers: buildAuthHeaders(extra),
+          credentials: 'include',
+          body: payload,
+        },
+        1
+      );
+      if (!res) {
+        if (attempt < maxAttempts - 1) {
+          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+          continue;
+        }
+        return null;
+      }
+      if (isRetryableCommunityStatus(res.status) && attempt < maxAttempts - 1) {
+        await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+        continue;
+      }
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          error:
+            typeof json?.message === 'string' && json.message.trim()
+              ? json.message
+              : typeof json?.error === 'string' && json.error.trim()
+              ? json.error
+              : `HTTP ${res.status}`,
+          statusCode: res.status,
+        };
+      }
+      if (!json) {
+        if (attempt < maxAttempts - 1) {
+          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+          continue;
+        }
+        return null;
+      }
+      const norm = json.message ? normalizeIncomingMessage(json.message, channelId) : undefined;
       return {
-        error:
-          typeof json?.message === 'string' && json.message.trim()
-            ? json.message
-            : typeof json?.error === 'string' && json.error.trim()
-            ? json.error
-            : `HTTP ${res.status}`,
-        statusCode: res.status,
+        message: norm || undefined,
+        serverTimeMs:
+          typeof json.serverTimeMs === 'number' && Number.isFinite(json.serverTimeMs)
+            ? json.serverTimeMs
+            : undefined,
       };
     }
-    if (!json) return null;
-    const norm = json.message ? normalizeIncomingMessage(json.message, channelId) : undefined;
-    return {
-      message: norm || undefined,
-      serverTimeMs:
-        typeof json.serverTimeMs === 'number' && Number.isFinite(json.serverTimeMs)
-          ? json.serverTimeMs
-          : undefined,
-    };
+    return null;
   } catch {
     return null;
   }
@@ -1046,26 +1107,51 @@ export async function persistCommunitySignalState(
 ): Promise<PersistSignalStateResult | null> {
   if (typeof window === 'undefined' || !channelId || !signalKey) return null;
   try {
-    const res = await fetch('/api/community/signal-state', {
-      method: 'POST',
-      headers: buildAuthHeaders(),
-      credentials: 'include',
-      body: JSON.stringify({ room: channelId, signalKey, state }),
-      keepalive: true,
-    });
-    if (!res.ok) return null;
-    const json = await res.json().catch(() => null);
-    if (!json || typeof json !== 'object') return null;
-    return {
-      status: String(json.status || ''),
-      signalKey: typeof json.signalKey === 'string' ? json.signalKey : signalKey,
-      state: normalizeSignalLifecycleState(json.state),
-      serverTimeMs:
-        typeof json.serverTimeMs === 'number' && Number.isFinite(json.serverTimeMs)
-          ? json.serverTimeMs
-          : undefined,
-      reason: typeof json.reason === 'string' ? json.reason : undefined,
-    };
+    const payload = JSON.stringify({ room: channelId, signalKey, state });
+    const maxAttempts = 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const res = await fetchCommunityWithRetry(
+        '/api/community/signal-state',
+        {
+          method: 'POST',
+          headers: buildAuthHeaders(),
+          credentials: 'include',
+          body: payload,
+        },
+        1
+      );
+      if (!res) {
+        if (attempt < maxAttempts - 1) {
+          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+          continue;
+        }
+        return null;
+      }
+      if (isRetryableCommunityStatus(res.status) && attempt < maxAttempts - 1) {
+        await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+        continue;
+      }
+      if (!res.ok) return null;
+      const json = await res.json().catch(() => null);
+      if (!json || typeof json !== 'object') {
+        if (attempt < maxAttempts - 1) {
+          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+          continue;
+        }
+        return null;
+      }
+      return {
+        status: String(json.status || ''),
+        signalKey: typeof json.signalKey === 'string' ? json.signalKey : signalKey,
+        state: normalizeSignalLifecycleState(json.state),
+        serverTimeMs:
+          typeof json.serverTimeMs === 'number' && Number.isFinite(json.serverTimeMs)
+            ? json.serverTimeMs
+            : undefined,
+        reason: typeof json.reason === 'string' ? json.reason : undefined,
+      };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -1080,35 +1166,61 @@ export async function persistCommunityDelete(
     return { ok: false };
   }
   try {
-    const res = await fetch('/api/community/messages', {
-      method: 'DELETE',
-      headers: buildAuthHeaders(),
-      credentials: 'include',
-      body: JSON.stringify({
-        room: channelId,
-        keys,
-        clearAll: Boolean(clearAll),
-      }),
-      keepalive: true,
+    const payload = JSON.stringify({
+      room: channelId,
+      keys,
+      clearAll: Boolean(clearAll),
     });
-    const json = await res.json().catch(() => null);
-    if (!res.ok) {
+    const maxAttempts = 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const res = await fetchCommunityWithRetry(
+        '/api/community/messages',
+        {
+          method: 'DELETE',
+          headers: buildAuthHeaders(),
+          credentials: 'include',
+          body: payload,
+        },
+        1
+      );
+      if (!res) {
+        if (attempt < maxAttempts - 1) {
+          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+          continue;
+        }
+        return { ok: false, error: 'Gagal terhubung ke server.' };
+      }
+      if (isRetryableCommunityStatus(res.status) && attempt < maxAttempts - 1) {
+        await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+        continue;
+      }
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          ok: false,
+          error:
+            typeof json?.message === 'string' && json.message.trim()
+              ? json.message
+              : typeof json?.error === 'string' && json.error.trim()
+              ? json.error
+              : `HTTP ${res.status}`,
+        };
+      }
+      if (!json) {
+        if (attempt < maxAttempts - 1) {
+          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
+          continue;
+        }
+        return { ok: false, error: 'Gagal terhubung ke server.' };
+      }
       return {
-        ok: false,
-        error:
-          typeof json?.message === 'string' && json.message.trim()
-            ? json.message
-            : typeof json?.error === 'string' && json.error.trim()
-            ? json.error
-            : `HTTP ${res.status}`,
+        ok: true,
+        allDeletedKeys: Array.isArray(json?.allDeletedKeys)
+          ? json.allDeletedKeys.map((k: unknown) => String(k || '').trim()).filter(Boolean)
+          : undefined,
       };
     }
-    return {
-      ok: true,
-      allDeletedKeys: Array.isArray(json?.allDeletedKeys)
-        ? json.allDeletedKeys.map((k: unknown) => String(k || '').trim()).filter(Boolean)
-        : undefined,
-    };
+    return { ok: false, error: 'Gagal terhubung ke server.' };
   } catch {
     return { ok: false, error: 'Gagal terhubung ke server.' };
   }
