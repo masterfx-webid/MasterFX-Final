@@ -1024,7 +1024,14 @@ export async function handleJournalConnect(req: Request, env?: Env): Promise<Res
 
     const targetServer = String(serverName || host || '').trim();
     if (!user || !password || !targetServer) {
-      return errorResponse('Parameter nomor akun (user), password, dan server broker wajib diisi', 400);
+      return jsonResponse(
+        {
+          success: false,
+          error: 'Nomor akun, password, dan server broker wajib diisi.',
+          rawCode: 'MISSING_PARAMS',
+        },
+        400
+      );
     }
 
     const targetPlatform: 'mt4' | 'mt5' = String(platform).toLowerCase() === 'mt5' ? 'mt5' : 'mt4';

@@ -2080,7 +2080,7 @@ class JournalService {
       }
 
       if (!res.ok || !data.success) {
-        let errMsg = data?.error;
+        let errMsg = data?.error || data?.message;
         if (!errMsg) {
           if (res.status === 502 || res.status === 504 || res.status === 408) {
             errMsg = 'Koneksi ke server broker melebihi batas waktu (timeout). Silakan coba tekan Hubungkan kembali.';
