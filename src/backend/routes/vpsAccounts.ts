@@ -1,7 +1,7 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
 import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
-import { isMysqlUnavailableError } from '../db/mysqlClient';
+import { isMysqlUnavailableError, isTransientMysqlError } from '../db/mysqlClient';
 import {
   deleteUserVpsAccount,
   listUserVpsAccounts,
@@ -89,8 +89,8 @@ export async function handleListVpsAccounts(req: Request, env?: Env): Promise<Re
     const data = await listUserVpsAccounts(env, authRes.auth.user.id);
     return jsonRes(req, { status: 'success', data });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return errRes(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal memuat akun VPS dari database.', 500);
   }
@@ -122,8 +122,8 @@ export async function handleUpsertVpsAccount(req: Request, env?: Env): Promise<R
     const profile = await upsertUserVpsAccount(env, authRes.auth.user.id, input);
     return jsonRes(req, { status: 'success', data: { profile } });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return errRes(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menyimpan akun VPS ke MySQL MantaHost.', 500);
   }
@@ -169,8 +169,8 @@ export async function handleSyncVpsAccounts(req: Request, env?: Env): Promise<Re
     const data = await listUserVpsAccounts(env, authRes.auth.user.id);
     return jsonRes(req, { status: 'success', data: { ...data, syncedCount } });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return errRes(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menyinkronkan akun VPS.', 500);
   }
@@ -200,8 +200,8 @@ export async function handleSetActiveVpsAccount(req: Request, env?: Env): Promis
     const updated = await setActiveVpsAccount(env, authRes.auth.user.id, profileId);
     return jsonRes(req, { status: 'success', data: { updated, activeProfileId: profileId } });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return errRes(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal memperbarui VPS aktif di database.', 500);
   }
@@ -227,8 +227,8 @@ export async function handleDeleteVpsAccount(
     const deleted = await deleteUserVpsAccount(env, authRes.auth.user.id, profileId);
     return jsonRes(req, { status: 'success', data: { deleted } });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return errRes(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menghapus akun VPS dari MySQL.', 500);
   }

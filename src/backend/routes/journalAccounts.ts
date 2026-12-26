@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { isMysqlUnavailableError } from '../db/mysqlClient';
+import { isMysqlUnavailableError, isTransientMysqlError } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
 import {
   deleteUserMetatraderAccount,
@@ -40,8 +40,8 @@ export async function handleListMtAccounts(req: Request, env?: Env): Promise<Res
     const data = await listUserMetatraderAccounts(env, authRes.auth.user.id);
     return jsonRes(req, { status: 'success', data });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return errRes(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal memuat akun MetaTrader dari database.', 500);
   }
@@ -95,8 +95,8 @@ export async function handleUpsertMtAccount(req: Request, env?: Env): Promise<Re
     const saved = await upsertUserMetatraderAccount(env, authRes.auth.user.id, input);
     return jsonRes(req, { status: 'success', data: { account: saved } });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return errRes(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menyimpan akun MetaTrader ke MySQL MantaHost.', 500);
   }
@@ -148,8 +148,8 @@ export async function handleSyncMtAccounts(req: Request, env?: Env): Promise<Res
     const data = await listUserMetatraderAccounts(env, authRes.auth.user.id);
     return jsonRes(req, { status: 'success', data: { ...data, syncedCount } });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return errRes(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menyinkronkan akun MetaTrader.', 500);
   }
@@ -181,8 +181,8 @@ export async function handleDeleteMtAccount(
     );
     return jsonRes(req, { status: 'success', data: { deleted } });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return errRes(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menghapus akun MetaTrader dari MySQL.', 500);
   }

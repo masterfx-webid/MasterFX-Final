@@ -2,8 +2,9 @@ import type { Env } from '../types';
 import { getNodeBuiltin, isNodeRuntime } from '../utils';
 import {
   loadFallbackState,
-  requireMysqlPool,
+  MysqlUnavailableError,
   resolveMysqlConfig,
+  runMysqlOperation,
   runMysqlTransaction,
   saveFallbackState,
 } from '../db/mysqlClient';
@@ -188,69 +189,295 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy.buffer;
 }
 
-let cachedFallbackRawKey: Uint8Array | null = null;
+const PERSISTED_MASTER_KEY_DB_KEY = 'user_state_master_key_v1';
+
+const ENV_SECRET_NAMES = [
+  'VPS_CREDENTIAL_SECRET',
+  'AUTH_SESSION_SECRET',
+  'AI_SESSION_SECRET',
+  'JOURNAL_SESSION_SECRET',
+] as const;
+
+type KeySource = 'env' | 'db' | 'file' | 'volatile';
+
+interface ResolvedKeyEntry {
+  bytes: Uint8Array;
+  source: KeySource;
+}
+
+let cachedDbMasterKey: Uint8Array | null = null;
+let dbMasterKeyPromise: Promise<Uint8Array | null> | null = null;
+let cachedFileMasterKey: Uint8Array | null | undefined = undefined;
+let cachedVolatileRawKey: Uint8Array | null = null;
 let warnedMissingSecret = false;
 
-async function resolveRawKeyBytes(env?: Env): Promise<Uint8Array> {
-  const envSecret =
-    env?.VPS_CREDENTIAL_SECRET ||
-    env?.AUTH_SESSION_SECRET ||
-    env?.AI_SESSION_SECRET ||
-    env?.JOURNAL_SESSION_SECRET ||
-    (typeof process !== 'undefined' && process.env
-      ? process.env.VPS_CREDENTIAL_SECRET ||
-        process.env.AUTH_SESSION_SECRET ||
-        process.env.AI_SESSION_SECRET ||
-        process.env.JOURNAL_SESSION_SECRET
-      : '') ||
-    '';
-
-  if (typeof envSecret === 'string' && envSecret.trim().length >= 16) {
-    const digest = await globalThis.crypto.subtle.digest(
-      'SHA-256',
-      toArrayBuffer(textEncoder.encode(`mfx-user-state:${envSecret.trim()}`))
-    );
-    return new Uint8Array(digest);
+function readSecretEnv(name: string, env?: Env): string {
+  const fromEnv = env && typeof (env as Record<string, unknown>)[name] === 'string'
+    ? String((env as Record<string, unknown>)[name])
+    : '';
+  if (fromEnv.trim().length >= 16) return fromEnv.trim();
+  if (typeof process !== 'undefined' && process.env && typeof process.env[name] === 'string') {
+    const fromProc = String(process.env[name]);
+    if (fromProc.trim().length >= 16) return fromProc.trim();
   }
+  return '';
+}
 
-  if (cachedFallbackRawKey) return cachedFallbackRawKey;
+async function sha256Bytes(input: Uint8Array): Promise<Uint8Array> {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', toArrayBuffer(input));
+  return new Uint8Array(digest);
+}
 
-  if (isNodeRuntime()) {
-    try {
-      const fs = await getNodeBuiltin('fs');
-      const path = await getNodeBuiltin('path');
-      if (fs && path) {
-        const dataDir = path.join(process.cwd(), 'data');
-        const keyFile = path.join(dataDir, '.state-master.key');
-        if (fs.existsSync(keyFile)) {
-          const hex = String(fs.readFileSync(keyFile, 'utf8')).trim();
-          if (/^[0-9a-f]{64}$/i.test(hex)) {
-            cachedFallbackRawKey = hexToBytes(hex);
-            return cachedFallbackRawKey;
-          }
+async function computeKeyId(rawKey: Uint8Array): Promise<string> {
+  const digest = await sha256Bytes(rawKey);
+  return bytesToHex(digest.subarray(0, 6));
+}
+
+function parseStoredMasterKey(raw: unknown): Uint8Array | null {
+  try {
+    let candidate = '';
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (trimmed.startsWith('{')) {
+        const parsed = JSON.parse(trimmed);
+        candidate = typeof parsed?.key === 'string' ? parsed.key.trim() : '';
+      } else {
+        candidate = trimmed;
+      }
+    } else if (raw && typeof raw === 'object' && typeof (raw as any).key === 'string') {
+      candidate = String((raw as any).key).trim();
+    }
+    if (!candidate) return null;
+    if (/^[0-9a-f]{64}$/i.test(candidate)) {
+      return hexToBytes(candidate);
+    }
+    const decoded = base64ToBytes(candidate);
+    return decoded.byteLength === 32 ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readLocalNodeKeyFile(): Promise<Uint8Array | null> {
+  if (cachedFileMasterKey !== undefined) return cachedFileMasterKey;
+  if (!isNodeRuntime()) {
+    cachedFileMasterKey = null;
+    return null;
+  }
+  try {
+    const fs = await getNodeBuiltin('fs');
+    const path = await getNodeBuiltin('path');
+    if (fs && path) {
+      const keyFile = path.join(process.cwd(), 'data', '.state-master.key');
+      if (fs.existsSync(keyFile)) {
+        const raw = String(fs.readFileSync(keyFile, 'utf8')).trim();
+        const parsed = parseStoredMasterKey(raw);
+        if (parsed) {
+          cachedFileMasterKey = parsed;
+          return cachedFileMasterKey;
         }
-        if (!fs.existsSync(dataDir)) {
-          fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-        }
-        const generated = globalThis.crypto.getRandomValues(new Uint8Array(32));
+      }
+    }
+  } catch {
+    // ignore fs read errors
+  }
+  cachedFileMasterKey = null;
+  return null;
+}
+
+async function writeLocalNodeKeyFile(bytes: Uint8Array): Promise<void> {
+  if (!isNodeRuntime()) return;
+  try {
+    const fs = await getNodeBuiltin('fs');
+    const path = await getNodeBuiltin('path');
+    if (fs && path) {
+      const dataDir = path.join(process.cwd(), 'data');
+      const keyFile = path.join(dataDir, '.state-master.key');
+      if (!fs.existsSync(dataDir)) {
+        fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+      }
+      if (!fs.existsSync(keyFile)) {
         const tmp = `${keyFile}.tmp.${process.pid}`;
-        fs.writeFileSync(tmp, bytesToHex(generated), { mode: 0o600 });
+        fs.writeFileSync(tmp, bytesToHex(bytes), { mode: 0o600 });
         fs.renameSync(tmp, keyFile);
-        cachedFallbackRawKey = generated;
-        return cachedFallbackRawKey;
+      }
+      cachedFileMasterKey = bytes;
+    }
+  } catch {
+    // ignore fs write errors
+  }
+}
+
+async function getEnvSecretEntries(env?: Env): Promise<ResolvedKeyEntry[]> {
+  const entries: ResolvedKeyEntry[] = [];
+  const seen = new Set<string>();
+  for (const name of ENV_SECRET_NAMES) {
+    const secret = readSecretEnv(name, env);
+    if (!secret) continue;
+    const derived = await sha256Bytes(textEncoder.encode(`mfx-user-state:${secret}`));
+    const hex = bytesToHex(derived);
+    if (!seen.has(hex)) {
+      seen.add(hex);
+      entries.push({ bytes: derived, source: 'env' });
+    }
+  }
+  return entries;
+}
+
+async function ensureDbPersistedMasterKey(env?: Env): Promise<Uint8Array | null> {
+  if (!resolveMysqlConfig(env).configured) return null;
+  if (cachedDbMasterKey) return cachedDbMasterKey;
+  if (dbMasterKeyPromise) return dbMasterKeyPromise;
+
+  const task = (async (): Promise<Uint8Array | null> => {
+    try {
+      const readRes = await runMysqlOperation(
+        env,
+        async (pool) => {
+          const [rows] = await pool.query(
+            `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+            [PERSISTED_MASTER_KEY_DB_KEY]
+          );
+          if (Array.isArray(rows) && rows[0]) {
+            return parseStoredMasterKey((rows[0] as any).setting_value);
+          }
+          return null;
+        },
+        { maxRetries: 2 }
+      );
+      if (readRes.usedMysql && readRes.value) {
+        cachedDbMasterKey = readRes.value;
+        return cachedDbMasterKey;
       }
     } catch {
-      // fall through to volatile key
+      // fall through to seed attempt or return null on transient outage
     }
-  } else if (!warnedMissingSecret) {
-    warnedMissingSecret = true;
-    console.warn(
-      '[UserState] AUTH_SESSION_SECRET / VPS_CREDENTIAL_SECRET belum diset di Cloudflare Workers; atur secret agar enkripsi state tetap konsisten antar deploy.'
-    );
+
+    // Seed from existing Node key file when present so prior local-file ciphertexts remain readable across all deploys/isolates
+    const fileSeed = await readLocalNodeKeyFile();
+    const generated = fileSeed || globalThis.crypto.getRandomValues(new Uint8Array(32));
+    const jsonPayload = JSON.stringify({
+      key: bytesToBase64(generated),
+      createdAt: new Date().toISOString(),
+    });
+
+    try {
+      const writeRes = await runMysqlOperation(
+        env,
+        async (pool) => {
+          await pool.query(
+            `INSERT IGNORE INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+             VALUES (?, ?, 'system', UTC_TIMESTAMP(3))`,
+            [PERSISTED_MASTER_KEY_DB_KEY, jsonPayload]
+          );
+          const [rows] = await pool.query(
+            `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+            [PERSISTED_MASTER_KEY_DB_KEY]
+          );
+          if (Array.isArray(rows) && rows[0]) {
+            return parseStoredMasterKey((rows[0] as any).setting_value);
+          }
+          return null;
+        },
+        { maxRetries: 2 }
+      );
+      if (writeRes.usedMysql && writeRes.value) {
+        cachedDbMasterKey = writeRes.value;
+        return cachedDbMasterKey;
+      }
+    } catch {
+      // MySQL unavailable right now; do not lock a random volatile key into cache
+    }
+    return null;
+  })().finally(() => {
+    dbMasterKeyPromise = null;
+  });
+
+  dbMasterKeyPromise = task;
+  return task;
+}
+
+async function resolvePrimaryKeyEntry(
+  env: Env | undefined,
+  forWrite: boolean
+): Promise<ResolvedKeyEntry> {
+  const envEntries = await getEnvSecretEntries(env);
+  if (envEntries.length > 0) {
+    return envEntries[0];
   }
 
-  cachedFallbackRawKey = globalThis.crypto.getRandomValues(new Uint8Array(32));
-  return cachedFallbackRawKey;
+  if (resolveMysqlConfig(env).configured) {
+    const dbKey = await ensureDbPersistedMasterKey(env);
+    if (dbKey) {
+      return { bytes: dbKey, source: 'db' };
+    }
+    if (forWrite) {
+      throw new MysqlUnavailableError(undefined, true);
+    }
+  }
+
+  const fileKey = await readLocalNodeKeyFile();
+  if (fileKey) {
+    return { bytes: fileKey, source: 'file' };
+  }
+
+  if (isNodeRuntime()) {
+    const generated = globalThis.crypto.getRandomValues(new Uint8Array(32));
+    await writeLocalNodeKeyFile(generated);
+    cachedFileMasterKey = generated;
+    return { bytes: generated, source: 'file' };
+  }
+
+  if (!warnedMissingSecret) {
+    warnedMissingSecret = true;
+    console.warn(
+      '[UserState] AUTH_SESSION_SECRET / VPS_CREDENTIAL_SECRET belum diset; menggunakan kunci persisten cadangan.'
+    );
+  }
+  if (!cachedVolatileRawKey) {
+    cachedVolatileRawKey = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  }
+  return { bytes: cachedVolatileRawKey, source: 'volatile' };
+}
+
+async function resolveCandidateKeyEntries(env?: Env): Promise<{
+  primaryHex: string;
+  hasEnvSecret: boolean;
+  candidates: ResolvedKeyEntry[];
+}> {
+  const candidates: ResolvedKeyEntry[] = [];
+  const seen = new Set<string>();
+  const push = (entry: ResolvedKeyEntry | null) => {
+    if (!entry) return;
+    const hex = bytesToHex(entry.bytes);
+    if (!seen.has(hex)) {
+      seen.add(hex);
+      candidates.push(entry);
+    }
+  };
+
+  const envEntries = await getEnvSecretEntries(env);
+  for (const e of envEntries) push(e);
+
+  if (resolveMysqlConfig(env).configured) {
+    const dbKey = await ensureDbPersistedMasterKey(env);
+    if (dbKey) push({ bytes: dbKey, source: 'db' });
+  }
+
+  const fileKey = await readLocalNodeKeyFile();
+  if (fileKey) push({ bytes: fileKey, source: 'file' });
+
+  if (cachedVolatileRawKey) {
+    push({ bytes: cachedVolatileRawKey, source: 'volatile' });
+  }
+
+  const primaryHex = candidates.length > 0 ? bytesToHex(candidates[0].bytes) : '';
+  return {
+    primaryHex,
+    hasEnvSecret: envEntries.length > 0,
+    candidates,
+  };
 }
 
 async function importAesKey(rawKey: Uint8Array, usage: KeyUsage[]): Promise<CryptoKey> {
@@ -264,8 +491,10 @@ async function importAesKey(rawKey: Uint8Array, usage: KeyUsage[]): Promise<Cryp
 }
 
 interface EncryptedEnvelope {
-  v: 1;
+  v: 1 | 2;
   alg: 'aes-256-gcm';
+  kid?: string;
+  ks?: KeySource;
   iv: string;
   tag: string;
   data: string;
@@ -275,8 +504,9 @@ export async function encryptJsonPayload(
   payload: unknown,
   env?: Env
 ): Promise<string> {
-  const rawKey = await resolveRawKeyBytes(env);
-  const cryptoKey = await importAesKey(rawKey, ['encrypt']);
+  const primary = await resolvePrimaryKeyEntry(env, true);
+  const cryptoKey = await importAesKey(primary.bytes, ['encrypt']);
+  const kid = await computeKeyId(primary.bytes);
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const plaintext = textEncoder.encode(JSON.stringify(payload));
   const encryptedBuf = await globalThis.crypto.subtle.encrypt(
@@ -288,8 +518,10 @@ export async function encryptJsonPayload(
   const cipherBytes = combined.subarray(0, combined.length - GCM_TAG_BYTES);
   const tagBytes = combined.subarray(combined.length - GCM_TAG_BYTES);
   const envelope: EncryptedEnvelope = {
-    v: 1,
+    v: 2,
     alg: 'aes-256-gcm',
+    kid,
+    ks: primary.source,
     iv: bytesToBase64(iv),
     tag: bytesToBase64(tagBytes),
     data: bytesToBase64(cipherBytes),
@@ -300,35 +532,85 @@ export async function encryptJsonPayload(
 export async function decryptJsonPayload<T = unknown>(
   ciphertext: string,
   env?: Env
-): Promise<{ data: T | null; decryptError: boolean }> {
+): Promise<{
+  data: T | null;
+  decryptError: boolean;
+  usedSecondaryKey?: boolean;
+  envelopeVersion?: number;
+  envelopeKeySource?: KeySource;
+  hasEnvSecret?: boolean;
+}> {
   if (!ciphertext || typeof ciphertext !== 'string') {
     return { data: null, decryptError: false };
   }
+  let parsed: any;
   try {
-    const parsed = JSON.parse(ciphertext);
-    if (!parsed || typeof parsed !== 'object') {
-      return { data: null, decryptError: false };
-    }
-    if (parsed.alg === 'aes-256-gcm' && parsed.iv && parsed.tag && parsed.data) {
-      const rawKey = await resolveRawKeyBytes(env);
-      const cryptoKey = await importAesKey(rawKey, ['decrypt']);
-      const iv = base64ToBytes(String(parsed.iv));
-      const cipherBytes = base64ToBytes(String(parsed.data));
-      const tagBytes = base64ToBytes(String(parsed.tag));
-      const combined = new Uint8Array(cipherBytes.length + tagBytes.length);
-      combined.set(cipherBytes, 0);
-      combined.set(tagBytes, cipherBytes.length);
+    parsed = JSON.parse(ciphertext);
+  } catch {
+    return { data: null, decryptError: true };
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { data: null, decryptError: false };
+  }
+  if (parsed.alg !== 'aes-256-gcm' || !parsed.iv || !parsed.tag || !parsed.data) {
+    return { data: null, decryptError: true };
+  }
+
+  const envelopeVersion = Number(parsed.v || 1) || 1;
+  const envelopeKeySource: KeySource | undefined =
+    parsed.ks === 'env' || parsed.ks === 'db' || parsed.ks === 'file' || parsed.ks === 'volatile'
+      ? parsed.ks
+      : undefined;
+
+  const { primaryHex, hasEnvSecret, candidates } = await resolveCandidateKeyEntries(env);
+  if (candidates.length === 0) {
+    return {
+      data: null,
+      decryptError: true,
+      envelopeVersion,
+      envelopeKeySource,
+      hasEnvSecret,
+    };
+  }
+
+  const iv = base64ToBytes(String(parsed.iv));
+  const cipherBytes = base64ToBytes(String(parsed.data));
+  const tagBytes = base64ToBytes(String(parsed.tag));
+  const combined = new Uint8Array(cipherBytes.length + tagBytes.length);
+  combined.set(cipherBytes, 0);
+  combined.set(tagBytes, cipherBytes.length);
+
+  for (const candidate of candidates) {
+    try {
+      const cryptoKey = await importAesKey(candidate.bytes, ['decrypt']);
       const decryptedBuf = await globalThis.crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: toArrayBuffer(iv), tagLength: GCM_TAG_BYTES * 8 },
         cryptoKey,
         toArrayBuffer(combined)
       );
-      return { data: JSON.parse(textDecoder.decode(new Uint8Array(decryptedBuf))) as T, decryptError: false };
+      const data = JSON.parse(textDecoder.decode(new Uint8Array(decryptedBuf))) as T;
+      const usedSecondaryKey =
+        bytesToHex(candidate.bytes) !== primaryHex || envelopeVersion < 2;
+      return {
+        data,
+        decryptError: false,
+        usedSecondaryKey,
+        envelopeVersion,
+        envelopeKeySource,
+        hasEnvSecret,
+      };
+    } catch {
+      // try next candidate key
     }
-    return { data: null, decryptError: true };
-  } catch {
-    return { data: null, decryptError: true };
   }
+
+  return {
+    data: null,
+    decryptError: true,
+    envelopeVersion,
+    envelopeKeySource,
+    hasEnvSecret,
+  };
 }
 
 async function encryptStateMap(
@@ -341,41 +623,52 @@ async function encryptStateMap(
 async function decryptStateMap(
   ciphertext: string,
   env?: Env
-): Promise<{ state: Record<string, string>; decryptError: boolean }> {
+): Promise<{
+  state: Record<string, string>;
+  decryptError: boolean;
+  usedSecondaryKey?: boolean;
+  allowRecoveryWrite?: boolean;
+}> {
   if (!ciphertext || typeof ciphertext !== 'string') {
     return { state: {}, decryptError: false };
   }
+  let parsed: any;
   try {
-    const parsed = JSON.parse(ciphertext);
-    if (!parsed || typeof parsed !== 'object') {
-      return { state: {}, decryptError: false };
-    }
-
-    // Support encrypted envelope (100% compatible with both Node node:crypto and Web Crypto AES-256-GCM)
-    if (parsed.alg === 'aes-256-gcm' && parsed.iv && parsed.tag && parsed.data) {
-      const rawKey = await resolveRawKeyBytes(env);
-      const cryptoKey = await importAesKey(rawKey, ['decrypt']);
-      const iv = base64ToBytes(String(parsed.iv));
-      const cipherBytes = base64ToBytes(String(parsed.data));
-      const tagBytes = base64ToBytes(String(parsed.tag));
-      const combined = new Uint8Array(cipherBytes.length + tagBytes.length);
-      combined.set(cipherBytes, 0);
-      combined.set(tagBytes, cipherBytes.length);
-      const decryptedBuf = await globalThis.crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: toArrayBuffer(iv), tagLength: GCM_TAG_BYTES * 8 },
-        cryptoKey,
-        toArrayBuffer(combined)
-      );
-      const obj = JSON.parse(textDecoder.decode(new Uint8Array(decryptedBuf)));
-      return { state: sanitizeIncomingStateMap(obj).state, decryptError: false };
-    }
-
-    // Legacy unencrypted object safety fallback
-    return { state: sanitizeIncomingStateMap(parsed).state, decryptError: false };
+    parsed = JSON.parse(ciphertext);
   } catch (err) {
-    console.error('[UserState] Failed to decrypt stored user state envelope:', err);
+    console.error('[UserState] Failed to parse stored user state envelope:', err);
     return { state: {}, decryptError: true };
   }
+  if (!parsed || typeof parsed !== 'object') {
+    return { state: {}, decryptError: false };
+  }
+
+  // Support encrypted envelope (100% compatible with both Node node:crypto and Web Crypto AES-256-GCM)
+  if (parsed.alg === 'aes-256-gcm' && parsed.iv && parsed.tag && parsed.data) {
+    const dec = await decryptJsonPayload<Record<string, unknown>>(ciphertext, env);
+    if (!dec.decryptError && dec.data && typeof dec.data === 'object') {
+      return {
+        state: sanitizeIncomingStateMap(dec.data).state,
+        decryptError: false,
+        ...(dec.usedSecondaryKey ? { usedSecondaryKey: true } : {}),
+      };
+    }
+    // Pre-fix v1 envelopes written without an env secret may have used a dead ephemeral RAM key.
+    // Never allow silently wiping v2 env-encrypted rows when env secrets are merely absent/rotated.
+    const allowRecoveryWrite =
+      !dec.hasEnvSecret &&
+      (dec.envelopeVersion || 1) < 2 &&
+      dec.envelopeKeySource !== 'env';
+    console.warn('[UserState] Failed to decrypt stored user state envelope with available keys.');
+    return {
+      state: {},
+      decryptError: true,
+      ...(allowRecoveryWrite ? { allowRecoveryWrite: true } : {}),
+    };
+  }
+
+  // Legacy unencrypted object safety fallback
+  return { state: sanitizeIncomingStateMap(parsed).state, decryptError: false, usedSecondaryKey: true };
 }
 
 export function sanitizeIncomingStateMap(raw: unknown): {
@@ -430,6 +723,7 @@ export interface UserStateRecord {
   updatedAt: string | null;
   dbEngine: 'mysql';
   decryptError?: boolean;
+  allowRecoveryWrite?: boolean;
 }
 
 // Per-user async write queue prevents concurrent PUT /api/user/state requests from overwriting each other
@@ -459,6 +753,7 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
         updatedAt: toIso(entry.updated_at),
         dbEngine: 'mysql',
         ...(decrypted.decryptError ? { decryptError: true } : {}),
+        ...(decrypted.allowRecoveryWrite ? { allowRecoveryWrite: true } : {}),
       };
     }
     return {
@@ -468,22 +763,55 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
       dbEngine: 'mysql',
     };
   }
-  const pool = await requireMysqlPool(env);
-  const [rows] = await pool.execute(
-    `SELECT state_ciphertext, state_version, updated_at
-     FROM mfx_user_state
-     WHERE user_id = ? LIMIT 1`,
-    [userId]
+  const op = await runMysqlOperation(
+    env,
+    (pool) =>
+      pool.query(
+        `SELECT state_ciphertext, state_version, updated_at
+         FROM mfx_user_state
+         WHERE user_id = ? LIMIT 1`,
+        [userId]
+      ),
+    { maxRetries: 2 }
   );
+  if (!op.usedMysql) {
+    throw new MysqlUnavailableError(undefined, true);
+  }
+  const [rows] = op.value as any;
   if (Array.isArray(rows) && rows[0]) {
     const row = rows[0] as Record<string, any>;
+    const version = Number(row.state_version || 1) || 1;
     const decrypted = await decryptStateMap(String(row.state_ciphertext || ''), env);
+
+    // Transparently migrate rows decrypted with a legacy/secondary key to the active primary key using CAS
+    if (!decrypted.decryptError && decrypted.usedSecondaryKey) {
+      void (async () => {
+        try {
+          const reencrypted = await encryptStateMap(decrypted.state, env);
+          await runMysqlOperation(
+            env,
+            (pool) =>
+              pool.query(
+                `UPDATE mfx_user_state
+                 SET state_ciphertext = ?, schema_version = ?
+                 WHERE user_id = ? AND state_version = ?`,
+                [reencrypted, SCHEMA_VERSION, userId, version]
+              ),
+            { maxRetries: 1 }
+          );
+        } catch {
+          // non-fatal; will re-encrypt on next save
+        }
+      })();
+    }
+
     return {
       state: decrypted.state,
-      version: Number(row.state_version || 1) || 1,
+      version,
       updatedAt: toIso(row.updated_at),
       dbEngine: 'mysql',
       ...(decrypted.decryptError ? { decryptError: true } : {}),
+      ...(decrypted.allowRecoveryWrite ? { allowRecoveryWrite: true } : {}),
     };
   }
   return {
@@ -506,8 +834,9 @@ export async function saveUserState(
   return withUserWriteLock(userId, async () => {
     const existing = await getUserState(env, userId);
 
-    // Protect existing stored account data from being silently wiped if decryption failed
-    if (existing.decryptError && options.mode !== 'replace') {
+    // Protect existing env-encrypted account data from being silently wiped on temporary key mismatch.
+    // Allow recovery writes only for pre-fix v1 envelopes when no env secret is configured.
+    if (existing.decryptError && options.mode !== 'replace' && !existing.allowRecoveryWrite) {
       throw new Error(
         'Data akun terenkripsi tidak dapat dibaca sementara (kunci enkripsi berbeda). Penyimpanan dibatalkan agar data lama tidak tertimpa.'
       );
@@ -516,7 +845,7 @@ export async function saveUserState(
     const { state: cleanPatch } = sanitizeIncomingStateMap(options.patch);
 
     let nextState: Record<string, string>;
-    if (options.mode === 'replace') {
+    if (options.mode === 'replace' || (existing.decryptError && existing.allowRecoveryWrite)) {
       nextState = { ...cleanPatch };
     } else {
       nextState = { ...existing.state, ...cleanPatch };
@@ -555,7 +884,7 @@ export async function saveUserState(
     }
 
     return await runMysqlTransaction<UserStateRecord>(env, async (conn) => {
-      await conn.execute(
+      await conn.query(
         `INSERT INTO mfx_user_state (user_id, state_ciphertext, state_version, schema_version, updated_at)
          VALUES (?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
@@ -653,7 +982,7 @@ export async function migrateUserState(
     }
 
     return await runMysqlTransaction(env, async (conn) => {
-      await conn.execute(
+      await conn.query(
         `INSERT INTO mfx_user_state (user_id, state_ciphertext, state_version, schema_version, updated_at)
          VALUES (?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE

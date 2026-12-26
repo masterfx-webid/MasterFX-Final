@@ -191,7 +191,6 @@ class VpsAutoTradeService {
         method: 'PUT',
         headers: this.buildAuthHeaders(),
         credentials: 'include',
-        keepalive: true,
         cache: 'no-store',
         body: JSON.stringify({
           ...profile,

@@ -1,5 +1,11 @@
 import type { Env } from '../types';
-import { retryWithMysqlSchema, resolveMysqlConfig, runMysqlTransaction } from '../db/mysqlClient';
+import {
+  MysqlUnavailableError,
+  retryWithMysqlSchema,
+  resolveMysqlConfig,
+  runMysqlOperation,
+  runMysqlTransaction,
+} from '../db/mysqlClient';
 import { decryptJsonPayload, encryptJsonPayload } from './userStateService';
 import type { MetaTraderPlatform, SavedJournalAccount } from '../../types';
 
@@ -67,17 +73,24 @@ export async function listUserMetatraderAccounts(
   if (!resolveMysqlConfig(env).configured) {
     return { accounts: [], activeAccountId: null, decryptErrorCount: 0 };
   }
-  const [rows] = await retryWithMysqlSchema<any>(env, (pool) =>
-    pool.execute(
-      `SELECT id, platform, account_number, credentials_ciphertext, broker_name, server_name, host, port,
-              access_list_json, is_investor, is_active, last_balance, last_equity, last_currency, last_connected_at
-       FROM mfx_metatrader_accounts
-       WHERE user_id = ?
-       ORDER BY is_active DESC, last_connected_at DESC
-       LIMIT 50`,
-      [userId]
-    )
+  const op = await runMysqlOperation(
+    env,
+    (pool) =>
+      pool.query(
+        `SELECT id, platform, account_number, credentials_ciphertext, broker_name, server_name, host, port,
+                access_list_json, is_investor, is_active, last_balance, last_equity, last_currency, last_connected_at
+         FROM mfx_metatrader_accounts
+         WHERE user_id = ?
+         ORDER BY is_active DESC, last_connected_at DESC
+         LIMIT 50`,
+        [userId]
+      ),
+    { maxRetries: 2 }
   );
+  if (!op.usedMysql) {
+    throw new MysqlUnavailableError(undefined, true);
+  }
+  const [rows] = op.value as any;
 
   const accounts: SavedJournalAccount[] = [];
   let activeAccountId: string | null = null;
@@ -91,14 +104,33 @@ export async function listUserMetatraderAccounts(
       const host = String(r.host || '').trim();
       if (!accountNumber || !host) continue;
 
-      const dec = await decryptJsonPayload<{ password?: string }>(
-        String(r.credentials_ciphertext || ''),
-        env
-      );
+      const rawCiphertext = String(r.credentials_ciphertext || '');
+      const dec = await decryptJsonPayload<{ password?: string }>(rawCiphertext, env);
       if (dec.decryptError) {
         decryptErrorCount += 1;
       }
       const password = typeof dec.data?.password === 'string' ? dec.data.password : '';
+      if (!dec.decryptError && dec.usedSecondaryKey && password && r.id) {
+        const rowIdToUpgrade = String(r.id);
+        void (async () => {
+          try {
+            const reencrypted = await encryptJsonPayload({ password }, env);
+            await runMysqlOperation(
+              env,
+              (pool) =>
+                pool.query(
+                  `UPDATE mfx_metatrader_accounts
+                   SET credentials_ciphertext = ?
+                   WHERE id = ? AND credentials_ciphertext = ?`,
+                  [reencrypted, rowIdToUpgrade, rawCiphertext]
+                ),
+              { maxRetries: 1 }
+            );
+          } catch {
+            // non-fatal
+          }
+        })();
+      }
       let accessList: string[] = [];
       try {
         const parsedAl =
@@ -170,7 +202,7 @@ export async function upsertUserMetatraderAccount(
 
   await runMysqlTransaction(env, async (conn) => {
     if (isActive) {
-      await conn.execute(
+      await conn.query(
         `UPDATE mfx_metatrader_accounts SET is_active = 0 WHERE user_id = ?`,
         [userId]
       );
@@ -179,7 +211,7 @@ export async function upsertUserMetatraderAccount(
     // Preserve existing encrypted password if caller sent empty string during metadata/balance update
     let finalCiphertext = encryptedCreds;
     if (!input.password) {
-      const [existingRows] = await conn.execute(
+      const [existingRows] = await conn.query(
         `SELECT credentials_ciphertext FROM mfx_metatrader_accounts
          WHERE user_id = ? AND platform = ? AND account_number = ? LIMIT 1`,
         [userId, platform, accountNumber]
@@ -189,7 +221,7 @@ export async function upsertUserMetatraderAccount(
       }
     }
 
-    await conn.execute(
+    await conn.query(
       `INSERT INTO mfx_metatrader_accounts (
          id, user_id, platform, account_number, credentials_ciphertext,
          broker_name, server_name, host, port, access_list_json,
@@ -257,7 +289,7 @@ export async function deleteUserMetatraderAccount(
 ): Promise<boolean> {
   const cleanAcc = String(accountNumber || '').trim();
   const [res] = await retryWithMysqlSchema<any>(env, (pool) =>
-    pool.execute(
+    pool.query(
       `DELETE FROM mfx_metatrader_accounts
        WHERE user_id = ? AND platform = ? AND account_number = ?`,
       [userId, normalizePlatform(platform), cleanAcc]

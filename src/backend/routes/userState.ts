@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { isMysqlUnavailableError } from '../db/mysqlClient';
+import { isMysqlUnavailableError, isTransientMysqlError } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
 import { getUserState, migrateUserState, saveUserState } from '../services/userStateService';
 
@@ -24,7 +24,7 @@ export async function handleGetUserState(req: Request, env?: Env): Promise<Respo
     if (result.transientError) {
       return stateError(
         req,
-        'Koneksi ke database MySQL MantaHost sedang terputus. Silakan coba lagi sebentar.',
+        'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
         503,
         'MYSQL_UNAVAILABLE'
       );
@@ -39,11 +39,16 @@ export async function handleGetUserState(req: Request, env?: Env): Promise<Respo
       data: record,
     });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return stateError(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return stateError(
+        req,
+        'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
+        503,
+        'MYSQL_UNAVAILABLE'
+      );
     }
     console.error('[UserState] Failed to load user state:', err);
-    return stateError(req, 'Gagal memuat pengaturan akun dari database MySQL MantaHost.', 503, 'MYSQL_UNAVAILABLE');
+    return stateError(req, 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.', 503, 'MYSQL_UNAVAILABLE');
   }
 }
 
@@ -54,7 +59,7 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
     if (result.transientError) {
       return stateError(
         req,
-        'Koneksi ke database MySQL MantaHost sedang terputus. Silakan coba lagi sebentar.',
+        'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
         503,
         'MYSQL_UNAVAILABLE'
       );
@@ -95,15 +100,20 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
       },
     });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return stateError(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return stateError(
+        req,
+        'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
+        503,
+        'MYSQL_UNAVAILABLE'
+      );
     }
     const msg = typeof err?.message === 'string' ? err.message : '';
     if (msg.includes('kunci enkripsi')) {
       return stateError(req, msg, 409);
     }
     console.error('[UserState] Failed to save user state:', err);
-    return stateError(req, 'Gagal menyimpan pengaturan akun ke database MySQL MantaHost.', 500);
+    return stateError(req, 'Gagal menyimpan pengaturan akun sementara.', 500);
   }
 }
 
@@ -114,7 +124,7 @@ export async function handleMigrateUserState(req: Request, env?: Env): Promise<R
     if (result.transientError) {
       return stateError(
         req,
-        'Koneksi ke database MySQL MantaHost sedang terputus. Migrasi ditunda agar data lama tetap aman.',
+        'Layanan sedang disinkronkan. Migrasi ditunda agar data lama tetap aman.',
         503,
         'MYSQL_UNAVAILABLE'
       );
@@ -145,10 +155,15 @@ export async function handleMigrateUserState(req: Request, env?: Env): Promise<R
       data: migrated,
     });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err)) {
-      return stateError(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return stateError(
+        req,
+        'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
+        503,
+        'MYSQL_UNAVAILABLE'
+      );
     }
     console.error('[UserState] Migration failed:', err);
-    return stateError(req, err?.message || 'Gagal memigrasikan data lama ke MySQL MantaHost.', 500);
+    return stateError(req, err?.message || 'Gagal memigrasikan data lama sementara.', 500);
   }
 }

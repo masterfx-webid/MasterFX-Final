@@ -220,10 +220,18 @@ let lifecycleListenersInstalled = false;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushTimerDelayMs = DEBOUNCE_MS;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let hydrateRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryAttempt = 0;
 let inFlightPromise: Promise<boolean> | null = null;
 const dirtySetMap = new Map<string, string>();
 const dirtyRemovedSet = new Set<string>();
+
+function clearHydrateRetryTimer(): void {
+  if (hydrateRetryTimer) {
+    clearTimeout(hydrateRetryTimer);
+    hydrateRetryTimer = null;
+  }
+}
 
 function clearRetryTimer(): void {
   if (retryTimer) {
@@ -486,18 +494,20 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
   lastSyncError = null;
   retryAttempt = 0;
   clearRetryTimer();
-  dirtySetMap.clear();
-  dirtyRemovedSet.clear();
-
+  clearHydrateRetryTimer();
   if (switchingUser) {
+    dirtySetMap.clear();
+    dirtyRemovedSet.clear();
     clearLocalUserScopedState();
   }
 
   let serverState: Record<string, string> = {};
   let serverDecryptError = false;
+  let allowRecoveryWrite = false;
   let fetchedOk = false;
+  const retryDelays = [200, 450, 900];
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       const res = await fetch('/api/user/state', {
         method: 'GET',
@@ -512,18 +522,19 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
             ? (json.data.state as Record<string, string>)
             : {};
         serverDecryptError = Boolean(json.data.decryptError);
+        allowRecoveryWrite = Boolean(json.data.allowRecoveryWrite);
         fetchedOk = true;
         break;
       }
-      if (res.status === 503 && attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 250));
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt] ?? 900));
         continue;
       }
       emitSyncError(json?.message || `Sinkronisasi tertunda (HTTP ${res.status}).`);
       break;
     } catch {
-      if (attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 250));
+      if (attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt] ?? 900));
         continue;
       }
       emitSyncError('Sinkronisasi tertunda sementara.');
@@ -533,7 +544,9 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
   let hydratedCount = 0;
 
   if (serverDecryptError) {
-    serverDecryptBlocked = true;
+    // Only lock writes if server explicitly reports protected env-encrypted mismatch.
+    // Pre-fix v1 envelopes without env secrets allow saving new changes under the persistent DB key.
+    serverDecryptBlocked = !allowRecoveryWrite;
     emitSyncError('Sinkronisasi akun tertunda sementara.');
   } else if (fetchedOk) {
     // One-time safe migration of any legacy browser keys to MySQL MantaHost
@@ -556,16 +569,38 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
       }
     }
 
+    // Preserve any local edits the user may have made while a background retry was in flight
+    const pendingDirtyKeys = new Set<string>(dirtySetMap.keys());
+    const pendingRemovedKeys = new Set<string>(dirtyRemovedSet.values());
+
     // Load exact cloud snapshot into RAM silently (no redundant re-uploads)
-    clearLocalUserScopedState();
+    for (const k of appMemoryStore.keys()) {
+      if (isSyncableUserStateKey(k) && !pendingDirtyKeys.has(k)) {
+        appMemoryStore.removeItemSilent(k);
+      }
+    }
+    for (const sk of SESSION_MIRROR_KEYS) {
+      if (!pendingDirtyKeys.has(sk)) {
+        sessionMemoryStore.removeItemSilent(sk);
+      }
+    }
     for (const [k, v] of Object.entries(serverState)) {
       if (!isSyncableUserStateKey(k) || typeof v !== 'string') continue;
+      if (pendingDirtyKeys.has(k) || pendingRemovedKeys.has(k)) continue;
       appMemoryStore.setItemSilent(k, v);
       if (SESSION_MIRROR_KEYS.has(k)) {
         sessionMemoryStore.setItemSilent(skSafe(k), v);
       }
       hydratedCount += 1;
     }
+  } else if (activeUserId === userId) {
+    // Transient outage right during deploy/cold start: retry hydration silently so settings snap back automatically
+    hydrateRetryTimer = setTimeout(() => {
+      hydrateRetryTimer = null;
+      if (activeUserId === userId) {
+        void hydrateUserStateForLogin(userId);
+      }
+    }, 2_500);
   }
 
   applyThemeFromStoredSettings();
@@ -596,6 +631,7 @@ function skSafe(key: string): string {
 export async function stopAndFlushUserStateOnLogout(): Promise<void> {
   const uid = activeUserId;
   clearRetryTimer();
+  clearHydrateRetryTimer();
   if (uid && !serverDecryptBlocked && (dirtySetMap.size > 0 || dirtyRemovedSet.size > 0)) {
     await Promise.race([
       flushDirtyUserState({ keepalive: true, userIdOverride: uid }),

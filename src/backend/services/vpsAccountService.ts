@@ -1,5 +1,11 @@
 import type { Env } from '../types';
-import { retryWithMysqlSchema, resolveMysqlConfig, runMysqlTransaction } from '../db/mysqlClient';
+import {
+  MysqlUnavailableError,
+  retryWithMysqlSchema,
+  resolveMysqlConfig,
+  runMysqlOperation,
+  runMysqlTransaction,
+} from '../db/mysqlClient';
 import { decryptJsonPayload, encryptJsonPayload } from './userStateService';
 
 export interface StoredVpsAccountInput {
@@ -87,19 +93,26 @@ export async function listUserVpsAccounts(
   if (!resolveMysqlConfig(env).configured) {
     return { profiles: [], activeProfileId: null, decryptErrorCount: 0 };
   }
-  const [rows] = await retryWithMysqlSchema<any>(env, (pool) =>
-    pool.execute(
-      `SELECT
-         profile_id, label, host, ssh_port, username, agent_port,
-         credentials_ciphertext, is_active, last_mt_account_number,
-         reachable_externally, meta_json, last_connected_at
-       FROM mfx_vps_accounts
-       WHERE user_id = ?
-       ORDER BY is_active DESC, last_connected_at DESC
-       LIMIT 30`,
-      [userId]
-    )
+  const op = await runMysqlOperation(
+    env,
+    (pool) =>
+      pool.query(
+        `SELECT
+           id, profile_id, label, host, ssh_port, username, agent_port,
+           credentials_ciphertext, is_active, last_mt_account_number,
+           reachable_externally, meta_json, last_connected_at
+         FROM mfx_vps_accounts
+         WHERE user_id = ?
+         ORDER BY is_active DESC, last_connected_at DESC
+         LIMIT 30`,
+        [userId]
+      ),
+    { maxRetries: 2 }
   );
+  if (!op.usedMysql) {
+    throw new MysqlUnavailableError(undefined, true);
+  }
+  const [rows] = op.value as any;
 
   const profiles: StoredVpsProfileRecord[] = [];
   let activeProfileId: string | null = null;
@@ -113,14 +126,33 @@ export async function listUserVpsAccounts(
       const profileId = normalizeProfileId(String(r.profile_id || ''), host, agentPort);
       if (!host) continue;
 
-      const dec = await decryptJsonPayload<{ agentToken?: string }>(
-        String(r.credentials_ciphertext || ''),
-        env
-      );
+      const rawCiphertext = String(r.credentials_ciphertext || '');
+      const dec = await decryptJsonPayload<{ agentToken?: string }>(rawCiphertext, env);
       if (dec.decryptError) {
         decryptErrorCount += 1;
       }
       const agentToken = typeof dec.data?.agentToken === 'string' ? dec.data.agentToken.trim() : '';
+      if (!dec.decryptError && dec.usedSecondaryKey && agentToken && r.id) {
+        const rowIdToUpgrade = String(r.id);
+        void (async () => {
+          try {
+            const reencrypted = await encryptJsonPayload({ agentToken }, env);
+            await runMysqlOperation(
+              env,
+              (pool) =>
+                pool.query(
+                  `UPDATE mfx_vps_accounts
+                   SET credentials_ciphertext = ?
+                   WHERE id = ? AND credentials_ciphertext = ?`,
+                  [reencrypted, rowIdToUpgrade, rawCiphertext]
+                ),
+              { maxRetries: 1 }
+            );
+          } catch {
+            // non-fatal
+          }
+        })();
+      }
 
       let meta: Record<string, any> = {};
       try {
@@ -211,12 +243,12 @@ export async function upsertUserVpsAccount(
 
   await runMysqlTransaction(env, async (conn) => {
     if (isActive) {
-      await conn.execute(`UPDATE mfx_vps_accounts SET is_active = 0 WHERE user_id = ?`, [userId]);
+      await conn.query(`UPDATE mfx_vps_accounts SET is_active = 0 WHERE user_id = ?`, [userId]);
     }
 
     let finalCiphertext = encryptedCreds;
     if (!cleanToken) {
-      const [existingRows] = await conn.execute(
+      const [existingRows] = await conn.query(
         `SELECT credentials_ciphertext FROM mfx_vps_accounts
          WHERE user_id = ? AND profile_id = ? LIMIT 1`,
         [userId, profileId]
@@ -226,7 +258,7 @@ export async function upsertUserVpsAccount(
       }
     }
 
-    await conn.execute(
+    await conn.query(
       `INSERT INTO mfx_vps_accounts (
          id, user_id, profile_id, label, host, ssh_port, username, agent_port,
          credentials_ciphertext, is_active, last_mt_account_number,
@@ -294,9 +326,9 @@ export async function setActiveVpsAccount(
 ): Promise<boolean> {
   let updated = false;
   await runMysqlTransaction(env, async (conn) => {
-    await conn.execute(`UPDATE mfx_vps_accounts SET is_active = 0 WHERE user_id = ?`, [userId]);
+    await conn.query(`UPDATE mfx_vps_accounts SET is_active = 0 WHERE user_id = ?`, [userId]);
     if (profileId && profileId.trim()) {
-      const [res] = await conn.execute(
+      const [res] = await conn.query(
         `UPDATE mfx_vps_accounts
          SET is_active = 1, last_connected_at = UTC_TIMESTAMP(3), updated_at = UTC_TIMESTAMP(3)
          WHERE user_id = ? AND profile_id = ?`,
@@ -318,7 +350,7 @@ export async function deleteUserVpsAccount(
   const cleanId = String(profileId || '').trim().slice(0, 120);
   if (!cleanId) return false;
   const [res] = await retryWithMysqlSchema<any>(env, (pool) =>
-    pool.execute(
+    pool.query(
       `DELETE FROM mfx_vps_accounts WHERE user_id = ? AND profile_id = ?`,
       [userId, cleanId]
     )
