@@ -8,6 +8,16 @@ import type {
   DatabaseStatusInfo,
 } from '../../types/auth';
 import { DEFAULT_APP_SETTINGS } from '../../types/auth';
+import {
+  POSTGRES_SCHEMA_SQL,
+  configurePgTimestampParsers,
+  createPgCompatPool,
+  ensurePostgresSchema,
+  isPostgresAuthError,
+  isPostgresConnectionLimitCode,
+  isPostgresNoSuchTableError,
+  isPostgresTransientCode,
+} from './pgAdapter';
 
 export const MYSQL_SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS mfx_users (
@@ -223,7 +233,7 @@ const CORE_TABLE_NAMES = [
   'mfx_vps_shop_orders',
 ] as const;
 
-export const MYSQL_SCHEMA_SQL = `-- MasterFX Platform Schema for Mantahost MySQL 8.0\n-- Karakter set: utf8mb4 / InnoDB\n\n${MYSQL_SCHEMA_STATEMENTS.join('\n\n')}\n`;
+export const MYSQL_SCHEMA_SQL = `-- MasterFX Platform Schema for VPSMurah MySQL (my.vpsmurah.co.id)\n-- Karakter set: utf8mb4 / InnoDB\n\n${MYSQL_SCHEMA_STATEMENTS.join('\n\n')}\n`;
 
 export interface LocalUserRecord {
   id: string;
@@ -268,7 +278,10 @@ export interface LocalFallbackState {
   userStates: Record<string, LocalUserStateRecord>;
 }
 
+export type DatabaseEngine = 'mysql' | 'postgres';
+
 interface ResolvedMysqlConfig {
+  engine: DatabaseEngine;
   configured: boolean;
   host: string;
   port: number;
@@ -288,7 +301,7 @@ interface RequestMysqlScope {
   // pipelines colliding packets or opens extra connections against MySQL limits.
   queryChain: Promise<unknown>;
   // Single-flight promise prevents Promise.all from opening multiple TCP sockets
-  // per request against shared hosting MySQL limits (mantahost.com).
+  // per request against remote MySQL hosting limits (my.vpsmurah.co.id).
   initPromise: Promise<any | null> | null;
 }
 
@@ -402,7 +415,7 @@ export function isTransientMysqlError(err: unknown): boolean {
   const e = err as { code?: string; errno?: number; message?: string; fatal?: boolean };
   if (e.fatal === true) return true;
   const code = String(e.code || '').toUpperCase();
-  if (code && TRANSIENT_ERROR_CODES.has(code)) return true;
+  if (code && (TRANSIENT_ERROR_CODES.has(code) || isPostgresTransientCode(code))) return true;
   const errno = Number(e.errno || 0);
   // 1040 too many connections, 1203 max_user_connections, 1205 lock wait, 1213 deadlock, 2006 gone away, 2013 lost connection
   if (errno === 1040 || errno === 1203 || errno === 1205 || errno === 1213 || errno === 2006 || errno === 2013) {
@@ -429,7 +442,7 @@ function isConnectionLimitError(err: unknown): boolean {
   if (!err) return false;
   const e = err as { code?: string; errno?: number; message?: string };
   const code = String(e.code || '').toUpperCase();
-  if (code && CONNECTION_LIMIT_CODES.has(code)) return true;
+  if (code && (CONNECTION_LIMIT_CODES.has(code) || isPostgresConnectionLimitCode(code))) return true;
   const errno = Number(e.errno || 0);
   if (errno === 1040 || errno === 1203) return true;
   const msg = String(e.message || err).toLowerCase();
@@ -455,76 +468,169 @@ function readEnvVal(key: string, env?: Env): string {
   return (fromEnvObj || fromProc || '').trim();
 }
 
+function parseSslMode(rawValue: string): 'preferred' | 'required' | 'disabled' {
+  const v = (rawValue || 'preferred').toLowerCase();
+  if (v === 'true' || v === '1' || v === 'required' || v === 'require' || v === 'verify-ca' || v === 'verify-full') {
+    return 'required';
+  }
+  if (v === 'false' || v === '0' || v === 'none' || v === 'disabled' || v === 'disable') {
+    return 'disabled';
+  }
+  return 'preferred';
+}
+
+function parseConnectionUri(
+  rawUrl: string,
+  expectedEngine: DatabaseEngine,
+  defaultPort: number,
+  defaultSsl: 'preferred' | 'required' | 'disabled',
+  caCert: string
+): ResolvedMysqlConfig | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname;
+    const port = Number(parsed.port || String(defaultPort)) || defaultPort;
+    const database = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+    const user = decodeURIComponent(parsed.username || '');
+    const password = decodeURIComponent(parsed.password || '');
+    if (host && database && user) {
+      const urlSsl = (parsed.searchParams.get('ssl-mode') || parsed.searchParams.get('sslmode') || '').toLowerCase();
+      const effectiveSsl: 'preferred' | 'required' | 'disabled' =
+        urlSsl === 'required' || urlSsl === 'require' || urlSsl === 'verify_ca' || urlSsl === 'verify-ca' || urlSsl === 'verify_identity' || urlSsl === 'verify-full'
+          ? 'required'
+          : urlSsl === 'disabled' || urlSsl === 'disable' || urlSsl === 'none'
+            ? 'disabled'
+            : defaultSsl;
+      return { engine: expectedEngine, configured: true, host, port, database, user, password, sslMode: effectiveSsl, caCert };
+    }
+  } catch {
+    // ignore malformed URL and fall through
+  }
+  return null;
+}
+
 export function resolveMysqlConfig(env?: Env): ResolvedMysqlConfig {
   const hyperdrive = env?.HYPERDRIVE;
-  const sslEnv = (readEnvVal('MYSQL_SSL', env) || 'preferred').toLowerCase();
-  const sslMode: 'preferred' | 'required' | 'disabled' =
-    sslEnv === 'true' || sslEnv === '1' || sslEnv === 'required' || sslEnv === 'require'
-      ? 'required'
-      : sslEnv === 'false' || sslEnv === '0' || sslEnv === 'none' || sslEnv === 'disabled'
-        ? 'disabled'
-        : 'preferred';
-  const caCert = readEnvVal('MYSQL_CA_CERT', env);
+  const rawEngineOverride = readEnvVal('DB_ENGINE', env).toLowerCase();
+  const explicitEngine: DatabaseEngine | null =
+    rawEngineOverride === 'postgres' || rawEngineOverride === 'postgresql' || rawEngineOverride === 'pg'
+      ? 'postgres'
+      : rawEngineOverride === 'mysql' || rawEngineOverride === 'mariadb'
+        ? 'mysql'
+        : null;
 
+  const pgSslMode = parseSslMode(readEnvVal('POSTGRES_SSL', env) || readEnvVal('PGSSLMODE', env) || readEnvVal('MYSQL_SSL', env));
+  const pgCaCert = readEnvVal('POSTGRES_CA_CERT', env) || readEnvVal('MYSQL_CA_CERT', env);
+  const mysqlSslMode = parseSslMode(readEnvVal('MYSQL_SSL', env));
+  const mysqlCaCert = readEnvVal('MYSQL_CA_CERT', env);
+
+  const databaseUrl = readEnvVal('DATABASE_URL', env);
+  const pgUrl =
+    readEnvVal('POSTGRES_URL', env) ||
+    readEnvVal('POSTGRESQL_URL', env) ||
+    readEnvVal('PG_URL', env) ||
+    (/^postgres(ql)?:\/\//i.test(databaseUrl) ? databaseUrl : '');
+  const mysqlUrl =
+    readEnvVal('MYSQL_URL', env) ||
+    (/^mysql2?:\/\//i.test(databaseUrl) ? databaseUrl : '');
+
+  // 1. Check PostgreSQL URI first when explicitly requested or detected
+  if (explicitEngine !== 'mysql' && pgUrl && /^postgres(ql)?:\/\//i.test(pgUrl)) {
+    const parsedPg = parseConnectionUri(pgUrl, 'postgres', 5432, pgSslMode, pgCaCert);
+    if (parsedPg) return parsedPg;
+  }
+
+  // 2. Check dedicated PostgreSQL individual env vars
+  const pgHost = readEnvVal('POSTGRES_HOST', env) || readEnvVal('PGHOST', env);
+  const pgPort = Number(readEnvVal('POSTGRES_PORT', env) || readEnvVal('PGPORT', env) || '5432') || 5432;
+  const pgDatabase = readEnvVal('POSTGRES_DATABASE', env) || readEnvVal('POSTGRES_DB', env) || readEnvVal('PGDATABASE', env);
+  const pgUser = readEnvVal('POSTGRES_USER', env) || readEnvVal('PGUSER', env);
+  const pgPassword = readEnvVal('POSTGRES_PASSWORD', env) || readEnvVal('PGPASSWORD', env);
+
+  if (explicitEngine !== 'mysql' && pgHost && pgDatabase && pgUser) {
+    return {
+      engine: 'postgres',
+      configured: true,
+      host: pgHost,
+      port: pgPort,
+      database: pgDatabase,
+      user: pgUser,
+      password: pgPassword,
+      sslMode: pgSslMode,
+      caCert: pgCaCert,
+    };
+  }
+
+  // 3. If user explicitly set DB_ENGINE=postgres while supplying MYSQL_* vars, reuse them for PostgreSQL
+  if (explicitEngine === 'postgres') {
+    if (mysqlUrl && /^(postgres(ql)?|mysql2?):\/\//i.test(mysqlUrl)) {
+      const parsed = parseConnectionUri(mysqlUrl, 'postgres', 5432, pgSslMode, pgCaCert);
+      if (parsed) return parsed;
+    }
+    const host = pgHost || readEnvVal('MYSQL_HOST', env);
+    const port = Number(readEnvVal('POSTGRES_PORT', env) || readEnvVal('PGPORT', env) || readEnvVal('MYSQL_PORT', env) || '5432') || 5432;
+    const database = pgDatabase || readEnvVal('MYSQL_DATABASE', env);
+    const user = pgUser || readEnvVal('MYSQL_USER', env);
+    const password = pgPassword || readEnvVal('MYSQL_PASSWORD', env);
+    return {
+      engine: 'postgres',
+      configured: Boolean(host && database && user),
+      host,
+      port,
+      database,
+      user,
+      password,
+      sslMode: pgSslMode,
+      caCert: pgCaCert,
+    };
+  }
+
+  // 4. Hyperdrive (Cloudflare MySQL binding)
   if (hyperdrive && hyperdrive.host && hyperdrive.database && hyperdrive.user) {
     return {
+      engine: 'mysql',
       configured: true,
       host: String(hyperdrive.host).trim(),
       port: Number(hyperdrive.port) || 3306,
       database: String(hyperdrive.database).trim(),
       user: String(hyperdrive.user).trim(),
       password: String(hyperdrive.password || ''),
-      // Cloudflare Hyperdrive terminates TLS on the origin side; avoid wasted client TLS handshakes unless explicitly required
-      sslMode: sslMode === 'required' ? 'required' : 'disabled',
-      caCert,
+      sslMode: mysqlSslMode === 'required' ? 'required' : 'disabled',
+      caCert: mysqlCaCert,
     };
   }
 
-  const rawUrl = readEnvVal('MYSQL_URL', env) || readEnvVal('DATABASE_URL', env);
-
-  if (rawUrl && /^mysql2?:\/\//i.test(rawUrl)) {
-    try {
-      const parsed = new URL(rawUrl);
-      const host = parsed.hostname;
-      const port = Number(parsed.port || '3306') || 3306;
-      const database = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
-      const user = decodeURIComponent(parsed.username || '');
-      const password = decodeURIComponent(parsed.password || '');
-      if (host && database && user) {
-        const urlSsl = (parsed.searchParams.get('ssl-mode') || parsed.searchParams.get('sslmode') || '').toLowerCase();
-        const effectiveSsl: 'preferred' | 'required' | 'disabled' =
-          urlSsl === 'required' || urlSsl === 'verify_ca' || urlSsl === 'verify_identity'
-            ? 'required'
-            : urlSsl === 'disabled' || urlSsl === 'none'
-              ? 'disabled'
-              : sslMode;
-        return { configured: true, host, port, database, user, password, sslMode: effectiveSsl, caCert };
-      }
-    } catch {
-      // fall through to individual vars
-    }
+  // 5. MySQL / MariaDB URI
+  if (mysqlUrl && /^mysql2?:\/\//i.test(mysqlUrl)) {
+    const parsedMy = parseConnectionUri(mysqlUrl, 'mysql', 3306, mysqlSslMode, mysqlCaCert);
+    if (parsedMy) return parsedMy;
   }
 
+  // 6. MySQL / MariaDB individual vars (default engine)
   const host = readEnvVal('MYSQL_HOST', env);
   const port = Number(readEnvVal('MYSQL_PORT', env) || '3306') || 3306;
   const database = readEnvVal('MYSQL_DATABASE', env);
   const user = readEnvVal('MYSQL_USER', env);
   const password = readEnvVal('MYSQL_PASSWORD', env);
-
   return {
+    engine: 'mysql',
     configured: Boolean(host && database && user),
     host,
     port,
     database,
     user,
     password,
-    sslMode,
-    caCert,
+    sslMode: mysqlSslMode,
+    caCert: mysqlCaCert,
   };
 }
 
+export function getActiveSchemaSql(env?: Env): string {
+  return resolveMysqlConfig(env).engine === 'postgres' ? POSTGRES_SCHEMA_SQL : MYSQL_SCHEMA_SQL;
+}
+
 function buildConfigKey(cfg: ResolvedMysqlConfig): string {
-  return `${cfg.host}:${cfg.port}/${cfg.database}:${cfg.user}:${cfg.sslMode}`;
+  return `${cfg.engine}://${cfg.host}:${cfg.port}/${cfg.database}:${cfg.user}:${cfg.sslMode}`;
 }
 
 function maskHost(host: string): string {
@@ -546,7 +652,7 @@ function sanitizeDbError(err: unknown): string {
         : 'Koneksi database gagal';
   // Never leak password or full connection URI in error strings
   return raw
-    .replace(/mysql2?:\/\/[^\s'"]+/gi, 'mysql://***')
+    .replace(/(?:mysql2?|postgres(?:ql)?):\/\/[^\s'"]+/gi, 'db://***')
     .replace(/using password:\s*YES/gi, 'autentikasi ditolak')
     .slice(0, 260);
 }
@@ -715,6 +821,52 @@ async function createAndVerifyWorkerConnection(
   return conn;
 }
 
+async function createAndVerifyPgPool(cfg: ResolvedMysqlConfig, forcePlain: boolean): Promise<any> {
+  const pgMod: any = await import(/* @vite-ignore */ 'pg');
+  const pgLib = pgMod?.default ?? pgMod;
+  configurePgTimestampParsers(pgLib);
+  const PoolCtor = pgLib?.Pool ?? pgMod?.Pool;
+  if (typeof PoolCtor !== 'function') {
+    throw new Error('Driver PostgreSQL (pg) tidak tersedia di runtime ini.');
+  }
+  const pgPool = new PoolCtor({
+    host: cfg.host,
+    port: cfg.port,
+    database: cfg.database,
+    user: cfg.user,
+    password: cfg.password,
+    max: 4,
+    idleTimeoutMillis: 60_000,
+    connectionTimeoutMillis: 4_500,
+    ssl: buildSslOption(cfg, forcePlain),
+  });
+  pgPool.on('error', (err: unknown) => {
+    if (mysqlPool?.pool === pgPool && isTransientMysqlError(err)) {
+      lastMysqlError = sanitizeDbError(err);
+      mysqlAvailable = false;
+      triggerBackgroundReconnect();
+    }
+  });
+  const compatPool = createPgCompatPool(pgPool);
+  const conn = await compatPool.getConnection();
+  try {
+    const start = Date.now();
+    const [rows] = await conn.query('SELECT VERSION() AS version');
+    lastMysqlLatencyMs = Date.now() - start;
+    if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
+      const fullVer = String((rows[0] as any).version);
+      const shortMatch = fullVer.match(/PostgreSQL\s+([\d.]+)/i);
+      lastMysqlServerVersion = shortMatch ? `PostgreSQL ${shortMatch[1]}` : fullVer.slice(0, 64);
+    }
+  } catch (err) {
+    await safelyCloseHandle(compatPool);
+    throw err;
+  } finally {
+    conn.release();
+  }
+  return compatPool;
+}
+
 async function openWithRememberedSsl(
   cfg: ResolvedMysqlConfig,
   key: string,
@@ -759,7 +911,7 @@ async function openWithRememberedSsl(
     // Don't retry plain TCP for auth or connection-limit errors
     const code = String((sslErr as any)?.code || '').toUpperCase();
     const errno = Number((sslErr as any)?.errno || 0);
-    if (code === 'ER_ACCESS_DENIED_ERROR' || errno === 1045 || isConnectionLimitError(sslErr)) {
+    if (code === 'ER_ACCESS_DENIED_ERROR' || errno === 1045 || isPostgresAuthError(sslErr) || isConnectionLimitError(sslErr)) {
       throw sslErr;
     }
     const handle = await opener(cfg, true);
@@ -776,7 +928,8 @@ export function isNoSuchTableError(err: unknown): boolean {
   return (
     code === 'ER_NO_SUCH_TABLE' ||
     errno === 1146 ||
-    /table\s+['`][^'`]+['`]\s+doesn't exist/i.test(msg)
+    /table\s+['`][^'`]+['`]\s+doesn't exist/i.test(msg) ||
+    isPostgresNoSuchTableError(err)
   );
 }
 
@@ -801,6 +954,29 @@ function stripForeignKeyConstraints(ddl: string): string {
 
 async function verifySchemaFastOrSync(handle: any, key: string): Promise<void> {
   if (mysqlSchemaReady && mysqlSchemaReadyKey === key) return;
+  if (handle?.__engine === 'postgres') {
+    try {
+      const placeholders = CORE_TABLE_NAMES.map(() => '?').join(', ');
+      const [checkRows] = await handle.query(
+        `SELECT COUNT(*) AS tbl_cnt FROM information_schema.tables
+         WHERE table_schema = current_schema()
+           AND table_name IN (${placeholders})`,
+        [...CORE_TABLE_NAMES]
+      );
+      const tblCnt = Array.isArray(checkRows) && checkRows[0] ? Number((checkRows[0] as any).tbl_cnt || 0) : 0;
+      if (tblCnt === CORE_TABLE_NAMES.length) {
+        mysqlSchemaReady = true;
+        mysqlSchemaReadyKey = key;
+        return;
+      }
+    } catch {
+      // run full PostgreSQL schema sync below
+    }
+    await ensurePostgresSchema(handle);
+    mysqlSchemaReady = true;
+    mysqlSchemaReadyKey = key;
+    return;
+  }
   try {
     // Verify ALL core tables (including newly added mfx_metatrader_accounts, mfx_vps_accounts, mfx_social_links)
     const placeholders = CORE_TABLE_NAMES.map(() => '?').join(', ');
@@ -869,7 +1045,7 @@ export async function getMysqlPool(
     mysqlAvailable = false;
     stopNodeKeepalive();
     lastMysqlError =
-      'Variabel MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD (atau HYPERDRIVE) belum dikonfigurasi di server.';
+      'Variabel koneksi database (DATABASE_URL / POSTGRES_* atau MYSQL_*) belum dikonfigurasi di server.';
     lastMysqlCheckedAt = new Date().toISOString();
     return null;
   }
@@ -988,7 +1164,8 @@ export async function getMysqlPool(
     lastMysqlCheckedAt = new Date().toISOString();
 
     try {
-      const pool = await openWithRememberedSsl(cfg, key, createAndVerifyPool);
+      const opener = cfg.engine === 'postgres' ? createAndVerifyPgPool : createAndVerifyPool;
+      const pool = await openWithRememberedSsl(cfg, key, opener);
       mysqlPool = pool;
       mysqlAvailable = true;
       lastMysqlError = null;
@@ -1099,7 +1276,7 @@ export function isMysqlUnavailableError(err: unknown): err is MysqlUnavailableEr
 }
 
 /**
- * Strictly requires an active MySQL MantaHost pool.
+ * Strictly requires an active MySQL VPSMurah pool.
  * Never falls back to local JSON files, SQLite, or KV.
  */
 export async function requireMysqlPool(env?: Env): Promise<any> {
@@ -1255,6 +1432,11 @@ export async function runMysqlTransaction<T>(
 }
 
 export async function ensureMysqlSchema(pool: any): Promise<void> {
+  if (pool?.__engine === 'postgres') {
+    await ensurePostgresSchema(pool);
+    mysqlSchemaReady = true;
+    return;
+  }
   // Zero-data-loss atomic rename of legacy community tables to chat tables before DDL creation
   try {
     const tableRenames: ReadonlyArray<readonly [string, string]> = [
@@ -1428,7 +1610,7 @@ export async function syncMysqlSchemaNow(env?: Env): Promise<{ ok: boolean; stat
     return {
       ok: true,
       status: await getDatabaseStatus(env),
-      message: 'Seluruh tabel MySQL 8.0 berhasil disinkronisasi.',
+      message: `Seluruh tabel ${resolveMysqlConfig(env).engine === 'postgres' ? 'PostgreSQL' : 'MySQL'} berhasil disinkronisasi.`,
     };
   } catch (err) {
     lastMysqlError = sanitizeDbError(err);
@@ -1515,7 +1697,7 @@ export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> 
   const cfg = resolveMysqlConfig(env);
   if (cfg.configured) {
     throw new MysqlUnavailableError(
-      `Database MySQL MantaHost tidak dapat dijangkau${lastMysqlError ? ` (${lastMysqlError})` : ''}. Penyimpanan lokal (app-platform-db.json) telah dinonaktifkan.`,
+      `Database MySQL VPSMurah tidak dapat dijangkau${lastMysqlError ? ` (${lastMysqlError})` : ''}. Penyimpanan lokal (app-platform-db.json) telah dinonaktifkan.`,
       true
     );
   }
@@ -1559,7 +1741,7 @@ export async function saveFallbackState(env?: Env): Promise<void> {
 }
 
 export async function getDatabaseHealthSummary(env?: Env): Promise<{
-  engine: 'mysql';
+  engine: DatabaseEngine;
   configured: boolean;
   connected: boolean;
   error?: string | null;
@@ -1567,21 +1749,21 @@ export async function getDatabaseHealthSummary(env?: Env): Promise<{
   const cfg = resolveMysqlConfig(env);
   if (!cfg.configured) {
     return {
-      engine: 'mysql',
+      engine: cfg.engine,
       configured: false,
       connected: false,
-      error: 'MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD belum dikonfigurasi.',
+      error: 'Variabel koneksi database (DATABASE_URL / POSTGRES_* atau MYSQL_*) belum dikonfigurasi.',
     };
   }
   const activePool = await getMysqlPool(env);
   if (activePool && mysqlAvailable) {
-    return { engine: 'mysql', configured: true, connected: true, error: null };
+    return { engine: cfg.engine, configured: true, connected: true, error: null };
   }
   return {
-    engine: 'mysql',
+    engine: cfg.engine,
     configured: true,
     connected: false,
-    error: lastMysqlError || 'Gagal terhubung ke server MySQL MantaHost.',
+    error: lastMysqlError || `Gagal terhubung ke server ${cfg.engine === 'postgres' ? 'PostgreSQL' : 'MySQL'} VPSMurah.`,
   };
 }
 
@@ -1643,7 +1825,7 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
       );
       if (res.usedMysql) {
         return {
-          engine: 'mysql',
+          engine: cfg.engine,
           configured: true,
           connected: true,
           hostMasked: maskHost(cfg.host),
@@ -1663,7 +1845,7 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
   }
 
   return {
-    engine: 'mysql',
+    engine: cfg.engine,
     configured: cfg.configured,
     connected: false,
     hostMasked: cfg.host ? maskHost(cfg.host) : null,
@@ -1675,8 +1857,8 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
     lastError:
       lastMysqlError ||
       (cfg.configured
-        ? 'Tidak dapat terhubung ke server MySQL MantaHost.'
-        : 'Variabel environment MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD belum dikonfigurasi.'),
+        ? `Tidak dapat terhubung ke server ${cfg.engine === 'postgres' ? 'PostgreSQL' : 'MySQL'} VPSMurah.`
+        : 'Variabel environment database (DATABASE_URL / POSTGRES_* atau MYSQL_*) belum dikonfigurasi.'),
     lastCheckedAt: lastMysqlCheckedAt,
     tables: CORE_TABLE_NAMES.map((name) => ({ name, rowCount: 0 })),
   };

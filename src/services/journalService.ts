@@ -2184,7 +2184,7 @@ class JournalService {
 
       this.saveSession(sessionObj, normalizedParams);
 
-      // Persist account profile immediately to MySQL MantaHost (dedicated table + immediate state flush)
+      // Persist account profile immediately to MySQL VPSMurah (dedicated table + immediate state flush)
       const savedEntry: SavedJournalAccount = {
         id: `${sessionObj.platform}_${accNum}`,
         platform: sessionObj.platform,

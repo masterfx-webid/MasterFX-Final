@@ -35,6 +35,24 @@ export interface Env {
   MYSQL_PASSWORD?: string;
   MYSQL_SSL?: string;
   MYSQL_CA_CERT?: string;
+  DB_ENGINE?: string;
+  POSTGRES_URL?: string;
+  POSTGRESQL_URL?: string;
+  PG_URL?: string;
+  POSTGRES_HOST?: string;
+  PGHOST?: string;
+  POSTGRES_PORT?: string;
+  PGPORT?: string;
+  POSTGRES_DATABASE?: string;
+  POSTGRES_DB?: string;
+  PGDATABASE?: string;
+  POSTGRES_USER?: string;
+  PGUSER?: string;
+  POSTGRES_PASSWORD?: string;
+  PGPASSWORD?: string;
+  POSTGRES_SSL?: string;
+  PGSSLMODE?: string;
+  POSTGRES_CA_CERT?: string;
   HYPERDRIVE?: {
     connectionString: string;
     host: string;

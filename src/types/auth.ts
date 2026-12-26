@@ -121,7 +121,7 @@ export interface AdminSessionRow {
 }
 
 export interface DatabaseStatusInfo {
-  engine: 'mysql';
+  engine: 'mysql' | 'postgres';
   configured: boolean;
   connected: boolean;
   hostMasked: string | null;

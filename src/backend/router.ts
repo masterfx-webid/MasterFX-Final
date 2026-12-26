@@ -302,7 +302,7 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleBridgeExchange(req, env);
   }
 
-  // Per-User Cloud App State Sync (Encrypted in Mantahost MySQL mfx_user_state)
+  // Per-User Cloud App State Sync (Encrypted in VPSMurah MySQL mfx_user_state)
   if (pathname === '/api/user/state' && method === 'GET') {
     return handleGetUserState(req, env);
   }
@@ -407,7 +407,7 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleAdminUpdatePayqrisSupport(req, env, invoiceId);
   }
 
-  // MasterFX Official Social Links Management (MySQL MantaHost mfx_social_links)
+  // MasterFX Official Social Links Management (MySQL VPSMurah mfx_social_links)
   if (pathname === '/api/social-links' && method === 'GET') {
     return handleGetSocialLinks(req, env);
   }

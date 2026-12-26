@@ -347,7 +347,7 @@ export const TAB_SEO_CONFIGS: Record<string, SEOConfig> = {
   admin: {
     title: 'Panel Admin & Kendali Platform – MasterFX',
     description:
-      'Konsol administrator terpusat untuk mengelola pengguna, hak akses, menu aplikasi, paket, pengumuman, audit log, dan database MySQL 8.0 Mantahost.',
+      'Konsol administrator terpusat untuk mengelola pengguna, hak akses, menu aplikasi, paket, pengumuman, audit log, dan database SQL (PostgreSQL / MySQL) VPSMurah (my.vpsmurah.co.id).',
     canonicalPath: '/admin',
   },
   profile: {

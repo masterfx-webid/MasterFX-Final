@@ -1,7 +1,8 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
 import {
-  MYSQL_SCHEMA_SQL,
+  getActiveSchemaSql,
+  resolveMysqlConfig,
   getDatabaseStatus,
   runMysqlOperation,
   syncMysqlSchemaNow,
@@ -594,5 +595,5 @@ export async function handleAdminDatabaseSchemaSql(req: Request, env?: Env): Pro
   const gate = await requireAdmin(req, env);
   if (gate instanceof Response) return gate;
 
-  return adminJson(req, { status: 'success', data: { sql: MYSQL_SCHEMA_SQL } });
+  return adminJson(req, { status: 'success', data: { sql: getActiveSchemaSql(env), engine: resolveMysqlConfig(env).engine } });
 }

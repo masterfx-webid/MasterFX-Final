@@ -17,7 +17,7 @@ const RETRY_MAX_MS = 5_000;
 const MAX_SINGLE_VALUE_BYTES = 1_000_000;
 const MAX_TOTAL_STATE_BYTES = 3_400_000;
 
-// Non-prefix user preference/setting keys that persist per account in MySQL MantaHost
+// Non-prefix user preference/setting keys that persist per account in MySQL VPSMurah
 const EXACT_ALLOWED_KEYS = new Set<string>([
   'smc_mtf_settings',
   'market_news_lang_pref',
@@ -549,10 +549,10 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
     serverDecryptBlocked = !allowRecoveryWrite;
     emitSyncError('Sinkronisasi akun tertunda sementara.');
   } else if (fetchedOk) {
-    // One-time safe migration of any legacy browser keys to MySQL MantaHost
+    // One-time safe migration of any legacy browser keys to MySQL VPSMurah
     const migration = await migrateLegacyBrowserStorageToMysql();
     if (migration.migratedCount > 0) {
-      // Re-fetch merged state from MySQL MantaHost so RAM reflects exact DB truth
+      // Re-fetch merged state from MySQL VPSMurah so RAM reflects exact DB truth
       try {
         const refreshed = await fetch('/api/user/state', {
           method: 'GET',

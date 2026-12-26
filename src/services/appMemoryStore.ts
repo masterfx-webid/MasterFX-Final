@@ -2,7 +2,7 @@
  * Centralized RAM-only key-value store for MasterFX.
  * Replaces all browser localStorage/sessionStorage persistence.
  *
- * Permanent user data lives strictly in MySQL MantaHost via /api/user/state
+ * Permanent user data lives strictly in MySQL VPSMurah via /api/user/state
  * and domain backend APIs. This store provides fast synchronous access
  * in application RAM while userStateSync debounces writes to the backend.
  */
@@ -107,7 +107,7 @@ function createMemoryStorage(): MemoryStorage {
 }
 
 /**
- * Primary app state RAM cache synchronized to MySQL MantaHost via userStateSync.
+ * Primary app state RAM cache synchronized to MySQL VPSMurah via userStateSync.
  */
 export const appMemoryStore: MemoryStorage = createMemoryStorage();
 

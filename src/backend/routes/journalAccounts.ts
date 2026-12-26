@@ -107,7 +107,7 @@ export async function handleUpsertMtAccount(req: Request, env?: Env): Promise<Re
     if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
       return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
-    return errRes(req, err?.message || 'Gagal menyimpan akun MetaTrader ke MySQL MantaHost.', 500);
+    return errRes(req, err?.message || 'Gagal menyimpan akun MetaTrader ke MySQL VPSMurah.', 500);
   }
 }
 
