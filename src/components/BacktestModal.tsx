@@ -11,6 +11,7 @@ import {
   BrokerSpreadInfo,
   JournalAccountSession,
   JournalAccountSummary,
+  SavedJournalAccount,
   SymbolInfo,
   TradingAccountMode,
 } from '../types';
@@ -34,6 +35,7 @@ import {
   roundCurrencyAmount,
 } from '../services/backtestService';
 import { marketPriceService } from '../services/marketPriceService';
+import { journalService } from '../services/journalService';
 import { formatPrice } from '../utils/formatters';
 import { PairIcon } from './PairIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
@@ -299,6 +301,47 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
     formatCurrencyWithCode(val, accountCurrency, { signed: true });
 
   const [view, setView] = useState<ModalView>(initialView);
+  const [savedMtAccounts, setSavedMtAccounts] = useState<SavedJournalAccount[]>(() =>
+    journalService.getSavedAccounts()
+  );
+  const [mtDbError, setMtDbError] = useState<string | null>(() =>
+    journalService.getLastDbError()
+  );
+  const [reconnectingMtId, setReconnectingMtId] = useState<string | null>(null);
+  const [mtReconnectError, setMtReconnectError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const sync = () => {
+      setSavedMtAccounts(journalService.getSavedAccounts());
+      setMtDbError(journalService.getLastDbError());
+    };
+    sync();
+    return journalService.subscribeState(sync);
+  }, []);
+
+  const handleQuickReconnectMt = async (acc: SavedJournalAccount) => {
+    setReconnectingMtId(acc.id);
+    setMtReconnectError(null);
+    try {
+      const res = await journalService.connectAccount({
+        platform: acc.platform,
+        user: acc.accountNumber,
+        password: acc.password,
+        host: acc.host,
+        port: acc.port,
+        brokerName: acc.brokerName,
+        serverName: acc.serverName,
+        accessList: acc.accessList && acc.accessList.length > 0 ? acc.accessList : [acc.host],
+      });
+      if (!res.success) {
+        setMtReconnectError(res.error || 'Gagal menghubungkan ulang akun MetaTrader tersimpan.');
+      }
+    } catch (err: any) {
+      setMtReconnectError(err?.message || 'Gagal menghubungkan ulang akun MetaTrader.');
+    } finally {
+      setReconnectingMtId(null);
+    }
+  };
   const [activeTab, setActiveTab] = useState<MainTab>('open');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [orderSheetTab, setOrderSheetTab] = useState<OrderSheetTab>('modify');
@@ -789,6 +832,14 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                       Hubungkan akun MT4 atau MT5 Anda untuk melihat saldo real-time, pasangan pair broker, harga live, serta eksekusi order langsung.
                     </p>
                   </div>
+                  {(mtDbError || mtReconnectError) && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 px-3 py-2 text-[11px] font-medium text-red-700 dark:text-red-300 text-left"
+                    >
+                      {mtReconnectError || mtDbError}
+                    </div>
+                  )}
                   <button
                     id="btn_backtest_connect_mt"
                     type="button"
@@ -797,6 +848,41 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                   >
                     Hubungkan Akun MetaTrader
                   </button>
+                  {savedMtAccounts.length > 0 && (
+                    <div className={`pt-3 mt-1 border-t text-left space-y-2 ${borderCol}`}>
+                      <div className={`text-[10px] font-extrabold uppercase tracking-wider ${textMuted}`}>
+                        Akun Tersimpan ({savedMtAccounts.length})
+                      </div>
+                      <div className="space-y-1.5">
+                        {savedMtAccounts.map((acc) => {
+                          const isBusy = reconnectingMtId === acc.id;
+                          return (
+                            <div
+                              key={acc.id}
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${cardBg} ${borderCol}`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold font-mono-num truncate">
+                                  {acc.platform.toUpperCase()} · {acc.accountNumber}
+                                </div>
+                                <div className={`text-[10px] truncate ${textMuted}`}>
+                                  {acc.brokerName || acc.serverName || acc.host}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={Boolean(reconnectingMtId) || !acc.password}
+                                onClick={() => void handleQuickReconnectMt(acc)}
+                                className="shrink-0 px-3 py-1.5 rounded-full bg-[#ea580c] text-white text-[10px] font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                              >
+                                {isBusy ? 'Menyambung...' : 'Sambungkan'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start">

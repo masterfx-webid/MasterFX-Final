@@ -245,14 +245,14 @@ interface EncryptedEnvelope {
   data: string;
 }
 
-async function encryptStateMap(
-  stateMap: Record<string, string>,
+export async function encryptJsonPayload(
+  payload: unknown,
   env?: Env
 ): Promise<string> {
   const rawKey = await resolveRawKeyBytes(env);
   const cryptoKey = await importAesKey(rawKey, ['encrypt']);
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const plaintext = textEncoder.encode(JSON.stringify(stateMap));
+  const plaintext = textEncoder.encode(JSON.stringify(payload));
   const encryptedBuf = await globalThis.crypto.subtle.encrypt(
     { name: 'AES-GCM', iv: toArrayBuffer(iv), tagLength: GCM_TAG_BYTES * 8 },
     cryptoKey,
@@ -269,6 +269,47 @@ async function encryptStateMap(
     data: bytesToBase64(cipherBytes),
   };
   return JSON.stringify(envelope);
+}
+
+export async function decryptJsonPayload<T = unknown>(
+  ciphertext: string,
+  env?: Env
+): Promise<{ data: T | null; decryptError: boolean }> {
+  if (!ciphertext || typeof ciphertext !== 'string') {
+    return { data: null, decryptError: false };
+  }
+  try {
+    const parsed = JSON.parse(ciphertext);
+    if (!parsed || typeof parsed !== 'object') {
+      return { data: null, decryptError: false };
+    }
+    if (parsed.alg === 'aes-256-gcm' && parsed.iv && parsed.tag && parsed.data) {
+      const rawKey = await resolveRawKeyBytes(env);
+      const cryptoKey = await importAesKey(rawKey, ['decrypt']);
+      const iv = base64ToBytes(String(parsed.iv));
+      const cipherBytes = base64ToBytes(String(parsed.data));
+      const tagBytes = base64ToBytes(String(parsed.tag));
+      const combined = new Uint8Array(cipherBytes.length + tagBytes.length);
+      combined.set(cipherBytes, 0);
+      combined.set(tagBytes, cipherBytes.length);
+      const decryptedBuf = await globalThis.crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: toArrayBuffer(iv), tagLength: GCM_TAG_BYTES * 8 },
+        cryptoKey,
+        toArrayBuffer(combined)
+      );
+      return { data: JSON.parse(textDecoder.decode(new Uint8Array(decryptedBuf))) as T, decryptError: false };
+    }
+    return { data: null, decryptError: true };
+  } catch {
+    return { data: null, decryptError: true };
+  }
+}
+
+async function encryptStateMap(
+  stateMap: Record<string, string>,
+  env?: Env
+): Promise<string> {
+  return encryptJsonPayload(stateMap, env);
 }
 
 async function decryptStateMap(

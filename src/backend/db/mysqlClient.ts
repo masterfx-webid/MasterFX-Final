@@ -129,6 +129,30 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     CONSTRAINT fk_mfx_user_state_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
+  `CREATE TABLE IF NOT EXISTS mfx_metatrader_accounts (
+    id VARCHAR(120) NOT NULL PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    platform ENUM('mt4','mt5') NOT NULL DEFAULT 'mt5',
+    account_number VARCHAR(64) NOT NULL,
+    credentials_ciphertext MEDIUMTEXT NOT NULL,
+    broker_name VARCHAR(160) NOT NULL DEFAULT '',
+    server_name VARCHAR(191) NOT NULL DEFAULT '',
+    host VARCHAR(191) NOT NULL,
+    port INT UNSIGNED NOT NULL DEFAULT 443,
+    access_list_json JSON NULL,
+    is_investor TINYINT(1) NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 0,
+    last_balance DECIMAL(20,4) NULL,
+    last_equity DECIMAL(20,4) NULL,
+    last_currency VARCHAR(16) NULL,
+    last_connected_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uniq_mfx_mt_user_plat_acc (user_id, platform, account_number),
+    KEY idx_mfx_mt_user_active (user_id, is_active, last_connected_at),
+    CONSTRAINT fk_mfx_mt_accounts_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
   `CREATE TABLE IF NOT EXISTS mfx_social_links (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
     platform VARCHAR(40) NOT NULL DEFAULT 'website',
@@ -171,6 +195,7 @@ const CORE_TABLE_NAMES = [
   'mfx_chat_signal_states',
   'mfx_chat_deleted_keys',
   'mfx_user_state',
+  'mfx_metatrader_accounts',
   'mfx_social_links',
   'mfx_vps_shop_orders',
 ] as const;

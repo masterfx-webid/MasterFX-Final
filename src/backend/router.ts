@@ -162,6 +162,12 @@ import {
   handleSaveUserState,
 } from './routes/userState';
 import {
+  handleDeleteMtAccount,
+  handleListMtAccounts,
+  handleSyncMtAccounts,
+  handleUpsertMtAccount,
+} from './routes/journalAccounts';
+import {
   handleAdminAuditLogs,
   handleAdminCreateAnnouncement,
   handleAdminCreateUser,
@@ -310,6 +316,24 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   if (pathname === '/api/user/state' && method === 'GET') {
     return handleGetUserState(req, env);
   }
+  // Per-User Saved MetaTrader Accounts (Dedicated MySQL table mfx_metatrader_accounts)
+  if (pathname === '/api/journal/accounts' && method === 'GET') {
+    return handleListMtAccounts(req, env);
+  }
+  if (pathname === '/api/journal/accounts' && (method === 'PUT' || method === 'POST')) {
+    return handleUpsertMtAccount(req, env);
+  }
+  if (pathname === '/api/journal/accounts/sync' && method === 'POST') {
+    return handleSyncMtAccounts(req, env);
+  }
+  if (pathname.startsWith('/api/journal/accounts/') && method === 'DELETE') {
+    const rest = pathname.slice('/api/journal/accounts/'.length);
+    const parts = rest.split('/').map((s) => decodeURIComponent(s));
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      return handleDeleteMtAccount(req, parts[0], parts[1], env);
+    }
+  }
+
   if (pathname === '/api/user/state/migrate' && method === 'POST') {
     return handleMigrateUserState(req, env);
   }

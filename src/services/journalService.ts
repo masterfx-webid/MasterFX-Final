@@ -19,7 +19,8 @@ import {
   SymbolInfo,
 } from '../types';
 import { findAnySymbol } from '../constants/symbols';
-import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
+import { flushDirtyUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
+import { getAuthMemoryToken } from './authService';
 
 const STORAGE_KEY_SESSION = 'masterfx_journal_session';
 const STORAGE_KEY_AUTH = 'masterfx_journal_auth_v1';
@@ -142,6 +143,8 @@ class JournalService {
   private liveQuotes: Record<string, JournalQuote> = {};
   private tradingMode: TradingAccountMode = 'backtest';
   private stateListeners: Set<() => void> = new Set();
+  private lastDbError: string | null = null;
+  private isSyncingAccountsFromDb = false;
 
   // Verified live fetch state for the current active session (prevents premature spinner dismissal on failure)
   private verifiedSummaryAccount: string = '';
@@ -235,6 +238,169 @@ class JournalService {
     }
     this.emitStateChange();
     this.notifyLiveListeners(false);
+    void this.syncSavedAccountsFromMysql();
+    if (this.activeSession && this.savedCredentials) {
+      void this.autoRenewSession(false);
+    }
+  }
+
+  public getLastDbError(): string | null {
+    return this.lastDbError;
+  }
+
+  private getMtAccountApiHeaders(): Record<string, string> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'MasterFX',
+    };
+    const token = getAuthMemoryToken();
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
+  }
+
+  private async persistAccountToMysql(account: SavedJournalAccount, isActive: boolean): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    try {
+      const res = await fetch('/api/journal/accounts', {
+        method: 'PUT',
+        headers: this.getMtAccountApiHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
+        body: JSON.stringify({ ...account, isActive }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.status === 'error') {
+        this.lastDbError =
+          json?.message ||
+          `Gagal menyimpan akun MetaTrader ke database MySQL MantaHost (HTTP ${res.status}).`;
+        this.emitStateChange();
+        return false;
+      }
+      this.lastDbError = null;
+      this.emitStateChange();
+      return true;
+    } catch (err: any) {
+      this.lastDbError =
+        err?.message || 'Koneksi ke server database MySQL MantaHost terputus.';
+      this.emitStateChange();
+      return false;
+    }
+  }
+
+  private async deleteAccountFromMysql(platform: MetaTraderPlatform, accountNumber: string): Promise<void> {
+    if (typeof window === 'undefined') return;
+    try {
+      const res = await fetch(
+        `/api/journal/accounts/${encodeURIComponent(platform)}/${encodeURIComponent(accountNumber)}`,
+        {
+          method: 'DELETE',
+          headers: this.getMtAccountApiHeaders(),
+          credentials: 'include',
+          cache: 'no-store',
+        }
+      );
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        this.lastDbError = json?.message || `Gagal menghapus akun MetaTrader dari MySQL (HTTP ${res.status}).`;
+        this.emitStateChange();
+      }
+    } catch (err: any) {
+      this.lastDbError = err?.message || 'Gagal menghubungi database MySQL MantaHost.';
+      this.emitStateChange();
+    }
+  }
+
+  public async syncSavedAccountsFromMysql(): Promise<SavedJournalAccount[]> {
+    if (typeof window === 'undefined' || this.isSyncingAccountsFromDb) {
+      return this.getSavedAccounts();
+    }
+    this.isSyncingAccountsFromDb = true;
+    try {
+      const localAccounts = this.getSavedAccounts();
+      const res = await fetch('/api/journal/accounts', {
+        method: 'GET',
+        headers: this.getMtAccountApiHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const json = await res.json().catch(() => null);
+      if (res.status === 401) {
+        return localAccounts;
+      }
+      if (!res.ok || json?.status !== 'success') {
+        this.lastDbError =
+          json?.message ||
+          `Gagal memuat daftar akun MetaTrader dari MySQL MantaHost (HTTP ${res.status}).`;
+        this.emitStateChange();
+        return localAccounts;
+      }
+
+      this.lastDbError = null;
+      const dbAccounts: SavedJournalAccount[] = Array.isArray(json.data?.accounts)
+        ? json.data.accounts
+        : [];
+      const activeId: string | null = json.data?.activeAccountId || null;
+
+      // Migrate any saved accounts present only in mfx_user_state into dedicated mfx_metatrader_accounts table
+      const dbIds = new Set(dbAccounts.map((a) => `${a.platform}_${String(a.accountNumber).trim()}`));
+      const missingInDb = localAccounts.filter(
+        (a) => !dbIds.has(`${a.platform}_${String(a.accountNumber).trim()}`)
+      );
+      let finalAccounts = dbAccounts;
+      if (missingInDb.length > 0) {
+        const syncRes = await fetch('/api/journal/accounts/sync', {
+          method: 'POST',
+          headers: this.getMtAccountApiHeaders(),
+          credentials: 'include',
+          cache: 'no-store',
+          body: JSON.stringify({
+            accounts: missingInDb.map((a) => ({
+              ...a,
+              isActive: Boolean(
+                this.activeSession &&
+                  this.activeSession.platform === a.platform &&
+                  String(this.activeSession.accountNumber).trim() === String(a.accountNumber).trim()
+              ),
+            })),
+          }),
+        });
+        const syncJson = await syncRes.json().catch(() => null);
+        if (syncRes.ok && syncJson?.status === 'success' && Array.isArray(syncJson.data?.accounts)) {
+          finalAccounts = syncJson.data.accounts;
+        }
+      }
+
+      appMemoryStore.setItemSilent(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(finalAccounts));
+
+      // If no live session is hydrated yet on a fresh device, prime savedCredentials from active saved account
+      if (!this.activeSession && finalAccounts.length > 0) {
+        const target =
+          (activeId && finalAccounts.find((a) => a.id === activeId)) || finalAccounts[0];
+        if (target && target.password) {
+          this.savedCredentials = {
+            platform: target.platform,
+            user: target.accountNumber,
+            password: target.password,
+            host: target.host,
+            port: target.port,
+            brokerName: target.brokerName,
+            serverName: target.serverName,
+            accessList: target.accessList || [target.host],
+          };
+        }
+      }
+
+      this.emitStateChange();
+      return finalAccounts;
+    } catch (err: any) {
+      this.lastDbError = err?.message || 'Tidak dapat terhubung ke database MySQL MantaHost.';
+      this.emitStateChange();
+      return this.getSavedAccounts();
+    } finally {
+      this.isSyncingAccountsFromDb = false;
+    }
   }
 
   private initAppLifecycleHandlers(): void {
@@ -1133,6 +1299,8 @@ class JournalService {
       sessionMemoryStore.removeItem(`${STORAGE_KEY_CACHE_SUMMARY}_${cleanAcc}`);
       appMemoryStore.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
       sessionMemoryStore.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
+      void this.deleteAccountFromMysql(platform, cleanAcc);
+      void flushDirtyUserState();
     } catch {}
   }
 
@@ -1966,8 +2134,8 @@ class JournalService {
 
       this.saveSession(sessionObj, normalizedParams);
 
-      // Persist account profile locally for seamless 1-tap reconnect
-      this.saveAccountToLocal({
+      // Persist account profile immediately to MySQL MantaHost (dedicated table + immediate state flush)
+      const savedEntry: SavedJournalAccount = {
         id: `${sessionObj.platform}_${accNum}`,
         platform: sessionObj.platform,
         accountNumber: accNum,
@@ -1982,7 +2150,10 @@ class JournalService {
         lastEquity: cachedSummary?.equity,
         lastCurrency: cachedSummary?.currency,
         ...(typeof sessionObj.isInvestor === 'boolean' ? { isInvestor: sessionObj.isInvestor } : {}),
-      });
+      };
+      this.saveAccountToLocal(savedEntry);
+      void this.persistAccountToMysql(savedEntry, true);
+      void flushDirtyUserState();
 
       // Start the persistent stream pipeline automatically and pre-warm broker symbols
       this.startLiveStream();
