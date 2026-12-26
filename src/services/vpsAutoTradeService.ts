@@ -372,8 +372,43 @@ class VpsAutoTradeService {
               osInstalledAtMs: matched.osInstalledAtMs ?? null,
               workerFirstStartedAtMs: matched.workerFirstStartedAtMs ?? null,
               hostInfo: matched.hostInfo ?? null,
+              ...(matched.shopOrderId ? { shopOrderId: matched.shopOrderId } : {}),
+              ...(matched.shopOrderCode ? { shopOrderCode: matched.shopOrderCode } : {}),
+              ...(matched.expiryLocked ? { expiryLocked: true } : {}),
             };
             appMemoryStore.setItemSilent(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
+          }
+        } else if (this.profile) {
+          // Keep authoritative expiry / shop lock metadata synchronized on the active profile
+          const activeId = this.getSavedProfileId(this.profile.host, this.profile.agentPort);
+          const matched = this.savedProfiles.find((p) => p.id === activeId);
+          if (matched) {
+            const shopLockChanged =
+              Boolean(matched.expiryLocked) !== Boolean(this.profile.expiryLocked) ||
+              (matched.shopOrderId || null) !== (this.profile.shopOrderId || null) ||
+              (matched.expiryLocked &&
+                (matched.expiresAtMs !== this.profile.expiresAtMs ||
+                  matched.billingCycleDays !== this.profile.billingCycleDays));
+            if (shopLockChanged) {
+              this.profile = {
+                ...this.profile,
+                ...(matched.expiryLocked
+                  ? {
+                      expiresAtMs: matched.expiresAtMs ?? this.profile.expiresAtMs ?? null,
+                      billingCycleDays:
+                        matched.billingCycleDays ?? this.profile.billingCycleDays ?? null,
+                      shopOrderId: matched.shopOrderId ?? null,
+                      shopOrderCode: matched.shopOrderCode ?? null,
+                      expiryLocked: true,
+                    }
+                  : {
+                      shopOrderId: null,
+                      shopOrderCode: null,
+                      expiryLocked: false,
+                    }),
+              };
+              appMemoryStore.setItemSilent(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
+            }
           }
         }
 
@@ -1838,14 +1873,22 @@ class VpsAutoTradeService {
     syncPayload: VpsSyncPayload;
   }): { success: true; reachableExternally: boolean } {
     const { returnedProfile, remoteStatus, reachableExternally, syncPayload } = args;
-    const resolvedExpiry =
-      args.expiresAtMs !== undefined
+    const isLockedFromShop = Boolean(
+      returnedProfile.expiryLocked || returnedProfile.shopOrderId
+    );
+    const resolvedExpiry = isLockedFromShop
+      ? returnedProfile.expiresAtMs ?? args.expiresAtMs ?? remoteStatus?.expiresAtMs ?? null
+      : args.expiresAtMs !== undefined
         ? args.expiresAtMs && Number.isFinite(args.expiresAtMs) && args.expiresAtMs > 0
           ? Math.round(args.expiresAtMs)
           : null
         : returnedProfile.expiresAtMs ?? remoteStatus?.expiresAtMs ?? this.profile?.expiresAtMs ?? null;
-    const resolvedBillingCycleDays =
-      args.billingCycleDays !== undefined
+    const resolvedBillingCycleDays = isLockedFromShop
+      ? returnedProfile.billingCycleDays ??
+        args.billingCycleDays ??
+        remoteStatus?.billingCycleDays ??
+        null
+      : args.billingCycleDays !== undefined
         ? args.billingCycleDays && Number.isFinite(args.billingCycleDays) && args.billingCycleDays >= 1
           ? Math.min(3650, Math.round(args.billingCycleDays))
           : null
@@ -1871,6 +1914,13 @@ class VpsAutoTradeService {
         null,
       hostInfo:
         remoteStatus?.hostInfo ?? returnedProfile.hostInfo ?? this.profile?.hostInfo ?? null,
+      ...(isLockedFromShop
+        ? {
+            shopOrderId: returnedProfile.shopOrderId ?? null,
+            shopOrderCode: returnedProfile.shopOrderCode ?? null,
+            expiryLocked: true,
+          }
+        : {}),
     };
     this.reachableExternally = reachableExternally;
     const hadPendingBeforeProvision =
@@ -2519,6 +2569,9 @@ class VpsAutoTradeService {
     billingCycleDays?: number | null;
   }): Promise<void> {
     if (!this.profile) return;
+    if (this.profile.expiryLocked) {
+      return;
+    }
     const normalizedExpiry =
       typeof params.expiresAtMs === 'number' &&
       Number.isFinite(params.expiresAtMs) &&

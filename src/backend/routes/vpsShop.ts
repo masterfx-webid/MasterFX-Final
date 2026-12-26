@@ -2472,12 +2472,17 @@ export async function handleVpsShopConnectOrder(
   const agentPort = pickBestAgentPort(sshPort, order.vps.ports, body.agentPort);
 
   const rawPeriodEndMs = order.vps.currentPeriodEnd ? Date.parse(order.vps.currentPeriodEnd) : NaN;
-  const derivedExpiresAtMs = Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > Date.now()
+  const derivedExpiresAtMs = Number.isFinite(rawPeriodEndMs) && rawPeriodEndMs > 0
     ? Math.round(rawPeriodEndMs)
     : null;
-  const derivedBillingDays = derivedExpiresAtMs
-    ? Math.max(1, Math.min(3650, Math.ceil((derivedExpiresAtMs - Date.now()) / 86_400_000)))
-    : Math.max(1, Math.round(Number(order.periods || 1) * 30));
+  const startCandidateMs =
+    Date.parse(String(order.vps.readyAt || '')) ||
+    Date.parse(String(order.paidAt || '')) ||
+    Date.parse(String(order.createdAt || ''));
+  const derivedBillingDays =
+    derivedExpiresAtMs && Number.isFinite(startCandidateMs) && startCandidateMs > 0 && derivedExpiresAtMs - startCandidateMs > 86_400_000
+      ? Math.max(1, Math.min(3650, Math.round((derivedExpiresAtMs - startCandidateMs) / 86_400_000)))
+      : Math.max(1, Math.min(3650, Math.round(Number(order.periods || 1) * 30)));
 
   const incomingSync = body.syncPayload && typeof body.syncPayload === 'object'
     ? (body.syncPayload as Record<string, any>)
@@ -2493,9 +2498,12 @@ export async function handleVpsShopConnectOrder(
       ...incomingSync,
       userId: auth.user.id,
       expiresAtMs:
-        incomingSync.expiresAtMs !== undefined ? incomingSync.expiresAtMs : derivedExpiresAtMs,
-      billingCycleDays:
-        incomingSync.billingCycleDays !== undefined ? incomingSync.billingCycleDays : derivedBillingDays,
+        derivedExpiresAtMs !== null
+          ? derivedExpiresAtMs
+          : incomingSync.expiresAtMs !== undefined
+            ? incomingSync.expiresAtMs
+            : null,
+      billingCycleDays: derivedBillingDays,
     },
   };
 
@@ -2533,11 +2541,20 @@ export async function handleVpsShopConnectOrder(
     await persistOrder(order, env).catch(() => {});
   }
 
+  const lockedProfile = {
+    ...provisionData.profile,
+    ...(derivedExpiresAtMs !== null ? { expiresAtMs: derivedExpiresAtMs } : {}),
+    billingCycleDays: derivedBillingDays,
+    shopOrderId: order.id,
+    shopOrderCode: order.id.slice(-8).toUpperCase(),
+    expiryLocked: true,
+  };
+
   return shopJson(req, {
     status: 'success',
     success: true,
     data: {
-      profile: provisionData.profile,
+      profile: lockedProfile,
       status: provisionData.status || null,
       reachableExternally: provisionData.reachableExternally !== false,
       order: serializeOrderForClient(order, env),

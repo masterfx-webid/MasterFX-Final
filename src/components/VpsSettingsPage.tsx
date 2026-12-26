@@ -15,6 +15,7 @@ import {
   Globe,
   HardDrive,
   KeyRound,
+  Lock,
   Power,
   RefreshCw,
   Server,
@@ -222,7 +223,9 @@ function formatShortDate(ms: number): string {
 
 interface EffectiveVpsSchedule {
   targetExpiresAtMs: number | null;
-  source: 'manual' | 'auto' | 'unset';
+  source: 'shop' | 'manual' | 'auto' | 'unset';
+  isLocked: boolean;
+  shopOrderCode?: string | null;
   cycleDays: number;
   anchorMs: number | null;
   anchorLabel: string;
@@ -246,6 +249,8 @@ function resolveEffectiveVpsSchedule(
     typeof manualRaw === 'number' && Number.isFinite(manualRaw) && manualRaw > 0
       ? Math.round(manualRaw)
       : null;
+
+  const isLockedFromShop = Boolean(profile?.expiryLocked && manualExpiresAtMs);
 
   const osInstalled =
     status?.systemTelemetry?.osInstalledAtMs ?? profile?.osInstalledAtMs ?? null;
@@ -277,7 +282,9 @@ function resolveEffectiveVpsSchedule(
     const remainingPct = Math.max(0, Math.min(100, Math.round((remainingMs / cycleMs) * 1000) / 10));
     return {
       targetExpiresAtMs: manualExpiresAtMs,
-      source: 'manual',
+      source: isLockedFromShop ? 'shop' : 'manual',
+      isLocked: isLockedFromShop,
+      shopOrderCode: isLockedFromShop ? profile?.shopOrderCode ?? null : null,
       cycleDays,
       anchorMs,
       anchorLabel,
@@ -294,6 +301,8 @@ function resolveEffectiveVpsSchedule(
     return {
       targetExpiresAtMs,
       source: 'auto',
+      isLocked: false,
+      shopOrderCode: null,
       cycleDays,
       anchorMs,
       anchorLabel,
@@ -304,6 +313,8 @@ function resolveEffectiveVpsSchedule(
   return {
     targetExpiresAtMs: null,
     source: 'unset',
+    isLocked: false,
+    shopOrderCode: null,
     cycleDays,
     anchorMs: null,
     anchorLabel: '',
@@ -406,6 +417,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       setUsername(prof.username || 'root');
       setAgentPort(String(prof.agentPort || 3847));
     }
+    void vpsAutoTradeService.syncSavedProfilesFromMysql();
     void vpsAutoTradeService.refreshStatus(true);
     const unsubMt = journalService.subscribeState(() => {
       setMtState({
@@ -440,6 +452,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
   const effectiveSchedule = resolveEffectiveVpsSchedule(vpsSnap.profile, vpsSnap.status, nowMs);
   const effectiveExpiresAtMs = effectiveSchedule.targetExpiresAtMs;
+
+  useEffect(() => {
+    if (effectiveSchedule.isLocked && showExpiryEditor) {
+      setShowExpiryEditor(false);
+    }
+  }, [effectiveSchedule.isLocked, showExpiryEditor]);
 
   useEffect(() => {
     const remainingMs = effectiveExpiresAtMs ? effectiveExpiresAtMs - Date.now() : null;
@@ -500,8 +518,8 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             orderId: connectPrefill.orderId,
             agentPort: parsedAgentPort,
             password: sshPassword,
-            expiresAtMs: setupSchedule.expiresAtMs ?? connectPrefill.expiresAtMs,
-            billingCycleDays: setupSchedule.billingCycleDays ?? connectPrefill.billingCycleDays,
+            expiresAtMs: connectPrefill.expiresAtMs,
+            billingCycleDays: connectPrefill.billingCycleDays,
           })
         : await vpsAutoTradeService.provisionWithSsh({
             host: cleanHost,
@@ -541,6 +559,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   };
 
   const handleToggleExpiryEditor = () => {
+    if (effectiveSchedule.isLocked) return;
     if (!showExpiryEditor) {
       const baseMs =
         effectiveSchedule.targetExpiresAtMs && effectiveSchedule.targetExpiresAtMs > Date.now()
@@ -588,6 +607,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   };
 
   const handleSaveExpiry = async () => {
+    if (effectiveSchedule.isLocked) return;
     const parsedFromDate = parseDateInputToExpiryMs(expiryDateInput);
     const numDays = Number(expiryDaysInput);
     let targetMs: number | null = null;
@@ -611,6 +631,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   };
 
   const handleResetToVpsAnchor = async () => {
+    if (effectiveSchedule.isLocked) return;
     await vpsAutoTradeService.setVpsSchedule({
       expiresAtMs: null,
       billingCycleDays: selectedCycleDays,
@@ -1137,49 +1158,68 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         </div>
       )}
 
-      {/* Optional VPS Remaining Rental Days */}
-      <div>
-        <div className="flex items-center justify-between gap-2 mb-1.5">
-          <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] tracking-wider">
-            Sisa Masa Aktif VPS (Opsional)
-          </label>
-          <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
-            {setupExpiryDays && Number(setupExpiryDays) > 0
-              ? `${setupExpiryDays} hari`
-              : 'Belum diisi'}
+      {/* Optional VPS Remaining Rental Days (Locked automatically for MasterFX Shop orders) */}
+      {connectPrefill?.orderId && host.trim() === connectPrefill.host ? (
+        <div className="p-3 fintech-subcard rounded-xl flex items-center justify-between gap-2 text-[11px] font-mono-num">
+          <div className="min-w-0">
+            <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a] block">
+              Masa Aktif VPS (Otomatis)
+            </span>
+            <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block">
+              {connectPrefill.expiresAtMs
+                ? `Berakhir ${formatShortDate(connectPrefill.expiresAtMs)}`
+                : `${connectPrefill.billingCycleDays || 30} hari`}
+            </span>
+          </div>
+          <span className="px-2 py-1 rounded-md border border-[#059669]/30 bg-[#059669]/10 text-[#059669] dark:text-[#34d399] inline-flex items-center gap-1 text-[10px] font-bold shrink-0">
+            <Lock className="w-3 h-3" />
+            <span>Terkunci</span>
           </span>
         </div>
-        <div className="grid grid-cols-5 gap-1.5">
-          {[7, 30, 90, 365].map((days) => {
-            const active = setupExpiryDays === String(days);
-            return (
-              <button
-                key={days}
-                type="button"
-                onClick={() =>
-                  setSetupExpiryDays((prev) => (prev === String(days) ? '' : String(days)))
-                }
-                className={`h-8 rounded-lg text-[10.5px] font-mono-num font-bold cursor-pointer transition-all ${
-                  active
-                    ? BTN_ACTIVE_FINTECH
-                    : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
-                }`}
-              >
-                {days === 365 ? '1 Thn' : `${days} Hr`}
-              </button>
-            );
-          })}
-          <input
-            type="number"
-            min={1}
-            max={3650}
-            value={setupExpiryDays}
-            onChange={(e) => setSetupExpiryDays(e.target.value)}
-            placeholder="Hari"
-            className="h-8 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-2 rounded-lg text-[11px] text-center text-[#131722] dark:text-[#e5e5e5] font-mono-num placeholder-[#8a8a8a] outline-none select-text"
-          />
+      ) : (
+        <div>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] tracking-wider">
+              Sisa Masa Aktif VPS (Opsional)
+            </label>
+            <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
+              {setupExpiryDays && Number(setupExpiryDays) > 0
+                ? `${setupExpiryDays} hari`
+                : 'Belum diisi'}
+            </span>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {[7, 30, 90, 365].map((days) => {
+              const active = setupExpiryDays === String(days);
+              return (
+                <button
+                  key={days}
+                  type="button"
+                  onClick={() =>
+                    setSetupExpiryDays((prev) => (prev === String(days) ? '' : String(days)))
+                  }
+                  className={`h-8 rounded-lg text-[10.5px] font-mono-num font-bold cursor-pointer transition-all ${
+                    active
+                      ? BTN_ACTIVE_FINTECH
+                      : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
+                  }`}
+                >
+                  {days === 365 ? '1 Thn' : `${days} Hr`}
+                </button>
+              );
+            })}
+            <input
+              type="number"
+              min={1}
+              max={3650}
+              value={setupExpiryDays}
+              onChange={(e) => setSetupExpiryDays(e.target.value)}
+              placeholder="Hari"
+              className="h-8 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-2 rounded-lg text-[11px] text-center text-[#131722] dark:text-[#e5e5e5] font-mono-num placeholder-[#8a8a8a] outline-none select-text"
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Security Note */}
       <div className="p-3.5 fintech-subcard rounded-xl text-[11px] text-[#525252] dark:text-[#8a8a8a] flex items-start gap-2.5">
@@ -1552,11 +1592,13 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     ? 'bg-[#ea580c] dark:bg-[#fb923c]'
                     : 'bg-[#059669] dark:bg-[#34d399]';
               const sublabelText =
-                effectiveSchedule.source === 'auto' && effectiveSchedule.anchorMs
-                  ? `Siklus ${effectiveSchedule.cycleDays} Hr dari ${effectiveSchedule.anchorLabel} (${formatShortDate(effectiveSchedule.anchorMs)}) · ${expiryInfo.sublabel}`
-                  : effectiveSchedule.source === 'manual'
-                    ? `${expiryInfo.sublabel} · Siklus ${effectiveSchedule.cycleDays} Hr`
-                    : expiryInfo.sublabel;
+                effectiveSchedule.source === 'shop'
+                  ? `${expiryInfo.sublabel} · Otomatis MasterFX${effectiveSchedule.shopOrderCode ? ` (#${effectiveSchedule.shopOrderCode})` : ''}`
+                  : effectiveSchedule.source === 'auto' && effectiveSchedule.anchorMs
+                    ? `Siklus ${effectiveSchedule.cycleDays} Hr dari ${effectiveSchedule.anchorLabel} (${formatShortDate(effectiveSchedule.anchorMs)}) · ${expiryInfo.sublabel}`
+                    : effectiveSchedule.source === 'manual'
+                      ? `${expiryInfo.sublabel} · Siklus ${effectiveSchedule.cycleDays} Hr`
+                      : expiryInfo.sublabel;
 
               return (
                 <div className="fintech-subcard rounded-xl p-2.5 flex flex-col gap-2.5 text-[10.5px] font-mono-num">
@@ -1594,27 +1636,37 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      id="btn_vps_expiry_toggle"
-                      onClick={handleToggleExpiryEditor}
-                      className="h-8 px-2.5 rounded-lg fintech-pill-inactive flex items-center gap-1.5 text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer shrink-0 whitespace-nowrap"
-                    >
-                      {showExpiryEditor ? (
-                        <>
-                          <X className="w-3.5 h-3.5" />
-                          <span>Tutup</span>
-                        </>
-                      ) : (
-                        <>
-                          <Calendar className="w-3.5 h-3.5" />
-                          <span>{vpsSnap.profile.expiresAtMs ? 'Ubah' : 'Sesuaikan'}</span>
-                        </>
-                      )}
-                    </button>
+                    {effectiveSchedule.isLocked ? (
+                      <div
+                        className="h-8 px-2.5 rounded-lg border border-[#059669]/30 bg-[#059669]/10 flex items-center gap-1.5 text-[10px] font-bold text-[#059669] dark:text-[#34d399] shrink-0 whitespace-nowrap select-none"
+                        title="Masa aktif otomatis dari pembelian VPS di MasterFX dan tidak dapat diubah manual"
+                      >
+                        <Lock className="w-3 h-3 shrink-0" />
+                        <span>Otomatis</span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        id="btn_vps_expiry_toggle"
+                        onClick={handleToggleExpiryEditor}
+                        className="h-8 px-2.5 rounded-lg fintech-pill-inactive flex items-center gap-1.5 text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer shrink-0 whitespace-nowrap"
+                      >
+                        {showExpiryEditor ? (
+                          <>
+                            <X className="w-3.5 h-3.5" />
+                            <span>Tutup</span>
+                          </>
+                        ) : (
+                          <>
+                            <Calendar className="w-3.5 h-3.5" />
+                            <span>{vpsSnap.profile.expiresAtMs ? 'Ubah' : 'Sesuaikan'}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
 
-                  {showExpiryEditor && (
+                  {!effectiveSchedule.isLocked && showExpiryEditor && (
                     <div className="pt-2.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2.5">
                       <div>
                         <span className="block text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a] mb-1.5">
