@@ -343,20 +343,41 @@ class JournalService {
         : [];
       const activeId: string | null = json.data?.activeAccountId || null;
 
-      // Migrate any saved accounts present only in mfx_user_state into dedicated mfx_metatrader_accounts table
-      const dbIds = new Set(dbAccounts.map((a) => `${a.platform}_${String(a.accountNumber).trim()}`));
-      const missingInDb = localAccounts.filter(
-        (a) => !dbIds.has(`${a.platform}_${String(a.accountNumber).trim()}`)
+      const decryptErrorCount = Number(json.data?.decryptErrorCount || 0);
+      const localById = new Map(
+        localAccounts.map((a) => [`${a.platform}_${String(a.accountNumber).trim()}`, a])
       );
-      let finalAccounts = dbAccounts;
-      if (missingInDb.length > 0) {
+
+      // Heal accounts missing in DB OR whose DB password came back empty while RAM holds a password
+      const dbById = new Map(
+        dbAccounts.map((a) => [`${a.platform}_${String(a.accountNumber).trim()}`, a])
+      );
+      const toSyncBack: SavedJournalAccount[] = [];
+      for (const localAcc of localAccounts) {
+        const key = `${localAcc.platform}_${String(localAcc.accountNumber).trim()}`;
+        const dbMatch = dbById.get(key);
+        if (!dbMatch || (!dbMatch.password && localAcc.password)) {
+          toSyncBack.push(localAcc);
+        }
+      }
+
+      let finalAccounts: SavedJournalAccount[] = dbAccounts.map((dbAcc) => {
+        const key = `${dbAcc.platform}_${String(dbAcc.accountNumber).trim()}`;
+        const localMatch = localById.get(key);
+        if (!dbAcc.password && localMatch?.password) {
+          return { ...dbAcc, password: localMatch.password };
+        }
+        return dbAcc;
+      });
+
+      if (toSyncBack.length > 0) {
         const syncRes = await fetch('/api/journal/accounts/sync', {
           method: 'POST',
           headers: this.getMtAccountApiHeaders(),
           credentials: 'include',
           cache: 'no-store',
           body: JSON.stringify({
-            accounts: missingInDb.map((a) => ({
+            accounts: toSyncBack.map((a) => ({
               ...a,
               isActive: Boolean(
                 this.activeSession &&
@@ -368,13 +389,25 @@ class JournalService {
         });
         const syncJson = await syncRes.json().catch(() => null);
         if (syncRes.ok && syncJson?.status === 'success' && Array.isArray(syncJson.data?.accounts)) {
-          finalAccounts = syncJson.data.accounts;
+          finalAccounts = (syncJson.data.accounts as SavedJournalAccount[]).map((dbAcc) => {
+            const key = `${dbAcc.platform}_${String(dbAcc.accountNumber).trim()}`;
+            const localMatch = localById.get(key);
+            if (!dbAcc.password && localMatch?.password) {
+              return { ...dbAcc, password: localMatch.password };
+            }
+            return dbAcc;
+          });
         }
+      }
+
+      if (decryptErrorCount > 0 && finalAccounts.some((a) => !a.password)) {
+        this.lastDbError =
+          'Password akun MetaTrader terenkripsi tidak dapat dibaca (kunci enkripsi server berubah atau belum diatur). Masukkan ulang password untuk menyambungkan dan menyimpannya kembali.';
       }
 
       appMemoryStore.setItemSilent(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(finalAccounts));
 
-      // If no live session is hydrated yet on a fresh device, prime savedCredentials from active saved account
+      // If no live session is hydrated yet on a fresh device, prime savedCredentials & auto-reconnect once
       if (!this.activeSession && finalAccounts.length > 0) {
         const target =
           (activeId && finalAccounts.find((a) => a.id === activeId)) || finalAccounts[0];
@@ -389,6 +422,9 @@ class JournalService {
             serverName: target.serverName,
             accessList: target.accessList || [target.host],
           };
+          if (this.tradingMode === 'metatrader') {
+            void this.autoRenewSession(false);
+          }
         }
       }
 
@@ -1277,6 +1313,7 @@ class JournalService {
           ...prev,
           ...account,
           id,
+          password: account.password ? account.password : prev.password,
           lastBalance: account.lastBalance ?? prev.lastBalance,
           lastEquity: account.lastEquity ?? prev.lastEquity,
           lastCurrency: account.lastCurrency ?? prev.lastCurrency,

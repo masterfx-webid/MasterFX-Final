@@ -311,6 +311,8 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
   );
   const [reconnectingMtId, setReconnectingMtId] = useState<string | null>(null);
   const [mtReconnectError, setMtReconnectError] = useState<string | null>(null);
+  const [passwordPromptMtId, setPasswordPromptMtId] = useState<string | null>(null);
+  const [passwordPromptValue, setPasswordPromptValue] = useState<string>('');
 
   useEffect(() => {
     const sync = () => {
@@ -321,14 +323,21 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
     return journalService.subscribeState(sync);
   }, []);
 
-  const handleQuickReconnectMt = async (acc: SavedJournalAccount) => {
+  const handleQuickReconnectMt = async (acc: SavedJournalAccount, passwordOverride?: string) => {
+    const finalPassword = (passwordOverride ?? acc.password ?? '').trim();
+    if (!finalPassword) {
+      setPasswordPromptMtId(acc.id);
+      setPasswordPromptValue('');
+      setMtReconnectError(null);
+      return;
+    }
     setReconnectingMtId(acc.id);
     setMtReconnectError(null);
     try {
       const res = await journalService.connectAccount({
         platform: acc.platform,
         user: acc.accountNumber,
-        password: acc.password,
+        password: finalPassword,
         host: acc.host,
         port: acc.port,
         brokerName: acc.brokerName,
@@ -337,6 +346,9 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
       });
       if (!res.success) {
         setMtReconnectError(res.error || 'Gagal menghubungkan ulang akun MetaTrader tersimpan.');
+      } else {
+        setPasswordPromptMtId(null);
+        setPasswordPromptValue('');
       }
     } catch (err: any) {
       setMtReconnectError(err?.message || 'Gagal menghubungkan ulang akun MetaTrader.');
@@ -886,27 +898,61 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                       <div className="space-y-1.5">
                         {savedMtAccounts.map((acc) => {
                           const isBusy = reconnectingMtId === acc.id;
+                          const needsPassword = !acc.password;
+                          const isPromptOpen = passwordPromptMtId === acc.id;
                           return (
                             <div
                               key={acc.id}
-                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${cardBg} ${borderCol}`}
+                              className={`rounded-xl border px-3 py-2 space-y-2 ${cardBg} ${borderCol}`}
                             >
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold font-mono-num truncate">
-                                  {acc.platform.toUpperCase()} · {acc.accountNumber}
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold font-mono-num truncate">
+                                    {acc.platform.toUpperCase()} · {acc.accountNumber}
+                                  </div>
+                                  <div className={`text-[10px] truncate ${textMuted}`}>
+                                    {acc.brokerName || acc.serverName || acc.host}
+                                  </div>
+                                  {needsPassword && !isPromptOpen && (
+                                    <div className="text-[10px] text-amber-600 dark:text-amber-400 font-medium mt-0.5">
+                                      Password perlu diisi ulang untuk menyambungkan
+                                    </div>
+                                  )}
                                 </div>
-                                <div className={`text-[10px] truncate ${textMuted}`}>
-                                  {acc.brokerName || acc.serverName || acc.host}
-                                </div>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(reconnectingMtId)}
+                                  onClick={() => void handleQuickReconnectMt(acc)}
+                                  className="shrink-0 px-3 py-1.5 rounded-full bg-[#ea580c] text-white text-[10px] font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                                >
+                                  {isBusy ? 'Menyambung...' : needsPassword ? 'Isi Password' : 'Sambungkan'}
+                                </button>
                               </div>
-                              <button
-                                type="button"
-                                disabled={Boolean(reconnectingMtId) || !acc.password}
-                                onClick={() => void handleQuickReconnectMt(acc)}
-                                className="shrink-0 px-3 py-1.5 rounded-full bg-[#ea580c] text-white text-[10px] font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
-                              >
-                                {isBusy ? 'Menyambung...' : 'Sambungkan'}
-                              </button>
+                              {isPromptOpen && (
+                                <form
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    void handleQuickReconnectMt(acc, passwordPromptValue);
+                                  }}
+                                  className="flex items-center gap-2 pt-1 border-t border-neutral-200/70 dark:border-neutral-700/60"
+                                >
+                                  <input
+                                    type="password"
+                                    value={passwordPromptValue}
+                                    onChange={(e) => setPasswordPromptValue(e.target.value)}
+                                    placeholder="Password MetaTrader"
+                                    autoComplete="current-password"
+                                    className="flex-1 min-w-0 h-8 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#131722] px-2.5 text-xs outline-none focus:border-[#ea580c]"
+                                  />
+                                  <button
+                                    type="submit"
+                                    disabled={Boolean(reconnectingMtId) || !passwordPromptValue.trim()}
+                                    className="shrink-0 h-8 px-3 rounded-lg bg-[#ea580c] text-white text-[10px] font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                                  >
+                                    {isBusy ? 'Proses...' : 'Masuk'}
+                                  </button>
+                                </form>
+                              )}
                             </div>
                           );
                         })}
