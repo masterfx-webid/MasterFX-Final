@@ -641,6 +641,20 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
     setUsername(saved.username || 'root');
     setAgentPort(String(saved.agentPort || 3847));
     setSshPassword('');
+    if (!saved.agentToken) {
+      vpsAutoTradeService.clearError();
+      setFormError(null);
+      setTab('ssh');
+      setInlineSshSavedId(saved.id);
+      setInlineSshAgentPort(String(saved.agentPort || 3847));
+      setInlineSshPassword('');
+      setShowInlineSshPassword(false);
+      setInlineSshError(
+        'Token agen VPS perlu diperbarui (kunci enkripsi berubah atau belum tersimpan). Masukkan Password SSH untuk menyambungkan dan menyimpannya kembali.'
+      );
+      setReconnectingSavedId(null);
+      return;
+    }
     try {
       const res = await vpsAutoTradeService.reconnectSavedProfile(saved);
       if (res.success) {
@@ -793,10 +807,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     <p className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
                       {saved.username}@{saved.host} • Agen {saved.agentPort} • SSH {saved.sshPort}
                       {hostSummary ? ` • ${hostSummary}` : ''}
-                      {saved.reachableExternally === false && !isCurrent && (
+                      {(saved.reachableExternally === false || !saved.agentToken) && !isCurrent && (
                         <span className="text-[#c2410c] dark:text-[#fb923c] font-bold">
                           {' '}
-                          • Via SSH
+                          • {!saved.agentToken ? 'Perlu Login SSH' : 'Via SSH'}
                         </span>
                       )}
                     </p>

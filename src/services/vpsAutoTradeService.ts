@@ -281,8 +281,9 @@ class VpsAutoTradeService {
           return;
         }
         const json = await res.json().catch(() => null);
+        const decryptErrorCount = Number(json?.data?.decryptErrorCount || 0);
         const dbProfiles = Array.isArray(json?.data?.profiles)
-          ? (json.data.profiles as SavedVpsProfile[]).filter((p) => p && p.host && p.agentToken)
+          ? (json.data.profiles as SavedVpsProfile[]).filter((p) => p && p.host)
           : [];
         const dbActiveId =
           typeof json?.data?.activeProfileId === 'string' && json.data.activeProfileId.trim()
@@ -314,9 +315,27 @@ class VpsAutoTradeService {
           ? `${this.profile.host}:${this.profile.agentPort}:${this.profile.agentToken}`
           : '';
 
+        const localById = new Map<string, SavedVpsProfile>();
+        for (const localP of this.savedProfiles) {
+          localById.set(localP.id, localP);
+        }
+
         const mergedById = new Map<string, SavedVpsProfile>();
         for (const p of dbProfiles) {
-          mergedById.set(p.id, p);
+          const localMatch = localById.get(p.id);
+          if (!p.agentToken && localMatch?.agentToken) {
+            const healed: SavedVpsProfile = { ...p, agentToken: localMatch.agentToken };
+            mergedById.set(p.id, healed);
+            void this.persistVpsAccountToMysql(
+              healed,
+              Boolean(
+                this.profile &&
+                  this.getSavedProfileId(this.profile.host, this.profile.agentPort) === healed.id
+              )
+            );
+          } else {
+            mergedById.set(p.id, p);
+          }
         }
         for (const localP of this.savedProfiles) {
           if (!mergedById.has(localP.id)) {
@@ -333,11 +352,17 @@ class VpsAutoTradeService {
         this.savedProfiles = Array.from(mergedById.values()).sort(
           (a, b) => b.lastConnectedAtMs - a.lastConnectedAtMs
         );
+
+        if (decryptErrorCount > 0 && this.savedProfiles.some((p) => !p.agentToken)) {
+          this.lastVpsDbError =
+            'Token agen VPS terenkripsi tidak dapat dibaca (kunci enkripsi server berubah atau belum diatur). Sambungkan ulang via SSH agar token disimpan kembali.';
+        }
+
         appMemoryStore.setItemSilent(LS_VPS_SAVED_PROFILES_KEY, JSON.stringify(this.savedProfiles));
 
-        // Restore active VPS profile if DB specifies one or if none is loaded in RAM
+        // Restore active VPS profile only when its agentToken is readable
         if (!this.profile && dbActiveId) {
-          const matched = this.savedProfiles.find((p) => p.id === dbActiveId);
+          const matched = this.savedProfiles.find((p) => p.id === dbActiveId && Boolean(p.agentToken));
           if (matched) {
             this.profile = {
               host: matched.host,
@@ -1204,7 +1229,7 @@ class VpsAutoTradeService {
         return;
       }
       this.savedProfiles = parsed
-        .filter((item) => item && item.host && item.agentToken)
+        .filter((item) => item && item.host)
         .map((item) => {
           const host = String(item.host).trim();
           const agentPort = Number(item.agentPort) || 3847;
