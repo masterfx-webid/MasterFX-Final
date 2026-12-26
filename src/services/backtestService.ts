@@ -1,3 +1,4 @@
+import { appMemoryStore } from './appMemoryStore';
 import {
   BacktestAccountState,
   BacktestCurrency,
@@ -23,9 +24,9 @@ export function getUsdToIdrRate(): number {
   if (hasLive && typeof tickerPrice === 'number' && Number.isFinite(tickerPrice) && tickerPrice >= 1000) {
     if (typeof window !== 'undefined') {
       try {
-        const cached = localStorage.getItem(LAST_USDIDR_CACHE_KEY);
+        const cached = appMemoryStore.getItem(LAST_USDIDR_CACHE_KEY);
         if (cached !== String(tickerPrice)) {
-          localStorage.setItem(LAST_USDIDR_CACHE_KEY, String(tickerPrice));
+          appMemoryStore.setItem(LAST_USDIDR_CACHE_KEY, String(tickerPrice));
         }
       } catch {
         // ignore storage errors
@@ -36,7 +37,7 @@ export function getUsdToIdrRate(): number {
 
   if (typeof window !== 'undefined') {
     try {
-      const cachedRaw = localStorage.getItem(LAST_USDIDR_CACHE_KEY);
+      const cachedRaw = appMemoryStore.getItem(LAST_USDIDR_CACHE_KEY);
       const cachedVal = cachedRaw ? Number(cachedRaw) : NaN;
       if (Number.isFinite(cachedVal) && cachedVal >= 1000) {
         return cachedVal;
@@ -664,7 +665,7 @@ const ONE_TAP_DEFAULT_MIGRATION_KEY = 'masterfx_onetap_default_v1';
 export function loadBacktestAccount(): BacktestAccountState {
   if (typeof window === 'undefined') return createDefaultBacktestAccount();
   try {
-    const raw = localStorage.getItem(BACKTEST_STORAGE_KEY);
+    const raw = appMemoryStore.getItem(BACKTEST_STORAGE_KEY);
     if (!raw) return createDefaultBacktestAccount();
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed.balance !== 'number') {
@@ -710,9 +711,9 @@ export function loadBacktestAccount(): BacktestAccountState {
 
     let resolvedOneTap = parsed.oneTapTrading !== undefined ? Boolean(parsed.oneTapTrading) : true;
     try {
-      if (!localStorage.getItem(ONE_TAP_DEFAULT_MIGRATION_KEY)) {
+      if (!appMemoryStore.getItem(ONE_TAP_DEFAULT_MIGRATION_KEY)) {
         resolvedOneTap = true;
-        localStorage.setItem(ONE_TAP_DEFAULT_MIGRATION_KEY, '1');
+        appMemoryStore.setItem(ONE_TAP_DEFAULT_MIGRATION_KEY, '1');
       }
     } catch {
       // ignore
@@ -740,7 +741,7 @@ export function loadBacktestAccount(): BacktestAccountState {
 export function saveBacktestAccount(account: BacktestAccountState): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(BACKTEST_STORAGE_KEY, JSON.stringify(account));
+    appMemoryStore.setItem(BACKTEST_STORAGE_KEY, JSON.stringify(account));
   } catch {
     // ignore storage quota errors
   }

@@ -1,3 +1,4 @@
+import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, Eye, EyeOff, Home, Lock, Server } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -26,14 +27,14 @@ type AuthGateTab = 'login' | 'register';
 function applyStoredThemeToDocument() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   try {
-    const savedAppTheme = window.localStorage.getItem('masterfx_app_theme');
+    const savedAppTheme = appMemoryStore.getItem('masterfx_app_theme');
     let isDark = false;
     if (savedAppTheme === 'dark' || savedAppTheme === 'light') {
       isDark = savedAppTheme === 'dark';
     } else {
       const raw =
-        window.localStorage.getItem('masterfx_settings') ||
-        window.localStorage.getItem('masterfx_chart_settings');
+        appMemoryStore.getItem('masterfx_settings') ||
+        appMemoryStore.getItem('masterfx_chart_settings');
       const parsed = raw ? JSON.parse(raw) : null;
       isDark = parsed?.theme === 'dark';
     }
@@ -64,6 +65,8 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     isLoading,
     isStateReady,
     allowRegistration,
+    dbConnected,
+    dbError,
     refreshAuth,
     refreshAppConfig,
     setUser,
@@ -385,6 +388,15 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 >
                   Daftar
                 </button>
+              </div>
+            )}
+
+            {!isLoading && !dbConnected && dbError && (
+              <div
+                role="alert"
+                className="px-3.5 py-2.5 rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs font-medium text-red-700 dark:text-red-300"
+              >
+                {dbError}
               </div>
             )}
 

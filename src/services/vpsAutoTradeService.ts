@@ -1,3 +1,4 @@
+import { appMemoryStore } from './appMemoryStore';
 import {
   AutoSignalIndicatorSettings,
   AutoSignalItem,
@@ -963,7 +964,7 @@ class VpsAutoTradeService {
   private loadSavedProfiles() {
     if (typeof window === 'undefined') return;
     try {
-      const raw = localStorage.getItem(LS_VPS_SAVED_PROFILES_KEY);
+      const raw = appMemoryStore.getItem(LS_VPS_SAVED_PROFILES_KEY);
       if (!raw) {
         this.savedProfiles = [];
         return;
@@ -1030,7 +1031,7 @@ class VpsAutoTradeService {
   private persistSavedProfiles() {
     if (typeof window === 'undefined') return;
     try {
-      localStorage.setItem(LS_VPS_SAVED_PROFILES_KEY, JSON.stringify(this.savedProfiles));
+      appMemoryStore.setItem(LS_VPS_SAVED_PROFILES_KEY, JSON.stringify(this.savedProfiles));
     } catch {
       // ignore
     }
@@ -1080,7 +1081,7 @@ class VpsAutoTradeService {
   private loadProfile() {
     if (typeof window === 'undefined') return;
     try {
-      const raw = localStorage.getItem(LS_VPS_PROFILE_KEY);
+      const raw = appMemoryStore.getItem(LS_VPS_PROFILE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<VpsConnectionProfile>;
       if (parsed && parsed.host && parsed.agentToken) {
@@ -1136,9 +1137,9 @@ class VpsAutoTradeService {
     if (typeof window === 'undefined') return;
     try {
       if (this.profile) {
-        localStorage.setItem(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
+        appMemoryStore.setItem(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
       } else {
-        localStorage.removeItem(LS_VPS_PROFILE_KEY);
+        appMemoryStore.removeItem(LS_VPS_PROFILE_KEY);
       }
     } catch {
       // ignore

@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { getNodeBuiltin, isNodeRuntime } from '../utils';
-import { loadFallbackState, runMysqlOperation, saveFallbackState } from '../db/mysqlClient';
+import { requireMysqlPool, runMysqlTransaction } from '../db/mysqlClient';
 
 const MAX_TOTAL_STATE_BYTES = 3_500_000; // 3.5 MB safe budget (MySQL MEDIUMTEXT = 16MB, Express = 6MB)
 const MAX_STATE_KEYS = 400;
@@ -361,7 +361,7 @@ export interface UserStateRecord {
   state: Record<string, string>;
   version: number;
   updatedAt: string | null;
-  dbEngine: 'mysql' | 'local-fallback';
+  dbEngine: 'mysql';
   decryptError?: boolean;
 }
 
@@ -381,45 +381,29 @@ function withUserWriteLock<T>(userId: string, task: () => Promise<T>): Promise<T
 }
 
 export async function getUserState(env: Env | undefined, userId: string): Promise<UserStateRecord> {
-  const dbRes = await runMysqlOperation<UserStateRecord>(env, async (pool) => {
-    const [rows] = await pool.execute(
-      `SELECT state_ciphertext, state_version, updated_at
-       FROM mfx_user_state
-       WHERE user_id = ? LIMIT 1`,
-      [userId]
-    );
-    if (Array.isArray(rows) && rows[0]) {
-      const row = rows[0] as Record<string, any>;
-      const decrypted = await decryptStateMap(String(row.state_ciphertext || ''), env);
-      return {
-        state: decrypted.state,
-        version: Number(row.state_version || 1) || 1,
-        updatedAt: toIso(row.updated_at),
-        dbEngine: 'mysql',
-        ...(decrypted.decryptError ? { decryptError: true } : {}),
-      };
-    }
+  const pool = await requireMysqlPool(env);
+  const [rows] = await pool.execute(
+    `SELECT state_ciphertext, state_version, updated_at
+     FROM mfx_user_state
+     WHERE user_id = ? LIMIT 1`,
+    [userId]
+  );
+  if (Array.isArray(rows) && rows[0]) {
+    const row = rows[0] as Record<string, any>;
+    const decrypted = await decryptStateMap(String(row.state_ciphertext || ''), env);
     return {
-      state: {},
-      version: 0,
-      updatedAt: null,
+      state: decrypted.state,
+      version: Number(row.state_version || 1) || 1,
+      updatedAt: toIso(row.updated_at),
       dbEngine: 'mysql',
+      ...(decrypted.decryptError ? { decryptError: true } : {}),
     };
-  });
-  if (dbRes.usedMysql) return dbRes.value;
-
-  const fallback = await loadFallbackState(env);
-  const rec = fallback.userStates?.[userId];
-  if (!rec) {
-    return { state: {}, version: 0, updatedAt: null, dbEngine: 'local-fallback' };
   }
-  const decrypted = await decryptStateMap(rec.state_ciphertext, env);
   return {
-    state: decrypted.state,
-    version: Number(rec.state_version || 1) || 1,
-    updatedAt: toIso(rec.updated_at),
-    dbEngine: 'local-fallback',
-    ...(decrypted.decryptError ? { decryptError: true } : {}),
+    state: {},
+    version: 0,
+    updatedAt: null,
+    dbEngine: 'mysql',
   };
 }
 
@@ -465,8 +449,8 @@ export async function saveUserState(
     const nextVersion = existing.version + 1;
     const nowIso = new Date().toISOString();
 
-    const saveRes = await runMysqlOperation<UserStateRecord>(env, async (pool) => {
-      await pool.execute(
+    return await runMysqlTransaction<UserStateRecord>(env, async (conn) => {
+      await conn.execute(
         `INSERT INTO mfx_user_state (user_id, state_ciphertext, state_version, schema_version, updated_at)
          VALUES (?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
@@ -489,25 +473,85 @@ export async function saveUserState(
         dbEngine: 'mysql',
       };
     });
-    if (saveRes.usedMysql) return saveRes.value;
+  });
+}
 
-    const fallback = await loadFallbackState(env);
-    if (!fallback.userStates || typeof fallback.userStates !== 'object') {
-      fallback.userStates = {};
+
+export async function migrateUserState(
+  env: Env | undefined,
+  userId: string,
+  legacyState: Record<string, string>
+): Promise<{
+  version: number;
+  updatedAt: string | null;
+  dbEngine: 'mysql';
+  migratedCount: number;
+  skippedCount: number;
+  totalKeys: number;
+}> {
+  return withUserWriteLock(userId, async () => {
+    const existing = await getUserState(env, userId);
+    if (existing.decryptError) {
+      throw new Error(
+        'Data akun terenkripsi tidak dapat dibaca sementara (kunci enkripsi berbeda). Migrasi dibatalkan agar data lama tidak tertimpa.'
+      );
     }
-    fallback.userStates[userId] = {
-      user_id: userId,
-      state_ciphertext: ciphertext,
-      state_version: nextVersion,
-      schema_version: SCHEMA_VERSION,
-      updated_at: nowIso,
-    };
-    await saveFallbackState(env);
-    return {
-      state: sanitizedFinal,
-      version: nextVersion,
-      updatedAt: nowIso,
-      dbEngine: 'local-fallback',
-    };
+
+    const { state: cleanLegacy } = sanitizeIncomingStateMap(legacyState);
+    const merged: Record<string, string> = { ...existing.state };
+    let migratedCount = 0;
+    let skippedCount = 0;
+
+    for (const [k, v] of Object.entries(cleanLegacy)) {
+      if (!(k in merged) || merged[k] === '' || merged[k] === 'null') {
+        merged[k] = v;
+        migratedCount += 1;
+      } else {
+        skippedCount += 1;
+      }
+    }
+
+    if (migratedCount === 0) {
+      return {
+        version: existing.version,
+        updatedAt: existing.updatedAt,
+        dbEngine: 'mysql',
+        migratedCount: 0,
+        skippedCount,
+        totalKeys: Object.keys(existing.state).length,
+      };
+    }
+
+    const sanitizedFinal = sanitizeIncomingStateMap(merged).state;
+    const ciphertext = await encryptStateMap(sanitizedFinal, env);
+    const nextVersion = existing.version + 1;
+    const nowIso = new Date().toISOString();
+
+    return await runMysqlTransaction(env, async (conn) => {
+      await conn.execute(
+        `INSERT INTO mfx_user_state (user_id, state_ciphertext, state_version, schema_version, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           state_ciphertext = VALUES(state_ciphertext),
+           state_version = state_version + 1,
+           schema_version = VALUES(schema_version),
+           updated_at = VALUES(updated_at)`,
+        [
+          userId,
+          ciphertext,
+          nextVersion,
+          SCHEMA_VERSION,
+          nowIso.slice(0, 23).replace('T', ' '),
+        ]
+      );
+      return {
+        version: nextVersion,
+        updatedAt: nowIso,
+        dbEngine: 'mysql' as const,
+        migratedCount,
+        skippedCount,
+        totalKeys: Object.keys(sanitizedFinal).length,
+      };
+    });
   });
 }

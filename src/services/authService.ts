@@ -103,7 +103,8 @@ export const authApi = {
   async getStatus(): Promise<{
     needsAdminSetup: boolean;
     allowRegistration: boolean;
-    dbEngine: 'mysql' | 'local-fallback';
+    dbEngine: 'mysql';
+    dbError?: string | null;
     dbConnected: boolean;
     authenticated: boolean;
     sessionCheckError?: boolean;

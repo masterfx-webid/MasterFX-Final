@@ -82,7 +82,7 @@ class HistoryPreloaderService {
     this.isPreloading = true;
     this.buildFullMatrixQueue(activeSymbolId, activeGranularity);
 
-    // 1. Cooperative idle warming of memory cache from localStorage
+    // 1. Cooperative idle warming of memory cache from appMemoryStore
     this.warmMemoryCacheSliced();
 
     // 2. Skip TradingView background matrix preload when user is actively viewing a MetaTrader broker symbol

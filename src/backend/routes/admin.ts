@@ -3,7 +3,6 @@ import { corsHeadersForRequest } from '../utils';
 import {
   MYSQL_SCHEMA_SQL,
   getDatabaseStatus,
-  loadFallbackState,
   runMysqlOperation,
   syncMysqlSchemaNow,
   testMysqlConnection,
@@ -145,17 +144,11 @@ export async function handleAdminOverview(req: Request, env?: Env): Promise<Resp
         auditLogsCount = Number((audCntRows[0] as any).cnt || 0);
       }
     } else {
-      const state = await loadFallbackState(env);
-      const sevenDaysAgo = Date.now() - 7 * 86_400_000;
-      totalUsers = state.users.length;
-      auditLogsCount = state.auditLogs.length;
-      for (const u of state.users) {
-        if (u.status === 'active') activeUsers += 1;
-        else if (u.status === 'suspended') suspendedUsers += 1;
-        else if (u.status === 'banned') bannedUsers += 1;
-        if (new Date(u.created_at).getTime() >= sevenDaysAgo) newUsers7d += 1;
-        if (USER_ROLES.includes(u.role)) roleBreakdown[u.role] += 1;
-      }
+      return adminError(
+        req,
+        'Database MySQL MantaHost tidak tersedia. Dashboard admin memerlukan koneksi database aktif.',
+        503
+      );
     }
 
     const memRssMb =

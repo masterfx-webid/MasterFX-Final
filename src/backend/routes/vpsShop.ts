@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Env } from '../types';
 import { corsHeadersForRequest, getNodeBuiltin, isNodeRuntime } from '../utils';
-import { runMysqlOperation } from '../db/mysqlClient';
+import { requireMysqlPool, runMysqlOperation } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, getClientIp, isTrustedMutationRequest, logAudit } from '../services/authService';
 import { isAdminRole, isFullAdminRole, type AuthUser } from '../../types/auth';
 import { handleVpsProvision } from './vps';
@@ -657,6 +657,8 @@ async function readFallbackFileState(): Promise<VpsShopPersistedState | null> {
 }
 
 async function writeFallbackFileState(): Promise<void> {
+  // Permanent local JSON fallback disabled — MySQL MantaHost is the single source of truth.
+  return;
   if (!isNodeRuntime()) return;
   const snapshot: VpsShopPersistedState = {
     config: memoryState.config,
@@ -854,32 +856,17 @@ async function ensureStateLoaded(env?: Env, options: { force?: boolean } = {}): 
 }
 
 async function saveConfigToStore(env: Env | undefined, next: StoredVpsShopConfig, updatedBy?: string | null): Promise<void> {
+  const pool = await requireMysqlPool(env);
+  await ensureOrdersTableAndMigrate(pool);
+  const serialized = JSON.stringify(next);
+  await pool.execute(
+    `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+     VALUES (?, ?, ?, UTC_TIMESTAMP(3))
+     ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = UTC_TIMESTAMP(3)`,
+    [CONFIG_DB_KEY, serialized, updatedBy || null]
+  );
   memoryState.config = next;
   configLoadedAtMs = Date.now();
-  const serialized = JSON.stringify(next);
-
-  try {
-    const dbRes = await runMysqlOperation(env, async (pool) => {
-      await ensureOrdersTableAndMigrate(pool);
-      await pool.execute(
-        `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-         VALUES (?, ?, ?, UTC_TIMESTAMP(3))
-         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = UTC_TIMESTAMP(3)`,
-        [CONFIG_DB_KEY, serialized, updatedBy || null]
-      );
-      return true;
-    });
-    if (dbRes.usedMysql) {
-      return;
-    }
-  } catch (err) {
-    if (isNodeRuntime()) {
-      await writeFallbackFileState();
-    }
-    throw err;
-  }
-
-  await writeFallbackFileState();
 }
 
 function upsertMemoryOrder(order: StoredVpsShopOrder): void {
@@ -895,53 +882,39 @@ function upsertMemoryOrder(order: StoredVpsShopOrder): void {
 }
 
 async function persistOrder(order: StoredVpsShopOrder, env?: Env): Promise<void> {
-  upsertMemoryOrder(order);
+  const pool = await requireMysqlPool(env);
+  await ensureOrdersTableAndMigrate(pool);
   const serialized = JSON.stringify(order);
   const createdAt = toMysqlDatetime(order.createdAt);
   const updatedAt = toMysqlDatetime(order.updatedAt || order.createdAt);
-
-  try {
-    const dbRes = await runMysqlOperation(env, async (pool) => {
-      await ensureOrdersTableAndMigrate(pool);
-      await pool.execute(
-        `INSERT INTO mfx_vps_shop_orders
-           (id, user_id, user_email, user_name, status, vps_name, plan_key, payqris_invoice_id, order_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE
-           user_email = VALUES(user_email),
-           user_name = VALUES(user_name),
-           status = VALUES(status),
-           vps_name = VALUES(vps_name),
-           plan_key = VALUES(plan_key),
-           payqris_invoice_id = VALUES(payqris_invoice_id),
-           order_json = VALUES(order_json),
-           updated_at = VALUES(updated_at)`,
-        [
-          order.id,
-          order.userId,
-          String(order.userEmail || '').slice(0, 191),
-          String(order.userName || '').slice(0, 120),
-          String(order.status || 'AWAITING_PAYMENT').slice(0, 32),
-          String(order.vpsName || '').slice(0, 64),
-          String(order.planKey || '').slice(0, 40),
-          order.payqrisInvoiceId ? String(order.payqrisInvoiceId).slice(0, 128) : null,
-          serialized,
-          createdAt,
-          updatedAt,
-        ]
-      );
-      return true;
-    });
-    if (dbRes.usedMysql) {
-      return;
-    }
-  } catch (err) {
-    // Keep in-memory & fallback copy as emergency safety net, but bubble DB write error to callers that care
-    await writeFallbackFileState();
-    throw err;
-  }
-
-  await writeFallbackFileState();
+  await pool.execute(
+    `INSERT INTO mfx_vps_shop_orders
+       (id, user_id, user_email, user_name, status, vps_name, plan_key, payqris_invoice_id, order_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       user_email = VALUES(user_email),
+       user_name = VALUES(user_name),
+       status = VALUES(status),
+       vps_name = VALUES(vps_name),
+       plan_key = VALUES(plan_key),
+       payqris_invoice_id = VALUES(payqris_invoice_id),
+       order_json = VALUES(order_json),
+       updated_at = VALUES(updated_at)`,
+    [
+      order.id,
+      order.userId,
+      String(order.userEmail || '').slice(0, 191),
+      String(order.userName || '').slice(0, 120),
+      String(order.status || 'AWAITING_PAYMENT').slice(0, 32),
+      String(order.vpsName || '').slice(0, 64),
+      String(order.planKey || '').slice(0, 40),
+      order.payqrisInvoiceId ? String(order.payqrisInvoiceId).slice(0, 128) : null,
+      serialized,
+      createdAt,
+      updatedAt,
+    ]
+  );
+  upsertMemoryOrder(order);
 }
 
 async function listOrdersByUserFromDb(userId: string, env?: Env): Promise<StoredVpsShopOrder[]> {

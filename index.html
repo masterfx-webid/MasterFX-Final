@@ -8,29 +8,12 @@
     <!-- Early Environment Guard & Theme Initializer for AI Studio -->
     <script>
       (function() {
+        // Theme is hydrated from MySQL MantaHost after login/session check (no browser storage).
         try {
-          var savedAppTheme = localStorage.getItem('masterfx_app_theme');
-          var isDark = false;
-          if (savedAppTheme === 'dark' || savedAppTheme === 'light') {
-            isDark = savedAppTheme === 'dark';
-          } else {
-            var savedSettings = localStorage.getItem('masterfx_settings') || localStorage.getItem('master_scalping_settings');
-            if (savedSettings) {
-              var parsed = JSON.parse(savedSettings);
-              isDark = Boolean(parsed && parsed._version >= 2 && parsed.theme === 'dark');
-            }
-          }
-          if (isDark) {
-            document.documentElement.classList.remove('light');
-            document.documentElement.classList.add('dark');
-            document.documentElement.setAttribute('data-theme', 'dark');
-            document.documentElement.style.colorScheme = 'dark';
-          } else {
-            document.documentElement.classList.remove('dark');
-            document.documentElement.classList.add('light');
-            document.documentElement.setAttribute('data-theme', 'light');
-            document.documentElement.style.colorScheme = 'light';
-          }
+          document.documentElement.classList.remove('dark');
+          document.documentElement.classList.add('light');
+          document.documentElement.setAttribute('data-theme', 'light');
+          document.documentElement.style.colorScheme = 'light';
         } catch (err) {}
 
         if (typeof window === 'undefined') return;
@@ -347,9 +330,11 @@
           if (reason) lastBootErr = String(reason);
           try {
             var now = Date.now();
-            var prev = Number(sessionStorage.getItem(reloadKey) || '0');
+            var urlObj = new URL(window.location.href);
+            var prev = Number(urlObj.searchParams.get('_mfx_r') || '0');
             if (!prev || now - prev > 20000) {
-              sessionStorage.setItem(reloadKey, String(now));
+              urlObj.searchParams.set('_mfx_r', String(now));
+              window.history.replaceState(null, '', urlObj.toString());
               clearShellCachesAndReload();
               return;
             }
@@ -379,7 +364,7 @@
           var btn = document.getElementById('mfx-boot-reload');
           if (btn) {
             btn.addEventListener('click', function() {
-              try { sessionStorage.removeItem(reloadKey); } catch (e) {}
+              try { var cu = new URL(window.location.href); if (cu.searchParams.has('_mfx_r')) { cu.searchParams.delete('_mfx_r'); window.history.replaceState(null, '', cu.toString()); } } catch (e) {}
               clearShellCachesAndReload();
             });
           }

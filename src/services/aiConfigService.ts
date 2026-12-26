@@ -1,3 +1,4 @@
+import { appMemoryStore } from './appMemoryStore';
 import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 export const MASTERFX_DEFAULT_MODEL = 'gemini';
@@ -294,7 +295,7 @@ function loadMasterfxUsage(): MasterfxUsageStats {
   const empty: MasterfxUsageStats = { requests: 0, byModel: {} };
   if (typeof window === 'undefined') return empty;
   try {
-    const raw = window.localStorage.getItem(MASTERFX_USAGE_STORAGE_KEY);
+    const raw = appMemoryStore.getItem(MASTERFX_USAGE_STORAGE_KEY);
     if (!raw) return empty;
     const parsed = JSON.parse(raw);
     return {
@@ -312,7 +313,7 @@ function loadMasterfxUsage(): MasterfxUsageStats {
 function persistMasterfxUsage(usage: MasterfxUsageStats) {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(MASTERFX_USAGE_STORAGE_KEY, JSON.stringify(usage));
+    appMemoryStore.setItem(MASTERFX_USAGE_STORAGE_KEY, JSON.stringify(usage));
   } catch {
     // ignore storage errors
   }
@@ -335,7 +336,7 @@ function loadMasterfxCatalogCache(): {
     return { models: MASTERFX_PREXZY_MODELS, meta: defaultMeta };
   }
   try {
-    const raw = window.localStorage.getItem(MASTERFX_CATALOG_STORAGE_KEY);
+    const raw = appMemoryStore.getItem(MASTERFX_CATALOG_STORAGE_KEY);
     if (!raw) return { models: MASTERFX_PREXZY_MODELS, meta: defaultMeta };
     const parsed = JSON.parse(raw);
     const list = Array.isArray(parsed?.models)
@@ -376,7 +377,7 @@ function persistMasterfxCatalogCache(
 ) {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(
+    appMemoryStore.setItem(
       MASTERFX_CATALOG_STORAGE_KEY,
       JSON.stringify({
         models: models.map(({ isNew: _isNew, ...rest }) => rest),
@@ -399,7 +400,7 @@ function loadAiPrefs(): { provider: AiEngineProvider; masterfxModel: string; dea
   };
   if (typeof window === 'undefined') return defaults;
   try {
-    const raw = window.localStorage.getItem(UI_PREF_STORAGE_KEY);
+    const raw = appMemoryStore.getItem(UI_PREF_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
     return {
@@ -418,7 +419,7 @@ function loadAiPrefs(): { provider: AiEngineProvider; masterfxModel: string; dea
 function persistAiPrefs(prefs: { provider: AiEngineProvider; masterfxModel: string; deatcodeModel: string }) {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(
+    appMemoryStore.setItem(
       UI_PREF_STORAGE_KEY,
       JSON.stringify({
         provider: prefs.provider,
@@ -447,7 +448,7 @@ class AiConfigService {
   }> | null = null;
   private modelCheckSeqMap = new Map<string, number>();
   private bulkCheckInFlight: Promise<void> | null = null;
-  // Opaque encrypted session token kept strictly in JS memory (never written to localStorage/sessionStorage).
+  // Opaque encrypted session token kept strictly in JS memory (never written to appMemoryStore/sessionMemoryStore).
   // Long-lived persistence across refreshes & Cloudflare Workers isolates uses the server's HttpOnly AES-256-GCM cookie.
   private deatcodeSessionToken: string | null = null;
   private deatcodeCatalogPromise: Promise<DeatcodeModelMeta[]> | null = null;

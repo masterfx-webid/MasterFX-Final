@@ -46,6 +46,14 @@ function authError(req: Request, message: string, status = 400): Response {
 
 // GET /api/app-config (public, sanitized config used by live UI menus & banners)
 export async function handleGetPublicAppConfig(req: Request, env?: Env): Promise<Response> {
+  const dbStatus = await getDatabaseHealthSummary(env);
+  if (!dbStatus.connected) {
+    return authError(
+      req,
+      dbStatus.error || 'Database MySQL MantaHost belum tersedia. Konfigurasikan environment MySQL di server.',
+      503
+    );
+  }
   const [settings, announcements, needsAdmin] = await Promise.all([
     getPlatformSettings(env),
     listAnnouncements(env, true),
@@ -67,10 +75,28 @@ export async function handleGetPublicAppConfig(req: Request, env?: Env): Promise
 
 // GET /api/auth/status
 export async function handleAuthStatus(req: Request, env?: Env): Promise<Response> {
-  const [hasAdmin, settings, dbStatus, authResult] = await Promise.all([
+  const dbStatus = await getDatabaseHealthSummary(env);
+  if (!dbStatus.connected) {
+    return authJson(req, {
+      status: 'success',
+      data: {
+        needsAdminSetup: false,
+        allowRegistration: false,
+        dbEngine: 'mysql',
+        dbConnected: false,
+        dbError:
+          dbStatus.error ||
+          'Database MySQL MantaHost belum terhubung. Atur MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD di server.',
+        authenticated: false,
+        sessionCheckError: true,
+        user: null,
+      },
+    });
+  }
+
+  const [hasAdmin, settings, authResult] = await Promise.all([
     hasAnyAdmin(env).catch(() => false),
     getPlatformSettings(env),
-    getDatabaseHealthSummary(env),
     getAuthenticatedUserDetailed(req, env),
   ]);
 
@@ -93,8 +119,9 @@ export async function handleAuthStatus(req: Request, env?: Env): Promise<Respons
       data: {
         needsAdminSetup: !hasAdmin,
         allowRegistration: settings.authPolicy.allowRegistration,
-        dbEngine: dbStatus.engine,
-        dbConnected: dbStatus.connected,
+        dbEngine: 'mysql',
+        dbConnected: true,
+        dbError: null,
         authenticated: Boolean(authResult.auth),
         sessionCheckError: authResult.transientError,
         user: authResult.auth ? authResult.auth.user : null,

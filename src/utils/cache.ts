@@ -7,32 +7,13 @@ const DB_NAME = 'MasterFxCandlesDB_v1';
 const DB_VERSION = 5;
 const STORE_NAME = 'candles_store';
 
-// Defer legacy key cleanup into idle time after startup UI settles
-if (typeof window !== 'undefined') {
-  const purgeLegacyCacheKeys = () => {
-    try {
-      for (let i = localStorage.length - 1; i >= 0; i--) {
-        const key = localStorage.key(i);
-        if (key && key.startsWith('chart_candles_cache_') && !key.startsWith(CACHE_PREFIX)) {
-          localStorage.removeItem(key);
-        }
-      }
-    } catch {
-      // ignore
-    }
-  };
-  if ('requestIdleCallback' in window) {
-    (window as any).requestIdleCallback(purgeLegacyCacheKeys, { timeout: 4000 });
-  } else {
-    setTimeout(purgeLegacyCacheKeys, 3000);
-  }
-}
+// Candle cache is kept strictly in bounded RAM (no browser appMemoryStore/IndexedDB persistence).
 
 // In-memory ultra-fast tier cache to guarantee 0ms synchronous access (LRU-bounded to prevent RAM bloat on multi-pair)
 const MAX_MEM_CACHE_ENTRIES = 108;
 export const memCache = new Map<string, Candle[]>();
 const pendingSaveTimers = new Map<string, any>();
-// Track keys whose full history has been hydrated from IndexedDB (distinguishes 300-bar localStorage cold-boot slices from full IDB history)
+// Track keys whose full history has been hydrated from IndexedDB (distinguishes 300-bar appMemoryStore cold-boot slices from full IDB history)
 const idbHydratedKeys = new Set<string>();
 const lastLocalStorageStamp = new Map<string, string>();
 // Track arrays already validated & deduplicated for their target granularity to prevent O(N) re-cloning on reads
@@ -63,29 +44,8 @@ let warmDbPromise: Promise<void> | null = null;
 let idbInstance: Promise<IDBDatabase | null> | null = null;
 
 function getIndexedDb(): Promise<IDBDatabase | null> {
-  if (typeof window === 'undefined' || !window.indexedDB) {
-    return Promise.resolve(null);
-  }
-  if (!idbInstance) {
-    idbInstance = new Promise((resolve) => {
-      try {
-        const req = window.indexedDB.open(DB_NAME, DB_VERSION);
-        req.onupgradeneeded = (e: any) => {
-          const db = e.target.result;
-          if (db.objectStoreNames.contains(STORE_NAME)) {
-            db.deleteObjectStore(STORE_NAME);
-          }
-          db.createObjectStore(STORE_NAME, { keyPath: 'key' });
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
-        req.onblocked = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
-    });
-  }
-  return idbInstance;
+  // Permanent browser IndexedDB candle persistence disabled; RAM memCache is used instead.
+  return Promise.resolve(null);
 }
 
 export async function getFromIndexedDb(key: string): Promise<Candle[] | null> {
@@ -702,18 +662,7 @@ export function saveCandlesCache(symbolId: string, granularity: number, candles:
         // 1. Asynchronously save full deep dataset (NO truncation cap) to IndexedDB
         saveToIndexedDb(cacheKey, symbolId, granularity, dataToPersist).catch(() => {});
 
-        // 2. Save light compact slice (latest 300 bars) to localStorage ONLY when tail changed
-        try {
-          const lastBar = dataToPersist[dataToPersist.length - 1];
-          const stamp = `${lastBar?.time || 0}:${lastBar?.close || 0}:${dataToPersist.length >= 300 ? 300 : dataToPersist.length}`;
-          if (lastLocalStorageStamp.get(cacheKey) !== stamp) {
-            lastLocalStorageStamp.set(cacheKey, stamp);
-            const lightSlice = dataToPersist.slice(-300);
-            localStorage.setItem(cacheKey, JSON.stringify(lightSlice));
-          }
-        } catch {
-          // Quota exceeded or private mode, safely ignored as IndexedDB holds full data
-        }
+        // Candle cache kept strictly in RAM (no appMemoryStore writes).
       };
 
       if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
@@ -735,7 +684,7 @@ export function saveCandlesCache(symbolId: string, granularity: number, candles:
 
 /**
  * Loads cached real candles for a symbol and granularity.
- * Returns synchronously from memCache or localStorage.
+ * Returns synchronously from memCache or appMemoryStore.
  * Automatically validates and aggregates if data is finer than requested timeframe.
  */
 export function loadCandlesCache(
@@ -772,51 +721,12 @@ export function loadCandlesCache(
     }
   }
 
-  try {
-    const raw = localStorage.getItem(cacheKey);
-    if (!raw) return null;
-    let parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length >= 10) {
-      const first = parsed[0];
-      const last = parsed[parsed.length - 1];
-      if (
-        first &&
-        last &&
-        typeof first.close === 'number' &&
-        typeof last.close === 'number' &&
-        first.close > 0 &&
-        last.close > 0 &&
-        typeof first.time === 'number' &&
-        typeof last.time === 'number' &&
-        first.time > 0 &&
-        last.time >= first.time
-      ) {
-        if (!isCandlesMatchingGranularity(parsed, granularity)) {
-          if (granularity > 60) {
-            parsed = aggregateCandlesToTimeframe(parsed, granularity);
-            if (!isCandlesMatchingGranularity(parsed, granularity)) {
-              localStorage.removeItem(cacheKey);
-              return null;
-            }
-          } else {
-            localStorage.removeItem(cacheKey);
-            return null;
-          }
-        }
-        const clean = granularity > 60 ? deduplicateCollidingBarsClient(parsed, granularity) : parsed;
-        verifiedCleanArrays.set(clean, granularity);
-        setMemCacheEntry(cacheKey, clean);
-        return clean;
-      }
-    }
-  } catch {
-    // Ignore parse error
-  }
+  // RAM memCache only (no browser appMemoryStore fallback).
   return null;
 }
 
 /**
- * Asynchronously loads the FULL cached candles from IndexedDB (never returning just a 300-bar localStorage slice).
+ * Asynchronously loads the FULL cached candles from IndexedDB (never returning just a 300-bar appMemoryStore slice).
  */
 export async function loadCandlesCacheAsync(
   symbolId: string,

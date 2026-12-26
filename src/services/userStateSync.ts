@@ -1,21 +1,22 @@
 import { getAuthMemoryToken } from './authService';
+import { appMemoryStore, sessionMemoryStore } from './appMemoryStore';
+import { migrateLegacyBrowserStorageToMysql } from './legacyStorageMigration';
 import {
   isRunningInHostBridgeIframe,
   subscribeBridgeFlushRequest,
 } from './serverBridgeService';
-import { idleScheduler } from '../utils/idleScheduler';
 
 export const USER_STATE_HYDRATED_EVENT = 'masterfx:user-state-hydrated';
+export const USER_STATE_SYNC_ERROR_EVENT = 'masterfx:user-state-sync-error';
 export const ACTIVE_NAV_TAB_STORAGE_KEY = 'masterfx_active_nav_tab_v1';
 
-const LAST_SYNCED_USER_KEY = '__mfx_last_synced_uid';
-const DEBOUNCE_MS = 2_500;
+const DEBOUNCE_MS = 1_500;
 const RETRY_BASE_MS = 4_000;
 const RETRY_MAX_MS = 30_000;
 const MAX_SINGLE_VALUE_BYTES = 1_000_000;
 const MAX_TOTAL_STATE_BYTES = 3_400_000;
 
-// Non-prefix user preference/setting keys that MUST persist per account across devices
+// Non-prefix user preference/setting keys that persist per account in MySQL MantaHost
 const EXACT_ALLOWED_KEYS = new Set<string>([
   'smc_mtf_settings',
   'market_news_lang_pref',
@@ -30,11 +31,9 @@ const BLOCKED_KEY_EXACT = new Set<string>([
   'masterfx_tv_working_channels_v3',
   'masterfx_tv_dead_channels_v3',
   'masterfx_last_biquote_usdidr_v1',
-  'masterfx_pwa_installed',
-  'masterfx_pwa_modal_dismissed',
   'masterfx_push_meta',
   'mfx_bridge_late_sync_reloaded',
-  LAST_SYNCED_USER_KEY,
+  '__mfx_last_synced_uid',
 ]);
 
 const BLOCKED_KEY_PREFIXES = [
@@ -46,15 +45,14 @@ const BLOCKED_KEY_PREFIXES = [
   'biquote_',
   'mfx_host_bridge',
   'masterfx_server_iframe_',
+  'chart_candles_cache_',
 ];
 
-// Keys that journalService checks in sessionStorage first before localStorage
 const SESSION_MIRROR_KEYS = new Set<string>([
   'masterfx_journal_session',
   'masterfx_journal_auth_v1',
 ]);
 
-// Lower priority = uploaded & preserved FIRST when enforcing total byte budget
 function getStateKeyPriority(key: string): number {
   if (
     key === 'smc_mtf_settings' ||
@@ -131,8 +129,6 @@ export function isSyncableUserStateKey(rawKey: string): boolean {
 }
 
 function byteLengthUtf8(str: string): number {
-  if (str.length > MAX_SINGLE_VALUE_BYTES) return str.length;
-  // Fast upper-bound skip avoids allocating a TextEncoder buffer for typical strings
   if (str.length * 3 <= MAX_SINGLE_VALUE_BYTES) return str.length;
   try {
     return new TextEncoder().encode(str).byteLength;
@@ -146,6 +142,9 @@ function buildHeaders(): Record<string, string> {
     'Content-Type': 'application/json',
     'X-Requested-With': 'MasterFX',
   };
+  if (isRunningInHostBridgeIframe()) {
+    headers['X-MFX-Bridge'] = '1';
+  }
   const token = getAuthMemoryToken();
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
@@ -154,201 +153,63 @@ function buildHeaders(): Record<string, string> {
 }
 
 function applyThemeFromStoredSettings(): void {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof document === 'undefined') return;
   try {
-    const savedApp =
-      originalLocalGetItem?.call(window.localStorage, 'masterfx_app_theme') ??
-      window.localStorage.getItem('masterfx_app_theme');
-    let isDark: boolean | null = null;
-    if (savedApp === 'dark' || savedApp === 'light') {
-      isDark = savedApp === 'dark';
+    const savedAppTheme = appMemoryStore.getItem('masterfx_app_theme');
+    let isDark = false;
+    if (savedAppTheme === 'dark' || savedAppTheme === 'light') {
+      isDark = savedAppTheme === 'dark';
     } else {
-      const raw =
-        originalLocalGetItem?.call(window.localStorage, 'masterfx_settings') ??
-        window.localStorage.getItem('masterfx_settings');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed?.theme) isDark = parsed.theme === 'dark';
+      const savedSettings =
+        appMemoryStore.getItem('masterfx_settings') ||
+        appMemoryStore.getItem('master_scalping_settings');
+      if (savedSettings) {
+        const parsed = JSON.parse(savedSettings);
+        isDark = Boolean(parsed && parsed._version >= 2 && parsed.theme === 'dark');
       }
     }
-    if (isDark === null) return;
     const root = document.documentElement;
     if (isDark) {
       root.classList.remove('light');
       root.classList.add('dark');
       root.setAttribute('data-theme', 'dark');
       root.style.colorScheme = 'dark';
-      document.body.style.backgroundColor = '#131722';
-      document.body.style.color = '#e5e5e5';
     } else {
       root.classList.remove('dark');
       root.classList.add('light');
       root.setAttribute('data-theme', 'light');
       root.style.colorScheme = 'light';
-      document.body.style.backgroundColor = '#ffffff';
-      document.body.style.color = '#131722';
     }
   } catch {
-    // ignore invalid JSON
+    // ignore theme apply error
+  }
+}
+
+function emitSyncError(message: string): void {
+  lastSyncError = message;
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(USER_STATE_SYNC_ERROR_EVENT, { detail: { message } })
+      );
+    }
+  } catch {
+    // ignore
   }
 }
 
 let activeUserId: string | null = null;
-let installed = false;
+let lastSyncError: string | null = null;
+let serverDecryptBlocked = false;
+let subscriptionInstalled = false;
 let flushSubInstalled = false;
-let suppressCapture = false;
+let lifecycleListenersInstalled = false;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryAttempt = 0;
-let flushInFlight: Promise<void> | null = null;
-let serverDecryptBlocked = false;
+let inFlightPromise: Promise<boolean> | null = null;
 const dirtySetMap = new Map<string, string>();
 const dirtyRemovedSet = new Set<string>();
-
-let originalLocalGetItem: ((key: string) => string | null) | null = null;
-let originalLocalSetItem: ((key: string, value: string) => void) | null = null;
-let originalLocalRemoveItem: ((key: string) => void) | null = null;
-let originalSessionGetItem: ((key: string) => string | null) | null = null;
-let originalSessionSetItem: ((key: string, value: string) => void) | null = null;
-let originalSessionRemoveItem: ((key: string) => void) | null = null;
-
-function rawLocalGet(key: string): string | null {
-  return originalLocalGetItem
-    ? originalLocalGetItem.call(window.localStorage, key)
-    : window.localStorage.getItem(key);
-}
-
-function rawLocalSet(key: string, value: string): void {
-  const prev = rawLocalGet(key);
-  if (prev === value) return;
-  if (originalLocalSetItem) {
-    originalLocalSetItem.call(window.localStorage, key, value);
-  } else {
-    window.localStorage.setItem(key, value);
-  }
-}
-
-function rawLocalRemove(key: string): void {
-  if (rawLocalGet(key) === null) return;
-  if (originalLocalRemoveItem) {
-    originalLocalRemoveItem.call(window.localStorage, key);
-  } else {
-    window.localStorage.removeItem(key);
-  }
-}
-
-function rawSessionGet(key: string): string | null {
-  return originalSessionGetItem
-    ? originalSessionGetItem.call(window.sessionStorage, key)
-    : window.sessionStorage.getItem(key);
-}
-
-function rawSessionSet(key: string, value: string): void {
-  const prev = rawSessionGet(key);
-  if (prev === value) return;
-  if (originalSessionSetItem) {
-    originalSessionSetItem.call(window.sessionStorage, key, value);
-  } else {
-    window.sessionStorage.setItem(key, value);
-  }
-}
-
-function rawSessionRemove(key: string): void {
-  if (rawSessionGet(key) === null) return;
-  if (originalSessionRemoveItem) {
-    originalSessionRemoveItem.call(window.sessionStorage, key);
-  } else {
-    window.sessionStorage.removeItem(key);
-  }
-}
-
-function collectLocalSyncableState(): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (typeof window === 'undefined') return out;
-  const candidates: Array<[string, string]> = [];
-
-  try {
-    const ls = window.localStorage;
-    for (let i = 0; i < ls.length; i += 1) {
-      const k = ls.key(i);
-      if (!k || !isSyncableUserStateKey(k)) continue;
-      const v = rawLocalGet(k);
-      if (typeof v !== 'string') continue;
-      candidates.push([k, v]);
-    }
-
-    const seenKeys = new Set(candidates.map(([k]) => k));
-    // Also include mirrored session keys if present only in sessionStorage
-    for (const sk of SESSION_MIRROR_KEYS) {
-      if (seenKeys.has(sk)) continue;
-      const sv = rawSessionGet(sk);
-      if (typeof sv === 'string') {
-        candidates.push([sk, sv]);
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-
-  // Sort by priority so critical settings & user histories are NEVER dropped by large caches
-  candidates.sort(([a], [b]) => {
-    const pa = getStateKeyPriority(a);
-    const pb = getStateKeyPriority(b);
-    if (pa !== pb) return pa - pb;
-    return a.localeCompare(b);
-  });
-
-  let totalBytes = 0;
-  for (const [k, v] of candidates) {
-    const len = byteLengthUtf8(v);
-    if (len > MAX_SINGLE_VALUE_BYTES) continue;
-    if (totalBytes + len > MAX_TOTAL_STATE_BYTES) continue;
-    out[k] = v;
-    totalBytes += len;
-  }
-
-  return out;
-}
-
-export function clearLocalUserScopedState(): void {
-  if (typeof window === 'undefined') return;
-  const prevSuppress = suppressCapture;
-  suppressCapture = true;
-  try {
-    const toRemove: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i += 1) {
-      const k = window.localStorage.key(i);
-      if (k && isSyncableUserStateKey(k)) {
-        toRemove.push(k);
-      }
-    }
-    for (const k of toRemove) {
-      rawLocalRemove(k);
-    }
-    for (const sk of SESSION_MIRROR_KEYS) {
-      rawSessionRemove(sk);
-    }
-    // Also clear legacy sessionStorage AI chat entries on logout / account switch
-    const legacyAiKeys: string[] = [];
-    for (let i = 0; i < window.sessionStorage.length; i += 1) {
-      const k = window.sessionStorage.key(i);
-      if (
-        k &&
-        (k.startsWith('masterfx_ai_chat_') || k.startsWith('master_scalping_ai_chat_'))
-      ) {
-        legacyAiKeys.push(k);
-      }
-    }
-    for (const k of legacyAiKeys) {
-      rawSessionRemove(k);
-    }
-    rawLocalRemove(LAST_SYNCED_USER_KEY);
-  } catch {
-    // ignore
-  } finally {
-    suppressCapture = prevSuppress;
-  }
-}
 
 function clearRetryTimer(): void {
   if (retryTimer) {
@@ -357,12 +218,20 @@ function clearRetryTimer(): void {
   }
 }
 
+function scheduleFlush(): void {
+  if (!activeUserId || serverDecryptBlocked) return;
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    void flushDirtyUserState();
+  }, DEBOUNCE_MS);
+}
+
 function scheduleRetry(): void {
   if (!activeUserId || serverDecryptBlocked) return;
-  if (dirtySetMap.size === 0 && dirtyRemovedSet.size === 0) return;
   if (retryTimer) return;
-  const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * Math.pow(1.6, Math.min(retryAttempt, 5)));
-  retryAttempt += 1;
+  const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * Math.pow(1.6, retryAttempt));
+  retryAttempt = Math.min(retryAttempt + 1, 6);
   retryTimer = setTimeout(() => {
     retryTimer = null;
     if (dirtySetMap.size > 0 || dirtyRemovedSet.size > 0) {
@@ -371,34 +240,106 @@ function scheduleRetry(): void {
   }, delay);
 }
 
-function scheduleFlush(delayMs = DEBOUNCE_MS): void {
-  if (!activeUserId || serverDecryptBlocked) return;
-  if (flushTimer) clearTimeout(flushTimer);
-  flushTimer = setTimeout(() => {
-    flushTimer = null;
-    if (idleScheduler.getIsInteracting()) {
-      scheduleFlush(600);
-      return;
+function installStoreSubscription(): void {
+  if (subscriptionInstalled) return;
+  subscriptionInstalled = true;
+
+  appMemoryStore.subscribe((event) => {
+    if (!activeUserId || serverDecryptBlocked) return;
+    if (event.type === 'set') {
+      if (!isSyncableUserStateKey(event.key)) return;
+      if (byteLengthUtf8(event.value) > MAX_SINGLE_VALUE_BYTES) return;
+      dirtyRemovedSet.delete(event.key);
+      dirtySetMap.set(event.key, event.value);
+      scheduleFlush();
+    } else if (event.type === 'remove') {
+      if (!isSyncableUserStateKey(event.key)) return;
+      dirtySetMap.delete(event.key);
+      dirtyRemovedSet.add(event.key);
+      scheduleFlush();
+    } else if (event.type === 'clear') {
+      for (const k of event.keys) {
+        if (isSyncableUserStateKey(k)) {
+          dirtySetMap.delete(k);
+          dirtyRemovedSet.add(k);
+        }
+      }
+      scheduleFlush();
     }
-    void flushDirtyUserState();
-  }, delayMs);
+  });
+
+  sessionMemoryStore.subscribe((event) => {
+    if (!activeUserId || serverDecryptBlocked) return;
+    if (event.type === 'set' && SESSION_MIRROR_KEYS.has(event.key)) {
+      dirtyRemovedSet.delete(event.key);
+      dirtySetMap.set(event.key, event.value);
+      scheduleFlush();
+    } else if (event.type === 'remove' && SESSION_MIRROR_KEYS.has(event.key)) {
+      dirtySetMap.delete(event.key);
+      dirtyRemovedSet.add(event.key);
+      scheduleFlush();
+    }
+  });
+
+  if (typeof window !== 'undefined' && !lifecycleListenersInstalled) {
+    lifecycleListenersInstalled = true;
+    const handleVisibilityOrHide = () => {
+      if (!activeUserId || (dirtySetMap.size === 0 && dirtyRemovedSet.size === 0)) return;
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      void flushDirtyUserState({ keepalive: true });
+    };
+    const handleOnline = () => {
+      if (activeUserId && (dirtySetMap.size > 0 || dirtyRemovedSet.size > 0)) {
+        retryAttempt = 0;
+        clearRetryTimer();
+        void flushDirtyUserState();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') handleVisibilityOrHide();
+      });
+    }
+    window.addEventListener('pagehide', handleVisibilityOrHide);
+    window.addEventListener('beforeunload', handleVisibilityOrHide);
+    window.addEventListener('online', handleOnline);
+  }
 }
 
-function buildPriorityPatchPayload(map: Map<string, string>): Record<string, string> {
-  const entries = Array.from(map.entries()).sort(([a], [b]) => {
-    const pa = getStateKeyPriority(a);
-    const pb = getStateKeyPriority(b);
-    if (pa !== pb) return pa - pb;
-    return a.localeCompare(b);
-  });
+export function clearLocalUserScopedState(): void {
+  const keysToDelete = appMemoryStore.keys().filter((k) => isSyncableUserStateKey(k));
+  for (const k of keysToDelete) {
+    appMemoryStore.removeItemSilent(k);
+  }
+  for (const sk of SESSION_MIRROR_KEYS) {
+    sessionMemoryStore.removeItemSilent(sk);
+  }
+}
+
+function collectCurrentSyncableSnapshot(): Record<string, string> {
+  const raw: Array<[string, string, number]> = [];
+  for (const [k, v] of appMemoryStore.entries()) {
+    if (!isSyncableUserStateKey(k)) continue;
+    if (byteLengthUtf8(v) > MAX_SINGLE_VALUE_BYTES) continue;
+    raw.push([k, v, getStateKeyPriority(k)]);
+  }
+  for (const sk of SESSION_MIRROR_KEYS) {
+    const sv = sessionMemoryStore.getItem(sk);
+    if (typeof sv === 'string' && !appMemoryStore.getItem(sk)) {
+      raw.push([sk, sv, getStateKeyPriority(sk)]);
+    }
+  }
+  raw.sort((a, b) => a[2] - b[2]);
   const out: Record<string, string> = {};
-  let totalBytes = 0;
-  for (const [k, v] of entries) {
-    const len = byteLengthUtf8(v);
-    if (len > MAX_SINGLE_VALUE_BYTES) continue;
-    if (totalBytes + len > MAX_TOTAL_STATE_BYTES) continue;
+  let total = 0;
+  for (const [k, v] of raw) {
+    const sz = byteLengthUtf8(k) + byteLengthUtf8(v) + 16;
+    if (total + sz > MAX_TOTAL_STATE_BYTES) continue;
     out[k] = v;
-    totalBytes += len;
+    total += sz;
   }
   return out;
 }
@@ -406,229 +347,121 @@ function buildPriorityPatchPayload(map: Map<string, string>): Record<string, str
 export async function flushDirtyUserState(options?: {
   keepalive?: boolean;
   userIdOverride?: string;
-}): Promise<void> {
-  const targetUserId = options?.userIdOverride || activeUserId;
-  if (!targetUserId || serverDecryptBlocked || typeof window === 'undefined') return;
-  if (flushTimer) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
+}): Promise<boolean> {
+  const uid = options?.userIdOverride || activeUserId;
+  if (!uid || serverDecryptBlocked) return false;
+  if (dirtySetMap.size === 0 && dirtyRemovedSet.size === 0) return true;
+
+  if (inFlightPromise) {
+    await inFlightPromise;
+    if (dirtySetMap.size === 0 && dirtyRemovedSet.size === 0) return true;
   }
 
-  if (dirtySetMap.size === 0 && dirtyRemovedSet.size === 0) {
-    if (flushInFlight) await flushInFlight;
-    return;
+  const patch: Record<string, string> = {};
+  const entries = Array.from(dirtySetMap.entries()).sort(
+    (a, b) => getStateKeyPriority(a[0]) - getStateKeyPriority(b[0])
+  );
+  for (const [k, v] of entries) {
+    patch[k] = v;
   }
-
-  // Wait for any in-flight flush first so updates strictly apply in order
-  if (flushInFlight && !options?.keepalive) {
-    await flushInFlight;
-    if (dirtySetMap.size === 0 && dirtyRemovedSet.size === 0) return;
-  }
-
-  const patchObj = buildPriorityPatchPayload(dirtySetMap);
-  const removedList = Array.from(dirtyRemovedSet);
+  const removedKeys = Array.from(dirtyRemovedSet.values());
   dirtySetMap.clear();
   dirtyRemovedSet.clear();
 
-  if (Object.keys(patchObj).length === 0 && removedList.length === 0) return;
-
-  const task = (async () => {
-    let shouldRetry = false;
+  const task = (async (): Promise<boolean> => {
     try {
-      const payloadJson = JSON.stringify({
-        state: patchObj,
-        removedKeys: removedList,
-        mode: 'merge',
-      });
-      const res = await fetch('/api/user/state', {
-        method: 'PUT',
+      const res = await fetch('/api/user/state/flush', {
+        method: 'POST',
         headers: buildHeaders(),
         credentials: 'include',
-        // Browser keepalive rejects payloads > 64KB, so only enable keepalive when payload is small
-        keepalive: Boolean(options?.keepalive) && byteLengthUtf8(payloadJson) < 60_000,
-        body: payloadJson,
+        keepalive: Boolean(options?.keepalive),
+        cache: 'no-store',
+        body: JSON.stringify({
+          state: patch,
+          removedKeys,
+          mode: 'merge',
+        }),
       });
       if (res.ok) {
         retryAttempt = 0;
-        clearRetryTimer();
-      } else if (res.status === 409) {
-        serverDecryptBlocked = true;
-      } else if (res.status !== 401 && res.status !== 403) {
-        shouldRetry = true;
+        lastSyncError = null;
+        return true;
       }
-    } catch {
-      shouldRetry = true;
-    }
-
-    if (shouldRetry && activeUserId === targetUserId) {
-      for (const [k, v] of Object.entries(patchObj)) {
-        if (!dirtySetMap.has(k) && !dirtyRemovedSet.has(k)) {
-          dirtySetMap.set(k, v);
+      const errJson = await res.json().catch(() => null);
+      const errMsg =
+        errJson?.message ||
+        `Gagal menyimpan perubahan ke database MySQL MantaHost (HTTP ${res.status}).`;
+      emitSyncError(errMsg);
+      // Restore dirty keys for retry only if still same user
+      if (activeUserId === uid) {
+        for (const [k, v] of Object.entries(patch)) {
+          if (!dirtySetMap.has(k) && !dirtyRemovedSet.has(k)) dirtySetMap.set(k, v);
         }
-      }
-      for (const rk of removedList) {
-        if (!dirtySetMap.has(rk)) {
-          dirtyRemovedSet.add(rk);
+        for (const rk of removedKeys) {
+          if (!dirtySetMap.has(rk)) dirtyRemovedSet.add(rk);
         }
+        scheduleRetry();
       }
-      scheduleRetry();
+      return false;
+    } catch (err: any) {
+      emitSyncError(
+        err?.message || 'Koneksi ke server MasterFX / MySQL MantaHost terputus.'
+      );
+      if (activeUserId === uid) {
+        for (const [k, v] of Object.entries(patch)) {
+          if (!dirtySetMap.has(k) && !dirtyRemovedSet.has(k)) dirtySetMap.set(k, v);
+        }
+        for (const rk of removedKeys) {
+          if (!dirtySetMap.has(rk)) dirtyRemovedSet.add(rk);
+        }
+        scheduleRetry();
+      }
+      return false;
     }
   })();
 
-  flushInFlight = task;
-  try {
-    await task;
-  } finally {
-    if (flushInFlight === task) flushInFlight = null;
+  inFlightPromise = task;
+  const ok = await task;
+  if (inFlightPromise === task) {
+    inFlightPromise = null;
   }
-}
-
-function handleVisibilityOrHide(): void {
-  if (dirtySetMap.size > 0 || dirtyRemovedSet.size > 0) {
-    void flushDirtyUserState({ keepalive: true });
-  }
-}
-
-function handleOnlineResume(): void {
-  if (dirtySetMap.size > 0 || dirtyRemovedSet.size > 0) {
-    retryAttempt = 0;
-    clearRetryTimer();
-    void flushDirtyUserState();
-  }
-}
-
-function installStorageInterceptor(): void {
-  if (installed || typeof window === 'undefined') return;
-  installed = true;
-
-  try {
-    const lsProto = Object.getPrototypeOf(window.localStorage);
-    const ssProto = Object.getPrototypeOf(window.sessionStorage);
-
-    originalLocalGetItem = lsProto.getItem;
-    originalLocalSetItem = lsProto.setItem;
-    originalLocalRemoveItem = lsProto.removeItem;
-    originalSessionGetItem = ssProto.getItem;
-    originalSessionSetItem = ssProto.setItem;
-    originalSessionRemoveItem = ssProto.removeItem;
-
-    window.localStorage.setItem = function (key: string, value: string): void {
-      const strVal = String(value);
-      const prevVal =
-        !suppressCapture && activeUserId && isSyncableUserStateKey(key)
-          ? rawLocalGet(key)
-          : undefined;
-      originalLocalSetItem!.call(window.localStorage, key, strVal);
-      if (
-        !suppressCapture &&
-        activeUserId &&
-        isSyncableUserStateKey(key) &&
-        prevVal !== strVal
-      ) {
-        if (byteLengthUtf8(strVal) <= MAX_SINGLE_VALUE_BYTES) {
-          dirtyRemovedSet.delete(key);
-          dirtySetMap.set(key, strVal);
-          scheduleFlush();
-        }
-      }
-    };
-
-    window.localStorage.removeItem = function (key: string): void {
-      const existed =
-        !suppressCapture && activeUserId && isSyncableUserStateKey(key)
-          ? rawLocalGet(key) !== null
-          : false;
-      originalLocalRemoveItem!.call(window.localStorage, key);
-      if (
-        !suppressCapture &&
-        activeUserId &&
-        isSyncableUserStateKey(key) &&
-        existed
-      ) {
-        dirtySetMap.delete(key);
-        dirtyRemovedSet.add(key);
-        scheduleFlush();
-      }
-    };
-
-    window.sessionStorage.setItem = function (key: string, value: string): void {
-      const strVal = String(value);
-      const prevVal =
-        !suppressCapture && activeUserId && SESSION_MIRROR_KEYS.has(key)
-          ? rawSessionGet(key)
-          : undefined;
-      originalSessionSetItem!.call(window.sessionStorage, key, strVal);
-      if (
-        !suppressCapture &&
-        activeUserId &&
-        SESSION_MIRROR_KEYS.has(key) &&
-        prevVal !== strVal
-      ) {
-        if (byteLengthUtf8(strVal) <= MAX_SINGLE_VALUE_BYTES) {
-          dirtyRemovedSet.delete(key);
-          dirtySetMap.set(key, strVal);
-          scheduleFlush();
-        }
-      }
-    };
-
-    window.sessionStorage.removeItem = function (key: string): void {
-      const existed =
-        !suppressCapture && activeUserId && SESSION_MIRROR_KEYS.has(key)
-          ? rawSessionGet(key) !== null
-          : false;
-      originalSessionRemoveItem!.call(window.sessionStorage, key);
-      if (
-        !suppressCapture &&
-        activeUserId &&
-        SESSION_MIRROR_KEYS.has(key) &&
-        existed
-      ) {
-        dirtySetMap.delete(key);
-        dirtyRemovedSet.add(key);
-        scheduleFlush();
-      }
-    };
-
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') {
-        handleVisibilityOrHide();
-      }
-    });
-    window.addEventListener('pagehide', handleVisibilityOrHide);
-    window.addEventListener('beforeunload', handleVisibilityOrHide);
-    window.addEventListener('online', handleOnlineResume);
-  } catch {
-    // ignore environments with locked Storage prototypes
-  }
+  return ok;
 }
 
 export async function hydrateUserStateForLogin(userId: string): Promise<{
   hydratedCount: number;
-  dbEngine: 'mysql' | 'local-fallback' | null;
+  dbEngine: 'mysql';
+  syncError?: string | null;
 }> {
   if (typeof window === 'undefined' || !userId) {
-    return { hydratedCount: 0, dbEngine: null };
+    return { hydratedCount: 0, dbEngine: 'mysql', syncError: null };
   }
 
-  installStorageInterceptor();
+  installStoreSubscription();
   if (!flushSubInstalled) {
     flushSubInstalled = true;
     subscribeBridgeFlushRequest(() => {
-      handleVisibilityOrHide();
+      if (activeUserId && (dirtySetMap.size > 0 || dirtyRemovedSet.size > 0)) {
+        void flushDirtyUserState({ keepalive: true });
+      }
     });
   }
+
+  const switchingUser = Boolean(activeUserId && activeUserId !== userId);
   activeUserId = userId;
   serverDecryptBlocked = false;
+  lastSyncError = null;
   retryAttempt = 0;
   clearRetryTimer();
   dirtySetMap.clear();
   dirtyRemovedSet.clear();
 
+  if (switchingUser) {
+    clearLocalUserScopedState();
+  }
+
   let serverState: Record<string, string> = {};
-  let serverVersion = 0;
   let serverDecryptError = false;
-  let dbEngine: 'mysql' | 'local-fallback' | null = null;
   let fetchedOk = false;
 
   try {
@@ -638,140 +471,62 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
       credentials: 'include',
       cache: 'no-store',
     });
-    if (res.ok) {
-      const json = await res.json().catch(() => null);
-      const data = json?.data;
-      if (data && typeof data === 'object') {
-        serverState =
-          data.state && typeof data.state === 'object' && !Array.isArray(data.state)
-            ? (data.state as Record<string, string>)
-            : {};
-        serverVersion = Number(data.version || 0) || 0;
-        serverDecryptError = Boolean(data.decryptError);
-        dbEngine = data.dbEngine === 'mysql' ? 'mysql' : 'local-fallback';
-        fetchedOk = true;
-      }
+    const json = await res.json().catch(() => null);
+    if (res.ok && json?.status === 'success' && json.data && typeof json.data === 'object') {
+      serverState =
+        json.data.state && typeof json.data.state === 'object' && !Array.isArray(json.data.state)
+          ? (json.data.state as Record<string, string>)
+          : {};
+      serverDecryptError = Boolean(json.data.decryptError);
+      fetchedOk = true;
+    } else {
+      emitSyncError(
+        json?.message ||
+          `Gagal memuat data pengguna dari database MySQL MantaHost (HTTP ${res.status}).`
+      );
     }
-  } catch {
-    // keep local state if offline / transient error
+  } catch (err: any) {
+    emitSyncError(
+      err?.message || 'Tidak dapat terhubung ke server untuk memuat data dari MySQL MantaHost.'
+    );
   }
-
-  const prevUid = rawLocalGet(LAST_SYNCED_USER_KEY);
-  const switchingUser = Boolean(prevUid && prevUid !== userId);
-  const isFreshDevice = !prevUid;
 
   let hydratedCount = 0;
 
   if (serverDecryptError) {
-    // Do NOT destroy local or server state if server key mismatch happened
     serverDecryptBlocked = true;
+    emitSyncError('Data akun terenkripsi tidak dapat dibaca sementara (kunci enkripsi berbeda).');
   } else if (fetchedOk) {
-    const serverKeys = Object.keys(serverState);
-    if (serverKeys.length > 0 || serverVersion > 0) {
-      const localOnlyToUpload: Record<string, string> = {};
-
-      suppressCapture = true;
+    // One-time safe migration of any legacy browser keys to MySQL MantaHost
+    const migration = await migrateLegacyBrowserStorageToMysql();
+    if (migration.migratedCount > 0) {
+      // Re-fetch merged state from MySQL MantaHost so RAM reflects exact DB truth
       try {
-        if (switchingUser) {
-          clearLocalUserScopedState();
+        const refreshed = await fetch('/api/user/state', {
+          method: 'GET',
+          headers: buildHeaders(),
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        const rJson = await refreshed.json().catch(() => null);
+        if (refreshed.ok && rJson?.status === 'success' && rJson.data?.state) {
+          serverState = rJson.data.state as Record<string, string>;
         }
-
-        const existingLocalSnapshot = !switchingUser ? collectLocalSyncableState() : {};
-        const preserveMissingLocalKeys =
-          !switchingUser && (isRunningInHostBridgeIframe() || !isFreshDevice);
-
-        // Only wipe missing local keys on account switch or true fresh-device hydration
-        if (!preserveMissingLocalKeys) {
-          for (const k of Object.keys(existingLocalSnapshot)) {
-            if (!(k in serverState)) {
-              rawLocalRemove(k);
-            }
-          }
-        } else {
-          // Back up any local-only keys that were previously unsynced (e.g. smc_mtf_settings,
-          // market_news_lang_pref, masterfx_ai_chat_*, or offline changes) into the DB
-          for (const [k, v] of Object.entries(existingLocalSnapshot)) {
-            if (!(k in serverState) && isSyncableUserStateKey(k)) {
-              localOnlyToUpload[k] = v;
-            }
-          }
-        }
-
-        // Apply exact cloud snapshot for keys present on server
-        for (const [k, v] of Object.entries(serverState)) {
-          if (!isSyncableUserStateKey(k) || typeof v !== 'string') continue;
-          rawLocalSet(k, v);
-          if (SESSION_MIRROR_KEYS.has(k)) {
-            rawSessionSet(k, v);
-          }
-          hydratedCount += 1;
-        }
-
-        // Clear stale sessionStorage mirror keys if absent from server snapshot (when not preserving)
-        if (!preserveMissingLocalKeys) {
-          for (const sk of SESSION_MIRROR_KEYS) {
-            if (!(sk in serverState)) {
-              rawSessionRemove(sk);
-            }
-          }
-        }
-      } finally {
-        suppressCapture = false;
+      } catch {
+        // keep fetched serverState
       }
-
-      // Migrate/backup previously unsynced same-user local keys up to the database immediately
-      const uploadEntries = Object.entries(localOnlyToUpload);
-      if (uploadEntries.length > 0) {
-        for (const [k, v] of uploadEntries) {
-          dirtyRemovedSet.delete(k);
-          dirtySetMap.set(k, v);
-        }
-        void flushDirtyUserState();
-      }
-    } else if (!switchingUser) {
-      // First time this user uses cloud sync: back up existing local state immediately to DB
-      const localSnapshot = collectLocalSyncableState();
-      if (Object.keys(localSnapshot).length > 0) {
-        try {
-          const uploadRes = await fetch('/api/user/state', {
-            method: 'PUT',
-            headers: buildHeaders(),
-            credentials: 'include',
-            body: JSON.stringify({
-              state: localSnapshot,
-              mode: 'replace',
-            }),
-          });
-          if (uploadRes.ok) {
-            hydratedCount = Object.keys(localSnapshot).length;
-          } else {
-            for (const [k, v] of Object.entries(localSnapshot)) {
-              dirtySetMap.set(k, v);
-            }
-            scheduleRetry();
-          }
-        } catch {
-          for (const [k, v] of Object.entries(localSnapshot)) {
-            dirtySetMap.set(k, v);
-          }
-          scheduleRetry();
-        }
-      }
-    } else {
-      // Different user with empty server state: wipe previous user's local data
-      clearLocalUserScopedState();
     }
-  } else if (switchingUser) {
-    clearLocalUserScopedState();
-  }
 
-  suppressCapture = true;
-  try {
-    rawLocalSet(LAST_SYNCED_USER_KEY, userId);
-  } catch {
-    // ignore
-  } finally {
-    suppressCapture = false;
+    // Load exact cloud snapshot into RAM silently (no redundant re-uploads)
+    clearLocalUserScopedState();
+    for (const [k, v] of Object.entries(serverState)) {
+      if (!isSyncableUserStateKey(k) || typeof v !== 'string') continue;
+      appMemoryStore.setItemSilent(k, v);
+      if (SESSION_MIRROR_KEYS.has(k)) {
+        sessionMemoryStore.setItemSilent(skSafe(k), v);
+      }
+      hydratedCount += 1;
+    }
   }
 
   applyThemeFromStoredSettings();
@@ -779,20 +534,30 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
   try {
     window.dispatchEvent(
       new CustomEvent(USER_STATE_HYDRATED_EVENT, {
-        detail: { userId, hydratedCount, dbEngine, switchedUser: switchingUser },
+        detail: {
+          userId,
+          hydratedCount,
+          dbEngine: 'mysql',
+          switchedUser: switchingUser,
+          syncError: lastSyncError,
+        },
       })
     );
   } catch {
     // ignore
   }
 
-  return { hydratedCount, dbEngine };
+  return { hydratedCount, dbEngine: 'mysql', syncError: lastSyncError };
+}
+
+function skSafe(key: string): string {
+  return key;
 }
 
 export async function stopAndFlushUserStateOnLogout(): Promise<void> {
   const uid = activeUserId;
   clearRetryTimer();
-  if (uid && !serverDecryptBlocked) {
+  if (uid && !serverDecryptBlocked && (dirtySetMap.size > 0 || dirtyRemovedSet.size > 0)) {
     await Promise.race([
       flushDirtyUserState({ keepalive: true, userIdOverride: uid }),
       new Promise<void>((resolve) => setTimeout(resolve, 2200)),
@@ -800,6 +565,7 @@ export async function stopAndFlushUserStateOnLogout(): Promise<void> {
   }
   activeUserId = null;
   serverDecryptBlocked = false;
+  lastSyncError = null;
   retryAttempt = 0;
   if (flushTimer) {
     clearTimeout(flushTimer);
@@ -808,15 +574,21 @@ export async function stopAndFlushUserStateOnLogout(): Promise<void> {
   dirtySetMap.clear();
   dirtyRemovedSet.clear();
   clearLocalUserScopedState();
+  appMemoryStore.clearSilent();
+  sessionMemoryStore.clearSilent();
 }
 
 export function getActiveSyncedUserId(): string | null {
   return activeUserId;
 }
 
+export function getLastUserStateSyncError(): string | null {
+  return lastSyncError;
+}
+
 export function captureCurrentUserStateNow(): void {
   if (!activeUserId || serverDecryptBlocked) return;
-  const snap = collectLocalSyncableState();
+  const snap = collectCurrentSyncableSnapshot();
   for (const [k, v] of Object.entries(snap)) {
     dirtyRemovedSet.delete(k);
     dirtySetMap.set(k, v);

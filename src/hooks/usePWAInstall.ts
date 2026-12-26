@@ -1,3 +1,4 @@
+import { appMemoryStore, sessionMemoryStore } from '../services/appMemoryStore';
 import { useEffect, useState, useCallback } from 'react';
 import {
   getHostCapabilities,
@@ -53,7 +54,7 @@ export function checkIsAppInstalled(): boolean {
       // If user is in browser, never block with old stale flags (skip cleanup inside bridged server iframe)
       if (!isRunningInHostBridgeIframe()) {
         try {
-          localStorage.removeItem('masterfx_pwa_installed');
+          appMemoryStore.removeItem('masterfx_pwa_installed');
         } catch {}
       }
       return false;
@@ -123,9 +124,9 @@ export function usePWAInstall() {
       setDeferredPrompt(null);
       setIsModalOpen(false);
       try {
-        localStorage.setItem('masterfx_pwa_installed', 'true');
-        localStorage.setItem('pwa_apk_downloaded', 'true');
-        sessionStorage.setItem(STORAGE_KEY_SESSION_DISMISSED, 'true');
+        appMemoryStore.setItem('masterfx_pwa_installed', 'true');
+        appMemoryStore.setItem('pwa_apk_downloaded', 'true');
+        sessionMemoryStore.setItem(STORAGE_KEY_SESSION_DISMISSED, 'true');
       } catch {}
     };
 
@@ -156,7 +157,7 @@ export function usePWAInstall() {
     // Auto-popup bottom drawer for web browser users
     // Pops up after 1500ms if app is not installed and not dismissed this session (suppressed inside host-bridged iframe)
     const isCurrentlyStandalone = checkIsAppInstalled();
-    const sessionDismissed = sessionStorage.getItem(STORAGE_KEY_SESSION_DISMISSED) === 'true';
+    const sessionDismissed = sessionMemoryStore.getItem(STORAGE_KEY_SESSION_DISMISSED) === 'true';
     let autoPopupTimer: any = null;
 
     if (!isRunningInHostBridgeIframe() && !isCurrentlyStandalone && !sessionDismissed) {
@@ -182,8 +183,8 @@ export function usePWAInstall() {
       try {
         return (
           checkIsAppInstalled() ||
-          localStorage.getItem('masterfx_pwa_installed') === 'true' ||
-          localStorage.getItem('pwa_apk_downloaded') === 'true'
+          appMemoryStore.getItem('masterfx_pwa_installed') === 'true' ||
+          appMemoryStore.getItem('pwa_apk_downloaded') === 'true'
         );
       } catch {
         return false;
@@ -320,8 +321,8 @@ export function usePWAInstall() {
         setDeferredPrompt(null);
         setIsModalOpen(false);
         try {
-          localStorage.setItem('masterfx_pwa_installed', 'true');
-          localStorage.setItem('pwa_apk_downloaded', 'true');
+          appMemoryStore.setItem('masterfx_pwa_installed', 'true');
+          appMemoryStore.setItem('pwa_apk_downloaded', 'true');
         } catch {}
         return true;
       } else {
@@ -402,7 +403,7 @@ export function usePWAInstall() {
     // Only close the modal dialog. NEVER mark the app as installed!
     setIsModalOpen(false);
     try {
-      sessionStorage.setItem(STORAGE_KEY_SESSION_DISMISSED, 'true');
+      sessionMemoryStore.setItem(STORAGE_KEY_SESSION_DISMISSED, 'true');
     } catch {}
   }, []);
 

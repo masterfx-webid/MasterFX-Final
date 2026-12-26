@@ -129,6 +129,19 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     CONSTRAINT fk_mfx_user_state_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
+  `CREATE TABLE IF NOT EXISTS mfx_social_links (
+    id VARCHAR(64) NOT NULL PRIMARY KEY,
+    platform VARCHAR(40) NOT NULL DEFAULT 'website',
+    title VARCHAR(120) NOT NULL,
+    description VARCHAR(500) NOT NULL DEFAULT '',
+    url VARCHAR(500) NOT NULL,
+    is_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    sort_order INT NOT NULL DEFAULT 0,
+    badge VARCHAR(40) NULL,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_mfx_social_links_order (sort_order, is_enabled)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
   `CREATE TABLE IF NOT EXISTS mfx_vps_shop_orders (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
     user_id VARCHAR(64) NOT NULL,
@@ -158,6 +171,7 @@ const CORE_TABLE_NAMES = [
   'mfx_chat_signal_states',
   'mfx_chat_deleted_keys',
   'mfx_user_state',
+  'mfx_social_links',
   'mfx_vps_shop_orders',
 ] as const;
 
@@ -950,6 +964,89 @@ export async function runMysqlOperation<T>(
   return { usedMysql: false };
 }
 
+export class MysqlUnavailableError extends Error {
+  public readonly statusCode = 503;
+  public readonly code = 'MYSQL_UNAVAILABLE';
+  public readonly configured: boolean;
+
+  constructor(message?: string, configured = false) {
+    super(
+      message ||
+        (configured
+          ? 'Koneksi ke database MySQL MantaHost gagal atau terputus. Tidak ada data yang disimpan ke penyimpanan lokal.'
+          : 'Database MySQL MantaHost belum dikonfigurasi. Atur MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD (atau MYSQL_URL) di environment server.')
+    );
+    this.name = 'MysqlUnavailableError';
+    this.configured = configured;
+  }
+}
+
+export function isMysqlUnavailableError(err: unknown): err is MysqlUnavailableError {
+  return (
+    err instanceof MysqlUnavailableError ||
+    (Boolean(err) && typeof err === 'object' && (err as any).code === 'MYSQL_UNAVAILABLE')
+  );
+}
+
+/**
+ * Strictly requires an active MySQL MantaHost pool.
+ * Never falls back to local JSON files, SQLite, or KV.
+ */
+export async function requireMysqlPool(env?: Env): Promise<any> {
+  const cfg = resolveMysqlConfig(env);
+  if (!cfg.configured) {
+    throw new MysqlUnavailableError(undefined, false);
+  }
+  const pool = await getMysqlPool(env);
+  if (!pool) {
+    const detail = lastMysqlError ? ` Detail: ${lastMysqlError}` : '';
+    throw new MysqlUnavailableError(
+      `Database MySQL MantaHost tidak dapat dijangkau.${detail} Data tidak disimpan ke penyimpanan lokal.`,
+      true
+    );
+  }
+  return pool;
+}
+
+/**
+ * Executes a callback inside a MySQL transaction (BEGIN / COMMIT / ROLLBACK).
+ */
+export async function runMysqlTransaction<T>(
+  env: Env | undefined,
+  fn: (conn: any) => Promise<T>
+): Promise<T> {
+  const pool = await requireMysqlPool(env);
+  const conn = typeof pool.getConnection === 'function' ? await pool.getConnection() : pool;
+  const hasDedicatedConn = conn !== pool && typeof conn.release === 'function';
+  try {
+    if (typeof conn.beginTransaction === 'function') {
+      await conn.beginTransaction();
+    }
+    const result = await fn(conn);
+    if (typeof conn.commit === 'function') {
+      await conn.commit();
+    }
+    return result;
+  } catch (err) {
+    if (typeof conn.rollback === 'function') {
+      try {
+        await conn.rollback();
+      } catch {
+        // ignore rollback failure
+      }
+    }
+    throw err;
+  } finally {
+    if (hasDedicatedConn) {
+      try {
+        conn.release();
+      } catch {
+        // ignore release failure
+      }
+    }
+  }
+}
+
 export async function ensureMysqlSchema(pool: any): Promise<void> {
   // Zero-data-loss atomic rename of legacy community tables to chat tables before DDL creation
   try {
@@ -1197,6 +1294,14 @@ function normalizeParsedFallbackState(parsed: any): LocalFallbackState {
 let lastKvLoadAt = 0;
 
 export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> {
+  const cfg = resolveMysqlConfig(env);
+  throw new MysqlUnavailableError(
+    cfg.configured
+      ? `Database MySQL MantaHost tidak dapat dijangkau${lastMysqlError ? ` (${lastMysqlError})` : ''}. Penyimpanan lokal (app-platform-db.json) telah dinonaktifkan.`
+      : 'Database MySQL MantaHost belum dikonfigurasi (MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, MYSQL_PASSWORD). Penyimpanan lokal (app-platform-db.json) telah dinonaktifkan.',
+    cfg.configured
+  );
+  // Dead legacy code retained below only for reference during audit
   const kv = getAuthKv(env);
   if (fallbackLoaded && fallbackState && (!kv || Date.now() - lastKvLoadAt < 4_000)) {
     return fallbackState;
@@ -1236,6 +1341,13 @@ export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> 
 }
 
 export async function saveFallbackState(env?: Env): Promise<void> {
+  const cfg = resolveMysqlConfig(env);
+  throw new MysqlUnavailableError(
+    cfg.configured
+      ? 'Gagal menyimpan data: koneksi ke database MySQL MantaHost terputus. Penyimpanan lokal telah dinonaktifkan.'
+      : 'Gagal menyimpan data: database MySQL MantaHost belum dikonfigurasi. Penyimpanan lokal telah dinonaktifkan.',
+    cfg.configured
+  );
   if (!fallbackState) return;
   if (isNodeRuntime()) {
     try {
@@ -1268,19 +1380,30 @@ export async function saveFallbackState(env?: Env): Promise<void> {
 }
 
 export async function getDatabaseHealthSummary(env?: Env): Promise<{
-  engine: 'mysql' | 'local-fallback';
+  engine: 'mysql';
   configured: boolean;
   connected: boolean;
+  error?: string | null;
 }> {
   const cfg = resolveMysqlConfig(env);
   if (!cfg.configured) {
-    return { engine: 'local-fallback', configured: false, connected: false };
+    return {
+      engine: 'mysql',
+      configured: false,
+      connected: false,
+      error: 'MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD belum dikonfigurasi.',
+    };
   }
   const activePool = await getMysqlPool(env);
   if (activePool && mysqlAvailable) {
-    return { engine: 'mysql', configured: true, connected: true };
+    return { engine: 'mysql', configured: true, connected: true, error: null };
   }
-  return { engine: 'local-fallback', configured: true, connected: false };
+  return {
+    engine: 'mysql',
+    configured: true,
+    connected: false,
+    error: lastMysqlError || 'Gagal terhubung ke server MySQL MantaHost.',
+  };
 }
 
 async function fetchMysqlTableCounts(
@@ -1360,9 +1483,8 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
     }
   }
 
-  const state = await loadFallbackState(env);
   return {
-    engine: 'local-fallback',
+    engine: 'mysql',
     configured: cfg.configured,
     connected: false,
     hostMasked: cfg.host ? maskHost(cfg.host) : null,
@@ -1371,15 +1493,12 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
     sslMode: cfg.sslMode,
     serverVersion: null,
     latencyMs: null,
-    lastError: lastMysqlError,
+    lastError:
+      lastMysqlError ||
+      (cfg.configured
+        ? 'Tidak dapat terhubung ke server MySQL MantaHost.'
+        : 'Variabel environment MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD belum dikonfigurasi.'),
     lastCheckedAt: lastMysqlCheckedAt,
-    tables: [
-      { name: 'mfx_users', rowCount: state.users.length },
-      { name: 'mfx_sessions', rowCount: state.sessions.length },
-      { name: 'mfx_app_settings', rowCount: 1 },
-      { name: 'mfx_announcements', rowCount: state.announcements.length },
-      { name: 'mfx_audit_logs', rowCount: state.auditLogs.length },
-      { name: 'mfx_user_state', rowCount: Object.keys(state.userStates || {}).length },
-    ],
+    tables: CORE_TABLE_NAMES.map((name) => ({ name, rowCount: 0 })),
   };
 }

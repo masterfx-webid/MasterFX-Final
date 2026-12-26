@@ -1,7 +1,8 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
+import { isMysqlUnavailableError } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
-import { getUserState, saveUserState } from '../services/userStateService';
+import { getUserState, migrateUserState, saveUserState } from '../services/userStateService';
 
 function stateJson(req: Request, data: unknown, status = 200): Response {
   const headers = new Headers(
@@ -12,8 +13,8 @@ function stateJson(req: Request, data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers });
 }
 
-function stateError(req: Request, message: string, status = 400): Response {
-  return stateJson(req, { status: 'error', message }, status);
+function stateError(req: Request, message: string, status = 400, code?: string): Response {
+  return stateJson(req, { status: 'error', message, ...(code ? { code } : {}) }, status);
 }
 
 // GET /api/user/state
@@ -21,7 +22,12 @@ export async function handleGetUserState(req: Request, env?: Env): Promise<Respo
   const result = await getAuthenticatedUserDetailed(req, env);
   if (!result.auth) {
     if (result.transientError) {
-      return stateError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+      return stateError(
+        req,
+        'Koneksi ke database MySQL MantaHost sedang terputus. Silakan coba lagi sebentar.',
+        503,
+        'MYSQL_UNAVAILABLE'
+      );
     }
     return stateError(req, 'Silakan masuk terlebih dahulu untuk memuat pengaturan akun.', 401);
   }
@@ -33,8 +39,11 @@ export async function handleGetUserState(req: Request, env?: Env): Promise<Respo
       data: record,
     });
   } catch (err: any) {
+    if (isMysqlUnavailableError(err)) {
+      return stateError(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    }
     console.error('[UserState] Failed to load user state:', err);
-    return stateError(req, 'Gagal memuat pengaturan akun dari database.', 503);
+    return stateError(req, 'Gagal memuat pengaturan akun dari database MySQL MantaHost.', 503, 'MYSQL_UNAVAILABLE');
   }
 }
 
@@ -43,7 +52,12 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
   const result = await getAuthenticatedUserDetailed(req, env);
   if (!result.auth) {
     if (result.transientError) {
-      return stateError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
+      return stateError(
+        req,
+        'Koneksi ke database MySQL MantaHost sedang terputus. Silakan coba lagi sebentar.',
+        503,
+        'MYSQL_UNAVAILABLE'
+      );
     }
     return stateError(req, 'Silakan masuk terlebih dahulu untuk menyimpan pengaturan akun.', 401);
   }
@@ -51,14 +65,12 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
   if (!isTrustedMutationRequest(req, auth.source)) {
     return stateError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
   }
-
   let body: any;
   try {
     body = await req.json();
   } catch {
     return stateError(req, 'Format data state tidak valid.', 400);
   }
-
   const patch = body?.state && typeof body.state === 'object' && !Array.isArray(body.state)
     ? (body.state as Record<string, string>)
     : {};
@@ -83,11 +95,60 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
       },
     });
   } catch (err: any) {
+    if (isMysqlUnavailableError(err)) {
+      return stateError(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    }
     const msg = typeof err?.message === 'string' ? err.message : '';
     if (msg.includes('kunci enkripsi')) {
       return stateError(req, msg, 409);
     }
     console.error('[UserState] Failed to save user state:', err);
-    return stateError(req, 'Gagal menyimpan pengaturan akun ke database.', 500);
+    return stateError(req, 'Gagal menyimpan pengaturan akun ke database MySQL MantaHost.', 500);
+  }
+}
+
+// POST /api/user/state/migrate (one-time verified migration of legacy browser keys into MySQL)
+export async function handleMigrateUserState(req: Request, env?: Env): Promise<Response> {
+  const result = await getAuthenticatedUserDetailed(req, env);
+  if (!result.auth) {
+    if (result.transientError) {
+      return stateError(
+        req,
+        'Koneksi ke database MySQL MantaHost sedang terputus. Migrasi ditunda agar data lama tetap aman.',
+        503,
+        'MYSQL_UNAVAILABLE'
+      );
+    }
+    return stateError(req, 'Silakan masuk terlebih dahulu untuk memigrasikan data lama.', 401);
+  }
+  const auth = result.auth;
+  if (!isTrustedMutationRequest(req, auth.source)) {
+    return stateError(req, 'Permintaan lintas origin tidak diizinkan.', 403);
+  }
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return stateError(req, 'Format data migrasi tidak valid.', 400);
+  }
+  const legacyState =
+    body?.state && typeof body.state === 'object' && !Array.isArray(body.state)
+      ? (body.state as Record<string, string>)
+      : null;
+  if (!legacyState) {
+    return stateError(req, 'Payload migrasi harus menyertakan objek state.', 400);
+  }
+  try {
+    const migrated = await migrateUserState(env, auth.user.id, legacyState);
+    return stateJson(req, {
+      status: 'success',
+      data: migrated,
+    });
+  } catch (err: any) {
+    if (isMysqlUnavailableError(err)) {
+      return stateError(req, err.message, 503, 'MYSQL_UNAVAILABLE');
+    }
+    console.error('[UserState] Migration failed:', err);
+    return stateError(req, err?.message || 'Gagal memigrasikan data lama ke MySQL MantaHost.', 500);
   }
 }

@@ -5,7 +5,7 @@ import {
   getNodeBuiltin,
   isNodeRuntime,
 } from '../utils';
-import { ensureMysqlSchema, getMysqlPool } from '../db/mysqlClient';
+import { ensureMysqlSchema, getMysqlPool, MysqlUnavailableError } from '../db/mysqlClient';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
 import {
   getAuthenticatedUserDetailed,
@@ -411,6 +411,10 @@ async function loadDb(env?: Env): Promise<CommunityDb> {
 }
 
 async function saveDb(db: CommunityDb, env?: Env): Promise<void> {
+  throw new MysqlUnavailableError(
+    'Penyimpanan komunitas lokal (community_rooms.json / KV) dinonaktifkan. Pastikan koneksi database MySQL MantaHost aktif.',
+    false
+  );
   communityMemoryStore = db;
   communityKvLoadedAtMs = Date.now();
 
@@ -1295,7 +1299,7 @@ export async function handleGetCommunityMessages(
   return communityJson(req, {
     status: 'success',
     room: roomId,
-    dbEngine: pool ? 'mysql' : 'local-fallback',
+    dbEngine: 'mysql',
     serverTimeMs: Date.now(),
     messages: visibleMessages,
     signalStates: room.signalStates,
@@ -1522,7 +1526,7 @@ export async function handlePostCommunityMessage(
 
     return communityJson(req, {
       status: 'success',
-      dbEngine: pool ? 'mysql' : 'local-fallback',
+      dbEngine: 'mysql',
       serverTimeMs,
       message: persistedMsg,
     });
@@ -2003,7 +2007,7 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
 
       return communityJson(req, {
         status: 'success',
-        dbEngine: pool ? 'mysql' : 'local-fallback',
+        dbEngine: 'mysql',
         room: roomId,
         deletedKeys: uniqueCleared,
         allDeletedKeys: room.deletedKeys,
@@ -2062,7 +2066,7 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
 
     return communityJson(req, {
       status: 'success',
-      dbEngine: pool ? 'mysql' : 'local-fallback',
+      dbEngine: 'mysql',
       room: roomId,
       deletedKeys: uniqueRemoved,
       allDeletedKeys: room.deletedKeys,

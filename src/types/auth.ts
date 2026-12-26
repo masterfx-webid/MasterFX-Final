@@ -121,7 +121,7 @@ export interface AdminSessionRow {
 }
 
 export interface DatabaseStatusInfo {
-  engine: 'mysql' | 'local-fallback';
+  engine: 'mysql';
   configured: boolean;
   connected: boolean;
   hostMasked: string | null;

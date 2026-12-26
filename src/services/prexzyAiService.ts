@@ -1,3 +1,4 @@
+import { appMemoryStore } from './appMemoryStore';
 import {
   Candle,
   SymbolInfo,
@@ -1470,8 +1471,8 @@ export class PrexzyAiService {
       try {
         if (typeof window !== 'undefined') {
           const stored =
-            localStorage.getItem('economic_calendar_events_v4') ||
-            localStorage.getItem('economic_calendar_events_v3');
+            appMemoryStore.getItem('economic_calendar_events_v4') ||
+            appMemoryStore.getItem('economic_calendar_events_v3');
           if (stored) {
             const parsed = JSON.parse(stored);
             if (Array.isArray(parsed) && parsed.length > 0) rawEvents = parsed;
@@ -1700,7 +1701,7 @@ export class PrexzyAiService {
     if (!rawHeadlines || rawHeadlines.length === 0) {
       try {
         if (typeof window !== 'undefined') {
-          const stored = localStorage.getItem(`market_news_cache_v18_id_${currentSymbol.code}`) || localStorage.getItem(`market_news_cache_v18_id_XAUUSD`);
+          const stored = appMemoryStore.getItem(`market_news_cache_v18_id_${currentSymbol.code}`) || appMemoryStore.getItem(`market_news_cache_v18_id_XAUUSD`);
           if (stored) {
             const parsed = JSON.parse(stored);
             if (Array.isArray(parsed) && parsed.length > 0) {

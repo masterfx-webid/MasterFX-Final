@@ -1,3 +1,4 @@
+import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence, MotionConfig, useReducedMotion } from 'motion/react';
 import {
@@ -176,8 +177,8 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
   const handleFinish = useCallback(() => {
     triggerHaptic();
     try {
-      localStorage.setItem('masterfx_pwa_onboarding_completed', 'true');
-      localStorage.setItem('masterfx_pwa_launched_once', 'true');
+      appMemoryStore.setItem('masterfx_pwa_onboarding_completed', 'true');
+      appMemoryStore.setItem('masterfx_pwa_launched_once', 'true');
     } catch {
       // ignore
     }
@@ -187,8 +188,8 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
   const handleSkipTour = useCallback(() => {
     triggerHaptic();
     try {
-      localStorage.setItem('masterfx_pwa_onboarding_completed', 'true');
-      localStorage.setItem('masterfx_pwa_launched_once', 'true');
+      appMemoryStore.setItem('masterfx_pwa_onboarding_completed', 'true');
+      appMemoryStore.setItem('masterfx_pwa_launched_once', 'true');
     } catch {
       // ignore
     }

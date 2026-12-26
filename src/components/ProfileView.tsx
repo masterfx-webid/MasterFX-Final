@@ -1,3 +1,4 @@
+import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
@@ -46,7 +47,7 @@ const DEFAULT_PREFS: UserPreferences = {
 function loadUserPreferences(): UserPreferences {
   if (typeof window === 'undefined') return DEFAULT_PREFS;
   try {
-    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    const raw = appMemoryStore.getItem(PREFS_STORAGE_KEY);
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw);
     return {
@@ -150,7 +151,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setPrefs((prev) => {
       const next = { ...prev, [key]: value };
       try {
-        window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+        appMemoryStore.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
       } catch {
         // ignore quota errors
       }

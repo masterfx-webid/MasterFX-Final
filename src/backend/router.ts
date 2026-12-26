@@ -5,7 +5,7 @@ import {
   jsonResponse,
   errorResponse,
 } from './utils';
-import { isTransientMysqlError, runWithMysqlRequestScope } from './db/mysqlClient';
+import { isMysqlUnavailableError, isTransientMysqlError, runWithMysqlRequestScope } from './db/mysqlClient';
 
 import {
   handleBiquoteOhlc,
@@ -158,6 +158,7 @@ import {
 } from './routes/auth';
 import {
   handleGetUserState,
+  handleMigrateUserState,
   handleSaveUserState,
 } from './routes/userState';
 import {
@@ -187,11 +188,29 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     try {
       return await routeRequestInner(req, env, ctx);
     } catch (err) {
+      if (isMysqlUnavailableError(err)) {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            code: 'MYSQL_UNAVAILABLE',
+            message: err.message,
+          }),
+          {
+            status: 503,
+            headers: new Headers(
+              corsHeadersForRequest(req, 'application/json; charset=utf-8', {
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+              })
+            ),
+          }
+        );
+      }
       if (isTransientMysqlError(err)) {
         return new Response(
           JSON.stringify({
             status: 'error',
-            message: 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+            code: 'MYSQL_UNAVAILABLE',
+            message: 'Koneksi database MySQL MantaHost sedang dipulihkan. Silakan coba lagi sebentar.',
           }),
           {
             status: 503,
@@ -291,6 +310,9 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   if (pathname === '/api/user/state' && method === 'GET') {
     return handleGetUserState(req, env);
   }
+  if (pathname === '/api/user/state/migrate' && method === 'POST') {
+    return handleMigrateUserState(req, env);
+  }
   if (
     (pathname === '/api/user/state' && (method === 'PUT' || method === 'POST' || method === 'PATCH')) ||
     (pathname === '/api/user/state/flush' && method === 'POST')
@@ -371,27 +393,27 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleAdminUpdatePayqrisSupport(req, env, invoiceId);
   }
 
-  // MasterFX Official Social Links Management
+  // MasterFX Official Social Links Management (MySQL MantaHost mfx_social_links)
   if (pathname === '/api/social-links' && method === 'GET') {
-    return handleGetSocialLinks(req);
+    return handleGetSocialLinks(req, env);
   }
   if (pathname === '/api/social-links' && method === 'PUT') {
-    return handleUpdateSocialLinks(req);
+    return handleUpdateSocialLinks(req, env);
   }
   if (pathname === '/api/social-links' && method === 'POST') {
-    return handleCreateSocialLink(req);
+    return handleCreateSocialLink(req, env);
   }
   if (pathname === '/api/social-links/reset' && method === 'POST') {
-    return handleResetSocialLinks(req);
+    return handleResetSocialLinks(req, env);
   }
   if (pathname.startsWith('/api/social-links/') && pathname.endsWith('/toggle') && method === 'POST') {
-    return handleToggleSocialLink(req, url);
+    return handleToggleSocialLink(req, url, env);
   }
   if (pathname.startsWith('/api/social-links/') && (method === 'PATCH' || method === 'PUT')) {
-    return handlePatchSocialLink(req, url);
+    return handlePatchSocialLink(req, url, env);
   }
   if (pathname.startsWith('/api/social-links/') && method === 'DELETE') {
-    return handleDeleteSocialLink(req, url);
+    return handleDeleteSocialLink(req, url, env);
   }
 
   // MasterFX Chat Persistence & Permanent Deletion

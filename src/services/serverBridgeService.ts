@@ -1,3 +1,4 @@
+import { appMemoryStore, sessionMemoryStore } from './appMemoryStore';
 import {
   collectRightEdgeObstructions,
   type RightEdgeObstructionBand,
@@ -135,7 +136,7 @@ function readLocalDeletedSetForChannel(channelId: string): Set<string> {
   const out = new Set<string>();
   if (typeof window === 'undefined' || !channelId) return out;
   try {
-    const raw = localStorage.getItem(`${COMMUNITY_DELETED_MSG_PREFIX}${channelId}`);
+    const raw = appMemoryStore.getItem(`${COMMUNITY_DELETED_MSG_PREFIX}${channelId}`);
     if (!raw) return out;
     const arr = JSON.parse(raw);
     if (Array.isArray(arr)) {
@@ -180,7 +181,7 @@ function compactCommunityMessagesJson(rawJson: string, maxLen: number): string |
 }
 
 /**
- * Smart conflict-free merger for Community chat & read-cursor localStorage keys
+ * Smart conflict-free merger for Community chat & read-cursor appMemoryStore keys
  * so switching servers never overwrites newer messages, tombstones, signal states, or read cursors.
  */
 export function mergeBridgeStorageValue(
@@ -332,7 +333,7 @@ export function isTrustedMasterFxOrigin(origin: string): boolean {
       return true;
     }
     const storedHostOrigin =
-      typeof window !== 'undefined' ? sessionStorage.getItem(SS_HOST_BRIDGE_ORIGIN_KEY) : null;
+      typeof window !== 'undefined' ? sessionMemoryStore.getItem(SS_HOST_BRIDGE_ORIGIN_KEY) : null;
     if (storedHostOrigin && parsed.origin === storedHostOrigin) {
       return true;
     }
@@ -347,16 +348,16 @@ export function isRunningInHostBridgeIframe(): boolean {
   try {
     const params = new URLSearchParams(window.location.search);
     if (params.get('mfx_host_bridge') === '1') {
-      sessionStorage.setItem(SS_HOST_BRIDGE_ACTIVE_KEY, '1');
+      sessionMemoryStore.setItem(SS_HOST_BRIDGE_ACTIVE_KEY, '1');
       const srvParam = params.get('mfx_server');
-      if (srvParam) sessionStorage.setItem(SS_HOST_BRIDGE_SERVER_KEY, srvParam);
+      if (srvParam) sessionMemoryStore.setItem(SS_HOST_BRIDGE_SERVER_KEY, srvParam);
       const originParam = params.get('mfx_host_origin');
-      if (originParam) sessionStorage.setItem(SS_HOST_BRIDGE_ORIGIN_KEY, originParam);
+      if (originParam) sessionMemoryStore.setItem(SS_HOST_BRIDGE_ORIGIN_KEY, originParam);
       const pwaParam = params.get('source') === 'pwa' || params.get('mfx_pwa') === '1';
-      sessionStorage.setItem(SS_HOST_BRIDGE_PWA_KEY, pwaParam ? '1' : '0');
+      sessionMemoryStore.setItem(SS_HOST_BRIDGE_PWA_KEY, pwaParam ? '1' : '0');
       return true;
     }
-    return sessionStorage.getItem(SS_HOST_BRIDGE_ACTIVE_KEY) === '1';
+    return sessionMemoryStore.getItem(SS_HOST_BRIDGE_ACTIVE_KEY) === '1';
   } catch {
     return false;
   }
@@ -366,7 +367,7 @@ export function getHostBridgeServerId(): string | null {
   if (typeof window === 'undefined') return null;
   try {
     const params = new URLSearchParams(window.location.search);
-    return params.get('mfx_server') || sessionStorage.getItem(SS_HOST_BRIDGE_SERVER_KEY);
+    return params.get('mfx_server') || sessionMemoryStore.getItem(SS_HOST_BRIDGE_SERVER_KEY);
   } catch {
     return null;
   }
@@ -376,7 +377,7 @@ let activeIframeServerState: MasterFxServerItem | null = (() => {
   if (typeof window === 'undefined') return null;
   if (isRunningInHostBridgeIframe()) return null;
   try {
-    const raw = localStorage.getItem(LS_ACTIVE_SERVER_IFRAME_KEY);
+    const raw = appMemoryStore.getItem(LS_ACTIVE_SERVER_IFRAME_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { id?: string } | null;
     if (!parsed?.id) return null;
@@ -475,7 +476,7 @@ export function getCurrentBridgeServerId(): string | null {
   if (typeof window === 'undefined') return activeIframeServerState?.id ?? null;
   if (isRunningInHostBridgeIframe()) {
     try {
-      const sid = sessionStorage.getItem(SS_HOST_BRIDGE_SERVER_KEY);
+      const sid = sessionMemoryStore.getItem(SS_HOST_BRIDGE_SERVER_KEY);
       if (sid && MASTERFX_SERVERS.some((s) => s.id === sid)) return sid;
     } catch {
       // ignore
@@ -523,12 +524,12 @@ export function setActiveIframeServer(server: MasterFxServerItem | null): void {
   if (typeof window !== 'undefined') {
     try {
       if (server) {
-        localStorage.setItem(
+        appMemoryStore.setItem(
           LS_ACTIVE_SERVER_IFRAME_KEY,
           JSON.stringify({ id: server.id, host: server.host, selectedAtMs: Date.now() })
         );
       } else {
-        localStorage.removeItem(LS_ACTIVE_SERVER_IFRAME_KEY);
+        appMemoryStore.removeItem(LS_ACTIVE_SERVER_IFRAME_KEY);
       }
     } catch {
       // ignore storage errors
@@ -634,10 +635,10 @@ export function collectBrowserBridgeSnapshot(pushStatus?: {
 
   if (typeof window !== 'undefined') {
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
+      for (let i = 0; i < appMemoryStore.length; i++) {
+        const key = appMemoryStore.key(i);
         if (!key || !isSyncableStorageKey(key)) continue;
-        const val = localStorage.getItem(key);
+        const val = appMemoryStore.getItem(key);
         if (typeof val !== 'string') continue;
         if (key.startsWith(COMMUNITY_MSG_CACHE_PREFIX)) {
           const compacted = compactCommunityMessagesJson(val, COMMUNITY_MSG_MAX_SYNC_VALUE_LEN);
@@ -653,10 +654,10 @@ export function collectBrowserBridgeSnapshot(pushStatus?: {
     }
 
     try {
-      for (let i = 0; i < sessionStorage.length; i++) {
-        const key = sessionStorage.key(i);
+      for (let i = 0; i < sessionMemoryStore.length; i++) {
+        const key = sessionMemoryStore.key(i);
         if (!key || !isSyncableStorageKey(key)) continue;
-        const val = sessionStorage.getItem(key);
+        const val = sessionMemoryStore.getItem(key);
         if (typeof val === 'string' && val.length <= 120_000) {
           session[key] = val;
         }
@@ -686,8 +687,8 @@ export function collectBrowserBridgeSnapshot(pushStatus?: {
 
 let currentHostCapabilities: HostBridgeCapabilities | null = (() => {
   if (typeof window === 'undefined' || !isRunningInHostBridgeIframe()) return null;
-  const hostOrigin = sessionStorage.getItem(SS_HOST_BRIDGE_ORIGIN_KEY) || '';
-  const isPwa = sessionStorage.getItem(SS_HOST_BRIDGE_PWA_KEY) === '1';
+  const hostOrigin = sessionMemoryStore.getItem(SS_HOST_BRIDGE_ORIGIN_KEY) || '';
+  const isPwa = sessionMemoryStore.getItem(SS_HOST_BRIDGE_PWA_KEY) === '1';
   return {
     hostOrigin,
     isStandalonePwa: isPwa,
@@ -708,8 +709,8 @@ function setHostCapabilities(caps: HostBridgeCapabilities | null) {
   currentHostCapabilities = caps;
   if (caps && typeof window !== 'undefined') {
     try {
-      if (caps.hostOrigin) sessionStorage.setItem(SS_HOST_BRIDGE_ORIGIN_KEY, caps.hostOrigin);
-      sessionStorage.setItem(SS_HOST_BRIDGE_PWA_KEY, caps.isStandalonePwa ? '1' : '0');
+      if (caps.hostOrigin) sessionMemoryStore.setItem(SS_HOST_BRIDGE_ORIGIN_KEY, caps.hostOrigin);
+      sessionMemoryStore.setItem(SS_HOST_BRIDGE_PWA_KEY, caps.isStandalonePwa ? '1' : '0');
     } catch {
       // ignore
     }
@@ -805,9 +806,7 @@ export function installHostStorageBridge(): void {
   if (isRunningInHostBridgeIframe()) return;
   hostBridgeInstalled = true;
 
-  const origGetItem = Storage.prototype.getItem;
-  const origSetItem = Storage.prototype.setItem;
-  const origRemoveItem = Storage.prototype.removeItem;
+
 
   const emitHostUpdate = (
     storageKind: 'local' | 'session',
@@ -822,22 +821,11 @@ export function installHostStorageBridge(): void {
     }
   };
 
-  Storage.prototype.setItem = function patchedHostSetItem(key: string, value: string) {
-    const nextStr = String(value);
-    const shouldCheck = !isApplyingBridgeSync && isSyncableStorageKey(key);
-    const prevStr = shouldCheck ? origGetItem.call(this, key) : null;
-    origSetItem.call(this, key, value);
-    if (!shouldCheck || prevStr === nextStr) return;
-    const storageKind: 'local' | 'session' | null =
-      this === window.sessionStorage
-        ? 'session'
-        : this === window.localStorage
-          ? 'local'
-          : null;
-    if (!storageKind) return;
-    try {
-      let outboundValue = nextStr;
-      if (storageKind === 'local' && key.startsWith(COMMUNITY_MSG_CACHE_PREFIX)) {
+  appMemoryStore.subscribe((event) => {
+    if (isApplyingBridgeSync) return;
+    if (event.type === 'set' && isSyncableStorageKey(event.key)) {
+      let outboundValue = event.value;
+      if (event.key.startsWith(COMMUNITY_MSG_CACHE_PREFIX)) {
         const compacted = compactCommunityMessagesJson(
           outboundValue,
           COMMUNITY_MSG_MAX_SYNC_VALUE_LEN
@@ -845,30 +833,19 @@ export function installHostStorageBridge(): void {
         if (compacted === null) return;
         outboundValue = compacted;
       }
-      emitHostUpdate(storageKind, key, outboundValue, true);
-    } catch {
-      // ignore
+      emitHostUpdate('local', event.key, outboundValue, true);
+    } else if (event.type === 'remove' && isSyncableStorageKey(event.key)) {
+      emitHostUpdate('local', event.key, null, true);
     }
-  };
-
-  Storage.prototype.removeItem = function patchedHostRemoveItem(key: string) {
-    const shouldCheck = !isApplyingBridgeSync && isSyncableStorageKey(key);
-    const existed = shouldCheck ? origGetItem.call(this, key) !== null : false;
-    origRemoveItem.call(this, key);
-    if (!shouldCheck || !existed) return;
-    const storageKind: 'local' | 'session' | null =
-      this === window.sessionStorage
-        ? 'session'
-        : this === window.localStorage
-          ? 'local'
-          : null;
-    if (!storageKind) return;
-    try {
-      emitHostUpdate(storageKind, key, null, true);
-    } catch {
-      // ignore
+  });
+  sessionMemoryStore.subscribe((event) => {
+    if (isApplyingBridgeSync) return;
+    if (event.type === 'set' && isSyncableStorageKey(event.key)) {
+      emitHostUpdate('session', event.key, event.value, true);
+    } else if (event.type === 'remove' && isSyncableStorageKey(event.key)) {
+      emitHostUpdate('session', event.key, null, true);
     }
-  };
+  });
 
   const applyExternalTabUpdate = (
     storageKind: 'local' | 'session',
@@ -878,7 +855,7 @@ export function installHostStorageBridge(): void {
   ) => {
     if (!isSyncableStorageKey(key)) return;
     const storageObj =
-      storageKind === 'session' ? window.sessionStorage : window.localStorage;
+      storageKind === 'session' ? sessionMemoryStore : appMemoryStore;
     let changed = false;
     let finalValue: string | null = rawValue;
 
@@ -916,17 +893,7 @@ export function installHostStorageBridge(): void {
     }
   };
 
-  window.addEventListener('storage', (event: StorageEvent) => {
-    if (!event.key || !isSyncableStorageKey(event.key)) return;
-    const storageKind: 'local' | 'session' | null =
-      event.storageArea === window.sessionStorage
-        ? 'session'
-        : event.storageArea === window.localStorage
-          ? 'local'
-          : null;
-    if (!storageKind) return;
-    applyExternalTabUpdate(storageKind, event.key, event.newValue, false);
-  });
+  // Browser appMemoryStore 'storage' event listener removed — state sync uses MySQL + RAM.
 
   const ch = getHostSyncChannel();
   if (ch) {
@@ -972,10 +939,10 @@ function applySyncedSnapshot(
       for (const [key, value] of entries) {
         if (!isSyncableStorageKey(key) || typeof value !== 'string') continue;
         try {
-          const prev = localStorage.getItem(key);
+          const prev = appMemoryStore.getItem(key);
           const nextValue = mergeBridgeStorageValue(key, prev, value);
           if (prev !== nextValue) {
-            localStorage.setItem(key, nextValue);
+            appMemoryStore.setItem(key, nextValue);
             changedKeysCount++;
             changedKeys.push(key);
             if (isCriticalAccountKey(key)) criticalChanged = true;
@@ -990,11 +957,11 @@ function applySyncedSnapshot(
 
       // Also push any community keys that exist only on child (not yet present on parent)
       if (pushBackToParent) {
-        for (let i = 0; i < localStorage.length; i += 1) {
-          const key = localStorage.key(i);
+        for (let i = 0; i < appMemoryStore.length; i += 1) {
+          const key = appMemoryStore.key(i);
           if (!key || !isCommunityStorageKey(key) || !isSyncableStorageKey(key)) continue;
           if (key in snapshot.local) continue;
-          const val = localStorage.getItem(key);
+          const val = appMemoryStore.getItem(key);
           if (typeof val !== 'string') continue;
           if (key.startsWith(COMMUNITY_MSG_CACHE_PREFIX)) {
             const compacted = compactCommunityMessagesJson(val, COMMUNITY_MSG_MAX_SYNC_VALUE_LEN);
@@ -1010,9 +977,9 @@ function applySyncedSnapshot(
       for (const [key, value] of Object.entries(snapshot.session)) {
         if (!isSyncableStorageKey(key) || typeof value !== 'string') continue;
         try {
-          const prev = sessionStorage.getItem(key);
+          const prev = sessionMemoryStore.getItem(key);
           if (prev !== value) {
-            sessionStorage.setItem(key, value);
+            sessionMemoryStore.setItem(key, value);
             changedKeysCount++;
             changedKeys.push(key);
             if (isCriticalAccountKey(key)) criticalChanged = true;
@@ -1075,7 +1042,7 @@ export function getTrustedChildParentOrigin(): string | null {
         verifiedParentOrigin = new URL(fromUrl).origin;
         return verifiedParentOrigin;
       }
-      const fromSs = sessionStorage.getItem(SS_HOST_BRIDGE_ORIGIN_KEY);
+      const fromSs = sessionMemoryStore.getItem(SS_HOST_BRIDGE_ORIGIN_KEY);
       if (fromSs && isTrustedMasterFxOrigin(fromSs)) {
         verifiedParentOrigin = new URL(fromSs).origin;
         return verifiedParentOrigin;
@@ -1218,7 +1185,7 @@ export function waitForHostBridgeHandshake(timeoutMs = 1800): Promise<boolean> {
       if (data.type === 'MFX_BRIDGE_SYNC_STATE' && data.snapshot) {
         verifiedParentOrigin = event.origin;
         try {
-          sessionStorage.setItem(SS_HOST_BRIDGE_ORIGIN_KEY, event.origin);
+          sessionMemoryStore.setItem(SS_HOST_BRIDGE_ORIGIN_KEY, event.origin);
         } catch {
           // ignore
         }
@@ -1267,57 +1234,51 @@ export function installChildStorageBridge(): void {
   if (!isRunningInHostBridgeIframe()) return;
   childBridgeInstalled = true;
 
-  const origLocalSet = Storage.prototype.setItem;
-  const origLocalRemove = Storage.prototype.removeItem;
-
-  Storage.prototype.setItem = function patchedSetItem(key: string, value: string) {
-    origLocalSet.call(this, key, value);
-    if (isApplyingBridgeSync || !isSyncableStorageKey(key)) return;
-    const storageKind = this === window.sessionStorage ? 'session' : this === window.localStorage ? 'local' : null;
-    if (!storageKind) return;
-    try {
-      let outboundValue = String(value);
-      if (storageKind === 'local' && key.startsWith(COMMUNITY_MSG_CACHE_PREFIX)) {
-        const compacted = compactCommunityMessagesJson(
-          outboundValue,
-          COMMUNITY_MSG_MAX_SYNC_VALUE_LEN
+  appMemoryStore.subscribe((event) => {
+    if (isApplyingBridgeSync) return;
+    if (event.type === 'set' && isSyncableStorageKey(event.key)) {
+      try {
+        let outboundValue = event.value;
+        if (event.key.startsWith(COMMUNITY_MSG_CACHE_PREFIX)) {
+          const compacted = compactCommunityMessagesJson(
+            outboundValue,
+            COMMUNITY_MSG_MAX_SYNC_VALUE_LEN
+          );
+          if (compacted === null) return;
+          outboundValue = compacted;
+        }
+        window.parent.postMessage(
+          { type: 'MFX_BRIDGE_KEY_UPDATE', storage: 'local', key: event.key, value: outboundValue },
+          '*'
         );
-        if (compacted === null) return;
-        outboundValue = compacted;
-      }
-      window.parent.postMessage(
-        {
-          type: 'MFX_BRIDGE_KEY_UPDATE',
-          storage: storageKind,
-          key,
-          value: outboundValue,
-        },
-        '*'
-      );
-    } catch {
-      // ignore
+      } catch {}
+    } else if (event.type === 'remove' && isSyncableStorageKey(event.key)) {
+      try {
+        window.parent.postMessage(
+          { type: 'MFX_BRIDGE_KEY_UPDATE', storage: 'local', key: event.key, value: null },
+          '*'
+        );
+      } catch {}
     }
-  };
-
-  Storage.prototype.removeItem = function patchedRemoveItem(key: string) {
-    origLocalRemove.call(this, key);
-    if (isApplyingBridgeSync || !isSyncableStorageKey(key)) return;
-    const storageKind = this === window.sessionStorage ? 'session' : this === window.localStorage ? 'local' : null;
-    if (!storageKind) return;
-    try {
-      window.parent.postMessage(
-        {
-          type: 'MFX_BRIDGE_KEY_UPDATE',
-          storage: storageKind,
-          key,
-          value: null,
-        },
-        '*'
-      );
-    } catch {
-      // ignore
+  });
+  sessionMemoryStore.subscribe((event) => {
+    if (isApplyingBridgeSync) return;
+    if (event.type === 'set' && isSyncableStorageKey(event.key)) {
+      try {
+        window.parent.postMessage(
+          { type: 'MFX_BRIDGE_KEY_UPDATE', storage: 'session', key: event.key, value: event.value },
+          '*'
+        );
+      } catch {}
+    } else if (event.type === 'remove' && isSyncableStorageKey(event.key)) {
+      try {
+        window.parent.postMessage(
+          { type: 'MFX_BRIDGE_KEY_UPDATE', storage: 'session', key: event.key, value: null },
+          '*'
+        );
+      } catch {}
     }
-  };
+  });
 
   window.addEventListener('message', (event: MessageEvent) => {
     if (event.source !== window.parent) return;
@@ -1328,7 +1289,7 @@ export function installChildStorageBridge(): void {
     if (data.type === 'MFX_BRIDGE_SYNC_STATE' && data.snapshot) {
       verifiedParentOrigin = event.origin;
       try {
-        sessionStorage.setItem(SS_HOST_BRIDGE_ORIGIN_KEY, event.origin);
+        sessionMemoryStore.setItem(SS_HOST_BRIDGE_ORIGIN_KEY, event.origin);
       } catch {
         // ignore
       }
@@ -1341,8 +1302,8 @@ export function installChildStorageBridge(): void {
       // If initial boot timed out and critical accounts arrived shortly after, reload cleanly once
       if (!wasHandshakeResolved && res.criticalChanged) {
         try {
-          if (!sessionStorage.getItem(SS_LATE_SYNC_RELOADED_KEY)) {
-            sessionStorage.setItem(SS_LATE_SYNC_RELOADED_KEY, '1');
+          if (!sessionMemoryStore.getItem(SS_LATE_SYNC_RELOADED_KEY)) {
+            sessionMemoryStore.setItem(SS_LATE_SYNC_RELOADED_KEY, '1');
             window.location.reload();
           }
         } catch {
@@ -1374,7 +1335,7 @@ export function installChildStorageBridge(): void {
       const key = typeof data.key === 'string' ? data.key : '';
       if (!isSyncableStorageKey(key)) return;
       const storageObj =
-        data.storage === 'session' ? window.sessionStorage : window.localStorage;
+        data.storage === 'session' ? sessionMemoryStore : appMemoryStore;
       isApplyingBridgeSync = true;
       let changed = false;
       try {

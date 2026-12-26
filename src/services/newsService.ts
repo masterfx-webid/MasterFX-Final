@@ -1,3 +1,4 @@
+import { appMemoryStore } from './appMemoryStore';
 import { NewsArticleSummary, NewsArticleDetail, NewsFilterOptions } from '../types';
 import {
   translateFinancialText,
@@ -546,25 +547,25 @@ export function isTodayArticle(publishedSec?: number): boolean {
 
 /**
  * Automatically purges all articles from yesterday or earlier dates.
- * Deletes old entries from memory cache and localStorage.
+ * Deletes old entries from memory cache and appMemoryStore.
  */
 export function purgeOldNewsFromClient(): void {
   if (typeof window === 'undefined') return;
   try {
     const todayKey = getTodayDateKey('Asia/Jakarta');
-    const lastDay = localStorage.getItem('masterfx_news_active_day');
+    const lastDay = appMemoryStore.getItem('masterfx_news_active_day');
     const isNewDay = !lastDay || lastDay !== todayKey;
 
     if (isNewDay) {
       console.log(`[NewsService] Day rollover or clean startup (${lastDay} -> ${todayKey}). Purging all old articles.`);
-      localStorage.setItem('masterfx_news_active_day', todayKey);
+      appMemoryStore.setItem('masterfx_news_active_day', todayKey);
       headlinesCache.clear();
       articleDetailsCache.clear();
     }
 
     const keysToRemove: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
+    for (let i = 0; i < appMemoryStore.length; i++) {
+      const k = appMemoryStore.key(i);
       if (!k) continue;
 
       if (k.startsWith('market_news_cache_')) {
@@ -572,7 +573,7 @@ export function purgeOldNewsFromClient(): void {
           keysToRemove.push(k);
         } else {
           try {
-            const raw = localStorage.getItem(k);
+            const raw = appMemoryStore.getItem(k);
             if (raw) {
               const parsed = JSON.parse(raw);
               if (Array.isArray(parsed)) {
@@ -580,7 +581,7 @@ export function purgeOldNewsFromClient(): void {
                 if (cleaned.length === 0) {
                   keysToRemove.push(k);
                 } else if (cleaned.length !== parsed.length) {
-                  localStorage.setItem(k, JSON.stringify(cleaned));
+                  appMemoryStore.setItem(k, JSON.stringify(cleaned));
                 }
               }
             }
@@ -597,7 +598,7 @@ export function purgeOldNewsFromClient(): void {
 
     keysToRemove.forEach((k) => {
       try {
-        localStorage.removeItem(k);
+        appMemoryStore.removeItem(k);
       } catch {}
     });
   } catch (err) {
@@ -666,7 +667,7 @@ export function getInitialNews(symbol: string = 'XAUUSD'): NewsArticleSummary[] 
   }
 
   try {
-    const raw = typeof window !== 'undefined' ? localStorage.getItem(`market_news_cache_v22_today_${sym}_${todayKey}`) : null;
+    const raw = typeof window !== 'undefined' ? appMemoryStore.getItem(`market_news_cache_v22_today_${sym}_${todayKey}`) : null;
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0 && !parsed[0]?.id?.startsWith('client_news_')) {
@@ -825,7 +826,7 @@ export async function fetchNewsHeadlines(
 
       try {
         if (typeof window !== 'undefined') {
-          localStorage.setItem(`market_news_cache_v23_${region}_today_${symbol}_${todayKey}`, JSON.stringify(articles));
+          appMemoryStore.setItem(`market_news_cache_v23_${region}_today_${symbol}_${todayKey}`, JSON.stringify(articles));
         }
       } catch {
         // ignore

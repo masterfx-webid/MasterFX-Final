@@ -23,8 +23,9 @@ interface AuthContextValue {
   isStateReady: boolean;
   needsAdminSetup: boolean;
   allowRegistration: boolean;
-  dbEngine: 'mysql' | 'local-fallback';
+  dbEngine: 'mysql';
   dbConnected: boolean;
+  dbError: string | null;
   isAdmin: boolean;
   appConfig: PublicAppConfig;
   refreshAuth: () => Promise<void>;
@@ -54,8 +55,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const lastVisibilityCheckMsRef = useRef<number>(0);
   const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
   const [allowRegistration, setAllowRegistration] = useState(true);
-  const [dbEngine, setDbEngine] = useState<'mysql' | 'local-fallback'>('local-fallback');
+  const [dbEngine, setDbEngine] = useState<'mysql'>('mysql');
   const [dbConnected, setDbConnected] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
   const [appConfig, setAppConfig] = useState<PublicAppConfig>(DEFAULT_PUBLIC_CONFIG);
 
   useEffect(() => {
@@ -99,6 +101,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAllowRegistration(status.allowRegistration);
       setDbEngine(status.dbEngine);
       setDbConnected(status.dbConnected);
+      setDbError(status.dbConnected ? null : (status.dbError || 'Database MySQL MantaHost belum terhubung.'));
 
       // Never kick the user out on a transient backend/DB session-check error
       if (status.sessionCheckError && userRef.current) {
@@ -244,6 +247,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     allowRegistration,
     dbEngine,
     dbConnected,
+    dbError,
     isAdmin: Boolean(user && isAdminRole(user.role)),
     appConfig,
     refreshAuth,

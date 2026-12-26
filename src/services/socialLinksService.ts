@@ -1,3 +1,4 @@
+import { appMemoryStore } from './appMemoryStore';
 import { SocialLinkItem, DEFAULT_SOCIAL_LINKS } from '../types/social';
 
 const STORAGE_KEY_SOCIAL = 'masterfx_social_links';
@@ -35,7 +36,7 @@ class SocialLinksService {
   private loadFromStorage(): SocialLinkItem[] {
     if (typeof window === 'undefined') return DEFAULT_SOCIAL_LINKS;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY_SOCIAL);
+      const raw = appMemoryStore.getItem(STORAGE_KEY_SOCIAL);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -51,7 +52,7 @@ class SocialLinksService {
   private saveToStorage(links: SocialLinkItem[]) {
     if (typeof window === 'undefined') return;
     try {
-      localStorage.setItem(STORAGE_KEY_SOCIAL, JSON.stringify(links));
+      appMemoryStore.setItem(STORAGE_KEY_SOCIAL, JSON.stringify(links));
     } catch {
       // ignore storage quota errors
     }
