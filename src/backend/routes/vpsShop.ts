@@ -657,7 +657,7 @@ async function readFallbackFileState(): Promise<VpsShopPersistedState | null> {
 }
 
 async function writeFallbackFileState(): Promise<void> {
-  // Permanent local JSON fallback disabled — MySQL VPSMurah is the single source of truth.
+  // Permanent local JSON fallback disabled — MySQL MantaHost is the single source of truth.
   return;
   if (!isNodeRuntime()) return;
   const snapshot: VpsShopPersistedState = {

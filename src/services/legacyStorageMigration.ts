@@ -4,7 +4,7 @@ import { getAuthMemoryToken } from './authService';
  * Isolated ONE-TIME migration utility (Requirement #7).
  *
  * Reads legacy MasterFX keys left behind in the user's browser from older
- * releases, uploads them to POST /api/user/state/migrate (MySQL VPSMurah),
+ * releases, uploads them to POST /api/user/state/migrate (MySQL MantaHost),
  * verifies server confirmation, and ONLY THEN deletes those legacy keys from
  * the browser.
  *
@@ -131,7 +131,7 @@ export function scanLegacyBrowserKeys(): {
 }
 
 /**
- * Uploads any legacy browser-stored user data to MySQL VPSMurah and clears
+ * Uploads any legacy browser-stored user data to MySQL MantaHost and clears
  * legacy keys ONLY after the backend confirms successful database persistence.
  */
 export async function migrateLegacyBrowserStorageToMysql(): Promise<LegacyMigrationResult> {
@@ -196,7 +196,7 @@ export async function migrateLegacyBrowserStorageToMysql(): Promise<LegacyMigrat
         clearedLegacyKeys: 0,
         error:
           json?.message ||
-          `Migrasi ditunda karena backend MySQL VPSMurah mengembalikan status ${res.status}.`,
+          `Migrasi ditunda karena backend MySQL MantaHost mengembalikan status ${res.status}.`,
       };
     }
 

@@ -109,7 +109,7 @@ const NAV_GROUPS: Array<{
     items: [
       { key: 'security', label: 'Sesi & Keamanan', icon: Shield },
       { key: 'audit', label: 'Audit Log', icon: Activity },
-      { key: 'database', label: 'Database SQL', icon: Database },
+      { key: 'database', label: 'Database MySQL', icon: Database },
     ],
   },
 ];
@@ -1037,7 +1037,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
                       <Database className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                     </div>
                     <div className="mt-1.5 text-lg font-black tracking-tight font-mono-num tabular-nums truncate">
-                      {overview?.database.connected ? (overview.database.engine === 'postgres' ? 'PostgreSQL' : 'MySQL') : 'Fallback'}
+                      {overview?.database.connected ? 'MySQL 8.0' : 'Fallback'}
                     </div>
                     <div className="mt-0.5 text-[10.5px] text-neutral-500 dark:text-neutral-400 font-mono-num tabular-nums truncate">
                       {formatUptime(overview?.serverUptimeSec ?? 0)} · {overview?.memoryRssMb ?? 0} MB
@@ -2067,7 +2067,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
             {/* =========================== VPS SHOP & QRIS =========================== */}
             {section === 'vps_shop' && <AdminVpsShopSection onNotify={notify} />}
 
-            {/* =========================== DATABASE VPSMURAH =========================== */}
+            {/* =========================== DATABASE MANTAHOST =========================== */}
             {section === 'database' && <AdminDatabaseSection onNotify={notify} />}
           </div>
         </main>
