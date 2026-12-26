@@ -225,15 +225,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Symmetrical Floating Split-Capsule Header */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-2xl mx-auto w-full flex items-center justify-between gap-2.5">
-          <div className="pointer-events-auto relative h-[48px] pl-1.5 pr-4 py-1 rounded-full fintech-capsule flex items-center gap-2.5 min-w-0 overflow-hidden">
-            <button
-              type="button"
-              onClick={isEditPage ? () => setViewMode('overview') : onBack}
-              aria-label={isEditPage ? (isEn ? 'Back to Profile' : 'Kembali ke Profil') : 'Kembali ke Chart'}
-              className="w-[36px] h-[36px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
+          <div className={`pointer-events-auto relative h-[50px] ${isEditPage ? 'pl-1.5 pr-4 gap-2.5' : 'pl-2 pr-4 gap-2'} py-[5px] rounded-full fintech-capsule flex items-center min-w-0 overflow-hidden`}>
+            {isEditPage ? (
+              <button
+                type="button"
+                onClick={() => setViewMode('overview')}
+                aria-label={isEn ? 'Back to Profile' : 'Kembali ke Profil'}
+                className="w-[36px] h-[36px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            ) : (
+              <div className="w-[34px] h-[34px] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
+                <UserIcon className="w-[18px] h-[18px]" />
+              </div>
+            )}
             <div className="min-w-0 text-left overflow-hidden">
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                 {isEditPage
@@ -275,7 +281,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     ? 'Switch to Dark Mode'
                     : 'Mode Gelap'
               }
-              className="pointer-events-auto h-[48px] w-[48px] rounded-full fintech-capsule inline-flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer shrink-0 active:scale-95 transition-colors"
+              className="pointer-events-auto h-[50px] w-[50px] rounded-full fintech-capsule inline-flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer shrink-0 active:scale-95 transition-colors"
             >
               {appTheme === 'dark' ? (
                 <Sun className="w-[18px] h-[18px] shrink-0" />
@@ -289,7 +295,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 type="button"
                 onClick={() => void logout()}
                 aria-label={isEn ? 'Sign Out' : 'Keluar'}
-                className="pointer-events-auto h-[48px] w-[48px] sm:w-auto sm:px-4 rounded-full fintech-capsule inline-flex items-center justify-center gap-1.5 text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-red-600 dark:hover:text-red-400 cursor-pointer shrink-0 whitespace-nowrap active:scale-95 transition-colors"
+                className="pointer-events-auto h-[50px] w-[50px] sm:w-auto sm:px-4 rounded-full fintech-capsule inline-flex items-center justify-center gap-1.5 text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-red-600 dark:hover:text-red-400 cursor-pointer shrink-0 whitespace-nowrap active:scale-95 transition-colors"
               >
                 <LogOut className="w-4 h-4 shrink-0" />
                 <span className="hidden sm:inline">{isEn ? 'Sign Out' : 'Keluar'}</span>
@@ -543,34 +549,38 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <>
               {user && (
                 <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <UserAvatar
-                        src={user.avatarUrl}
-                        name={user.fullName || user.username}
-                        seed={user.id}
-                        size="lg"
-                      />
-                      <div className="min-w-0">
-                        <h2 className="text-[15px] sm:text-lg font-black tracking-tight truncate">
-                          {user.fullName}
-                        </h2>
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                          @{user.username} · {user.email}
-                        </p>
-                        <p className="text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] mt-0.5 truncate">
-                          {ROLE_LABELS[user.role] || user.role}
-                        </p>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <UserAvatar
+                          src={user.avatarUrl}
+                          name={user.fullName || user.username}
+                          seed={user.id}
+                          size="lg"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <h2 className="text-[15px] sm:text-lg font-black tracking-tight leading-snug break-words">
+                            {user.fullName}
+                          </h2>
+                          <p className="text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] mt-0.5 break-words">
+                            {ROLE_LABELS[user.role] || user.role}
+                          </p>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        id="btn_profile_open_edit"
+                        onClick={openEditPage}
+                        className="h-9 px-4 rounded-full fintech-pill-inactive text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Edit
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      id="btn_profile_open_edit"
-                      onClick={openEditPage}
-                      className="h-9 px-4 rounded-full fintech-pill-inactive text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Edit
-                    </button>
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="break-words">@{user.username}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="break-all">{user.email}</span>
+                    </p>
                   </div>
 
                   {user.bio && (
@@ -687,7 +697,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-xs font-bold">{isEn ? 'Language' : 'Bahasa Aplikasi'}</div>
-                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 break-words leading-snug">
                       {isEn ? 'Preferred display language' : 'Bahasa menu & profil'}
                     </div>
                   </div>
