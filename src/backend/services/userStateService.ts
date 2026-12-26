@@ -50,24 +50,37 @@ function getStateKeyPriority(key: string): number {
   if (
     key === 'smc_mtf_settings' ||
     key === 'masterfx_settings' ||
+    key === 'masterfx_chart_settings' ||
+    key === 'master_scalping_settings' ||
     key === 'masterfx_app_theme' ||
     key === 'masterfx_user_preferences' ||
     key === 'masterfx_ai_engine_pref_v1' ||
     key === 'masterfx_voice_playback_rate' ||
     key === 'masterfx_symbol_id' ||
+    key === 'masterfx_last_symbol_v1' ||
     key === 'masterfx_last_symbol_info_v1' ||
+    key === 'master_scalping_symbol_id' ||
     key === 'masterfx_granularity' ||
+    key === 'master_scalping_granularity' ||
     key === 'masterfx_active_nav_tab_v1' ||
+    key === 'masterfx_news_subtab_v1' ||
     key === 'masterfx_trading_mode_v1' ||
     key === 'market_news_lang_pref' ||
     key === 'market_news_region_pref' ||
     key === 'masterfx_calendar_impact_filter_v1' ||
     key === 'mfx_signal_view_settings_v2' ||
+    key === 'mfx_signals_ui_state_v1' ||
     key === 'masterfx_autosignal_indicator_config_v7' ||
     key === 'masterfx_autosignal_indicator_edit_at_v1' ||
     key === 'masterfx_autosignal_sl_tp_config_v7' ||
+    key === 'masterfx_autosignal_sl_tp_pips_v1' ||
     key === 'masterfx_autosignal_sl_tp_pair_scope_v1' ||
     key === 'masterfx_autosignal_symbols_v1' ||
+    key === 'masterfx_onetap_default_v1' ||
+    key === 'masterfx_community_active_tab_v1' ||
+    key === 'masterfx_community_signal_states_v1' ||
+    key === 'masterfx_pwa_onboarding_completed' ||
+    key === 'masterfx_pwa_launched_once' ||
     key === 'mfx_mt_autotrade_config_v1' ||
     key === 'mfx_vps_autotrade_profile_v1' ||
     key === 'mfx_vps_saved_profiles_v1' ||

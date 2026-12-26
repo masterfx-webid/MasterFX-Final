@@ -43,7 +43,7 @@ import {
 } from './institutionalRobotGuard';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
-import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
+import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 const LS_MT_AUTOTRADE_CONFIG_KEY = 'mfx_mt_autotrade_config_v1';
 const LS_MT_AUTOTRADE_RECORDS_KEY = 'mfx_mt_autotrade_records_v1';
@@ -227,6 +227,7 @@ class MtAutoTradeService {
     if (typeof window === 'undefined') return;
     try {
       appMemoryStore.setItem(LS_MT_AUTOTRADE_CONFIG_KEY, JSON.stringify(this.config));
+      flushCriticalUserState();
     } catch {
       // ignore
     }

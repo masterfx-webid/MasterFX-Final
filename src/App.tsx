@@ -119,7 +119,7 @@ import { ChartCanvasSkeleton } from './components/SkeletonLoader';
 import { vpsAutoTradeService } from './services/vpsAutoTradeService';
 import { vpsStreamService } from './services/vpsStreamService';
 import { notificationService } from './services/notificationService';
-import { ACTIVE_NAV_TAB_STORAGE_KEY } from './services/userStateSync';
+import { ACTIVE_NAV_TAB_STORAGE_KEY, flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from './services/userStateSync';
 import { speechService } from './services/speechService';
 import { idleScheduler, TaskPriority } from './utils/idleScheduler';
 import { MasterFxAiModal } from './components/MasterFxAiModal';
@@ -209,6 +209,7 @@ function persistLastSymbol(symbol: SymbolInfo): void {
   try {
     appMemoryStore.setItem(STORAGE_KEY_SYMBOL, symbol.id);
     appMemoryStore.setItem(STORAGE_KEY_SYMBOL_INFO, JSON.stringify(symbol));
+    flushCriticalUserState();
   } catch {
     // ignore storage errors
   }
@@ -412,6 +413,7 @@ export default function App() {
     if (activeTab !== '404') {
       try {
         appMemoryStore.setItem(ACTIVE_NAV_TAB_STORAGE_KEY, activeTab);
+        flushCriticalUserState();
       } catch {
         // ignore storage errors
       }
@@ -423,9 +425,24 @@ export default function App() {
       const p = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
       if (p.includes('/calendar') || p.includes('/kalender')) return 'calendar';
       if (p.includes('/tv') || p.includes('/live')) return 'tv';
+      const savedSubTab = appMemoryStore.getItem('masterfx_news_subtab_v1');
+      if (savedSubTab === 'news' || savedSubTab === 'calendar' || savedSubTab === 'tv') {
+        return savedSubTab;
+      }
     }
     return 'news';
   });
+
+  useEffect(() => {
+    try {
+      if (appMemoryStore.getItem('masterfx_news_subtab_v1') !== newsSubTab) {
+        appMemoryStore.setItem('masterfx_news_subtab_v1', newsSubTab);
+        flushCriticalUserState();
+      }
+    } catch {
+      // ignore
+    }
+  }, [newsSubTab]);
 
   const [currentSymbol, setCurrentSymbol] = useState<SymbolInfo>(() => resolveInitialSavedSymbol());
 
@@ -1586,6 +1603,7 @@ export default function App() {
       const next = prev === 'dark' ? 'light' : 'dark';
       try {
         appMemoryStore.setItem('masterfx_app_theme', next);
+        flushCriticalUserState();
       } catch {
         // ignore
       }
@@ -3393,6 +3411,7 @@ export default function App() {
     setSmcSettings(updated);
     try {
       appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(updated));
+      flushCriticalUserState();
     } catch {
       // ignore
     }
@@ -3414,6 +3433,7 @@ export default function App() {
     setSmcSettings(DEFAULT_SMC_MTF_SETTINGS);
     try {
       appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(DEFAULT_SMC_MTF_SETTINGS));
+      flushCriticalUserState();
     } catch {
       // ignore
     }
@@ -3447,12 +3467,47 @@ export default function App() {
   // Apply live cross-server / cross-tab synced settings immediately without reloading
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onBridgeStorageUpdated = (event: Event) => {
-      const detail = (event as CustomEvent<{ keys?: string[] }>).detail;
-      const keys = Array.isArray(detail?.keys) ? detail.keys : [];
+    const applyStateKeysFromMemory = (keys: string[]) => {
       if (keys.length === 0) return;
 
       const keySet = new Set(keys);
+
+      if (keySet.has('masterfx_app_theme')) {
+        const savedApp = appMemoryStore.getItem('masterfx_app_theme');
+        if (savedApp === 'dark' || savedApp === 'light') {
+          setAppTheme((prev) => (prev === savedApp ? prev : savedApp));
+        }
+      }
+
+      if (keySet.has(ACTIVE_NAV_TAB_STORAGE_KEY)) {
+        const p = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+        if (p === '/' || p === '/chart' || p === '/index.html') {
+          const savedTab = appMemoryStore.getItem(ACTIVE_NAV_TAB_STORAGE_KEY);
+          const restorableTabs: NavigationTab[] = [
+            'chart',
+            'news',
+            'signals',
+            'journal',
+            'messages',
+            'account',
+            'donation',
+            'profile',
+            'admin',
+          ];
+          if (savedTab && restorableTabs.includes(savedTab as NavigationTab)) {
+            if (savedTab !== 'admin' || user?.role === 'admin') {
+              setActiveTab((prev) => (prev === savedTab ? prev : (savedTab as NavigationTab)));
+            }
+          }
+        }
+      }
+
+      if (keySet.has('masterfx_news_subtab_v1')) {
+        const savedSub = appMemoryStore.getItem('masterfx_news_subtab_v1');
+        if (savedSub === 'news' || savedSub === 'calendar' || savedSub === 'tv') {
+          setNewsSubTab((prev) => (prev === savedSub ? prev : savedSub));
+        }
+      }
 
       if (keySet.has(STORAGE_KEY_SETTINGS)) {
         try {
@@ -3560,9 +3615,37 @@ export default function App() {
       }
     };
 
+    const onBridgeStorageUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ keys?: string[] }>).detail;
+      const keys = Array.isArray(detail?.keys) ? detail.keys : [];
+      applyStateKeysFromMemory(keys);
+    };
+
+    const onUserStateHydrated = () => {
+      applyStateKeysFromMemory([
+        STORAGE_KEY_SETTINGS,
+        'masterfx_app_theme',
+        'smc_mtf_settings',
+        STORAGE_KEY_GRANULARITY,
+        STORAGE_KEY_SYMBOL,
+        STORAGE_KEY_SYMBOL_INFO,
+        ACTIVE_NAV_TAB_STORAGE_KEY,
+        'masterfx_news_subtab_v1',
+        CALENDAR_IMPACT_STORAGE_KEY,
+        'masterfx_pen_magnet_mode',
+        'masterfx_stay_in_drawing_mode',
+        'masterfx_backtest_account_v1',
+        'masterfx_trading_mode_v1',
+      ]);
+    };
+
     window.addEventListener(BRIDGE_STORAGE_UPDATED_EVENT, onBridgeStorageUpdated);
-    return () => window.removeEventListener(BRIDGE_STORAGE_UPDATED_EVENT, onBridgeStorageUpdated);
-  }, []);
+    window.addEventListener(USER_STATE_HYDRATED_EVENT, onUserStateHydrated);
+    return () => {
+      window.removeEventListener(BRIDGE_STORAGE_UPDATED_EVENT, onBridgeStorageUpdated);
+      window.removeEventListener(USER_STATE_HYDRATED_EVENT, onUserStateHydrated);
+    };
+  }, [user?.role]);
 
   const handleSelectChartEconomicEvents = useCallback(
     (events: EconomicEvent[], markerKey: string) => {
@@ -5379,6 +5462,7 @@ export default function App() {
     setIsCutMode(false);
     try {
       appMemoryStore.setItem(STORAGE_KEY_GRANULARITY, newGranularity.toString());
+      flushCriticalUserState();
     } catch {
       // ignore storage errors
     }
@@ -5431,6 +5515,7 @@ export default function App() {
         granularityRef.current = targetGranularity;
         try {
           appMemoryStore.setItem(STORAGE_KEY_GRANULARITY, targetGranularity.toString());
+          flushCriticalUserState();
         } catch {
           // ignore
         }

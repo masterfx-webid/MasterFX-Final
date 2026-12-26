@@ -153,6 +153,28 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     CONSTRAINT fk_mfx_mt_accounts_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
+  `CREATE TABLE IF NOT EXISTS mfx_vps_accounts (
+    id VARCHAR(128) NOT NULL PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    profile_id VARCHAR(120) NOT NULL,
+    label VARCHAR(191) NOT NULL DEFAULT '',
+    host VARCHAR(191) NOT NULL,
+    ssh_port INT UNSIGNED NOT NULL DEFAULT 22,
+    username VARCHAR(120) NOT NULL DEFAULT 'root',
+    agent_port INT UNSIGNED NOT NULL DEFAULT 3847,
+    credentials_ciphertext MEDIUMTEXT NOT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 0,
+    last_mt_account_number VARCHAR(64) NULL,
+    reachable_externally TINYINT(1) NULL,
+    meta_json JSON NULL,
+    last_connected_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uniq_mfx_vps_user_profile (user_id, profile_id),
+    KEY idx_mfx_vps_user_active (user_id, is_active, last_connected_at),
+    CONSTRAINT fk_mfx_vps_accounts_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
   `CREATE TABLE IF NOT EXISTS mfx_social_links (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
     platform VARCHAR(40) NOT NULL DEFAULT 'website',
@@ -196,6 +218,7 @@ const CORE_TABLE_NAMES = [
   'mfx_chat_deleted_keys',
   'mfx_user_state',
   'mfx_metatrader_accounts',
+  'mfx_vps_accounts',
   'mfx_social_links',
   'mfx_vps_shop_orders',
 ] as const;

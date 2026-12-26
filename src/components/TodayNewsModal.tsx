@@ -1,4 +1,5 @@
 import { appMemoryStore } from '../services/appMemoryStore';
+import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SymbolInfo, NewsArticleSummary, EconomicEvent } from '../types';
@@ -54,6 +55,16 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
     }
     return 'id';
   });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHydrated = () => {
+      const saved = appMemoryStore.getItem('market_news_lang_pref');
+      if (saved === 'us' || saved === 'id') setLanguage(saved);
+    };
+    window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
+    return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
+  }, []);
 
   const handleLanguageChange = useCallback((newLang: 'id' | 'us') => {
     setLanguage(newLang);

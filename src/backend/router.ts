@@ -168,6 +168,13 @@ import {
   handleUpsertMtAccount,
 } from './routes/journalAccounts';
 import {
+  handleDeleteVpsAccount,
+  handleListVpsAccounts,
+  handleSetActiveVpsAccount,
+  handleSyncVpsAccounts,
+  handleUpsertVpsAccount,
+} from './routes/vpsAccounts';
+import {
   handleAdminAuditLogs,
   handleAdminCreateAnnouncement,
   handleAdminCreateUser,
@@ -511,6 +518,24 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   }
   if (pathname === '/api/journal/probe-access' && method === 'POST') {
     return handleJournalProbeAccess(req, url, env);
+  }
+
+  // MasterFX Connected VPS Accounts (MySQL Single Source of Truth)
+  if (pathname === '/api/vps/accounts' && method === 'GET') {
+    return handleListVpsAccounts(req, env);
+  }
+  if (pathname === '/api/vps/accounts' && (method === 'PUT' || method === 'POST')) {
+    return handleUpsertVpsAccount(req, env);
+  }
+  if (pathname === '/api/vps/accounts/sync' && method === 'POST') {
+    return handleSyncVpsAccounts(req, env);
+  }
+  if (pathname === '/api/vps/accounts/active' && method === 'POST') {
+    return handleSetActiveVpsAccount(req, env);
+  }
+  if (pathname.startsWith('/api/vps/accounts/') && method === 'DELETE') {
+    const profileId = decodeURIComponent(pathname.slice('/api/vps/accounts/'.length));
+    return handleDeleteVpsAccount(req, profileId, env);
   }
 
   // MasterFX 24/7 VPS Auto-Trade Provisioning & Remote Control

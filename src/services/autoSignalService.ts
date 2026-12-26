@@ -42,7 +42,7 @@ import { fetchEconomicEvents, getInitialEconomicEvents } from './economicCalenda
 import { evaluateInstitutionalEntryGuard } from './institutionalRobotGuard';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
-import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
+import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
 import { vpsStreamService } from './vpsStreamService';
 import {
   applySignalSlTpConfig,
@@ -2492,6 +2492,7 @@ class AutoSignalService {
       try {
         appMemoryStore.setItem(LS_INDICATOR_CONFIG_KEY, nextFullJson);
         appMemoryStore.setItem(LS_INDICATOR_EDIT_AT_KEY, String(editNowMs));
+        flushCriticalUserState();
       } catch {
         // ignore
       }
@@ -2769,6 +2770,7 @@ class AutoSignalService {
     if (typeof window !== 'undefined') {
       try {
         appMemoryStore.setItem(LS_SL_TP_CONFIG_KEY, JSON.stringify(nextConfig));
+        flushCriticalUserState();
       } catch {
         // ignore
       }
@@ -3131,6 +3133,7 @@ class AutoSignalService {
     if (typeof window !== 'undefined') {
       try {
         appMemoryStore.setItem(LS_SELECTED_SYMBOLS_KEY, JSON.stringify(valid));
+        flushCriticalUserState();
       } catch {
         // ignore
       }

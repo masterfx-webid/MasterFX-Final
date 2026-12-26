@@ -1,0 +1,322 @@
+import type { Env } from '../types';
+import { requireMysqlPool, runMysqlTransaction } from '../db/mysqlClient';
+import { decryptJsonPayload, encryptJsonPayload } from './userStateService';
+
+export interface StoredVpsAccountInput {
+  profileId: string;
+  label?: string;
+  host: string;
+  sshPort?: number;
+  username?: string;
+  agentPort?: number;
+  agentToken: string;
+  isActive?: boolean;
+  lastMtAccountNumber?: string;
+  reachableExternally?: boolean;
+  provisionedAtMs?: number;
+  lastSyncedAtMs?: number;
+  expiresAtMs?: number | null;
+  billingCycleDays?: number | null;
+  osInstalledAtMs?: number | null;
+  workerFirstStartedAtMs?: number | null;
+  hostInfo?: Record<string, any> | null;
+  lastConnectedAtMs?: number;
+}
+
+export interface StoredVpsProfileRecord {
+  id: string;
+  host: string;
+  sshPort: number;
+  username: string;
+  agentPort: number;
+  agentToken: string;
+  label: string;
+  provisionedAtMs: number;
+  lastSyncedAtMs?: number;
+  expiresAtMs: number | null;
+  billingCycleDays: number | null;
+  osInstalledAtMs: number | null;
+  workerFirstStartedAtMs: number | null;
+  hostInfo: Record<string, any> | null;
+  lastConnectedAtMs: number;
+  lastMtAccountNumber?: string;
+  reachableExternally?: boolean;
+}
+
+function toMysqlDateTime(ms: number): string {
+  const safeMs = Number.isFinite(ms) && ms > 0 ? ms : Date.now();
+  return new Date(safeMs).toISOString().replace('T', ' ').replace('Z', '');
+}
+
+function fromMysqlDateTime(val: unknown): number {
+  if (!val) return Date.now();
+  if (val instanceof Date) return val.getTime();
+  const str = String(val).trim();
+  if (!str) return Date.now();
+  const parsed = Date.parse(str.includes('T') ? str : `${str.replace(' ', 'T')}Z`);
+  return Number.isFinite(parsed) ? parsed : Date.now();
+}
+
+function normalizeProfileId(raw: string, host: string, agentPort: number): string {
+  const clean = String(raw || '').trim().slice(0, 120);
+  if (clean) return clean;
+  return `${host.toLowerCase()}:${agentPort}`.slice(0, 120);
+}
+
+function makeRowId(userId: string, profileId: string): string {
+  const cleanUser = userId.trim().slice(0, 48);
+  const cleanProf = profileId.replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 72);
+  return `vps_${cleanUser}_${cleanProf}`.slice(0, 128);
+}
+
+function parseOptionalPosInt(val: unknown, maxVal?: number): number | null {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const rounded = Math.round(num);
+  return maxVal ? Math.min(maxVal, rounded) : rounded;
+}
+
+export async function listUserVpsAccounts(
+  env: Env | undefined,
+  userId: string
+): Promise<{
+  profiles: StoredVpsProfileRecord[];
+  activeProfileId: string | null;
+  decryptErrorCount: number;
+}> {
+  const pool = await requireMysqlPool(env);
+  const [rows] = await pool.execute(
+    `SELECT
+       profile_id, label, host, ssh_port, username, agent_port,
+       credentials_ciphertext, is_active, last_mt_account_number,
+       reachable_externally, meta_json, last_connected_at
+     FROM mfx_vps_accounts
+     WHERE user_id = ?
+     ORDER BY is_active DESC, last_connected_at DESC
+     LIMIT 30`,
+    [userId]
+  );
+
+  const profiles: StoredVpsProfileRecord[] = [];
+  let activeProfileId: string | null = null;
+  let decryptErrorCount = 0;
+
+  if (Array.isArray(rows)) {
+    for (const rawRow of rows) {
+      const r = rawRow as Record<string, any>;
+      const host = String(r.host || '').trim();
+      const agentPort = parseOptionalPosInt(r.agent_port, 65535) || 3847;
+      const profileId = normalizeProfileId(String(r.profile_id || ''), host, agentPort);
+      if (!host) continue;
+
+      const dec = await decryptJsonPayload<{ agentToken?: string }>(
+        String(r.credentials_ciphertext || ''),
+        env
+      );
+      if (dec.decryptError) {
+        decryptErrorCount += 1;
+      }
+      const agentToken = typeof dec.data?.agentToken === 'string' ? dec.data.agentToken.trim() : '';
+
+      let meta: Record<string, any> = {};
+      try {
+        meta =
+          typeof r.meta_json === 'string'
+            ? JSON.parse(r.meta_json)
+            : r.meta_json && typeof r.meta_json === 'object'
+              ? r.meta_json
+              : {};
+      } catch {
+        meta = {};
+      }
+
+      const lastConnectedAtMs = fromMysqlDateTime(r.last_connected_at);
+      if (Boolean(r.is_active) && !activeProfileId) {
+        activeProfileId = profileId;
+      }
+
+      profiles.push({
+        id: profileId,
+        host,
+        sshPort: parseOptionalPosInt(r.ssh_port, 65535) || 22,
+        username: String(r.username || 'root').trim() || 'root',
+        agentPort,
+        agentToken,
+        label: String(r.label || `${String(r.username || 'root').trim() || 'root'}@${host}`),
+        provisionedAtMs: parseOptionalPosInt(meta.provisionedAtMs) || lastConnectedAtMs,
+        ...(parseOptionalPosInt(meta.lastSyncedAtMs)
+          ? { lastSyncedAtMs: parseOptionalPosInt(meta.lastSyncedAtMs)! }
+          : {}),
+        expiresAtMs: parseOptionalPosInt(meta.expiresAtMs),
+        billingCycleDays: parseOptionalPosInt(meta.billingCycleDays, 3650),
+        osInstalledAtMs: parseOptionalPosInt(meta.osInstalledAtMs),
+        workerFirstStartedAtMs: parseOptionalPosInt(meta.workerFirstStartedAtMs),
+        hostInfo: meta.hostInfo && typeof meta.hostInfo === 'object' ? meta.hostInfo : null,
+        lastConnectedAtMs,
+        ...(r.last_mt_account_number
+          ? { lastMtAccountNumber: String(r.last_mt_account_number) }
+          : {}),
+        ...(r.reachable_externally === 0 || r.reachable_externally === 1
+          ? { reachableExternally: Boolean(r.reachable_externally) }
+          : {}),
+      });
+    }
+  }
+
+  return { profiles, activeProfileId, decryptErrorCount };
+}
+
+export async function upsertUserVpsAccount(
+  env: Env | undefined,
+  userId: string,
+  input: StoredVpsAccountInput
+): Promise<StoredVpsProfileRecord> {
+  const host = String(input.host || '').trim().slice(0, 191);
+  if (!host) {
+    throw new Error('Host/IP VPS wajib diisi.');
+  }
+  const agentPort = parseOptionalPosInt(input.agentPort, 65535) || 3847;
+  const sshPort = parseOptionalPosInt(input.sshPort, 65535) || 22;
+  const username = String(input.username || 'root').trim().slice(0, 120) || 'root';
+  const profileId = normalizeProfileId(input.profileId, host, agentPort);
+  const label = String(input.label || `${username}@${host}`).trim().slice(0, 191);
+  const lastConnectedAtMs =
+    Number.isFinite(Number(input.lastConnectedAtMs)) && Number(input.lastConnectedAtMs) > 0
+      ? Math.round(Number(input.lastConnectedAtMs))
+      : Date.now();
+  const isActive = input.isActive !== false;
+  const cleanToken = String(input.agentToken || '').trim();
+  const lastMtAccountNumber = input.lastMtAccountNumber
+    ? String(input.lastMtAccountNumber).trim().slice(0, 64)
+    : null;
+  const reachableExternally =
+    typeof input.reachableExternally === 'boolean' ? (input.reachableExternally ? 1 : 0) : null;
+
+  const meta = {
+    provisionedAtMs: parseOptionalPosInt(input.provisionedAtMs) || lastConnectedAtMs,
+    lastSyncedAtMs: parseOptionalPosInt(input.lastSyncedAtMs) || undefined,
+    expiresAtMs: parseOptionalPosInt(input.expiresAtMs),
+    billingCycleDays: parseOptionalPosInt(input.billingCycleDays, 3650),
+    osInstalledAtMs: parseOptionalPosInt(input.osInstalledAtMs),
+    workerFirstStartedAtMs: parseOptionalPosInt(input.workerFirstStartedAtMs),
+    hostInfo: input.hostInfo && typeof input.hostInfo === 'object' ? input.hostInfo : null,
+  };
+
+  const rowId = makeRowId(userId, profileId);
+  const encryptedCreds = await encryptJsonPayload({ agentToken: cleanToken }, env);
+
+  await runMysqlTransaction(env, async (conn) => {
+    if (isActive) {
+      await conn.execute(`UPDATE mfx_vps_accounts SET is_active = 0 WHERE user_id = ?`, [userId]);
+    }
+
+    let finalCiphertext = encryptedCreds;
+    if (!cleanToken) {
+      const [existingRows] = await conn.execute(
+        `SELECT credentials_ciphertext FROM mfx_vps_accounts
+         WHERE user_id = ? AND profile_id = ? LIMIT 1`,
+        [userId, profileId]
+      );
+      if (Array.isArray(existingRows) && existingRows[0]?.credentials_ciphertext) {
+        finalCiphertext = String(existingRows[0].credentials_ciphertext);
+      }
+    }
+
+    await conn.execute(
+      `INSERT INTO mfx_vps_accounts (
+         id, user_id, profile_id, label, host, ssh_port, username, agent_port,
+         credentials_ciphertext, is_active, last_mt_account_number,
+         reachable_externally, meta_json, last_connected_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+       ON DUPLICATE KEY UPDATE
+         label = COALESCE(NULLIF(VALUES(label), ''), label),
+         host = VALUES(host),
+         ssh_port = VALUES(ssh_port),
+         username = VALUES(username),
+         agent_port = VALUES(agent_port),
+         credentials_ciphertext = VALUES(credentials_ciphertext),
+         is_active = VALUES(is_active),
+         last_mt_account_number = COALESCE(NULLIF(VALUES(last_mt_account_number), ''), last_mt_account_number),
+         reachable_externally = COALESCE(VALUES(reachable_externally), reachable_externally),
+         meta_json = VALUES(meta_json),
+         last_connected_at = GREATEST(last_connected_at, VALUES(last_connected_at)),
+         updated_at = UTC_TIMESTAMP(3)`,
+      [
+        rowId,
+        userId,
+        profileId,
+        label,
+        host,
+        sshPort,
+        username,
+        agentPort,
+        finalCiphertext,
+        isActive ? 1 : 0,
+        lastMtAccountNumber,
+        reachableExternally,
+        JSON.stringify(meta),
+        toMysqlDateTime(lastConnectedAtMs),
+      ]
+    );
+  });
+
+  return {
+    id: profileId,
+    host,
+    sshPort,
+    username,
+    agentPort,
+    agentToken: cleanToken,
+    label,
+    provisionedAtMs: meta.provisionedAtMs,
+    ...(meta.lastSyncedAtMs ? { lastSyncedAtMs: meta.lastSyncedAtMs } : {}),
+    expiresAtMs: meta.expiresAtMs,
+    billingCycleDays: meta.billingCycleDays,
+    osInstalledAtMs: meta.osInstalledAtMs,
+    workerFirstStartedAtMs: meta.workerFirstStartedAtMs,
+    hostInfo: meta.hostInfo,
+    lastConnectedAtMs,
+    ...(lastMtAccountNumber ? { lastMtAccountNumber } : {}),
+    ...(typeof input.reachableExternally === 'boolean'
+      ? { reachableExternally: input.reachableExternally }
+      : {}),
+  };
+}
+
+export async function setActiveVpsAccount(
+  env: Env | undefined,
+  userId: string,
+  profileId: string | null
+): Promise<boolean> {
+  let updated = false;
+  await runMysqlTransaction(env, async (conn) => {
+    await conn.execute(`UPDATE mfx_vps_accounts SET is_active = 0 WHERE user_id = ?`, [userId]);
+    if (profileId && profileId.trim()) {
+      const [res] = await conn.execute(
+        `UPDATE mfx_vps_accounts
+         SET is_active = 1, last_connected_at = UTC_TIMESTAMP(3), updated_at = UTC_TIMESTAMP(3)
+         WHERE user_id = ? AND profile_id = ?`,
+        [userId, profileId.trim().slice(0, 120)]
+      );
+      updated = Number((res as any)?.affectedRows || 0) > 0;
+    } else {
+      updated = true;
+    }
+  });
+  return updated;
+}
+
+export async function deleteUserVpsAccount(
+  env: Env | undefined,
+  userId: string,
+  profileId: string
+): Promise<boolean> {
+  const pool = await requireMysqlPool(env);
+  const cleanId = String(profileId || '').trim().slice(0, 120);
+  if (!cleanId) return false;
+  const [res] = await pool.execute(
+    `DELETE FROM mfx_vps_accounts WHERE user_id = ? AND profile_id = ?`,
+    [userId, cleanId]
+  );
+  return Number((res as any)?.affectedRows || 0) > 0;
+}

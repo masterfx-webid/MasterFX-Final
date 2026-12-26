@@ -10,6 +10,7 @@ export const USER_STATE_HYDRATED_EVENT = 'masterfx:user-state-hydrated';
 export const USER_STATE_SYNC_ERROR_EVENT = 'masterfx:user-state-sync-error';
 export const ACTIVE_NAV_TAB_STORAGE_KEY = 'masterfx_active_nav_tab_v1';
 
+const FAST_DEBOUNCE_MS = 180;
 const DEBOUNCE_MS = 1_500;
 const RETRY_BASE_MS = 4_000;
 const RETRY_MAX_MS = 30_000;
@@ -57,24 +58,37 @@ function getStateKeyPriority(key: string): number {
   if (
     key === 'smc_mtf_settings' ||
     key === 'masterfx_settings' ||
+    key === 'masterfx_chart_settings' ||
+    key === 'master_scalping_settings' ||
     key === 'masterfx_app_theme' ||
     key === 'masterfx_user_preferences' ||
     key === 'masterfx_ai_engine_pref_v1' ||
     key === 'masterfx_voice_playback_rate' ||
     key === 'masterfx_symbol_id' ||
+    key === 'masterfx_last_symbol_v1' ||
     key === 'masterfx_last_symbol_info_v1' ||
+    key === 'master_scalping_symbol_id' ||
     key === 'masterfx_granularity' ||
+    key === 'master_scalping_granularity' ||
     key === 'masterfx_active_nav_tab_v1' ||
+    key === 'masterfx_news_subtab_v1' ||
     key === 'masterfx_trading_mode_v1' ||
     key === 'market_news_lang_pref' ||
     key === 'market_news_region_pref' ||
     key === 'masterfx_calendar_impact_filter_v1' ||
     key === 'mfx_signal_view_settings_v2' ||
+    key === 'mfx_signals_ui_state_v1' ||
     key === 'masterfx_autosignal_indicator_config_v7' ||
     key === 'masterfx_autosignal_indicator_edit_at_v1' ||
     key === 'masterfx_autosignal_sl_tp_config_v7' ||
+    key === 'masterfx_autosignal_sl_tp_pips_v1' ||
     key === 'masterfx_autosignal_sl_tp_pair_scope_v1' ||
     key === 'masterfx_autosignal_symbols_v1' ||
+    key === 'masterfx_onetap_default_v1' ||
+    key === 'masterfx_community_active_tab_v1' ||
+    key === 'masterfx_community_signal_states_v1' ||
+    key === 'masterfx_pwa_onboarding_completed' ||
+    key === 'masterfx_pwa_launched_once' ||
     key === 'mfx_mt_autotrade_config_v1' ||
     key === 'mfx_vps_autotrade_profile_v1' ||
     key === 'mfx_vps_saved_profiles_v1' ||
@@ -205,6 +219,7 @@ let subscriptionInstalled = false;
 let flushSubInstalled = false;
 let lifecycleListenersInstalled = false;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushTimerDelayMs = DEBOUNCE_MS;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryAttempt = 0;
 let inFlightPromise: Promise<boolean> | null = null;
@@ -218,13 +233,35 @@ function clearRetryTimer(): void {
   }
 }
 
-function scheduleFlush(): void {
+function getDesiredFlushDelayMs(): number {
+  for (const k of dirtySetMap.keys()) {
+    if (getStateKeyPriority(k) <= 1) return FAST_DEBOUNCE_MS;
+  }
+  for (const k of dirtyRemovedSet.values()) {
+    if (getStateKeyPriority(k) <= 1) return FAST_DEBOUNCE_MS;
+  }
+  return DEBOUNCE_MS;
+}
+
+function scheduleFlush(changedKey?: string): void {
   if (!activeUserId || serverDecryptBlocked) return;
-  if (flushTimer) clearTimeout(flushTimer);
+  const desiredDelay =
+    changedKey && getStateKeyPriority(changedKey) <= 1
+      ? FAST_DEBOUNCE_MS
+      : getDesiredFlushDelayMs();
+  if (flushTimer) {
+    // Do not downgrade an urgent pending timer back to the slow debounce window
+    if (flushTimerDelayMs <= desiredDelay && desiredDelay > FAST_DEBOUNCE_MS) {
+      return;
+    }
+    clearTimeout(flushTimer);
+  }
+  flushTimerDelayMs = desiredDelay;
   flushTimer = setTimeout(() => {
     flushTimer = null;
+    flushTimerDelayMs = DEBOUNCE_MS;
     void flushDirtyUserState();
-  }, DEBOUNCE_MS);
+  }, desiredDelay);
 }
 
 function scheduleRetry(): void {
@@ -251,12 +288,12 @@ function installStoreSubscription(): void {
       if (byteLengthUtf8(event.value) > MAX_SINGLE_VALUE_BYTES) return;
       dirtyRemovedSet.delete(event.key);
       dirtySetMap.set(event.key, event.value);
-      scheduleFlush();
+      scheduleFlush(event.key);
     } else if (event.type === 'remove') {
       if (!isSyncableUserStateKey(event.key)) return;
       dirtySetMap.delete(event.key);
       dirtyRemovedSet.add(event.key);
-      scheduleFlush();
+      scheduleFlush(event.key);
     } else if (event.type === 'clear') {
       for (const k of event.keys) {
         if (isSyncableUserStateKey(k)) {
@@ -273,11 +310,11 @@ function installStoreSubscription(): void {
     if (event.type === 'set' && SESSION_MIRROR_KEYS.has(event.key)) {
       dirtyRemovedSet.delete(event.key);
       dirtySetMap.set(event.key, event.value);
-      scheduleFlush();
+      scheduleFlush(event.key);
     } else if (event.type === 'remove' && SESSION_MIRROR_KEYS.has(event.key)) {
       dirtySetMap.delete(event.key);
       dirtyRemovedSet.add(event.key);
-      scheduleFlush();
+      scheduleFlush(event.key);
     }
   });
 
@@ -586,6 +623,17 @@ export function getLastUserStateSyncError(): string | null {
   return lastSyncError;
 }
 
+export function flushCriticalUserState(): void {
+  if (!activeUserId || serverDecryptBlocked) return;
+  if (dirtySetMap.size === 0 && dirtyRemovedSet.size === 0) return;
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+    flushTimerDelayMs = DEBOUNCE_MS;
+  }
+  void flushDirtyUserState({ keepalive: true });
+}
+
 export function captureCurrentUserStateNow(): void {
   if (!activeUserId || serverDecryptBlocked) return;
   const snap = collectCurrentSyncableSnapshot();
@@ -593,5 +641,5 @@ export function captureCurrentUserStateNow(): void {
     dirtyRemovedSet.delete(k);
     dirtySetMap.set(k, v);
   }
-  scheduleFlush();
+  scheduleFlush('masterfx_settings');
 }
