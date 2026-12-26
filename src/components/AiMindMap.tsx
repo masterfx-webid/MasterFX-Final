@@ -1,4 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ChatMessage } from '../services/prexzyAiService';
@@ -335,7 +334,7 @@ function isCasualMessage(text: string): boolean {
 function loadTopicStats(): Record<string, StoredTopicStat> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = appMemoryStore.getItem(MINDMAP_STORAGE_KEY);
+    const raw = window.localStorage.getItem(MINDMAP_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
@@ -357,10 +356,10 @@ function saveTopicStats(stats: Record<string, StoredTopicStat>): void {
       for (const e of entries.slice(0, MAX_STORED_TOPICS)) {
         trimmed[e.key] = e;
       }
-      appMemoryStore.setItem(MINDMAP_STORAGE_KEY, JSON.stringify(trimmed));
+      window.localStorage.setItem(MINDMAP_STORAGE_KEY, JSON.stringify(trimmed));
       return;
     }
-    appMemoryStore.setItem(MINDMAP_STORAGE_KEY, JSON.stringify(stats));
+    window.localStorage.setItem(MINDMAP_STORAGE_KEY, JSON.stringify(stats));
   } catch {
     // ignore storage errors
   }
@@ -369,7 +368,7 @@ function saveTopicStats(stats: Record<string, StoredTopicStat>): void {
 function loadCachedAiRecs(): Record<string, CachedAiRecs> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = appMemoryStore.getItem(MINDMAP_AI_CACHE_KEY);
+    const raw = window.localStorage.getItem(MINDMAP_AI_CACHE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, CachedAiRecs>) : {};
@@ -388,7 +387,7 @@ function saveCachedAiRecs(cache: Record<string, CachedAiRecs>): void {
         .slice(12)
         .forEach((k) => delete cache[k]);
     }
-    appMemoryStore.setItem(MINDMAP_AI_CACHE_KEY, JSON.stringify(cache));
+    window.localStorage.setItem(MINDMAP_AI_CACHE_KEY, JSON.stringify(cache));
   } catch {
     // ignore storage errors
   }

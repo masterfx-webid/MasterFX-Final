@@ -1,4 +1,3 @@
-import { appMemoryStore, sessionMemoryStore } from '../services/appMemoryStore';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -48,19 +47,19 @@ function loadAiChatHistoryForSymbol(symbolId: string): ChatMessage[] {
   const legacyKey = `master_scalping_ai_chat_${symbolId}`;
   try {
     let saved =
-      appMemoryStore.getItem(symbolKey) ||
-      appMemoryStore.getItem(legacyKey);
+      window.localStorage.getItem(symbolKey) ||
+      window.localStorage.getItem(legacyKey);
     // One-time migration from legacy sessionStorage so existing tab chats survive
     if (!saved) {
       const fromSession =
-        sessionMemoryStore.getItem(symbolKey) ||
-        sessionMemoryStore.getItem(legacyKey);
+        window.sessionStorage.getItem(symbolKey) ||
+        window.sessionStorage.getItem(legacyKey);
       if (fromSession) {
         saved = fromSession;
         try {
-          appMemoryStore.setItem(symbolKey, fromSession);
-          sessionMemoryStore.removeItem(symbolKey);
-          sessionMemoryStore.removeItem(legacyKey);
+          window.localStorage.setItem(symbolKey, fromSession);
+          window.sessionStorage.removeItem(symbolKey);
+          window.sessionStorage.removeItem(legacyKey);
         } catch {
           // ignore storage quota errors
         }
@@ -97,13 +96,13 @@ function saveAiChatHistoryForSymbol(symbolId: string, messages: ChatMessage[]): 
       ...(m.model ? { model: m.model } : {}),
     }));
     if (clean.length > 0) {
-      appMemoryStore.setItem(symbolKey, JSON.stringify(clean));
+      window.localStorage.setItem(symbolKey, JSON.stringify(clean));
     } else {
-      appMemoryStore.removeItem(symbolKey);
+      window.localStorage.removeItem(symbolKey);
     }
-    appMemoryStore.removeItem(legacyKey);
-    sessionMemoryStore.removeItem(symbolKey);
-    sessionMemoryStore.removeItem(legacyKey);
+    window.localStorage.removeItem(legacyKey);
+    window.sessionStorage.removeItem(symbolKey);
+    window.sessionStorage.removeItem(legacyKey);
   } catch {
     // ignore
   }
@@ -571,10 +570,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     try {
       const symbolKey = `masterfx_ai_chat_${currentSymbol.id}`;
       const legacyKey = `master_scalping_ai_chat_${currentSymbol.id}`;
-      appMemoryStore.removeItem(symbolKey);
-      appMemoryStore.removeItem(legacyKey);
-      sessionMemoryStore.removeItem(symbolKey);
-      sessionMemoryStore.removeItem(legacyKey);
+      window.localStorage.removeItem(symbolKey);
+      window.localStorage.removeItem(legacyKey);
+      window.sessionStorage.removeItem(symbolKey);
+      window.sessionStorage.removeItem(legacyKey);
     } catch {
       // ignore
     }

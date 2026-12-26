@@ -1,4 +1,3 @@
-import { appMemoryStore } from './appMemoryStore';
 import {
   evaluateSignal1mCandles,
   evaluateSignalLiveTick,
@@ -118,7 +117,7 @@ const STORAGE_SIGNAL_STATES_KEY = 'masterfx_community_signal_states_v1';
 export function getSavedCommunityTab(): CommunityTabMode {
   if (typeof window === 'undefined') return 'public';
   try {
-    return appMemoryStore.getItem(STORAGE_COMMUNITY_TAB_KEY) === 'announcements'
+    return localStorage.getItem(STORAGE_COMMUNITY_TAB_KEY) === 'announcements'
       ? 'announcements'
       : 'public';
   } catch {
@@ -129,7 +128,7 @@ export function getSavedCommunityTab(): CommunityTabMode {
 export function saveCommunityTab(tab: CommunityTabMode): void {
   if (typeof window === 'undefined') return;
   try {
-    appMemoryStore.setItem(
+    localStorage.setItem(
       STORAGE_COMMUNITY_TAB_KEY,
       tab === 'announcements' ? 'announcements' : 'public'
     );
@@ -141,7 +140,7 @@ export function saveCommunityTab(tab: CommunityTabMode): void {
 export function getCommunityLastReadAt(channelId: string): number {
   if (typeof window === 'undefined' || !channelId) return Date.now();
   try {
-    const raw = appMemoryStore.getItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`);
+    const raw = localStorage.getItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`);
     if (raw) {
       const parsed = Number(raw);
       if (Number.isFinite(parsed) && parsed > 0) return parsed;
@@ -158,7 +157,7 @@ export function setCommunityLastReadAt(channelId: string, timestampMs: number): 
   try {
     const prev = getCommunityLastReadAt(channelId);
     const next = Math.max(prev, safeTs);
-    appMemoryStore.setItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`, String(next));
+    localStorage.setItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`, String(next));
     return next;
   } catch {
     return safeTs;
@@ -385,7 +384,7 @@ export function mergeSignalLifecycleMaps(
 export function loadSignalLifecycleMap(): Record<string, SignalLifecycleState> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = appMemoryStore.getItem(STORAGE_SIGNAL_STATES_KEY);
+    const raw = localStorage.getItem(STORAGE_SIGNAL_STATES_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
@@ -406,7 +405,7 @@ export function saveSignalLifecycleMap(map: Record<string, SignalLifecycleState>
   if (typeof window === 'undefined') return;
   try {
     const entries = Object.entries(map).slice(-200);
-    appMemoryStore.setItem(STORAGE_SIGNAL_STATES_KEY, JSON.stringify(Object.fromEntries(entries)));
+    localStorage.setItem(STORAGE_SIGNAL_STATES_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // ignore
   }
@@ -422,7 +421,7 @@ export function getMessageMatchKeys(msg: Pick<ChatMessageItem, 'id' | 'clientMsg
 export function loadDeletedMessageKeys(channelId: string): string[] {
   if (typeof window === 'undefined' || !channelId) return [];
   try {
-    const raw = appMemoryStore.getItem(`${STORAGE_DELETED_MSG_PREFIX}${channelId}`);
+    const raw = localStorage.getItem(`${STORAGE_DELETED_MSG_PREFIX}${channelId}`);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.map((k) => String(k).slice(0, 100)).filter(Boolean) : [];
@@ -441,7 +440,7 @@ export function addDeletedMessageKeys(channelId: string, keys: string[]): string
       if (clean) set.add(clean);
     }
     const trimmed = Array.from(set).slice(-250);
-    appMemoryStore.setItem(`${STORAGE_DELETED_MSG_PREFIX}${channelId}`, JSON.stringify(trimmed));
+    localStorage.setItem(`${STORAGE_DELETED_MSG_PREFIX}${channelId}`, JSON.stringify(trimmed));
     return trimmed;
   } catch {
     return [];
@@ -459,7 +458,7 @@ export function filterOutDeletedMessages(
 export function loadCachedMessages(channelId: string): ChatMessageItem[] {
   if (typeof window === 'undefined' || !channelId) return [];
   try {
-    const raw = appMemoryStore.getItem(`${STORAGE_MSG_CACHE_PREFIX}${channelId}`);
+    const raw = localStorage.getItem(`${STORAGE_MSG_CACHE_PREFIX}${channelId}`);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -553,7 +552,7 @@ export function saveCachedMessages(channelId: string, messages: ChatMessageItem[
   const key = `${STORAGE_MSG_CACHE_PREFIX}${channelId}`;
   const clean = messages.filter((m) => !m.pending && !m.sendFailed).slice(-140);
   try {
-    appMemoryStore.setItem(key, JSON.stringify(clean));
+    localStorage.setItem(key, JSON.stringify(clean));
   } catch {
     try {
       const compacted = clean.map((m, idx) =>
@@ -561,7 +560,7 @@ export function saveCachedMessages(channelId: string, messages: ChatMessageItem[
           ? { ...m, imageDataUrl: undefined, text: m.text || '[Gambar]' }
           : m
       );
-      appMemoryStore.setItem(key, JSON.stringify(compacted.slice(-40)));
+      localStorage.setItem(key, JSON.stringify(compacted.slice(-40)));
     } catch {
       // ignore
     }

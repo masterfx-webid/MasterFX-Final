@@ -1,4 +1,3 @@
-import { appMemoryStore } from './appMemoryStore';
 import {
   AutoSignalIndicatorSettings,
   AutoSignalItem,
@@ -964,7 +963,7 @@ class VpsAutoTradeService {
   private loadSavedProfiles() {
     if (typeof window === 'undefined') return;
     try {
-      const raw = appMemoryStore.getItem(LS_VPS_SAVED_PROFILES_KEY);
+      const raw = localStorage.getItem(LS_VPS_SAVED_PROFILES_KEY);
       if (!raw) {
         this.savedProfiles = [];
         return;
@@ -1031,7 +1030,7 @@ class VpsAutoTradeService {
   private persistSavedProfiles() {
     if (typeof window === 'undefined') return;
     try {
-      appMemoryStore.setItem(LS_VPS_SAVED_PROFILES_KEY, JSON.stringify(this.savedProfiles));
+      localStorage.setItem(LS_VPS_SAVED_PROFILES_KEY, JSON.stringify(this.savedProfiles));
     } catch {
       // ignore
     }
@@ -1081,7 +1080,7 @@ class VpsAutoTradeService {
   private loadProfile() {
     if (typeof window === 'undefined') return;
     try {
-      const raw = appMemoryStore.getItem(LS_VPS_PROFILE_KEY);
+      const raw = localStorage.getItem(LS_VPS_PROFILE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<VpsConnectionProfile>;
       if (parsed && parsed.host && parsed.agentToken) {
@@ -1137,9 +1136,9 @@ class VpsAutoTradeService {
     if (typeof window === 'undefined') return;
     try {
       if (this.profile) {
-        appMemoryStore.setItem(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
+        localStorage.setItem(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
       } else {
-        appMemoryStore.removeItem(LS_VPS_PROFILE_KEY);
+        localStorage.removeItem(LS_VPS_PROFILE_KEY);
       }
     } catch {
       // ignore
@@ -1495,8 +1494,6 @@ class VpsAutoTradeService {
   public async provisionWithSsh(params: {
     host: string;
     sshPort: number;
-    fallbackHost?: string | null;
-    fallbackPort?: number;
     username: string;
     password: string;
     agentPort?: number;
@@ -1538,7 +1535,6 @@ class VpsAutoTradeService {
           body: JSON.stringify({
             host: params.host.trim(),
             sshPort: params.sshPort,
-            ...(params.fallbackHost ? { fallbackHost: params.fallbackHost.trim(), fallbackPort: params.fallbackPort || 22 } : {}),
             username: params.username.trim(),
             password: params.password,
             agentPort: params.agentPort || 3847,
@@ -1549,7 +1545,7 @@ class VpsAutoTradeService {
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.success || !data?.profile) {
-        const errMsg = data?.error || `Gagal memasang layanan Auto-Trade di VPS (${res.status}).`;
+        const errMsg = data?.error || `Gagal memasang worker di VPS (${res.status}).`;
         this.error = errMsg;
         this.emit();
         return { success: false, error: errMsg };
@@ -1988,7 +1984,7 @@ class VpsAutoTradeService {
           this.syncConfirmed = false;
           this.pendingUserConfigDirty = true;
           this.error = workerOutdated
-            ? 'Agen VPS perlu diperbarui agar sinkronisasi strategi aktif penuh. Buka Kelola Server lalu hubungkan ulang SSH.'
+            ? 'Worker VPS perlu diperbarui agar sinkronisasi strategi aktif penuh. Buka Kelola Server lalu hubungkan ulang SSH.'
             : 'Strategi VPS belum cocok dengan pengaturan lokal. Coba tekan Sinkron sekali lagi.';
           return false;
         };

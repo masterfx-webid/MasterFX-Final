@@ -1,4 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, memo } from 'react';
 import {
   createChart,
@@ -1951,7 +1950,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     pendingTextAnnotationRef.current = pendingTextAnnotation;
     const [penFibConfig] = useState<PenFibConfig>(() => {
       try {
-        const saved = appMemoryStore.getItem('masterfx_pen_fib_config_v2');
+        const saved = localStorage.getItem('masterfx_pen_fib_config_v2');
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed && Array.isArray(parsed.levels)) {
@@ -1963,7 +1962,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     });
     const [autoStraighten, setAutoStraighten] = useState<boolean>(() => {
       try {
-        return appMemoryStore.getItem('masterfx_pen_angle_snap') === 'true';
+        return localStorage.getItem('masterfx_pen_angle_snap') === 'true';
       } catch {
         return false;
       }
@@ -1975,7 +1974,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const next = !prev;
         autoStraightenRef.current = next;
         try {
-          appMemoryStore.setItem('masterfx_pen_angle_snap', String(next));
+          localStorage.setItem('masterfx_pen_angle_snap', String(next));
         } catch {}
         return next;
       });
@@ -1983,7 +1982,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
     const [internalMagnetMode, setInternalMagnetMode] = useState<MagnetMode>(() => {
       try {
-        const saved = appMemoryStore.getItem('masterfx_pen_magnet_mode');
+        const saved = localStorage.getItem('masterfx_pen_magnet_mode');
         if (saved === 'weak' || saved === 'strong' || saved === 'off') return saved;
       } catch {}
       return 'off';
@@ -1995,7 +1994,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       (next: MagnetMode) => {
         magnetModeRef.current = next;
         try {
-          appMemoryStore.setItem('masterfx_pen_magnet_mode', next);
+          localStorage.setItem('masterfx_pen_magnet_mode', next);
         } catch {}
         if (onSetMagnetModeProp) {
           onSetMagnetModeProp(next);
@@ -2066,7 +2065,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     }, []);
     const [penArrowEnabled, setPenArrowEnabled] = useState<boolean>(() => {
       try {
-        const saved = appMemoryStore.getItem('masterfx_pen_arrow_enabled');
+        const saved = localStorage.getItem('masterfx_pen_arrow_enabled');
         return saved !== null ? saved === 'true' : true;
       } catch {
         return true;
@@ -2077,23 +2076,23 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     const ensurePenWidth1pxMigrated = () => {
       try {
         const MIGRATION_KEY = 'masterfx_pen_width_1px_migrated_v1';
-        if (appMemoryStore.getItem(MIGRATION_KEY) === '1') return;
-        for (let i = 0; i < appMemoryStore.length; i++) {
-          const key = appMemoryStore.key(i);
+        if (localStorage.getItem(MIGRATION_KEY) === '1') return;
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
           if (!key) continue;
           if (key.startsWith('masterfx_pen_doodles_')) {
-            const raw = appMemoryStore.getItem(key);
+            const raw = localStorage.getItem(key);
             if (!raw) continue;
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed)) {
               const updated = parsed.map((stroke: PenStroke) =>
                 stroke.toolId === 'highlighter' ? stroke : { ...stroke, width: 1 }
               );
-              appMemoryStore.setItem(key, JSON.stringify(updated));
+              localStorage.setItem(key, JSON.stringify(updated));
             }
           }
         }
-        const tplRaw = appMemoryStore.getItem('masterfx_drawing_templates_v1');
+        const tplRaw = localStorage.getItem('masterfx_drawing_templates_v1');
         if (tplRaw) {
           const tplParsed = JSON.parse(tplRaw);
           if (Array.isArray(tplParsed)) {
@@ -2102,16 +2101,16 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 ? { ...tpl, style: { ...tpl.style, width: 1 } }
                 : tpl
             );
-            appMemoryStore.setItem('masterfx_drawing_templates_v1', JSON.stringify(updatedTpls));
+            localStorage.setItem('masterfx_drawing_templates_v1', JSON.stringify(updatedTpls));
           }
         }
-        appMemoryStore.setItem(MIGRATION_KEY, '1');
+        localStorage.setItem(MIGRATION_KEY, '1');
       } catch {}
     };
     const [penStrokes, setPenStrokes] = useState<PenStroke[]>(() => {
       ensurePenWidth1pxMigrated();
       try {
-        const saved = appMemoryStore.getItem(`masterfx_pen_doodles_${symbolInfo.id}`);
+        const saved = localStorage.getItem(`masterfx_pen_doodles_${symbolInfo.id}`);
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) {
@@ -2257,7 +2256,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       setEditingStrokeId(null);
       setHistoryVersion((v) => v + 1);
       try {
-        const saved = appMemoryStore.getItem(`masterfx_pen_doodles_${symbolInfo.id}`);
+        const saved = localStorage.getItem(`masterfx_pen_doodles_${symbolInfo.id}`);
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) {
@@ -2597,9 +2596,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       (next: PenStroke[]) => {
         try {
           if (next.length === 0) {
-            appMemoryStore.removeItem(`masterfx_pen_doodles_${symbolInfo.id}`);
+            localStorage.removeItem(`masterfx_pen_doodles_${symbolInfo.id}`);
           } else {
-            appMemoryStore.setItem(`masterfx_pen_doodles_${symbolInfo.id}`, JSON.stringify(next));
+            localStorage.setItem(`masterfx_pen_doodles_${symbolInfo.id}`, JSON.stringify(next));
           }
         } catch {}
       },
@@ -11243,16 +11242,16 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         if (targetSymbolId !== symbolInfoRef.current.id) {
           try {
             const storageKey = `masterfx_pen_doodles_${targetSymbolId}`;
-            const raw = appMemoryStore.getItem(storageKey);
+            const raw = localStorage.getItem(storageKey);
             const existing: PenStroke[] = raw ? JSON.parse(raw) : [];
             const preserved = Array.isArray(existing)
               ? existing.filter((s) => !isAiPlanStroke(s))
               : [];
             const next = [...preserved, ...aiStrokes];
             if (next.length === 0) {
-              appMemoryStore.removeItem(storageKey);
+              localStorage.removeItem(storageKey);
             } else {
-              appMemoryStore.setItem(storageKey, JSON.stringify(next));
+              localStorage.setItem(storageKey, JSON.stringify(next));
             }
           } catch {}
           return;

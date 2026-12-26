@@ -287,9 +287,6 @@ Sitemap: ${baseUrl}/sitemap.xml
     mrpcStreamManager: typeof import('./src/backend/services/mrpcStreamManager').mrpcStreamManager;
     consumeVpsWsTicket: typeof import('./src/backend/routes/vps').consumeVpsWsTicket;
     validatePublicTargetHost: typeof import('./src/backend/routes/vps').validatePublicTargetHost;
-    isHttpsAgentTarget: typeof import('./src/backend/routes/vps').isHttpsAgentTarget;
-    isValidAgentPortForHost: typeof import('./src/backend/routes/vps').isValidAgentPortForHost;
-    verifyVpsShopConsoleTicket: typeof import('./src/backend/routes/vpsShop').verifyVpsShopConsoleTicket;
     stopCommunityDaemon: typeof import('./src/backend/routes/community').stopCommunitySignalTrackerDaemon;
     registerCommunityRoomListener: typeof import('./src/backend/routes/community').registerCommunityRoomListener;
     sanitizeCommunityRoomId: typeof import('./src/backend/routes/community').sanitizeCommunityRoomId;
@@ -303,11 +300,10 @@ Sitemap: ${baseUrl}/sitemap.xml
   const getBackend = (): Promise<LoadedBackend> => {
     if (!backendPromise) {
       backendPromise = (async () => {
-        const [routerMod, communityMod, vpsRouteMod, vpsShopMod, orchestratorMod, mrpcMod] = await Promise.all([
+        const [routerMod, communityMod, vpsRouteMod, orchestratorMod, mrpcMod] = await Promise.all([
           import('./src/backend/router'),
           import('./src/backend/routes/community'),
           import('./src/backend/routes/vps'),
-          import('./src/backend/routes/vpsShop'),
           import('./src/backend/vps/vpsOrchestrator'),
           import('./src/backend/services/mrpcStreamManager'),
         ]);
@@ -336,9 +332,6 @@ Sitemap: ${baseUrl}/sitemap.xml
           mrpcStreamManager: mrpcMod.mrpcStreamManager,
           consumeVpsWsTicket: vpsRouteMod.consumeVpsWsTicket,
           validatePublicTargetHost: vpsRouteMod.validatePublicTargetHost,
-          isHttpsAgentTarget: vpsRouteMod.isHttpsAgentTarget,
-          isValidAgentPortForHost: vpsRouteMod.isValidAgentPortForHost,
-          verifyVpsShopConsoleTicket: vpsShopMod.verifyVpsShopConsoleTicket,
           stopCommunityDaemon: communityMod.stopCommunitySignalTrackerDaemon,
           registerCommunityRoomListener: communityMod.registerCommunityRoomListener,
           sanitizeCommunityRoomId: communityMod.sanitizeCommunityRoomId,
@@ -476,12 +469,10 @@ Sitemap: ${baseUrl}/sitemap.xml
 
   server.on('upgrade', (req, socket, head) => {
     const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
-    const consoleMatch = reqUrl.pathname.match(/^\/api\/vps-shop\/orders\/([^/]+)\/console$/);
     if (
       reqUrl.pathname !== '/api/vps/ws' &&
       reqUrl.pathname !== '/api/journal/ws' &&
-      reqUrl.pathname !== '/api/community/ws' &&
-      !consoleMatch
+      reqUrl.pathname !== '/api/community/ws'
     ) {
       socket.destroy();
       return;
@@ -511,67 +502,6 @@ Sitemap: ${baseUrl}/sitemap.xml
     void getBackend()
       .then((backend) => {
         if (socket.destroyed) return;
-
-        if (consoleMatch) {
-          const orderId = decodeURIComponent(consoleMatch[1]);
-          const ticket = reqUrl.searchParams.get('ticket') || '';
-          const payload = backend.verifyVpsShopConsoleTicket(ticket, orderId, env);
-          if (!payload) {
-            socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-            socket.destroy();
-            return;
-          }
-          remoteProxyWss.handleUpgrade(req, socket, head, (clientWs) => {
-            const upstreamUrl = `wss://api.tokenkoding.id${payload.upstreamPath}`;
-            const upstreamWs = new WsClient(upstreamUrl, {
-              handshakeTimeout: 10_000,
-              perMessageDeflate: false,
-            });
-            const pendingMsgs: Array<{ data: any; isBinary: boolean }> = [];
-            let upstreamReady = false;
-
-            upstreamWs.on('open', () => {
-              upstreamReady = true;
-              while (pendingMsgs.length > 0 && upstreamWs.readyState === WsClient.OPEN) {
-                const next = pendingMsgs.shift();
-                if (next) upstreamWs.send(next.data, { binary: next.isBinary });
-              }
-            });
-
-            upstreamWs.on('message', (data, isBinary) => {
-              if (clientWs.readyState === WsClient.OPEN) {
-                clientWs.send(isBinary ? data : data.toString('utf8'));
-              }
-            });
-
-            clientWs.on('message', (data, isBinary) => {
-              if (upstreamReady && upstreamWs.readyState === WsClient.OPEN) {
-                upstreamWs.send(isBinary ? data : data.toString('utf8'), { binary: isBinary });
-              } else if (pendingMsgs.length < 32) {
-                pendingMsgs.push({ data: isBinary ? data : data.toString('utf8'), isBinary });
-              }
-            });
-
-            const closeBoth = () => {
-              try {
-                if (upstreamWs.readyState === WsClient.OPEN || upstreamWs.readyState === WsClient.CONNECTING) {
-                  upstreamWs.close();
-                }
-              } catch {}
-              try {
-                if (clientWs.readyState === WsClient.OPEN) {
-                  clientWs.close();
-                }
-              } catch {}
-            };
-
-            upstreamWs.on('close', closeBoth);
-            upstreamWs.on('error', closeBoth);
-            clientWs.on('close', closeBoth);
-            clientWs.on('error', closeBoth);
-          });
-          return;
-        }
 
         if (reqUrl.pathname === '/api/community/ws') {
           ensureCommunityBroadcastBridge(backend);
@@ -756,15 +686,12 @@ Sitemap: ${baseUrl}/sitemap.xml
           const rawHost = reqUrl.searchParams.get('host') || '';
           const port = Number(reqUrl.searchParams.get('port') || 3847);
           const token = reqUrl.searchParams.get('token') || '';
-          if (!token) {
+          if (!Number.isInteger(port) || port < 1024 || port > 65535 || !token) {
             return { ok: false, statusLine: 'HTTP/1.1 400 Bad Request\r\n\r\n' };
           }
           const check = await backend.validatePublicTargetHost(rawHost);
           if (!check.ok) {
             return { ok: false, statusLine: 'HTTP/1.1 403 Forbidden\r\n\r\n' };
-          }
-          if (!backend.isValidAgentPortForHost(check.host, port)) {
-            return { ok: false, statusLine: 'HTTP/1.1 400 Bad Request\r\n\r\n' };
           }
           return { ok: true, host: check.host, port, token };
         };
@@ -781,10 +708,7 @@ Sitemap: ${baseUrl}/sitemap.xml
             const resolvedToken = target.token;
             const check = { ok: true, host: target.host };
             remoteProxyWss.handleUpgrade(req, socket, head, (clientWs) => {
-              const useWss = backend.isHttpsAgentTarget(check.host, resolvedPort);
-              const upstreamUrl = useWss
-                ? `wss://${check.host}/ws?userId=${encodeURIComponent(userId)}`
-                : `ws://${check.host.includes(':') ? `[${check.host}]` : check.host}:${resolvedPort}/ws?userId=${encodeURIComponent(userId)}`;
+              const upstreamUrl = `ws://${check.host}:${resolvedPort}/ws?userId=${encodeURIComponent(userId)}`;
               const upstreamWs = new WsClient(upstreamUrl, {
                 headers: { Authorization: `Bearer ${resolvedToken}` },
                 handshakeTimeout: 10_000,

@@ -10,40 +10,6 @@ const SERVICE_NAME = 'masterfx-autotrade';
 
 const SAFE_USERNAME_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
 const SAFE_HOSTNAME_RE = /^[a-zA-Z0-9.-]{3,120}$/;
-const SAFE_IPV6_RE = /^[0-9a-fA-F:]{2,45}$/;
-const SAFE_USER_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
-
-function isRawIpv6Literal(rawHost: string): boolean {
-  const h = (rawHost || '').trim().replace(/^\[|\]$/g, '');
-  return h.includes(':') && SAFE_IPV6_RE.test(h);
-}
-
-function isRawIpv4Literal(rawHost: string): boolean {
-  const h = (rawHost || '').trim();
-  return /^\d{1,3}(\.\d{1,3}){3}$/.test(h);
-}
-
-export function isHttpsAgentTarget(rawHost: string, port: number): boolean {
-  if (port !== 443) return false;
-  const h = (rawHost || '').trim().replace(/^\[|\]$/g, '');
-  if (!h || isRawIpv4Literal(h) || isRawIpv6Literal(h)) return false;
-  return true;
-}
-
-export function isValidAgentPortForHost(rawHost: string, port: number): boolean {
-  if (!Number.isInteger(port)) return false;
-  if (port >= 1024 && port <= 65535) return true;
-  return isHttpsAgentTarget(rawHost, port);
-}
-
-function formatHostForUrl(rawHost: string): string {
-  const h = (rawHost || '').trim().replace(/^\[|\]$/g, '');
-  return h.includes(':') ? `[${h}]` : h;
-}
-
-function quoteShellArg(value: string): string {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`;
-}
 
 type CloudflareConnectFn = (
   address: { hostname: string; port: number } | string,
@@ -122,7 +88,7 @@ async function getCloudflareSocketConnector(): Promise<CloudflareConnectFn> {
   const spec = ['cloudflare', 'sockets'].join(':');
   const mod = (await import(/* @vite-ignore */ spec)) as { connect?: CloudflareConnectFn };
   if (typeof mod?.connect !== 'function') {
-    throw new Error('Runtime server tidak mendukung koneksi TCP langsung.');
+    throw new Error('Runtime Cloudflare Workers tidak menyediakan cloudflare:sockets.');
   }
   registeredCfConnect = mod.connect;
   return mod.connect;
@@ -184,12 +150,8 @@ function isPrivateOrBlockedIpv6(rawIp: string): boolean {
 }
 
 function isPrivateOrBlockedHostLiteral(rawHost: string): boolean {
-  const host = (rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
-  if (!host) return true;
-  if (isRawIpv6Literal(host)) {
-    return isPrivateOrBlockedIpv6(host);
-  }
-  if (!SAFE_HOSTNAME_RE.test(host)) return true;
+  const host = (rawHost || '').trim().toLowerCase();
+  if (!host || !SAFE_HOSTNAME_RE.test(host)) return true;
   if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
     return isPrivateOrBlockedIpv4(host);
@@ -227,7 +189,7 @@ async function resolveDnsViaDoh(host: string): Promise<Array<{ family: 4 | 6; ad
 }
 
 export async function validatePublicTargetHost(rawHost: string): Promise<{ ok: boolean; host: string; error?: string }> {
-  const host = (rawHost || '').trim().replace(/^\[|\]$/g, '');
+  const host = (rawHost || '').trim();
   if (isPrivateOrBlockedHostLiteral(host)) {
     return {
       ok: false,
@@ -235,7 +197,7 @@ export async function validatePublicTargetHost(rawHost: string): Promise<{ ok: b
       error: 'IP Publik atau hostname VPS tidak valid (alamat lokal/privat tidak diizinkan).',
     };
   }
-  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && !isRawIpv6Literal(host)) {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
     try {
       let resolved: Array<{ family: number; address: string }> = [];
       if (isNodeRuntime()) {
@@ -625,11 +587,6 @@ async function probeRemoteVpsTelemetry(params: {
       let outputBuf = '';
       let sentCmd = false;
 
-      const useHttps = isHttpsAgentTarget(params.host, params.port);
-      const wsUrl = useHttps
-        ? `wss://${params.host}/ws?userId=mfx_telemetry`
-        : `ws://${formatHostForUrl(params.host)}:${params.port}/ws?userId=mfx_telemetry`;
-
       if (isNodeRuntime()) {
         const wsMod = await loadNodeOnlyPackage(['w', 's']);
         const WsCtor = wsMod.WebSocket || wsMod.default;
@@ -648,7 +605,7 @@ async function probeRemoteVpsTelemetry(params: {
             resolve(val);
           };
 
-          const ws = new WsCtor(wsUrl, {
+          const ws = new WsCtor(`ws://${params.host}:${params.port}/ws?userId=mfx_telemetry`, {
             headers: { Authorization: `Bearer ${params.agentToken}` },
             handshakeTimeout: 4000,
           });
@@ -679,66 +636,6 @@ async function probeRemoteVpsTelemetry(params: {
           });
           ws.on('error', () => finish(null));
           ws.on('close', () => finish(extractTelemetryFromTerminalOutput(outputBuf)));
-        });
-      } else if (useHttps) {
-        result = await new Promise<VpsSystemTelemetry | null>(async (resolve) => {
-          let settled = false;
-          let ws: any = null;
-          const finish = (val: VpsSystemTelemetry | null) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            try {
-              ws?.send(closePayload);
-            } catch {}
-            try {
-              ws?.close(1000, 'done');
-            } catch {}
-            resolve(val);
-          };
-          const timer = setTimeout(() => finish(null), 6000);
-          try {
-            const upRes = await fetch(`https://${params.host}/ws?userId=mfx_telemetry`, {
-              headers: {
-                Upgrade: 'websocket',
-                Authorization: `Bearer ${params.agentToken}`,
-              },
-            });
-            ws = (upRes as any)?.webSocket;
-            if (!ws) {
-              finish(null);
-              return;
-            }
-            ws.accept();
-            ws.addEventListener('message', (ev: any) => {
-              try {
-                const raw = typeof ev.data === 'string' ? ev.data : new TextDecoder().decode(ev.data);
-                const msg = JSON.parse(raw);
-                if (msg?.terminalId !== terminalId) return;
-                if (msg.type === 'terminal:ready' && !sentCmd) {
-                  sentCmd = true;
-                  setTimeout(() => {
-                    if (!settled) {
-                      try { ws.send(inputPayload); } catch {}
-                    }
-                  }, 80);
-                } else if (msg.type === 'terminal:data' && typeof msg.data === 'string') {
-                  outputBuf += msg.data;
-                  const parsed = extractTelemetryFromTerminalOutput(outputBuf);
-                  if (parsed) finish(parsed);
-                } else if (msg.type === 'terminal:error' || msg.type === 'terminal:exit') {
-                  finish(extractTelemetryFromTerminalOutput(outputBuf));
-                }
-              } catch {
-                // ignore
-              }
-            });
-            ws.addEventListener('close', () => finish(extractTelemetryFromTerminalOutput(outputBuf)));
-            ws.addEventListener('error', () => finish(null));
-            ws.send(openPayload);
-          } catch {
-            finish(null);
-          }
         });
       } else {
         await runCfWsClientSession({
@@ -850,13 +747,13 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
     }
     if (!res || !res.ok) {
       throw new Error(
-        'Paket agen VPS tidak ditemukan di aset deploy server. Pastikan proses build selesai sebelum deploy.'
+        'Bundle worker VPS (/vps-worker.cjs) tidak ditemukan di aset deploy Cloudflare Workers. Pastikan proses build selesai sebelum deploy.'
       );
     }
     const bytes = new Uint8Array(await res.arrayBuffer());
     const preview = new TextDecoder().decode(bytes.subarray(0, 64)).trimStart();
     if (bytes.byteLength < 10_000 || preview.startsWith('<')) {
-      throw new Error('Paket agen VPS di aset deploy tidak valid.');
+      throw new Error('Bundle worker VPS (/vps-worker.cjs) di aset deploy tidak valid.');
     }
     return bytes;
   }
@@ -939,12 +836,12 @@ function mapSshConnectError(hostname: string, port: number, err: unknown): Error
   }
   if (/HTTP-based service|proxy request failed/i.test(msg)) {
     return new Error(
-      `IP VPS (${hostname}:${port}) tidak dapat dijangkau langsung dari server MasterFX. Gunakan perintah pemasangan manual 1 baris di Terminal/Console VPS di bawah lalu sambungkan dengan Token Agen.`
+      `IP VPS (${hostname}:${port}) tidak dapat dijangkau dari Cloudflare Workers. Pastikan IP publik aktif, bukan IP lokal/Cloudflare proxy, dan firewall VPS membuka port SSH ${port}.`
     );
   }
   if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|no answer within|timed out|timeout/i.test(msg)) {
     return new Error(
-      `Koneksi SSH ke ${hostname}:${port} melebihi batas waktu. Periksa IP Publik, Port SSH, firewall VPS, atau gunakan perintah pemasangan manual 1 baris di bawah.`
+      `Koneksi SSH ke ${hostname}:${port} melebihi batas waktu. Periksa IP Publik, Port SSH, dan firewall VPS.`
     );
   }
   return new Error(`Gagal terhubung via SSH: ${msg}`);
@@ -960,9 +857,7 @@ async function openCloudflareByteSocket(
   close: () => Promise<void>;
 }> {
   const connect = await getCloudflareSocketConnector();
-  // Cloudflare Workers cloudflare:sockets requires bracketed raw IPv6 literals: "[2607:...]"
-  const socketHostname = formatHostForUrl(hostname);
-  const socket = connect({ hostname: socketHostname, port }, { allowHalfOpen: false });
+  const socket = connect({ hostname, port }, { allowHalfOpen: false });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
@@ -992,15 +887,12 @@ async function connectSshNode(params: {
   port: number;
   username: string;
   password: string;
-  connectTimeoutMs?: number;
-  handshakeTimeoutMs?: number;
 }): Promise<VpsSshSession> {
   const conn = await new Promise<any>(async (resolve, reject) => {
     try {
       const ssh2Mod = await loadNodeOnlyPackage(['ssh', '2']);
       const Client = ssh2Mod.Client;
       const client = new Client();
-      const timeoutMs = Math.max(4_000, params.handshakeTimeoutMs ?? 12_000);
       let settled = false;
       const timer = setTimeout(() => {
         if (!settled) {
@@ -1012,7 +904,7 @@ async function connectSshNode(params: {
           }
           reject(new Error('Koneksi SSH ke VPS melebihi batas waktu. Periksa IP Publik dan Port SSH.'));
         }
-      }, timeoutMs);
+      }, 18_000);
 
       client.on('ready', () => {
         clearTimeout(timer);
@@ -1035,7 +927,7 @@ async function connectSshNode(params: {
         port: params.port,
         username: params.username,
         password: params.password,
-        readyTimeout: Math.max(3_500, params.connectTimeoutMs ?? 10_000),
+        readyTimeout: 16_000,
       });
     } catch (err) {
       reject(mapSshConnectError(params.host, params.port, err));
@@ -1127,16 +1019,10 @@ async function connectSshCloudflare(params: {
   port: number;
   username: string;
   password: string;
-  connectTimeoutMs?: number;
-  handshakeTimeoutMs?: number;
 }): Promise<VpsSshSession> {
   let socket;
   try {
-    socket = await openCloudflareByteSocket(
-      params.host,
-      params.port,
-      params.connectTimeoutMs ?? 8_000
-    );
+    socket = await openCloudflareByteSocket(params.host, params.port, 16_000);
   } catch (err) {
     throw mapSshConnectError(params.host, params.port, err);
   }
@@ -1154,7 +1040,7 @@ async function connectSshCloudflare(params: {
         },
       ],
       verifyHostKey: async () => true,
-      timeoutMs: params.handshakeTimeoutMs ?? 12_000,
+      timeoutMs: 25_000,
     });
   } catch (err) {
     throw mapSshConnectError(params.host, params.port, err);
@@ -1209,8 +1095,6 @@ function connectSsh(params: {
   port: number;
   username: string;
   password: string;
-  connectTimeoutMs?: number;
-  handshakeTimeoutMs?: number;
 }): Promise<VpsSshSession> {
   if (isNodeRuntime()) {
     return connectSshNode(params);
@@ -1287,7 +1171,7 @@ async function cloudflareHttpRequest(params: {
     const bodyBytes = params.body !== undefined ? new TextEncoder().encode(params.body) : null;
     const headers = [
       `${params.method} ${params.path} HTTP/1.1`,
-      `Host: ${formatHostForUrl(params.host)}:${params.port}`,
+      `Host: ${params.host}:${params.port}`,
       `Authorization: Bearer ${params.agentToken}`,
       'Accept: application/json',
       'Connection: close',
@@ -1407,7 +1291,7 @@ async function cloudflareHttpRequest(params: {
   }
 }
 
-export async function vpsAgentHttpRequest(params: {
+async function vpsAgentHttpRequest(params: {
   host: string;
   port: number;
   path: string;
@@ -1416,17 +1300,12 @@ export async function vpsAgentHttpRequest(params: {
   body?: string;
   timeoutMs: number;
 }): Promise<{ ok: boolean; status: number; text: string }> {
-  const useHttps = isHttpsAgentTarget(params.host, params.port);
-  if (useHttps || isNodeRuntime()) {
+  if (isNodeRuntime()) {
     const hasBody = params.method !== 'GET' && params.body !== undefined;
-    const targetUrl = useHttps
-      ? `https://${params.host}${params.path}`
-      : `http://${formatHostForUrl(params.host)}:${params.port}${params.path}`;
-    const res = await fetch(targetUrl, {
+    const res = await fetch(`http://${params.host}:${params.port}${params.path}`, {
       method: params.method,
       headers: {
         Authorization: `Bearer ${params.agentToken}`,
-        Accept: 'application/json',
         ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
       },
       body: hasBody ? params.body : undefined,
@@ -1454,7 +1333,7 @@ export function resolveDefaultVpsFromEnv(
   const rawPort =
     env?.DEFAULT_VPS_PORT ?? (typeof process !== 'undefined' ? process.env?.DEFAULT_VPS_PORT : '') ?? DEFAULT_AGENT_PORT;
   const parsedPort = Number(rawPort);
-  const port = isValidAgentPortForHost(host, parsedPort) ? parsedPort : DEFAULT_AGENT_PORT;
+  const port = Number.isInteger(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535 ? parsedPort : DEFAULT_AGENT_PORT;
   return { host, port, token };
 }
 
@@ -1471,7 +1350,7 @@ export async function forwardCommunityEventToRemoteVps(
   const rawHost = headerHost || envTarget?.host || '';
   const rawToken = headerHost ? headerToken : envTarget?.token || '';
   const agentPort = headerHost
-    ? isValidAgentPortForHost(rawHost, headerPort)
+    ? Number.isInteger(headerPort) && headerPort >= 1024 && headerPort <= 65535
       ? headerPort
       : DEFAULT_AGENT_PORT
     : envTarget?.port || DEFAULT_AGENT_PORT;
@@ -1544,7 +1423,7 @@ export async function proxyToRemoteVps(params: {
     return jsonResponse({ success: false, error: hostCheck.error }, 400, 'no-store');
   }
   const agentPort = Number(rawPort);
-  if (!isValidAgentPortForHost(hostCheck.host, agentPort)) {
+  if (!Number.isInteger(agentPort) || agentPort < 1024 || agentPort > 65535) {
     return jsonResponse({ success: false, error: 'Port Agen VPS tidak valid.' }, 400, 'no-store');
   }
   if (!rawToken) {
@@ -1602,7 +1481,7 @@ export async function proxyToRemoteVps(params: {
           {
             success: false,
             error:
-              'Agen VPS Anda versi lama dan belum memiliki fitur Push Notifikasi. Silakan hubungkan ulang VPS via SSH di menu VPS untuk memperbarui agen otomatis.',
+              'Worker VPS Anda versi lama dan belum memiliki fitur Push Notifikasi. Silakan hubungkan ulang VPS via SSH di menu VPS untuk memperbarui worker otomatis.',
           },
           426,
           'no-store'
@@ -1613,7 +1492,7 @@ export async function proxyToRemoteVps(params: {
           {
             success: false,
             error:
-              'Agen VPS Anda masih versi lama dan belum mendukung Terminal PTY. Silakan putus lalu hubungkan ulang VPS via SSH di menu Kelola Server VPS untuk memperbarui agen otomatis.',
+              'Worker VPS Anda masih versi lama dan belum mendukung Terminal PTY. Silakan putus lalu hubungkan ulang VPS via SSH di menu Kelola Server VPS untuk memperbarui worker otomatis.',
           },
           426,
           'no-store'
@@ -1688,73 +1567,16 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
     if (!Number.isInteger(agentPort) || agentPort < 1024 || agentPort > 65535) {
       return jsonResponse({ success: false, error: 'Port Agen VPS harus antara 1024 sampai 65535.' }, 400, 'no-store');
     }
-    if (agentPort === sshPort) {
-      return jsonResponse(
-        {
-          success: false,
-          error: `Port Agen (${agentPort}) tidak boleh sama dengan Port SSH (${sshPort}). Pilih port NAT terbuka lainnya (mis. 3847 atau port kedua dari VPS Anda).`,
-        },
-        400,
-        'no-store'
-      );
-    }
 
     const syncPayload = (body.syncPayload || {}) as Partial<VpsSyncPayload>;
     const workerBundle = await ensureVpsWorkerBundle(req, env);
 
-    const rawFallbackHost = typeof body.fallbackHost === 'string' ? body.fallbackHost.trim() : '';
-    const fallbackPort = Number(body.fallbackPort ?? 22);
-    const validFallbackPort = Number.isInteger(fallbackPort) && fallbackPort >= 1 && fallbackPort <= 65535 ? fallbackPort : 22;
-
-    const fastFail = req.headers.get('x-mfx-fast-fail') === '1';
-    const primaryConnectMs = fastFail ? 5_000 : 8_000;
-    const primaryHandshakeMs = fastFail ? 8_000 : 12_000;
-
-    try {
-      session = await connectSsh({
-        host: hostCheck.host,
-        port: sshPort,
-        username,
-        password,
-        connectTimeoutMs: primaryConnectMs,
-        handshakeTimeoutMs: primaryHandshakeMs,
-      });
-    } catch (primaryErr: any) {
-      const primaryMsg = String(primaryErr?.message || primaryErr || '');
-      // If the runtime itself blocks raw TCP (proxy request failed / HTTP-based service),
-      // skip IPv6 raw TCP fallback immediately so Serial Console kicks in without 25s delay.
-      const isRuntimeRawTcpBlock =
-        /tidak dapat dijangkau langsung|proxy request failed|HTTP-based service/i.test(primaryMsg);
-      const isNetworkFailure =
-        /tidak dapat dijangkau|melebihi batas waktu|ETIMEDOUT|ECONNREFUSED|ditolak oleh VPS|timed out|no answer within/i.test(
-          primaryMsg
-        );
-      if (isNetworkFailure && !isRuntimeRawTcpBlock && rawFallbackHost && !fastFail) {
-        const fbCheck = await validatePublicTargetHost(rawFallbackHost);
-        if (fbCheck.ok && fbCheck.host !== hostCheck.host) {
-          try {
-            session = await connectSsh({
-              host: fbCheck.host,
-              port: validFallbackPort,
-              username,
-              password,
-              connectTimeoutMs: 6_000,
-              handshakeTimeoutMs: 8_000,
-            });
-          } catch (fbErr: any) {
-            const fbRaw = String(fbErr?.message || fbErr || '').trim();
-            const fbShort = fbRaw ? fbRaw.replace(/\s+/g, ' ').slice(0, 140) : 'tidak merespons';
-            throw new Error(
-              `${primaryMsg} (Percobaan otomatis via IPv6 ${fbCheck.host}:${validFallbackPort} gagal: ${fbShort})`
-            );
-          }
-        } else {
-          throw primaryErr;
-        }
-      } else {
-        throw primaryErr;
-      }
-    }
+    session = await connectSsh({
+      host: hostCheck.host,
+      port: sshPort,
+      username,
+      password,
+    });
 
     // 1. Check Node.js >= 20 and curl on VPS; install Node 22 LTS if needed (root/sudo)
     const nodeCheck = await session.exec(
@@ -1816,11 +1638,9 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
       );
     }
 
-    const safeInstallDir = quoteShellArg(INSTALL_DIR);
-    const safeOwner = quoteShellArg(`${username}:${username}`);
     const prepDirCmd = isRoot
-      ? `mkdir -p ${safeInstallDir} && chmod 700 ${safeInstallDir}`
-      : `sudo -n mkdir -p ${safeInstallDir} && sudo -n chown ${safeOwner} ${safeInstallDir} && chmod 700 ${safeInstallDir}`;
+      ? `mkdir -p ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR}`
+      : `sudo -n mkdir -p ${INSTALL_DIR} && sudo -n chown ${username}:${username} ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR}`;
     await session.exec(prepDirCmd, 10_000);
 
     // 3. Upload standalone worker + merged state.json via SFTP
@@ -1880,17 +1700,9 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
         ? Math.round(existingState.lastClientConfigSeq)
         : 0;
 
-    const rawIncomingUserId = typeof syncPayload.userId === 'string' ? syncPayload.userId.trim() : '';
-    const rawExistingUserId = typeof existingState.userId === 'string' ? existingState.userId.trim() : '';
-    const safeUserId = SAFE_USER_ID_RE.test(rawIncomingUserId)
-      ? rawIncomingUserId
-      : SAFE_USER_ID_RE.test(rawExistingUserId)
-        ? rawExistingUserId
-        : 'default';
-
     const mergedState = {
       agentToken,
-      userId: safeUserId,
+      userId: syncPayload.userId || existingState.userId || 'default',
       _provisionedSyncAtMs: Date.now(),
       hasUserConfig: true,
       lastClientConfigSeq: Math.max(existingProvisionSeq, incomingProvisionSeq),
@@ -1962,7 +1774,7 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
     const nodeBin = (nodeBinRes.stdout || '').trim().split('\n')[0] || '/usr/bin/node';
 
     const serviceUnit = `[Unit]
-Description=MasterFX 24/7 MetaTrader Auto-Trade Agent
+Description=MasterFX 24/7 MetaTrader Auto-Trade Worker
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -2037,7 +1849,7 @@ WantedBy=multi-user.target
       return jsonResponse(
         {
           success: false,
-          error: `Agen terpasang tetapi belum merespons di VPS. Log: ${journalLog.stdout.slice(-240)}`,
+          error: `Worker terpasang tetapi belum merespons di VPS. Log: ${journalLog.stdout.slice(-240)}`,
         },
         500,
         'no-store'
@@ -2092,7 +1904,7 @@ WantedBy=multi-user.target
     if (!externalStatus) {
       try {
         const localRes = await session.exec(
-          `curl -fsS -H ${quoteShellArg(`Authorization: Bearer ${agentToken}`)} ${quoteShellArg(`http://127.0.0.1:${agentPort}/api/vps/status?userId=${encodeURIComponent(mergedState.userId)}`)} 2>/dev/null || true`,
+          `curl -fsS -H "Authorization: Bearer ${agentToken}" "http://127.0.0.1:${agentPort}/api/vps/status?userId=${encodeURIComponent(mergedState.userId)}" 2>/dev/null || true`,
           6000
         );
         const rawJson = (localRes.stdout || '').trim();
@@ -2161,197 +1973,6 @@ WantedBy=multi-user.target
   }
 }
 
-/**
- * GET /api/vps/worker-bundle
- * Serves the compiled standalone vps-worker.cjs bundle so users whose VPS blocks
- * Cloudflare Workers outbound TCP SSH can install the agent with one curl command.
- */
-export async function handleVpsWorkerBundle(req: Request, env?: Env): Promise<Response> {
-  try {
-    const bytes = await ensureVpsWorkerBundle(req, env);
-    return new Response(bytes.slice().buffer as ArrayBuffer, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/javascript; charset=utf-8',
-        'Cache-Control': 'no-cache',
-        'Content-Disposition': 'attachment; filename="vps-worker.cjs"',
-      },
-    });
-  } catch (err: any) {
-    return jsonResponse(
-      {
-        success: false,
-        error: err?.message || 'Paket agen VPS belum tersedia.',
-      },
-      503,
-      'no-store'
-    );
-  }
-}
-
-/**
- * GET /api/vps/install.sh?port=21721
- * Serves a concise, POSIX-safe installer script so users (and TokenKoding Serial Console)
- * can install and start the MasterFX worker with one short curl | bash command.
- */
-export async function handleVpsInstallScript(req: Request, url: URL): Promise<Response> {
-  const rawPort = url.searchParams.get('port');
-  const parsedPort = rawPort !== null && rawPort.trim() !== '' ? Number(rawPort) : DEFAULT_AGENT_PORT;
-  const port =
-    Number.isInteger(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535
-      ? parsedPort
-      : DEFAULT_AGENT_PORT;
-
-  const forwardedProto = (req.headers.get('x-forwarded-proto') || '').split(',')[0]?.trim().toLowerCase();
-  const forwardedHost = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '').split(',')[0]?.trim();
-  const proto = forwardedProto === 'http' || forwardedProto === 'https'
-    ? forwardedProto
-    : url.protocol === 'http:' ? 'http' : 'https';
-  const candidateHost = forwardedHost || url.host;
-  const safeHostRe = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
-  const origin = safeHostRe.test(candidateHost) ? `${proto}://${candidateHost}` : url.origin;
-  const bundleUrl = `${origin}/api/vps/worker-bundle`;
-
-  const script = `#!/usr/bin/env bash
-set -euo pipefail
-
-AGENT_PORT="${port}"
-BUNDLE_URL="${bundleUrl}"
-INSTALL_DIR="${INSTALL_DIR}"
-SERVICE_NAME="${SERVICE_NAME}"
-
-if [ "$(id -u)" -ne 0 ]; then
-  if command -v sudo >/dev/null 2>&1; then
-    exec sudo -E bash "$0" "$@" 2>/dev/null || {
-      echo "ERROR: Jalankan skrip ini sebagai root (curl ... | sudo bash)." >&2
-      exit 1
-    }
-  fi
-  echo "ERROR: Jalankan skrip ini sebagai root." >&2
-  exit 1
-fi
-
-need_node=1
-if command -v node >/dev/null 2>&1; then
-  NODE_MAJOR="$(node -p 'parseInt(process.versions.node.split(".")[0], 10)' 2>/dev/null || echo 0)"
-  if [ "$NODE_MAJOR" -ge 20 ] 2>/dev/null; then
-    need_node=0
-  fi
-fi
-
-if [ "$need_node" -eq 1 ]; then
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -y
-  apt-get install -y curl ca-certificates gnupg
-  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-  apt-get install -y nodejs
-fi
-
-if ! command -v curl >/dev/null 2>&1; then
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -y && apt-get install -y curl ca-certificates
-fi
-
-mkdir -p "$INSTALL_DIR"
-chmod 700 "$INSTALL_DIR"
-
-curl -fsSL --connect-timeout 10 --max-time 60 "$BUNDLE_URL" -o "$INSTALL_DIR/vps-worker.cjs.tmp"
-mv -f "$INSTALL_DIR/vps-worker.cjs.tmp" "$INSTALL_DIR/vps-worker.cjs"
-chmod 700 "$INSTALL_DIR/vps-worker.cjs"
-
-TOKEN="$(node -e '
-const fs = require("fs");
-const crypto = require("crypto");
-const p = process.argv[1];
-let s = {};
-try { s = JSON.parse(fs.readFileSync(p, "utf8")) || {}; } catch {}
-if (typeof s.agentToken !== "string" || s.agentToken.length < 32) {
-  s.agentToken = crypto.randomBytes(32).toString("hex");
-  fs.writeFileSync(p, JSON.stringify(s, null, 2), { mode: 0o600 });
-}
-process.stdout.write(s.agentToken);
-' "$INSTALL_DIR/state.json")"
-chmod 600 "$INSTALL_DIR/state.json"
-
-NODE_BIN="$(command -v node)"
-cat > "/etc/systemd/system/\${SERVICE_NAME}.service" <<EOF
-[Unit]
-Description=MasterFX 24/7 MetaTrader Auto-Trade Agent
-After=network-online.target
-Wants=network-online.target
-StartLimitIntervalSec=0
-
-[Service]
-Type=simple
-WorkingDirectory=$INSTALL_DIR
-Environment=NODE_ENV=production
-Environment=PORT=$AGENT_PORT
-Environment=VPS_STATE_FILE=$INSTALL_DIR/state.json
-EnvironmentFile=-$INSTALL_DIR/.env
-ExecStart=$NODE_BIN $INSTALL_DIR/vps-worker.cjs
-Restart=always
-RestartSec=5
-TimeoutStopSec=15
-LimitNOFILE=65535
-StandardOutput=journal
-StandardError=journal
-SyslogIdentifier=$SERVICE_NAME
-
-[Install]
-WantedBy=multi-user.target
-EOF
-chmod 644 "/etc/systemd/system/\${SERVICE_NAME}.service"
-
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi active; then
-  ufw allow "\${AGENT_PORT}/tcp" >/dev/null 2>&1 || true
-fi
-if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
-  firewall-cmd --add-port="\${AGENT_PORT}/tcp" >/dev/null 2>&1 || true
-  firewall-cmd --permanent --add-port="\${AGENT_PORT}/tcp" >/dev/null 2>&1 || true
-fi
-if command -v iptables >/dev/null 2>&1; then
-  iptables -C INPUT -p tcp --dport "$AGENT_PORT" -j ACCEPT >/dev/null 2>&1 || iptables -I INPUT 1 -p tcp --dport "$AGENT_PORT" -j ACCEPT >/dev/null 2>&1 || true
-fi
-if command -v ip6tables >/dev/null 2>&1; then
-  ip6tables -C INPUT -p tcp --dport "$AGENT_PORT" -j ACCEPT >/dev/null 2>&1 || ip6tables -I INPUT 1 -p tcp --dport "$AGENT_PORT" -j ACCEPT >/dev/null 2>&1 || true
-fi
-if ! command -v iptables >/dev/null 2>&1 && command -v nft >/dev/null 2>&1 && nft list chain inet filter input >/dev/null 2>&1; then
-  nft add rule inet filter input tcp dport "$AGENT_PORT" accept >/dev/null 2>&1 || true
-fi
-
-systemctl daemon-reload
-systemctl enable "$SERVICE_NAME"
-systemctl restart "$SERVICE_NAME"
-
-HEALTH_OK=0
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if curl -fsS "http://127.0.0.1:\${AGENT_PORT}/health" >/dev/null 2>&1; then
-    HEALTH_OK=1
-    break
-  fi
-  sleep 1
-done
-
-if [ "$HEALTH_OK" -ne 1 ]; then
-  echo "ERROR: Agen gagal merespons di 127.0.0.1:\${AGENT_PORT}/health" >&2
-  journalctl -u "$SERVICE_NAME" -n 20 --no-pager >&2 || true
-  exit 1
-fi
-
-echo "=== MASTERFX_INSTALL_OK ==="
-echo "AGENT_PORT=\${AGENT_PORT}"
-echo "TOKEN_AGEN=\${TOKEN}"
-`;
-
-  return new Response(script, {
-    status: 200,
-    headers: {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'no-store',
-    },
-  });
-}
-
 async function proxyVpsRequest(
   req: Request,
   targetPath: string,
@@ -2365,7 +1986,7 @@ async function proxyVpsRequest(
       return jsonResponse({ success: false, error: hostCheck.error }, 400, 'no-store');
     }
     const agentPort = Number(body.agentPort ?? DEFAULT_AGENT_PORT);
-    if (!isValidAgentPortForHost(hostCheck.host, agentPort)) {
+    if (!Number.isInteger(agentPort) || agentPort < 1024 || agentPort > 65535) {
       return jsonResponse({ success: false, error: 'Port Agen VPS tidak valid.' }, 400, 'no-store');
     }
     requestedAgentPort = agentPort;
@@ -2816,16 +2437,13 @@ export async function handleVpsWsTicket(req: Request, env?: Env): Promise<Respon
     const token = String(body.agentToken ?? body.token ?? '').trim();
     const userId = String(body.userId || 'default').trim().slice(0, 64) || 'default';
 
-    if (!token) {
+    if (!Number.isInteger(port) || port < 1024 || port > 65535 || !token) {
       return jsonResponse({ success: false, error: 'Parameter koneksi VPS tidak valid.' }, 400, 'no-store');
     }
 
     const hostCheck = await validatePublicTargetHost(rawHost);
     if (!hostCheck.ok) {
       return jsonResponse({ success: false, error: hostCheck.error }, 403, 'no-store');
-    }
-    if (!isValidAgentPortForHost(hostCheck.host, port)) {
-      return jsonResponse({ success: false, error: 'Port Agen VPS tidak valid.' }, 400, 'no-store');
     }
 
     const now = Date.now();
@@ -2956,7 +2574,7 @@ export async function handleVpsWsUpgrade(
     resolvedHost = url.searchParams.get('host') || '';
     resolvedPort = Number(url.searchParams.get('port') || DEFAULT_AGENT_PORT);
     resolvedToken = url.searchParams.get('token') || '';
-    if (!resolvedToken) {
+    if (!Number.isInteger(resolvedPort) || resolvedPort < 1024 || resolvedPort > 65535 || !resolvedToken) {
       return jsonResponse({ success: false, error: 'Parameter koneksi WebSocket VPS tidak lengkap.' }, 400, 'no-store');
     }
   }
@@ -2967,67 +2585,6 @@ export async function handleVpsWsUpgrade(
       return jsonResponse({ success: false, error: hostCheck.error }, 403, 'no-store');
     }
     resolvedHost = hostCheck.host;
-  }
-
-  if (!isValidAgentPortForHost(resolvedHost, resolvedPort)) {
-    return jsonResponse({ success: false, error: 'Port Agen WebSocket VPS tidak valid.' }, 400, 'no-store');
-  }
-
-  if (isHttpsAgentTarget(resolvedHost, resolvedPort)) {
-    try {
-      const upstreamRes = await fetch(`https://${resolvedHost}/ws?userId=${encodeURIComponent(userId)}`, {
-        headers: {
-          Upgrade: 'websocket',
-          Authorization: `Bearer ${resolvedToken}`,
-        },
-      });
-      const upstreamWs = (upstreamRes as any)?.webSocket;
-      const WsPairCtor = (globalThis as any).WebSocketPair;
-      if (!upstreamWs || typeof WsPairCtor !== 'function') {
-        return jsonResponse(
-          { success: false, error: 'Gagal membuka koneksi WSS ke subdomain HTTPS VPS.' },
-          502,
-          'no-store'
-        );
-      }
-      const pair = new WsPairCtor();
-      const clientWs = pair[0];
-      const serverWs = pair[1];
-      upstreamWs.accept();
-      serverWs.accept();
-
-      let closed = false;
-      const closeBoth = (code = 1000, reason = '') => {
-        if (closed) return;
-        closed = true;
-        const safeCode = code >= 1000 && code <= 4999 && code !== 1004 && code !== 1005 && code !== 1006 && code !== 1015 ? code : 1000;
-        try { serverWs.close(safeCode, reason); } catch {}
-        try { upstreamWs.close(safeCode, reason); } catch {}
-      };
-
-      upstreamWs.addEventListener('message', (ev: any) => {
-        if (!closed) {
-          try { serverWs.send(ev.data); } catch { closeBoth(1011, 'send error'); }
-        }
-      });
-      serverWs.addEventListener('message', (ev: any) => {
-        if (!closed) {
-          try { upstreamWs.send(ev.data); } catch { closeBoth(1011, 'upstream send error'); }
-        }
-      });
-      upstreamWs.addEventListener('close', (ev: any) => closeBoth(ev?.code || 1000, ev?.reason || ''));
-      serverWs.addEventListener('close', (ev: any) => closeBoth(ev?.code || 1000, ev?.reason || ''));
-      upstreamWs.addEventListener('error', () => closeBoth(1011, 'upstream error'));
-      serverWs.addEventListener('error', () => closeBoth(1011, 'client error'));
-
-      return new Response(null, { status: 101, webSocket: clientWs } as any);
-    } catch (err: any) {
-      return jsonResponse(
-        { success: false, error: err?.message || 'Gagal menyambungkan WebSocket WSS ke VPS.' },
-        502,
-        'no-store'
-      );
-    }
   }
 
   return connectAndBridgeCfWebSocket({

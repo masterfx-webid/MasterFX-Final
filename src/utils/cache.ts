@@ -1,12 +1,40 @@
 import { Candle, SymbolInfo } from '../types';
 import { BIQUOTE_SYMBOLS, DEFAULT_SYMBOL, DEFAULT_BIQUOTE_SYMBOL } from '../constants/symbols';
+import { idleScheduler, waitUntilIdle } from './idleScheduler';
 
 export const CACHE_PREFIX = 'chart_candles_cache_v32_tv_only_';
-// In-memory LRU-bounded tier cache for 0ms chart switching without browser disk persistence.
-// Capped at 48 entries to keep mobile RAM usage low on low-end devices.
-const MAX_MEM_CACHE_ENTRIES = 48;
-export const memCache = new Map<string, Candle[]>();
+const DB_NAME = 'MasterFxCandlesDB_v1';
+const DB_VERSION = 5;
+const STORE_NAME = 'candles_store';
 
+// Defer legacy key cleanup into idle time after startup UI settles
+if (typeof window !== 'undefined') {
+  const purgeLegacyCacheKeys = () => {
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith('chart_candles_cache_') && !key.startsWith(CACHE_PREFIX)) {
+          localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+  if ('requestIdleCallback' in window) {
+    (window as any).requestIdleCallback(purgeLegacyCacheKeys, { timeout: 4000 });
+  } else {
+    setTimeout(purgeLegacyCacheKeys, 3000);
+  }
+}
+
+// In-memory ultra-fast tier cache to guarantee 0ms synchronous access (LRU-bounded to prevent RAM bloat on multi-pair)
+const MAX_MEM_CACHE_ENTRIES = 108;
+export const memCache = new Map<string, Candle[]>();
+const pendingSaveTimers = new Map<string, any>();
+// Track keys whose full history has been hydrated from IndexedDB (distinguishes 300-bar localStorage cold-boot slices from full IDB history)
+const idbHydratedKeys = new Set<string>();
+const lastLocalStorageStamp = new Map<string, string>();
 // Track arrays already validated & deduplicated for their target granularity to prevent O(N) re-cloning on reads
 const verifiedCleanArrays = new WeakMap<Candle[], number>();
 
@@ -23,40 +51,163 @@ function setMemCacheEntry(key: string, candles: Candle[]): void {
   memCache.set(key, candles);
 }
 
-export function clearCandlesMemCache(): void {
-  memCache.clear();
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('masterfx:user-state-cleared', () => {
-    clearCandlesMemCache();
-  });
-}
-
 export function markCandlesVerifiedClean(candles: Candle[], granularity: number): void {
   if (candles && candles.length > 0 && granularity > 0) {
     verifiedCleanArrays.set(candles, granularity);
   }
 }
 
-// No-op shims kept strictly for backwards export compatibility (IndexedDB candle persistence removed).
-export async function getFromIndexedDb(_key: string): Promise<Candle[] | null> {
-  return null;
+let warmDbPromise: Promise<void> | null = null;
+
+// ================= IndexedDB Engine =================
+let idbInstance: Promise<IDBDatabase | null> | null = null;
+
+function getIndexedDb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !window.indexedDB) {
+    return Promise.resolve(null);
+  }
+  if (!idbInstance) {
+    idbInstance = new Promise((resolve) => {
+      try {
+        const req = window.indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e: any) => {
+          const db = e.target.result;
+          if (db.objectStoreNames.contains(STORE_NAME)) {
+            db.deleteObjectStore(STORE_NAME);
+          }
+          db.createObjectStore(STORE_NAME, { keyPath: 'key' });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  return idbInstance;
+}
+
+export async function getFromIndexedDb(key: string): Promise<Candle[] | null> {
+  const db = await getIndexedDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get(key);
+      req.onsuccess = () => {
+        const res = req.result;
+        if (res && Array.isArray(res.candles) && res.candles.length > 0) {
+          resolve(res.candles);
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 export async function saveToIndexedDb(
-  _key: string,
-  _symbolId: string,
-  _granularity: number,
-  _candles: Candle[]
+  key: string,
+  symbolId: string,
+  granularity: number,
+  candles: Candle[]
 ): Promise<void> {
-  return;
+  const db = await getIndexedDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const oldestTime = candles[0]?.time || 0;
+      const newestTime = candles[candles.length - 1]?.time || 0;
+      store.put({
+        key,
+        symbolId,
+        granularity,
+        candles,
+        updatedAt: Date.now(),
+        oldestTime,
+        newestTime,
+        count: candles.length,
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
 
+/**
+ * Hydrates stored timeframe candles from IndexedDB into memCache cooperatively
+ * in small idle-yielding batches so startup & chart scrolling stay 60/120fps.
+ */
 export async function warmMemoryCacheFromDb(): Promise<void> {
-  return;
+  if (warmDbPromise) return warmDbPromise;
+  warmDbPromise = (async () => {
+    const db = await getIndexedDb();
+    if (!db) return;
+
+    const allKeys = await new Promise<string[]>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.getAllKeys();
+        req.onsuccess = () => {
+          const raw = Array.isArray(req.result) ? req.result : [];
+          resolve(raw.filter((k): k is string => typeof k === 'string'));
+        };
+        req.onerror = () => resolve([]);
+      } catch {
+        resolve([]);
+      }
+    });
+
+    if (allKeys.length === 0) return;
+
+    const BATCH_SIZE = 4;
+    for (let i = 0; i < allKeys.length; i += BATCH_SIZE) {
+      if (memCache.size >= MAX_MEM_CACHE_ENTRIES) break;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      await waitUntilIdle();
+
+      const slice = allKeys.slice(i, i + BATCH_SIZE);
+      for (const key of slice) {
+        if (memCache.size >= MAX_MEM_CACHE_ENTRIES) break;
+        if (idbHydratedKeys.has(key)) continue;
+        const candles = await getFromIndexedDb(key);
+        idbHydratedKeys.add(key);
+        if (candles && candles.length > 0) {
+          const curMem = memCache.get(key);
+          if (!curMem || curMem.length === 0) {
+            setMemCacheEntry(key, candles);
+          } else if (candles[0].time < curMem[0].time || candles.length > curMem.length) {
+            const granMatch = key.match(/_(\d+)$/);
+            const gran = granMatch ? Number(granMatch[1]) : undefined;
+            const merged = mergeCandleArrays(candles, curMem, gran);
+            if (gran && gran > 0) verifiedCleanArrays.set(merged, gran);
+            setMemCacheEntry(key, merged);
+          }
+        }
+      }
+    }
+  })();
+  return warmDbPromise;
 }
 
+/**
+ * Accurately aggregates higher timeframe candles from finer granularity candles.
+ * Respects real market boundaries and produces authentic OHLC data.
+ * Optimized linear O(N) single-pass bucket aggregation with zero sorting overhead.
+ */
 export function getTimeframeBucket(epochSec: number, granularitySec: number): number {
   if (granularitySec === 604800) {
     // 1970-01-01 was Thursday; 1970-01-05 (345600s) is the first Monday 00:00:00 UTC
@@ -509,6 +660,77 @@ export function saveCandlesCache(symbolId: string, granularity: number, candles:
   // Update in-memory cache instantly (LRU-bounded)
   setMemCacheEntry(cacheKey, candlesToStore);
 
+  // Debounce and defer storage writes to preserve UI fluidity
+  if (pendingSaveTimers.has(cacheKey)) {
+    clearTimeout(pendingSaveTimers.get(cacheKey));
+  }
+
+  const timer = setTimeout(() => {
+    pendingSaveTimers.delete(cacheKey);
+
+    const scheduleFlush = () => {
+      const flushPersist = async () => {
+        if (idleScheduler.getIsInteracting()) {
+          setTimeout(scheduleFlush, 400);
+          return;
+        }
+        let dataToPersist = memCache.get(cacheKey) || candlesToStore;
+        // If IndexedDB hasn't been hydrated yet for this key, merge with any deeper stored history
+        // so a short/recent batch NEVER overwrites older history saved locally in IndexedDB!
+        if (!idbHydratedKeys.has(cacheKey)) {
+          try {
+            const idbExisting = await getFromIndexedDb(cacheKey);
+            idbHydratedKeys.add(cacheKey);
+            if (
+              idbExisting &&
+              idbExisting.length > 0 &&
+              dataToPersist.length > 0 &&
+              idbExisting[0].time < dataToPersist[0].time &&
+              isCandlesMatchingGranularity(idbExisting, granularity)
+            ) {
+              dataToPersist = mergeCandleArrays(idbExisting, dataToPersist, granularity);
+              if (granularity > 60) {
+                dataToPersist = deduplicateCollidingBarsClient(dataToPersist, granularity);
+              }
+              verifiedCleanArrays.set(dataToPersist, granularity);
+              setMemCacheEntry(cacheKey, dataToPersist);
+            }
+          } catch {
+            // ignore
+          }
+        }
+        // 1. Asynchronously save full deep dataset (NO truncation cap) to IndexedDB
+        saveToIndexedDb(cacheKey, symbolId, granularity, dataToPersist).catch(() => {});
+
+        // 2. Save light compact slice (latest 300 bars) to localStorage ONLY when tail changed
+        try {
+          const lastBar = dataToPersist[dataToPersist.length - 1];
+          const stamp = `${lastBar?.time || 0}:${lastBar?.close || 0}:${dataToPersist.length >= 300 ? 300 : dataToPersist.length}`;
+          if (lastLocalStorageStamp.get(cacheKey) !== stamp) {
+            lastLocalStorageStamp.set(cacheKey, stamp);
+            const lightSlice = dataToPersist.slice(-300);
+            localStorage.setItem(cacheKey, JSON.stringify(lightSlice));
+          }
+        } catch {
+          // Quota exceeded or private mode, safely ignored as IndexedDB holds full data
+        }
+      };
+
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        (window as any).requestIdleCallback(() => {
+          void flushPersist();
+        }, { timeout: 2500 });
+      } else {
+        setTimeout(() => {
+          void flushPersist();
+        }, 0);
+      }
+    };
+
+    scheduleFlush();
+  }, 550);
+
+  pendingSaveTimers.set(cacheKey, timer);
 }
 
 /**
@@ -550,6 +772,46 @@ export function loadCandlesCache(
     }
   }
 
+  try {
+    const raw = localStorage.getItem(cacheKey);
+    if (!raw) return null;
+    let parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length >= 10) {
+      const first = parsed[0];
+      const last = parsed[parsed.length - 1];
+      if (
+        first &&
+        last &&
+        typeof first.close === 'number' &&
+        typeof last.close === 'number' &&
+        first.close > 0 &&
+        last.close > 0 &&
+        typeof first.time === 'number' &&
+        typeof last.time === 'number' &&
+        first.time > 0 &&
+        last.time >= first.time
+      ) {
+        if (!isCandlesMatchingGranularity(parsed, granularity)) {
+          if (granularity > 60) {
+            parsed = aggregateCandlesToTimeframe(parsed, granularity);
+            if (!isCandlesMatchingGranularity(parsed, granularity)) {
+              localStorage.removeItem(cacheKey);
+              return null;
+            }
+          } else {
+            localStorage.removeItem(cacheKey);
+            return null;
+          }
+        }
+        const clean = granularity > 60 ? deduplicateCollidingBarsClient(parsed, granularity) : parsed;
+        verifiedCleanArrays.set(clean, granularity);
+        setMemCacheEntry(cacheKey, clean);
+        return clean;
+      }
+    }
+  } catch {
+    // Ignore parse error
+  }
   return null;
 }
 
@@ -560,7 +822,37 @@ export async function loadCandlesCacheAsync(
   symbolId: string,
   granularity: number
 ): Promise<Candle[] | null> {
-  return loadCandlesCache(symbolId, granularity);
+  const cacheKey = `${CACHE_PREFIX}${symbolId}_${granularity}`;
+  const sync = loadCandlesCache(symbolId, granularity);
+  // Only short-circuit if this key has already been hydrated from IndexedDB
+  if (idbHydratedKeys.has(cacheKey) && sync && sync.length >= 10) return sync;
+
+  const idbData = await getFromIndexedDb(cacheKey);
+  idbHydratedKeys.add(cacheKey);
+  if (idbData && idbData.length >= 10) {
+    let finalData = idbData;
+    if (!isCandlesMatchingGranularity(finalData, granularity)) {
+      if (granularity > 60) {
+        finalData = aggregateCandlesToTimeframe(finalData, granularity);
+        if (!isCandlesMatchingGranularity(finalData, granularity)) {
+          return sync && sync.length >= 10 ? sync : null;
+        }
+      } else {
+        return sync && sync.length >= 10 ? sync : null;
+      }
+    }
+    const curMem = memCache.get(cacheKey);
+    if (curMem && curMem.length > 0 && isCandlesMatchingGranularity(curMem, granularity)) {
+      finalData = mergeCandleArrays(finalData, curMem, granularity);
+    }
+    if (granularity > 60) {
+      finalData = deduplicateCollidingBarsClient(finalData, granularity);
+    }
+    verifiedCleanArrays.set(finalData, granularity);
+    setMemCacheEntry(cacheKey, finalData);
+    return finalData;
+  }
+  return sync && sync.length >= 10 ? sync : null;
 }
 
 /**

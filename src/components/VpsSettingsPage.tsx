@@ -33,7 +33,6 @@ import {
 import { MetaTraderIcon } from './MetaTraderIcon';
 import { journalService } from '../services/journalService';
 import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTradeService';
-import { vpsShopApi } from '../services/vpsShopService';
 import { vpsStreamService, VpsStreamMode } from '../services/vpsStreamService';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { VpsTerminalPanel } from './VpsTerminalPanel';
@@ -267,7 +266,7 @@ function resolveEffectiveVpsSchedule(
     anchorLabel = 'OS VPS';
   } else if (workerFirstStarted && Number.isFinite(workerFirstStarted) && workerFirstStarted > 0) {
     anchorMs = workerFirstStarted;
-    anchorLabel = 'Agen VPS';
+    anchorLabel = 'Worker VPS';
   } else if (provisionedAt && Number.isFinite(provisionedAt) && provisionedAt > 0) {
     anchorMs = provisionedAt;
     anchorLabel = 'Awal Koneksi';
@@ -329,7 +328,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   const [tab, setTab] = useState<VpsTabMode>('ssh');
   const [showTerminal, setShowTerminal] = useState<boolean>(false);
   const sshPasswordInputRef = React.useRef<HTMLInputElement | null>(null);
-  const tokenInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // SSH fields (password is NEVER persisted)
   const [host, setHost] = useState(
@@ -352,12 +350,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [dismissedVpsError, setDismissedVpsError] = useState<string | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
-  const [copiedSsh, setCopiedSsh] = useState(false);
-  const [copiedManualCmd, setCopiedManualCmd] = useState(false);
-  const [resetRootPassword, setResetRootPassword] = useState('');
-  const [showResetRootPassword, setShowResetRootPassword] = useState(false);
-  const [isResettingRootPw, setIsResettingRootPw] = useState(false);
-  const [showConnectionEditor, setShowConnectionEditor] = useState(() => Boolean(connectPrefill));
 
   // Saved VPS inline SSH reconnect state (when external agent port is blocked by firewall/NAT)
   const [reconnectingSavedId, setReconnectingSavedId] = useState<string | null>(null);
@@ -432,23 +424,18 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   useEffect(() => {
     if (!connectPrefill) return;
     setTab('ssh');
-    setShowConnectionEditor(true);
     setHost(connectPrefill.host);
     setSshPort(String(connectPrefill.sshPort || 22));
     setUsername(connectPrefill.username || 'root');
     setAgentPort(String(connectPrefill.agentPort || 3847));
-    setSshPassword('');
     if (connectPrefill.billingCycleDays && connectPrefill.billingCycleDays > 0) {
       setSetupExpiryDays(String(connectPrefill.billingCycleDays));
     }
     setFormError(null);
-    if (!connectPrefill.hasSavedPassword) {
-      const t = window.setTimeout(() => {
-        sshPasswordInputRef.current?.focus();
-      }, 120);
-      return () => window.clearTimeout(t);
-    }
-    return undefined;
+    const t = window.setTimeout(() => {
+      sshPasswordInputRef.current?.focus();
+    }, 120);
+    return () => window.clearTimeout(t);
   }, [connectPrefill]);
 
   const effectiveSchedule = resolveEffectiveVpsSchedule(vpsSnap.profile, vpsSnap.status, nowMs);
@@ -487,35 +474,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
     };
   };
 
-  const cleanFormHost = host.trim();
-  const parsedFormSshPort = parseInt(sshPort, 10) || 22;
-  const cleanFormUser = username.trim() || 'root';
-  const usesShopOrderConnect = Boolean(
-    connectPrefill?.orderId &&
-      cleanFormHost === connectPrefill.host &&
-      parsedFormSshPort === (connectPrefill.sshPort || 22) &&
-      cleanFormUser === (connectPrefill.username || 'root')
-  );
-  const canSkipPasswordForOrder = Boolean(
-    tab === 'ssh' && usesShopOrderConnect && connectPrefill?.hasSavedPassword
-  );
-
-  const openEditorForActiveProfile = (presetAgentPort?: number) => {
-    const prof = vpsSnap.profile;
-    if (!prof) return;
-    setTab('ssh');
-    setHost(prof.host);
-    setSshPort(String(prof.sshPort || 22));
-    setUsername(prof.username || 'root');
-    setAgentPort(String(presetAgentPort ?? prof.agentPort ?? 3847));
-    setSshPassword('');
-    setFormError(null);
-    setShowConnectionEditor(true);
-    window.setTimeout(() => {
-      sshPasswordInputRef.current?.focus();
-    }, 120);
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -527,50 +485,27 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       setFormError('Masukkan IP Publik atau hostname VPS Anda.');
       return;
     }
-    const isDomainHost =
-      Boolean(cleanHost) &&
-      !/^\d{1,3}(\.\d{1,3}){3}$/.test(cleanHost) &&
-      !cleanHost.includes(':');
-    const isValidAgentPort =
-      (parsedAgentPort >= 1024 && parsedAgentPort <= 65535) ||
-      (tab === 'token' && isDomainHost && parsedAgentPort === 443);
-    if (!isValidAgentPort) {
-      setFormError('Port Agen VPS harus antara 1024 sampai 65535 (atau 443 untuk koneksi HTTPS).');
-      return;
-    }
 
     const setupSchedule = parseSetupSchedule();
 
     if (tab === 'ssh') {
       const parsedSshPort = parseInt(sshPort, 10) || 22;
       const cleanUser = username.trim() || 'root';
-      if (parsedSshPort < 1 || parsedSshPort > 65535) {
-        setFormError('Port SSH harus antara 1 sampai 65535.');
-        return;
-      }
-      if (parsedAgentPort === parsedSshPort) {
-        setFormError(
-          `Port Agen (${parsedAgentPort}) tidak boleh sama dengan Port SSH (${parsedSshPort}). Gunakan port terbuka lain.`
-        );
-        return;
-      }
-      if (!sshPassword && !canSkipPasswordForOrder) {
+      if (!sshPassword) {
         setFormError('Masukkan Password SSH VPS Anda.');
         return;
       }
-      const res = usesShopOrderConnect && connectPrefill?.orderId
+      const res = connectPrefill?.orderId && cleanHost === connectPrefill.host
         ? await vpsAutoTradeService.connectFromShopOrder({
             orderId: connectPrefill.orderId,
             agentPort: parsedAgentPort,
-            ...(sshPassword ? { password: sshPassword } : {}),
+            password: sshPassword,
             expiresAtMs: setupSchedule.expiresAtMs ?? connectPrefill.expiresAtMs,
             billingCycleDays: setupSchedule.billingCycleDays ?? connectPrefill.billingCycleDays,
           })
         : await vpsAutoTradeService.provisionWithSsh({
             host: cleanHost,
             sshPort: parsedSshPort,
-            fallbackHost: connectPrefill?.publicIpv6 || null,
-            fallbackPort: 22,
             username: cleanUser,
             password: sshPassword,
             agentPort: parsedAgentPort,
@@ -579,10 +514,9 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
           });
       setSshPassword('');
       if (!res.success) {
-        setFormError(res.error || 'Gagal memasang agen Auto-Trade di VPS.');
+        setFormError(res.error || 'Gagal memasang worker Auto-Trade di VPS.');
       } else {
         setSetupExpiryDays('');
-        setShowConnectionEditor(false);
         onClearConnectPrefill?.();
       }
       return;
@@ -603,52 +537,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       setFormError(res.error || 'Gagal terhubung ke agen VPS.');
     } else {
       setSetupExpiryDays('');
-      setShowConnectionEditor(false);
-      onClearConnectPrefill?.();
-    }
-  };
-
-  const handleResetPasswordAndConnect = async () => {
-    const orderId = connectPrefill?.orderId;
-    if (!orderId) return;
-    const nextPw = resetRootPassword;
-    if (nextPw.length < 8) {
-      setFormError('Password root baru minimal 8 karakter.');
-      return;
-    }
-    const parsedAgentPort = Math.max(
-      1024,
-      Math.min(65535, parseInt(agentPort, 10) || connectPrefill.agentPort || 3847)
-    );
-    const setupSchedule = parseSetupSchedule();
-    setIsResettingRootPw(true);
-    setFormError(null);
-    if (vpsSnap.error) {
-      setDismissedVpsError(vpsSnap.error);
-    }
-    vpsAutoTradeService.clearError();
-    try {
-      await vpsShopApi.resetPassword(orderId, nextPw);
-      setResetRootPassword('');
-      const res = await vpsAutoTradeService.connectFromShopOrder({
-        orderId,
-        agentPort: parsedAgentPort,
-        password: nextPw,
-        expiresAtMs: setupSchedule.expiresAtMs ?? connectPrefill.expiresAtMs,
-        billingCycleDays: setupSchedule.billingCycleDays ?? connectPrefill.billingCycleDays,
-      });
-      if (!res.success) {
-        setFormError(res.error || 'Gagal menghubungkan VPS setelah reset password.');
-      } else {
-        setSshPassword('');
-        setSetupExpiryDays('');
-        setShowConnectionEditor(false);
-        onClearConnectPrefill?.();
-      }
-    } catch (err: any) {
-      setFormError(err?.message || 'Gagal mengganti password root VPS.');
-    } finally {
-      setIsResettingRootPw(false);
     }
   };
 
@@ -743,22 +631,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
     }
   };
 
-  const handleCopySshCommand = async () => {
-    const prof = vpsSnap.profile;
-    if (!prof?.host) return;
-    const cmd =
-      Number(prof.sshPort || 22) !== 22
-        ? `ssh -p ${prof.sshPort} ${prof.username || 'root'}@${prof.host}`
-        : `ssh ${prof.username || 'root'}@${prof.host}`;
-    try {
-      await navigator.clipboard.writeText(cmd);
-      setCopiedSsh(true);
-      setTimeout(() => setCopiedSsh(false), 1800);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
-
   const handleQuickReconnectSaved = async (saved: SavedVpsProfile) => {
     setFormError(null);
     setInlineSshError(null);
@@ -810,7 +682,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
     }
     const parsedAgentPort = parseInt(inlineSshAgentPort, 10) || saved.agentPort || 3847;
     if (parsedAgentPort < 1024 || parsedAgentPort > 65535) {
-      setInlineSshError('Port Agen VPS harus antara 1024 sampai 65535.');
+      setInlineSshError('Port Agen Worker harus antara 1024 sampai 65535.');
       return;
     }
 
@@ -885,58 +757,56 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 key={saved.id}
                 className="p-3 fintech-subcard rounded-xl flex flex-col gap-2.5"
               >
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black font-mono-num uppercase fintech-badge shrink-0">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black font-mono-num uppercase fintech-badge">
                         VPS
                       </span>
-                      <span className="text-[13px] font-black font-mono-num text-[#131722] dark:text-[#e5e5e5] truncate">
+                      <span className="text-[13px] font-black font-mono-num text-[#131722] dark:text-[#e5e5e5] break-all">
                         {saved.host}
                       </span>
                     </div>
-                    {isCurrent && (
-                      <span className="px-2 py-0.5 rounded-lg border fintech-badge-green text-[9.5px] font-mono-num font-bold uppercase shrink-0 whitespace-nowrap">
-                        Aktif
-                      </span>
+                    {(saved.lastMtAccountNumber || remaining || hostSummary) && (
+                      <div className="text-[11.5px] font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-1 tabular-nums flex items-center gap-2 flex-wrap">
+                        {saved.lastMtAccountNumber && (
+                          <span>MT #{saved.lastMtAccountNumber}</span>
+                        )}
+                        {saved.lastMtAccountNumber && remaining && (
+                          <span className="text-[#737373] dark:text-[#8a8a8a]">•</span>
+                        )}
+                        {remaining && (
+                          <span
+                            className={
+                              remaining.tone === 'expired'
+                                ? 'text-[#be123c] dark:text-[#fda4af]'
+                                : remaining.tone === 'warn'
+                                  ? 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : 'text-[#059669] dark:text-[#34d399]'
+                            }
+                          >
+                            {savedSchedule.source === 'auto' ? 'Est. ' : ''}Sisa {remaining.label}
+                          </span>
+                        )}
+                      </div>
                     )}
+                    <p className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
+                      {saved.username}@{saved.host} • Agen {saved.agentPort} • SSH {saved.sshPort}
+                      {hostSummary ? ` • ${hostSummary}` : ''}
+                      {saved.reachableExternally === false && !isCurrent && (
+                        <span className="text-[#c2410c] dark:text-[#fb923c] font-bold">
+                          {' '}
+                          • Via SSH
+                        </span>
+                      )}
+                    </p>
                   </div>
 
-                  {(saved.lastMtAccountNumber || remaining) && (
-                    <div className="flex items-baseline justify-between gap-x-3 gap-y-0.5 flex-wrap text-[11px] font-bold font-mono-num tabular-nums">
-                      {saved.lastMtAccountNumber ? (
-                        <span className="text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
-                          MT #{saved.lastMtAccountNumber}
-                        </span>
-                      ) : (
-                        <span />
-                      )}
-                      {remaining && (
-                        <span
-                          className={
-                            remaining.tone === 'expired'
-                              ? 'text-[#be123c] dark:text-[#fda4af] whitespace-nowrap'
-                              : remaining.tone === 'warn'
-                                ? 'text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap'
-                                : 'text-[#059669] dark:text-[#34d399] whitespace-nowrap'
-                          }
-                        >
-                          {savedSchedule.source === 'auto' ? 'Est. ' : ''}Sisa {remaining.label}
-                        </span>
-                      )}
-                    </div>
+                  {isCurrent && (
+                    <span className="px-2 py-0.5 rounded-lg border fintech-badge-green text-[9.5px] font-mono-num font-bold uppercase shrink-0">
+                      Aktif
+                    </span>
                   )}
-
-                  <p className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug break-words">
-                    {saved.username}@{saved.host} · Agen {saved.agentPort} · SSH {saved.sshPort}
-                    {hostSummary ? ` · ${hostSummary}` : ''}
-                    {saved.reachableExternally === false && !isCurrent && (
-                      <span className="text-[#c2410c] dark:text-[#fb923c] font-bold">
-                        {' '}
-                        · Via SSH
-                      </span>
-                    )}
-                  </p>
                 </div>
 
                 {isCurrent ? (
@@ -1084,10 +954,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               </div>
               <div className="text-[11px] opacity-90 mt-0.5">
                 IP <span className="font-mono font-semibold">{connectPrefill.host}</span> · Port SSH{' '}
-                <span className="font-mono font-semibold">{connectPrefill.sshPort}</span>.{' '}
-                {canSkipPasswordForOrder
-                  ? 'Password SSH sudah tersimpan aman satu kali dari pesanan — biarkan kosong untuk langsung memasang, atau isi ulang untuk mengganti.'
-                  : 'Masukkan Password SSH untuk langsung memasang & menghubungkan.'}
+                <span className="font-mono font-semibold">{connectPrefill.sshPort}</span>. Masukkan Password SSH untuk langsung memasang &amp; menghubungkan.
               </div>
             </div>
           </div>
@@ -1197,14 +1064,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                 <input
                   ref={sshPasswordInputRef}
                   type={showSshPassword ? 'text' : 'password'}
-                  required={!canSkipPasswordForOrder}
+                  required
                   value={sshPassword}
                   onChange={(e) => setSshPassword(e.target.value)}
-                  placeholder={
-                    canSkipPasswordForOrder
-                      ? 'Opsional (pakai password pesanan)'
-                      : 'Password VPS Anda'
-                  }
+                  placeholder="Password VPS Anda"
                   className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3.5 py-2.5 pr-10 rounded-xl text-xs sm:text-sm text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
                 />
                 <button
@@ -1221,7 +1084,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
           <div>
             <label className="block text-[11px] font-mono-num font-black uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5 tracking-wider">
-              Port Agen VPS (Default 3847)
+              Port Agen Worker (Default 3847)
             </label>
             <input
               type="number"
@@ -1259,7 +1122,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             Token Agen VPS
           </label>
           <input
-            ref={tokenInputRef}
             type="text"
             required
             value={tokenInput}
@@ -1322,7 +1184,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             Keamanan &amp; Auto-Trade Tanpa Internet HP
           </span>
           <p className="leading-relaxed text-[#737373] dark:text-[#8a8a8a]">
-            Password SSH hanya dipakai satu kali untuk memasang layanan{' '}
+            Password SSH hanya dipakai satu kali untuk memasang worker{' '}
             <strong>systemd</strong> (<code>masterfx-autotrade</code>) di Ubuntu/Linux VPS Anda dan{' '}
             <strong>tidak pernah disimpan di browser</strong>.
           </p>
@@ -1334,7 +1196,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         disabled={
           isBusy ||
           !host.trim() ||
-          (tab === 'ssh' ? !sshPassword && !canSkipPasswordForOrder : !tokenInput.trim())
+          (tab === 'ssh' ? !sshPassword : !tokenInput.trim())
         }
         className={`w-full h-11 px-4 rounded-xl ${BTN_PRIMARY_FINTECH} active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed font-mono-num font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all whitespace-nowrap ${isBusy ? 'mfx-btn-skeleton !opacity-95' : ''}`}
       >
@@ -1342,12 +1204,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
         <span>
           {isBusy
             ? tab === 'ssh'
-              ? 'Memasang Layanan 24/7 di VPS...'
+              ? 'Memasang Worker 24/7 di VPS...'
               : 'Menghubungkan Agen VPS...'
             : tab === 'ssh'
-              ? isConnected && !connectPrefill
+              ? isConnected
                 ? 'Perbarui & Pasang Ulang VPS'
-                : 'Hubungkan & Pasang Auto-Trade 24/7'
+                : 'Hubungkan & Pasang Worker 24/7'
               : 'Hubungkan dengan Token'}
         </span>
       </button>
@@ -1356,162 +1218,28 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
   return (
     <div className="flex flex-col gap-3.5">
-      {displayError && (() => {
-        const isShopAuthError = Boolean(
-          connectPrefill?.orderId &&
-            /password vps ditolak|username atau password vps ditolak/i.test(displayError)
-        );
-        const showManualInstall =
-          !isShopAuthError &&
-          /tidak dapat dijangkau|server MasterFX|proxy request failed|melebihi batas waktu/i.test(
-            displayError
-          );
-        const safePortNum = Math.max(
-          1024,
-          Math.min(65535, parseInt(agentPort, 10) || vpsSnap.profile?.agentPort || 3847)
-        );
-        const installOrigin =
-          typeof window !== 'undefined' && window.location?.origin
-            ? window.location.origin
-            : '';
-        const manualCmd = `curl -fsSL "${installOrigin}/api/vps/install.sh?port=${safePortNum}" | sudo bash`;
-
-        return (
-          <div className="p-3.5 fintech-badge-red rounded-2xl flex flex-col gap-2.5 text-xs">
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-[#dc2626] dark:text-[#f87171] shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0">
-                <p className="font-bold text-[#dc2626] dark:text-[#f87171]">Status Koneksi VPS</p>
-                <p className="mt-0.5 text-[#525252] dark:text-[#e5e5e5] break-words">
-                  {displayError}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setFormError(null);
-                  if (vpsSnap.error) {
-                    setDismissedVpsError(vpsSnap.error);
-                  }
-                  vpsAutoTradeService.clearError();
-                }}
-                className="relative z-10 text-[#dc2626] dark:text-[#f87171] hover:underline active:scale-95 text-[11px] font-bold cursor-pointer px-2.5 py-1 -mr-1 -mt-0.5 rounded-lg shrink-0"
-              >
-                Tutup
-              </button>
-            </div>
-
-            {isShopAuthError && (
-              <div className="p-3 rounded-xl bg-white/90 dark:bg-[#131722] border border-[#ea580c]/30 space-y-2 text-[11px]">
-                <div className="font-bold text-[#131722] dark:text-[#e5e5e5]">
-                  Perbaiki Otomatis: Reset Password Root &amp; Hubungkan
-                </div>
-                <p className="text-[#525252] dark:text-[#a3a3a3] leading-snug">
-                  Password VPS tidak cocok saat login otomatis via Serial Console. Atur password
-                  root baru di sini — MasterFX akan otomatis mengganti password dan memasang agen
-                  tanpa terminal manual.
-                </p>
-                <div className="relative">
-                  <input
-                    type={showResetRootPassword ? 'text' : 'password'}
-                    value={resetRootPassword}
-                    onChange={(e) => setResetRootPassword(e.target.value)}
-                    placeholder="Password root baru (min. 8 karakter)"
-                    autoComplete="new-password"
-                    className="w-full h-9 pl-3 pr-9 rounded-lg border border-neutral-300 dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowResetRootPassword((prev) => !prev)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
-                    aria-label={
-                      showResetRootPassword ? 'Sembunyikan password baru' : 'Tampilkan password baru'
-                    }
-                  >
-                    {showResetRootPassword ? (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    ) : (
-                      <Eye className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  disabled={isResettingRootPw || isBusy || resetRootPassword.length < 8}
-                  onClick={() => void handleResetPasswordAndConnect()}
-                  className={`h-8 px-3 rounded-lg ${BTN_PRIMARY_FINTECH} disabled:opacity-60 disabled:cursor-not-allowed text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer`}
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  <span>
-                    {isResettingRootPw
-                      ? 'Mereset & Menghubungkan...'
-                      : 'Reset Password & Hubungkan Otomatis'}
-                  </span>
-                </button>
-              </div>
-            )}
-            {showManualInstall && (
-              <div className="p-3 rounded-xl bg-white/90 dark:bg-[#131722] border border-[#ea580c]/30 space-y-2 text-[11px]">
-                <div className="font-bold text-[#131722] dark:text-[#e5e5e5]">
-                  Alternatif Cepat: Pasang Manual di Terminal/Console VPS (Port{' '}
-                  <span className="font-mono-num text-[#ea580c]">{safePortNum}</span>)
-                </div>
-                <p className="text-[#525252] dark:text-[#a3a3a3] leading-snug">
-                  Jalankan 1 perintah ini di Terminal SSH / Console VPS Anda. Setelah selesai, salin{' '}
-                  <span className="font-mono-num font-bold">TOKEN_AGEN</span> yang muncul lalu
-                  tempel di tab <strong>Token Agen</strong>.
-                </p>
-                <div className="p-2 rounded-lg bg-neutral-900 text-neutral-100 font-mono text-[10px] break-all max-h-24 overflow-y-auto select-text">
-                  {manualCmd}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(manualCmd).catch(() => {});
-                      setCopiedManualCmd(true);
-                      window.setTimeout(() => setCopiedManualCmd(false), 2000);
-                    }}
-                    className={`h-8 px-3 rounded-lg ${BTN_PRIMARY_FINTECH} text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer`}
-                  >
-                    {copiedManualCmd ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Perintah Disalin!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Salin Perintah 1 Baris</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTab('token');
-                      setShowConnectionEditor(true);
-                      setFormError(null);
-                      if (vpsSnap.error) {
-                        setDismissedVpsError(vpsSnap.error);
-                      }
-                      vpsAutoTradeService.clearError();
-                      window.setTimeout(() => {
-                        const formEl = document.getElementById('vps_connect_form');
-                        formEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        tokenInputRef.current?.focus({ preventScroll: true });
-                      }, 80);
-                    }}
-                    className="h-8 px-3 rounded-lg border border-neutral-300 dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] text-[#131722] dark:text-[#e5e5e5] text-[11px] font-bold hover:border-[#ea580c] active:scale-95 cursor-pointer relative z-10 touch-manipulation"
-                  >
-                    Pakai Token Agen →
-                  </button>
-                </div>
-              </div>
-            )}
+      {displayError && (
+        <div className="p-3.5 fintech-badge-red rounded-2xl flex items-start gap-2.5 text-xs">
+          <AlertCircle className="w-4 h-4 text-[#dc2626] dark:text-[#f87171] shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="font-bold text-[#dc2626] dark:text-[#f87171]">Status Koneksi VPS</p>
+            <p className="mt-0.5 text-[#525252] dark:text-[#e5e5e5] break-words">{displayError}</p>
           </div>
-        );
-      })()}
+          <button
+            type="button"
+            onClick={() => {
+              setFormError(null);
+              if (vpsSnap.error) {
+                setDismissedVpsError(vpsSnap.error);
+              }
+              vpsAutoTradeService.clearError();
+            }}
+            className="relative z-10 text-[#dc2626] dark:text-[#f87171] hover:underline active:scale-95 text-[11px] font-bold cursor-pointer px-2.5 py-1 -mr-1 -mt-0.5 rounded-lg shrink-0"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {/* MetaTrader Readiness Check */}
       {!isMtReadyForVps && (
@@ -1543,33 +1271,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
       {isConnected && vpsSnap.profile ? (
         <>
-          {(showConnectionEditor || Boolean(connectPrefill)) && (
-            <section
-              aria-label="Konfigurasi atau Ganti Server VPS"
-              className="fintech-card rounded-2xl p-4 flex flex-col gap-3 border border-[#ea580c]/40"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#ea580c] dark:text-[#fb923c]">
-                  {connectPrefill ? 'HUBUNGKAN VPS BARU' : 'PERBARUI / GANTI KONEKSI VPS'}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowConnectionEditor(false);
-                    setSshPassword('');
-                    setFormError(null);
-                    onClearConnectPrefill?.();
-                  }}
-                  className="h-7 px-2.5 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#525252] dark:text-[#e5e5e5] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                  <span>Tutup</span>
-                </button>
-              </div>
-              {renderConnectionFormCard()}
-            </section>
-          )}
-
           {/* Panel Hardware Rack-Mount VPS MasterFX (Pure JS & CSS) */}
           <VpsRackFaceplate
             host={vpsSnap.profile.host}
@@ -1605,10 +1306,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             aria-label="Kelola Server VPS Aktif"
             className="fintech-card rounded-2xl p-4 flex flex-col gap-3"
           >
-            <div className="flex items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
                 <div
-                  className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                  className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
                     vpsSnap.reachableExternally && vpsSnap.status?.ok
                       ? 'bg-[#089981]/12 border-[#089981]/35 text-[#059669] dark:text-[#34d399]'
                       : 'bg-[#ea580c]/10 border-[#ea580c]/30 text-[#ea580c] dark:text-[#fb923c]'
@@ -1617,32 +1318,46 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                   <Server className="w-4.5 h-4.5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[12.5px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
+                  <div className="text-[12.5px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight break-words">
                     {vpsSnap.profile.label}
                   </div>
-                  <div className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug truncate">
-                    Agen {vpsSnap.profile.agentPort} · SSH {vpsSnap.profile.sshPort}
+                  <div className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug break-words">
+                    Host {vpsSnap.profile.host} · Agen {vpsSnap.profile.agentPort} · SSH {vpsSnap.profile.sshPort}
                   </div>
                 </div>
               </div>
 
-              <div className="shrink-0">
+              <div className="flex flex-col items-end gap-1 shrink-0">
                 {vpsSnap.isLoadingStatus && !vpsSnap.status ? (
-                  <SkeletonBox className="h-5 w-20 rounded-lg" />
+                  <>
+                    <SkeletonBox className="h-5 w-24 rounded-lg" />
+                    <SkeletonBox className="h-4 w-28 rounded-lg" />
+                  </>
                 ) : (
-                  <span
-                    className={`px-2 py-0.5 rounded-lg border text-[9.5px] font-mono-num font-bold uppercase whitespace-nowrap ${
-                      vpsSnap.reachableExternally && vpsSnap.status?.vpsProcessRunning
-                        ? 'fintech-badge-green'
-                        : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
-                    }`}
-                  >
-                    {vpsSnap.reachableExternally && vpsSnap.status?.vpsProcessRunning
-                      ? 'Running'
-                      : vpsSnap.status?.ok
-                        ? 'Terhubung'
-                        : 'Stopped'}
-                  </span>
+                  <>
+                    <span
+                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-mono-num font-bold uppercase ${
+                        vpsSnap.reachableExternally && vpsSnap.status?.vpsProcessRunning
+                          ? 'fintech-badge-green'
+                          : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
+                      }`}
+                    >
+                      {vpsSnap.reachableExternally && vpsSnap.status?.vpsProcessRunning
+                        ? 'VPS Running'
+                        : vpsSnap.status?.ok
+                          ? 'VPS Terhubung'
+                          : 'Stopped'}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-lg border text-[9px] font-mono-num font-bold uppercase ${
+                        vpsSnap.status?.autoTradeEnabled
+                          ? 'fintech-badge-green'
+                          : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
+                      }`}
+                    >
+                      Auto Trade: {vpsSnap.status?.autoTradeEnabled ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </>
                 )}
               </div>
             </div>
@@ -1652,25 +1367,15 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             )}
 
             {!vpsSnap.reachableExternally && !vpsSnap.isLoadingStatus && (
-              <div className="p-2.5 rounded-xl bg-[#ea580c]/10 border border-[#ea580c]/30 text-[11px] text-[#525252] dark:text-[#e5e5e5] space-y-2">
-                <div className="space-y-1">
-                  <p className="font-bold text-[#c2410c] dark:text-[#fb923c]">
-                    Port {vpsSnap.profile.agentPort} TCP belum terbuka di firewall provider VPS
-                  </p>
-                  <p className="leading-snug">
-                    Service sudah aktif di dalam VPS, namun agar aplikasi bisa memantau log &amp; sinkronisasi dari jarak jauh, buka port{' '}
-                    <span className="font-mono-num font-bold">{vpsSnap.profile.agentPort}/tcp</span>{' '}
-                    di panel Firewall VPS atau pindah ke port NAT yang terbuka via SSH.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => openEditorForActiveProfile()}
-                  className="h-8 px-3 rounded-lg border border-[#ea580c]/40 bg-white/70 dark:bg-[#131722]/70 text-[10.5px] font-mono-num font-bold text-[#c2410c] dark:text-[#fb923c] inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#ea580c]/15"
-                >
-                  <Terminal className="w-3.5 h-3.5" />
-                  <span>Ubah Port Agen / Sambung Ulang SSH</span>
-                </button>
+              <div className="p-2.5 rounded-xl bg-[#ea580c]/10 border border-[#ea580c]/30 text-[11px] text-[#525252] dark:text-[#e5e5e5] space-y-1">
+                <p className="font-bold text-[#c2410c] dark:text-[#fb923c]">
+                  Port {vpsSnap.profile.agentPort} TCP belum terbuka di firewall provider VPS
+                </p>
+                <p className="leading-snug">
+                  Service sudah aktif di dalam VPS, namun agar aplikasi bisa memantau log &amp; sinkronisasi dari jarak jauh, buka port{' '}
+                  <span className="font-mono-num font-bold">{vpsSnap.profile.agentPort}/tcp</span>{' '}
+                  di panel Firewall / Security Group VPS Anda.
+                </p>
               </div>
             )}
 
@@ -1690,54 +1395,95 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               const autoTradeOn = Boolean(st.autoTradeEnabled);
 
               return (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[10.5px] font-mono-num">
-                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
+                    <div className="fintech-subcard rounded-xl p-2.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                        VPS Process
+                      </span>
+                      <span className={`font-bold ${toneClass(vpsRunning ? 'green' : 'red')}`}>
+                        {vpsRunning ? 'Running' : 'Stopped'}
+                      </span>
+                    </div>
+                    <div className="fintech-subcard rounded-xl p-2.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Auto Trade
                       </span>
-                      <span className={`font-bold truncate ${toneClass(autoTradeOn ? 'green' : 'muted')}`}>
+                      <span className={`font-bold ${toneClass(autoTradeOn ? 'green' : 'muted')}`}>
                         {autoTradeOn ? 'Enabled' : 'Disabled'}
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
-                        Broker
+                    <div className="fintech-subcard rounded-xl p-2.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                        VPS Uptime
                       </span>
-                      <span className={`font-bold truncate ${toneClass(brokerStatus.tone)}`}>
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                        {formatUptime(st.uptimeSec)}
+                      </span>
+                    </div>
+                    <div className="fintech-subcard rounded-xl p-2.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                        Broker Connection
+                      </span>
+                      <span className={`font-bold block break-words ${toneClass(brokerStatus.tone)}`}>
                         {brokerStatus.text}
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
+                    <div className="fintech-subcard rounded-xl p-2.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         {mtLabel}
                       </span>
-                      <span className={`font-bold truncate ${toneClass(mtStatus.tone)}`}>
+                      <span className={`font-bold block break-words ${toneClass(mtStatus.tone)}`}>
                         {mtStatus.text}
+                        {st.mtAccountNumber ? ` · #${st.mtAccountNumber}` : ''}
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
+                    <div className="fintech-subcard rounded-xl p-2.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Market Feed
                       </span>
-                      <span className={`font-bold truncate ${toneClass(feedState.tone)}`}>
+                      <span className={`font-bold ${toneClass(feedState.tone)}`}>
                         {feedState.text}
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
+                    <div className="fintech-subcard rounded-xl p-2.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                        Last Tick
+                      </span>
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                        {formatTimeAgo(st.lastTickAtMs, 'Belum ada tick')}
+                      </span>
+                    </div>
+                    <div className="fintech-subcard rounded-xl p-2.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
                         Signal Scanner
                       </span>
-                      <span className={`font-bold truncate ${toneClass(scannerRunning ? 'green' : 'red')}`}>
+                      <span className={`font-bold ${toneClass(scannerRunning ? 'green' : 'red')}`}>
                         {scannerRunning ? 'Running' : 'Stopped'} · {st.activeSignalCount} aktif
                       </span>
                     </div>
-                    <div className="fintech-subcard rounded-xl p-2.5 h-full flex flex-col justify-between gap-0.5">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
-                        Sinkronisasi
+                    <div className="fintech-subcard rounded-xl p-2.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                        Last Signal
+                      </span>
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                        {formatTimeAgo(st.lastSignalAtMs ?? st.lastScanAtMs, 'Belum ada')}
+                      </span>
+                    </div>
+                    <div className="fintech-subcard rounded-xl p-2.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                        Last Order
+                      </span>
+                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                        {formatTimeAgo(st.lastOrderAtMs, 'Belum ada order')}
+                      </span>
+                    </div>
+                    <div className="fintech-subcard rounded-xl p-2.5 col-span-2">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
+                        Sinkronisasi Konfigurasi VPS
                       </span>
                       <span
-                        className={`font-bold truncate ${toneClass(
+                        className={`font-bold ${toneClass(
                           vpsSnap.isSyncing
                             ? 'amber'
                             : vpsSnap.syncConfirmed
@@ -1746,29 +1492,10 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                         )}`}
                       >
                         {vpsSnap.isSyncing
-                          ? 'Menyinkron...'
+                          ? 'Menunggu konfirmasi VPS...'
                           : vpsSnap.syncConfirmed
-                            ? 'Terkonfirmasi'
-                            : 'Belum'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 text-[10.5px] font-mono-num">
-                    <div className="fintech-subcard rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
-                        Signal Terakhir
-                      </span>
-                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums whitespace-nowrap shrink-0">
-                        {formatTimeAgo(st.lastSignalAtMs ?? st.lastScanAtMs, '—')}
-                      </span>
-                    </div>
-                    <div className="fintech-subcard rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
-                      <span className="text-[#737373] dark:text-[#8a8a8a] text-[9.5px] uppercase truncate">
-                        Order Terakhir
-                      </span>
-                      <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums whitespace-nowrap shrink-0">
-                        {formatTimeAgo(st.lastOrderAtMs, '—')}
+                            ? 'Tersimpan & Terkonfirmasi di VPS'
+                            : 'Belum terkonfirmasi'}
                       </span>
                     </div>
                   </div>
@@ -1975,26 +1702,6 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               );
             })()}
 
-            {/* SSH Command Copy Row */}
-            <div className="rounded-xl p-2.5 bg-neutral-900 text-neutral-100 flex items-center justify-between gap-2 text-[10.5px] font-mono-num">
-              <div className="flex items-center gap-2 min-w-0">
-                <Terminal className="w-3.5 h-3.5 text-[#fb923c] shrink-0" />
-                <code className="truncate">
-                  {Number(vpsSnap.profile.sshPort || 22) !== 22
-                    ? `ssh -p ${vpsSnap.profile.sshPort} ${vpsSnap.profile.username || 'root'}@${vpsSnap.profile.host}`
-                    : `ssh ${vpsSnap.profile.username || 'root'}@${vpsSnap.profile.host}`}
-                </code>
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleCopySshCommand()}
-                className="text-[10.5px] font-bold text-[#fb923c] shrink-0 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              >
-                {copiedSsh ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                <span>{copiedSsh ? 'Disalin' : 'Salin SSH'}</span>
-              </button>
-            </div>
-
             {/* Agent Token Copy Row */}
             <div className="fintech-subcard rounded-xl p-2.5 flex items-center justify-between gap-2 text-[10.5px] font-mono-num">
               <div className="min-w-0">
@@ -2025,8 +1732,8 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               </button>
             </div>
 
-            {/* Management Action Buttons */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {/* Management Action Buttons (Symmetrical, single disconnect action) */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <button
                 type="button"
                 disabled={vpsSnap.isSyncing}
@@ -2050,20 +1757,11 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => openEditorForActiveProfile()}
-                className="h-9 px-3 rounded-xl fintech-pill-inactive flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer whitespace-nowrap"
-              >
-                <Server className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
-                <span>Atur SSH</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => {
                   setShowTerminal(false);
                   void vpsAutoTradeService.disconnectProfile(true);
                 }}
-                className="h-9 px-3 rounded-xl border border-[#e11d48]/40 bg-[#e11d48]/10 hover:bg-[#e11d48]/16 flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold text-[#be123c] dark:text-[#fda4af] cursor-pointer whitespace-nowrap"
+                className="col-span-2 sm:col-span-1 h-9 px-3 rounded-xl border border-[#e11d48]/40 bg-[#e11d48]/10 hover:bg-[#e11d48]/16 flex items-center justify-center gap-1.5 text-[11px] font-mono-num font-bold text-[#be123c] dark:text-[#fda4af] cursor-pointer whitespace-nowrap"
               >
                 <Power className="w-3.5 h-3.5 shrink-0" />
                 <span>Jeda &amp; Putus</span>
@@ -2090,6 +1788,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             const cacheStats = st?.cacheStats ?? null;
             const feedSymbols = st?.persistentFeedSymbols ?? [];
 
+            const meterToneColor = (freePct: number | null | undefined) => {
+              if (freePct === null || freePct === undefined) return 'bg-[#059669] dark:bg-[#34d399]';
+              if (freePct < 15) return 'bg-[#dc2626] dark:bg-[#f87171]';
+              if (freePct < 30) return 'bg-[#ea580c] dark:bg-[#fb923c]';
+              return 'bg-[#059669] dark:bg-[#34d399]';
+            };
             const meterTextColor = (freePct: number | null | undefined) => {
               if (freePct === null || freePct === undefined) return 'text-[#059669] dark:text-[#34d399]';
               if (freePct < 15) return 'text-[#dc2626] dark:text-[#f87171]';
@@ -2117,11 +1821,13 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="text-[12px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight">
-                        Infrastruktur &amp; Host VPS
+                        Sisa Kapasitas &amp; Data VPS
                       </div>
                       <div className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
-                        {hostInfo?.ip || vpsSnap.profile.host}
-                        {providerText ? ` · ${providerText}` : ''}
+                        {telemetry?.osName ||
+                          providerText ||
+                          hostInfo?.ip ||
+                          vpsSnap.profile.host}
                       </div>
                     </div>
                   </div>
@@ -2141,58 +1847,100 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </span>
                     )}
                     {workerVer !== null && (
-                      workerVer < EXPECTED_VPS_WORKER_BUILD_VERSION ? (
-                        <button
-                          type="button"
-                          onClick={() => openEditorForActiveProfile()}
-                          className="px-2 py-0.5 rounded-lg border border-[#ea580c]/35 bg-[#ea580c]/10 hover:bg-[#ea580c]/20 text-[#c2410c] dark:text-[#fb923c] text-[9.5px] font-mono-num font-bold cursor-pointer whitespace-nowrap"
-                        >
-                          v{workerVer} → Perbarui v{EXPECTED_VPS_WORKER_BUILD_VERSION}
-                        </button>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-lg border fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5] text-[9.5px] font-mono-num font-bold">
-                          v{workerVer}
-                        </span>
-                      )
+                      <span
+                        className={`px-2 py-0.5 rounded-lg border text-[9.5px] font-mono-num font-bold ${
+                          workerVer < EXPECTED_VPS_WORKER_BUILD_VERSION
+                            ? 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
+                            : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
+                        }`}
+                      >
+                        v{workerVer}
+                        {workerVer < EXPECTED_VPS_WORKER_BUILD_VERSION
+                          ? ` (perlu v${EXPECTED_VPS_WORKER_BUILD_VERSION})`
+                          : ''}
+                      </span>
                     )}
                   </div>
                 </div>
 
-                {/* Compact complementary headroom strip (no duplicate CPU/RAM/Disk bars) */}
+                {/* Live OS Resource Headroom Gauges */}
                 {telemetry ? (
-                  <div className="fintech-subcard rounded-xl grid grid-cols-3 divide-x divide-[#e5e5e5] dark:divide-[#2a2e39] text-[10.5px] font-mono-num">
-                    <div className="p-2.5 flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[9px] uppercase text-[#737373] dark:text-[#8a8a8a] truncate">
-                        Sisa RAM
-                      </span>
-                      <span className={`text-[12px] font-black tabular-nums truncate ${meterTextColor(telemetry.ramFreePct)}`}>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10.5px] font-mono-num">
+                    {/* Sisa RAM */}
+                    <div className="fintech-subcard rounded-xl p-2.5 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a]">
+                          Sisa RAM
+                        </span>
+                        <span className={`text-[10px] font-extrabold tabular-nums ${meterTextColor(telemetry.ramFreePct)}`}>
+                          {telemetry.ramFreePct}% bebas
+                        </span>
+                      </div>
+                      <div className="text-[12.5px] font-black text-[#131722] dark:text-[#e5e5e5] tabular-nums">
                         {formatBytes(telemetry.ramFreeBytes)}
-                      </span>
-                      <span className="text-[9px] text-[#737373] dark:text-[#8a8a8a] tabular-nums truncate">
-                        App {formatBytes(telemetry.processRssBytes)}
-                      </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${meterToneColor(telemetry.ramFreePct)}`}
+                          style={{ width: `${Math.max(3, Math.min(100, telemetry.ramFreePct))}%` }}
+                        />
+                      </div>
+                      <div className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug tabular-nums">
+                        Pakai {formatBytes(telemetry.ramUsedBytes)} / {formatBytes(telemetry.ramTotalBytes)} · Worker {formatBytes(telemetry.processRssBytes)}
+                      </div>
                     </div>
-                    <div className="p-2.5 flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[9px] uppercase text-[#737373] dark:text-[#8a8a8a] truncate">
-                        Sisa Disk
-                      </span>
-                      <span className={`text-[12px] font-black tabular-nums truncate ${meterTextColor(telemetry.diskFreePct)}`}>
-                        {telemetry.diskFreeBytes !== null ? formatBytes(telemetry.diskFreeBytes) : '—'}
-                      </span>
-                      <span className="text-[9px] text-[#737373] dark:text-[#8a8a8a] tabular-nums truncate">
-                        DB {formatBytes(telemetry.dbFileSizeBytes)}
-                      </span>
+
+                    {/* Sisa Disk */}
+                    <div className="fintech-subcard rounded-xl p-2.5 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a]">
+                          Sisa Disk
+                        </span>
+                        <span className={`text-[10px] font-extrabold tabular-nums ${meterTextColor(telemetry.diskFreePct)}`}>
+                          {telemetry.diskFreePct !== null ? `${telemetry.diskFreePct}% bebas` : '-'}
+                        </span>
+                      </div>
+                      <div className="text-[12.5px] font-black text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                        {telemetry.diskFreeBytes !== null ? formatBytes(telemetry.diskFreeBytes) : 'Tidak terbaca'}
+                      </div>
+                      {telemetry.diskFreePct !== null && (
+                        <div className="h-1.5 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-500 ${meterToneColor(telemetry.diskFreePct)}`}
+                            style={{ width: `${Math.max(3, Math.min(100, telemetry.diskFreePct))}%` }}
+                          />
+                        </div>
+                      )}
+                      <div className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug tabular-nums">
+                        {telemetry.diskTotalBytes !== null
+                          ? `Pakai ${formatBytes(telemetry.diskUsedBytes)} / ${formatBytes(telemetry.diskTotalBytes)}`
+                          : 'Storage worker'}{' '}
+                        · DB {formatBytes(telemetry.dbFileSizeBytes)}
+                      </div>
                     </div>
-                    <div className="p-2.5 flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[9px] uppercase text-[#737373] dark:text-[#8a8a8a] truncate">
-                        Load Avg
-                      </span>
-                      <span className={`text-[12px] font-black tabular-nums truncate ${meterTextColor(telemetry.cpuRemainingPct)}`}>
-                        {telemetry.loadAvg1m.toFixed(2)} / {telemetry.loadAvg5m.toFixed(2)}
-                      </span>
-                      <span className="text-[9px] text-[#737373] dark:text-[#8a8a8a] tabular-nums truncate">
+
+                    {/* Sisa CPU */}
+                    <div className="fintech-subcard rounded-xl p-2.5 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[9.5px] uppercase text-[#737373] dark:text-[#8a8a8a]">
+                          Sisa CPU
+                        </span>
+                        <span className={`text-[10px] font-extrabold tabular-nums ${meterTextColor(telemetry.cpuRemainingPct)}`}>
+                          {telemetry.cpuCores} vCPU
+                        </span>
+                      </div>
+                      <div className="text-[12.5px] font-black text-[#131722] dark:text-[#e5e5e5] tabular-nums">
                         {telemetry.cpuRemainingPct}% bebas
-                      </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${meterToneColor(telemetry.cpuRemainingPct)}`}
+                          style={{ width: `${Math.max(3, Math.min(100, telemetry.cpuRemainingPct))}%` }}
+                        />
+                      </div>
+                      <div className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] leading-snug tabular-nums">
+                        Beban {telemetry.cpuUsagePct}% · Load {telemetry.loadAvg1m.toFixed(2)} / {telemetry.loadAvg5m.toFixed(2)}
+                      </div>
                     </div>
                   </div>
                 ) : vpsSnap.isLoadingStatus ? (
@@ -2284,7 +2032,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
 
                       <div className="fintech-subcard rounded-xl p-2.5">
                         <span className="text-[#737373] dark:text-[#8a8a8a] block text-[9.5px] uppercase">
-                          Awal Server / Layanan
+                          Awal Server / Worker
                         </span>
                         <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 tabular-nums">
                           {telemetry.osInstalledAtMs
@@ -2504,50 +2252,29 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               </button>
             </div>
 
-            {vpsSnap.status?.logs && vpsSnap.status.logs.length > 0 ? (() => {
-              const collapsedLogs: Array<{ ts: number; level: string; message: string; count: number }> = [];
-              for (const entry of vpsSnap.status.logs) {
-                const msg = String(entry.message || '').trim();
-                const lvl = String(entry.level || 'info');
-                const prev = collapsedLogs[collapsedLogs.length - 1];
-                if (prev && prev.level === lvl && prev.message === msg) {
-                  prev.count += 1;
-                } else {
-                  collapsedLogs.push({ ts: entry.ts, level: lvl, message: msg, count: 1 });
-                }
-                if (collapsedLogs.length >= 25) break;
-              }
-              return (
-                <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-0.5">
-                  {collapsedLogs.map((log, idx) => (
-                    <div
-                      key={`${log.ts}_${idx}`}
-                      className="fintech-subcard rounded-xl px-3 py-2 flex items-center justify-between gap-2.5 text-[10.5px] font-mono-num"
+            {vpsSnap.status?.logs && vpsSnap.status.logs.length > 0 ? (
+              <div className="space-y-1.5">
+                {vpsSnap.status.logs.slice(0, 20).map((log, idx) => (
+                  <div
+                    key={`${log.ts}_${idx}`}
+                    className="fintech-subcard rounded-xl px-3 py-2 flex items-start justify-between gap-2.5 text-[10.5px] font-mono-num"
+                  >
+                    <span
+                      className={`leading-snug break-words min-w-0 flex-1 ${
+                        log.level === 'error'
+                          ? 'text-[#e11d48] dark:text-[#fb7185]'
+                          : 'text-[#131722] dark:text-[#e5e5e5]'
+                      }`}
                     >
-                      <span
-                        className={`leading-snug break-words min-w-0 flex-1 ${
-                          log.level === 'error'
-                            ? 'text-[#e11d48] dark:text-[#fb7185]'
-                            : 'text-[#131722] dark:text-[#e5e5e5]'
-                        }`}
-                      >
-                        {log.message}
-                      </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {log.count > 1 && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#ea580c]/12 text-[#c2410c] dark:text-[#fb923c] text-[9px] font-bold tabular-nums leading-none">
-                            ×{log.count}
-                          </span>
-                        )}
-                        <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] tabular-nums whitespace-nowrap">
-                          {formatLogTime(log.ts)}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              );
-            })() : vpsSnap.isLoadingStatus ? (
+                      {log.message}
+                    </span>
+                    <span className="text-[9.5px] text-[#737373] dark:text-[#8a8a8a] shrink-0 tabular-nums pt-0.5">
+                      {formatLogTime(log.ts)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : vpsSnap.isLoadingStatus ? (
               <div aria-busy="true" aria-label="Memuat log aktivitas VPS" className="space-y-1.5">
                 {[0, 1, 2, 3].map((i) => (
                   <div key={i} className="fintech-subcard rounded-xl px-3 py-2.5 flex items-center justify-between gap-3">

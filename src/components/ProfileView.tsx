@@ -1,4 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
@@ -47,7 +46,7 @@ const DEFAULT_PREFS: UserPreferences = {
 function loadUserPreferences(): UserPreferences {
   if (typeof window === 'undefined') return DEFAULT_PREFS;
   try {
-    const raw = appMemoryStore.getItem(PREFS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw);
     return {
@@ -71,7 +70,7 @@ interface ProfileViewProps {
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
-  onBack: _onBack,
+  onBack,
   onNavigate,
   appTheme,
   onToggleAppTheme,
@@ -151,7 +150,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setPrefs((prev) => {
       const next = { ...prev, [key]: value };
       try {
-        appMemoryStore.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+        window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
       } catch {
         // ignore quota errors
       }
@@ -225,30 +224,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Symmetrical Floating Split-Capsule Header */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-2xl mx-auto w-full flex items-center justify-between gap-2.5">
-          <div
-            className={`pointer-events-auto relative h-[48px] py-1 rounded-full fintech-capsule flex items-center min-w-0 ${
-              isEditPage ? 'pl-1.5 pr-4 sm:pr-5 gap-2.5' : 'pl-2 pr-4 sm:pr-5 gap-2'
-            }`}
-          >
-            {isEditPage ? (
-              <button
-                type="button"
-                onClick={() => setViewMode('overview')}
-                aria-label={isEn ? 'Back to Profile' : 'Kembali ke Profil'}
-                className="w-[36px] h-[36px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-            ) : (
-              <div
-                aria-hidden="true"
-                className="w-[34px] h-[34px] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0"
-              >
-                <UserIcon className="w-[18px] h-[18px]" />
-              </div>
-            )}
-            <div className="min-w-0 text-left">
-              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 whitespace-nowrap">
+          <div className="pointer-events-auto relative h-[48px] pl-1.5 pr-4 py-1 rounded-full fintech-capsule flex items-center gap-2.5 min-w-0 overflow-hidden">
+            <button
+              type="button"
+              onClick={isEditPage ? () => setViewMode('overview') : onBack}
+              aria-label={isEditPage ? (isEn ? 'Back to Profile' : 'Kembali ke Profil') : 'Kembali ke Chart'}
+              className="w-[36px] h-[36px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <div className="min-w-0 text-left overflow-hidden">
+              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
                 {isEditPage
                   ? isEn
                     ? 'ACCOUNT SETTINGS'
@@ -259,7 +245,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       ? 'ACCOUNT'
                       : 'AKUN SAYA'}
               </span>
-              <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase leading-tight whitespace-nowrap">
+              <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase leading-tight truncate">
                 {isEditPage ? (isEn ? 'Edit Profile' : 'Edit Profil') : isEn ? 'Profile' : 'Profil'}
               </h1>
             </div>
@@ -555,31 +541,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             /* OVERVIEW PROFILE PAGE */
             <>
               {user && (
-                <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-3.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                      <div className="shrink-0">
-                        <UserAvatar
-                          src={user.avatarUrl}
-                          name={user.fullName || user.username}
-                          seed={user.id}
-                          size="lg"
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <h2 className="text-[15px] sm:text-lg font-black tracking-tight leading-tight break-words">
-                            {user.fullName}
-                          </h2>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ea580c]/10 dark:bg-[#fb923c]/15 text-[#ea580c] dark:text-[#fb923c] leading-none whitespace-nowrap">
-                            {ROLE_LABELS[user.role] || user.role}
-                          </span>
-                        </div>
-                        <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300 leading-snug break-words">
-                          @{user.username}
+                <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <UserAvatar
+                        src={user.avatarUrl}
+                        name={user.fullName || user.username}
+                        seed={user.id}
+                        size="lg"
+                      />
+                      <div className="min-w-0">
+                        <h2 className="text-[15px] sm:text-lg font-black tracking-tight truncate">
+                          {user.fullName}
+                        </h2>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                          @{user.username} · {user.email}
                         </p>
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-snug break-all">
-                          {user.email}
+                        <p className="text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] mt-0.5 truncate">
+                          {ROLE_LABELS[user.role] || user.role}
                         </p>
                       </div>
                     </div>
@@ -587,14 +566,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       type="button"
                       id="btn_profile_open_edit"
                       onClick={openEditPage}
-                      className="h-9 px-4 rounded-full fintech-pill-inactive text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer mt-0.5"
+                      className="h-9 px-4 rounded-full fintech-pill-inactive text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Edit
                     </button>
                   </div>
 
                   {user.bio && (
-                    <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed pt-3.5 border-t border-neutral-200/70 dark:border-[#2a2e39] whitespace-pre-wrap break-words">
+                    <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed pt-3 border-t border-neutral-200/70 dark:border-[#2a2e39] whitespace-pre-wrap break-words">
                       {user.bio}
                     </p>
                   )}
@@ -604,9 +583,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       type="button"
                       id="btn_profile_open_admin_console"
                       onClick={() => onNavigate('admin')}
-                      className="w-full min-h-[44px] py-2.5 px-4 rounded-full fintech-pill-primary text-xs sm:text-[13px] font-black tracking-wide flex items-center justify-between gap-2 cursor-pointer"
+                      className="w-full h-11 px-4 rounded-full fintech-pill-primary text-xs sm:text-[13px] font-black tracking-wide flex items-center justify-between gap-2 cursor-pointer"
                     >
-                      <span className="inline-flex items-center gap-2 min-w-0 text-left leading-tight">
+                      <span className="inline-flex items-center gap-2 whitespace-nowrap">
                         <ShieldCheck className="w-4 h-4 shrink-0" />
                         <span>{isEn ? 'Open Admin Console' : 'Buka Panel Admin'}</span>
                       </span>
@@ -623,20 +602,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   (isEn ? 'Home (Primary)' : 'Utama (Home)');
 
                 return (
-                  <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+                  <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <Server className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                        <h3 className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
+                        <h3 className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200 truncate">
                           Server
                         </h3>
                       </div>
-                      <span className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 shrink-0 whitespace-nowrap">
+                      <span className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 shrink-0">
                         {activeLabel}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-2.5 sm:gap-3 place-items-center py-0.5">
+                    <div className="grid grid-cols-4 gap-3 place-items-center py-1">
                       {MASTERFX_SERVERS.map((srv) => {
                         const isActive = activeServerId === srv.id;
                         const isPreparing = !isActive && preloadServer?.id === srv.id;
@@ -677,19 +656,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       })}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => requestSwitchServer(null)}
-                      disabled={!activeServerId}
-                      className={`w-full h-10 px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                        !activeServerId
-                          ? 'border border-[#ea580c]/40 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c] cursor-default'
-                          : 'fintech-pill-inactive cursor-pointer'
-                      }`}
-                    >
-                      <Home className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isEn ? 'Primary Server (Home)' : 'Server Utama (Home)'}</span>
-                    </button>
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => requestSwitchServer(null)}
+                        disabled={!activeServerId}
+                        className={`w-full h-10 px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                          !activeServerId
+                            ? 'border border-[#ea580c]/40 bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c] cursor-default'
+                            : 'fintech-pill-inactive cursor-pointer'
+                        }`}
+                      >
+                        <Home className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isEn ? 'Primary Server (Home)' : 'Server Utama (Home)'}</span>
+                      </button>
+                    </div>
                   </section>
                 );
               })()}
@@ -698,17 +679,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-3.5">
                 <div className="flex items-center gap-2">
                   <Globe className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                  <h3 className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-neutral-700 dark:text-neutral-200">
                     {isEn ? 'Language' : 'Bahasa'}
                   </h3>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold leading-snug">
-                      {isEn ? 'Display Language' : 'Bahasa Aplikasi'}
-                    </div>
-                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-snug mt-0.5">
-                      {isEn ? 'Preferred display language' : 'Bahasa tampilan menu & profil'}
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold">{isEn ? 'Language' : 'Bahasa Aplikasi'}</div>
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                      {isEn ? 'Preferred display language' : 'Bahasa menu & profil'}
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-neutral-100 dark:bg-[#1e222d] border border-neutral-200/70 dark:border-[#2a2e39] shrink-0">

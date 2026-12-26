@@ -1,4 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { GripHorizontal, GripVertical } from 'lucide-react';
 import {
@@ -35,7 +34,7 @@ interface ToolbarPosition {
 
 function loadSavedPosition(): ToolbarPosition | null {
   try {
-    const raw = appMemoryStore.getItem(POSITION_STORAGE_KEY);
+    const raw = localStorage.getItem(POSITION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (
@@ -55,7 +54,7 @@ function loadSavedPosition(): ToolbarPosition | null {
 
 function savePosition(pos: ToolbarPosition): void {
   try {
-    appMemoryStore.setItem(POSITION_STORAGE_KEY, JSON.stringify(pos));
+    localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify(pos));
   } catch {}
 }
 

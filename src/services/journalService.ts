@@ -1,4 +1,3 @@
-import { appMemoryStore, sessionMemoryStore } from './appMemoryStore';
 import {
   MetaTraderPlatform,
   JournalAccountSession,
@@ -261,7 +260,7 @@ class JournalService {
   private loadSessionFromStorage(): void {
     if (typeof window === 'undefined') return;
     try {
-      const raw = sessionMemoryStore.getItem(STORAGE_KEY_SESSION) || appMemoryStore.getItem(STORAGE_KEY_SESSION);
+      const raw = sessionStorage.getItem(STORAGE_KEY_SESSION) || localStorage.getItem(STORAGE_KEY_SESSION);
       if (raw) {
         const parsedSession = JSON.parse(raw);
         if (parsedSession && typeof parsedSession === 'object') {
@@ -274,18 +273,18 @@ class JournalService {
         }
         this.activeSession = parsedSession;
       }
-      const rawAuth = sessionMemoryStore.getItem(STORAGE_KEY_AUTH) || appMemoryStore.getItem(STORAGE_KEY_AUTH);
+      const rawAuth = sessionStorage.getItem(STORAGE_KEY_AUTH) || localStorage.getItem(STORAGE_KEY_AUTH);
       if (rawAuth) {
         this.savedCredentials = JSON.parse(rawAuth);
       }
-      const rawMode = appMemoryStore.getItem(STORAGE_KEY_TRADING_MODE);
+      const rawMode = localStorage.getItem(STORAGE_KEY_TRADING_MODE);
       if (rawMode === 'metatrader' && this.activeSession?.sessionId) {
         this.tradingMode = 'metatrader';
       } else if (rawMode === 'backtest') {
         this.tradingMode = 'backtest';
       }
       if (this.activeSession?.accountNumber) {
-        const symRaw = appMemoryStore.getItem(
+        const symRaw = localStorage.getItem(
           `${STORAGE_KEY_CACHE_SYMBOLS}_${String(this.activeSession.accountNumber).trim()}`
         );
         if (symRaw) {
@@ -328,7 +327,7 @@ class JournalService {
     this.tradingMode = mode;
     if (typeof window !== 'undefined') {
       try {
-        appMemoryStore.setItem(STORAGE_KEY_TRADING_MODE, mode);
+        localStorage.setItem(STORAGE_KEY_TRADING_MODE, mode);
       } catch {
         // ignore
       }
@@ -459,12 +458,12 @@ class JournalService {
     }
     if (typeof window !== 'undefined') {
       try {
-        sessionMemoryStore.setItem(STORAGE_KEY_SESSION, JSON.stringify(session));
-        appMemoryStore.setItem(STORAGE_KEY_SESSION, JSON.stringify(session));
+        sessionStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(session));
+        localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(session));
         if (this.savedCredentials) {
           const authStr = JSON.stringify(this.savedCredentials);
-          sessionMemoryStore.setItem(STORAGE_KEY_AUTH, authStr);
-          appMemoryStore.setItem(STORAGE_KEY_AUTH, authStr);
+          sessionStorage.setItem(STORAGE_KEY_AUTH, authStr);
+          localStorage.setItem(STORAGE_KEY_AUTH, authStr);
         }
       } catch {
         // ignore storage errors
@@ -1069,7 +1068,7 @@ class JournalService {
   public getSavedAccounts(): SavedJournalAccount[] {
     if (typeof window === 'undefined') return [];
     try {
-      const raw = appMemoryStore.getItem(STORAGE_KEY_SAVED_ACCOUNTS);
+      const raw = localStorage.getItem(STORAGE_KEY_SAVED_ACCOUNTS);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
@@ -1116,7 +1115,7 @@ class JournalService {
       }
 
       list.unshift(merged);
-      appMemoryStore.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
+      localStorage.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
     } catch {}
   }
 
@@ -1128,11 +1127,11 @@ class JournalService {
       const list = this.getSavedAccounts().filter(
         (item) => item.id !== id && !(item.platform === platform && String(item.accountNumber).trim() === cleanAcc)
       );
-      appMemoryStore.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
-      appMemoryStore.removeItem(`${STORAGE_KEY_CACHE_SUMMARY}_${cleanAcc}`);
-      sessionMemoryStore.removeItem(`${STORAGE_KEY_CACHE_SUMMARY}_${cleanAcc}`);
-      appMemoryStore.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
-      sessionMemoryStore.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
+      localStorage.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
+      localStorage.removeItem(`${STORAGE_KEY_CACHE_SUMMARY}_${cleanAcc}`);
+      sessionStorage.removeItem(`${STORAGE_KEY_CACHE_SUMMARY}_${cleanAcc}`);
+      localStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
+      sessionStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
     } catch {}
   }
 
@@ -1159,7 +1158,7 @@ class JournalService {
           ...(summary.tradeMode ? { tradeMode: summary.tradeMode } : {}),
           ...(typeof summary.isInvestor === 'boolean' ? { isInvestor: summary.isInvestor } : {}),
         };
-        appMemoryStore.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
+        localStorage.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
       }
     } catch {}
   }
@@ -1179,7 +1178,7 @@ class JournalService {
       );
       if (idx >= 0 && list[idx].isInvestor !== isInvestor) {
         list[idx] = { ...list[idx], isInvestor };
-        appMemoryStore.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
+        localStorage.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
       }
     } catch {}
   }
@@ -1242,14 +1241,14 @@ class JournalService {
 
     if (typeof window !== 'undefined') {
       try {
-        sessionMemoryStore.removeItem(STORAGE_KEY_SESSION);
-        appMemoryStore.removeItem(STORAGE_KEY_SESSION);
-        sessionMemoryStore.removeItem(STORAGE_KEY_AUTH);
-        appMemoryStore.removeItem(STORAGE_KEY_AUTH);
-        sessionMemoryStore.removeItem(STORAGE_KEY_CACHE_SUMMARY);
-        appMemoryStore.removeItem(STORAGE_KEY_CACHE_SUMMARY);
-        sessionMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
-        appMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
+        sessionStorage.removeItem(STORAGE_KEY_SESSION);
+        localStorage.removeItem(STORAGE_KEY_SESSION);
+        sessionStorage.removeItem(STORAGE_KEY_AUTH);
+        localStorage.removeItem(STORAGE_KEY_AUTH);
+        sessionStorage.removeItem(STORAGE_KEY_CACHE_SUMMARY);
+        localStorage.removeItem(STORAGE_KEY_CACHE_SUMMARY);
+        sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+        localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
       } catch {}
     }
     this.emitStateChange();
@@ -1273,10 +1272,10 @@ class JournalService {
     this.verifiedSymbolsAccount = '';
     if (typeof window === 'undefined') return;
     try {
-      sessionMemoryStore.removeItem(STORAGE_KEY_CACHE_SUMMARY);
-      sessionMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
-      appMemoryStore.removeItem(STORAGE_KEY_CACHE_SUMMARY);
-      appMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
+      sessionStorage.removeItem(STORAGE_KEY_CACHE_SUMMARY);
+      sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+      localStorage.removeItem(STORAGE_KEY_CACHE_SUMMARY);
+      localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
     } catch {}
     this.emitStateChange();
   }
@@ -1383,10 +1382,10 @@ class JournalService {
     };
     try {
       const raw = JSON.stringify(envelope);
-      sessionMemoryStore.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
-      appMemoryStore.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
-      sessionMemoryStore.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
-      appMemoryStore.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
+      sessionStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
+      localStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
+      sessionStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
+      localStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
       this.updateSavedAccountSnapshot(plat, acc, summary);
     } catch {}
   }
@@ -1417,12 +1416,12 @@ class JournalService {
     };
     try {
       // Remove redundant legacy general copies first to maximize available quota for large histories
-      appMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
-      sessionMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
-      sessionMemoryStore.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`);
+      localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+      sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+      sessionStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`);
 
       const raw = JSON.stringify(envelope);
-      appMemoryStore.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, raw);
+      localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, raw);
     } catch {
       // Fallback: if full history exceeds browser storage quota (~5MB), cache openTrades + latest 1000 closed trades
       // while preserving 100% of trades in memory (`this.latestClosedTrades`)
@@ -1431,7 +1430,7 @@ class JournalService {
           ...envelope,
           trades: trades.slice(0, 1000),
         });
-        appMemoryStore.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, trimmedRaw);
+        localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, trimmedRaw);
       } catch {}
     }
   }
@@ -1456,8 +1455,8 @@ class JournalService {
 
     try {
       const specificRaw =
-        appMemoryStore.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`) ||
-        sessionMemoryStore.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`);
+        localStorage.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`) ||
+        sessionStorage.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`);
       if (specificRaw) {
         const parsed = JSON.parse(specificRaw);
         if (
@@ -1471,8 +1470,8 @@ class JournalService {
       }
 
       const generalRaw =
-        appMemoryStore.getItem(STORAGE_KEY_CACHE_TRADES) ||
-        sessionMemoryStore.getItem(STORAGE_KEY_CACHE_TRADES);
+        localStorage.getItem(STORAGE_KEY_CACHE_TRADES) ||
+        sessionStorage.getItem(STORAGE_KEY_CACHE_TRADES);
       if (generalRaw) {
         const parsed = JSON.parse(generalRaw);
         if (
@@ -1499,8 +1498,8 @@ class JournalService {
 
     try {
       const specificRaw =
-        sessionMemoryStore.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`) ||
-        appMemoryStore.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`);
+        sessionStorage.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`) ||
+        localStorage.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`);
       if (specificRaw) {
         const parsed = JSON.parse(specificRaw);
         if (
@@ -1514,8 +1513,8 @@ class JournalService {
       }
 
       const generalRaw =
-        sessionMemoryStore.getItem(STORAGE_KEY_CACHE_TRADES) ||
-        appMemoryStore.getItem(STORAGE_KEY_CACHE_TRADES);
+        sessionStorage.getItem(STORAGE_KEY_CACHE_TRADES) ||
+        localStorage.getItem(STORAGE_KEY_CACHE_TRADES);
       if (generalRaw) {
         const parsed = JSON.parse(generalRaw);
         if (
@@ -1538,8 +1537,8 @@ class JournalService {
 
     try {
       const specificRaw =
-        sessionMemoryStore.getItem(`${STORAGE_KEY_CACHE_SUMMARY}_${targetAccount}`) ||
-        appMemoryStore.getItem(`${STORAGE_KEY_CACHE_SUMMARY}_${targetAccount}`);
+        sessionStorage.getItem(`${STORAGE_KEY_CACHE_SUMMARY}_${targetAccount}`) ||
+        localStorage.getItem(`${STORAGE_KEY_CACHE_SUMMARY}_${targetAccount}`);
       if (specificRaw) {
         const parsed = JSON.parse(specificRaw);
         if (parsed && String(parsed.accountNumber) === targetAccount && parsed.summary) {
@@ -1548,8 +1547,8 @@ class JournalService {
       }
 
       const generalRaw =
-        sessionMemoryStore.getItem(STORAGE_KEY_CACHE_SUMMARY) ||
-        appMemoryStore.getItem(STORAGE_KEY_CACHE_SUMMARY);
+        sessionStorage.getItem(STORAGE_KEY_CACHE_SUMMARY) ||
+        localStorage.getItem(STORAGE_KEY_CACHE_SUMMARY);
       if (generalRaw) {
         const parsed = JSON.parse(generalRaw);
         if (parsed && String(parsed.accountNumber) === targetAccount && parsed.summary) {
@@ -2632,7 +2631,7 @@ class JournalService {
           this.verifiedSymbolsAccount = this.brokerSymbolsAccount;
           if (typeof window !== 'undefined') {
             try {
-              appMemoryStore.setItem(
+              localStorage.setItem(
                 `${STORAGE_KEY_CACHE_SYMBOLS}_${String(this.brokerSymbolsAccount).trim()}`,
                 JSON.stringify(data.symbols)
               );

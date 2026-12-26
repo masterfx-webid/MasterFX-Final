@@ -43,7 +43,6 @@ const BLOCKED_KEY_PREFIXES = [
   'biquote_',
   'mfx_host_bridge',
   'masterfx_server_iframe_',
-  'masterfx_candles_',
 ];
 
 // Lower priority = synced & preserved FIRST when enforcing total byte budget
@@ -76,13 +75,7 @@ function getStateKeyPriority(key: string): number {
     key === 'mfx_user_id_v1' ||
     key === 'masterfx_journal_session' ||
     key === 'masterfx_journal_auth_v1' ||
-    key === 'masterfx_journal_saved_accounts' ||
-    key === 'masterfx_mt5_session_v1' ||
-    key === 'masterfx_mt5_auth_v1' ||
-    key === 'masterfx_mt5_saved_accounts_v1' ||
-    key === 'masterfx_ai_saved_accounts_v1' ||
-    key === 'mfx_vps_user_id_v1' ||
-    key === 'masterfx_community_active_tab_v1'
+    key === 'masterfx_journal_saved_accounts'
   ) {
     return 0; // Critical settings & account connections
   }
@@ -169,290 +162,69 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy.buffer;
 }
 
-const STATE_MASTER_KEY_DB_KEY = 'mfx_user_state_master_key_v1';
-const STATE_MASTER_KEY_KV_KEY = 'mfx:user_state:master_key:v1';
-const LEGACY_VPS_SHOP_KEY_DB_KEY = 'vps_shop_enc_key_v1';
-const SECRET_ENV_NAMES = [
-  'VPS_CREDENTIAL_SECRET',
-  'AUTH_SESSION_SECRET',
-  'AI_SESSION_SECRET',
-  'JOURNAL_SESSION_SECRET',
-  'DEATCODE_SESSION_SECRET',
-] as const;
-
-let cachedDbMasterKey: Uint8Array | null = null;
-let cachedLegacyVpsKey: Uint8Array | null = null;
-let cachedNodeFileKey: Uint8Array | null = null;
-let cachedVolatileKey: Uint8Array | null = null;
+let cachedFallbackRawKey: Uint8Array | null = null;
 let warnedMissingSecret = false;
 
-function getStateKv(env?: Env) {
-  return env?.AUTH_KV || env?.PAYQRIS_KV || env?.COMMUNITY_KV || null;
-}
+async function resolveRawKeyBytes(env?: Env): Promise<Uint8Array> {
+  const envSecret =
+    env?.VPS_CREDENTIAL_SECRET ||
+    env?.AUTH_SESSION_SECRET ||
+    env?.AI_SESSION_SECRET ||
+    env?.JOURNAL_SESSION_SECRET ||
+    (typeof process !== 'undefined' && process.env
+      ? process.env.VPS_CREDENTIAL_SECRET ||
+        process.env.AUTH_SESSION_SECRET ||
+        process.env.AI_SESSION_SECRET ||
+        process.env.JOURNAL_SESSION_SECRET
+      : '') ||
+    '';
 
-function parsePersistedKeyValue(raw: unknown): Uint8Array | null {
-  if (!raw || typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (/^[0-9a-f]{64}$/i.test(trimmed)) return hexToBytes(trimmed);
-  try {
-    const parsed = JSON.parse(trimmed);
-    const val = typeof parsed?.key === 'string' ? parsed.key.trim() : '';
-    if (/^[0-9a-f]{64}$/i.test(val)) return hexToBytes(val);
-    if (val) {
-      const b = base64ToBytes(val);
-      if (b.length === 32) return b;
-    }
-  } catch {
-    try {
-      const b = base64ToBytes(trimmed);
-      if (b.length === 32) return b;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-async function deriveEnvKeyBytes(secret: string): Promise<Uint8Array> {
-  const digest = await globalThis.crypto.subtle.digest(
-    'SHA-256',
-    toArrayBuffer(textEncoder.encode(`mfx-user-state:${secret.trim()}`))
-  );
-  return new Uint8Array(digest);
-}
-
-async function getAllConfiguredEnvSecretValues(env?: Env): Promise<string[]> {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  const push = (v: unknown) => {
-    if (typeof v !== 'string') return;
-    const t = v.trim();
-    if (t.length >= 16 && !seen.has(t)) {
-      seen.add(t);
-      out.push(t);
-    }
-  };
-  for (const name of SECRET_ENV_NAMES) {
-    push(env?.[name]);
-  }
-  if (typeof process !== 'undefined' && process.env) {
-    for (const name of SECRET_ENV_NAMES) {
-      push(process.env[name]);
-    }
-  }
-  return out;
-}
-
-async function loadNodeFileKey(): Promise<Uint8Array | null> {
-  if (cachedNodeFileKey) return cachedNodeFileKey;
-  if (!isNodeRuntime()) return null;
-  try {
-    const fs = await getNodeBuiltin('fs');
-    const path = await getNodeBuiltin('path');
-    if (!fs || !path) return null;
-    const dataDir = path.join(process.cwd(), 'data');
-    const keyFile = path.join(dataDir, '.state-master.key');
-    if (fs.existsSync(keyFile)) {
-      const parsed = parsePersistedKeyValue(String(fs.readFileSync(keyFile, 'utf8')));
-      if (parsed) {
-        cachedNodeFileKey = parsed;
-        return parsed;
-      }
-    }
-  } catch {
-    // ignore FS errors
-  }
-  return null;
-}
-
-async function persistNodeFileKey(keyBytes: Uint8Array): Promise<void> {
-  if (!isNodeRuntime()) return;
-  try {
-    const fs = await getNodeBuiltin('fs');
-    const path = await getNodeBuiltin('path');
-    if (!fs || !path) return;
-    const dataDir = path.join(process.cwd(), 'data');
-    const keyFile = path.join(dataDir, '.state-master.key');
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    }
-    if (!fs.existsSync(keyFile)) {
-      const tmp = `${keyFile}.tmp.${process.pid}`;
-      fs.writeFileSync(tmp, bytesToHex(keyBytes), { mode: 0o600 });
-      fs.renameSync(tmp, keyFile);
-    }
-    cachedNodeFileKey = keyBytes;
-  } catch {
-    // ignore FS errors
-  }
-}
-
-async function ensurePersistentDbMasterKey(env?: Env, pool?: any): Promise<Uint8Array | null> {
-  if (cachedDbMasterKey) return cachedDbMasterKey;
-
-  const kv = getStateKv(env);
-
-  // 1. Try reading directly from MySQL (using active pool if provided)
-  const readFromPool = async (p: any): Promise<Uint8Array | null> => {
-    const [rows] = await p.execute(
-      `SELECT setting_key, setting_value FROM mfx_app_settings WHERE setting_key IN (?, ?)`,
-      [STATE_MASTER_KEY_DB_KEY, LEGACY_VPS_SHOP_KEY_DB_KEY]
+  if (typeof envSecret === 'string' && envSecret.trim().length >= 16) {
+    const digest = await globalThis.crypto.subtle.digest(
+      'SHA-256',
+      toArrayBuffer(textEncoder.encode(`mfx-user-state:${envSecret.trim()}`))
     );
-    let mainKey: Uint8Array | null = null;
-    if (Array.isArray(rows)) {
-      for (const r of rows as Array<Record<string, any>>) {
-        const sk = String(r.setting_key || '');
-        const parsed = parsePersistedKeyValue(r.setting_value);
-        if (!parsed) continue;
-        if (sk === STATE_MASTER_KEY_DB_KEY) mainKey = parsed;
-        if (sk === LEGACY_VPS_SHOP_KEY_DB_KEY) cachedLegacyVpsKey = parsed;
-      }
-    }
-    return mainKey;
-  };
-
-  try {
-    if (pool) {
-      const existing = await readFromPool(pool);
-      if (existing) {
-        cachedDbMasterKey = existing;
-        return existing;
-      }
-    } else {
-      const dbRead = await runMysqlOperation<Uint8Array | null>(env, readFromPool);
-      if (dbRead.usedMysql && dbRead.value) {
-        cachedDbMasterKey = dbRead.value;
-        return dbRead.value;
-      }
-    }
-  } catch {
-    // fall through to KV / Node file
+    return new Uint8Array(digest);
   }
 
-  // 2. Try KV cache (Workers)
-  if (kv) {
-    try {
-      const kvVal = await kv.get(STATE_MASTER_KEY_KV_KEY, 'text');
-      const parsed = parsePersistedKeyValue(kvVal);
-      if (parsed) {
-        cachedDbMasterKey = parsed;
-        return parsed;
-      }
-    } catch {
-      // ignore KV read failure
-    }
-  }
-
-  // 3. Seed from existing Node file key if present, else generate once and persist atomically
-  const existingNodeKey = await loadNodeFileKey();
-  const seedKey = existingNodeKey || globalThis.crypto.getRandomValues(new Uint8Array(32));
-  const payload = JSON.stringify({
-    key: bytesToHex(seedKey),
-    createdAt: new Date().toISOString(),
-  });
-
-  const writeToPool = async (p: any): Promise<Uint8Array | null> => {
-    await p.execute(
-      `INSERT IGNORE INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-       VALUES (?, ?, 'system', UTC_TIMESTAMP(3))`,
-      [STATE_MASTER_KEY_DB_KEY, payload]
-    );
-    const [rows] = await p.execute(
-      `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
-      [STATE_MASTER_KEY_DB_KEY]
-    );
-    if (Array.isArray(rows) && rows[0]) {
-      return parsePersistedKeyValue((rows[0] as Record<string, any>).setting_value);
-    }
-    return null;
-  };
-
-  try {
-    const persisted = pool
-      ? await writeToPool(pool)
-      : await runMysqlOperation<Uint8Array | null>(env, writeToPool).then((r) => (r.usedMysql ? r.value : null));
-    if (persisted) {
-      cachedDbMasterKey = persisted;
-      if (kv) {
-        await kv.put(STATE_MASTER_KEY_KV_KEY, bytesToHex(persisted)).catch(() => {});
-      }
-      return persisted;
-    }
-  } catch {
-    // continue to KV / Node file
-  }
-
-  if (kv) {
-    try {
-      await kv.put(STATE_MASTER_KEY_KV_KEY, bytesToHex(seedKey));
-      cachedDbMasterKey = seedKey;
-      return seedKey;
-    } catch {
-      // ignore KV write failure
-    }
-  }
+  if (cachedFallbackRawKey) return cachedFallbackRawKey;
 
   if (isNodeRuntime()) {
-    await persistNodeFileKey(seedKey);
-    if (cachedNodeFileKey) {
-      cachedDbMasterKey = cachedNodeFileKey;
-      return cachedNodeFileKey;
+    try {
+      const fs = await getNodeBuiltin('fs');
+      const path = await getNodeBuiltin('path');
+      if (fs && path) {
+        const dataDir = path.join(process.cwd(), 'data');
+        const keyFile = path.join(dataDir, '.state-master.key');
+        if (fs.existsSync(keyFile)) {
+          const hex = String(fs.readFileSync(keyFile, 'utf8')).trim();
+          if (/^[0-9a-f]{64}$/i.test(hex)) {
+            cachedFallbackRawKey = hexToBytes(hex);
+            return cachedFallbackRawKey;
+          }
+        }
+        if (!fs.existsSync(dataDir)) {
+          fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+        }
+        const generated = globalThis.crypto.getRandomValues(new Uint8Array(32));
+        const tmp = `${keyFile}.tmp.${process.pid}`;
+        fs.writeFileSync(tmp, bytesToHex(generated), { mode: 0o600 });
+        fs.renameSync(tmp, keyFile);
+        cachedFallbackRawKey = generated;
+        return cachedFallbackRawKey;
+      }
+    } catch {
+      // fall through to volatile key
     }
-  }
-
-  return null;
-}
-
-async function resolvePrimaryRawKeyBytes(env?: Env, pool?: any): Promise<Uint8Array> {
-  const secrets = await getAllConfiguredEnvSecretValues(env);
-  if (secrets.length > 0) {
-    return deriveEnvKeyBytes(secrets[0]);
-  }
-  const dbKey = await ensurePersistentDbMasterKey(env, pool);
-  if (dbKey) return dbKey;
-
-  const nodeKey = await loadNodeFileKey();
-  if (nodeKey) return nodeKey;
-
-  if (!warnedMissingSecret) {
+  } else if (!warnedMissingSecret) {
     warnedMissingSecret = true;
     console.warn(
-      '[UserState] AUTH_SESSION_SECRET / VPS_CREDENTIAL_SECRET belum diset & penyimpanan master key persisten tidak tersedia.'
+      '[UserState] AUTH_SESSION_SECRET / VPS_CREDENTIAL_SECRET belum diset di Cloudflare Workers; atur secret agar enkripsi state tetap konsisten antar deploy.'
     );
   }
-  if (!cachedVolatileKey) {
-    cachedVolatileKey = globalThis.crypto.getRandomValues(new Uint8Array(32));
-  }
-  return cachedVolatileKey;
-}
 
-async function resolveCandidateRawKeys(env?: Env, pool?: any): Promise<Uint8Array[]> {
-  const candidates: Uint8Array[] = [];
-  const seen = new Set<string>();
-  const push = (bytes: Uint8Array | null) => {
-    if (!bytes || bytes.length !== 32) return;
-    const h = bytesToHex(bytes);
-    if (!seen.has(h)) {
-      seen.add(h);
-      candidates.push(bytes);
-    }
-  };
-
-  // 1. All configured env secrets (survives priority changes & secret additions)
-  const secrets = await getAllConfiguredEnvSecretValues(env);
-  for (const s of secrets) {
-    push(await deriveEnvKeyBytes(s));
-  }
-
-  // 2. Persistent DB / KV master key (survives Cloudflare Workers deploys & isolate restarts)
-  push(await ensurePersistentDbMasterKey(env, pool));
-
-  // 3. Legacy Node file key & legacy VPS Shop shared master key
-  push(await loadNodeFileKey());
-  push(cachedLegacyVpsKey);
-  push(cachedVolatileKey);
-
-  return candidates;
+  cachedFallbackRawKey = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  return cachedFallbackRawKey;
 }
 
 async function importAesKey(rawKey: Uint8Array, usage: KeyUsage[]): Promise<CryptoKey> {
@@ -475,10 +247,9 @@ interface EncryptedEnvelope {
 
 async function encryptStateMap(
   stateMap: Record<string, string>,
-  env?: Env,
-  pool?: any
+  env?: Env
 ): Promise<string> {
-  const rawKey = await resolvePrimaryRawKeyBytes(env, pool);
+  const rawKey = await resolveRawKeyBytes(env);
   const cryptoKey = await importAesKey(rawKey, ['encrypt']);
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const plaintext = textEncoder.encode(JSON.stringify(stateMap));
@@ -502,9 +273,8 @@ async function encryptStateMap(
 
 async function decryptStateMap(
   ciphertext: string,
-  env?: Env,
-  pool?: any
-): Promise<{ state: Record<string, string>; decryptError: boolean; usedFallbackKey?: boolean }> {
+  env?: Env
+): Promise<{ state: Record<string, string>; decryptError: boolean }> {
   if (!ciphertext || typeof ciphertext !== 'string') {
     return { state: {}, decryptError: false };
   }
@@ -516,41 +286,27 @@ async function decryptStateMap(
 
     // Support encrypted envelope (100% compatible with both Node node:crypto and Web Crypto AES-256-GCM)
     if (parsed.alg === 'aes-256-gcm' && parsed.iv && parsed.tag && parsed.data) {
-      const candidates = await resolveCandidateRawKeys(env, pool);
+      const rawKey = await resolveRawKeyBytes(env);
+      const cryptoKey = await importAesKey(rawKey, ['decrypt']);
       const iv = base64ToBytes(String(parsed.iv));
       const cipherBytes = base64ToBytes(String(parsed.data));
       const tagBytes = base64ToBytes(String(parsed.tag));
       const combined = new Uint8Array(cipherBytes.length + tagBytes.length);
       combined.set(cipherBytes, 0);
       combined.set(tagBytes, cipherBytes.length);
-
-      for (let i = 0; i < candidates.length; i++) {
-        try {
-          const cryptoKey = await importAesKey(candidates[i], ['decrypt']);
-          const decryptedBuf = await globalThis.crypto.subtle.decrypt(
-            { name: 'AES-GCM', iv: toArrayBuffer(iv), tagLength: GCM_TAG_BYTES * 8 },
-            cryptoKey,
-            toArrayBuffer(combined)
-          );
-          const obj = JSON.parse(textDecoder.decode(new Uint8Array(decryptedBuf)));
-          return {
-            state: sanitizeIncomingStateMap(obj).state,
-            decryptError: false,
-            usedFallbackKey: i > 0,
-          };
-        } catch {
-          // Try next candidate key
-        }
-      }
-
-      console.error('[UserState] Failed to decrypt stored user state envelope with all candidate keys.');
-      return { state: {}, decryptError: true };
+      const decryptedBuf = await globalThis.crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: toArrayBuffer(iv), tagLength: GCM_TAG_BYTES * 8 },
+        cryptoKey,
+        toArrayBuffer(combined)
+      );
+      const obj = JSON.parse(textDecoder.decode(new Uint8Array(decryptedBuf)));
+      return { state: sanitizeIncomingStateMap(obj).state, decryptError: false };
     }
 
     // Legacy unencrypted object safety fallback
     return { state: sanitizeIncomingStateMap(parsed).state, decryptError: false };
   } catch (err) {
-    console.error('[UserState] Failed to parse stored user state envelope:', err);
+    console.error('[UserState] Failed to decrypt stored user state envelope:', err);
     return { state: {}, decryptError: true };
   }
 }
@@ -615,7 +371,7 @@ const userSaveQueues = new Map<string, Promise<unknown>>();
 function withUserWriteLock<T>(userId: string, task: () => Promise<T>): Promise<T> {
   const prev = userSaveQueues.get(userId) || Promise.resolve();
   const next = prev.catch(() => undefined).then(task);
-  const tracked = next.catch(() => undefined).finally(() => {
+  const tracked = next.finally(() => {
     if (userSaveQueues.get(userId) === tracked) {
       userSaveQueues.delete(userId);
     }
@@ -634,18 +390,7 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
     );
     if (Array.isArray(rows) && rows[0]) {
       const row = rows[0] as Record<string, any>;
-      const decrypted = await decryptStateMap(String(row.state_ciphertext || ''), env, pool);
-      if (!decrypted.decryptError && decrypted.usedFallbackKey) {
-        try {
-          const upgradedCipher = await encryptStateMap(decrypted.state, env, pool);
-          await pool.execute(
-            `UPDATE mfx_user_state SET state_ciphertext = ?, updated_at = updated_at WHERE user_id = ?`,
-            [upgradedCipher, userId]
-          );
-        } catch {
-          // Non-fatal; will re-encrypt on next save
-        }
-      }
+      const decrypted = await decryptStateMap(String(row.state_ciphertext || ''), env);
       return {
         state: decrypted.state,
         version: Number(row.state_version || 1) || 1,

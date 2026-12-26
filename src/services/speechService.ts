@@ -1,4 +1,3 @@
-import { appMemoryStore } from './appMemoryStore';
 import {
   detectTextLanguage,
   normalizeForSpeech,
@@ -180,7 +179,7 @@ class SpeechService {
   private loadSavedPlaybackRate(): number {
     if (typeof window === 'undefined') return DEFAULT_RATE;
     try {
-      const raw = appMemoryStore.getItem(STORAGE_KEY_PLAYBACK_RATE);
+      const raw = window.localStorage.getItem(STORAGE_KEY_PLAYBACK_RATE);
       if (raw) {
         const parsed = parseFloat(raw);
         if (Number.isFinite(parsed) && parsed >= MIN_RATE && parsed <= MAX_RATE) {
@@ -313,7 +312,7 @@ class SpeechService {
     }
     if (typeof window !== 'undefined') {
       try {
-        appMemoryStore.setItem(STORAGE_KEY_PLAYBACK_RATE, String(clamped));
+        window.localStorage.setItem(STORAGE_KEY_PLAYBACK_RATE, String(clamped));
       } catch {
         // ignore
       }

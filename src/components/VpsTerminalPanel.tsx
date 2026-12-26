@@ -81,12 +81,11 @@ interface MasterFxHelpItem {
 }
 
 function getMasterFxHelpCommands(agentPort: number): MasterFxHelpItem[] {
-  const raw = Math.round(Number(agentPort) || 3847);
-  const port = raw === 443 ? 443 : Math.max(1024, Math.min(65535, raw));
+  const port = Math.max(1024, Math.min(65535, Math.round(Number(agentPort) || 3847)));
   return [
     {
       cmd: 'systemctl status masterfx-autotrade',
-      desc: 'Cek status layanan Auto-Trade 24/7',
+      desc: 'Cek status service worker 24/7',
       showInBanner: true,
     },
     {
@@ -106,12 +105,12 @@ function getMasterFxHelpCommands(agentPort: number): MasterFxHelpItem[] {
     },
     {
       cmd: `curl -s http://127.0.0.1:${port}/health`,
-      desc: 'Cek status HTTP & SQLite agen',
+      desc: 'Cek status HTTP & SQLite worker',
       showInBanner: true,
     },
     {
       cmd: 'ls -lh /opt/masterfx-autotrade',
-      desc: 'Cek file agen, state.json & folder data/',
+      desc: 'Cek worker, state.json & folder data/',
       showInBanner: true,
     },
     {
@@ -121,11 +120,11 @@ function getMasterFxHelpCommands(agentPort: number): MasterFxHelpItem[] {
     },
     {
       cmd: 'systemctl stop masterfx-autotrade',
-      desc: 'Hentikan sementara layanan 24/7',
+      desc: 'Hentikan sementara worker 24/7',
     },
     {
       cmd: 'systemctl start masterfx-autotrade',
-      desc: 'Jalankan kembali layanan 24/7',
+      desc: 'Jalankan kembali worker 24/7',
     },
     {
       cmd: 'ls -lh /opt/masterfx-autotrade/data',
@@ -149,8 +148,7 @@ function writeMasterFxWelcomeBanner(
   _username: string,
   agentPort: number
 ) {
-  const raw = Math.round(Number(agentPort) || 3847);
-  const port = raw === 443 ? 443 : Math.max(1024, Math.min(65535, raw));
+  const port = Math.max(1024, Math.min(65535, Math.round(Number(agentPort) || 3847)));
   const topBorder = `\x1b[38;5;244m╭${'─'.repeat(43)}╮\x1b[0m`;
   const midBorder = `\x1b[38;5;244m├${'─'.repeat(43)}┤\x1b[0m`;
   const botBorder = `\x1b[38;5;244m╰${'─'.repeat(43)}╯\x1b[0m`;

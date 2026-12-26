@@ -1,4 +1,3 @@
-import { appMemoryStore } from './appMemoryStore';
 import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 export const MASTERFX_DEFAULT_MODEL = 'gemini';
@@ -295,7 +294,7 @@ function loadMasterfxUsage(): MasterfxUsageStats {
   const empty: MasterfxUsageStats = { requests: 0, byModel: {} };
   if (typeof window === 'undefined') return empty;
   try {
-    const raw = appMemoryStore.getItem(MASTERFX_USAGE_STORAGE_KEY);
+    const raw = window.localStorage.getItem(MASTERFX_USAGE_STORAGE_KEY);
     if (!raw) return empty;
     const parsed = JSON.parse(raw);
     return {
@@ -313,7 +312,7 @@ function loadMasterfxUsage(): MasterfxUsageStats {
 function persistMasterfxUsage(usage: MasterfxUsageStats) {
   if (typeof window === 'undefined') return;
   try {
-    appMemoryStore.setItem(MASTERFX_USAGE_STORAGE_KEY, JSON.stringify(usage));
+    window.localStorage.setItem(MASTERFX_USAGE_STORAGE_KEY, JSON.stringify(usage));
   } catch {
     // ignore storage errors
   }
@@ -336,7 +335,7 @@ function loadMasterfxCatalogCache(): {
     return { models: MASTERFX_PREXZY_MODELS, meta: defaultMeta };
   }
   try {
-    const raw = appMemoryStore.getItem(MASTERFX_CATALOG_STORAGE_KEY);
+    const raw = window.localStorage.getItem(MASTERFX_CATALOG_STORAGE_KEY);
     if (!raw) return { models: MASTERFX_PREXZY_MODELS, meta: defaultMeta };
     const parsed = JSON.parse(raw);
     const list = Array.isArray(parsed?.models)
@@ -377,7 +376,7 @@ function persistMasterfxCatalogCache(
 ) {
   if (typeof window === 'undefined') return;
   try {
-    appMemoryStore.setItem(
+    window.localStorage.setItem(
       MASTERFX_CATALOG_STORAGE_KEY,
       JSON.stringify({
         models: models.map(({ isNew: _isNew, ...rest }) => rest),
@@ -400,7 +399,7 @@ function loadAiPrefs(): { provider: AiEngineProvider; masterfxModel: string; dea
   };
   if (typeof window === 'undefined') return defaults;
   try {
-    const raw = appMemoryStore.getItem(UI_PREF_STORAGE_KEY);
+    const raw = window.localStorage.getItem(UI_PREF_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
     return {
@@ -419,7 +418,7 @@ function loadAiPrefs(): { provider: AiEngineProvider; masterfxModel: string; dea
 function persistAiPrefs(prefs: { provider: AiEngineProvider; masterfxModel: string; deatcodeModel: string }) {
   if (typeof window === 'undefined') return;
   try {
-    appMemoryStore.setItem(
+    window.localStorage.setItem(
       UI_PREF_STORAGE_KEY,
       JSON.stringify({
         provider: prefs.provider,

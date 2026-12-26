@@ -1,4 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, Eye, EyeOff, Home, Lock, Server } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -27,14 +26,14 @@ type AuthGateTab = 'login' | 'register';
 function applyStoredThemeToDocument() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   try {
-    const savedAppTheme = appMemoryStore.getItem('masterfx_app_theme');
+    const savedAppTheme = window.localStorage.getItem('masterfx_app_theme');
     let isDark = false;
     if (savedAppTheme === 'dark' || savedAppTheme === 'light') {
       isDark = savedAppTheme === 'dark';
     } else {
       const raw =
-        appMemoryStore.getItem('masterfx_settings') ||
-        appMemoryStore.getItem('masterfx_chart_settings');
+        window.localStorage.getItem('masterfx_settings') ||
+        window.localStorage.getItem('masterfx_chart_settings');
       const parsed = raw ? JSON.parse(raw) : null;
       isDark = parsed?.theme === 'dark';
     }

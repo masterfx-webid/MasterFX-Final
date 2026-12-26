@@ -4796,12 +4796,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       <>
                         <div className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug">
                           {!vpsSnapshot.reachableExternally
-                            ? `Agen terpasang · Buka port ${vpsSnapshot.profile.agentPort}/tcp`
+                            ? `Worker terpasang · Buka port ${vpsSnapshot.profile.agentPort}/tcp`
                             : isVpsRunningAuto
                               ? `Auto-Trade Enabled · ${vpsSnapshot.status?.activeSignalCount ?? 0} robot aktif`
                               : vpsSnapshot.status?.vpsProcessRunning
                                 ? 'VPS Process Running · Auto-Trade Disabled'
-                                : 'Agen terpasang · Siap sinkronisasi'}
+                                : 'Worker terpasang · Siap sinkronisasi'}
                         </div>
                         {vpsSnapshot.status && vpsSnapshot.reachableExternally && (
                           <div className="mt-1.5 flex flex-wrap gap-1.5 text-[9.5px] font-mono-num">
@@ -4967,7 +4967,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             (!vpsSnapshot.status.workerBuildVersion ||
               vpsSnapshot.status.workerBuildVersion < EXPECTED_VPS_WORKER_BUILD_VERSION) && (
               <div className="rounded-xl px-3 py-2 border border-[#ea580c]/30 bg-[#ea580c]/8 text-[10.5px] font-sans text-[#c2410c] dark:text-[#fb923c] leading-snug">
-                Agen VPS perlu diperbarui (v{vpsSnapshot.status.workerBuildVersion ?? 0} → v{EXPECTED_VPS_WORKER_BUILD_VERSION}) agar aturan eksekusi order &amp; sinkronisasi strategi aktif penuh. Buka <span className="font-bold">Kelola Server</span> lalu hubungkan ulang SSH.
+                Worker VPS perlu diperbarui (v{vpsSnapshot.status.workerBuildVersion ?? 0} → v{EXPECTED_VPS_WORKER_BUILD_VERSION}) agar aturan eksekusi order &amp; sinkronisasi strategi aktif penuh. Buka <span className="font-bold">Kelola Server</span> lalu hubungkan ulang SSH.
               </div>
             )}
 
@@ -6701,10 +6701,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <button
                 type="button"
                 id="btn_refresh_vps_status"
-                disabled={vpsSnapshot.isLoadingStatus}
+                disabled={vpsSnapshot.isSyncing}
                 onClick={() => void vpsAutoTradeService.refreshStatus(true)}
                 aria-label="Segarkan Status VPS"
-                className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${vpsSnapshot.isLoadingStatus ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+                className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${vpsSnapshot.isSyncing ? 'mfx-btn-skeleton !opacity-95' : ''}`}
               >
                 <RefreshCw className="w-4 h-4" />
               </button>

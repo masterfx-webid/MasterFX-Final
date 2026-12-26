@@ -1,4 +1,3 @@
-import { appMemoryStore } from './appMemoryStore';
 import {
   AutoSignalIndicatorKey,
   AutoSignalItem,
@@ -140,14 +139,14 @@ class MtAutoTradeService {
   private loadFromStorage() {
     if (typeof window === 'undefined') return;
     try {
-      const rawCfg = appMemoryStore.getItem(LS_MT_AUTOTRADE_CONFIG_KEY);
+      const rawCfg = localStorage.getItem(LS_MT_AUTOTRADE_CONFIG_KEY);
       if (rawCfg) {
         const parsed = JSON.parse(rawCfg) as Partial<MtAutoTradeConfig>;
         if (parsed && typeof parsed === 'object') {
           this.config = this.normalizeConfig(parsed);
         }
       }
-      const rawRecs = appMemoryStore.getItem(LS_MT_AUTOTRADE_RECORDS_KEY);
+      const rawRecs = localStorage.getItem(LS_MT_AUTOTRADE_RECORDS_KEY);
       if (rawRecs) {
         const parsedList = JSON.parse(rawRecs);
         if (Array.isArray(parsedList)) {
@@ -177,7 +176,7 @@ class MtAutoTradeService {
   private loadInitialSignalScope() {
     if (typeof window === 'undefined') return;
     try {
-      const raw = appMemoryStore.getItem(LS_SIGNAL_VIEW_SETTINGS_KEY);
+      const raw = localStorage.getItem(LS_SIGNAL_VIEW_SETTINGS_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as {
         symbolFilters?: unknown;
@@ -226,7 +225,7 @@ class MtAutoTradeService {
   private persistConfig() {
     if (typeof window === 'undefined') return;
     try {
-      appMemoryStore.setItem(LS_MT_AUTOTRADE_CONFIG_KEY, JSON.stringify(this.config));
+      localStorage.setItem(LS_MT_AUTOTRADE_CONFIG_KEY, JSON.stringify(this.config));
     } catch {
       // ignore
     }
@@ -236,7 +235,7 @@ class MtAutoTradeService {
     if (typeof window === 'undefined') return;
     try {
       const list = this.getRecordsList().slice(0, MAX_STORED_RECORDS);
-      appMemoryStore.setItem(LS_MT_AUTOTRADE_RECORDS_KEY, JSON.stringify(list));
+      localStorage.setItem(LS_MT_AUTOTRADE_RECORDS_KEY, JSON.stringify(list));
     } catch {
       // ignore
     }

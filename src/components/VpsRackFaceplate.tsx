@@ -1,6 +1,5 @@
 import React, { useMemo } from 'react';
 import { Power } from 'lucide-react';
-import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 
 export interface VpsRackFaceplateProps {
   host: string;
@@ -64,8 +63,8 @@ function formatCapacity(bytes?: number | null, fallback = '—'): string {
 }
 
 /**
- * Pure JS & CSS MasterFX-branded VPS hardware telemetry panel.
- * Light institutional white/black/orange aesthetic with full dark-mode support.
+ * Pure JS & CSS industrial rack-mount VPS hardware faceplate.
+ * Zero WebGL / zero Three.js / near-zero CPU & RAM usage.
  */
 export const VpsRackFaceplate: React.FC<VpsRackFaceplateProps> = React.memo((props) => {
   const state = resolveFaceplateState(props);
@@ -82,12 +81,12 @@ export const VpsRackFaceplate: React.FC<VpsRackFaceplateProps> = React.memo((pro
     return raw.toLowerCase().slice(0, 28);
   }, [props.osName]);
 
-  const sessionLine = useMemo(() => {
+  const metaLine = useMemo(() => {
     const parts: string[] = [];
     if (props.mtAccountNumber) {
       parts.push(`${(props.mtPlatform || 'mt5').toLowerCase()} #${props.mtAccountNumber}`);
     } else if (props.vpsRunning) {
-      parts.push(props.autoTradeEnabled ? 'auto-trade aktif' : 'standby');
+      parts.push(props.autoTradeEnabled ? 'auto-trade on' : 'standby');
     } else {
       parts.push('offline');
     }
@@ -95,13 +94,7 @@ export const VpsRackFaceplate: React.FC<VpsRackFaceplateProps> = React.memo((pro
       parts.push(props.uptimeLabel.toLowerCase());
     }
     return parts.join(' · ');
-  }, [
-    props.mtAccountNumber,
-    props.mtPlatform,
-    props.vpsRunning,
-    props.autoTradeEnabled,
-    props.uptimeLabel,
-  ]);
+  }, [props.mtAccountNumber, props.mtPlatform, props.vpsRunning, props.autoTradeEnabled, props.uptimeLabel]);
 
   // CPU 2x8 LED Matrix calculations
   const cpuPct =
@@ -116,7 +109,7 @@ export const VpsRackFaceplate: React.FC<VpsRackFaceplateProps> = React.memo((pro
     : Math.max(1, Math.min(totalDots, Math.round((cpuPct / 100) * totalDots)));
   const cpuCoreLabel = `${props.cpuCores && props.cpuCores > 0 ? props.cpuCores : 1} vCPU`;
 
-  // RAM 7-slot vertical stack calculations (ink black = system used, MasterFX orange = process RSS)
+  // RAM 7-slot vertical stack calculations (blue = worker/system used, amber = process RSS)
   const ramTotal =
     typeof props.ramTotalBytes === 'number' && props.ramTotalBytes > 0
       ? props.ramTotalBytes
@@ -163,6 +156,41 @@ export const VpsRackFaceplate: React.FC<VpsRackFaceplateProps> = React.memo((pro
         ? 12
         : 0;
 
+  // Screen & power button phosphor palettes
+  const screenTextColor =
+    state === 'optimal'
+      ? '#6ee7a8'
+      : state === 'warning'
+        ? '#86efac'
+        : state === 'error'
+          ? '#fca5a5'
+          : '#64748b';
+
+  const screenGlowBg =
+    state === 'error'
+      ? 'radial-gradient(ellipse at 28% 35%, rgba(127,29,29,0.42), rgba(10,15,14,0.98) 72%)'
+      : state === 'offline'
+        ? 'radial-gradient(ellipse at 28% 35%, rgba(30,41,59,0.38), rgba(11,13,15,0.98) 72%)'
+        : 'radial-gradient(ellipse at 28% 35%, rgba(16,64,44,0.55), rgba(8,14,12,0.98) 74%)';
+
+  const powerColor =
+    state === 'optimal'
+      ? '#4ade80'
+      : state === 'warning'
+        ? '#fb923c'
+        : state === 'error'
+          ? '#f87171'
+          : '#64748b';
+
+  const powerGlow =
+    state === 'optimal'
+      ? '0 0 12px rgba(74,222,128,0.45)'
+      : state === 'warning'
+        ? '0 0 12px rgba(251,146,60,0.45)'
+        : state === 'error'
+          ? '0 0 12px rgba(248,113,113,0.45)'
+          : 'none';
+
   const statusTag =
     state === 'optimal'
       ? 'LIVE'
@@ -174,263 +202,308 @@ export const VpsRackFaceplate: React.FC<VpsRackFaceplateProps> = React.memo((pro
           ? 'ALERT'
           : 'OFF';
 
-  const statusTextClass =
-    state === 'optimal'
-      ? 'text-[#089981] dark:text-[#34d399]'
-      : state === 'warning'
-        ? 'text-[#ea580c] dark:text-[#fb923c]'
-        : state === 'error'
-          ? 'text-[#f23645] dark:text-[#f87171]'
-          : 'text-[#737373] dark:text-[#8a8a8a]';
-
-  const statusDotClass =
-    state === 'optimal'
-      ? 'bg-[#089981]'
-      : state === 'warning'
-        ? 'bg-[#ea580c]'
-        : state === 'error'
-          ? 'bg-[#f23645]'
-          : 'bg-[#a3a3a3] dark:bg-[#52525b]';
-
-  const powerOuterClass =
-    state === 'optimal'
-      ? 'bg-[#089981]/10 border-[#089981]/25 hover:border-[#ea580c]/50'
-      : state === 'warning'
-        ? 'bg-[#ea580c]/10 border-[#ea580c]/30 hover:border-[#ea580c]/60'
-        : state === 'error'
-          ? 'bg-[#f23645]/10 border-[#f23645]/30 hover:border-[#f23645]/60'
-          : 'bg-[#f4f4f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/40';
-
-  const powerIconClass =
-    state === 'optimal'
-      ? 'text-[#089981] dark:text-[#34d399]'
-      : state === 'warning'
-        ? 'text-[#ea580c] dark:text-[#fb923c]'
-        : state === 'error'
-          ? 'text-[#f23645] dark:text-[#f87171]'
-          : 'text-[#737373] dark:text-[#8a8a8a]';
-
-  const cpuActiveColor = cpuPct >= 75 ? '#f23645' : '#ea580c';
-  const cpuActiveGlow =
-    cpuPct >= 75 ? '0 0 5px rgba(242,54,69,0.45)' : '0 0 5px rgba(234,88,12,0.38)';
-
-  const diskGradient =
-    diskPct >= 90
-      ? 'linear-gradient(90deg, #dc2626 0%, #f23645 100%)'
-      : diskPct >= 75
-        ? 'linear-gradient(90deg, #c2410c 0%, #ea580c 100%)'
-        : 'linear-gradient(90deg, #059669 0%, #089981 100%)';
-
   return (
     <section
-      aria-label="Panel Server VPS MasterFX"
-      className="relative w-full select-none rounded-2xl bg-white dark:bg-[#1a1e28] border border-[#e5e5e5] dark:border-[#2a2e39] overflow-hidden shadow-[0_1px_3px_rgba(19,23,34,0.04)]"
+      aria-label="Panel Hardware Server VPS MasterFX"
+      className="relative w-full select-none"
     >
-      {/* Signature MasterFX Orange + Black Architectural Top Accent */}
-      <div aria-hidden="true" className="h-[3px] w-full flex">
-        <span className="h-full w-[62%] bg-[#ea580c]" />
-        <span className="h-full w-[2px] bg-white dark:bg-[#1a1e28]" />
-        <span className="h-full flex-1 bg-[#131722] dark:bg-[#e5e5e5]" />
-      </div>
-
-      {/* Upper Identity Row: MasterFX Symbol + Host Metadata + Power/Refresh Control */}
-      <div className="px-3.5 py-3.5 sm:px-5 sm:py-4 flex items-center gap-3 sm:gap-3.5 bg-[#fafafa] dark:bg-[#151922] border-b border-[#ececec] dark:border-[#262b36]">
-        <div className="relative shrink-0">
-          <MasterFxBrandLogo
-            size="lg"
-            rounded="lg"
-            bg="#ffffff"
-            primaryColor="#131722"
-            accentColor="#ea580c"
-            className="w-11 h-11 sm:w-12 sm:h-12 !border-[#e5e5e5] dark:!border-[#2a2e39] shadow-[0_1px_2px_rgba(19,23,34,0.06)]"
-          />
+      {/* Tactile Anodized Rack-Mount Chassis */}
+      <div
+        className="relative w-full rounded-[18px] p-[5px] sm:p-[6px] flex items-stretch gap-0"
+        style={{
+          background: 'linear-gradient(180deg, #343638 0%, #1d1f21 16%, #17191a 88%, #101112 100%)',
+          boxShadow:
+            '0 14px 28px -12px rgba(0,0,0,0.42), 0 4px 10px -2px rgba(0,0,0,0.28), inset 0 1px 0 rgba(255,255,255,0.14)',
+        }}
+      >
+        {/* Left Mounting Ear + 2 Screw Holes */}
+        <div
+          aria-hidden="true"
+          className="w-4 sm:w-5 shrink-0 flex flex-col justify-between items-center py-9 sm:py-11 rounded-l-[13px] border-r border-black/60"
+          style={{
+            background: 'linear-gradient(90deg, #2b2d2f 0%, #222426 100%)',
+            boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.06)',
+          }}
+        >
+          {[0, 1].map((idx) => (
+            <span
+              key={idx}
+              className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#0c0d0f]"
+              style={{
+                boxShadow:
+                  'inset 0 2px 3px rgba(0,0,0,0.95), 0 1px 0 rgba(255,255,255,0.22)',
+              }}
+            />
+          ))}
         </div>
 
-        <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[10px] font-bold tracking-[0.06em] uppercase text-[#ea580c] whitespace-nowrap shrink-0">
-                MasterFX
-              </span>
-              <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#3f4554] text-[10px]">
-                ·
-              </span>
+        {/* Main Ribbed Brushed Faceplate Body */}
+        <div
+          className="flex-1 min-w-0 rounded-[11px] px-3.5 py-3.5 sm:px-5 sm:py-4 flex flex-col gap-3.5 sm:gap-4"
+          style={{
+            backgroundColor: '#1b1d1e',
+            backgroundImage:
+              'repeating-linear-gradient(90deg, rgba(255,255,255,0.028) 0px, rgba(255,255,255,0.028) 1px, transparent 1px, transparent 4px, rgba(0,0,0,0.16) 4px, rgba(0,0,0,0.16) 5px)',
+            boxShadow:
+              'inset 0 1px 0 rgba(255,255,255,0.08), inset 0 -1px 0 rgba(0,0,0,0.55), 0 0 0 1px rgba(0,0,0,0.65)',
+          }}
+        >
+          {/* Upper Row: Recessed Phosphor Screen + Circular Power Button */}
+          <div className="flex items-center gap-3 sm:gap-4">
+            {/* Phosphor CRT/OLED Display */}
+            <div
+              className="relative flex-1 min-w-0 rounded-[10px] px-3.5 py-2.5 sm:px-4 sm:py-3 overflow-hidden border border-black/80"
+              style={{
+                background: screenGlowBg,
+                boxShadow:
+                  'inset 0 3px 10px rgba(0,0,0,0.75), 0 1px 0 rgba(255,255,255,0.06)',
+              }}
+            >
+              {/* Ultra-subtle horizontal CRT scanlines */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 opacity-20"
+                style={{
+                  backgroundImage:
+                    'repeating-linear-gradient(0deg, rgba(0,0,0,0.4) 0px, rgba(0,0,0,0.4) 1px, transparent 1px, transparent 3px)',
+                }}
+              />
+
+              <div className="relative z-10 flex flex-col gap-0.5 font-mono-num">
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    className="text-[16px] sm:text-[21px] font-black tracking-tight leading-tight truncate"
+                    style={{
+                      color: screenTextColor,
+                      textShadow:
+                        state === 'offline' ? 'none' : `0 0 10px ${screenTextColor}55`,
+                    }}
+                  >
+                    {displayName}
+                  </div>
+                  <span
+                    className="shrink-0 text-[8.5px] sm:text-[9px] font-black tracking-[0.14em] px-1.5 py-0.5 rounded border"
+                    style={{
+                      color: state === 'warning' ? '#fb923c' : screenTextColor,
+                      borderColor:
+                        state === 'warning' ? 'rgba(251,146,60,0.45)' : `${screenTextColor}44`,
+                      backgroundColor:
+                        state === 'warning' ? 'rgba(251,146,60,0.12)' : `${screenTextColor}14`,
+                    }}
+                  >
+                    {statusTag}
+                  </span>
+                </div>
+
+                <div
+                  className="text-[11px] sm:text-[13.5px] font-semibold leading-snug truncate opacity-90"
+                  style={{ color: screenTextColor }}
+                >
+                  {displayOs}
+                </div>
+
+                <div
+                  className="text-[10.5px] sm:text-[13px] font-medium leading-snug truncate opacity-75"
+                  style={{ color: screenTextColor }}
+                >
+                  {metaLine}
+                </div>
+              </div>
+            </div>
+
+            {/* Tactile Circular Recessed Power Button */}
+            <button
+              type="button"
+              onClick={props.onPowerClick}
+              title="Refresh Status VPS"
+              aria-label={`Status VPS ${statusTag}. Ketuk untuk segarkan status.`}
+              className="relative shrink-0 w-[62px] h-[62px] sm:w-[74px] sm:h-[74px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+              style={{
+                background: 'linear-gradient(180deg, #101112 0%, #2a2c2e 100%)',
+                boxShadow:
+                  'inset 0 3px 6px rgba(0,0,0,0.9), 0 1px 0 rgba(255,255,255,0.08)',
+              }}
+            >
               <span
-                className={`inline-flex items-center gap-1 text-[10px] font-mono-num font-bold tracking-[0.06em] whitespace-nowrap shrink-0 ${statusTextClass}`}
+                className="w-[46px] h-[46px] sm:w-[56px] sm:h-[56px] rounded-full flex items-center justify-center border border-black/80"
+                style={{
+                  background: 'radial-gradient(circle at 50% 25%, #2b2e31 0%, #151718 85%)',
+                  boxShadow:
+                    'inset 0 1px 1px rgba(255,255,255,0.1), 0 3px 6px rgba(0,0,0,0.65)',
+                }}
               >
-                <span className={`w-1.5 h-1.5 rounded-full ${statusDotClass}`} />
-                {statusTag}
+                <Power
+                  className="w-5 h-5 sm:w-6 sm:h-6 transition-colors duration-300"
+                  style={{
+                    color: powerColor,
+                    filter: powerGlow !== 'none' ? `drop-shadow(${powerGlow})` : undefined,
+                  }}
+                />
+              </span>
+            </button>
+          </div>
+
+          {/* Lower Row: 3 Tactile Hardware Meters (CPU Dots | RAM Stack | Disk SSD Bars) */}
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-4 items-start">
+            {/* Module 1: CPU 2x8 LED Matrix */}
+            <div className="flex flex-col items-center gap-1.5 min-w-0">
+              <div
+                className="w-full h-[38px] sm:h-[44px] rounded-[7px] px-1.5 sm:px-2 py-1.5 grid grid-cols-8 grid-rows-2 gap-1 items-center justify-items-center border border-black/80"
+                style={{
+                  background: '#111314',
+                  boxShadow:
+                    'inset 0 2px 5px rgba(0,0,0,0.85), 0 1px 0 rgba(255,255,255,0.06)',
+                }}
+              >
+                {Array.from({ length: totalDots }).map((_, idx) => {
+                  const isLit = idx < litDotCount;
+                  const dotColor =
+                    cpuPct >= 75
+                      ? '#ef4444'
+                      : idx < 1
+                        ? '#ef4444'
+                        : cpuPct >= 45
+                          ? '#f59e0b'
+                          : '#4ade80';
+                  return (
+                    <span
+                      key={idx}
+                      className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full transition-colors duration-300"
+                      style={
+                        isLit
+                          ? {
+                              background: `radial-gradient(circle at 35% 35%, #ffffffaa 0%, ${dotColor} 55%)`,
+                              boxShadow: `0 0 6px ${dotColor}cc`,
+                            }
+                          : {
+                              background: '#26292c',
+                              boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.7)',
+                            }
+                      }
+                    />
+                  );
+                })}
+              </div>
+              <span className="text-[10.5px] sm:text-[12px] font-mono-num font-bold text-[#a8adb3] tracking-wide leading-none truncate">
+                {cpuCoreLabel}
+              </span>
+            </div>
+
+            {/* Module 2: RAM 7-Segment Vertical Bar Stack */}
+            <div className="flex flex-col items-center gap-1.5 min-w-0">
+              <div
+                className="w-full h-[38px] sm:h-[44px] rounded-[7px] px-1.5 py-1.5 grid grid-cols-7 gap-1 items-stretch border border-black/80"
+                style={{
+                  background: '#111314',
+                  boxShadow:
+                    'inset 0 2px 5px rgba(0,0,0,0.85), 0 1px 0 rgba(255,255,255,0.06)',
+                }}
+              >
+                {Array.from({ length: ramSlotCount }).map((_, idx) => {
+                  const isActive = idx < ramFilledSlots;
+                  const topPct = Math.round((1 - rssRatioWithinUsed) * 100);
+                  return (
+                    <span
+                      key={idx}
+                      className="w-full h-full rounded-[2.5px] overflow-hidden flex flex-col"
+                      style={{
+                        background: '#232629',
+                        boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.65)',
+                      }}
+                    >
+                      {isActive && (
+                        <>
+                          <span
+                            className="w-full"
+                            style={{
+                              height: `${topPct}%`,
+                              background: 'linear-gradient(180deg, #60a5fa 0%, #3b82f6 100%)',
+                              boxShadow: '0 0 4px rgba(59,130,246,0.6)',
+                            }}
+                          />
+                          <span
+                            className="w-full flex-1"
+                            style={{
+                              background: 'linear-gradient(180deg, #facc15 0%, #ca8a04 100%)',
+                            }}
+                          />
+                        </>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+              <span className="text-[10.5px] sm:text-[12px] font-mono-num font-bold text-[#a8adb3] tracking-wide leading-none truncate">
+                {ramTotalLabel}
+              </span>
+            </div>
+
+            {/* Module 3: Storage 2x2 SSD Drive Array */}
+            <div className="flex flex-col items-center gap-1.5 min-w-0">
+              <div
+                className="w-full h-[38px] sm:h-[44px] rounded-[7px] px-1.5 py-1.5 grid grid-cols-2 grid-rows-2 gap-1 items-stretch border border-black/80"
+                style={{
+                  background: '#111314',
+                  boxShadow:
+                    'inset 0 2px 5px rgba(0,0,0,0.85), 0 1px 0 rgba(255,255,255,0.06)',
+                }}
+              >
+                {[0, 1, 2, 3].map((slotIdx) => {
+                  const slotStart = slotIdx * 25;
+                  const fillPct = props.vpsRunning
+                    ? Math.max(0, Math.min(100, ((diskPct - slotStart) / 25) * 100))
+                    : 0;
+                  const showFill = props.vpsRunning && (slotIdx === 0 ? Math.max(14, fillPct) : fillPct);
+                  return (
+                    <span
+                      key={slotIdx}
+                      className="relative w-full h-full rounded-[3px] overflow-hidden"
+                      style={{
+                        background: '#25282b',
+                        boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.7)',
+                      }}
+                    >
+                      {showFill > 0 && (
+                        <span
+                          className="absolute inset-y-0 left-0 rounded-[2px] transition-[width] duration-500"
+                          style={{
+                            width: `${showFill}%`,
+                            background: 'linear-gradient(90deg, #16a34a 0%, #4ade80 100%)',
+                            boxShadow: '0 0 6px rgba(74,222,128,0.55)',
+                          }}
+                        />
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+              <span className="text-[10.5px] sm:text-[12px] font-mono-num font-bold text-[#a8adb3] tracking-wide leading-none truncate">
+                {diskTotalLabel}
               </span>
             </div>
           </div>
-
-          <h2 className="text-[16px] sm:text-[18px] font-mono-num font-extrabold tracking-tight text-[#131722] dark:text-[#f5f5f5] leading-tight truncate">
-            {displayName}
-          </h2>
-
-          <p className="text-[10.5px] sm:text-[11.5px] font-mono-num font-medium text-[#737373] dark:text-[#9ca3af] leading-snug truncate">
-            {sessionLine}
-          </p>
-          <p className="text-[9.5px] sm:text-[10.5px] font-mono-num text-[#8a8a8a] dark:text-[#7a8291] leading-none truncate">
-            {displayOs}
-          </p>
         </div>
 
-        {/* Tactile Circular Power / Refresh Control */}
-        <button
-          type="button"
-          onClick={props.onPowerClick}
-          title="Segarkan Status VPS"
-          aria-label={`Status VPS ${statusTag}. Ketuk untuk segarkan status.`}
-          className={`relative shrink-0 w-11 h-11 sm:w-12 sm:h-12 rounded-full border p-1 flex items-center justify-center cursor-pointer active:scale-95 transition-[transform,border-color,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ea580c] ${powerOuterClass}`}
+        {/* Right Mounting Ear + 2 Screw Holes */}
+        <div
+          aria-hidden="true"
+          className="w-4 sm:w-5 shrink-0 flex flex-col justify-between items-center py-9 sm:py-11 rounded-r-[13px] border-l border-black/60"
+          style={{
+            background: 'linear-gradient(270deg, #2b2d2f 0%, #222426 100%)',
+            boxShadow: 'inset 1px 0 0 rgba(255,255,255,0.06)',
+          }}
         >
-          <span className="w-full h-full rounded-full bg-white dark:bg-[#1a1e28] border border-[#e5e5e5]/80 dark:border-[#2a2e39] flex items-center justify-center shadow-[0_1px_2px_rgba(19,23,34,0.08)]">
-            <Power className={`w-4.5 h-4.5 sm:w-5 sm:h-5 transition-colors duration-200 ${powerIconClass}`} />
-          </span>
-        </button>
-      </div>
-
-      {/* Lower Row: 3 Precision Hardware Meters (CPU | RAM | Storage) */}
-      <div className="px-3.5 py-3.5 sm:px-5 sm:py-4 grid grid-cols-3 gap-2.5 sm:gap-4 items-start bg-white dark:bg-[#1a1e28]">
-        {/* Module 1: CPU 2x8 Matrix (MasterFX Orange) */}
-        <div className="flex flex-col gap-1.5 min-w-0">
-          <div className="flex items-baseline justify-between gap-1 px-0.5">
-            <span className="text-[9.5px] sm:text-[10px] font-bold tracking-[0.06em] uppercase text-[#737373] dark:text-[#8a8a8a]">
-              CPU
-            </span>
-            <span className="text-[10px] sm:text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5]">
-              {props.vpsRunning ? `${cpuPct < 10 ? cpuPct.toFixed(1).replace(/\.0$/, '') : Math.round(cpuPct)}%` : '—'}
-            </span>
-          </div>
-
-          <div className="w-full h-[38px] sm:h-[42px] rounded-lg px-1.5 sm:px-2 py-1.5 grid grid-cols-8 grid-rows-2 gap-[3px] sm:gap-1 items-center justify-items-center bg-[#f4f4f5] dark:bg-[#11141c] border border-[#e5e5e5] dark:border-[#262b36]">
-            {Array.from({ length: totalDots }).map((_, idx) => {
-              const isLit = idx < litDotCount;
-              return (
-                <span
-                  key={idx}
-                  className={
-                    isLit
-                      ? 'w-[6px] h-[6px] sm:w-2 sm:h-2 rounded-full transition-colors duration-300'
-                      : 'w-[6px] h-[6px] sm:w-2 sm:h-2 rounded-full bg-[#d4d4d8] dark:bg-[#2a2f3d] transition-colors duration-300'
-                  }
-                  style={
-                    isLit
-                      ? {
-                          backgroundColor: cpuActiveColor,
-                          boxShadow: cpuActiveGlow,
-                        }
-                      : undefined
-                  }
-                />
-              );
-            })}
-          </div>
-
-          <span className="text-[10.5px] sm:text-[11.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] tracking-tight leading-none truncate px-0.5">
-            {cpuCoreLabel}
-          </span>
+          {[0, 1].map((idx) => (
+            <span
+              key={idx}
+              className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#0c0d0f]"
+              style={{
+                boxShadow:
+                  'inset 0 2px 3px rgba(0,0,0,0.95), 0 1px 0 rgba(255,255,255,0.22)',
+              }}
+            />
+          ))}
         </div>
-
-        {/* Module 2: RAM 7-Segment Stack (MasterFX Black + Orange) */}
-        <div className="flex flex-col gap-1.5 min-w-0">
-          <div className="flex items-baseline justify-between gap-1 px-0.5">
-            <span className="text-[9.5px] sm:text-[10px] font-bold tracking-[0.06em] uppercase text-[#737373] dark:text-[#8a8a8a]">
-              RAM
-            </span>
-            <span className="text-[10px] sm:text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5]">
-              {props.vpsRunning ? `${Math.round(ramUsedPct)}%` : '—'}
-            </span>
-          </div>
-
-          <div className="w-full h-[38px] sm:h-[42px] rounded-lg px-1.5 py-1.5 grid grid-cols-7 gap-[3px] sm:gap-1 items-stretch bg-[#f4f4f5] dark:bg-[#11141c] border border-[#e5e5e5] dark:border-[#262b36]">
-            {Array.from({ length: ramSlotCount }).map((_, idx) => {
-              const isActive = idx < ramFilledSlots;
-              const topPct = Math.round((1 - rssRatioWithinUsed) * 100);
-              return (
-                <span
-                  key={idx}
-                  className="w-full h-full rounded-[2.5px] overflow-hidden flex flex-col bg-[#e4e4e7] dark:bg-[#232833]"
-                >
-                  {isActive && (
-                    <>
-                      <span
-                        className="w-full bg-[#131722] dark:bg-[#e5e5e5] transition-[height] duration-300"
-                        style={{ height: `${topPct}%` }}
-                      />
-                      <span className="w-full flex-1 bg-[#ea580c]" />
-                    </>
-                  )}
-                </span>
-              );
-            })}
-          </div>
-
-          <span className="text-[10.5px] sm:text-[11.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] tracking-tight leading-none truncate px-0.5">
-            {ramTotalLabel}
-          </span>
-        </div>
-
-        {/* Module 3: Storage 2x2 SSD Array */}
-        <div className="flex flex-col gap-1.5 min-w-0">
-          <div className="flex items-baseline justify-between gap-1 px-0.5">
-            <span className="text-[9.5px] sm:text-[10px] font-bold tracking-[0.06em] uppercase text-[#737373] dark:text-[#8a8a8a]">
-              Disk
-            </span>
-            <span className="text-[10px] sm:text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5]">
-              {props.vpsRunning ? `${Math.round(diskPct)}%` : '—'}
-            </span>
-          </div>
-
-          <div className="w-full h-[38px] sm:h-[42px] rounded-lg px-1.5 py-1.5 grid grid-cols-2 grid-rows-2 gap-1 items-stretch bg-[#f4f4f5] dark:bg-[#11141c] border border-[#e5e5e5] dark:border-[#262b36]">
-            {[0, 1, 2, 3].map((slotIdx) => {
-              const slotStart = slotIdx * 25;
-              const fillPct = props.vpsRunning
-                ? Math.max(0, Math.min(100, ((diskPct - slotStart) / 25) * 100))
-                : 0;
-              const showFill = props.vpsRunning && (slotIdx === 0 ? Math.max(14, fillPct) : fillPct);
-              return (
-                <span
-                  key={slotIdx}
-                  className="relative w-full h-full rounded-[3px] overflow-hidden bg-[#e4e4e7] dark:bg-[#232833]"
-                >
-                  {showFill > 0 && (
-                    <span
-                      className="absolute inset-y-0 left-0 rounded-[2px] transition-[width] duration-500"
-                      style={{
-                        width: `${showFill}%`,
-                        background: diskGradient,
-                      }}
-                    />
-                  )}
-                </span>
-              );
-            })}
-          </div>
-
-          <span className="text-[10.5px] sm:text-[11.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] tracking-tight leading-none truncate px-0.5">
-            {diskTotalLabel}
-          </span>
-        </div>
-      </div>
-
-      {/* Quiet Footer Micro-Strip: Real Last Tick & RAM Legend */}
-      <div className="px-3.5 py-2 sm:px-5 border-t border-[#f0f0f0] dark:border-[#262b36] bg-[#fafafa] dark:bg-[#151922] flex items-center justify-between gap-2 text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="inline-flex items-center gap-1 whitespace-nowrap">
-            <span className="w-2 h-2 rounded-[2px] bg-[#131722] dark:bg-[#e5e5e5]" />
-            <span>Sys</span>
-          </span>
-          <span className="inline-flex items-center gap-1 whitespace-nowrap">
-            <span className="w-2 h-2 rounded-[2px] bg-[#ea580c]" />
-            <span>App</span>
-          </span>
-        </div>
-        <span className="truncate whitespace-nowrap">
-          {props.lastTickLabel && props.lastTickLabel !== '-'
-            ? `Tick · ${props.lastTickLabel}`
-            : 'MasterFX Cloud Node'}
-        </span>
       </div>
     </section>
   );

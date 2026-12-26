@@ -9,11 +9,28 @@
     <script>
       (function() {
         try {
-          // User theme is stored exclusively in MySQL (no browser storage). Default to light until DB hydrates.
-          document.documentElement.classList.remove('dark');
-          document.documentElement.classList.add('light');
-          document.documentElement.setAttribute('data-theme', 'light');
-          document.documentElement.style.colorScheme = 'light';
+          var savedAppTheme = localStorage.getItem('masterfx_app_theme');
+          var isDark = false;
+          if (savedAppTheme === 'dark' || savedAppTheme === 'light') {
+            isDark = savedAppTheme === 'dark';
+          } else {
+            var savedSettings = localStorage.getItem('masterfx_settings') || localStorage.getItem('master_scalping_settings');
+            if (savedSettings) {
+              var parsed = JSON.parse(savedSettings);
+              isDark = Boolean(parsed && parsed._version >= 2 && parsed.theme === 'dark');
+            }
+          }
+          if (isDark) {
+            document.documentElement.classList.remove('light');
+            document.documentElement.classList.add('dark');
+            document.documentElement.setAttribute('data-theme', 'dark');
+            document.documentElement.style.colorScheme = 'dark';
+          } else {
+            document.documentElement.classList.remove('dark');
+            document.documentElement.classList.add('light');
+            document.documentElement.setAttribute('data-theme', 'light');
+            document.documentElement.style.colorScheme = 'light';
+          }
         } catch (err) {}
 
         if (typeof window === 'undefined') return;
@@ -294,8 +311,9 @@
     <script>
       (function() {
         var lastBootErr = '';
+        var reloadKey = 'mfx_boot_recovery_ts';
 
-        function clearShellCachesAndReload(targetUrl) {
+        function clearShellCachesAndReload() {
           var tasks = [];
           try {
             if (typeof caches !== 'undefined' && caches.keys) {
@@ -320,7 +338,7 @@
             }
           } catch (e) {}
           Promise.all(tasks).finally(function() {
-            if (targetUrl) { window.location.replace(targetUrl); } else { window.location.reload(); }
+            window.location.reload();
           });
         }
 
@@ -328,12 +346,11 @@
           if (window.__mfxMounted) return;
           if (reason) lastBootErr = String(reason);
           try {
-            var u = new URL(window.location.href);
             var now = Date.now();
-            var prev = Number(u.searchParams.get('_mfx_boot_r') || '0');
+            var prev = Number(sessionStorage.getItem(reloadKey) || '0');
             if (!prev || now - prev > 20000) {
-              u.searchParams.set('_mfx_boot_r', String(now));
-              clearShellCachesAndReload(u.toString());
+              sessionStorage.setItem(reloadKey, String(now));
+              clearShellCachesAndReload();
               return;
             }
           } catch (e) {}
@@ -362,13 +379,8 @@
           var btn = document.getElementById('mfx-boot-reload');
           if (btn) {
             btn.addEventListener('click', function() {
-              try {
-                var cleanUrl = new URL(window.location.href);
-                cleanUrl.searchParams.delete('_mfx_boot_r');
-                clearShellCachesAndReload(cleanUrl.toString());
-              } catch (e) {
-                clearShellCachesAndReload();
-              }
+              try { sessionStorage.removeItem(reloadKey); } catch (e) {}
+              clearShellCachesAndReload();
             });
           }
         }

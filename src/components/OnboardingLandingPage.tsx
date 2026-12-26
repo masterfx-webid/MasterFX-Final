@@ -1,4 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence, MotionConfig, useReducedMotion } from 'motion/react';
 import {
@@ -52,7 +51,7 @@ const FEATURE_ITEMS = [
     title: 'Bot Sinyal Otomatis & Auto-Trade VPS 24/7',
     shortLabel: 'Bot Pemindai & Eksekusi VPS',
     meta: 'Auto Signal · SSH · Token Agen',
-    desc: 'Bot pemindai sinyal otomatis dengan pengaturan SL/TP dan filter pair, terhubung ke agen VPS 24/7 (via SSH atau Token Agen) agar eksekusi tetap berjalan meski HP offline.',
+    desc: 'Bot pemindai sinyal otomatis dengan pengaturan SL/TP dan filter pair, terhubung ke worker VPS 24/7 (via SSH atau Token Agen) agar eksekusi tetap berjalan meski HP offline.',
     icon: Zap,
   },
   {
@@ -177,8 +176,8 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
   const handleFinish = useCallback(() => {
     triggerHaptic();
     try {
-      appMemoryStore.setItem('masterfx_pwa_onboarding_completed', 'true');
-      appMemoryStore.setItem('masterfx_pwa_launched_once', 'true');
+      localStorage.setItem('masterfx_pwa_onboarding_completed', 'true');
+      localStorage.setItem('masterfx_pwa_launched_once', 'true');
     } catch {
       // ignore
     }
@@ -188,8 +187,8 @@ export const OnboardingLandingPage: React.FC<OnboardingLandingPageProps> = ({
   const handleSkipTour = useCallback(() => {
     triggerHaptic();
     try {
-      appMemoryStore.setItem('masterfx_pwa_onboarding_completed', 'true');
-      appMemoryStore.setItem('masterfx_pwa_launched_once', 'true');
+      localStorage.setItem('masterfx_pwa_onboarding_completed', 'true');
+      localStorage.setItem('masterfx_pwa_launched_once', 'true');
     } catch {
       // ignore
     }
