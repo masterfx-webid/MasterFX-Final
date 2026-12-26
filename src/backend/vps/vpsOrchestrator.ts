@@ -354,7 +354,7 @@ export class VpsOrchestrator {
     const nowMs = Date.now();
     const elapsedSinceLastFlush = nowMs - client.lastTickFlushAtMs;
 
-    if (combinedIsNewCandle || (!client.tickFlushTimer && elapsedSinceLastFlush >= 20)) {
+    if (combinedIsNewCandle || (!client.tickFlushTimer && elapsedSinceLastFlush >= 8)) {
       if (client.tickFlushTimer) {
         clearTimeout(client.tickFlushTimer);
         client.tickFlushTimer = null;
@@ -364,7 +364,7 @@ export class VpsOrchestrator {
     }
 
     if (!client.tickFlushTimer) {
-      const waitMs = Math.max(4, 20 - elapsedSinceLastFlush);
+      const waitMs = Math.max(2, 8 - elapsedSinceLastFlush);
       client.tickFlushTimer = setTimeout(() => {
         client.tickFlushTimer = null;
         this.flushTickToClient(client);

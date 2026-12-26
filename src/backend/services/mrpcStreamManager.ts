@@ -134,13 +134,13 @@ const MRPC_WS_BASE: Record<'mt4' | 'mt5', string> = {
 };
 
 const MAX_STREAM_SYMBOLS_PER_TERMINAL = 40;
-const SUBSCRIBE_DEBOUNCE_MS = 20;
+const SUBSCRIBE_DEBOUNCE_MS = 10;
 const IDLE_DISPOSE_GRACE_MS = 1_500;
 const HEARTBEAT_INTERVAL_MS = 20_000;
 const STALE_SOCKET_TIMEOUT_MS = 65_000;
-const FALLBACK_CHECK_INTERVAL_MS = 350;
-const FALLBACK_STALE_THRESHOLD_MS = 450;
-const WS_QUIET_PROBE_THRESHOLD_MS = 1_800;
+const FALLBACK_CHECK_INTERVAL_MS = 250;
+const FALLBACK_STALE_THRESHOLD_MS = 300;
+const WS_QUIET_PROBE_THRESHOLD_MS = 900;
 
 function toFiniteNum(v: any, fallback = 0): number {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -589,7 +589,7 @@ export class MrpcStreamManager {
       return;
     }
 
-    const delayMs = !state.upstreamOpen && state.activeStreamSymbols.length === 0 ? 40 : SUBSCRIBE_DEBOUNCE_MS;
+    const delayMs = !state.upstreamOpen && state.activeStreamSymbols.length === 0 ? 0 : SUBSCRIBE_DEBOUNCE_MS;
     this.scheduleStreamConnect(state, delayMs);
   }
 

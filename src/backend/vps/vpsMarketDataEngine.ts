@@ -202,11 +202,11 @@ export class VpsMarketDataEngine extends EventEmitter {
 
     this.pollTimer = setInterval(() => {
       void this.pollStaleTvPrices();
-    }, 1000);
+    }, 500);
 
     this.brokerPollTimer = setInterval(() => {
       void this.pollWatchedBrokerQuotes();
-    }, 500);
+    }, 250);
 
     this.xauusdMaintenanceTimer = setInterval(() => {
       this.syncPersistentBrokerSubscriptions();
