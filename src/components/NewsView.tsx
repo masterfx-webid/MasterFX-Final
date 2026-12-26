@@ -16,7 +16,7 @@ import { newsPreloader } from '../services/newsPreloader';
 import { speechService } from '../services/speechService';
 import { isAlreadyIndonesian } from '../services/newsTranslator';
 import { detectNewsSentiment, isDuplicatePreview } from '../utils/newsSentiment';
-import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
+import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 import { ArticleDetailPage } from './ArticleDetailPage';
 import { CountryFlagIcon } from './CountryFlagIcon';
 import { FloatingScrollButtons } from './FloatingScrollButtons';
@@ -97,6 +97,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     setLanguage(newLang);
     if (typeof window !== 'undefined') {
       appMemoryStore.setItem('market_news_lang_pref', newLang);
+      flushCriticalUserState();
     }
   }, []);
 
@@ -129,6 +130,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     if (typeof window !== 'undefined') {
       appMemoryStore.setItem('market_news_region_pref', nextRegion);
       appMemoryStore.setItem('market_news_lang_pref', 'id');
+      flushCriticalUserState();
     }
     const cached = newsPreloader.getHeadlines(currentSymbol.code, nextRegion);
     if (cached && cached.length > 0) {

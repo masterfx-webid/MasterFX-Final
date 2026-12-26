@@ -1,5 +1,5 @@
 import { appMemoryStore } from './appMemoryStore';
-import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
+import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 export const MASTERFX_DEFAULT_MODEL = 'gemini';
 export const DEATCODE_CONSOLE_URL = 'https://console.deatcode.com';
@@ -427,6 +427,7 @@ function persistAiPrefs(prefs: { provider: AiEngineProvider; masterfxModel: stri
         deatcodeModel: prefs.deatcodeModel,
       })
     );
+    flushCriticalUserState();
   } catch {
     // ignore storage errors
   }

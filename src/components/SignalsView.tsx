@@ -405,7 +405,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [mtManualBusyId, setMtManualBusyId] = useState<string | null>(null);
   const [heroTickerPrice, setHeroTickerPrice] = useState<number | null>(null);
   const [mtQuoteTickSeq, setMtQuoteTickSeq] = useState(0);
-  const [screen, setScreen] = useState<SignalPageScreen>('main');
   const readSignalsUiState = () => {
     try {
       const raw = appMemoryStore.getItem('mfx_signals_ui_state_v1');
@@ -418,6 +417,22 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
     return {};
   };
+  const [screen, setScreen] = useState<SignalPageScreen>(() => {
+    const saved = readSignalsUiState().screen;
+    const valid: SignalPageScreen[] = [
+      'main',
+      'history',
+      'history_settings',
+      'settings',
+      'indicator_edit',
+      'bot_settings',
+      'vps_settings',
+      'mt_settings',
+    ];
+    return typeof saved === 'string' && valid.includes(saved as SignalPageScreen)
+      ? (saved as SignalPageScreen)
+      : 'main';
+  });
   const [editingIndicator, setEditingIndicator] = useState<AutoSignalIndicatorKey>(() => {
     const saved = readSignalsUiState().editingIndicator;
     return typeof saved === 'string' && saved.trim() ? (saved as AutoSignalIndicatorKey) : 'bbma';
@@ -458,6 +473,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   useEffect(() => {
     try {
       const nextJson = JSON.stringify({
+        screen,
         editingIndicator,
         botSettingsTab,
         historyOutcomeFilter,
@@ -470,12 +486,25 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     } catch {
       // ignore
     }
-  }, [editingIndicator, botSettingsTab, historyOutcomeFilter, historyPeriodMode]);
+  }, [screen, editingIndicator, botSettingsTab, historyOutcomeFilter, historyPeriodMode]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onHydrated = () => {
       const saved = readSignalsUiState();
+      const validScreens: SignalPageScreen[] = [
+        'main',
+        'history',
+        'history_settings',
+        'settings',
+        'indicator_edit',
+        'bot_settings',
+        'vps_settings',
+        'mt_settings',
+      ];
+      if (typeof saved.screen === 'string' && validScreens.includes(saved.screen as SignalPageScreen)) {
+        setScreen(saved.screen as SignalPageScreen);
+      }
       if (typeof saved.editingIndicator === 'string' && saved.editingIndicator.trim()) {
         setEditingIndicator(saved.editingIndicator as AutoSignalIndicatorKey);
       }

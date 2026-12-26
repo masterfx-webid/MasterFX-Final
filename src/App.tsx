@@ -137,6 +137,8 @@ import {
   CommunityTabMode,
   CommunityUnreadSnapshot,
   communityUnreadTracker,
+  dismissCommunityToast,
+  loadDismissedCommunityToasts,
 } from './services/communityChatService';
 import {
   isChartMtfIndicatorActive,
@@ -580,7 +582,9 @@ export default function App() {
   const [communityUnread, setCommunityUnread] = useState<CommunityUnreadSnapshot>(() =>
     communityUnreadTracker.getSnapshot()
   );
-  const [dismissedCommunityToastKey, setDismissedCommunityToastKey] = useState<string | null>(null);
+  const [dismissedCommunityToasts, setDismissedCommunityToasts] = useState<Record<string, true>>(() =>
+    loadDismissedCommunityToasts()
+  );
   const [focusedAutoSignal, setFocusedAutoSignal] = useState<AutoSignalItem | null>(null);
   const [signalJumpNonce, setSignalJumpNonce] = useState<number>(0);
 
@@ -3605,6 +3609,10 @@ export default function App() {
         }
       }
 
+      if (keySet.has('masterfx_community_dismissed_toasts_v1')) {
+        setDismissedCommunityToasts(loadDismissedCommunityToasts());
+      }
+
       if (keySet.has('masterfx_trading_mode_v1')) {
         try {
           const nextMode = journalService.getTradingMode();
@@ -3636,6 +3644,7 @@ export default function App() {
         'masterfx_stay_in_drawing_mode',
         'masterfx_backtest_account_v1',
         'masterfx_trading_mode_v1',
+        'masterfx_community_dismissed_toasts_v1',
       ]);
     };
 
@@ -8535,7 +8544,7 @@ export default function App() {
           const unreadItem = communityUnread.latestUnread;
           if (!unreadItem || activeTab === 'messages' || isOnboardingOpen) return null;
           const toastKey = `${unreadItem.roomId}:${unreadItem.msgId}`;
-          if (dismissedCommunityToastKey === toastKey) return null;
+          if (dismissedCommunityToasts[toastKey]) return null;
           const isAnnouncement = unreadItem.tab === 'announcements';
           return (
             <motion.div
@@ -8560,6 +8569,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  communityUnreadTracker.markChannelRead(unreadItem.roomId, unreadItem.createdAtMs);
+                  setDismissedCommunityToasts(dismissCommunityToast(toastKey));
                   setCommunityTabRequest({
                     tab: unreadItem.tab,
                     ...(unreadItem.threadRootId ? { threadRootId: unreadItem.threadRootId } : {}),
@@ -8600,7 +8611,7 @@ export default function App() {
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setDismissedCommunityToastKey(toastKey);
+                  setDismissedCommunityToasts(dismissCommunityToast(toastKey));
                 }}
                 className="w-7 h-7 rounded-full flex items-center justify-center text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
                 title="Tutup notifikasi"

@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { appMemoryStore } from '../services/appMemoryStore';
+import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 import {
   Activity,
   ArrowLeft,
@@ -260,7 +262,35 @@ const SwitchToggle: React.FC<{
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }) => {
   const { user, logout, refreshAppConfig } = useAuth();
-  const [section, setSection] = useState<AdminSectionKey>('overview');
+  const [section, setSection] = useState<AdminSectionKey>(() => {
+    const saved = appMemoryStore.getItem('masterfx_admin_section_v1');
+    return saved ? (saved as AdminSectionKey) : 'overview';
+  });
+
+  useEffect(() => {
+    try {
+      if (appMemoryStore.getItem('masterfx_admin_section_v1') !== section) {
+        appMemoryStore.setItem('masterfx_admin_section_v1', section);
+        flushCriticalUserState();
+      }
+    } catch {
+      // ignore
+    }
+  }, [section]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHydrated = () => {
+      const saved = appMemoryStore.getItem('masterfx_admin_section_v1');
+      if (saved) setSection(saved as AdminSectionKey);
+      const savedDays = Number(appMemoryStore.getItem('masterfx_admin_revenue_days_v1'));
+      if (savedDays === 7 || savedDays === 14 || savedDays === 30) {
+        setRevenueDays(savedDays);
+      }
+    };
+    window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
+    return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
+  }, []);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const mobileTabRefs = useRef<Partial<Record<AdminSectionKey, HTMLButtonElement | null>>>({});
 
@@ -273,7 +303,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
   const [overview, setOverview] = useState<AdminOverviewStats | null>(null);
   const [payqrisSummary, setPayqrisSummary] = useState<PayqrisSummaryResponse | null>(null);
   const [vpsOrders, setVpsOrders] = useState<VpsShopOrder[]>([]);
-  const [revenueDays, setRevenueDays] = useState<7 | 14 | 30>(7);
+  const [revenueDays, setRevenueDays] = useState<7 | 14 | 30>(() => {
+    const saved = Number(appMemoryStore.getItem('masterfx_admin_revenue_days_v1'));
+    return saved === 7 || saved === 14 || saved === 30 ? saved : 7;
+  });
+
+  useEffect(() => {
+    try {
+      if (appMemoryStore.getItem('masterfx_admin_revenue_days_v1') !== String(revenueDays)) {
+        appMemoryStore.setItem('masterfx_admin_revenue_days_v1', String(revenueDays));
+        flushCriticalUserState();
+      }
+    } catch {
+      // ignore
+    }
+  }, [revenueDays]);
 
   const [settings, setSettings] = useState<AppPlatformSettings | null>(null);
   const [announcements, setAnnouncements] = useState<AppAnnouncement[]>([]);

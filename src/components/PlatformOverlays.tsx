@@ -1,6 +1,24 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Megaphone, ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { appMemoryStore } from '../services/appMemoryStore';
+import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
+
+const STORAGE_DISMISSED_ANN_KEY = 'masterfx_dismissed_announcements_v1';
+
+function loadDismissedAnnouncements(): Record<string, boolean> {
+  try {
+    const raw = appMemoryStore.getItem(STORAGE_DISMISSED_ANN_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, boolean>;
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
 
 interface PlatformOverlaysProps {
   onOpenAdmin: () => void;
@@ -9,7 +27,16 @@ interface PlatformOverlaysProps {
 
 export const PlatformOverlays: React.FC<PlatformOverlaysProps> = ({ onOpenAdmin, hideOnAdmin }) => {
   const { appConfig, user, isAdmin, logout } = useAuth();
-  const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({});
+  const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>(() =>
+    loadDismissedAnnouncements()
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHydrated = () => setDismissedIds(loadDismissedAnnouncements());
+    window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
+    return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
+  }, []);
 
   // Full maintenance overlay for non-admin visitors
   if (appConfig.maintenance.enabled && !(appConfig.maintenance.allowAdminBypass && isAdmin) && !hideOnAdmin) {
@@ -76,7 +103,18 @@ export const PlatformOverlays: React.FC<PlatformOverlaysProps> = ({ onOpenAdmin,
       </div>
       <button
         type="button"
-        onClick={() => setDismissedIds((prev) => ({ ...prev, [activeAnn.id]: true }))}
+        onClick={() => {
+          setDismissedIds((prev) => {
+            const next = { ...prev, [activeAnn.id]: true };
+            try {
+              appMemoryStore.setItem(STORAGE_DISMISSED_ANN_KEY, JSON.stringify(next));
+              flushCriticalUserState();
+            } catch {
+              // ignore
+            }
+            return next;
+          });
+        }}
         aria-label="Tutup pengumuman"
         className="w-6 h-6 rounded flex items-center justify-center hover:bg-black/15 cursor-pointer shrink-0"
       >

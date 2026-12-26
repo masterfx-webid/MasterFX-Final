@@ -1,4 +1,5 @@
 import { appMemoryStore } from './appMemoryStore';
+import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
 import {
   evaluateSignal1mCandles,
   evaluateSignalLiveTick,
@@ -114,6 +115,52 @@ const STORAGE_LAST_READ_PREFIX = 'masterfx_community_last_read_v1_';
 const STORAGE_MSG_CACHE_PREFIX = 'masterfx_community_msgs_v2_';
 const STORAGE_DELETED_MSG_PREFIX = 'masterfx_community_deleted_v2_';
 const STORAGE_SIGNAL_STATES_KEY = 'masterfx_community_signal_states_v1';
+const STORAGE_DISMISSED_TOASTS_KEY = 'masterfx_community_dismissed_toasts_v1';
+const MAX_DISMISSED_TOASTS = 100;
+
+export function loadDismissedCommunityToasts(): Record<string, true> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = appMemoryStore.getItem(STORAGE_DISMISSED_TOASTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const out: Record<string, true> = {};
+      for (const item of parsed) {
+        if (typeof item === 'string' && item.trim()) out[item.trim()] = true;
+      }
+      return out;
+    }
+    if (parsed && typeof parsed === 'object') {
+      const out: Record<string, true> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (v && k.trim()) out[k.trim()] = true;
+      }
+      return out;
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+export function dismissCommunityToast(toastKey: string): Record<string, true> {
+  const clean = String(toastKey || '').trim();
+  const current = loadDismissedCommunityToasts();
+  if (!clean) return current;
+  current[clean] = true;
+  const keys = Object.keys(current);
+  const trimmedKeys = keys.length > MAX_DISMISSED_TOASTS ? keys.slice(-MAX_DISMISSED_TOASTS) : keys;
+  const next: Record<string, true> = {};
+  for (const k of trimmedKeys) next[k] = true;
+  try {
+    appMemoryStore.setItem(STORAGE_DISMISSED_TOASTS_KEY, JSON.stringify(trimmedKeys));
+    flushCriticalUserState();
+  } catch {
+    // ignore
+  }
+  return next;
+}
 
 export function getSavedCommunityTab(): CommunityTabMode {
   if (typeof window === 'undefined') return 'public';
@@ -133,6 +180,7 @@ export function saveCommunityTab(tab: CommunityTabMode): void {
       STORAGE_COMMUNITY_TAB_KEY,
       tab === 'announcements' ? 'announcements' : 'public'
     );
+    flushCriticalUserState();
   } catch {
     // ignore
   }
@@ -158,7 +206,10 @@ export function setCommunityLastReadAt(channelId: string, timestampMs: number): 
   try {
     const prev = getCommunityLastReadAt(channelId);
     const next = Math.max(prev, safeTs);
-    appMemoryStore.setItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`, String(next));
+    if (next > prev) {
+      appMemoryStore.setItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`, String(next));
+      flushCriticalUserState();
+    }
     return next;
   } catch {
     return safeTs;
@@ -200,6 +251,14 @@ class CommunityUnreadTracker {
     totalUnreadCount: 0,
     latestUnread: null,
   };
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
+        this.recompute();
+      });
+    }
+  }
 
   public setCurrentUserId(userId: string | null | undefined) {
     const next = userId && userId.trim() ? userId.trim() : null;

@@ -87,6 +87,13 @@ function getStateKeyPriority(key: string): number {
     key === 'masterfx_onetap_default_v1' ||
     key === 'masterfx_community_active_tab_v1' ||
     key === 'masterfx_community_signal_states_v1' ||
+    key === 'masterfx_community_dismissed_toasts_v1' ||
+    key === 'masterfx_dismissed_announcements_v1' ||
+    key === 'masterfx_account_subtab_v1' ||
+    key === 'masterfx_admin_section_v1' ||
+    key === 'masterfx_admin_revenue_days_v1' ||
+    key.startsWith('masterfx_community_last_read_v1_') ||
+    key.startsWith('masterfx_community_deleted_v2_') ||
     key === 'masterfx_pwa_onboarding_completed' ||
     key === 'masterfx_pwa_launched_once' ||
     key === 'mfx_mt_autotrade_config_v1' ||

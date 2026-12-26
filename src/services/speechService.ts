@@ -5,7 +5,7 @@ import {
   splitTextIntoSafeChunks,
   VoiceLanguage,
 } from '../utils/voiceTextNormalizer';
-import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
+import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 export interface SpeechSentenceItem {
   displayText: string;
@@ -314,6 +314,7 @@ class SpeechService {
     if (typeof window !== 'undefined') {
       try {
         appMemoryStore.setItem(STORAGE_KEY_PLAYBACK_RATE, String(clamped));
+        flushCriticalUserState();
       } catch {
         // ignore
       }

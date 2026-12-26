@@ -19,7 +19,7 @@ import {
   SymbolInfo,
 } from '../types';
 import { findAnySymbol } from '../constants/symbols';
-import { flushDirtyUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
+import { flushCriticalUserState, flushDirtyUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
 import { getAuthMemoryToken } from './authService';
 
 const STORAGE_KEY_SESSION = 'masterfx_journal_session';
@@ -445,7 +445,10 @@ class JournalService {
         this.savedCredentials = JSON.parse(rawAuth);
       }
       const rawMode = appMemoryStore.getItem(STORAGE_KEY_TRADING_MODE);
-      if (rawMode === 'metatrader' && this.activeSession?.sessionId) {
+      if (
+        rawMode === 'metatrader' &&
+        (this.activeSession?.sessionId || this.getSavedAccounts().length > 0)
+      ) {
         this.tradingMode = 'metatrader';
       } else if (rawMode === 'backtest') {
         this.tradingMode = 'backtest';
@@ -495,6 +498,7 @@ class JournalService {
     if (typeof window !== 'undefined') {
       try {
         appMemoryStore.setItem(STORAGE_KEY_TRADING_MODE, mode);
+        flushCriticalUserState();
       } catch {
         // ignore
       }

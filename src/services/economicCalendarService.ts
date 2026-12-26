@@ -1,4 +1,5 @@
 import { appMemoryStore } from './appMemoryStore';
+import { flushCriticalUserState } from './userStateSync';
 import {
   EconomicEvent,
   SymbolInfo,
@@ -323,6 +324,7 @@ export function saveCalendarImpactFilter(filter: CalendarImpactFilter): void {
   try {
     if (typeof window === 'undefined') return;
     appMemoryStore.setItem(CALENDAR_IMPACT_STORAGE_KEY, filter);
+    flushCriticalUserState();
     window.dispatchEvent(
       new CustomEvent(CALENDAR_IMPACT_CHANGE_EVENT, { detail: { filter } })
     );

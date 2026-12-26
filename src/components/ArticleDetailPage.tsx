@@ -1,4 +1,5 @@
 import { appMemoryStore } from '../services/appMemoryStore';
+import { flushCriticalUserState } from '../services/userStateSync';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -86,6 +87,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
     }
     if (typeof window !== 'undefined') {
       appMemoryStore.setItem('market_news_lang_pref', newLang);
+      flushCriticalUserState();
     }
   };
 
