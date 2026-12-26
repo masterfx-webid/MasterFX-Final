@@ -893,7 +893,7 @@ export function installHostStorageBridge(): void {
     }
   };
 
-  // Browser appMemoryStore 'storage' event listener removed — state sync uses PostgreSQL + RAM.
+  // Browser appMemoryStore 'storage' event listener removed — state sync uses MySQL + RAM.
 
   const ch = getHostSyncChannel();
   if (ch) {

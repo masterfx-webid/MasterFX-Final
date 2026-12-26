@@ -15,12 +15,12 @@ interface AdminDatabaseSectionProps {
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
 }
 
-const ENV_TEMPLATE = `POSTGRES_HOST=host_postgresql_anda
-POSTGRES_PORT=5432
-POSTGRES_DATABASE=nama_database_anda
-POSTGRES_USER=username_database_anda
-POSTGRES_PASSWORD=password_anda
-POSTGRES_SSL=preferred`;
+const ENV_TEMPLATE = `MYSQL_HOST=db.mantahost.com
+MYSQL_PORT=3306
+MYSQL_DATABASE=nama_database_anda
+MYSQL_USER=username_database_anda
+MYSQL_PASSWORD=password_baru_anda
+MYSQL_SSL=preferred`;
 
 export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNotify }) => {
   const [status, setStatus] = useState<DatabaseStatusInfo | null>(null);
@@ -57,8 +57,8 @@ export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNo
       setStatus(res.database);
       onNotify(
         res.database.connected
-          ? `Terhubung ke PostgreSQL (${res.database.serverVersion || 'PostgreSQL'}) · ${res.database.latencyMs ?? 0}ms`
-          : `Belum terhubung ke PostgreSQL: ${res.database.lastError || 'periksa variabel server.'}`,
+          ? `Terhubung ke MySQL (${res.database.serverVersion || '8.0'}) · ${res.database.latencyMs ?? 0}ms`
+          : `Belum terhubung ke MySQL: ${res.database.lastError || 'periksa variabel server.'}`,
         res.database.connected ? 'success' : 'error'
       );
     } catch (err: any) {
@@ -73,7 +73,7 @@ export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNo
     try {
       const res = await adminApi.syncDatabaseSchema();
       setStatus(res.database);
-      onNotify('Skema tabel PostgreSQL berhasil disinkronisasi.', 'success');
+      onNotify('Skema tabel MySQL 8.0 berhasil disinkronisasi.', 'success');
     } catch (err: any) {
       onNotify(err?.message || 'Sinkronisasi skema gagal.', 'error');
     } finally {
@@ -102,7 +102,7 @@ export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNo
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'masterfx-vpsmurah-postgresql.sql';
+    a.download = 'masterfx-mantahost-mysql8.sql';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -118,7 +118,7 @@ export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNo
             Engine Aktif
           </div>
           <div className="mt-1.5 text-lg sm:text-xl font-black font-mono-num">
-            {status?.engine === 'postgres' ? 'PostgreSQL' : 'Fallback'}
+            {status?.engine === 'mysql' ? 'MySQL 8.0' : 'Fallback'}
           </div>
         </div>
         <div className="fintech-card rounded-xl p-4">
@@ -153,7 +153,7 @@ export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNo
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2">
               <Database className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-              <h3 className="text-sm font-bold">Status Koneksi PostgreSQL (VPSMurah)</h3>
+              <h3 className="text-sm font-bold">Status Koneksi Mantahost MySQL 8.0</h3>
             </div>
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
               {status
@@ -161,7 +161,7 @@ export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNo
                   ? `Terhubung · ${status.hostMasked}:${status.port} · ${status.databaseName}`
                   : `Mode Fallback Server · ${
                       status.configured
-                        ? 'Kredensial terdeteksi namun koneksi TCP PostgreSQL belum aktif'
+                        ? 'Kredensial terdeteksi namun koneksi TCP 3306 belum aktif'
                         : 'Menunggu konfigurasi Environment Variables'
                     }`
                 : 'Memuat status database...'}
@@ -175,7 +175,7 @@ export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNo
               className="h-9 px-3.5 rounded-lg border border-neutral-200 dark:border-[#2a2e39] hover:border-[#ea580c] text-xs font-semibold disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
-              Tes Koneksi PostgreSQL
+              Tes Koneksi MySQL
             </button>
             <button
               type="button"
@@ -255,7 +255,7 @@ export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNo
             </pre>
           </div>
           <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-            Catatan keamanan: ganti/rotate password database secara berkala di panel my.vpsmurah.co.id produksi.
+            Catatan keamanan: ganti/rotate password database secara berkala di panel Mantahost produksi.
           </p>
         </div>
       </div>
@@ -264,9 +264,9 @@ export const AdminDatabaseSection: React.FC<AdminDatabaseSectionProps> = ({ onNo
       <div className="rounded-xl fintech-card p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h4 className="text-sm font-bold">Skema SQL PostgreSQL</h4>
+            <h4 className="text-sm font-bold">Skema SQL MySQL 8.0</h4>
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
-              Skema dibuat otomatis saat terhubung ke PostgreSQL, atau dapat diimpor manual melalui pgAdmin / psql.
+              Skema dibuat otomatis saat terhubung ke MySQL, atau dapat diimpor manual melalui phpMyAdmin / CLI.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">

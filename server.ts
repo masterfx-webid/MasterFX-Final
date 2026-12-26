@@ -185,15 +185,15 @@ async function startServer() {
     DEFAULT_VPS_HOST: process.env.DEFAULT_VPS_HOST,
     DEFAULT_VPS_PORT: process.env.DEFAULT_VPS_PORT,
     DEFAULT_VPS_TOKEN: process.env.DEFAULT_VPS_TOKEN,
-    POSTGRES_URL: process.env.POSTGRES_URL,
+    MYSQL_URL: process.env.MYSQL_URL,
     DATABASE_URL: process.env.DATABASE_URL,
-    POSTGRES_HOST: process.env.POSTGRES_HOST,
-    POSTGRES_PORT: process.env.POSTGRES_PORT,
-    POSTGRES_DATABASE: process.env.POSTGRES_DATABASE,
-    POSTGRES_USER: process.env.POSTGRES_USER,
-    POSTGRES_PASSWORD: process.env.POSTGRES_PASSWORD,
-    POSTGRES_SSL: process.env.POSTGRES_SSL,
-    POSTGRES_CA_CERT: process.env.POSTGRES_CA_CERT,
+    MYSQL_HOST: process.env.MYSQL_HOST,
+    MYSQL_PORT: process.env.MYSQL_PORT,
+    MYSQL_DATABASE: process.env.MYSQL_DATABASE,
+    MYSQL_USER: process.env.MYSQL_USER,
+    MYSQL_PASSWORD: process.env.MYSQL_PASSWORD,
+    MYSQL_SSL: process.env.MYSQL_SSL,
+    MYSQL_CA_CERT: process.env.MYSQL_CA_CERT,
   };
 
   // 301 Permanent Redirect for www.masterfx.web.id to canonical masterfx.web.id

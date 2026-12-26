@@ -26,15 +26,15 @@ export interface Env {
   DEFAULT_VPS_HOST?: string;
   DEFAULT_VPS_PORT?: string;
   DEFAULT_VPS_TOKEN?: string;
-  POSTGRES_URL?: string;
+  MYSQL_URL?: string;
   DATABASE_URL?: string;
-  POSTGRES_HOST?: string;
-  POSTGRES_PORT?: string;
-  POSTGRES_DATABASE?: string;
-  POSTGRES_USER?: string;
-  POSTGRES_PASSWORD?: string;
-  POSTGRES_SSL?: string;
-  POSTGRES_CA_CERT?: string;
+  MYSQL_HOST?: string;
+  MYSQL_PORT?: string;
+  MYSQL_DATABASE?: string;
+  MYSQL_USER?: string;
+  MYSQL_PASSWORD?: string;
+  MYSQL_SSL?: string;
+  MYSQL_CA_CERT?: string;
   HYPERDRIVE?: {
     connectionString: string;
     host: string;

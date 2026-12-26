@@ -1,11 +1,11 @@
 import type { Env } from '../types';
 import {
-  PostgresUnavailableError,
-  retryWithPostgresSchema,
-  resolvePostgresConfig,
-  runPostgresOperation,
-  runPostgresTransaction,
-} from '../db/postgresClient';
+  MysqlUnavailableError,
+  retryWithMysqlSchema,
+  resolveMysqlConfig,
+  runMysqlOperation,
+  runMysqlTransaction,
+} from '../db/mysqlClient';
 import { decryptJsonPayload, encryptJsonPayload } from './userStateService';
 import type { MetaTraderPlatform, SavedJournalAccount } from '../../types';
 
@@ -26,12 +26,12 @@ export interface StoredMtAccountInput {
   lastConnectedAt?: number;
 }
 
-function toIsoDateTime(ms: number): string {
+function toMysqlDateTime(ms: number): string {
   const d = new Date(Number.isFinite(ms) && ms > 0 ? ms : Date.now());
-  return d.toISOString();
+  return d.toISOString().slice(0, 23).replace('T', ' ');
 }
 
-function fromPgDateTime(val: unknown): number {
+function fromMysqlDateTime(val: unknown): number {
   if (!val) return Date.now();
   if (val instanceof Date) return val.getTime();
   const s = String(val).trim();
@@ -70,25 +70,25 @@ export async function listUserMetatraderAccounts(
   env: Env | undefined,
   userId: string
 ): Promise<ListedMtAccountsResult> {
-  if (!resolvePostgresConfig(env).configured) {
+  if (!resolveMysqlConfig(env).configured) {
     return { accounts: [], activeAccountId: null, decryptErrorCount: 0 };
   }
-  const op = await runPostgresOperation(
+  const op = await runMysqlOperation(
     env,
     (pool) =>
       pool.query(
         `SELECT id, platform, account_number, credentials_ciphertext, broker_name, server_name, host, port,
                 access_list_json, is_investor, is_active, last_balance, last_equity, last_currency, last_connected_at
          FROM mfx_metatrader_accounts
-         WHERE user_id = $1
+         WHERE user_id = ?
          ORDER BY is_active DESC, last_connected_at DESC
          LIMIT 50`,
         [userId]
       ),
     { maxRetries: 2 }
   );
-  if (!op.usedPostgres) {
-    throw new PostgresUnavailableError(undefined, true);
+  if (!op.usedMysql) {
+    throw new MysqlUnavailableError(undefined, true);
   }
   const [rows] = op.value as any;
 
@@ -115,13 +115,13 @@ export async function listUserMetatraderAccounts(
         void (async () => {
           try {
             const reencrypted = await encryptJsonPayload({ password }, env);
-            await runPostgresOperation(
+            await runMysqlOperation(
               env,
               (pool) =>
                 pool.query(
                   `UPDATE mfx_metatrader_accounts
-                   SET credentials_ciphertext = $1
-                   WHERE id = $2 AND credentials_ciphertext = $3`,
+                   SET credentials_ciphertext = ?
+                   WHERE id = ? AND credentials_ciphertext = ?`,
                   [reencrypted, rowIdToUpgrade, rawCiphertext]
                 ),
               { maxRetries: 1 }
@@ -143,7 +143,7 @@ export async function listUserMetatraderAccounts(
       }
 
       const clientId = `${platform}_${accountNumber}`;
-      if (Boolean(Number(r.is_active)) && !activeAccountId) {
+      if (Boolean(r.is_active) && !activeAccountId) {
         activeAccountId = clientId;
       }
 
@@ -157,7 +157,7 @@ export async function listUserMetatraderAccounts(
         host,
         port: Number(r.port || 443) || 443,
         accessList,
-        lastConnectedAt: fromPgDateTime(r.last_connected_at),
+        lastConnectedAt: fromMysqlDateTime(r.last_connected_at),
         ...(r.last_balance !== null && r.last_balance !== undefined && Number.isFinite(Number(r.last_balance))
           ? { lastBalance: Number(r.last_balance) }
           : {}),
@@ -166,7 +166,7 @@ export async function listUserMetatraderAccounts(
           : {}),
         ...(r.last_currency ? { lastCurrency: String(r.last_currency) } : {}),
         ...(r.is_investor === 0 || r.is_investor === 1
-          ? { isInvestor: Boolean(Number(r.is_investor)) }
+          ? { isInvestor: Boolean(r.is_investor) }
           : {}),
       });
     }
@@ -200,19 +200,20 @@ export async function upsertUserMetatraderAccount(
     env
   );
 
-  await runPostgresTransaction(env, async (conn) => {
+  await runMysqlTransaction(env, async (conn) => {
     if (isActive) {
       await conn.query(
-        `UPDATE mfx_metatrader_accounts SET is_active = 0 WHERE user_id = $1`,
+        `UPDATE mfx_metatrader_accounts SET is_active = 0 WHERE user_id = ?`,
         [userId]
       );
     }
 
+    // Preserve existing encrypted password if caller sent empty string during metadata/balance update
     let finalCiphertext = encryptedCreds;
     if (!input.password) {
       const [existingRows] = await conn.query(
         `SELECT credentials_ciphertext FROM mfx_metatrader_accounts
-         WHERE user_id = $1 AND platform = $2 AND account_number = $3 LIMIT 1`,
+         WHERE user_id = ? AND platform = ? AND account_number = ? LIMIT 1`,
         [userId, platform, accountNumber]
       );
       if (Array.isArray(existingRows) && existingRows[0]?.credentials_ciphertext) {
@@ -226,21 +227,21 @@ export async function upsertUserMetatraderAccount(
          broker_name, server_name, host, port, access_list_json,
          is_investor, is_active, last_balance, last_equity, last_currency,
          last_connected_at, created_at, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15, $16::timestamptz, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-       ON CONFLICT (user_id, platform, account_number) DO UPDATE SET
-         credentials_ciphertext = EXCLUDED.credentials_ciphertext,
-         broker_name = COALESCE(NULLIF(EXCLUDED.broker_name, ''), mfx_metatrader_accounts.broker_name),
-         server_name = COALESCE(NULLIF(EXCLUDED.server_name, ''), mfx_metatrader_accounts.server_name),
-         host = EXCLUDED.host,
-         port = EXCLUDED.port,
-         access_list_json = EXCLUDED.access_list_json,
-         is_investor = COALESCE(EXCLUDED.is_investor, mfx_metatrader_accounts.is_investor),
-         is_active = EXCLUDED.is_active,
-         last_balance = COALESCE(EXCLUDED.last_balance, mfx_metatrader_accounts.last_balance),
-         last_equity = COALESCE(EXCLUDED.last_equity, mfx_metatrader_accounts.last_equity),
-         last_currency = COALESCE(NULLIF(EXCLUDED.last_currency, ''), mfx_metatrader_accounts.last_currency),
-         last_connected_at = GREATEST(mfx_metatrader_accounts.last_connected_at, EXCLUDED.last_connected_at),
-         updated_at = CURRENT_TIMESTAMP`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+       ON DUPLICATE KEY UPDATE
+         credentials_ciphertext = VALUES(credentials_ciphertext),
+         broker_name = COALESCE(NULLIF(VALUES(broker_name), ''), broker_name),
+         server_name = COALESCE(NULLIF(VALUES(server_name), ''), server_name),
+         host = VALUES(host),
+         port = VALUES(port),
+         access_list_json = VALUES(access_list_json),
+         is_investor = COALESCE(VALUES(is_investor), is_investor),
+         is_active = VALUES(is_active),
+         last_balance = COALESCE(VALUES(last_balance), last_balance),
+         last_equity = COALESCE(VALUES(last_equity), last_equity),
+         last_currency = COALESCE(NULLIF(VALUES(last_currency), ''), last_currency),
+         last_connected_at = GREATEST(last_connected_at, VALUES(last_connected_at)),
+         updated_at = UTC_TIMESTAMP(3)`,
       [
         rowId,
         userId,
@@ -257,7 +258,7 @@ export async function upsertUserMetatraderAccount(
         Number.isFinite(Number(input.lastBalance)) ? Number(input.lastBalance) : null,
         Number.isFinite(Number(input.lastEquity)) ? Number(input.lastEquity) : null,
         input.lastCurrency ? String(input.lastCurrency).trim().slice(0, 16) : null,
-        toIsoDateTime(lastConnectedAt),
+        toMysqlDateTime(lastConnectedAt),
       ]
     );
   });
@@ -287,10 +288,10 @@ export async function deleteUserMetatraderAccount(
   accountNumber: string
 ): Promise<boolean> {
   const cleanAcc = String(accountNumber || '').trim();
-  const [res] = await retryWithPostgresSchema<any>(env, (pool) =>
+  const [res] = await retryWithMysqlSchema<any>(env, (pool) =>
     pool.query(
       `DELETE FROM mfx_metatrader_accounts
-       WHERE user_id = $1 AND platform = $2 AND account_number = $3`,
+       WHERE user_id = ? AND platform = ? AND account_number = ?`,
       [userId, normalizePlatform(platform), cleanAcc]
     )
   );

@@ -2,14 +2,14 @@ import type { Env } from '../types';
 import { getNodeBuiltin, isNodeRuntime } from '../utils';
 import {
   loadFallbackState,
-  PostgresUnavailableError,
-  resolvePostgresConfig,
-  runPostgresOperation,
-  runPostgresTransaction,
+  MysqlUnavailableError,
+  resolveMysqlConfig,
+  runMysqlOperation,
+  runMysqlTransaction,
   saveFallbackState,
-} from '../db/postgresClient';
+} from '../db/mysqlClient';
 
-const MAX_TOTAL_STATE_BYTES = 3_500_000; // 3.5 MB safe budget (PostgreSQL TEXT / Express = 6MB)
+const MAX_TOTAL_STATE_BYTES = 3_500_000; // 3.5 MB safe budget (MySQL MEDIUMTEXT = 16MB, Express = 6MB)
 const MAX_STATE_KEYS = 400;
 const MAX_KEY_LENGTH = 120;
 const MAX_SINGLE_VALUE_BYTES = 1_000_000;
@@ -326,17 +326,17 @@ async function getEnvSecretEntries(env?: Env): Promise<ResolvedKeyEntry[]> {
 }
 
 async function ensureDbPersistedMasterKey(env?: Env): Promise<Uint8Array | null> {
-  if (!resolvePostgresConfig(env).configured) return null;
+  if (!resolveMysqlConfig(env).configured) return null;
   if (cachedDbMasterKey) return cachedDbMasterKey;
   if (dbMasterKeyPromise) return dbMasterKeyPromise;
 
   const task = (async (): Promise<Uint8Array | null> => {
     try {
-      const readRes = await runPostgresOperation(
+      const readRes = await runMysqlOperation(
         env,
         async (pool) => {
           const [rows] = await pool.query(
-            `SELECT setting_value FROM mfx_app_settings WHERE setting_key = $1 LIMIT 1`,
+            `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
             [PERSISTED_MASTER_KEY_DB_KEY]
           );
           if (Array.isArray(rows) && rows[0]) {
@@ -346,7 +346,7 @@ async function ensureDbPersistedMasterKey(env?: Env): Promise<Uint8Array | null>
         },
         { maxRetries: 2 }
       );
-      if (readRes.usedPostgres && readRes.value) {
+      if (readRes.usedMysql && readRes.value) {
         cachedDbMasterKey = readRes.value;
         return cachedDbMasterKey;
       }
@@ -363,17 +363,16 @@ async function ensureDbPersistedMasterKey(env?: Env): Promise<Uint8Array | null>
     });
 
     try {
-      const writeRes = await runPostgresOperation(
+      const writeRes = await runMysqlOperation(
         env,
         async (pool) => {
           await pool.query(
-            `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-             VALUES ($1, $2::jsonb, 'system', CURRENT_TIMESTAMP)
-             ON CONFLICT (setting_key) DO NOTHING`,
+            `INSERT IGNORE INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+             VALUES (?, ?, 'system', UTC_TIMESTAMP(3))`,
             [PERSISTED_MASTER_KEY_DB_KEY, jsonPayload]
           );
           const [rows] = await pool.query(
-            `SELECT setting_value FROM mfx_app_settings WHERE setting_key = $1 LIMIT 1`,
+            `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
             [PERSISTED_MASTER_KEY_DB_KEY]
           );
           if (Array.isArray(rows) && rows[0]) {
@@ -383,12 +382,12 @@ async function ensureDbPersistedMasterKey(env?: Env): Promise<Uint8Array | null>
         },
         { maxRetries: 2 }
       );
-      if (writeRes.usedPostgres && writeRes.value) {
+      if (writeRes.usedMysql && writeRes.value) {
         cachedDbMasterKey = writeRes.value;
         return cachedDbMasterKey;
       }
     } catch {
-      // PostgreSQL unavailable right now; do not lock a random volatile key into cache
+      // MySQL unavailable right now; do not lock a random volatile key into cache
     }
     return null;
   })().finally(() => {
@@ -408,13 +407,13 @@ async function resolvePrimaryKeyEntry(
     return envEntries[0];
   }
 
-  if (resolvePostgresConfig(env).configured) {
+  if (resolveMysqlConfig(env).configured) {
     const dbKey = await ensureDbPersistedMasterKey(env);
     if (dbKey) {
       return { bytes: dbKey, source: 'db' };
     }
     if (forWrite) {
-      throw new PostgresUnavailableError(undefined, true);
+      throw new MysqlUnavailableError(undefined, true);
     }
   }
 
@@ -461,7 +460,7 @@ async function resolveCandidateKeyEntries(env?: Env): Promise<{
   const envEntries = await getEnvSecretEntries(env);
   for (const e of envEntries) push(e);
 
-  if (resolvePostgresConfig(env).configured) {
+  if (resolveMysqlConfig(env).configured) {
     const dbKey = await ensureDbPersistedMasterKey(env);
     if (dbKey) push({ bytes: dbKey, source: 'db' });
   }
@@ -722,7 +721,7 @@ export interface UserStateRecord {
   state: Record<string, string>;
   version: number;
   updatedAt: string | null;
-  dbEngine: 'postgres';
+  dbEngine: 'mysql';
   decryptError?: boolean;
   allowRecoveryWrite?: boolean;
 }
@@ -743,7 +742,7 @@ function withUserWriteLock<T>(userId: string, task: () => Promise<T>): Promise<T
 }
 
 export async function getUserState(env: Env | undefined, userId: string): Promise<UserStateRecord> {
-  if (!resolvePostgresConfig(env).configured) {
+  if (!resolveMysqlConfig(env).configured) {
     const fb = await loadFallbackState(env);
     const entry = fb.userStates[userId];
     if (entry) {
@@ -752,7 +751,7 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
         state: decrypted.state,
         version: Number(entry.state_version || 1) || 1,
         updatedAt: toIso(entry.updated_at),
-        dbEngine: 'postgres',
+        dbEngine: 'mysql',
         ...(decrypted.decryptError ? { decryptError: true } : {}),
         ...(decrypted.allowRecoveryWrite ? { allowRecoveryWrite: true } : {}),
       };
@@ -761,22 +760,22 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
       state: {},
       version: 0,
       updatedAt: null,
-      dbEngine: 'postgres',
+      dbEngine: 'mysql',
     };
   }
-  const op = await runPostgresOperation(
+  const op = await runMysqlOperation(
     env,
     (pool) =>
       pool.query(
         `SELECT state_ciphertext, state_version, updated_at
          FROM mfx_user_state
-         WHERE user_id = $1 LIMIT 1`,
+         WHERE user_id = ? LIMIT 1`,
         [userId]
       ),
     { maxRetries: 2 }
   );
-  if (!op.usedPostgres) {
-    throw new PostgresUnavailableError(undefined, true);
+  if (!op.usedMysql) {
+    throw new MysqlUnavailableError(undefined, true);
   }
   const [rows] = op.value as any;
   if (Array.isArray(rows) && rows[0]) {
@@ -789,13 +788,13 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
       void (async () => {
         try {
           const reencrypted = await encryptStateMap(decrypted.state, env);
-          await runPostgresOperation(
+          await runMysqlOperation(
             env,
             (pool) =>
               pool.query(
                 `UPDATE mfx_user_state
-                 SET state_ciphertext = $1, schema_version = $2
-                 WHERE user_id = $3 AND state_version = $4`,
+                 SET state_ciphertext = ?, schema_version = ?
+                 WHERE user_id = ? AND state_version = ?`,
                 [reencrypted, SCHEMA_VERSION, userId, version]
               ),
             { maxRetries: 1 }
@@ -810,7 +809,7 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
       state: decrypted.state,
       version,
       updatedAt: toIso(row.updated_at),
-      dbEngine: 'postgres',
+      dbEngine: 'mysql',
       ...(decrypted.decryptError ? { decryptError: true } : {}),
       ...(decrypted.allowRecoveryWrite ? { allowRecoveryWrite: true } : {}),
     };
@@ -819,7 +818,7 @@ export async function getUserState(env: Env | undefined, userId: string): Promis
     state: {},
     version: 0,
     updatedAt: null,
-    dbEngine: 'postgres',
+    dbEngine: 'mysql',
   };
 }
 
@@ -866,7 +865,7 @@ export async function saveUserState(
     const nextVersion = existing.version + 1;
     const nowIso = new Date().toISOString();
 
-    if (!resolvePostgresConfig(env).configured) {
+    if (!resolveMysqlConfig(env).configured) {
       const fb = await loadFallbackState(env);
       fb.userStates[userId] = {
         user_id: userId,
@@ -880,32 +879,32 @@ export async function saveUserState(
         state: sanitizedFinal,
         version: nextVersion,
         updatedAt: nowIso,
-        dbEngine: 'postgres',
+        dbEngine: 'mysql',
       };
     }
 
-    return await runPostgresTransaction<UserStateRecord>(env, async (conn) => {
+    return await runMysqlTransaction<UserStateRecord>(env, async (conn) => {
       await conn.query(
         `INSERT INTO mfx_user_state (user_id, state_ciphertext, state_version, schema_version, updated_at)
-         VALUES ($1, $2, $3, $4, $5::timestamptz)
-         ON CONFLICT (user_id) DO UPDATE SET
-           state_ciphertext = EXCLUDED.state_ciphertext,
-           state_version = mfx_user_state.state_version + 1,
-           schema_version = EXCLUDED.schema_version,
-           updated_at = EXCLUDED.updated_at`,
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           state_ciphertext = VALUES(state_ciphertext),
+           state_version = state_version + 1,
+           schema_version = VALUES(schema_version),
+           updated_at = VALUES(updated_at)`,
         [
           userId,
           ciphertext,
           nextVersion,
           SCHEMA_VERSION,
-          nowIso,
+          nowIso.slice(0, 23).replace('T', ' '),
         ]
       );
       return {
         state: sanitizedFinal,
         version: nextVersion,
         updatedAt: nowIso,
-        dbEngine: 'postgres',
+        dbEngine: 'mysql',
       };
     });
   });
@@ -919,7 +918,7 @@ export async function migrateUserState(
 ): Promise<{
   version: number;
   updatedAt: string | null;
-  dbEngine: 'postgres';
+  dbEngine: 'mysql';
   migratedCount: number;
   skippedCount: number;
   totalKeys: number;
@@ -950,7 +949,7 @@ export async function migrateUserState(
       return {
         version: existing.version,
         updatedAt: existing.updatedAt,
-        dbEngine: 'postgres',
+        dbEngine: 'mysql',
         migratedCount: 0,
         skippedCount,
         totalKeys: Object.keys(existing.state).length,
@@ -962,7 +961,7 @@ export async function migrateUserState(
     const nextVersion = existing.version + 1;
     const nowIso = new Date().toISOString();
 
-    if (!resolvePostgresConfig(env).configured) {
+    if (!resolveMysqlConfig(env).configured) {
       const fb = await loadFallbackState(env);
       fb.userStates[userId] = {
         user_id: userId,
@@ -975,34 +974,34 @@ export async function migrateUserState(
       return {
         version: nextVersion,
         updatedAt: nowIso,
-        dbEngine: 'postgres' as const,
+        dbEngine: 'mysql' as const,
         migratedCount,
         skippedCount,
         totalKeys: Object.keys(sanitizedFinal).length,
       };
     }
 
-    return await runPostgresTransaction(env, async (conn) => {
+    return await runMysqlTransaction(env, async (conn) => {
       await conn.query(
         `INSERT INTO mfx_user_state (user_id, state_ciphertext, state_version, schema_version, updated_at)
-         VALUES ($1, $2, $3, $4, $5::timestamptz)
-         ON CONFLICT (user_id) DO UPDATE SET
-           state_ciphertext = EXCLUDED.state_ciphertext,
-           state_version = mfx_user_state.state_version + 1,
-           schema_version = EXCLUDED.schema_version,
-           updated_at = EXCLUDED.updated_at`,
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           state_ciphertext = VALUES(state_ciphertext),
+           state_version = state_version + 1,
+           schema_version = VALUES(schema_version),
+           updated_at = VALUES(updated_at)`,
         [
           userId,
           ciphertext,
           nextVersion,
           SCHEMA_VERSION,
-          nowIso,
+          nowIso.slice(0, 23).replace('T', ' '),
         ]
       );
       return {
         version: nextVersion,
         updatedAt: nowIso,
-        dbEngine: 'postgres' as const,
+        dbEngine: 'mysql' as const,
         migratedCount,
         skippedCount,
         totalKeys: Object.keys(sanitizedFinal).length,

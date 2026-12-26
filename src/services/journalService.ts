@@ -238,7 +238,7 @@ class JournalService {
     }
     this.emitStateChange();
     this.notifyLiveListeners(false);
-    void this.syncSavedAccountsFromDb();
+    void this.syncSavedAccountsFromMysql();
     if (this.activeSession && this.savedCredentials) {
       void this.autoRenewSession(false);
     }
@@ -282,7 +282,7 @@ class JournalService {
     throw lastErr instanceof Error ? lastErr : new Error('Permintaan belum dapat diproses.');
   }
 
-  private async persistAccountToDb(account: SavedJournalAccount, isActive: boolean): Promise<boolean> {
+  private async persistAccountToMysql(account: SavedJournalAccount, isActive: boolean): Promise<boolean> {
     if (typeof window === 'undefined') return false;
     try {
       const res = await this.fetchAccountApiWithRetry('/api/journal/accounts', {
@@ -306,7 +306,7 @@ class JournalService {
     }
   }
 
-  private async deleteAccountFromDb(platform: MetaTraderPlatform, accountNumber: string): Promise<void> {
+  private async deleteAccountFromMysql(platform: MetaTraderPlatform, accountNumber: string): Promise<void> {
     if (typeof window === 'undefined') return;
     try {
       const res = await this.fetchAccountApiWithRetry(
@@ -326,7 +326,7 @@ class JournalService {
     }
   }
 
-  public async syncSavedAccountsFromDb(): Promise<SavedJournalAccount[]> {
+  public async syncSavedAccountsFromMysql(): Promise<SavedJournalAccount[]> {
     if (typeof window === 'undefined' || this.isSyncingAccountsFromDb) {
       return this.getSavedAccounts();
     }
@@ -1349,7 +1349,7 @@ class JournalService {
       sessionMemoryStore.removeItem(`${STORAGE_KEY_CACHE_SUMMARY}_${cleanAcc}`);
       appMemoryStore.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
       sessionMemoryStore.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
-      void this.deleteAccountFromDb(platform, cleanAcc);
+      void this.deleteAccountFromMysql(platform, cleanAcc);
       void flushDirtyUserState();
     } catch {}
   }
@@ -2184,7 +2184,7 @@ class JournalService {
 
       this.saveSession(sessionObj, normalizedParams);
 
-      // Persist account profile immediately to PostgreSQL (dedicated table + immediate state flush)
+      // Persist account profile immediately to MySQL MantaHost (dedicated table + immediate state flush)
       const savedEntry: SavedJournalAccount = {
         id: `${sessionObj.platform}_${accNum}`,
         platform: sessionObj.platform,
@@ -2202,7 +2202,7 @@ class JournalService {
         ...(typeof sessionObj.isInvestor === 'boolean' ? { isInvestor: sessionObj.isInvestor } : {}),
       };
       this.saveAccountToLocal(savedEntry);
-      void this.persistAccountToDb(savedEntry, true);
+      void this.persistAccountToMysql(savedEntry, true);
       void flushDirtyUserState();
 
       // Start the persistent stream pipeline automatically and pre-warm broker symbols

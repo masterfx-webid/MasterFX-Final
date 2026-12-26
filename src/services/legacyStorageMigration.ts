@@ -4,7 +4,7 @@ import { getAuthMemoryToken } from './authService';
  * Isolated ONE-TIME migration utility (Requirement #7).
  *
  * Reads legacy MasterFX keys left behind in the user's browser from older
- * releases, uploads them to POST /api/user/state/migrate (PostgreSQL),
+ * releases, uploads them to POST /api/user/state/migrate (MySQL MantaHost),
  * verifies server confirmation, and ONLY THEN deletes those legacy keys from
  * the browser.
  *
@@ -131,10 +131,10 @@ export function scanLegacyBrowserKeys(): {
 }
 
 /**
- * Uploads any legacy browser-stored user data to PostgreSQL and clears
+ * Uploads any legacy browser-stored user data to MySQL MantaHost and clears
  * legacy keys ONLY after the backend confirms successful database persistence.
  */
-export async function migrateLegacyBrowserStorageToPostgres(): Promise<LegacyMigrationResult> {
+export async function migrateLegacyBrowserStorageToMysql(): Promise<LegacyMigrationResult> {
   const { userData, removableLocalKeys, removableSessionKeys } = scanLegacyBrowserKeys();
   const foundKeys = Object.keys(userData).length;
 
@@ -196,11 +196,11 @@ export async function migrateLegacyBrowserStorageToPostgres(): Promise<LegacyMig
         clearedLegacyKeys: 0,
         error:
           json?.message ||
-          `Migrasi ditunda karena backend PostgreSQL mengembalikan status ${res.status}.`,
+          `Migrasi ditunda karena backend MySQL MantaHost mengembalikan status ${res.status}.`,
       };
     }
 
-    // Only clear legacy browser keys after confirmed PostgreSQL persistence
+    // Only clear legacy browser keys after confirmed MySQL persistence
     let cleared = 0;
     if (ls) {
       for (const k of removableLocalKeys) {

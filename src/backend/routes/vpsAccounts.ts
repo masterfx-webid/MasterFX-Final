@@ -1,7 +1,7 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
 import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
-import { isPostgresUnavailableError, isTransientPostgresError } from '../db/postgresClient';
+import { isMysqlUnavailableError, isTransientMysqlError } from '../db/mysqlClient';
 import {
   deleteUserVpsAccount,
   listUserVpsAccounts,
@@ -90,7 +90,7 @@ export async function handleListVpsAccounts(req: Request, env?: Env): Promise<Re
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -98,8 +98,8 @@ export async function handleListVpsAccounts(req: Request, env?: Env): Promise<Re
     const data = await listUserVpsAccounts(env, authRes.auth.user.id);
     return jsonRes(req, { status: 'success', data });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal memuat akun VPS dari database.', 500);
   }
@@ -110,7 +110,7 @@ export async function handleUpsertVpsAccount(req: Request, env?: Env): Promise<R
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -131,10 +131,10 @@ export async function handleUpsertVpsAccount(req: Request, env?: Env): Promise<R
     const profile = await upsertUserVpsAccount(env, authRes.auth.user.id, input);
     return jsonRes(req, { status: 'success', data: { profile } });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
-    return errRes(req, err?.message || 'Gagal menyimpan akun VPS ke PostgreSQL.', 500);
+    return errRes(req, err?.message || 'Gagal menyimpan akun VPS ke MySQL MantaHost.', 500);
   }
 }
 
@@ -143,7 +143,7 @@ export async function handleSyncVpsAccounts(req: Request, env?: Env): Promise<Re
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -178,8 +178,8 @@ export async function handleSyncVpsAccounts(req: Request, env?: Env): Promise<Re
     const data = await listUserVpsAccounts(env, authRes.auth.user.id);
     return jsonRes(req, { status: 'success', data: { ...data, syncedCount } });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menyinkronkan akun VPS.', 500);
   }
@@ -190,7 +190,7 @@ export async function handleSetActiveVpsAccount(req: Request, env?: Env): Promis
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -209,8 +209,8 @@ export async function handleSetActiveVpsAccount(req: Request, env?: Env): Promis
     const updated = await setActiveVpsAccount(env, authRes.auth.user.id, profileId);
     return jsonRes(req, { status: 'success', data: { updated, activeProfileId: profileId } });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal memperbarui VPS aktif di database.', 500);
   }
@@ -225,7 +225,7 @@ export async function handleDeleteVpsAccount(
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -236,9 +236,9 @@ export async function handleDeleteVpsAccount(
     const deleted = await deleteUserVpsAccount(env, authRes.auth.user.id, profileId);
     return jsonRes(req, { status: 'success', data: { deleted } });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
-    return errRes(req, err?.message || 'Gagal menghapus akun VPS dari PostgreSQL.', 500);
+    return errRes(req, err?.message || 'Gagal menghapus akun VPS dari MySQL.', 500);
   }
 }

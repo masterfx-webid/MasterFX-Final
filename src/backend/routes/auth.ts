@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { getDatabaseHealthSummary, getPostgresPool, resolvePostgresConfig } from '../db/postgresClient';
+import { getDatabaseHealthSummary, getMysqlPool, resolveMysqlConfig } from '../db/mysqlClient';
 import {
   buildClearSessionCookie,
   buildSessionCookie,
@@ -64,7 +64,7 @@ function authError(req: Request, message: string, status = 400): Response {
 export async function handleGetPublicAppConfig(req: Request, env?: Env): Promise<Response> {
   const dbStatus = await getDatabaseHealthSummary(env);
   if (dbStatus.configured && !dbStatus.connected) {
-    void getPostgresPool(env, { forceRetry: true }).catch(() => {});
+    void getMysqlPool(env, { forceRetry: true }).catch(() => {});
     return authJson(req, {
       status: 'success',
       data: cachedPublicConfig || buildDefaultPublicConfig(),
@@ -93,7 +93,7 @@ export async function handleGetPublicAppConfig(req: Request, env?: Env): Promise
 
     return authJson(req, { status: 'success', data: payload });
   } catch {
-    void getPostgresPool(env, { forceRetry: true }).catch(() => {});
+    void getMysqlPool(env, { forceRetry: true }).catch(() => {});
     return authJson(req, {
       status: 'success',
       data: cachedPublicConfig || buildDefaultPublicConfig(),
@@ -103,16 +103,16 @@ export async function handleGetPublicAppConfig(req: Request, env?: Env): Promise
 
 // GET /api/auth/status
 export async function handleAuthStatus(req: Request, env?: Env): Promise<Response> {
-  const pgConfigured = resolvePostgresConfig(env).configured;
+  const mysqlConfigured = resolveMysqlConfig(env).configured;
   const dbStatus = await getDatabaseHealthSummary(env);
-  if (pgConfigured && !dbStatus.connected) {
-    void getPostgresPool(env, { forceRetry: true }).catch(() => {});
+  if (mysqlConfigured && !dbStatus.connected) {
+    void getMysqlPool(env, { forceRetry: true }).catch(() => {});
     return authJson(req, {
       status: 'success',
       data: {
         needsAdminSetup: cachedNeedsAdminSetup,
         allowRegistration: cachedAllowRegistration,
-        dbEngine: 'postgres',
+        dbEngine: 'mysql',
         dbConnected: true,
         dbError: null,
         authenticated: false,
@@ -151,7 +151,7 @@ export async function handleAuthStatus(req: Request, env?: Env): Promise<Respons
         data: {
           needsAdminSetup: !hasAdmin,
           allowRegistration: settings.authPolicy.allowRegistration,
-          dbEngine: 'postgres',
+          dbEngine: 'mysql',
           dbConnected: true,
           dbError: null,
           authenticated: Boolean(authResult.auth),
@@ -163,13 +163,13 @@ export async function handleAuthStatus(req: Request, env?: Env): Promise<Respons
       setCookie
     );
   } catch {
-    void getPostgresPool(env, { forceRetry: true }).catch(() => {});
+    void getMysqlPool(env, { forceRetry: true }).catch(() => {});
     return authJson(req, {
       status: 'success',
       data: {
         needsAdminSetup: cachedNeedsAdminSetup,
         allowRegistration: cachedAllowRegistration,
-        dbEngine: 'postgres',
+        dbEngine: 'mysql',
         dbConnected: true,
         dbError: null,
         authenticated: false,

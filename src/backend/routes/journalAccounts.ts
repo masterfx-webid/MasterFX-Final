@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { isPostgresUnavailableError, isTransientPostgresError } from '../db/postgresClient';
+import { isMysqlUnavailableError, isTransientMysqlError } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
 import {
   deleteUserMetatraderAccount,
@@ -40,7 +40,7 @@ export async function handleListMtAccounts(req: Request, env?: Env): Promise<Res
         req,
         'Permintaan belum dapat diproses. Silakan coba lagi.',
         503,
-        'POSTGRES_UNAVAILABLE'
+        'MYSQL_UNAVAILABLE'
       );
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
@@ -49,8 +49,8 @@ export async function handleListMtAccounts(req: Request, env?: Env): Promise<Res
     const data = await listUserMetatraderAccounts(env, authRes.auth.user.id);
     return jsonRes(req, { status: 'success', data });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal memuat akun MetaTrader dari database.', 500);
   }
@@ -65,7 +65,7 @@ export async function handleUpsertMtAccount(req: Request, env?: Env): Promise<Re
         req,
         'Permintaan belum dapat diproses. Silakan coba lagi.',
         503,
-        'POSTGRES_UNAVAILABLE'
+        'MYSQL_UNAVAILABLE'
       );
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
@@ -104,10 +104,10 @@ export async function handleUpsertMtAccount(req: Request, env?: Env): Promise<Re
     const saved = await upsertUserMetatraderAccount(env, authRes.auth.user.id, input);
     return jsonRes(req, { status: 'success', data: { account: saved } });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
-    return errRes(req, err?.message || 'Gagal menyimpan akun MetaTrader ke PostgreSQL.', 500);
+    return errRes(req, err?.message || 'Gagal menyimpan akun MetaTrader ke MySQL MantaHost.', 500);
   }
 }
 
@@ -116,7 +116,7 @@ export async function handleSyncMtAccounts(req: Request, env?: Env): Promise<Res
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -157,8 +157,8 @@ export async function handleSyncMtAccounts(req: Request, env?: Env): Promise<Res
     const data = await listUserMetatraderAccounts(env, authRes.auth.user.id);
     return jsonRes(req, { status: 'success', data: { ...data, syncedCount } });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, err?.message || 'Gagal menyinkronkan akun MetaTrader.', 500);
   }
@@ -174,7 +174,7 @@ export async function handleDeleteMtAccount(
   const authRes = await getAuthenticatedUserDetailed(req, env);
   if (!authRes.auth) {
     if (authRes.transientError) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
     return errRes(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -190,9 +190,9 @@ export async function handleDeleteMtAccount(
     );
     return jsonRes(req, { status: 'success', data: { deleted } });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
-      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      return errRes(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
     }
-    return errRes(req, err?.message || 'Gagal menghapus akun MetaTrader dari PostgreSQL.', 500);
+    return errRes(req, err?.message || 'Gagal menghapus akun MetaTrader dari MySQL.', 500);
   }
 }

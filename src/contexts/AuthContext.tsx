@@ -23,7 +23,7 @@ interface AuthContextValue {
   isStateReady: boolean;
   needsAdminSetup: boolean;
   allowRegistration: boolean;
-  dbEngine: 'postgres';
+  dbEngine: 'mysql';
   dbConnected: boolean;
   dbError: string | null;
   isAdmin: boolean;
@@ -55,7 +55,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const lastVisibilityCheckMsRef = useRef<number>(0);
   const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
   const [allowRegistration, setAllowRegistration] = useState(true);
-  const [dbEngine, setDbEngine] = useState<'postgres'>('postgres');
+  const [dbEngine, setDbEngine] = useState<'mysql'>('mysql');
   const [dbConnected, setDbConnected] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
   const [appConfig, setAppConfig] = useState<PublicAppConfig>(DEFAULT_PUBLIC_CONFIG);

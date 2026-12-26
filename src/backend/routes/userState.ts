@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { isPostgresUnavailableError, isTransientPostgresError } from '../db/postgresClient';
+import { isMysqlUnavailableError, isTransientMysqlError } from '../db/mysqlClient';
 import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
 import { getUserState, migrateUserState, saveUserState } from '../services/userStateService';
 
@@ -35,7 +35,7 @@ export async function handleGetUserState(req: Request, env?: Env): Promise<Respo
         req,
         'Permintaan belum dapat diproses. Silakan coba lagi.',
         503,
-        'POSTGRES_UNAVAILABLE'
+        'MYSQL_UNAVAILABLE'
       );
     }
     return stateError(req, 'Silakan masuk terlebih dahulu untuk memuat pengaturan akun.', 401);
@@ -48,16 +48,16 @@ export async function handleGetUserState(req: Request, env?: Env): Promise<Respo
       data: record,
     });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
       return stateError(
         req,
         'Permintaan belum dapat diproses. Silakan coba lagi.',
         503,
-        'POSTGRES_UNAVAILABLE'
+        'MYSQL_UNAVAILABLE'
       );
     }
     console.error('[UserState] Failed to load user state:', err);
-    return stateError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'POSTGRES_UNAVAILABLE');
+    return stateError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503, 'MYSQL_UNAVAILABLE');
   }
 }
 
@@ -70,7 +70,7 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
         req,
         'Permintaan belum dapat diproses. Silakan coba lagi.',
         503,
-        'POSTGRES_UNAVAILABLE'
+        'MYSQL_UNAVAILABLE'
       );
     }
     return stateError(req, 'Silakan masuk terlebih dahulu untuk menyimpan pengaturan akun.', 401);
@@ -109,12 +109,12 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
       },
     });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
       return stateError(
         req,
         'Permintaan belum dapat diproses. Silakan coba lagi.',
         503,
-        'POSTGRES_UNAVAILABLE'
+        'MYSQL_UNAVAILABLE'
       );
     }
     const msg = typeof err?.message === 'string' ? err.message : '';
@@ -126,7 +126,7 @@ export async function handleSaveUserState(req: Request, env?: Env): Promise<Resp
   }
 }
 
-// POST /api/user/state/migrate (one-time verified migration of legacy browser keys into PostgreSQL)
+// POST /api/user/state/migrate (one-time verified migration of legacy browser keys into MySQL)
 export async function handleMigrateUserState(req: Request, env?: Env): Promise<Response> {
   const result = await getAuthenticatedUserDetailed(req, env);
   if (!result.auth) {
@@ -135,7 +135,7 @@ export async function handleMigrateUserState(req: Request, env?: Env): Promise<R
         req,
         'Permintaan belum dapat diproses. Migrasi ditunda agar data lama tetap aman.',
         503,
-        'POSTGRES_UNAVAILABLE'
+        'MYSQL_UNAVAILABLE'
       );
     }
     return stateError(req, 'Silakan masuk terlebih dahulu untuk memigrasikan data lama.', 401);
@@ -164,12 +164,12 @@ export async function handleMigrateUserState(req: Request, env?: Env): Promise<R
       data: migrated,
     });
   } catch (err: any) {
-    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
+    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
       return stateError(
         req,
         'Permintaan belum dapat diproses. Silakan coba lagi.',
         503,
-        'POSTGRES_UNAVAILABLE'
+        'MYSQL_UNAVAILABLE'
       );
     }
     console.error('[UserState] Migration failed:', err);
