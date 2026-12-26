@@ -1,3 +1,4 @@
+import { appMemoryStore } from './appMemoryStore';
 import { TvChannelItem } from '../data/tvChannelsData';
 
 const STORAGE_KEY_WORKING = 'masterfx_tv_working_channels_v3';
@@ -64,14 +65,14 @@ class TvHealthService {
     // Restore from localStorage
     if (typeof window !== 'undefined') {
       try {
-        const storedWorking = localStorage.getItem(STORAGE_KEY_WORKING);
+        const storedWorking = appMemoryStore.getItem(STORAGE_KEY_WORKING);
         if (storedWorking) {
           const parsed = JSON.parse(storedWorking);
           if (Array.isArray(parsed)) {
             parsed.forEach((id) => this.workingIds.add(id));
           }
         }
-        const storedDead = localStorage.getItem(STORAGE_KEY_DEAD);
+        const storedDead = appMemoryStore.getItem(STORAGE_KEY_DEAD);
         if (storedDead) {
           const parsed = JSON.parse(storedDead);
           if (Array.isArray(parsed)) {
@@ -95,8 +96,8 @@ class TvHealthService {
   private saveToStorage() {
     if (typeof window === 'undefined') return;
     try {
-      localStorage.setItem(STORAGE_KEY_WORKING, JSON.stringify(Array.from(this.workingIds)));
-      localStorage.setItem(STORAGE_KEY_DEAD, JSON.stringify(Array.from(this.deadIds)));
+      appMemoryStore.setItem(STORAGE_KEY_WORKING, JSON.stringify(Array.from(this.workingIds)));
+      appMemoryStore.setItem(STORAGE_KEY_DEAD, JSON.stringify(Array.from(this.deadIds)));
     } catch {
       // ignore
     }

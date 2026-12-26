@@ -1,3 +1,4 @@
+import { appMemoryStore } from './appMemoryStore';
 import { NewsArticleSummary, NewsArticleDetail } from '../types';
 import {
   fetchNewsHeadlines,
@@ -42,17 +43,13 @@ class NewsPreloaderService {
     // Seed instant initial pre-cached headlines for active saved symbol if available
     try {
       let initSym = 'XAUUSD';
-      if (typeof localStorage !== 'undefined') {
-        const savedSymId = localStorage.getItem('masterfx_symbol_id') || localStorage.getItem('master_scalping_symbol_id');
-        if (savedSymId) {
-          initSym = resolveCanonicalSymbolCode(savedSymId) || savedSymId.replace(/^bq_(?:broker_)?/i, '');
-        }
+      const savedSymId = appMemoryStore.getItem('masterfx_symbol_id') || appMemoryStore.getItem('master_scalping_symbol_id');
+      if (savedSymId) {
+        initSym = resolveCanonicalSymbolCode(savedSymId) || savedSymId.replace(/^bq_(?:broker_)?/i, '');
       }
-      if (typeof localStorage !== 'undefined') {
-        const savedRegion = localStorage.getItem('market_news_region_pref');
-        if (savedRegion === 'id' || savedRegion === 'us' || savedRegion === 'all') {
-          this.currentRegion = savedRegion;
-        }
+      const savedRegion = appMemoryStore.getItem('market_news_region_pref');
+      if (savedRegion === 'id' || savedRegion === 'us' || savedRegion === 'all') {
+        this.currentRegion = savedRegion;
       }
       this.currentActiveSymbol = initSym;
       const initial = getInitialNews(initSym);

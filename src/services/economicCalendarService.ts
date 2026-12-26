@@ -1,3 +1,4 @@
+import { appMemoryStore } from './appMemoryStore';
 import {
   EconomicEvent,
   SymbolInfo,
@@ -308,7 +309,7 @@ export const CALENDAR_IMPACT_CHANGE_EVENT = 'masterfx_calendar_impact_change';
 export function getSavedCalendarImpactFilter(): CalendarImpactFilter {
   try {
     if (typeof window === 'undefined') return 'high';
-    const raw = localStorage.getItem(CALENDAR_IMPACT_STORAGE_KEY);
+    const raw = appMemoryStore.getItem(CALENDAR_IMPACT_STORAGE_KEY);
     if (raw === 'high' || raw === 'medium' || raw === 'low' || raw === 'all') {
       return raw;
     }
@@ -321,7 +322,7 @@ export function getSavedCalendarImpactFilter(): CalendarImpactFilter {
 export function saveCalendarImpactFilter(filter: CalendarImpactFilter): void {
   try {
     if (typeof window === 'undefined') return;
-    localStorage.setItem(CALENDAR_IMPACT_STORAGE_KEY, filter);
+    appMemoryStore.setItem(CALENDAR_IMPACT_STORAGE_KEY, filter);
     window.dispatchEvent(
       new CustomEvent(CALENDAR_IMPACT_CHANGE_EVENT, { detail: { filter } })
     );
@@ -868,7 +869,7 @@ export function getInitialEconomicEvents(): EconomicEvent[] {
   }
 
   try {
-    const raw = typeof window !== 'undefined' ? localStorage.getItem(CACHE_KEY_EVENTS) : null;
+    const raw = typeof window !== 'undefined' ? appMemoryStore.getItem(CACHE_KEY_EVENTS) : null;
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -1016,7 +1017,7 @@ export async function fetchEconomicEvents(options?: {
     memoryEventsCache = mappedEvents;
     try {
       if (typeof window !== 'undefined') {
-        localStorage.setItem(CACHE_KEY_EVENTS, JSON.stringify(mappedEvents));
+        appMemoryStore.setItem(CACHE_KEY_EVENTS, JSON.stringify(mappedEvents));
       }
     } catch {
       // ignore
@@ -1035,7 +1036,7 @@ const pendingPrexzyEventFetches = new Set<string>();
 let prexzyEventAiCache: Record<string, string> = {};
 try {
   if (typeof window !== 'undefined') {
-    const saved = localStorage.getItem(CACHE_KEY_PREXZY_EVENT_AI);
+    const saved = appMemoryStore.getItem(CACHE_KEY_PREXZY_EVENT_AI);
     if (saved) {
       const parsed = JSON.parse(saved);
       if (parsed && typeof parsed === 'object') {
@@ -1046,7 +1047,7 @@ try {
           }
         }
         prexzyEventAiCache = cleaned;
-        localStorage.setItem(CACHE_KEY_PREXZY_EVENT_AI, JSON.stringify(cleaned));
+        appMemoryStore.setItem(CACHE_KEY_PREXZY_EVENT_AI, JSON.stringify(cleaned));
       }
     }
   }
@@ -1057,7 +1058,7 @@ try {
 function savePrexzyEventAiCache() {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(CACHE_KEY_PREXZY_EVENT_AI, JSON.stringify(prexzyEventAiCache));
+      appMemoryStore.setItem(CACHE_KEY_PREXZY_EVENT_AI, JSON.stringify(prexzyEventAiCache));
     }
   } catch {
     // ignore

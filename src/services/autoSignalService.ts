@@ -1,3 +1,4 @@
+import { appMemoryStore } from './appMemoryStore';
 import {
   AutoSignalBbmaConfig,
   AutoSignalBotExecutionRules,
@@ -815,13 +816,13 @@ class AutoSignalService {
     if (typeof window === 'undefined') return;
     try {
       try {
-        localStorage.removeItem(LS_SL_TP_PIPS_KEY);
-        localStorage.removeItem('masterfx_autosignal_sl_tp_config_v2');
+        appMemoryStore.removeItem(LS_SL_TP_PIPS_KEY);
+        appMemoryStore.removeItem('masterfx_autosignal_sl_tp_config_v2');
       } catch {
         // ignore
       }
 
-      const savedSyms = localStorage.getItem(LS_SELECTED_SYMBOLS_KEY);
+      const savedSyms = appMemoryStore.getItem(LS_SELECTED_SYMBOLS_KEY);
       if (savedSyms) {
         const parsed = JSON.parse(savedSyms);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -844,7 +845,7 @@ class AutoSignalService {
 
       let initSymbolRefs: string[] = [];
       try {
-        const viewRaw = localStorage.getItem('mfx_signal_view_settings_v2');
+        const viewRaw = appMemoryStore.getItem('mfx_signal_view_settings_v2');
         if (viewRaw) {
           const parsedView = JSON.parse(viewRaw) as { symbolFilters?: unknown };
           if (Array.isArray(parsedView?.symbolFilters)) {
@@ -858,7 +859,7 @@ class AutoSignalService {
       }
       if (initSymbolRefs.length === 0) {
         try {
-          const lastSymRaw = localStorage.getItem('masterfx_last_symbol_v1');
+          const lastSymRaw = appMemoryStore.getItem('masterfx_last_symbol_v1');
           if (lastSymRaw) {
             const parsedLast = JSON.parse(lastSymRaw) as {
               id?: string;
@@ -878,7 +879,7 @@ class AutoSignalService {
 
       const initScopeKey = this.computeCanonicalScopeKeyFromRefs(initSymbolRefs);
       const initDefaults = getDefaultSlTpConfigForSymbols(initSymbolRefs);
-      const savedPairScope = localStorage.getItem(LS_SL_TP_PAIR_SCOPE_KEY);
+      const savedPairScope = appMemoryStore.getItem(LS_SL_TP_PAIR_SCOPE_KEY);
 
       const isUntouchedOldSlTpDefault = (raw: Partial<AutoSignalSlTpConfig> | null | undefined): boolean => {
         if (!raw || typeof raw !== 'object') return true;
@@ -899,16 +900,16 @@ class AutoSignalService {
         );
       };
 
-      const savedConfig = localStorage.getItem(LS_SL_TP_CONFIG_KEY);
+      const savedConfig = appMemoryStore.getItem(LS_SL_TP_CONFIG_KEY);
       let baseConfig: AutoSignalSlTpConfig;
       if (savedConfig) {
         const parsed = JSON.parse(savedConfig) as Partial<AutoSignalSlTpConfig>;
         baseConfig = normalizeSlTpConfig(parsed);
       } else {
-        const legacySlTpV6 = localStorage.getItem('masterfx_autosignal_sl_tp_config_v6');
-        const legacySlTpV5 = localStorage.getItem('masterfx_autosignal_sl_tp_config_v5');
-        const legacySlTpV4 = localStorage.getItem('masterfx_autosignal_sl_tp_config_v4');
-        const legacySlTpV3 = localStorage.getItem('masterfx_autosignal_sl_tp_config_v3');
+        const legacySlTpV6 = appMemoryStore.getItem('masterfx_autosignal_sl_tp_config_v6');
+        const legacySlTpV5 = appMemoryStore.getItem('masterfx_autosignal_sl_tp_config_v5');
+        const legacySlTpV4 = appMemoryStore.getItem('masterfx_autosignal_sl_tp_config_v4');
+        const legacySlTpV3 = appMemoryStore.getItem('masterfx_autosignal_sl_tp_config_v3');
         const legacySlTpRaw = legacySlTpV6 || legacySlTpV5 || legacySlTpV4 || legacySlTpV3;
         if (legacySlTpRaw) {
           const parsedLegacySlTp = JSON.parse(legacySlTpRaw) as Partial<AutoSignalSlTpConfig>;
@@ -916,11 +917,11 @@ class AutoSignalService {
             ? { ...initDefaults }
             : normalizeSlTpConfig(parsedLegacySlTp);
           try {
-            localStorage.setItem(LS_SL_TP_CONFIG_KEY, JSON.stringify(baseConfig));
-            localStorage.removeItem('masterfx_autosignal_sl_tp_config_v6');
-            localStorage.removeItem('masterfx_autosignal_sl_tp_config_v5');
-            localStorage.removeItem('masterfx_autosignal_sl_tp_config_v4');
-            localStorage.removeItem('masterfx_autosignal_sl_tp_config_v3');
+            appMemoryStore.setItem(LS_SL_TP_CONFIG_KEY, JSON.stringify(baseConfig));
+            appMemoryStore.removeItem('masterfx_autosignal_sl_tp_config_v6');
+            appMemoryStore.removeItem('masterfx_autosignal_sl_tp_config_v5');
+            appMemoryStore.removeItem('masterfx_autosignal_sl_tp_config_v4');
+            appMemoryStore.removeItem('masterfx_autosignal_sl_tp_config_v3');
           } catch {
             // ignore
           }
@@ -942,8 +943,8 @@ class AutoSignalService {
           tp3Pips: initDefaults.tp3Pips,
         };
         try {
-          localStorage.setItem(LS_SL_TP_CONFIG_KEY, JSON.stringify(baseConfig));
-          localStorage.setItem(LS_SL_TP_PAIR_SCOPE_KEY, initScopeKey);
+          appMemoryStore.setItem(LS_SL_TP_CONFIG_KEY, JSON.stringify(baseConfig));
+          appMemoryStore.setItem(LS_SL_TP_PAIR_SCOPE_KEY, initScopeKey);
         } catch {
           // ignore
         }
@@ -953,8 +954,8 @@ class AutoSignalService {
       this.slTpPairScopeKey = initScopeKey;
 
       try {
-        localStorage.removeItem('masterfx_autosignal_indicator_config_v1');
-        localStorage.removeItem('masterfx_autosignal_indicator_config_v2');
+        appMemoryStore.removeItem('masterfx_autosignal_indicator_config_v1');
+        appMemoryStore.removeItem('masterfx_autosignal_indicator_config_v2');
       } catch {
         // ignore
       }
@@ -963,16 +964,16 @@ class AutoSignalService {
         slTpConfig: this.slTpConfig,
         botRules: this.readLegacyBotRulesFallback(),
       };
-      const savedIndConfig = localStorage.getItem(LS_INDICATOR_CONFIG_KEY);
+      const savedIndConfig = appMemoryStore.getItem(LS_INDICATOR_CONFIG_KEY);
       if (savedIndConfig) {
         const parsedInd = JSON.parse(savedIndConfig) as Partial<AutoSignalIndicatorSettings>;
         const normalized = normalizeIndicatorSettings(parsedInd, legacyIndFallback);
         this.indicatorConfig = normalized;
       } else {
-        const legacyV6 = localStorage.getItem('masterfx_autosignal_indicator_config_v6');
-        const legacyV5 = localStorage.getItem('masterfx_autosignal_indicator_config_v5');
-        const legacyV4 = localStorage.getItem('masterfx_autosignal_indicator_config_v4');
-        const legacyV3 = localStorage.getItem('masterfx_autosignal_indicator_config_v3');
+        const legacyV6 = appMemoryStore.getItem('masterfx_autosignal_indicator_config_v6');
+        const legacyV5 = appMemoryStore.getItem('masterfx_autosignal_indicator_config_v5');
+        const legacyV4 = appMemoryStore.getItem('masterfx_autosignal_indicator_config_v4');
+        const legacyV3 = appMemoryStore.getItem('masterfx_autosignal_indicator_config_v3');
         const legacyRaw = legacyV6 || legacyV5 || legacyV4 || legacyV3;
         if (legacyRaw) {
           const parsedLegacy = JSON.parse(legacyRaw) as Partial<AutoSignalIndicatorSettings>;
@@ -995,11 +996,11 @@ class AutoSignalService {
           }
           this.indicatorConfig = normalized;
           try {
-            localStorage.setItem(LS_INDICATOR_CONFIG_KEY, JSON.stringify(normalized));
-            localStorage.removeItem('masterfx_autosignal_indicator_config_v6');
-            localStorage.removeItem('masterfx_autosignal_indicator_config_v5');
-            localStorage.removeItem('masterfx_autosignal_indicator_config_v4');
-            localStorage.removeItem('masterfx_autosignal_indicator_config_v3');
+            appMemoryStore.setItem(LS_INDICATOR_CONFIG_KEY, JSON.stringify(normalized));
+            appMemoryStore.removeItem('masterfx_autosignal_indicator_config_v6');
+            appMemoryStore.removeItem('masterfx_autosignal_indicator_config_v5');
+            appMemoryStore.removeItem('masterfx_autosignal_indicator_config_v4');
+            appMemoryStore.removeItem('masterfx_autosignal_indicator_config_v3');
           } catch {
             // ignore
           }
@@ -1017,14 +1018,14 @@ class AutoSignalService {
       if (strategySyms.length > 0) {
         this.activeScanSymbolIds = strategySyms;
       }
-      const savedIndEditAtRaw = localStorage.getItem(LS_INDICATOR_EDIT_AT_KEY);
+      const savedIndEditAtRaw = appMemoryStore.getItem(LS_INDICATOR_EDIT_AT_KEY);
       const parsedIndEditAt = savedIndEditAtRaw ? Number(savedIndEditAtRaw) : 0;
       if (Number.isFinite(parsedIndEditAt) && parsedIndEditAt > 0) {
         this.lastLocalIndicatorEditAtMs = Math.round(parsedIndEditAt);
       } else if (this.hasAnyEnabledIndicator(this.indicatorConfig)) {
         this.lastLocalIndicatorEditAtMs = Date.now();
         try {
-          localStorage.setItem(LS_INDICATOR_EDIT_AT_KEY, String(this.lastLocalIndicatorEditAtMs));
+          appMemoryStore.setItem(LS_INDICATOR_EDIT_AT_KEY, String(this.lastLocalIndicatorEditAtMs));
         } catch {
           // ignore
         }
@@ -1042,7 +1043,7 @@ class AutoSignalService {
   private loadSignalsSyncFallback() {
     if (typeof window === 'undefined') return;
     try {
-      const raw = localStorage.getItem(LS_SIGNALS_KEY);
+      const raw = appMemoryStore.getItem(LS_SIGNALS_KEY);
       if (!raw) return;
       const list = JSON.parse(raw);
       if (Array.isArray(list)) {
@@ -1063,28 +1064,8 @@ class AutoSignalService {
   }
 
   private getIdb(): Promise<IDBDatabase | null> {
-    if (typeof window === 'undefined' || !window.indexedDB) {
-      return Promise.resolve(null);
-    }
-    if (!this.idbPromise) {
-      this.idbPromise = new Promise((resolve) => {
-        try {
-          const req = window.indexedDB.open(IDB_NAME, IDB_VERSION);
-          req.onupgradeneeded = (e: any) => {
-            const db: IDBDatabase = e.target.result;
-            if (!db.objectStoreNames.contains(IDB_STORE)) {
-              db.createObjectStore(IDB_STORE, { keyPath: 'id' });
-            }
-          };
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => resolve(null);
-          req.onblocked = () => resolve(null);
-        } catch {
-          resolve(null);
-        }
-      });
-    }
-    return this.idbPromise;
+    // IndexedDB user-data persistence removed; signals live in RAM and sync via /api/user/state to MySQL.
+    return Promise.resolve(null);
   }
 
   private async hydrateFromIndexedDb(): Promise<void> {
@@ -1245,7 +1226,7 @@ class AutoSignalService {
           const all = this.getSortedSignals();
 
           try {
-            localStorage.setItem(LS_SIGNALS_KEY, JSON.stringify(trimSignalsBalanced(all, 450)));
+            appMemoryStore.setItem(LS_SIGNALS_KEY, JSON.stringify(trimSignalsBalanced(all, 450)));
           } catch {
             // ignore quota errors
           }
@@ -1932,7 +1913,7 @@ class AutoSignalService {
         this.cachedActiveScanIdsSnapshot = [...cleanIds];
         if (typeof window !== 'undefined') {
           try {
-            localStorage.setItem(LS_SELECTED_SYMBOLS_KEY, JSON.stringify(cleanIds));
+            appMemoryStore.setItem(LS_SELECTED_SYMBOLS_KEY, JSON.stringify(cleanIds));
           } catch {
             // ignore
           }
@@ -1948,7 +1929,7 @@ class AutoSignalService {
       this.slTpPairScopeKey = activeScopeKey;
       if (typeof window !== 'undefined') {
         try {
-          localStorage.setItem(LS_SL_TP_PAIR_SCOPE_KEY, activeScopeKey);
+          appMemoryStore.setItem(LS_SL_TP_PAIR_SCOPE_KEY, activeScopeKey);
         } catch {
           // ignore
         }
@@ -1979,7 +1960,7 @@ class AutoSignalService {
         this.sortedSignalsCache = null;
         if (typeof window !== 'undefined') {
           try {
-            localStorage.setItem(LS_SL_TP_CONFIG_KEY, JSON.stringify(nextSlTp));
+            appMemoryStore.setItem(LS_SL_TP_CONFIG_KEY, JSON.stringify(nextSlTp));
           } catch {
             // ignore
           }
@@ -2019,7 +2000,7 @@ class AutoSignalService {
           this.cachedActiveScanIdsSnapshot = [...syncedActiveIds];
           if (typeof window !== 'undefined') {
             try {
-              localStorage.setItem(LS_SELECTED_SYMBOLS_KEY, JSON.stringify(syncedActiveIds));
+              appMemoryStore.setItem(LS_SELECTED_SYMBOLS_KEY, JSON.stringify(syncedActiveIds));
             } catch {
               // ignore
             }
@@ -2034,8 +2015,8 @@ class AutoSignalService {
         this.lastLocalIndicatorEditAtMs = syncedEditTs;
         if (typeof window !== 'undefined') {
           try {
-            localStorage.setItem(LS_INDICATOR_CONFIG_KEY, JSON.stringify(nextInd));
-            localStorage.setItem(LS_INDICATOR_EDIT_AT_KEY, String(syncedEditTs));
+            appMemoryStore.setItem(LS_INDICATOR_CONFIG_KEY, JSON.stringify(nextInd));
+            appMemoryStore.setItem(LS_INDICATOR_EDIT_AT_KEY, String(syncedEditTs));
           } catch {
             // ignore
           }
@@ -2498,7 +2479,7 @@ class AutoSignalService {
       this.cachedActiveScanIdsSnapshot = [...nextActiveIds];
       if (typeof window !== 'undefined') {
         try {
-          localStorage.setItem(LS_SELECTED_SYMBOLS_KEY, JSON.stringify(nextActiveIds));
+          appMemoryStore.setItem(LS_SELECTED_SYMBOLS_KEY, JSON.stringify(nextActiveIds));
         } catch {
           // ignore
         }
@@ -2509,8 +2490,8 @@ class AutoSignalService {
     this.lastLocalIndicatorEditAtMs = editNowMs;
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(LS_INDICATOR_CONFIG_KEY, nextFullJson);
-        localStorage.setItem(LS_INDICATOR_EDIT_AT_KEY, String(editNowMs));
+        appMemoryStore.setItem(LS_INDICATOR_CONFIG_KEY, nextFullJson);
+        appMemoryStore.setItem(LS_INDICATOR_EDIT_AT_KEY, String(editNowMs));
       } catch {
         // ignore
       }
@@ -2693,7 +2674,7 @@ class AutoSignalService {
   private readLegacyBotRulesFallback(): Partial<AutoSignalBotExecutionRules> | null {
     if (typeof window === 'undefined') return null;
     try {
-      const raw = localStorage.getItem('mfx_mt_autotrade_config_v1');
+      const raw = appMemoryStore.getItem('mfx_mt_autotrade_config_v1');
       if (!raw) return null;
       const parsed = JSON.parse(raw) as Partial<AutoSignalBotExecutionRules> | null;
       return parsed && typeof parsed === 'object' ? parsed : null;
@@ -2737,7 +2718,7 @@ class AutoSignalService {
     this.slTpPairScopeKey = cleanScopeKey;
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(LS_SL_TP_PAIR_SCOPE_KEY, cleanScopeKey);
+        appMemoryStore.setItem(LS_SL_TP_PAIR_SCOPE_KEY, cleanScopeKey);
       } catch {
         // ignore
       }
@@ -2752,7 +2733,7 @@ class AutoSignalService {
     });
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(LS_SL_TP_PAIR_SCOPE_KEY, this.slTpPairScopeKey);
+        appMemoryStore.setItem(LS_SL_TP_PAIR_SCOPE_KEY, this.slTpPairScopeKey);
       } catch {
         // ignore
       }
@@ -2787,7 +2768,7 @@ class AutoSignalService {
     this.sortedSignalsCache = null;
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(LS_SL_TP_CONFIG_KEY, JSON.stringify(nextConfig));
+        appMemoryStore.setItem(LS_SL_TP_CONFIG_KEY, JSON.stringify(nextConfig));
       } catch {
         // ignore
       }
@@ -3149,7 +3130,7 @@ class AutoSignalService {
     this.cachedActiveScanIdsSnapshot = [...valid];
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(LS_SELECTED_SYMBOLS_KEY, JSON.stringify(valid));
+        appMemoryStore.setItem(LS_SELECTED_SYMBOLS_KEY, JSON.stringify(valid));
       } catch {
         // ignore
       }

@@ -1,3 +1,4 @@
+import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { SymbolInfo, NewsArticleSummary } from '../types';
@@ -61,7 +62,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
   // Region State: defaults to 'all' (Indonesia + Global/US)
   const [newsRegion, setNewsRegion] = useState<NewsRegion>(() => {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('market_news_region_pref');
+      const saved = appMemoryStore.getItem('market_news_region_pref');
       if (saved === 'id' || saved === 'us' || saved === 'all') return saved;
     }
     return 'all';
@@ -70,7 +71,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
   // Display Language: restore saved preference, defaulting to Indonesian
   const [language, setLanguage] = useState<'id' | 'us'>(() => {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('market_news_lang_pref');
+      const saved = appMemoryStore.getItem('market_news_lang_pref');
       if (saved === 'id' || saved === 'us') return saved;
     }
     return 'id';
@@ -79,11 +80,11 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onHydrated = () => {
-      const savedRegion = localStorage.getItem('market_news_region_pref');
+      const savedRegion = appMemoryStore.getItem('market_news_region_pref');
       if (savedRegion === 'id' || savedRegion === 'us' || savedRegion === 'all') {
         setNewsRegion(savedRegion);
       }
-      const savedLang = localStorage.getItem('market_news_lang_pref');
+      const savedLang = appMemoryStore.getItem('market_news_lang_pref');
       if (savedLang === 'id' || savedLang === 'us') {
         setLanguage(savedLang);
       }
@@ -95,7 +96,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
   const handleLanguageChange = useCallback((newLang: 'id' | 'us') => {
     setLanguage(newLang);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('market_news_lang_pref', newLang);
+      appMemoryStore.setItem('market_news_lang_pref', newLang);
     }
   }, []);
 
@@ -126,8 +127,8 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     // Keep article feed language Indonesian so US/Global sources are auto-translated to Indonesian
     setLanguage('id');
     if (typeof window !== 'undefined') {
-      localStorage.setItem('market_news_region_pref', nextRegion);
-      localStorage.setItem('market_news_lang_pref', 'id');
+      appMemoryStore.setItem('market_news_region_pref', nextRegion);
+      appMemoryStore.setItem('market_news_lang_pref', 'id');
     }
     const cached = newsPreloader.getHeadlines(currentSymbol.code, nextRegion);
     if (cached && cached.length > 0) {

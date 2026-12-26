@@ -1,3 +1,4 @@
+import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
@@ -184,7 +185,7 @@ function hexToRgba(hex: string, alpha: number): string {
 
 function loadCustomSwatches(): string[] {
   try {
-    const raw = localStorage.getItem(CUSTOM_SWATCHES_STORAGE_KEY);
+    const raw = appMemoryStore.getItem(CUSTOM_SWATCHES_STORAGE_KEY);
     if (!raw) return DEFAULT_CUSTOM_SWATCHES;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
@@ -200,7 +201,7 @@ function loadCustomSwatches(): string[] {
 
 function saveCustomSwatches(list: string[]): void {
   try {
-    localStorage.setItem(CUSTOM_SWATCHES_STORAGE_KEY, JSON.stringify(list.slice(0, 29)));
+    appMemoryStore.setItem(CUSTOM_SWATCHES_STORAGE_KEY, JSON.stringify(list.slice(0, 29)));
   } catch {
     // ignore storage errors
   }

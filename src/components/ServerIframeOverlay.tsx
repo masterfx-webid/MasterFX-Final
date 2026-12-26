@@ -1,3 +1,4 @@
+import { appMemoryStore, sessionMemoryStore } from '../services/appMemoryStore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
@@ -375,7 +376,7 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
         const storageKind: 'local' | 'session' =
           data.storage === 'session' ? 'session' : 'local';
         const storageObj =
-          storageKind === 'session' ? window.sessionStorage : window.localStorage;
+          storageKind === 'session' ? sessionMemoryStore : appMemoryStore;
         try {
           let nextRelayValue: string | null = null;
           let changed = false;

@@ -43,6 +43,7 @@ const BLOCKED_KEY_PREFIXES = [
   'biquote_',
   'mfx_host_bridge',
   'masterfx_server_iframe_',
+  'masterfx_candles_',
 ];
 
 // Lower priority = synced & preserved FIRST when enforcing total byte budget
@@ -75,7 +76,13 @@ function getStateKeyPriority(key: string): number {
     key === 'mfx_user_id_v1' ||
     key === 'masterfx_journal_session' ||
     key === 'masterfx_journal_auth_v1' ||
-    key === 'masterfx_journal_saved_accounts'
+    key === 'masterfx_journal_saved_accounts' ||
+    key === 'masterfx_mt5_session_v1' ||
+    key === 'masterfx_mt5_auth_v1' ||
+    key === 'masterfx_mt5_saved_accounts_v1' ||
+    key === 'masterfx_ai_saved_accounts_v1' ||
+    key === 'mfx_vps_user_id_v1' ||
+    key === 'masterfx_community_active_tab_v1'
   ) {
     return 0; // Critical settings & account connections
   }

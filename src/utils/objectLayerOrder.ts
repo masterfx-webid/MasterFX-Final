@@ -1,3 +1,4 @@
+import { appMemoryStore } from '../services/appMemoryStore';
 import { SmcMtfSettings } from '../types';
 import { isChartMtfIndicatorActive } from './chartTimeframeUtils';
 
@@ -317,7 +318,7 @@ export function toGroupNodeId(groupId: string): string {
 export function loadDrawingGroups(symbolId: string): DrawingLayerGroup[] {
   if (typeof window === 'undefined' || !symbolId) return [];
   try {
-    const raw = localStorage.getItem(`masterfx_pen_groups_${symbolId}`);
+    const raw = appMemoryStore.getItem(`masterfx_pen_groups_${symbolId}`);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -337,9 +338,9 @@ export function saveDrawingGroups(symbolId: string, groups: DrawingLayerGroup[])
   if (typeof window === 'undefined' || !symbolId) return;
   try {
     if (groups.length === 0) {
-      localStorage.removeItem(`masterfx_pen_groups_${symbolId}`);
+      appMemoryStore.removeItem(`masterfx_pen_groups_${symbolId}`);
     } else {
-      localStorage.setItem(`masterfx_pen_groups_${symbolId}`, JSON.stringify(groups));
+      appMemoryStore.setItem(`masterfx_pen_groups_${symbolId}`, JSON.stringify(groups));
     }
   } catch {
     // ignore storage quota errors

@@ -1,3 +1,4 @@
+import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import Hls from 'hls.js';
 import { SymbolInfo } from '../types';
@@ -106,7 +107,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
   const [currentChannel, setCurrentChannel] = useState<TvChannelItem>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const savedId = localStorage.getItem('masterfx_tv_active_channel_id');
+        const savedId = appMemoryStore.getItem('masterfx_tv_active_channel_id');
         if (savedId) {
           const found = findTvChannelById(savedId);
           if (found) return found;
@@ -312,7 +313,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
     setCurrentChannel(ch);
     currentChannelRef.current = ch;
     try {
-      localStorage.setItem('masterfx_tv_active_channel_id', ch.id);
+      appMemoryStore.setItem('masterfx_tv_active_channel_id', ch.id);
     } catch {
       // ignore
     }
