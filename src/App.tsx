@@ -3998,7 +3998,7 @@ export default function App() {
           isGenuineStreamTick &&
           (isCurrentTickBar || priceChanged) &&
           (priceChanged || isNewCandle || !meta?.fromSnapshot) &&
-          tickNowMs - lastLiveTickStateSyncRef.current >= 50
+          tickNowMs - lastLiveTickStateSyncRef.current >= 0
         ) {
           lastLiveTickStateSyncRef.current = tickNowMs;
           setLastLiveTickAtMs(tickNowMs);
@@ -4142,7 +4142,7 @@ export default function App() {
           livePriceSymbolIdRef.current = activeSym.id;
           setLivePriceSymbolId(activeSym.id);
           const batchNowMs = Date.now();
-          if (priceChanged && batchNowMs - lastLiveTickStateSyncRef.current >= 50) {
+          if (priceChanged && batchNowMs - lastLiveTickStateSyncRef.current >= 0) {
             lastLiveTickStateSyncRef.current = batchNowMs;
             setLastLiveTickAtMs(batchNowMs);
           }
@@ -4537,7 +4537,7 @@ export default function App() {
       const isCurrentVpsBar = normalizedLive.time + activeGran > Math.floor(vpsTickNowMs / 1000) - 15;
       if (
         (isCurrentVpsBar || priceChanged) &&
-        vpsTickNowMs - lastLiveTickStateSyncRef.current >= 50
+        vpsTickNowMs - lastLiveTickStateSyncRef.current >= 0
       ) {
         lastLiveTickStateSyncRef.current = vpsTickNowMs;
         setLastLiveTickAtMs(vpsTickNowMs);
@@ -5240,7 +5240,7 @@ export default function App() {
       }
 
       const vpsBrokerStale =
-        !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
+        !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 250;
       if (
         vpsBrokerStale &&
         (tradingModeRef.current === 'metatrader' || curSym.isBrokerLive) &&
@@ -5348,7 +5348,7 @@ export default function App() {
       if (
         journalService.isQuoteStreamHealthy() &&
         lastTickAt > 0 &&
-        Date.now() - lastTickAt < 800
+        Date.now() - lastTickAt < 300
       ) {
         return;
       }
@@ -5405,7 +5405,7 @@ export default function App() {
         }
 
         const vpsBrokerStale =
-          !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
+          !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 250;
         if (
           vpsBrokerStale &&
           (tradingModeRef.current === 'metatrader' || curSym.isBrokerLive) &&
@@ -5440,8 +5440,8 @@ export default function App() {
       }
     };
 
-    const initialTimer = window.setTimeout(pollQuotesFallback, 50);
-    const intervalMs = isPairPageOpen ? 600 : 300;
+    const initialTimer = window.setTimeout(pollQuotesFallback, 0);
+    const intervalMs = isPairPageOpen ? 400 : 150;
     const timer = window.setInterval(pollQuotesFallback, intervalMs);
     return () => {
       isCancelled = true;

@@ -202,11 +202,11 @@ export class VpsMarketDataEngine extends EventEmitter {
 
     this.pollTimer = setInterval(() => {
       void this.pollStaleTvPrices();
-    }, 500);
+    }, 250);
 
     this.brokerPollTimer = setInterval(() => {
       void this.pollWatchedBrokerQuotes();
-    }, 250);
+    }, 100);
 
     this.xauusdMaintenanceTimer = setInterval(() => {
       this.syncPersistentBrokerSubscriptions();
@@ -1651,7 +1651,7 @@ export class VpsMarketDataEngine extends EventEmitter {
           const diag = mrpcStreamManager.getStreamDiagnostics(sessionId);
           const nowMs = Date.now();
           const nowSec = Math.floor(nowMs / 1000);
-          const staleThresholdMs = diag?.upstreamOpen ? 2_000 : 500;
+          const staleThresholdMs = diag?.upstreamOpen ? 450 : 120;
           const staleSymbols = symbols.filter((sym) => {
             const latest = this.brokerLatestTicks.get(`${uid}::${sym}`);
             const ageMs = latest ? nowMs - latest.updatedAtMs : Infinity;

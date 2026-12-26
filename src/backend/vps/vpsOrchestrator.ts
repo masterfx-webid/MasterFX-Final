@@ -351,25 +351,11 @@ export class VpsOrchestrator {
       ? { ...evt, isNewCandle: combinedIsNewCandle }
       : evt;
 
-    const nowMs = Date.now();
-    const elapsedSinceLastFlush = nowMs - client.lastTickFlushAtMs;
-
-    if (combinedIsNewCandle || (!client.tickFlushTimer && elapsedSinceLastFlush >= 8)) {
-      if (client.tickFlushTimer) {
-        clearTimeout(client.tickFlushTimer);
-        client.tickFlushTimer = null;
-      }
-      this.flushTickToClient(client);
-      return;
+    if (client.tickFlushTimer) {
+      clearTimeout(client.tickFlushTimer);
+      client.tickFlushTimer = null;
     }
-
-    if (!client.tickFlushTimer) {
-      const waitMs = Math.max(2, 8 - elapsedSinceLastFlush);
-      client.tickFlushTimer = setTimeout(() => {
-        client.tickFlushTimer = null;
-        this.flushTickToClient(client);
-      }, waitMs);
-    }
+    this.flushTickToClient(client);
   }
 
   private flushTickToClient(client: WsClientSession) {
