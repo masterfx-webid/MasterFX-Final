@@ -1,12 +1,12 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
 import {
-  MYSQL_SCHEMA_SQL,
+  POSTGRES_SCHEMA_SQL,
   getDatabaseStatus,
-  runMysqlOperation,
-  syncMysqlSchemaNow,
-  testMysqlConnection,
-} from '../db/mysqlClient';
+  runPostgresOperation,
+  syncPostgresSchemaNow,
+  testPostgresConnection,
+} from '../db/postgresClient';
 import {
   countAdmins,
   createAnnouncement,
@@ -96,19 +96,19 @@ export async function handleAdminOverview(req: Request, env?: Env): Promise<Resp
       listAuditLogs(env, { limit: 12 }),
       listActiveSessions(env),
       listAnnouncements(env, true),
-      runMysqlOperation(env, async (pool) => {
+      runPostgresOperation(env, async (pool) => {
         const [[totals], [roleRows], [audCntRows]] = await Promise.all([
           pool.query(`
             SELECT
-              COUNT(*) AS total,
-              SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_cnt,
-              SUM(CASE WHEN status = 'suspended' THEN 1 ELSE 0 END) AS suspended_cnt,
-              SUM(CASE WHEN status = 'banned' THEN 1 ELSE 0 END) AS banned_cnt,
-              SUM(CASE WHEN created_at >= DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS new_7d
+              COUNT(*)::int AS total,
+              SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END)::int AS active_cnt,
+              SUM(CASE WHEN status = 'suspended' THEN 1 ELSE 0 END)::int AS suspended_cnt,
+              SUM(CASE WHEN status = 'banned' THEN 1 ELSE 0 END)::int AS banned_cnt,
+              SUM(CASE WHEN created_at >= (CURRENT_TIMESTAMP - INTERVAL '7 days') THEN 1 ELSE 0 END)::int AS new_7d
             FROM mfx_users
           `),
-          pool.query(`SELECT role, COUNT(*) AS cnt FROM mfx_users GROUP BY role`),
-          pool.query(`SELECT COUNT(*) AS cnt FROM mfx_audit_logs`),
+          pool.query(`SELECT role, COUNT(*)::int AS cnt FROM mfx_users GROUP BY role`),
+          pool.query(`SELECT COUNT(*)::int AS cnt FROM mfx_audit_logs`),
         ]);
         return { totals, roleRows, audCntRows };
       }),
@@ -126,7 +126,7 @@ export async function handleAdminOverview(req: Request, env?: Env): Promise<Resp
     let newUsers7d = 0;
     let auditLogsCount = recentLogs.length;
 
-    if (aggResult.usedMysql) {
+    if (aggResult.usedPostgres) {
       const { totals, roleRows, audCntRows } = aggResult.value;
       const t = Array.isArray(totals) && totals[0] ? (totals[0] as any) : {};
       totalUsers = Number(t.total || 0);
@@ -560,7 +560,7 @@ export async function handleAdminDatabaseTest(req: Request, env?: Env): Promise<
   const gate = await requireAdmin(req, env, true);
   if (gate instanceof Response) return gate;
 
-  const status = await testMysqlConnection(env);
+  const status = await testPostgresConnection(env);
   await logAudit(env, {
     actorUserId: gate.user.id,
     actorEmail: gate.user.email,
@@ -577,7 +577,7 @@ export async function handleAdminDatabaseSync(req: Request, env?: Env): Promise<
   const gate = await requireAdmin(req, env, true);
   if (gate instanceof Response) return gate;
 
-  const result = await syncMysqlSchemaNow(env);
+  const result = await syncPostgresSchemaNow(env);
   await logAudit(env, {
     actorUserId: gate.user.id,
     actorEmail: gate.user.email,
@@ -594,5 +594,5 @@ export async function handleAdminDatabaseSchemaSql(req: Request, env?: Env): Pro
   const gate = await requireAdmin(req, env);
   if (gate instanceof Response) return gate;
 
-  return adminJson(req, { status: 'success', data: { sql: MYSQL_SCHEMA_SQL } });
+  return adminJson(req, { status: 'success', data: { sql: POSTGRES_SCHEMA_SQL } });
 }

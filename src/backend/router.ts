@@ -5,7 +5,7 @@ import {
   jsonResponse,
   errorResponse,
 } from './utils';
-import { isMysqlUnavailableError, isTransientMysqlError, runWithMysqlRequestScope } from './db/mysqlClient';
+import { isPostgresUnavailableError, isTransientPostgresError, runWithPostgresRequestScope } from './db/postgresClient';
 
 import {
   handleBiquoteOhlc,
@@ -197,15 +197,15 @@ import {
 } from './routes/admin';
 
 export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionContext): Promise<Response> {
-  return runWithMysqlRequestScope(ctx, async () => {
+  return runWithPostgresRequestScope(ctx, async () => {
     try {
       return await routeRequestInner(req, env, ctx);
     } catch (err) {
-      if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
         return new Response(
           JSON.stringify({
             status: 'error',
-            code: 'MYSQL_UNAVAILABLE',
+            code: 'POSTGRES_UNAVAILABLE',
             message: 'Permintaan belum dapat diproses. Silakan coba lagi.',
           }),
           {
@@ -302,11 +302,11 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleBridgeExchange(req, env);
   }
 
-  // Per-User Cloud App State Sync (Encrypted in Mantahost MySQL mfx_user_state)
+  // Per-User Cloud App State Sync (Encrypted in PostgreSQL mfx_user_state)
   if (pathname === '/api/user/state' && method === 'GET') {
     return handleGetUserState(req, env);
   }
-  // Per-User Saved MetaTrader Accounts (Dedicated MySQL table mfx_metatrader_accounts)
+  // Per-User Saved MetaTrader Accounts (Dedicated PostgreSQL table mfx_metatrader_accounts)
   if (pathname === '/api/journal/accounts' && method === 'GET') {
     return handleListMtAccounts(req, env);
   }
@@ -407,7 +407,7 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleAdminUpdatePayqrisSupport(req, env, invoiceId);
   }
 
-  // MasterFX Official Social Links Management (MySQL MantaHost mfx_social_links)
+  // MasterFX Official Social Links Management (PostgreSQL mfx_social_links)
   if (pathname === '/api/social-links' && method === 'GET') {
     return handleGetSocialLinks(req, env);
   }
@@ -503,7 +503,7 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleJournalProbeAccess(req, url, env);
   }
 
-  // MasterFX Connected VPS Accounts (MySQL Single Source of Truth)
+  // MasterFX Connected VPS Accounts (PostgreSQL Single Source of Truth)
   if (pathname === '/api/vps/accounts' && method === 'GET') {
     return handleListVpsAccounts(req, env);
   }

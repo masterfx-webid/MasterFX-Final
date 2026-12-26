@@ -17,7 +17,7 @@ import {
   isTrustedMutationRequest,
   logAudit,
 } from '../services/authService';
-import { MysqlUnavailableError, runMysqlOperation } from '../db/mysqlClient';
+import { PostgresUnavailableError, runPostgresOperation } from '../db/postgresClient';
 import { isFullAdminRole } from '../../types/auth';
 
 const PAYQRIS_ORIGIN = 'https://payqris.id';
@@ -631,11 +631,11 @@ async function ensureLedgerLoaded(env?: Env): Promise<void> {
     return;
   }
 
-  let loadedFromMysql = false;
+  let loadedFromPostgres = false;
   try {
-    const dbRes = await runMysqlOperation(env, async (pool) => {
+    const dbRes = await runPostgresOperation(env, async (pool) => {
       const [rows] = await pool.query(
-        `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+        `SELECT setting_value FROM mfx_app_settings WHERE setting_key = $1 LIMIT 1`,
         [PAYQRIS_DB_KEY]
       );
       if (Array.isArray(rows) && rows[0]) {
@@ -645,15 +645,15 @@ async function ensureLedgerLoaded(env?: Env): Promise<void> {
       }
       return null;
     });
-    if (dbRes.usedMysql) {
-      loadedFromMysql = true;
+    if (dbRes.usedPostgres) {
+      loadedFromPostgres = true;
       mergeLedgerStateIntoMemory(dbRes.value);
     }
   } catch {
     // Do not permanently latch if DB read fails transiently
   }
 
-  if (!loadedFromMysql) {
+  if (!loadedFromPostgres) {
     try {
       const kv = getPayqrisKv(env);
       if (kv && typeof kv.get === 'function') {
@@ -680,7 +680,7 @@ async function ensureLedgerLoaded(env?: Env): Promise<void> {
     }
   }
 
-  if (loadedFromMysql || !ledgerLoadedFromStorage) {
+  if (loadedFromPostgres || !ledgerLoadedFromStorage) {
     ledgerLoadedFromStorage = true;
     ledgerLoadedAtMs = Date.now();
   } else {
@@ -694,19 +694,21 @@ async function persistLedger(env?: Env): Promise<void> {
   ledgerLoadedAtMs = Date.now();
 
   ledgerWriteQueue = ledgerWriteQueue.then(async () => {
-    const op = await runMysqlOperation(
+    const op = await runPostgresOperation(
       env,
       (pool) =>
         pool.query(
           `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-           VALUES (?, ?, NULL, UTC_TIMESTAMP(3))
-           ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = UTC_TIMESTAMP(3)`,
+           VALUES ($1, $2::jsonb, NULL, CURRENT_TIMESTAMP)
+           ON CONFLICT (setting_key) DO UPDATE SET
+             setting_value = EXCLUDED.setting_value,
+             updated_at = CURRENT_TIMESTAMP`,
           [PAYQRIS_DB_KEY, snapshot]
         ),
       { maxRetries: 2 }
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
+    if (!op.usedPostgres) {
+      throw new PostgresUnavailableError(undefined, true);
     }
   });
 

@@ -1,6 +1,6 @@
 import { getAuthMemoryToken } from './authService';
 import { appMemoryStore, sessionMemoryStore } from './appMemoryStore';
-import { migrateLegacyBrowserStorageToMysql } from './legacyStorageMigration';
+import { migrateLegacyBrowserStorageToPostgres } from './legacyStorageMigration';
 import {
   isRunningInHostBridgeIframe,
   subscribeBridgeFlushRequest,
@@ -17,7 +17,7 @@ const RETRY_MAX_MS = 5_000;
 const MAX_SINGLE_VALUE_BYTES = 1_000_000;
 const MAX_TOTAL_STATE_BYTES = 3_400_000;
 
-// Non-prefix user preference/setting keys that persist per account in MySQL MantaHost
+// Non-prefix user preference/setting keys that persist per account in PostgreSQL
 const EXACT_ALLOWED_KEYS = new Set<string>([
   'smc_mtf_settings',
   'market_news_lang_pref',
@@ -471,11 +471,11 @@ export async function flushDirtyUserState(options?: {
 
 export async function hydrateUserStateForLogin(userId: string): Promise<{
   hydratedCount: number;
-  dbEngine: 'mysql';
+  dbEngine: 'postgres';
   syncError?: string | null;
 }> {
   if (typeof window === 'undefined' || !userId) {
-    return { hydratedCount: 0, dbEngine: 'mysql', syncError: null };
+    return { hydratedCount: 0, dbEngine: 'postgres', syncError: null };
   }
 
   installStoreSubscription();
@@ -549,10 +549,10 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
     serverDecryptBlocked = !allowRecoveryWrite;
     emitSyncError('Sinkronisasi akun tertunda sementara.');
   } else if (fetchedOk) {
-    // One-time safe migration of any legacy browser keys to MySQL MantaHost
-    const migration = await migrateLegacyBrowserStorageToMysql();
+    // One-time safe migration of any legacy browser keys to PostgreSQL
+    const migration = await migrateLegacyBrowserStorageToPostgres();
     if (migration.migratedCount > 0) {
-      // Re-fetch merged state from MySQL MantaHost so RAM reflects exact DB truth
+      // Re-fetch merged state from PostgreSQL so RAM reflects exact DB truth
       try {
         const refreshed = await fetch('/api/user/state', {
           method: 'GET',
@@ -611,7 +611,7 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
         detail: {
           userId,
           hydratedCount,
-          dbEngine: 'mysql',
+          dbEngine: 'postgres',
           switchedUser: switchingUser,
           syncError: lastSyncError,
         },
@@ -621,7 +621,7 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
     // ignore
   }
 
-  return { hydratedCount, dbEngine: 'mysql', syncError: lastSyncError };
+  return { hydratedCount, dbEngine: 'postgres', syncError: lastSyncError };
 }
 
 function skSafe(key: string): string {

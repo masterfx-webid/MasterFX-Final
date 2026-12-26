@@ -92,7 +92,7 @@ class VpsAutoTradeService {
   private lastAutoEnabledState: boolean | null = null;
   private error: string | null = null;
   private lastVpsDbError: string | null = null;
-  private mysqlSyncInFlight: Promise<void> | null = null;
+  private dbSyncInFlight: Promise<void> | null = null;
 
   private listeners: Set<VpsListener> = new Set();
   private noticeListeners: Set<VpsNoticeListener> = new Set();
@@ -203,7 +203,7 @@ class VpsAutoTradeService {
     throw lastErr instanceof Error ? lastErr : new Error('Permintaan belum dapat diproses.');
   }
 
-  private async persistVpsAccountToMysql(
+  private async persistVpsAccountToDb(
     profile: SavedVpsProfile,
     isActive: boolean
   ): Promise<void> {
@@ -229,7 +229,7 @@ class VpsAutoTradeService {
     }
   }
 
-  private async setActiveVpsAccountInMysql(profileId: string | null): Promise<void> {
+  private async setActiveVpsAccountInDb(profileId: string | null): Promise<void> {
     if (typeof window === 'undefined') return;
     try {
       await this.fetchVpsAccountApiWithRetry('/api/vps/accounts/active', {
@@ -245,7 +245,7 @@ class VpsAutoTradeService {
     }
   }
 
-  private async deleteVpsAccountFromMysql(profileId: string): Promise<void> {
+  private async deleteVpsAccountFromDb(profileId: string): Promise<void> {
     if (typeof window === 'undefined' || !profileId) return;
     try {
       await this.fetchVpsAccountApiWithRetry(`/api/vps/accounts/${encodeURIComponent(profileId)}`, {
@@ -260,9 +260,9 @@ class VpsAutoTradeService {
     }
   }
 
-  public syncSavedProfilesFromMysql(): Promise<void> {
+  public syncSavedProfilesFromDb(): Promise<void> {
     if (typeof window === 'undefined') return Promise.resolve();
-    if (this.mysqlSyncInFlight) return this.mysqlSyncInFlight;
+    if (this.dbSyncInFlight) return this.dbSyncInFlight;
     const task = (async () => {
       try {
         const res = await this.fetchVpsAccountApiWithRetry('/api/vps/accounts', {
@@ -286,7 +286,7 @@ class VpsAutoTradeService {
             : null;
         this.lastVpsDbError = null;
 
-        // If dedicated MySQL table is empty while hydrated userState still holds VPS profiles, migrate once!
+        // If dedicated PostgreSQL table is empty while hydrated userState still holds VPS profiles, migrate once!
         if (dbProfiles.length === 0 && this.savedProfiles.length > 0) {
           const activeId = this.profile
             ? this.getSavedProfileId(this.profile.host, this.profile.agentPort)
@@ -321,7 +321,7 @@ class VpsAutoTradeService {
           if (!p.agentToken && localMatch?.agentToken) {
             const healed: SavedVpsProfile = { ...p, agentToken: localMatch.agentToken };
             mergedById.set(p.id, healed);
-            void this.persistVpsAccountToMysql(
+            void this.persistVpsAccountToDb(
               healed,
               Boolean(
                 this.profile &&
@@ -335,7 +335,7 @@ class VpsAutoTradeService {
         for (const localP of this.savedProfiles) {
           if (!mergedById.has(localP.id)) {
             mergedById.set(localP.id, localP);
-            void this.persistVpsAccountToMysql(
+            void this.persistVpsAccountToDb(
               localP,
               Boolean(
                 this.profile &&
@@ -434,10 +434,10 @@ class VpsAutoTradeService {
           err?.message || 'Tidak dapat terhubung ke server untuk memuat akun VPS.';
       }
     })();
-    this.mysqlSyncInFlight = task;
+    this.dbSyncInFlight = task;
     return task.finally(() => {
-      if (this.mysqlSyncInFlight === task) {
-        this.mysqlSyncInFlight = null;
+      if (this.dbSyncInFlight === task) {
+        this.dbSyncInFlight = null;
       }
     });
   }
@@ -465,7 +465,7 @@ class VpsAutoTradeService {
     }
     this.emit();
     if (typeof window !== 'undefined') {
-      void this.syncSavedProfilesFromMysql();
+      void this.syncSavedProfilesFromDb();
       void this.refreshStatus(true);
     }
   }
@@ -1357,14 +1357,14 @@ class VpsAutoTradeService {
       this.profile &&
         this.getSavedProfileId(this.profile.host, this.profile.agentPort) === merged.id
     );
-    void this.persistVpsAccountToMysql(merged, isActive);
+    void this.persistVpsAccountToDb(merged, isActive);
     flushCriticalUserState();
   }
 
   public removeSavedProfile(id: string): void {
     this.savedProfiles = this.savedProfiles.filter((item) => item.id !== id);
     this.persistSavedProfiles();
-    void this.deleteVpsAccountFromMysql(id);
+    void this.deleteVpsAccountFromDb(id);
     flushCriticalUserState();
     this.emit();
   }
@@ -2722,7 +2722,7 @@ class VpsAutoTradeService {
     this.pendingUserConfigDirty = false;
     this.lastKnownVpsConfigUpdatedAtMs = 0;
     this.saveProfile();
-    void this.setActiveVpsAccountInMysql(null);
+    void this.setActiveVpsAccountInDb(null);
     flushCriticalUserState();
     vpsStreamService.notifyRemoteProfileChanged(null);
     this.emit();

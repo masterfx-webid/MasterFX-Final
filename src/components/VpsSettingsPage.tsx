@@ -416,7 +416,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
       setUsername(prof.username || 'root');
       setAgentPort(String(prof.agentPort || 3847));
     }
-    void vpsAutoTradeService.syncSavedProfilesFromMysql();
+    void vpsAutoTradeService.syncSavedProfilesFromDb();
     void vpsAutoTradeService.refreshStatus(true);
     const unsubMt = journalService.subscribeState(() => {
       setMtState({

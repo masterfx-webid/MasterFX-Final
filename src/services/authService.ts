@@ -118,7 +118,7 @@ export const authApi = {
   async getStatus(): Promise<{
     needsAdminSetup: boolean;
     allowRegistration: boolean;
-    dbEngine: 'mysql';
+    dbEngine: 'postgres';
     dbError?: string | null;
     dbConnected: boolean;
     authenticated: boolean;

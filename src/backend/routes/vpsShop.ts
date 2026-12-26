@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Env } from '../types';
 import { corsHeadersForRequest, getNodeBuiltin, isNodeRuntime } from '../utils';
-import { MysqlUnavailableError, runMysqlOperation } from '../db/mysqlClient';
+import { PostgresUnavailableError, runPostgresOperation } from '../db/postgresClient';
 import { getAuthenticatedUserDetailed, getClientIp, isTrustedMutationRequest, logAudit } from '../services/authService';
 import { isAdminRole, isFullAdminRole, type AuthUser } from '../../types/auth';
 import { handleVpsProvision } from './vps';
@@ -132,7 +132,7 @@ let memoryState: VpsShopPersistedState = {
   orders: [],
 };
 let configLoadedAtMs = 0;
-let mysqlOrdersTableReady = false;
+let pgOrdersTableReady = false;
 let legacyMigrationDone = false;
 let legacyMigrationPromise: Promise<void> | null = null;
 let fallbackWriteQueue: Promise<void> = Promise.resolve();
@@ -266,11 +266,11 @@ async function ensurePersistentEncKey(env?: Env): Promise<Buffer | null> {
   const task = (async (): Promise<Buffer | null> => {
     const kv = getVpsShopKv(env);
 
-    // 1. Try reading existing key from MySQL (authoritative shared store across isolates)
+    // 1. Try reading existing key from PostgreSQL (authoritative shared store across isolates)
     try {
-      const readRes = await runMysqlOperation(env, async (pool) => {
+      const readRes = await runPostgresOperation(env, async (pool) => {
         const [rows] = await pool.query(
-          `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+          `SELECT setting_value FROM mfx_app_settings WHERE setting_key = $1 LIMIT 1`,
           [ENC_KEY_DB_KEY]
         );
         if (Array.isArray(rows) && rows[0]) {
@@ -278,7 +278,7 @@ async function ensurePersistentEncKey(env?: Env): Promise<Buffer | null> {
         }
         return null;
       });
-      if (readRes.usedMysql && readRes.value) {
+      if (readRes.usedPostgres && readRes.value) {
         persistedMasterKey = readRes.value;
         return persistedMasterKey;
       }
@@ -319,16 +319,17 @@ async function ensurePersistentEncKey(env?: Env): Promise<Buffer | null> {
       createdAt: new Date().toISOString(),
     });
 
-    // 4. Persist atomically into MySQL with INSERT IGNORE so concurrent isolates converge on one key
+    // 4. Persist atomically into PostgreSQL with ON CONFLICT DO NOTHING so concurrent isolates converge on one key
     try {
-      const writeRes = await runMysqlOperation(env, async (pool) => {
+      const writeRes = await runPostgresOperation(env, async (pool) => {
         await pool.query(
-          `INSERT IGNORE INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-           VALUES (?, ?, 'system', UTC_TIMESTAMP(3))`,
+          `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+           VALUES ($1, $2::jsonb, 'system', CURRENT_TIMESTAMP)
+           ON CONFLICT (setting_key) DO NOTHING`,
           [ENC_KEY_DB_KEY, jsonPayload]
         );
         const [rows] = await pool.query(
-          `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+          `SELECT setting_value FROM mfx_app_settings WHERE setting_key = $1 LIMIT 1`,
           [ENC_KEY_DB_KEY]
         );
         if (Array.isArray(rows) && rows[0]) {
@@ -336,7 +337,7 @@ async function ensurePersistentEncKey(env?: Env): Promise<Buffer | null> {
         }
         return null;
       });
-      if (writeRes.usedMysql && writeRes.value) {
+      if (writeRes.usedPostgres && writeRes.value) {
         persistedMasterKey = writeRes.value;
         if (kv) {
           await kv.put(ENC_KEY_KV_KEY, writeRes.value.toString('base64')).catch(() => {});
@@ -605,19 +606,15 @@ const VPS_ORDERS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS mfx_vps_shop_orders (
   vps_name VARCHAR(64) NOT NULL,
   plan_key VARCHAR(40) NOT NULL,
   payqris_invoice_id VARCHAR(128) NULL,
-  order_json LONGTEXT NOT NULL,
-  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-  KEY idx_mfx_vps_orders_user_created (user_id, created_at),
-  KEY idx_mfx_vps_orders_status (status),
-  KEY idx_mfx_vps_orders_vps_name (vps_name),
-  KEY idx_mfx_vps_orders_invoice (payqris_invoice_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
+  order_json TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`;
 
-function toMysqlDatetime(iso: string | null | undefined): string {
+function toPgTimestamp(iso: string | null | undefined): string {
   const parsed = iso ? Date.parse(iso) : NaN;
   const d = Number.isFinite(parsed) ? new Date(parsed) : new Date();
-  return d.toISOString().slice(0, 23).replace('T', ' ');
+  return d.toISOString();
 }
 
 function parseStoredOrder(raw: unknown): StoredVpsShopOrder | null {
@@ -657,7 +654,7 @@ async function readFallbackFileState(): Promise<VpsShopPersistedState | null> {
 }
 
 async function writeFallbackFileState(): Promise<void> {
-  // Permanent local JSON fallback disabled — MySQL MantaHost is the single source of truth.
+  // Permanent local JSON fallback disabled — PostgreSQL is the single source of truth.
   return;
   if (!isNodeRuntime()) return;
   const snapshot: VpsShopPersistedState = {
@@ -684,9 +681,13 @@ async function writeFallbackFileState(): Promise<void> {
 }
 
 async function ensureOrdersTableAndMigrate(pool: any): Promise<void> {
-  if (!mysqlOrdersTableReady) {
+  if (!pgOrdersTableReady) {
     await pool.query(VPS_ORDERS_TABLE_SQL);
-    mysqlOrdersTableReady = true;
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_mfx_vps_orders_user_created ON mfx_vps_shop_orders (user_id, created_at)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_mfx_vps_orders_status ON mfx_vps_shop_orders (status)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_mfx_vps_orders_vps_name ON mfx_vps_shop_orders (vps_name)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_mfx_vps_orders_invoice ON mfx_vps_shop_orders (payqris_invoice_id)`);
+    pgOrdersTableReady = true;
   }
   if (legacyMigrationDone) return;
   if (legacyMigrationPromise) {
@@ -700,7 +701,7 @@ async function ensureOrdersTableAndMigrate(pool: any): Promise<void> {
     // 1. Read legacy single-blob JSON from mfx_app_settings (vps_shop_state_v1)
     try {
       const [rows] = await pool.query(
-        `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+        `SELECT setting_value FROM mfx_app_settings WHERE setting_key = $1 LIMIT 1`,
         [LEGACY_SETTINGS_DB_KEY]
       );
       if (Array.isArray(rows) && rows[0]) {
@@ -737,8 +738,9 @@ async function ensureOrdersTableAndMigrate(pool: any): Promise<void> {
     if (legacyConfig) {
       try {
         await pool.query(
-          `INSERT IGNORE INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-           VALUES (?, ?, ?, UTC_TIMESTAMP(3))`,
+          `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
+           VALUES ($1, $2::jsonb, $3, CURRENT_TIMESTAMP)
+           ON CONFLICT (setting_key) DO NOTHING`,
           [CONFIG_DB_KEY, JSON.stringify(legacyConfig), null]
         );
       } catch {
@@ -746,16 +748,17 @@ async function ensureOrdersTableAndMigrate(pool: any): Promise<void> {
       }
     }
 
-    // 4. Insert legacy orders safely with INSERT IGNORE (never overwrites newer DB rows)
+    // 4. Insert legacy orders safely with ON CONFLICT DO NOTHING (never overwrites newer DB rows)
     const seenIds = new Set<string>();
     for (const order of legacyOrders) {
       if (seenIds.has(order.id)) continue;
       seenIds.add(order.id);
       try {
         await pool.query(
-          `INSERT IGNORE INTO mfx_vps_shop_orders
+          `INSERT INTO mfx_vps_shop_orders
              (id, user_id, user_email, user_name, status, vps_name, plan_key, payqris_invoice_id, order_json, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz)
+           ON CONFLICT (id) DO NOTHING`,
           [
             order.id,
             order.userId,
@@ -766,8 +769,8 @@ async function ensureOrdersTableAndMigrate(pool: any): Promise<void> {
             String(order.planKey || '').slice(0, 40),
             order.payqrisInvoiceId ? String(order.payqrisInvoiceId).slice(0, 128) : null,
             JSON.stringify(order),
-            toMysqlDatetime(order.createdAt),
-            toMysqlDatetime(order.updatedAt || order.createdAt),
+            toPgTimestamp(order.createdAt),
+            toPgTimestamp(order.updatedAt || order.createdAt),
           ]
         );
       } catch {
@@ -790,12 +793,12 @@ async function ensureStateLoaded(env?: Env, options: { force?: boolean } = {}): 
     return;
   }
 
-  let loadedKeyFromMysql = false;
+  let loadedKeyFromPostgres = false;
   try {
-    const dbRes = await runMysqlOperation(env, async (pool) => {
+    const dbRes = await runPostgresOperation(env, async (pool) => {
       await ensureOrdersTableAndMigrate(pool);
       const [rows] = await pool.query(
-        `SELECT setting_key, setting_value FROM mfx_app_settings WHERE setting_key IN (?, ?, ?)`,
+        `SELECT setting_key, setting_value FROM mfx_app_settings WHERE setting_key IN ($1, $2, $3)`,
         [CONFIG_DB_KEY, LEGACY_SETTINGS_DB_KEY, ENC_KEY_DB_KEY]
       );
       let primaryCfg: StoredVpsShopConfig | null = null;
@@ -824,25 +827,25 @@ async function ensureStateLoaded(env?: Env, options: { force?: boolean } = {}): 
       return { config: primaryCfg || legacyCfg, encKey };
     });
 
-    if (dbRes.usedMysql) {
+    if (dbRes.usedPostgres) {
       if (dbRes.value?.config) {
         memoryState.config = dbRes.value.config;
       }
       if (dbRes.value?.encKey) {
         persistedMasterKey = dbRes.value.encKey;
-        loadedKeyFromMysql = true;
+        loadedKeyFromPostgres = true;
       }
       configLoadedAtMs = Date.now();
-      if (!loadedKeyFromMysql && !persistedMasterKey) {
+      if (!loadedKeyFromPostgres && !persistedMasterKey) {
         await ensurePersistentEncKey(env);
       }
       return;
     }
   } catch {
-    // Do NOT permanently latch configLoadedAtMs on transient MySQL errors
+    // Do NOT permanently latch configLoadedAtMs on transient PostgreSQL errors
   }
 
-  // Fallback to local JSON only when MySQL is unavailable/unconfigured
+  // Fallback to local JSON only when PostgreSQL is unavailable/unconfigured
   if (configLoadedAtMs === 0) {
     const fileState = await readFallbackFileState();
     if (fileState) {
@@ -857,21 +860,24 @@ async function ensureStateLoaded(env?: Env, options: { force?: boolean } = {}): 
 
 async function saveConfigToStore(env: Env | undefined, next: StoredVpsShopConfig, updatedBy?: string | null): Promise<void> {
   const serialized = JSON.stringify(next);
-  const op = await runMysqlOperation(
+  const op = await runPostgresOperation(
     env,
     async (pool) => {
       await ensureOrdersTableAndMigrate(pool);
       await pool.query(
         `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-         VALUES (?, ?, ?, UTC_TIMESTAMP(3))
-         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = UTC_TIMESTAMP(3)`,
+         VALUES ($1, $2::jsonb, $3, CURRENT_TIMESTAMP)
+         ON CONFLICT (setting_key) DO UPDATE SET
+           setting_value = EXCLUDED.setting_value,
+           updated_by = EXCLUDED.updated_by,
+           updated_at = CURRENT_TIMESTAMP`,
         [CONFIG_DB_KEY, serialized, updatedBy || null]
       );
     },
     { maxRetries: 2 }
   );
-  if (!op.usedMysql) {
-    throw new MysqlUnavailableError(undefined, true);
+  if (!op.usedPostgres) {
+    throw new PostgresUnavailableError(undefined, true);
   }
   memoryState.config = next;
   configLoadedAtMs = Date.now();
@@ -891,25 +897,25 @@ function upsertMemoryOrder(order: StoredVpsShopOrder): void {
 
 async function persistOrder(order: StoredVpsShopOrder, env?: Env): Promise<void> {
   const serialized = JSON.stringify(order);
-  const createdAt = toMysqlDatetime(order.createdAt);
-  const updatedAt = toMysqlDatetime(order.updatedAt || order.createdAt);
-  const op = await runMysqlOperation(
+  const createdAt = toPgTimestamp(order.createdAt);
+  const updatedAt = toPgTimestamp(order.updatedAt || order.createdAt);
+  const op = await runPostgresOperation(
     env,
     async (pool) => {
       await ensureOrdersTableAndMigrate(pool);
       await pool.query(
         `INSERT INTO mfx_vps_shop_orders
            (id, user_id, user_email, user_name, status, vps_name, plan_key, payqris_invoice_id, order_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE
-           user_email = VALUES(user_email),
-           user_name = VALUES(user_name),
-           status = VALUES(status),
-           vps_name = VALUES(vps_name),
-           plan_key = VALUES(plan_key),
-           payqris_invoice_id = VALUES(payqris_invoice_id),
-           order_json = VALUES(order_json),
-           updated_at = VALUES(updated_at)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz)
+         ON CONFLICT (id) DO UPDATE SET
+           user_email = EXCLUDED.user_email,
+           user_name = EXCLUDED.user_name,
+           status = EXCLUDED.status,
+           vps_name = EXCLUDED.vps_name,
+           plan_key = EXCLUDED.plan_key,
+           payqris_invoice_id = EXCLUDED.payqris_invoice_id,
+           order_json = EXCLUDED.order_json,
+           updated_at = EXCLUDED.updated_at`,
         [
           order.id,
           order.userId,
@@ -927,20 +933,20 @@ async function persistOrder(order: StoredVpsShopOrder, env?: Env): Promise<void>
     },
     { maxRetries: 2 }
   );
-  if (!op.usedMysql) {
-    throw new MysqlUnavailableError(undefined, true);
+  if (!op.usedPostgres) {
+    throw new PostgresUnavailableError(undefined, true);
   }
   upsertMemoryOrder(order);
 }
 
 async function listOrdersByUserFromDb(userId: string, env?: Env): Promise<StoredVpsShopOrder[]> {
-  const dbRes = await runMysqlOperation(env, async (pool) => {
+  const dbRes = await runPostgresOperation(env, async (pool) => {
     await ensureOrdersTableAndMigrate(pool);
     const [rows] = await pool.query(
       `SELECT order_json FROM mfx_vps_shop_orders
-       WHERE user_id = ?
+       WHERE user_id = $1
        ORDER BY created_at DESC
-       LIMIT ?`,
+       LIMIT $2`,
       [userId, MAX_USER_ORDERS_RETURNED]
     );
     const parsed: StoredVpsShopOrder[] = [];
@@ -953,7 +959,7 @@ async function listOrdersByUserFromDb(userId: string, env?: Env): Promise<Stored
     return parsed;
   });
 
-  if (dbRes.usedMysql) {
+  if (dbRes.usedPostgres) {
     return dbRes.value;
   }
 
@@ -966,12 +972,12 @@ async function listOrdersByUserFromDb(userId: string, env?: Env): Promise<Stored
 }
 
 async function listAllOrdersFromDb(env?: Env): Promise<StoredVpsShopOrder[]> {
-  const dbRes = await runMysqlOperation(env, async (pool) => {
+  const dbRes = await runPostgresOperation(env, async (pool) => {
     await ensureOrdersTableAndMigrate(pool);
     const [rows] = await pool.query(
       `SELECT order_json FROM mfx_vps_shop_orders
        ORDER BY created_at DESC
-       LIMIT ?`,
+       LIMIT $1`,
       [MAX_ORDERS_STORED]
     );
     const parsed: StoredVpsShopOrder[] = [];
@@ -984,7 +990,7 @@ async function listAllOrdersFromDb(env?: Env): Promise<StoredVpsShopOrder[]> {
     return parsed;
   });
 
-  if (dbRes.usedMysql) {
+  if (dbRes.usedPostgres) {
     return dbRes.value;
   }
 
@@ -996,10 +1002,10 @@ async function listAllOrdersFromDb(env?: Env): Promise<StoredVpsShopOrder[]> {
 }
 
 async function findOrderByIdFromDb(orderId: string, env?: Env): Promise<StoredVpsShopOrder | null> {
-  const dbRes = await runMysqlOperation(env, async (pool) => {
+  const dbRes = await runPostgresOperation(env, async (pool) => {
     await ensureOrdersTableAndMigrate(pool);
     const [rows] = await pool.query(
-      `SELECT order_json FROM mfx_vps_shop_orders WHERE id = ? LIMIT 1`,
+      `SELECT order_json FROM mfx_vps_shop_orders WHERE id = $1 LIMIT 1`,
       [orderId]
     );
     if (Array.isArray(rows) && rows[0]) {
@@ -1008,7 +1014,7 @@ async function findOrderByIdFromDb(orderId: string, env?: Env): Promise<StoredVp
     return null;
   });
 
-  if (dbRes.usedMysql) {
+  if (dbRes.usedPostgres) {
     return dbRes.value;
   }
 
@@ -1018,10 +1024,10 @@ async function findOrderByIdFromDb(orderId: string, env?: Env): Promise<StoredVp
 }
 
 async function findOrderByInvoiceIdFromDb(invoiceId: string, env?: Env): Promise<StoredVpsShopOrder | null> {
-  const dbRes = await runMysqlOperation(env, async (pool) => {
+  const dbRes = await runPostgresOperation(env, async (pool) => {
     await ensureOrdersTableAndMigrate(pool);
     const [rows] = await pool.query(
-      `SELECT order_json FROM mfx_vps_shop_orders WHERE payqris_invoice_id = ? LIMIT 1`,
+      `SELECT order_json FROM mfx_vps_shop_orders WHERE payqris_invoice_id = $1 LIMIT 1`,
       [invoiceId]
     );
     if (Array.isArray(rows) && rows[0]) {
@@ -1030,7 +1036,7 @@ async function findOrderByInvoiceIdFromDb(invoiceId: string, env?: Env): Promise
     return null;
   });
 
-  if (dbRes.usedMysql) {
+  if (dbRes.usedPostgres) {
     return dbRes.value;
   }
 
@@ -1040,7 +1046,7 @@ async function findOrderByInvoiceIdFromDb(invoiceId: string, env?: Env): Promise
 }
 
 async function fetchActiveVpsNamesFromDb(env?: Env): Promise<Set<string>> {
-  const dbRes = await runMysqlOperation(env, async (pool) => {
+  const dbRes = await runPostgresOperation(env, async (pool) => {
     await ensureOrdersTableAndMigrate(pool);
     const [rows] = await pool.query(
       `SELECT vps_name FROM mfx_vps_shop_orders
@@ -1056,7 +1062,7 @@ async function fetchActiveVpsNamesFromDb(env?: Env): Promise<Set<string>> {
     return set;
   });
 
-  if (dbRes.usedMysql) {
+  if (dbRes.usedPostgres) {
     return dbRes.value;
   }
 
@@ -1073,17 +1079,17 @@ async function fetchActiveVpsNamesFromDb(env?: Env): Promise<Set<string>> {
 
 async function isVpsNameTakenInDb(name: string, env?: Env): Promise<boolean> {
   const target = name.trim().toLowerCase();
-  const dbRes = await runMysqlOperation(env, async (pool) => {
+  const dbRes = await runPostgresOperation(env, async (pool) => {
     await ensureOrdersTableAndMigrate(pool);
     const [rows] = await pool.query(
       `SELECT id FROM mfx_vps_shop_orders
-       WHERE vps_name = ? AND status NOT IN ('CANCELLED', 'EXPIRED', 'FAILED')
+       WHERE vps_name = $1 AND status NOT IN ('CANCELLED', 'EXPIRED', 'FAILED')
        LIMIT 1`,
       [target]
     );
     return Array.isArray(rows) && rows.length > 0;
   });
-  if (dbRes.usedMysql) {
+  if (dbRes.usedPostgres) {
     return dbRes.value;
   }
   const names = await fetchActiveVpsNamesFromDb(env);
@@ -1109,7 +1115,7 @@ function isOrderConsumingStock(
 
 async function countStockUsedByPlanFromDb(env?: Env): Promise<Record<string, number>> {
   const nowMs = Date.now();
-  const dbRes = await runMysqlOperation(env, async (pool) => {
+  const dbRes = await runPostgresOperation(env, async (pool) => {
     await ensureOrdersTableAndMigrate(pool);
     const [rows] = await pool.query(
       `SELECT plan_key, status,
@@ -1136,7 +1142,7 @@ async function countStockUsedByPlanFromDb(env?: Env): Promise<Record<string, num
     return counts;
   });
 
-  if (dbRes.usedMysql) {
+  if (dbRes.usedPostgres) {
     return dbRes.value;
   }
 

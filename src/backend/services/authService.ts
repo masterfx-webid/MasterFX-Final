@@ -2,11 +2,11 @@ import crypto from 'node:crypto';
 import type { Env } from '../types';
 import {
   loadFallbackState,
-  resolveMysqlConfig,
-  runMysqlOperation,
+  resolvePostgresConfig,
+  runPostgresOperation,
   saveFallbackState,
   type LocalUserRecord,
-} from '../db/mysqlClient';
+} from '../db/postgresClient';
 import {
   DEFAULT_APP_SETTINGS,
   USER_ROLES,
@@ -32,7 +32,7 @@ const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 const revokedTokenHashes = new Set<string>();
 const MAX_REVOKED_HASHES = 5000;
 
-// Bounded short-TTL session cache reduces bursty remote MySQL round-trips and absorbs
+// Bounded short-TTL session cache reduces bursty remote PostgreSQL round-trips and absorbs
 // sub-second network blips without keeping revoked/modified users cached.
 const SESSION_CACHE_TTL_MS = 30_000;
 const SESSION_CACHE_MAX = 500;
@@ -279,8 +279,8 @@ function toIso(val: unknown): string | null {
   return isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-function toMysqlDateTime(date: Date): string {
-  return date.toISOString().slice(0, 23).replace('T', ' ');
+function toPgTimestamp(date: Date): string {
+  return date.toISOString();
 }
 
 export function mapDbUserToAuthUser(row: Record<string, any>): AuthUser {
@@ -321,11 +321,11 @@ export async function getPublicUserProfile(
 ): Promise<PublicUserProfile | null> {
   const cleanId = String(userId || '').trim();
   if (!cleanId || cleanId.length > 64) return null;
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     const [rows] = await pool.query(
       `SELECT id, username, full_name, role, status, avatar_url, bio, created_at
        FROM mfx_users
-       WHERE id = ? AND status = 'active'
+       WHERE id = $1 AND status = 'active'
        LIMIT 1`,
       [cleanId]
     );
@@ -334,7 +334,7 @@ export async function getPublicUserProfile(
     }
     return null;
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   const found = state.users.find((u) => u.id === cleanId && u.status === 'active');
   return found ? mapDbUserToPublicProfile(found) : null;
@@ -350,8 +350,8 @@ export async function getPublicUserProfilesMap(
   ).slice(0, 120);
   if (unique.length === 0) return result;
 
-  const res = await runMysqlOperation(env, async (pool) => {
-    const placeholders = unique.map(() => '?').join(', ');
+  const res = await runPostgresOperation(env, async (pool) => {
+    const placeholders = unique.map((_, i) => `$${i + 1}`).join(', ');
     const [rows] = await pool.query(
       `SELECT id, username, full_name, role, avatar_url, bio, created_at
        FROM mfx_users
@@ -367,7 +367,7 @@ export async function getPublicUserProfilesMap(
     }
     return map;
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
 
   const idSet = new Set(unique);
   const state = await loadFallbackState(env);
@@ -499,12 +499,12 @@ export async function logAudit(
   const id = generateId('aud');
   const now = new Date();
   try {
-    const res = await runMysqlOperation(
+    const res = await runPostgresOperation(
       env,
       async (pool) => {
         await pool.query(
           `INSERT INTO mfx_audit_logs (id, actor_user_id, actor_email, action, target_type, target_id, details_json, ip_address, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::timestamptz)`,
           [
             id,
             entry.actorUserId || null,
@@ -514,14 +514,14 @@ export async function logAudit(
             entry.targetId ? entry.targetId.slice(0, 120) : null,
             entry.details ? JSON.stringify(entry.details) : null,
             entry.ipAddress ? entry.ipAddress.slice(0, 64) : null,
-            toMysqlDateTime(now),
+            toPgTimestamp(now),
           ]
         );
         return true;
       },
       { maxRetries: 2 }
     );
-    if (res.usedMysql) return;
+    if (res.usedPostgres) return;
   } catch {
     // fall through
   }
@@ -548,9 +548,9 @@ export async function getPlatformSettings(env?: Env): Promise<AppPlatformSetting
     return cachedPlatformSettings.value;
   }
   try {
-    const res = await runMysqlOperation(env, async (pool) => {
+    const res = await runPostgresOperation(env, async (pool) => {
       const [rows] = await pool.query(
-        `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
+        `SELECT setting_value FROM mfx_app_settings WHERE setting_key = $1 LIMIT 1`,
         ['platform_settings']
       );
       if (Array.isArray(rows) && rows[0]) {
@@ -560,14 +560,14 @@ export async function getPlatformSettings(env?: Env): Promise<AppPlatformSetting
       }
       return JSON.parse(JSON.stringify(DEFAULT_APP_SETTINGS)) as AppPlatformSettings;
     });
-    if (res.usedMysql) {
+    if (res.usedPostgres) {
       cachedPlatformSettings = { value: res.value, at: Date.now() };
       return res.value;
     }
   } catch {
     if (cachedPlatformSettings) return cachedPlatformSettings.value;
   }
-  if (cachedPlatformSettings && resolveMysqlConfig(env).configured) {
+  if (cachedPlatformSettings && resolvePostgresConfig(env).configured) {
     return cachedPlatformSettings.value;
   }
   const state = await loadFallbackState(env);
@@ -645,16 +645,19 @@ export async function savePlatformSettings(
   updatedBy: string
 ): Promise<AppPlatformSettings> {
   const cleaned = mergePlatformSettings(DEFAULT_APP_SETTINGS, next);
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     await pool.query(
       `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
-       VALUES (?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
-      ['platform_settings', JSON.stringify(cleaned), updatedBy, toMysqlDateTime(new Date())]
+       VALUES ($1, $2::jsonb, $3, $4::timestamptz)
+       ON CONFLICT (setting_key) DO UPDATE SET
+         setting_value = EXCLUDED.setting_value,
+         updated_by = EXCLUDED.updated_by,
+         updated_at = EXCLUDED.updated_at`,
+      ['platform_settings', JSON.stringify(cleaned), updatedBy, toPgTimestamp(new Date())]
     );
     return cleaned;
   });
-  if (res.usedMysql) {
+  if (res.usedPostgres) {
     cachedPlatformSettings = { value: cleaned, at: Date.now() };
     return cleaned;
   }
@@ -670,21 +673,21 @@ export async function hasAnyAdmin(env?: Env): Promise<boolean> {
     return cachedHasAnyAdmin.value;
   }
   try {
-    const res = await runMysqlOperation(env, async (pool) => {
+    const res = await runPostgresOperation(env, async (pool) => {
       const [rows] = await pool.query(
-        `SELECT COUNT(*) AS cnt FROM mfx_users WHERE role = 'admin'`
+        `SELECT COUNT(*)::int AS cnt FROM mfx_users WHERE role = 'admin'`
       );
       const cnt = Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
       return cnt > 0;
     });
-    if (res.usedMysql) {
+    if (res.usedPostgres) {
       cachedHasAnyAdmin = { value: res.value, at: Date.now() };
       return res.value;
     }
   } catch {
     if (cachedHasAnyAdmin) return cachedHasAnyAdmin.value;
   }
-  if (cachedHasAnyAdmin && resolveMysqlConfig(env).configured) {
+  if (cachedHasAnyAdmin && resolvePostgresConfig(env).configured) {
     return cachedHasAnyAdmin.value;
   }
   const state = await loadFallbackState(env);
@@ -692,13 +695,13 @@ export async function hasAnyAdmin(env?: Env): Promise<boolean> {
 }
 
 export async function countAdmins(env?: Env): Promise<number> {
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     const [rows] = await pool.query(
-      `SELECT COUNT(*) AS cnt FROM mfx_users WHERE role = 'admin' AND status = 'active'`
+      `SELECT COUNT(*)::int AS cnt FROM mfx_users WHERE role = 'admin' AND status = 'active'`
     );
     return Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   return state.users.filter((u) => u.role === 'admin' && u.status === 'active').length;
 }
@@ -708,15 +711,15 @@ export async function findUserRowByEmailOrUsername(
   identifier: string
 ): Promise<LocalUserRecord | null> {
   const normalized = identifier.trim().toLowerCase();
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     const [rows] = await pool.query(
-      `SELECT * FROM mfx_users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1`,
+      `SELECT * FROM mfx_users WHERE LOWER(email) = $1 OR LOWER(username) = $2 LIMIT 1`,
       [normalized, normalized]
     );
     if (Array.isArray(rows) && rows[0]) return rows[0] as LocalUserRecord;
     return null;
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   return (
     state.users.find(
@@ -726,12 +729,12 @@ export async function findUserRowByEmailOrUsername(
 }
 
 export async function findUserRowById(env: Env | undefined, id: string): Promise<LocalUserRecord | null> {
-  const res = await runMysqlOperation(env, async (pool) => {
-    const [rows] = await pool.query(`SELECT * FROM mfx_users WHERE id = ? LIMIT 1`, [id]);
+  const res = await runPostgresOperation(env, async (pool) => {
+    const [rows] = await pool.query(`SELECT * FROM mfx_users WHERE id = $1 LIMIT 1`, [id]);
     if (Array.isArray(rows) && rows[0]) return rows[0] as LocalUserRecord;
     return null;
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   return state.users.find((u) => u.id === id) || null;
 }
@@ -763,17 +766,17 @@ export async function createUserRecord(
     bio: input.bio ? input.bio.trim().slice(0, 500) : null,
     email_verified: input.emailVerified ? 1 : 0,
     last_login_at: null,
-    created_at: toMysqlDateTime(now),
-    updated_at: toMysqlDateTime(now),
+    created_at: toPgTimestamp(now),
+    updated_at: toPgTimestamp(now),
   };
 
   const mapped = mapDbUserToAuthUser(record);
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     await pool.query(
       `INSERT INTO mfx_users (
         id, username, email, full_name, password_hash, role, status,
         avatar_url, bio, email_verified, last_login_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz, $12::timestamptz, $13::timestamptz)`,
       [
         record.id,
         record.username,
@@ -793,7 +796,7 @@ export async function createUserRecord(
     return mapped;
   });
   cachedHasAnyAdmin = null;
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
 
   const state = await loadFallbackState(env);
   state.users.unshift({
@@ -838,16 +841,16 @@ export async function updateUserRecord(
     bio: patch.bio !== undefined ? (patch.bio ? patch.bio.trim().slice(0, 500) : null) : existing.bio,
     email_verified:
       patch.emailVerified !== undefined ? (patch.emailVerified ? 1 : 0) : existing.email_verified,
-    last_login_at: patch.lastLoginAt ? toMysqlDateTime(patch.lastLoginAt) : existing.last_login_at,
-    updated_at: toMysqlDateTime(now),
+    last_login_at: patch.lastLoginAt ? toPgTimestamp(patch.lastLoginAt) : toIso(existing.last_login_at),
+    updated_at: toPgTimestamp(now),
   };
 
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     await pool.query(
       `UPDATE mfx_users SET
-        username = ?, email = ?, full_name = ?, password_hash = ?, role = ?, status = ?,
-        avatar_url = ?, bio = ?, email_verified = ?, last_login_at = ?, updated_at = ?
-       WHERE id = ?`,
+        username = $1, email = $2, full_name = $3, password_hash = $4, role = $5, status = $6,
+        avatar_url = $7, bio = $8, email_verified = $9, last_login_at = $10::timestamptz, updated_at = $11::timestamptz
+       WHERE id = $12`,
       [
         next.username,
         next.email,
@@ -867,7 +870,7 @@ export async function updateUserRecord(
   });
   invalidateSessionCacheForUser(userId);
   cachedHasAnyAdmin = null;
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
 
   const state = await loadFallbackState(env);
   const idx = state.users.findIndex((u) => u.id === userId);
@@ -882,13 +885,13 @@ export async function updateUserRecord(
 }
 
 export async function deleteUserRecord(env: Env | undefined, userId: string): Promise<boolean> {
-  const res = await runMysqlOperation(env, async (pool) => {
-    const [result] = await pool.query(`DELETE FROM mfx_users WHERE id = ?`, [userId]);
+  const res = await runPostgresOperation(env, async (pool) => {
+    const [result] = await pool.query(`DELETE FROM mfx_users WHERE id = $1`, [userId]);
     return Number((result as any)?.affectedRows || 0) > 0;
   });
   invalidateSessionCacheForUser(userId);
   cachedHasAnyAdmin = null;
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   const prevLen = state.users.length;
   state.users = state.users.filter((u) => u.id !== userId);
@@ -940,18 +943,18 @@ export async function createSession(
   const ip = getClientIp(req);
   const userAgent = (req.headers.get('user-agent') || '').slice(0, 500) || null;
 
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     await pool.query(
       `INSERT INTO mfx_sessions (token_hash, user_id, ip_address, user_agent, expires_at, created_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL)`,
-      [tokenHash, userId, ip, userAgent, toMysqlDateTime(expiresAt), toMysqlDateTime(now)]
+       VALUES ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz, NULL)`,
+      [tokenHash, userId, ip, userAgent, toPgTimestamp(expiresAt), toPgTimestamp(now)]
     );
     return { token, expiresAt, maxAgeSeconds };
   });
   if (userSnapshot) {
     setCachedSession(tokenHash, userSnapshot, expiresAt.getTime());
   }
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
 
   const state = await loadFallbackState(env);
   state.sessions.unshift({
@@ -970,14 +973,14 @@ export async function createSession(
 export async function revokeSessionToken(env: Env | undefined, token: string): Promise<void> {
   const tokenHash = hashSessionToken(token);
   markTokenHashRevoked(tokenHash);
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     await pool.query(
-      `UPDATE mfx_sessions SET revoked_at = ? WHERE token_hash = ?`,
-      [toMysqlDateTime(new Date()), tokenHash]
+      `UPDATE mfx_sessions SET revoked_at = $1::timestamptz WHERE token_hash = $2`,
+      [toPgTimestamp(new Date()), tokenHash]
     );
     return true;
   });
-  if (res.usedMysql) return;
+  if (res.usedPostgres) return;
   const state = await loadFallbackState(env);
   const found = state.sessions.find((s) => s.token_hash === tokenHash);
   if (found) {
@@ -989,14 +992,14 @@ export async function revokeSessionToken(env: Env | undefined, token: string): P
 export async function revokeSessionByPrefix(env: Env | undefined, prefix: string): Promise<boolean> {
   if (!prefix || prefix.length < 8) return false;
   invalidateSessionCacheByPrefix(prefix);
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     const [result] = await pool.query(
-      `UPDATE mfx_sessions SET revoked_at = ? WHERE token_hash LIKE ? AND revoked_at IS NULL`,
-      [toMysqlDateTime(new Date()), `${prefix}%`]
+      `UPDATE mfx_sessions SET revoked_at = $1::timestamptz WHERE token_hash LIKE $2 AND revoked_at IS NULL`,
+      [toPgTimestamp(new Date()), `${prefix}%`]
     );
     return Number((result as any)?.affectedRows || 0) > 0;
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   let changed = false;
   for (const s of state.sessions) {
@@ -1012,14 +1015,14 @@ export async function revokeSessionByPrefix(env: Env | undefined, prefix: string
 
 export async function revokeAllUserSessions(env: Env | undefined, userId: string): Promise<number> {
   invalidateSessionCacheForUser(userId);
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     const [result] = await pool.query(
-      `UPDATE mfx_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
-      [toMysqlDateTime(new Date()), userId]
+      `UPDATE mfx_sessions SET revoked_at = $1::timestamptz WHERE user_id = $2 AND revoked_at IS NULL`,
+      [toPgTimestamp(new Date()), userId]
     );
     return Number((result as any)?.affectedRows || 0);
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   let count = 0;
   for (const s of state.sessions) {
@@ -1073,18 +1076,18 @@ export async function refreshSessionIfExpiringSoon(
   const tokenHash = hashSessionToken(auth.token);
 
   try {
-    const res = await runMysqlOperation(
+    const res = await runPostgresOperation(
       env,
       async (pool) => {
         await pool.query(
-          `UPDATE mfx_sessions SET expires_at = ? WHERE token_hash = ? AND revoked_at IS NULL`,
-          [toMysqlDateTime(newExpiresAt), tokenHash]
+          `UPDATE mfx_sessions SET expires_at = $1::timestamptz WHERE token_hash = $2 AND revoked_at IS NULL`,
+          [toPgTimestamp(newExpiresAt), tokenHash]
         );
         return true;
       },
       { maxRetries: 2 }
     );
-    if (res.usedMysql) {
+    if (res.usedPostgres) {
       return { renewed: true, maxAgeSeconds };
     }
     const state = await loadFallbackState(env);
@@ -1127,14 +1130,14 @@ export async function getAuthenticatedUserDetailed(
   const verifiedSigned = verifySignedSessionToken(token, getSessionSigningSecret(env), now);
 
   try {
-    const dbRes = await runMysqlOperation<AuthCheckResult>(
+    const dbRes = await runPostgresOperation<AuthCheckResult>(
       env,
       async (pool) => {
         const [rows] = await pool.query(
           `SELECT u.*, s.expires_at, s.revoked_at
            FROM mfx_sessions s
            INNER JOIN mfx_users u ON u.id = s.user_id
-           WHERE s.token_hash = ? LIMIT 1`,
+           WHERE s.token_hash = $1 LIMIT 1`,
           [tokenHash]
         );
         if (Array.isArray(rows) && rows[0]) {
@@ -1158,7 +1161,7 @@ export async function getAuthenticatedUserDetailed(
         // Session row absent (e.g., created during brief fallback/isolate switch): accept valid signed token if user is active
         if (verifiedSigned && verifiedSigned.st === 'active') {
           const [userRows] = await pool.query(
-            `SELECT * FROM mfx_users WHERE id = ? LIMIT 1`,
+            `SELECT * FROM mfx_users WHERE id = $1 LIMIT 1`,
             [verifiedSigned.uid]
           );
           if (Array.isArray(userRows) && userRows[0]) {
@@ -1194,11 +1197,11 @@ export async function getAuthenticatedUserDetailed(
       { maxRetries: 1 }
     );
 
-    if (dbRes.usedMysql) {
+    if (dbRes.usedPostgres) {
       return dbRes.value;
     }
   } catch {
-    // Transient MySQL query/connection error after retry — never falsely kick out a valid session
+    // Transient PostgreSQL query/connection error after retry — never falsely kick out a valid session
     if (verifiedSigned && verifiedSigned.st === 'active') {
       const user = mapVerifiedPayloadToUser(verifiedSigned);
       return {
@@ -1239,9 +1242,9 @@ export async function getAuthenticatedUserDetailed(
 
   // Stateless HMAC-SHA256 fallback for Cloudflare Workers isolate switches/cold starts
   if (!verifiedSigned) {
-    // If MySQL is configured but temporarily unreachable (pool === null),
+    // If PostgreSQL is configured but temporarily unreachable (pool === null),
     // treat missing fallback session as transient error rather than kicking the user out.
-    if (resolveMysqlConfig(env).configured) {
+    if (resolvePostgresConfig(env).configured) {
       return { auth: null, transientError: true };
     }
     return { auth: null, transientError: false };
@@ -1287,24 +1290,26 @@ export async function listUsers(
   const roleFilter = USER_ROLES.includes(params.role as UserRole) ? (params.role as UserRole) : '';
   const statusFilter = USER_STATUSES.includes(params.status as UserStatus) ? (params.status as UserStatus) : '';
 
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     const where: string[] = [];
     const args: unknown[] = [];
     if (search) {
-      where.push('(LOWER(username) LIKE ? OR LOWER(email) LIKE ? OR LOWER(full_name) LIKE ?)');
       const like = `%${search}%`;
-      args.push(like, like, like);
+      const p1 = args.push(like);
+      const p2 = args.push(like);
+      const p3 = args.push(like);
+      where.push(`(LOWER(username) LIKE $${p1} OR LOWER(email) LIKE $${p2} OR LOWER(full_name) LIKE $${p3})`);
     }
     if (roleFilter) {
-      where.push('role = ?');
-      args.push(roleFilter);
+      const p = args.push(roleFilter);
+      where.push(`role = $${p}`);
     }
     if (statusFilter) {
-      where.push('status = ?');
-      args.push(statusFilter);
+      const p = args.push(statusFilter);
+      where.push(`status = $${p}`);
     }
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-    const [countRows] = await pool.query(`SELECT COUNT(*) AS cnt FROM mfx_users ${whereSql}`, args);
+    const [countRows] = await pool.query(`SELECT COUNT(*)::int AS cnt FROM mfx_users ${whereSql}`, args);
     const total = Array.isArray(countRows) && countRows[0] ? Number((countRows[0] as any).cnt || 0) : 0;
     const [rows] = await pool.query(
       `SELECT * FROM mfx_users ${whereSql} ORDER BY created_at DESC LIMIT ${Math.floor(pageSize)} OFFSET ${Math.floor(offset)}`,
@@ -1313,7 +1318,7 @@ export async function listUsers(
     const users = Array.isArray(rows) ? (rows as Record<string, any>[]).map(mapDbUserToAuthUser) : [];
     return { users, total, page, pageSize };
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
 
   const state = await loadFallbackState(env);
   const filtered = state.users.filter((u) => {
@@ -1335,13 +1340,13 @@ export async function listUsers(
 
 export async function listActiveSessions(env?: Env): Promise<AdminSessionRow[]> {
   const now = Date.now();
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     const [rows] = await pool.query(
       `SELECT s.token_hash, s.user_id, s.ip_address, s.user_agent, s.expires_at, s.created_at,
               u.username, u.email, u.role
        FROM mfx_sessions s
        INNER JOIN mfx_users u ON u.id = s.user_id
-       WHERE s.revoked_at IS NULL AND s.expires_at > UTC_TIMESTAMP(3)
+       WHERE s.revoked_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP
        ORDER BY s.created_at DESC
        LIMIT 100`
     );
@@ -1359,7 +1364,7 @@ export async function listActiveSessions(env?: Env): Promise<AdminSessionRow[]> 
         }))
       : [];
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
 
   const state = await loadFallbackState(env);
   return state.sessions
@@ -1382,7 +1387,7 @@ export async function listActiveSessions(env?: Env): Promise<AdminSessionRow[]> 
 }
 
 export async function listAnnouncements(env: Env | undefined, onlyActive = false): Promise<AppAnnouncement[]> {
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     const [rows] = await pool.query(
       onlyActive
         ? `SELECT * FROM mfx_announcements WHERE is_active = 1 ORDER BY created_at DESC LIMIT 50`
@@ -1404,7 +1409,7 @@ export async function listAnnouncements(env: Env | undefined, onlyActive = false
         }))
       : [];
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   return state.announcements.filter((a) => (!onlyActive ? true : a.isActive));
 }
@@ -1435,12 +1440,12 @@ export async function createAnnouncement(
     updatedAt: now.toISOString(),
   };
 
-  const res = await runMysqlOperation(
+  const res = await runPostgresOperation(
     env,
     async (pool) => {
       await pool.query(
         `INSERT INTO mfx_announcements (id, title, body, level, target_role, is_active, created_by, starts_at, ends_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, NULL, $8::timestamptz, $9::timestamptz)`,
         [
           item.id,
           item.title,
@@ -1449,15 +1454,15 @@ export async function createAnnouncement(
           item.targetRole,
           item.isActive ? 1 : 0,
           item.createdBy,
-          toMysqlDateTime(now),
-          toMysqlDateTime(now),
+          toPgTimestamp(now),
+          toPgTimestamp(now),
         ]
       );
       return item;
     },
     { maxRetries: 2 }
   );
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   state.announcements.unshift(item);
   await saveFallbackState(env);
@@ -1469,11 +1474,11 @@ export async function updateAnnouncement(
   id: string,
   patch: Partial<Pick<AppAnnouncement, 'title' | 'body' | 'level' | 'targetRole' | 'isActive'>>
 ): Promise<AppAnnouncement | null> {
-  const res = await runMysqlOperation(
+  const res = await runPostgresOperation(
     env,
     async (pool) => {
       const [rows] = await pool.query(
-        `SELECT * FROM mfx_announcements WHERE id = ? LIMIT 1`,
+        `SELECT * FROM mfx_announcements WHERE id = $1 LIMIT 1`,
         [id]
       );
       const r = Array.isArray(rows) ? (rows[0] as Record<string, any> | undefined) : undefined;
@@ -1501,14 +1506,14 @@ export async function updateAnnouncement(
         updatedAt: new Date().toISOString(),
       };
       await pool.query(
-        `UPDATE mfx_announcements SET title = ?, body = ?, level = ?, target_role = ?, is_active = ?, updated_at = ? WHERE id = ?`,
-        [next.title, next.body, next.level, next.targetRole, next.isActive ? 1 : 0, toMysqlDateTime(new Date()), id]
+        `UPDATE mfx_announcements SET title = $1, body = $2, level = $3, target_role = $4, is_active = $5, updated_at = $6::timestamptz WHERE id = $7`,
+        [next.title, next.body, next.level, next.targetRole, next.isActive ? 1 : 0, toPgTimestamp(new Date()), id]
       );
       return next;
     },
     { maxRetries: 2 }
   );
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   const idx = state.announcements.findIndex((a) => a.id === id);
   if (idx === -1) return null;
@@ -1526,15 +1531,15 @@ export async function updateAnnouncement(
 }
 
 export async function deleteAnnouncement(env: Env | undefined, id: string): Promise<boolean> {
-  const res = await runMysqlOperation(
+  const res = await runPostgresOperation(
     env,
     async (pool) => {
-      const [result] = await pool.query(`DELETE FROM mfx_announcements WHERE id = ?`, [id]);
+      const [result] = await pool.query(`DELETE FROM mfx_announcements WHERE id = $1`, [id]);
       return Number((result as any)?.affectedRows || 0) > 0;
     },
     { maxRetries: 2 }
   );
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
   const state = await loadFallbackState(env);
   const prev = state.announcements.length;
   state.announcements = state.announcements.filter((a) => a.id !== id);
@@ -1553,17 +1558,19 @@ export async function listAuditLogs(
   const search = (params.search || '').trim().toLowerCase();
   const action = (params.action || '').trim();
 
-  const res = await runMysqlOperation(env, async (pool) => {
+  const res = await runPostgresOperation(env, async (pool) => {
     const where: string[] = [];
     const args: unknown[] = [];
     if (action) {
-      where.push('action = ?');
-      args.push(action);
+      const p = args.push(action);
+      where.push(`action = $${p}`);
     }
     if (search) {
-      where.push('(LOWER(actor_email) LIKE ? OR LOWER(action) LIKE ? OR LOWER(target_id) LIKE ?)');
       const like = `%${search}%`;
-      args.push(like, like, like);
+      const p1 = args.push(like);
+      const p2 = args.push(like);
+      const p3 = args.push(like);
+      where.push(`(LOWER(actor_email) LIKE $${p1} OR LOWER(action) LIKE $${p2} OR LOWER(target_id) LIKE $${p3})`);
     }
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
     const [rows] = await pool.query(
@@ -1588,7 +1595,7 @@ export async function listAuditLogs(
         }))
       : [];
   });
-  if (res.usedMysql) return res.value;
+  if (res.usedPostgres) return res.value;
 
   const state = await loadFallbackState(env);
   return state.auditLogs

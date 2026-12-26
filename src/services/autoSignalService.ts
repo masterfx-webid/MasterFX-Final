@@ -1064,7 +1064,7 @@ class AutoSignalService {
   }
 
   private getIdb(): Promise<IDBDatabase | null> {
-    // Browser IndexedDB persistence disabled — Auto Signal state is stored in RAM and synced to MySQL MantaHost.
+    // Browser IndexedDB persistence disabled — Auto Signal state is stored in RAM and synced to PostgreSQL.
     return Promise.resolve(null);
   }
 

@@ -1,11 +1,11 @@
 import type { Env } from '../types';
 import {
-  MysqlUnavailableError,
-  retryWithMysqlSchema,
-  resolveMysqlConfig,
-  runMysqlOperation,
-  runMysqlTransaction,
-} from '../db/mysqlClient';
+  PostgresUnavailableError,
+  retryWithPostgresSchema,
+  resolvePostgresConfig,
+  runPostgresOperation,
+  runPostgresTransaction,
+} from '../db/postgresClient';
 import { decryptJsonPayload, encryptJsonPayload } from './userStateService';
 
 export interface StoredVpsAccountInput {
@@ -55,12 +55,12 @@ export interface StoredVpsProfileRecord {
   expiryLocked?: boolean;
 }
 
-function toMysqlDateTime(ms: number): string {
+function toIsoDateTime(ms: number): string {
   const safeMs = Number.isFinite(ms) && ms > 0 ? ms : Date.now();
-  return new Date(safeMs).toISOString().replace('T', ' ').replace('Z', '');
+  return new Date(safeMs).toISOString();
 }
 
-function fromMysqlDateTime(val: unknown): number {
+function fromPgDateTime(val: unknown): number {
   if (!val) return Date.now();
   if (val instanceof Date) return val.getTime();
   const str = String(val).trim();
@@ -135,21 +135,21 @@ async function loadActiveShopOrdersByHost(
   userId: string
 ): Promise<Map<string, AuthoritativeShopVpsExpiry>> {
   const map = new Map<string, AuthoritativeShopVpsExpiry>();
-  if (!resolveMysqlConfig(env).configured || !userId) return map;
+  if (!resolvePostgresConfig(env).configured || !userId) return map;
   try {
-    const op = await runMysqlOperation(
+    const op = await runPostgresOperation(
       env,
       (pool) =>
         pool.query(
           `SELECT order_json FROM mfx_vps_shop_orders
-           WHERE user_id = ? AND status NOT IN ('CANCELLED', 'EXPIRED', 'FAILED')
+           WHERE user_id = $1 AND status NOT IN ('CANCELLED', 'EXPIRED', 'FAILED')
            ORDER BY created_at DESC
            LIMIT 50`,
           [userId]
         ),
       { maxRetries: 1 }
     );
-    if (!op.usedMysql) return map;
+    if (!op.usedPostgres) return map;
     const [rows] = op.value as any;
     if (!Array.isArray(rows)) return map;
     for (const row of rows) {
@@ -171,7 +171,7 @@ async function loadActiveShopOrdersByHost(
       }
     }
   } catch {
-    // non-fatal: keep profile listing resilient
+    // non-fatal
   }
   return map;
 }
@@ -184,10 +184,10 @@ export async function listUserVpsAccounts(
   activeProfileId: string | null;
   decryptErrorCount: number;
 }> {
-  if (!resolveMysqlConfig(env).configured) {
+  if (!resolvePostgresConfig(env).configured) {
     return { profiles: [], activeProfileId: null, decryptErrorCount: 0 };
   }
-  const op = await runMysqlOperation(
+  const op = await runPostgresOperation(
     env,
     (pool) =>
       pool.query(
@@ -196,15 +196,15 @@ export async function listUserVpsAccounts(
            credentials_ciphertext, is_active, last_mt_account_number,
            reachable_externally, meta_json, last_connected_at
          FROM mfx_vps_accounts
-         WHERE user_id = ?
+         WHERE user_id = $1
          ORDER BY is_active DESC, last_connected_at DESC
          LIMIT 30`,
         [userId]
       ),
     { maxRetries: 2 }
   );
-  if (!op.usedMysql) {
-    throw new MysqlUnavailableError(undefined, true);
+  if (!op.usedPostgres) {
+    throw new PostgresUnavailableError(undefined, true);
   }
   const [rows] = op.value as any;
   const shopOrdersByHost = await loadActiveShopOrdersByHost(env, userId);
@@ -232,13 +232,13 @@ export async function listUserVpsAccounts(
         void (async () => {
           try {
             const reencrypted = await encryptJsonPayload({ agentToken }, env);
-            await runMysqlOperation(
+            await runPostgresOperation(
               env,
               (pool) =>
                 pool.query(
                   `UPDATE mfx_vps_accounts
-                   SET credentials_ciphertext = ?
-                   WHERE id = ? AND credentials_ciphertext = ?`,
+                   SET credentials_ciphertext = $1
+                   WHERE id = $2 AND credentials_ciphertext = $3`,
                   [reencrypted, rowIdToUpgrade, rawCiphertext]
                 ),
               { maxRetries: 1 }
@@ -261,8 +261,8 @@ export async function listUserVpsAccounts(
         meta = {};
       }
 
-      const lastConnectedAtMs = fromMysqlDateTime(r.last_connected_at);
-      if (Boolean(r.is_active) && !activeProfileId) {
+      const lastConnectedAtMs = fromPgDateTime(r.last_connected_at);
+      if (Boolean(Number(r.is_active)) && !activeProfileId) {
         activeProfileId = profileId;
       }
 
@@ -291,7 +291,7 @@ export async function listUserVpsAccounts(
           ? { lastMtAccountNumber: String(r.last_mt_account_number) }
           : {}),
         ...(r.reachable_externally === 0 || r.reachable_externally === 1
-          ? { reachableExternally: Boolean(r.reachable_externally) }
+          ? { reachableExternally: Boolean(Number(r.reachable_externally)) }
           : {}),
         ...(shopOrder
           ? {
@@ -358,16 +358,16 @@ export async function upsertUserVpsAccount(
   const rowId = makeRowId(userId, profileId);
   const encryptedCreds = await encryptJsonPayload({ agentToken: cleanToken }, env);
 
-  await runMysqlTransaction(env, async (conn) => {
+  await runPostgresTransaction(env, async (conn) => {
     if (isActive) {
-      await conn.query(`UPDATE mfx_vps_accounts SET is_active = 0 WHERE user_id = ?`, [userId]);
+      await conn.query(`UPDATE mfx_vps_accounts SET is_active = 0 WHERE user_id = $1`, [userId]);
     }
 
     let finalCiphertext = encryptedCreds;
     if (!cleanToken) {
       const [existingRows] = await conn.query(
         `SELECT credentials_ciphertext FROM mfx_vps_accounts
-         WHERE user_id = ? AND profile_id = ? LIMIT 1`,
+         WHERE user_id = $1 AND profile_id = $2 LIMIT 1`,
         [userId, profileId]
       );
       if (Array.isArray(existingRows) && existingRows[0]?.credentials_ciphertext) {
@@ -380,20 +380,20 @@ export async function upsertUserVpsAccount(
          id, user_id, profile_id, label, host, ssh_port, username, agent_port,
          credentials_ciphertext, is_active, last_mt_account_number,
          reachable_externally, meta_json, last_connected_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
-       ON DUPLICATE KEY UPDATE
-         label = COALESCE(NULLIF(VALUES(label), ''), label),
-         host = VALUES(host),
-         ssh_port = VALUES(ssh_port),
-         username = VALUES(username),
-         agent_port = VALUES(agent_port),
-         credentials_ciphertext = VALUES(credentials_ciphertext),
-         is_active = VALUES(is_active),
-         last_mt_account_number = COALESCE(NULLIF(VALUES(last_mt_account_number), ''), last_mt_account_number),
-         reachable_externally = COALESCE(VALUES(reachable_externally), reachable_externally),
-         meta_json = VALUES(meta_json),
-         last_connected_at = GREATEST(last_connected_at, VALUES(last_connected_at)),
-         updated_at = UTC_TIMESTAMP(3)`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::timestamptz, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+       ON CONFLICT (user_id, profile_id) DO UPDATE SET
+         label = COALESCE(NULLIF(EXCLUDED.label, ''), mfx_vps_accounts.label),
+         host = EXCLUDED.host,
+         ssh_port = EXCLUDED.ssh_port,
+         username = EXCLUDED.username,
+         agent_port = EXCLUDED.agent_port,
+         credentials_ciphertext = EXCLUDED.credentials_ciphertext,
+         is_active = EXCLUDED.is_active,
+         last_mt_account_number = COALESCE(NULLIF(EXCLUDED.last_mt_account_number, ''), mfx_vps_accounts.last_mt_account_number),
+         reachable_externally = COALESCE(EXCLUDED.reachable_externally, mfx_vps_accounts.reachable_externally),
+         meta_json = EXCLUDED.meta_json,
+         last_connected_at = GREATEST(mfx_vps_accounts.last_connected_at, EXCLUDED.last_connected_at),
+         updated_at = CURRENT_TIMESTAMP`,
       [
         rowId,
         userId,
@@ -408,7 +408,7 @@ export async function upsertUserVpsAccount(
         lastMtAccountNumber,
         reachableExternally,
         JSON.stringify(meta),
-        toMysqlDateTime(lastConnectedAtMs),
+        toIsoDateTime(lastConnectedAtMs),
       ]
     );
   });
@@ -449,13 +449,13 @@ export async function setActiveVpsAccount(
   profileId: string | null
 ): Promise<boolean> {
   let updated = false;
-  await runMysqlTransaction(env, async (conn) => {
-    await conn.query(`UPDATE mfx_vps_accounts SET is_active = 0 WHERE user_id = ?`, [userId]);
+  await runPostgresTransaction(env, async (conn) => {
+    await conn.query(`UPDATE mfx_vps_accounts SET is_active = 0 WHERE user_id = $1`, [userId]);
     if (profileId && profileId.trim()) {
       const [res] = await conn.query(
         `UPDATE mfx_vps_accounts
-         SET is_active = 1, last_connected_at = UTC_TIMESTAMP(3), updated_at = UTC_TIMESTAMP(3)
-         WHERE user_id = ? AND profile_id = ?`,
+         SET is_active = 1, last_connected_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+         WHERE user_id = $1 AND profile_id = $2`,
         [userId, profileId.trim().slice(0, 120)]
       );
       updated = Number((res as any)?.affectedRows || 0) > 0;
@@ -473,9 +473,9 @@ export async function deleteUserVpsAccount(
 ): Promise<boolean> {
   const cleanId = String(profileId || '').trim().slice(0, 120);
   if (!cleanId) return false;
-  const [res] = await retryWithMysqlSchema<any>(env, (pool) =>
+  const [res] = await retryWithPostgresSchema<any>(env, (pool) =>
     pool.query(
-      `DELETE FROM mfx_vps_accounts WHERE user_id = ? AND profile_id = ?`,
+      `DELETE FROM mfx_vps_accounts WHERE user_id = $1 AND profile_id = $2`,
       [userId, cleanId]
     )
   );

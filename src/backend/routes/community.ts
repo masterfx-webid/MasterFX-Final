@@ -6,13 +6,13 @@ import {
   isNodeRuntime,
 } from '../utils';
 import {
-  ensureMysqlSchema,
-  isMysqlUnavailableError,
-  isTransientMysqlError,
-  MysqlUnavailableError,
-  resolveMysqlConfig,
-  runMysqlOperation,
-} from '../db/mysqlClient';
+  ensurePostgresSchema,
+  isPostgresUnavailableError,
+  isTransientPostgresError,
+  PostgresUnavailableError,
+  resolvePostgresConfig,
+  runPostgresOperation,
+} from '../db/postgresClient';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
 import {
   getAuthenticatedUserDetailed,
@@ -76,7 +76,7 @@ interface CommunityRoomStore {
 type CommunityDb = Record<string, CommunityRoomStore>;
 
 const MAX_ROOM_MESSAGES = 160;
-const MAX_MYSQL_ROOM_MESSAGES = 300;
+const MAX_PG_ROOM_MESSAGES = 300;
 const MAX_ROOM_DELETED_KEYS = 400;
 const MAX_ROOM_SIGNAL_STATES = 150;
 export const DEFAULT_PUBLIC_ROOM_ID = 'masterfx-trader-lobby';
@@ -418,9 +418,9 @@ async function loadDb(env?: Env): Promise<CommunityDb> {
 }
 
 async function saveDb(db: CommunityDb, env?: Env): Promise<void> {
-  if (resolveMysqlConfig(env).configured) {
-    throw new MysqlUnavailableError(
-      'Penyimpanan komunitas lokal (community_rooms.json / KV) dinonaktifkan. Pastikan koneksi database MySQL MantaHost aktif.',
+  if (resolvePostgresConfig(env).configured) {
+    throw new PostgresUnavailableError(
+      'Penyimpanan komunitas lokal (community_rooms.json / KV) dinonaktifkan. Pastikan koneksi database PostgreSQL aktif.',
       true
     );
   }
@@ -492,17 +492,17 @@ function communityError(req: Request | undefined, message: string, status = 400)
   return communityJson(req, { status: 'error', message }, status);
 }
 
-function toMysqlDateTime(isoOrDate?: string | Date): string {
+function toPgTimestamp(isoOrDate?: string | Date): string {
   const d =
     isoOrDate instanceof Date
       ? isoOrDate
       : typeof isoOrDate === 'string' && !Number.isNaN(Date.parse(isoOrDate))
         ? new Date(isoOrDate)
         : new Date();
-  return d.toISOString().slice(0, 23).replace('T', ' ');
+  return d.toISOString();
 }
 
-function mysqlDateToIso(val: unknown): string {
+function pgDateToIso(val: unknown): string {
   if (!val) return new Date().toISOString();
   if (val instanceof Date) return val.toISOString();
   const s = String(val).trim();
@@ -526,9 +526,8 @@ function safeJsonParse<T = any>(val: unknown): T | undefined {
 
 function isMissingChatTableError(err: any): boolean {
   const code = String(err?.code || '');
-  const errno = Number(err?.errno || 0);
   const msg = String(err?.message || err || '');
-  return code === 'ER_NO_SUCH_TABLE' || errno === 1146 || /doesn't exist/i.test(msg);
+  return code === '42P01' || /does not exist/i.test(msg);
 }
 
 let chatSchemaSyncPromise: Promise<void> | null = null;
@@ -539,7 +538,7 @@ async function withChatSchemaRetry<T>(pool: any, fn: () => Promise<T>): Promise<
   } catch (err) {
     if (!isMissingChatTableError(err)) throw err;
     if (!chatSchemaSyncPromise) {
-      chatSchemaSyncPromise = ensureMysqlSchema(pool).finally(() => {
+      chatSchemaSyncPromise = ensurePostgresSchema(pool).finally(() => {
         chatSchemaSyncPromise = null;
       });
     }
@@ -548,22 +547,22 @@ async function withChatSchemaRetry<T>(pool: any, fn: () => Promise<T>): Promise<
   }
 }
 
-async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRoomStore> {
+async function loadRoomFromPostgres(pool: any, roomId: string): Promise<CommunityRoomStore> {
   const safeDeletedLimit = Math.max(1, Math.min(2000, Math.floor(MAX_ROOM_DELETED_KEYS)));
   const safeSignalStateLimit = Math.max(1, Math.min(2000, Math.floor(MAX_ROOM_SIGNAL_STATES)));
-  const safeMessageLimit = Math.max(1, Math.min(500, Math.floor(MAX_MYSQL_ROOM_MESSAGES)));
+  const safeMessageLimit = Math.max(1, Math.min(500, Math.floor(MAX_PG_ROOM_MESSAGES)));
   const [delRowsRaw, sigRowsRaw, msgRowsRaw] = await withChatSchemaRetry(pool, () =>
     Promise.all([
     pool.query(
       `SELECT msg_key FROM mfx_chat_deleted_keys
-       WHERE room = ?
+       WHERE room = $1
        ORDER BY created_at DESC
        LIMIT ${safeDeletedLimit}`,
       [roomId]
     ),
     pool.query(
       `SELECT signal_key, state_json FROM mfx_chat_signal_states
-       WHERE room = ?
+       WHERE room = $1
        ORDER BY updated_at DESC
        LIMIT ${safeSignalStateLimit}`,
       [roomId]
@@ -576,7 +575,7 @@ async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRo
               u.role AS user_role, u.avatar_url AS user_avatar_url
        FROM (
          SELECT * FROM mfx_chat_messages
-         WHERE room = ?
+         WHERE room = $1
          ORDER BY created_at DESC, id DESC
          LIMIT ${safeMessageLimit}
        ) m
@@ -638,7 +637,7 @@ async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRo
     messages.push({
       id,
       room: roomId,
-      createdAt: mysqlDateToIso(r?.created_at),
+      createdAt: pgDateToIso(r?.created_at),
       sender: senderName,
       senderId: String(r?.sender_id || ''),
       ...(avatarUrl ? { avatarUrl } : {}),
@@ -656,23 +655,24 @@ async function loadRoomFromMysql(pool: any, roomId: string): Promise<CommunityRo
   return { messages, signalStates, deletedKeys };
 }
 
-async function upsertMessageToMysql(pool: any, msg: StoredChatMessage): Promise<void> {
+async function upsertMessageToPostgres(pool: any, msg: StoredChatMessage): Promise<void> {
   await withChatSchemaRetry(pool, () =>
     pool.query(
       `INSERT INTO mfx_chat_messages (
       id, room, sender_id, sender_name, is_admin, text_content,
       image_data_url, signal_json, signal_state_json,
       client_msg_id, reply_to_json, thread_root_id, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON DUPLICATE KEY UPDATE
-      sender_name = VALUES(sender_name),
-      is_admin = GREATEST(is_admin, VALUES(is_admin)),
-      text_content = VALUES(text_content),
-      image_data_url = COALESCE(VALUES(image_data_url), image_data_url),
-      signal_json = COALESCE(signal_json, VALUES(signal_json)),
-      signal_state_json = COALESCE(VALUES(signal_state_json), signal_state_json),
-      reply_to_json = COALESCE(VALUES(reply_to_json), reply_to_json),
-      thread_root_id = COALESCE(VALUES(thread_root_id), thread_root_id)`,
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13::timestamptz)
+    ON CONFLICT (id) DO UPDATE SET
+      sender_name = EXCLUDED.sender_name,
+      is_admin = GREATEST(mfx_chat_messages.is_admin, EXCLUDED.is_admin),
+      text_content = EXCLUDED.text_content,
+      image_data_url = COALESCE(EXCLUDED.image_data_url, mfx_chat_messages.image_data_url),
+      signal_json = COALESCE(mfx_chat_messages.signal_json, EXCLUDED.signal_json),
+      signal_state_json = COALESCE(EXCLUDED.signal_state_json, mfx_chat_messages.signal_state_json),
+      reply_to_json = COALESCE(EXCLUDED.reply_to_json, mfx_chat_messages.reply_to_json),
+      thread_root_id = COALESCE(EXCLUDED.thread_root_id, mfx_chat_messages.thread_root_id),
+      updated_at = CURRENT_TIMESTAMP`,
     [
       msg.id,
       msg.room,
@@ -686,7 +686,7 @@ async function upsertMessageToMysql(pool: any, msg: StoredChatMessage): Promise<
       msg.clientMsgId || null,
       msg.replyTo ? JSON.stringify(msg.replyTo) : null,
       msg.threadRootId || null,
-      toMysqlDateTime(msg.createdAt),
+      toPgTimestamp(msg.createdAt),
     ]
     )
   );
@@ -694,15 +694,17 @@ async function upsertMessageToMysql(pool: any, msg: StoredChatMessage): Promise<
   if (msg.signal && msg.signalState) {
     const sKey = getSignalKey(msg);
     await pool.query(
-      `INSERT INTO mfx_chat_signal_states (room, signal_key, state_json)
-       VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE state_json = VALUES(state_json)`,
+      `INSERT INTO mfx_chat_signal_states (room, signal_key, state_json, updated_at)
+       VALUES ($1, $2, $3::jsonb, CURRENT_TIMESTAMP)
+       ON CONFLICT (room, signal_key) DO UPDATE SET
+         state_json = EXCLUDED.state_json,
+         updated_at = CURRENT_TIMESTAMP`,
       [msg.room, sKey, JSON.stringify(msg.signalState)]
     );
   }
 }
 
-async function upsertSignalStateToMysql(
+async function upsertSignalStateToPostgres(
   pool: any,
   roomId: string,
   signalKey: string,
@@ -711,22 +713,24 @@ async function upsertSignalStateToMysql(
 ): Promise<void> {
   const stateJson = JSON.stringify(state);
   await pool.query(
-    `INSERT INTO mfx_chat_signal_states (room, signal_key, state_json)
-     VALUES (?, ?, ?)
-     ON DUPLICATE KEY UPDATE state_json = VALUES(state_json)`,
+    `INSERT INTO mfx_chat_signal_states (room, signal_key, state_json, updated_at)
+     VALUES ($1, $2, $3::jsonb, CURRENT_TIMESTAMP)
+     ON CONFLICT (room, signal_key) DO UPDATE SET
+       state_json = EXCLUDED.state_json,
+       updated_at = CURRENT_TIMESTAMP`,
     [roomId, signalKey, stateJson]
   );
   if (targetMsg) {
     await pool.query(
       `UPDATE mfx_chat_messages
-       SET signal_state_json = ?
-       WHERE room = ? AND (id = ? OR client_msg_id = ?)`,
+       SET signal_state_json = $1::jsonb, updated_at = CURRENT_TIMESTAMP
+       WHERE room = $2 AND (id = $3 OR client_msg_id = $4)`,
       [stateJson, roomId, targetMsg.id, targetMsg.clientMsgId || targetMsg.id]
     );
   }
 }
 
-async function deleteMessagesFromMysql(
+async function deleteMessagesFromPostgres(
   pool: any,
   roomId: string,
   keys: string[],
@@ -734,8 +738,8 @@ async function deleteMessagesFromMysql(
   clearAll: boolean
 ): Promise<void> {
   if (clearAll) {
-    await pool.query(`DELETE FROM mfx_chat_messages WHERE room = ?`, [roomId]);
-    await pool.query(`DELETE FROM mfx_chat_signal_states WHERE room = ?`, [roomId]);
+    await pool.query(`DELETE FROM mfx_chat_messages WHERE room = $1`, [roomId]);
+    await pool.query(`DELETE FROM mfx_chat_signal_states WHERE room = $1`, [roomId]);
   } else if (keys.length > 0) {
     const idValues: string[] = [];
     const cidValues: string[] = [];
@@ -748,22 +752,22 @@ async function deleteMessagesFromMysql(
       }
     }
     if (idValues.length > 0) {
-      const ph = idValues.map(() => '?').join(',');
-      await pool.query(`DELETE FROM mfx_chat_messages WHERE room = ? AND id IN (${ph})`, [
+      const ph = idValues.map((_, i) => `$${i + 2}`).join(',');
+      await pool.query(`DELETE FROM mfx_chat_messages WHERE room = $1 AND id IN (${ph})`, [
         roomId,
         ...idValues,
       ]);
     }
     if (cidValues.length > 0) {
-      const ph = cidValues.map(() => '?').join(',');
+      const ph = cidValues.map((_, i) => `$${i + 2}`).join(',');
       await pool.query(
-        `DELETE FROM mfx_chat_messages WHERE room = ? AND client_msg_id IN (${ph})`,
+        `DELETE FROM mfx_chat_messages WHERE room = $1 AND client_msg_id IN (${ph})`,
         [roomId, ...cidValues]
       );
     }
-    const sigPh = keys.map(() => '?').join(',');
+    const sigPh = keys.map((_, i) => `$${i + 2}`).join(',');
     await pool.query(
-      `DELETE FROM mfx_chat_signal_states WHERE room = ? AND signal_key IN (${sigPh})`,
+      `DELETE FROM mfx_chat_signal_states WHERE room = $1 AND signal_key IN (${sigPh})`,
       [roomId, ...keys]
     );
   }
@@ -772,9 +776,11 @@ async function deleteMessagesFromMysql(
     const cleanKey = String(k || '').trim().slice(0, 120);
     if (!cleanKey) continue;
     await pool.query(
-      `INSERT INTO mfx_chat_deleted_keys (room, msg_key, deleted_by)
-       VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE deleted_by = VALUES(deleted_by), created_at = CURRENT_TIMESTAMP(3)`,
+      `INSERT INTO mfx_chat_deleted_keys (room, msg_key, deleted_by, created_at)
+       VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+       ON CONFLICT (room, msg_key) DO UPDATE SET
+         deleted_by = EXCLUDED.deleted_by,
+         created_at = CURRENT_TIMESTAMP`,
       [roomId, cleanKey, deletedBy.slice(0, 80)]
     );
   }
@@ -887,16 +893,16 @@ async function verifyRoomSignalsInternal(
   roomId: string,
   options?: { force?: boolean; env?: Env }
 ): Promise<boolean> {
-  const mysqlConfigured = resolveMysqlConfig(options?.env).configured;
+  const pgConfigured = resolvePostgresConfig(options?.env).configured;
   let db: CommunityDb | null = null;
   let room: CommunityRoomStore;
-  if (mysqlConfigured) {
-    const op = await runMysqlOperation(
+  if (pgConfigured) {
+    const op = await runPostgresOperation(
       options?.env,
-      (pool) => loadRoomFromMysql(pool, roomId),
+      (pool) => loadRoomFromPostgres(pool, roomId),
       { maxRetries: 1 }
     );
-    if (!op.usedMysql) return false;
+    if (!op.usedPostgres) return false;
     room = op.value;
   } else {
     db = await loadDb(options?.env);
@@ -1132,16 +1138,16 @@ async function verifyRoomSignalsInternal(
   }
 
   if (mutated) {
-    if (mysqlConfigured) {
+    if (pgConfigured) {
       for (const msg of room.messages) {
         if (!msg.signal) continue;
         const sKey = getSignalKey(msg);
         const st = room.signalStates[sKey];
         if (st && st.status !== 'pending') {
           try {
-            await runMysqlOperation(
+            await runPostgresOperation(
               options?.env,
-              (pool) => upsertSignalStateToMysql(pool, roomId, sKey, st, msg),
+              (pool) => upsertSignalStateToPostgres(pool, roomId, sKey, st, msg),
               { maxRetries: 1 }
             );
           } catch {
@@ -1191,17 +1197,17 @@ export async function verifyRoomSignals(
 }
 
 export async function verifyAllActiveRoomsSignals(env?: Env): Promise<void> {
-  const mysqlConfigured = resolveMysqlConfig(env).configured;
+  const pgConfigured = resolvePostgresConfig(env).configured;
   const roomIds = [DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID];
-  if (mysqlConfigured) {
+  if (pgConfigured) {
     for (const roomId of roomIds) {
       try {
-        const op = await runMysqlOperation(
+        const op = await runPostgresOperation(
           env,
-          (pool) => loadRoomFromMysql(pool, roomId),
+          (pool) => loadRoomFromPostgres(pool, roomId),
           { maxRetries: 1 }
         );
-        if (!op.usedMysql) continue;
+        if (!op.usedPostgres) continue;
         const room = op.value;
         const hasUnresolved = room.messages.some((m) => {
           if (!m.signal) return false;
@@ -1302,16 +1308,16 @@ export async function handleGetCommunityMessages(
     });
   }
 
-  const mysqlConfigured = resolveMysqlConfig(env).configured;
+  const pgConfigured = resolvePostgresConfig(env).configured;
   let room: CommunityRoomStore;
-  if (mysqlConfigured) {
-    const op = await runMysqlOperation(
+  if (pgConfigured) {
+    const op = await runPostgresOperation(
       env,
-      (pool) => loadRoomFromMysql(pool, roomId),
+      (pool) => loadRoomFromPostgres(pool, roomId),
       { maxRetries: 2 }
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
+    if (!op.usedPostgres) {
+      throw new PostgresUnavailableError(undefined, true);
     }
     room = op.value;
   } else {
@@ -1333,7 +1339,7 @@ export async function handleGetCommunityMessages(
   return communityJson(req, {
     status: 'success',
     room: roomId,
-    dbEngine: 'mysql',
+    dbEngine: 'postgres',
     serverTimeMs: Date.now(),
     messages: visibleMessages,
     signalStates: room.signalStates,
@@ -1391,17 +1397,17 @@ export async function handlePostCommunityMessage(
       cleanMsg.avatarUrl = avatarUrl;
     }
 
-    const mysqlConfigured = resolveMysqlConfig(env).configured;
+    const pgConfigured = resolvePostgresConfig(env).configured;
     let db: CommunityDb | null = null;
     let room: CommunityRoomStore;
-    if (mysqlConfigured) {
-      const op = await runMysqlOperation(
+    if (pgConfigured) {
+      const op = await runPostgresOperation(
         env,
-        (pool) => loadRoomFromMysql(pool, roomId),
+        (pool) => loadRoomFromPostgres(pool, roomId),
         { maxRetries: 2 }
       );
-      if (!op.usedMysql) {
-        throw new MysqlUnavailableError(undefined, true);
+      if (!op.usedPostgres) {
+        throw new PostgresUnavailableError(undefined, true);
       }
       room = op.value;
     } else {
@@ -1519,14 +1525,14 @@ export async function handlePostCommunityMessage(
       }
     }
 
-    if (mysqlConfigured) {
-      const writeOp = await runMysqlOperation(
+    if (pgConfigured) {
+      const writeOp = await runPostgresOperation(
         env,
-        (pool) => upsertMessageToMysql(pool, persistedMsg),
+        (pool) => upsertMessageToPostgres(pool, persistedMsg),
         { maxRetries: 2 }
       );
-      if (!writeOp.usedMysql) {
-        throw new MysqlUnavailableError(undefined, true);
+      if (!writeOp.usedPostgres) {
+        throw new PostgresUnavailableError(undefined, true);
       }
     } else if (db) {
       await saveDb(db, env);
@@ -1581,12 +1587,12 @@ export async function handlePostCommunityMessage(
 
     return communityJson(req, {
       status: 'success',
-      dbEngine: 'mysql',
+      dbEngine: 'postgres',
       serverTimeMs,
       message: persistedMsg,
     });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) throw err;
+    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) throw err;
     return communityError(req, err?.message || 'Gagal menyimpan pesan community', 400);
   }
 }
@@ -1606,17 +1612,17 @@ export async function handlePostCommunitySignalState(req: Request, env?: Env): P
       return errorResponse('Payload signal state tidak valid', 400);
     }
 
-    const mysqlConfigured = resolveMysqlConfig(env).configured;
+    const pgConfigured = resolvePostgresConfig(env).configured;
     let db: CommunityDb | null = null;
     let room: CommunityRoomStore;
-    if (mysqlConfigured) {
-      const op = await runMysqlOperation(
+    if (pgConfigured) {
+      const op = await runPostgresOperation(
         env,
-        (pool) => loadRoomFromMysql(pool, roomId),
+        (pool) => loadRoomFromPostgres(pool, roomId),
         { maxRetries: 2 }
       );
-      if (!op.usedMysql) {
-        throw new MysqlUnavailableError(undefined, true);
+      if (!op.usedPostgres) {
+        throw new PostgresUnavailableError(undefined, true);
       }
       room = op.value;
     } else {
@@ -1967,14 +1973,14 @@ export async function handlePostCommunitySignalState(req: Request, env?: Env): P
       }
     }
 
-    if (mysqlConfigured) {
-      const writeOp = await runMysqlOperation(
+    if (pgConfigured) {
+      const writeOp = await runPostgresOperation(
         env,
-        (pool) => upsertSignalStateToMysql(pool, roomId, canonicalKey, nextState, targetMsg),
+        (pool) => upsertSignalStateToPostgres(pool, roomId, canonicalKey, nextState, targetMsg),
         { maxRetries: 2 }
       );
-      if (!writeOp.usedMysql) {
-        throw new MysqlUnavailableError(undefined, true);
+      if (!writeOp.usedPostgres) {
+        throw new PostgresUnavailableError(undefined, true);
       }
     } else if (db) {
       await saveDb(db, env);
@@ -2000,7 +2006,7 @@ export async function handlePostCommunitySignalState(req: Request, env?: Env): P
       'no-cache, no-store, must-revalidate'
     );
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) throw err;
+    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) throw err;
     return errorResponse(err?.message || 'Gagal menyimpan status sinyal', 400);
   }
 }
@@ -2042,17 +2048,17 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
       .map((k) => String(k || '').trim().slice(0, 100))
       .filter(Boolean);
 
-    const mysqlConfigured = resolveMysqlConfig(env).configured;
+    const pgConfigured = resolvePostgresConfig(env).configured;
     let db: CommunityDb | null = null;
     let room: CommunityRoomStore;
-    if (mysqlConfigured) {
-      const op = await runMysqlOperation(
+    if (pgConfigured) {
+      const op = await runPostgresOperation(
         env,
-        (pool) => loadRoomFromMysql(pool, roomId),
+        (pool) => loadRoomFromPostgres(pool, roomId),
         { maxRetries: 2 }
       );
-      if (!op.usedMysql) {
-        throw new MysqlUnavailableError(undefined, true);
+      if (!op.usedPostgres) {
+        throw new PostgresUnavailableError(undefined, true);
       }
       room = op.value;
     } else {
@@ -2084,14 +2090,14 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
       room.signalStates = {};
       room.deletedKeys = Array.from(tombstoneKeys).slice(-MAX_ROOM_DELETED_KEYS);
       const uniqueCleared = Array.from(new Set(clearedKeys));
-      if (mysqlConfigured) {
-        const writeOp = await runMysqlOperation(
+      if (pgConfigured) {
+        const writeOp = await runPostgresOperation(
           env,
-          (pool) => deleteMessagesFromMysql(pool, roomId, uniqueCleared, senderId, true),
+          (pool) => deleteMessagesFromPostgres(pool, roomId, uniqueCleared, senderId, true),
           { maxRetries: 2 }
         );
-        if (!writeOp.usedMysql) {
-          throw new MysqlUnavailableError(undefined, true);
+        if (!writeOp.usedPostgres) {
+          throw new PostgresUnavailableError(undefined, true);
         }
       } else if (db) {
         await saveDb(db, env);
@@ -2106,7 +2112,7 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
 
       return communityJson(req, {
         status: 'success',
-        dbEngine: 'mysql',
+        dbEngine: 'postgres',
         room: roomId,
         deletedKeys: uniqueCleared,
         allDeletedKeys: room.deletedKeys,
@@ -2148,14 +2154,14 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
     room.deletedKeys = Array.from(tombstoneKeys).slice(-MAX_ROOM_DELETED_KEYS);
 
     const uniqueRemoved = Array.from(new Set(removedKeys));
-    if (mysqlConfigured) {
-      const writeOp = await runMysqlOperation(
+    if (pgConfigured) {
+      const writeOp = await runPostgresOperation(
         env,
-        (pool) => deleteMessagesFromMysql(pool, roomId, uniqueRemoved, senderId, false),
+        (pool) => deleteMessagesFromPostgres(pool, roomId, uniqueRemoved, senderId, false),
         { maxRetries: 2 }
       );
-      if (!writeOp.usedMysql) {
-        throw new MysqlUnavailableError(undefined, true);
+      if (!writeOp.usedPostgres) {
+        throw new PostgresUnavailableError(undefined, true);
       }
     } else if (db) {
       await saveDb(db, env);
@@ -2172,13 +2178,13 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
 
     return communityJson(req, {
       status: 'success',
-      dbEngine: 'mysql',
+      dbEngine: 'postgres',
       room: roomId,
       deletedKeys: uniqueRemoved,
       allDeletedKeys: room.deletedKeys,
     });
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) throw err;
+    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) throw err;
     return communityError(req, err?.message || 'Gagal menghapus pesan community', 400);
   }
 }
@@ -2217,22 +2223,22 @@ export async function handleGetPublicUserProfile(
   }
 
   let messageCount = 0;
-  const mysqlConfigured = resolveMysqlConfig(env).configured;
-  if (mysqlConfigured) {
+  const pgConfigured = resolvePostgresConfig(env).configured;
+  if (pgConfigured) {
     try {
-      const op = await runMysqlOperation(
+      const op = await runPostgresOperation(
         env,
         (pool) =>
           withChatSchemaRetry<any>(pool, () =>
             pool.query(
-              `SELECT COUNT(*) AS cnt FROM mfx_chat_messages
-               WHERE sender_id = ? AND room IN (?, ?)`,
+              `SELECT COUNT(*)::int AS cnt FROM mfx_chat_messages
+               WHERE sender_id = $1 AND room IN ($2, $3)`,
               [targetId, DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID]
             )
           ),
         { maxRetries: 2 }
       );
-      if (op.usedMysql) {
+      if (op.usedPostgres) {
         const [rows] = op.value;
         if (Array.isArray(rows) && rows[0]) {
           messageCount = Number((rows[0] as any).cnt || 0);
@@ -2284,18 +2290,18 @@ export async function handleGetDmThreads(env?: Env, req?: Request): Promise<Resp
     { peerId: string; lastMessageText: string; lastMessageSenderId: string; lastMessageAt: string; messageCount: number }
   >();
 
-  const mysqlConfigured = resolveMysqlConfig(env).configured;
-  if (mysqlConfigured) {
+  const pgConfigured = resolvePostgresConfig(env).configured;
+  if (pgConfigured) {
     const patternStart = `dm_${meId}__%`;
     const patternEnd = `dm_%__${meId}`;
-    const op = await runMysqlOperation(
+    const op = await runPostgresOperation(
       env,
       (pool) =>
         withChatSchemaRetry<any>(pool, () =>
           pool.query(
             `SELECT room, sender_id, text_content, image_data_url, created_at
              FROM mfx_chat_messages
-             WHERE room LIKE ? OR room LIKE ?
+             WHERE room LIKE $1 OR room LIKE $2
              ORDER BY created_at DESC, id DESC
              LIMIT 500`,
             [patternStart, patternEnd]
@@ -2303,8 +2309,8 @@ export async function handleGetDmThreads(env?: Env, req?: Request): Promise<Resp
         ),
       { maxRetries: 2 }
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
+    if (!op.usedPostgres) {
+      throw new PostgresUnavailableError(undefined, true);
     }
     const [rows] = op.value;
     if (Array.isArray(rows)) {
@@ -2322,7 +2328,7 @@ export async function handleGetDmThreads(env?: Env, req?: Request): Promise<Resp
             peerId,
             lastMessageText: preview,
             lastMessageSenderId: String(r?.sender_id || ''),
-            lastMessageAt: mysqlDateToIso(r?.created_at),
+            lastMessageAt: pgDateToIso(r?.created_at),
             messageCount: 1,
           });
         } else {

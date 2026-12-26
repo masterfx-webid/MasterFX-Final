@@ -1,13 +1,13 @@
 import type { Env } from '../types';
 import { jsonResponse, errorResponse } from '../utils';
 import {
-  isMysqlUnavailableError,
-  isTransientMysqlError,
-  MysqlUnavailableError,
-  resolveMysqlConfig,
-  runMysqlOperation,
-  runMysqlTransaction,
-} from '../db/mysqlClient';
+  isPostgresUnavailableError,
+  isTransientPostgresError,
+  PostgresUnavailableError,
+  resolvePostgresConfig,
+  runPostgresOperation,
+  runPostgresTransaction,
+} from '../db/postgresClient';
 import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
 import { isAdminRole } from '../../types/auth';
 import { SocialLinkItem, DEFAULT_SOCIAL_LINKS } from '../../types/social';
@@ -23,7 +23,7 @@ function mapRowToSocialLink(row: Record<string, any>): SocialLinkItem {
     title: String(row.title || 'Media Sosial'),
     description: String(row.description || ''),
     url: String(row.url || ''),
-    isEnabled: Boolean(row.is_enabled),
+    isEnabled: Boolean(Number(row.is_enabled)),
     order: Number(row.sort_order ?? 0),
     badge: row.badge ? String(row.badge) : undefined,
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
@@ -48,14 +48,14 @@ async function ensureAdmin(req: Request, env?: Env): Promise<Response | null> {
 }
 
 async function loadSocialLinks(env?: Env, skipCache = false): Promise<SocialLinkItem[]> {
-  if (!resolveMysqlConfig(env).configured) {
+  if (!resolvePostgresConfig(env).configured) {
     return inMemorySocialLinks.map((item) => ({ ...item }));
   }
   if (!skipCache && socialLinksCache && Date.now() - socialLinksCache.at < CACHE_TTL_MS) {
     return socialLinksCache.items.map((item) => ({ ...item }));
   }
   try {
-    const op = await runMysqlOperation(
+    const op = await runPostgresOperation(
       env,
       (pool) =>
         pool.query(
@@ -65,16 +65,15 @@ async function loadSocialLinks(env?: Env, skipCache = false): Promise<SocialLink
         ),
       { maxRetries: 2 }
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
+    if (!op.usedPostgres) {
+      throw new PostgresUnavailableError(undefined, true);
     }
     const [rows] = op.value as any;
     const items = Array.isArray(rows) ? rows.map((r: any) => mapRowToSocialLink(r)) : [];
     socialLinksCache = { items, at: Date.now() };
     return items.map((item) => ({ ...item }));
   } catch (err) {
-    // Serve last cached snapshot seamlessly on brief DB blips instead of breaking the menu
-    if (socialLinksCache && (isMysqlUnavailableError(err) || isTransientMysqlError(err))) {
+    if (socialLinksCache && (isPostgresUnavailableError(err) || isTransientPostgresError(err))) {
       return socialLinksCache.items.map((item) => ({ ...item }));
     }
     throw err;
@@ -82,18 +81,18 @@ async function loadSocialLinks(env?: Env, skipCache = false): Promise<SocialLink
 }
 
 async function replaceAllSocialLinks(env: Env | undefined, links: SocialLinkItem[]): Promise<void> {
-  if (!resolveMysqlConfig(env).configured) {
+  if (!resolvePostgresConfig(env).configured) {
     inMemorySocialLinks = links.map((item) => ({ ...item }));
     socialLinksCache = { items: inMemorySocialLinks.map((item) => ({ ...item })), at: Date.now() };
     return;
   }
-  await runMysqlTransaction(env, async (conn) => {
+  await runPostgresTransaction(env, async (conn) => {
     await conn.query(`DELETE FROM mfx_social_links`);
     for (let i = 0; i < links.length; i += 1) {
       const item = links[i];
       await conn.query(
         `INSERT INTO mfx_social_links (id, platform, title, description, url, is_enabled, sort_order, badge, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP)`,
         [
           item.id.slice(0, 64),
           String(item.platform || 'other').slice(0, 40),
@@ -120,7 +119,7 @@ export async function handleGetSocialLinks(_req: Request, env?: Env): Promise<Re
       timestamp: new Date().toISOString(),
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
       return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return errorResponse(err?.message || 'Gagal memuat media sosial.', 500);
@@ -154,7 +153,7 @@ export async function handleUpdateSocialLinks(req: Request, env?: Env): Promise<
       data: cleaned,
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
       return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return errorResponse(err?.message || 'Gagal memproses permintaan', 400);
@@ -183,7 +182,7 @@ export async function handleCreateSocialLink(req: Request, env?: Env): Promise<R
       badge: badge ? String(badge).trim().toUpperCase().slice(0, 40) : undefined,
       updatedAt: new Date().toISOString(),
     };
-    if (!resolveMysqlConfig(env).configured) {
+    if (!resolvePostgresConfig(env).configured) {
       inMemorySocialLinks = [...inMemorySocialLinks, newLink];
       socialLinksCache = { items: inMemorySocialLinks.map((item) => ({ ...item })), at: Date.now() };
       return jsonResponse({
@@ -192,12 +191,12 @@ export async function handleCreateSocialLink(req: Request, env?: Env): Promise<R
         data: newLink,
       }, 201, 'no-cache');
     }
-    const op = await runMysqlOperation(
+    const op = await runPostgresOperation(
       env,
       (pool) =>
         pool.query(
           `INSERT INTO mfx_social_links (id, platform, title, description, url, is_enabled, sort_order, badge, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP)`,
           [
             newLink.id,
             String(newLink.platform).slice(0, 40),
@@ -211,8 +210,8 @@ export async function handleCreateSocialLink(req: Request, env?: Env): Promise<R
         ),
       { maxRetries: 2 }
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
+    if (!op.usedPostgres) {
+      throw new PostgresUnavailableError(undefined, true);
     }
     socialLinksCache = null;
     return jsonResponse({
@@ -221,7 +220,7 @@ export async function handleCreateSocialLink(req: Request, env?: Env): Promise<R
       data: newLink,
     }, 201, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
       return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return errorResponse(err?.message || 'Gagal menambahkan link', 400);
@@ -255,7 +254,7 @@ export async function handlePatchSocialLink(req: Request, url: URL, env?: Env): 
       badge: body.badge !== undefined ? (body.badge ? String(body.badge).trim().toUpperCase().slice(0, 40) : undefined) : current.badge,
       updatedAt: new Date().toISOString(),
     };
-    if (!resolveMysqlConfig(env).configured) {
+    if (!resolvePostgresConfig(env).configured) {
       inMemorySocialLinks = inMemorySocialLinks.map((l) => (l.id === linkId ? updated : l));
       socialLinksCache = { items: inMemorySocialLinks.map((item) => ({ ...item })), at: Date.now() };
       return jsonResponse({
@@ -264,13 +263,13 @@ export async function handlePatchSocialLink(req: Request, url: URL, env?: Env): 
         data: updated,
       }, 200, 'no-cache');
     }
-    const op = await runMysqlOperation(
+    const op = await runPostgresOperation(
       env,
       (pool) =>
         pool.query(
           `UPDATE mfx_social_links
-           SET platform = ?, title = ?, description = ?, url = ?, is_enabled = ?, sort_order = ?, badge = ?, updated_at = UTC_TIMESTAMP(3)
-           WHERE id = ?`,
+           SET platform = $1, title = $2, description = $3, url = $4, is_enabled = $5, sort_order = $6, badge = $7, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $8`,
           [
             String(updated.platform).slice(0, 40),
             updated.title,
@@ -284,8 +283,8 @@ export async function handlePatchSocialLink(req: Request, url: URL, env?: Env): 
         ),
       { maxRetries: 2 }
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
+    if (!op.usedPostgres) {
+      throw new PostgresUnavailableError(undefined, true);
     }
     socialLinksCache = null;
     return jsonResponse({
@@ -294,7 +293,7 @@ export async function handlePatchSocialLink(req: Request, url: URL, env?: Env): 
       data: updated,
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
       return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return errorResponse(err?.message || 'Gagal memperbarui link', 400);
@@ -330,7 +329,7 @@ export async function handleToggleSocialLink(req: Request, url: URL, env?: Env):
       isEnabled: nextEnabledState,
       updatedAt: new Date().toISOString(),
     };
-    if (!resolveMysqlConfig(env).configured) {
+    if (!resolvePostgresConfig(env).configured) {
       inMemorySocialLinks = inMemorySocialLinks.map((l) => (l.id === linkId ? updated : l));
       socialLinksCache = { items: inMemorySocialLinks.map((item) => ({ ...item })), at: Date.now() };
       return jsonResponse({
@@ -339,17 +338,17 @@ export async function handleToggleSocialLink(req: Request, url: URL, env?: Env):
         data: updated,
       }, 200, 'no-cache');
     }
-    const op = await runMysqlOperation(
+    const op = await runPostgresOperation(
       env,
       (pool) =>
         pool.query(
-          `UPDATE mfx_social_links SET is_enabled = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ?`,
+          `UPDATE mfx_social_links SET is_enabled = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
           [nextEnabledState ? 1 : 0, linkId]
         ),
       { maxRetries: 2 }
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
+    if (!op.usedPostgres) {
+      throw new PostgresUnavailableError(undefined, true);
     }
     socialLinksCache = null;
     return jsonResponse({
@@ -358,7 +357,7 @@ export async function handleToggleSocialLink(req: Request, url: URL, env?: Env):
       data: updated,
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
       return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return errorResponse(err?.message || 'Gagal memperbarui status', 400);
@@ -375,7 +374,7 @@ export async function handleDeleteSocialLink(req: Request, url: URL, env?: Env):
     return errorResponse('ID media sosial tidak ditemukan', 400);
   }
   try {
-    if (!resolveMysqlConfig(env).configured) {
+    if (!resolvePostgresConfig(env).configured) {
       const prevLen = inMemorySocialLinks.length;
       inMemorySocialLinks = inMemorySocialLinks.filter((l) => l.id !== linkId);
       if (inMemorySocialLinks.length === prevLen) {
@@ -387,13 +386,13 @@ export async function handleDeleteSocialLink(req: Request, url: URL, env?: Env):
         message: 'Media sosial berhasil dihapus',
       }, 200, 'no-cache');
     }
-    const op = await runMysqlOperation(
+    const op = await runPostgresOperation(
       env,
-      (pool) => pool.query(`DELETE FROM mfx_social_links WHERE id = ?`, [linkId]),
+      (pool) => pool.query(`DELETE FROM mfx_social_links WHERE id = $1`, [linkId]),
       { maxRetries: 2 }
     );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
+    if (!op.usedPostgres) {
+      throw new PostgresUnavailableError(undefined, true);
     }
     const [result] = op.value as any;
     const affected = Number((result as any)?.affectedRows || 0);
@@ -406,7 +405,7 @@ export async function handleDeleteSocialLink(req: Request, url: URL, env?: Env):
       message: 'Media sosial berhasil dihapus',
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
       return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return errorResponse(err?.message || 'Gagal menghapus link', 400);
@@ -425,7 +424,7 @@ export async function handleResetSocialLinks(req: Request, env?: Env): Promise<R
       data: DEFAULT_SOCIAL_LINKS,
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+    if (isPostgresUnavailableError(err) || isTransientPostgresError(err)) {
       return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
     }
     return errorResponse(err?.message || 'Gagal mereset media sosial', 400);
