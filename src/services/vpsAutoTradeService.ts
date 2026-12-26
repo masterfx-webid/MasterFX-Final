@@ -181,13 +181,35 @@ class VpsAutoTradeService {
     return this.lastVpsDbError;
   }
 
+  private async fetchVpsAccountApiWithRetry(url: string, init: RequestInit): Promise<Response> {
+    const delays = [160, 380];
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        const res = await fetch(url, init);
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < delays.length) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+        return res;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < delays.length) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Permintaan belum dapat diproses.');
+  }
+
   private async persistVpsAccountToMysql(
     profile: SavedVpsProfile,
     isActive: boolean
   ): Promise<void> {
     if (typeof window === 'undefined' || !profile.host) return;
     try {
-      const res = await fetch('/api/vps/accounts', {
+      const res = await this.fetchVpsAccountApiWithRetry('/api/vps/accounts', {
         method: 'PUT',
         headers: this.buildAuthHeaders(),
         credentials: 'include',
@@ -210,11 +232,10 @@ class VpsAutoTradeService {
   private async setActiveVpsAccountInMysql(profileId: string | null): Promise<void> {
     if (typeof window === 'undefined') return;
     try {
-      const res = await fetch('/api/vps/accounts/active', {
+      await this.fetchVpsAccountApiWithRetry('/api/vps/accounts/active', {
         method: 'POST',
         headers: this.buildAuthHeaders(),
         credentials: 'include',
-        keepalive: true,
         cache: 'no-store',
         body: JSON.stringify({ profileId }),
       });
@@ -227,11 +248,10 @@ class VpsAutoTradeService {
   private async deleteVpsAccountFromMysql(profileId: string): Promise<void> {
     if (typeof window === 'undefined' || !profileId) return;
     try {
-      const res = await fetch(`/api/vps/accounts/${encodeURIComponent(profileId)}`, {
+      await this.fetchVpsAccountApiWithRetry(`/api/vps/accounts/${encodeURIComponent(profileId)}`, {
         method: 'DELETE',
         headers: this.buildAuthHeaders(),
         credentials: 'include',
-        keepalive: true,
         cache: 'no-store',
       });
       this.lastVpsDbError = null;
@@ -245,7 +265,7 @@ class VpsAutoTradeService {
     if (this.mysqlSyncInFlight) return this.mysqlSyncInFlight;
     const task = (async () => {
       try {
-        const res = await fetch('/api/vps/accounts', {
+        const res = await this.fetchVpsAccountApiWithRetry('/api/vps/accounts', {
           method: 'GET',
           headers: this.buildAuthHeaders(),
           credentials: 'include',

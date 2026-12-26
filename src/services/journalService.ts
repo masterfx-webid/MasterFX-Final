@@ -260,10 +260,32 @@ class JournalService {
     return headers;
   }
 
+  private async fetchAccountApiWithRetry(url: string, init: RequestInit): Promise<Response> {
+    const delays = [160, 380];
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        const res = await fetch(url, init);
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < delays.length) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+        return res;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < delays.length) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Permintaan belum dapat diproses.');
+  }
+
   private async persistAccountToMysql(account: SavedJournalAccount, isActive: boolean): Promise<boolean> {
     if (typeof window === 'undefined') return false;
     try {
-      const res = await fetch('/api/journal/accounts', {
+      const res = await this.fetchAccountApiWithRetry('/api/journal/accounts', {
         method: 'PUT',
         headers: this.getMtAccountApiHeaders(),
         credentials: 'include',
@@ -287,7 +309,7 @@ class JournalService {
   private async deleteAccountFromMysql(platform: MetaTraderPlatform, accountNumber: string): Promise<void> {
     if (typeof window === 'undefined') return;
     try {
-      const res = await fetch(
+      const res = await this.fetchAccountApiWithRetry(
         `/api/journal/accounts/${encodeURIComponent(platform)}/${encodeURIComponent(accountNumber)}`,
         {
           method: 'DELETE',
@@ -311,7 +333,7 @@ class JournalService {
     this.isSyncingAccountsFromDb = true;
     try {
       const localAccounts = this.getSavedAccounts();
-      const res = await fetch('/api/journal/accounts', {
+      const res = await this.fetchAccountApiWithRetry('/api/journal/accounts', {
         method: 'GET',
         headers: this.getMtAccountApiHeaders(),
         credentials: 'include',

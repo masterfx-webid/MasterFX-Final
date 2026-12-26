@@ -7,7 +7,6 @@ import {
 } from '../utils';
 import {
   ensureMysqlSchema,
-  getMysqlPool,
   isMysqlUnavailableError,
   isTransientMysqlError,
   MysqlUnavailableError,
@@ -888,9 +887,21 @@ async function verifyRoomSignalsInternal(
   roomId: string,
   options?: { force?: boolean; env?: Env }
 ): Promise<boolean> {
-  const pool = await getMysqlPool(options?.env);
-  const db = pool ? null : await loadDb(options?.env);
-  const room = pool ? await loadRoomFromMysql(pool, roomId) : getOrCreateRoom(db!, roomId);
+  const mysqlConfigured = resolveMysqlConfig(options?.env).configured;
+  let db: CommunityDb | null = null;
+  let room: CommunityRoomStore;
+  if (mysqlConfigured) {
+    const op = await runMysqlOperation(
+      options?.env,
+      (pool) => loadRoomFromMysql(pool, roomId),
+      { maxRetries: 1 }
+    );
+    if (!op.usedMysql) return false;
+    room = op.value;
+  } else {
+    db = await loadDb(options?.env);
+    room = getOrCreateRoom(db, roomId);
+  }
   const deletedSet = new Set(room.deletedKeys);
 
   const unresolved = room.messages.filter((m) => {
@@ -1121,14 +1132,18 @@ async function verifyRoomSignalsInternal(
   }
 
   if (mutated) {
-    if (pool) {
+    if (mysqlConfigured) {
       for (const msg of room.messages) {
         if (!msg.signal) continue;
         const sKey = getSignalKey(msg);
         const st = room.signalStates[sKey];
         if (st && st.status !== 'pending') {
           try {
-            await upsertSignalStateToMysql(pool, roomId, sKey, st, msg);
+            await runMysqlOperation(
+              options?.env,
+              (pool) => upsertSignalStateToMysql(pool, roomId, sKey, st, msg),
+              { maxRetries: 1 }
+            );
           } catch {
             // non-fatal background update error
           }
@@ -1176,12 +1191,18 @@ export async function verifyRoomSignals(
 }
 
 export async function verifyAllActiveRoomsSignals(env?: Env): Promise<void> {
-  const pool = await getMysqlPool(env);
+  const mysqlConfigured = resolveMysqlConfig(env).configured;
   const roomIds = [DEFAULT_PUBLIC_ROOM_ID, ANNOUNCEMENTS_ROOM_ID];
-  if (pool) {
+  if (mysqlConfigured) {
     for (const roomId of roomIds) {
       try {
-        const room = await loadRoomFromMysql(pool, roomId);
+        const op = await runMysqlOperation(
+          env,
+          (pool) => loadRoomFromMysql(pool, roomId),
+          { maxRetries: 1 }
+        );
+        if (!op.usedMysql) continue;
+        const room = op.value;
         const hasUnresolved = room.messages.some((m) => {
           if (!m.signal) return false;
           const sKey = getSignalKey(m);
@@ -1258,7 +1279,7 @@ export async function handleGetCommunityMessages(
       if (authRes.transientError) {
         return communityError(
           req,
-          'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+          'Permintaan belum dapat diproses. Silakan coba lagi.',
           503
         );
       }
@@ -1332,7 +1353,7 @@ export async function handlePostCommunityMessage(
       if (authRes.transientError) {
         return communityError(
           req,
-          'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+          'Permintaan belum dapat diproses. Silakan coba lagi.',
           503
         );
       }
@@ -1992,7 +2013,7 @@ export async function handleDeleteCommunityMessages(req: Request, env?: Env): Pr
       if (authRes.transientError) {
         return communityError(
           req,
-          'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+          'Permintaan belum dapat diproses. Silakan coba lagi.',
           503
         );
       }
@@ -2178,7 +2199,7 @@ export async function handleGetPublicUserProfile(
     if (authRes.transientError) {
       return communityError(
         req,
-        'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+        'Permintaan belum dapat diproses. Silakan coba lagi.',
         503
       );
     }
@@ -2250,7 +2271,7 @@ export async function handleGetDmThreads(env?: Env, req?: Request): Promise<Resp
     if (authRes.transientError) {
       return communityError(
         req,
-        'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
+        'Permintaan belum dapat diproses. Silakan coba lagi.',
         503
       );
     }
