@@ -549,38 +549,41 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <>
               {user && (
                 <section className="fintech-card rounded-2xl p-4 sm:p-5 space-y-4">
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <UserAvatar
-                          src={user.avatarUrl}
-                          name={user.fullName || user.username}
-                          seed={user.id}
-                          size="lg"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <h2 className="text-[15px] sm:text-lg font-black tracking-tight leading-snug break-words">
-                            {user.fullName}
-                          </h2>
-                          <p className="text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] mt-0.5 break-words">
-                            {ROLE_LABELS[user.role] || user.role}
-                          </p>
-                        </div>
+                  <div className="flex items-center gap-3">
+                    <UserAvatar
+                      src={user.avatarUrl}
+                      name={user.fullName || user.username}
+                      seed={user.id}
+                      size="lg"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-[15px] sm:text-lg font-black tracking-tight leading-snug break-words min-w-0">
+                          {user.fullName}
+                        </h2>
+                        <button
+                          type="button"
+                          id="btn_profile_open_edit"
+                          onClick={openEditPage}
+                          className="h-8 px-3.5 rounded-full fintech-pill-inactive text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Edit
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        id="btn_profile_open_edit"
-                        onClick={openEditPage}
-                        className="h-9 px-4 rounded-full fintech-pill-inactive text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        Edit
-                      </button>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span className="whitespace-nowrap">@{user.username}</span>
+                        <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+                          <span aria-hidden="true">·</span>
+                          <span className="break-all">{user.email}</span>
+                        </span>
+                      </p>
+                      {user.username.trim().toLowerCase() !==
+                        (ROLE_LABELS[user.role] || user.role).trim().toLowerCase() && (
+                        <p className="text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] pt-0.5 break-words">
+                          {ROLE_LABELS[user.role] || user.role}
+                        </p>
+                      )}
                     </div>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span className="break-words">@{user.username}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="break-all">{user.email}</span>
-                    </p>
                   </div>
 
                   {user.bio && (
