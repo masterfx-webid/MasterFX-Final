@@ -201,36 +201,19 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     try {
       return await routeRequestInner(req, env, ctx);
     } catch (err) {
-      if (isMysqlUnavailableError(err)) {
+      if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
         return new Response(
           JSON.stringify({
             status: 'error',
             code: 'MYSQL_UNAVAILABLE',
-            message: err.message,
+            message: 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.',
           }),
           {
             status: 503,
             headers: new Headers(
               corsHeadersForRequest(req, 'application/json; charset=utf-8', {
                 'Cache-Control': 'no-cache, no-store, must-revalidate',
-              })
-            ),
-          }
-        );
-      }
-      if (isTransientMysqlError(err)) {
-        return new Response(
-          JSON.stringify({
-            status: 'error',
-            code: 'MYSQL_UNAVAILABLE',
-            message: 'Koneksi database MySQL MantaHost sedang dipulihkan. Silakan coba lagi sebentar.',
-          }),
-          {
-            status: 503,
-            headers: new Headers(
-              corsHeadersForRequest(req, 'application/json; charset=utf-8', {
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Retry-After': '2',
+                'Retry-After': '1',
               })
             ),
           }

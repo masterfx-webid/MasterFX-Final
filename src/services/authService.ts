@@ -57,18 +57,29 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   const method = (init.method || 'GET').toUpperCase();
-  const maxAttempts = method === 'GET' ? 2 : 1;
+  const maxAttempts = method === 'GET' ? 3 : 2;
 
   let res: Response | null = null;
   let payload: ApiEnvelope<T> | null = null;
+  let lastFetchError: unknown = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    res = await fetch(path, {
-      ...init,
-      headers,
-      credentials: 'include',
-      cache: 'no-store',
-    });
+    try {
+      res = await fetch(path, {
+        ...init,
+        headers,
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      lastFetchError = null;
+    } catch (err) {
+      lastFetchError = err;
+      if (method === 'GET' && attempt + 1 < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 150 + attempt * 200));
+        continue;
+      }
+      throw err;
+    }
 
     try {
       payload = (await res.json()) as ApiEnvelope<T>;
@@ -77,17 +88,21 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
 
     if (res.status === 503 && attempt + 1 < maxAttempts) {
-      await new Promise((resolve) => setTimeout(resolve, 450));
+      await new Promise((resolve) => setTimeout(resolve, 150 + attempt * 200));
       continue;
     }
     break;
+  }
+
+  if (lastFetchError) {
+    throw lastFetchError;
   }
 
   if (!res || !res.ok || !payload || payload.status === 'error') {
     const statusCode = res?.status ?? 0;
     const defaultMsg =
       statusCode === 503
-        ? 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.'
+        ? 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.'
         : `Permintaan gagal (${statusCode}).`;
     throw new Error(payload?.message || defaultMsg);
   }

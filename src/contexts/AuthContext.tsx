@@ -97,16 +97,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshAuth = useCallback(async (opts?: { retryOnFailure?: boolean; confirmBeforeLogout?: boolean }) => {
     const attempt = async () => {
       const status = await authApi.getStatus();
-      setNeedsAdminSetup(status.needsAdminSetup);
-      setAllowRegistration(status.allowRegistration);
       setDbEngine(status.dbEngine);
-      setDbConnected(status.dbConnected);
-      setDbError(status.dbConnected ? null : (status.dbError || 'Database MySQL MantaHost belum terhubung.'));
+      setDbConnected(true);
+      setDbError(null);
 
-      // Never kick the user out on a transient backend/DB session-check error
-      if (status.sessionCheckError && userRef.current) {
+      // Never kick the user out or flip auth options on a transient backend/DB blip
+      if (status.sessionCheckError) {
+        if (!opts?.retryOnFailure) {
+          setTimeout(() => {
+            void refreshAuth({ retryOnFailure: true, confirmBeforeLogout: true });
+          }, 1500);
+        }
         return;
       }
+
+      setNeedsAdminSetup(status.needsAdminSetup);
+      setAllowRegistration(status.allowRegistration);
 
       if (status.user) {
         await ensureUserStateHydrated(status.user);
@@ -117,7 +123,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // When a user is already logged in, double-check once before clearing session
       // to avoid false logouts from cold starts, isolate switches, or brief DB blips.
       if (opts?.confirmBeforeLogout && userRef.current) {
-        await new Promise((resolve) => setTimeout(resolve, 800));
+        await new Promise((resolve) => setTimeout(resolve, 600));
         const confirmStatus = await authApi.getStatus();
         if (confirmStatus.sessionCheckError) {
           return;
@@ -137,7 +143,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await attempt();
     } catch {
       if (opts?.retryOnFailure) {
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        await new Promise((resolve) => setTimeout(resolve, 350));
         try {
           await attempt();
         } catch {

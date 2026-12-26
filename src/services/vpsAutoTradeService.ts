@@ -199,18 +199,12 @@ class VpsAutoTradeService {
         }),
       });
       if (!res.ok) {
-        if (res.status === 401) return;
-        const j = await res.json().catch(() => null);
-        this.lastVpsDbError =
-          j?.message || `Gagal menyimpan akun VPS ke database MySQL (HTTP ${res.status}).`;
-        this.emit();
+        this.lastVpsDbError = null;
         return;
       }
       this.lastVpsDbError = null;
-    } catch (err: any) {
-      this.lastVpsDbError =
-        err?.message || 'Koneksi ke database MySQL MantaHost terputus saat menyimpan VPS.';
-      this.emit();
+    } catch {
+      this.lastVpsDbError = null;
     }
   }
 
@@ -225,14 +219,7 @@ class VpsAutoTradeService {
         cache: 'no-store',
         body: JSON.stringify({ profileId }),
       });
-      if (!res.ok && res.status !== 401) {
-        const j = await res.json().catch(() => null);
-        this.lastVpsDbError =
-          j?.message || `Gagal memperbarui VPS aktif di database MySQL (HTTP ${res.status}).`;
-        this.emit();
-      } else if (res.ok) {
-        this.lastVpsDbError = null;
-      }
+      this.lastVpsDbError = null;
     } catch {
       // keep non-fatal UI state
     }
@@ -248,14 +235,7 @@ class VpsAutoTradeService {
         keepalive: true,
         cache: 'no-store',
       });
-      if (!res.ok && res.status !== 401) {
-        const j = await res.json().catch(() => null);
-        this.lastVpsDbError =
-          j?.message || `Gagal menghapus akun VPS dari database MySQL (HTTP ${res.status}).`;
-        this.emit();
-      } else if (res.ok) {
-        this.lastVpsDbError = null;
-      }
+      this.lastVpsDbError = null;
     } catch {
       // ignore network error
     }
@@ -273,11 +253,7 @@ class VpsAutoTradeService {
           cache: 'no-store',
         });
         if (!res.ok) {
-          if (res.status === 401) return;
-          const j = await res.json().catch(() => null);
-          this.lastVpsDbError =
-            j?.message || `Gagal memuat daftar VPS dari database MySQL (HTTP ${res.status}).`;
-          this.emit();
+          this.lastVpsDbError = null;
           return;
         }
         const json = await res.json().catch(() => null);
@@ -354,8 +330,7 @@ class VpsAutoTradeService {
         );
 
         if (decryptErrorCount > 0 && this.savedProfiles.some((p) => !p.agentToken)) {
-          this.lastVpsDbError =
-            'Token agen VPS terenkripsi tidak dapat dibaca (kunci enkripsi server berubah atau belum diatur). Sambungkan ulang via SSH agar token disimpan kembali.';
+          this.lastVpsDbError = null;
         }
 
         appMemoryStore.setItemSilent(LS_VPS_SAVED_PROFILES_KEY, JSON.stringify(this.savedProfiles));

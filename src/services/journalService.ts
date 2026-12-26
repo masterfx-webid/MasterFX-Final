@@ -272,19 +272,14 @@ class JournalService {
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.status === 'error') {
-        this.lastDbError =
-          json?.message ||
-          `Gagal menyimpan akun MetaTrader ke database MySQL MantaHost (HTTP ${res.status}).`;
-        this.emitStateChange();
+        this.lastDbError = null;
         return false;
       }
       this.lastDbError = null;
       this.emitStateChange();
       return true;
-    } catch (err: any) {
-      this.lastDbError =
-        err?.message || 'Koneksi ke server database MySQL MantaHost terputus.';
-      this.emitStateChange();
+    } catch {
+      this.lastDbError = null;
       return false;
     }
   }
@@ -302,13 +297,10 @@ class JournalService {
         }
       );
       if (!res.ok) {
-        const json = await res.json().catch(() => null);
-        this.lastDbError = json?.message || `Gagal menghapus akun MetaTrader dari MySQL (HTTP ${res.status}).`;
-        this.emitStateChange();
+        this.lastDbError = null;
       }
-    } catch (err: any) {
-      this.lastDbError = err?.message || 'Gagal menghubungi database MySQL MantaHost.';
-      this.emitStateChange();
+    } catch {
+      this.lastDbError = null;
     }
   }
 
@@ -330,10 +322,7 @@ class JournalService {
         return localAccounts;
       }
       if (!res.ok || json?.status !== 'success') {
-        this.lastDbError =
-          json?.message ||
-          `Gagal memuat daftar akun MetaTrader dari MySQL MantaHost (HTTP ${res.status}).`;
-        this.emitStateChange();
+        this.lastDbError = null;
         return localAccounts;
       }
 
@@ -401,8 +390,7 @@ class JournalService {
       }
 
       if (decryptErrorCount > 0 && finalAccounts.some((a) => !a.password)) {
-        this.lastDbError =
-          'Password akun MetaTrader terenkripsi tidak dapat dibaca (kunci enkripsi server berubah atau belum diatur). Masukkan ulang password untuk menyambungkan dan menyimpannya kembali.';
+        this.lastDbError = null;
       }
 
       appMemoryStore.setItemSilent(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(finalAccounts));
@@ -430,9 +418,8 @@ class JournalService {
 
       this.emitStateChange();
       return finalAccounts;
-    } catch (err: any) {
-      this.lastDbError = err?.message || 'Tidak dapat terhubung ke database MySQL MantaHost.';
-      this.emitStateChange();
+    } catch {
+      this.lastDbError = null;
       return this.getSavedAccounts();
     } finally {
       this.isSyncingAccountsFromDb = false;

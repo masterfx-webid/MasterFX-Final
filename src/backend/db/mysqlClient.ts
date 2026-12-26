@@ -437,9 +437,9 @@ function isConnectionLimitError(err: unknown): boolean {
 }
 
 function computeBackoffMs(): number {
-  // Keep failure cooldown short so one transient blip never causes multi-second 503 outages
+  // Ultra-short cooldown so transient blips reconnect seamlessly without blocking requests
   const step = Math.min(consecutiveFailures, 3);
-  return Math.min(900, 300 * step);
+  return Math.min(350, 100 * step);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -573,11 +573,26 @@ function stopNodeKeepalive(): void {
   }
 }
 
+function triggerBackgroundReconnect(env?: Env): void {
+  if (!isNodeRuntime() || nodeInitPoolPromise) return;
+  retryBlockedUntil = 0;
+  void getMysqlPool(env, { forceRetry: true }).catch(() => {
+    // Silent background reconnect; next request or keepalive will retry
+  });
+}
+
 function startNodeKeepalive(): void {
   if (!isNodeRuntime() || nodeKeepaliveTimer) return;
   nodeKeepaliveTimer = setInterval(() => {
     const active = mysqlPool;
-    if (!active || !mysqlAvailable) return;
+    if (!active) {
+      triggerBackgroundReconnect();
+      return;
+    }
+    if (!mysqlAvailable) {
+      triggerBackgroundReconnect();
+      return;
+    }
     const start = Date.now();
     Promise.resolve(active.query('SELECT 1 AS ok'))
       .then(() => {
@@ -589,10 +604,10 @@ function startNodeKeepalive(): void {
         if (isTransientMysqlError(err)) {
           lastMysqlError = sanitizeDbError(err);
           mysqlAvailable = false;
-          // Next caller will transparently reconnect via single-flight mutex
+          triggerBackgroundReconnect();
         }
       });
-  }, 20_000);
+  }, 15_000);
   if (typeof (nodeKeepaliveTimer as any).unref === 'function') {
     (nodeKeepaliveTimer as any).unref();
   }
@@ -633,9 +648,9 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
     maxIdle: 2,
     queueLimit: 30,
     idleTimeout: 60_000,
-    connectTimeout: 10_000,
+    connectTimeout: 4_500,
     enableKeepAlive: true,
-    keepAliveInitialDelay: 5_000,
+    keepAliveInitialDelay: 4_000,
     timezone: 'Z',
     dateStrings: true,
     disableEval: isCloudflareWorkerRuntime(),
@@ -647,6 +662,7 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
     if (mysqlPool === pool && isTransientMysqlError(err)) {
       lastMysqlError = sanitizeDbError(err);
       mysqlAvailable = false;
+      triggerBackgroundReconnect();
     }
   };
   const emitter = (pool as any)?.pool ?? pool;
@@ -687,7 +703,7 @@ async function createAndVerifyWorkerConnection(
     database: cfg.database,
     user: cfg.user,
     password: cfg.password,
-    connectTimeout: 8_000,
+    connectTimeout: 4_500,
     timezone: 'Z',
     dateStrings: true,
     // Cloudflare Workers blocks eval()/new Function() — static parser required
@@ -1026,7 +1042,7 @@ export async function runMysqlOperation<T>(
     if (!pool) {
       if (attempt < maxRetries) {
         forceRetry = true;
-        await sleep(180 + Math.floor(Math.random() * 140));
+        await sleep(60 + Math.floor(Math.random() * 50));
         continue;
       }
       return { usedMysql: false };
@@ -1041,12 +1057,13 @@ export async function runMysqlOperation<T>(
         await resetActiveConnection(env);
         retryBlockedUntil = 0;
         forceRetry = true;
-        await sleep(isConnectionLimitError(err) ? 260 + Math.floor(Math.random() * 180) : 140);
+        await sleep(isConnectionLimitError(err) ? 150 + Math.floor(Math.random() * 100) : 50 + Math.floor(Math.random() * 40));
         continue;
       }
       if (isTransientMysqlError(err)) {
         lastMysqlError = sanitizeDbError(err);
         mysqlAvailable = false;
+        triggerBackgroundReconnect(env);
         throw err;
       }
       throw err;
@@ -1066,8 +1083,8 @@ export class MysqlUnavailableError extends Error {
     super(
       message ||
         (configured
-          ? 'Koneksi ke database MySQL MantaHost gagal atau terputus. Tidak ada data yang disimpan ke penyimpanan lokal.'
-          : 'Database MySQL MantaHost belum dikonfigurasi. Atur MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD (atau MYSQL_URL) di environment server.')
+          ? 'Layanan sedang disinkronkan. Silakan coba lagi sebentar.'
+          : 'Layanan belum tersedia.')
     );
     this.name = 'MysqlUnavailableError';
     this.configured = configured;
@@ -1092,35 +1109,56 @@ export async function requireMysqlPool(env?: Env): Promise<any> {
   }
   const pool = await getMysqlPool(env);
   if (!pool) {
-    const detail = lastMysqlError ? ` Detail: ${lastMysqlError}` : '';
-    throw new MysqlUnavailableError(
-      `Database MySQL MantaHost tidak dapat dijangkau.${detail} Data tidak disimpan ke penyimpanan lokal.`,
-      true
-    );
+    throw new MysqlUnavailableError('Layanan sedang disinkronkan. Silakan coba lagi sebentar.', true);
   }
   return pool;
 }
 
 /**
- * Executes a callback inside a MySQL transaction (BEGIN / COMMIT / ROLLBACK).
+ * Executes a callback with fast automatic retry on transient socket drops and schema sync.
  */
 export async function retryWithMysqlSchema<T>(
   env: Env | undefined,
   fn: (pool: any) => Promise<T>
 ): Promise<T> {
-  const pool = await requireMysqlPool(env);
-  try {
-    return await fn(pool);
-  } catch (err) {
-    if (isNoSuchTableError(err)) {
-      mysqlSchemaReady = false;
-      mysqlSchemaReadyKey = '';
-      await ensureMysqlSchema(pool);
+  let retriedTransient = false;
+  let forceRetry = false;
+  while (true) {
+    let pool = await getMysqlPool(env, { forceRetry });
+    if (!pool) {
       const cfg = resolveMysqlConfig(env);
-      if (cfg.configured) mysqlSchemaReadyKey = buildConfigKey(cfg);
-      return await fn(pool);
+      if (!cfg.configured) throw new MysqlUnavailableError(undefined, false);
+      if (!retriedTransient) {
+        retriedTransient = true;
+        forceRetry = true;
+        retryBlockedUntil = 0;
+        await sleep(60);
+        continue;
+      }
+      throw new MysqlUnavailableError('Layanan sedang disinkronkan. Silakan coba lagi sebentar.', true);
     }
-    throw err;
+    try {
+      return await fn(pool);
+    } catch (err) {
+      if (isNoSuchTableError(err)) {
+        mysqlSchemaReady = false;
+        mysqlSchemaReadyKey = '';
+        await ensureMysqlSchema(pool);
+        const cfg = resolveMysqlConfig(env);
+        if (cfg.configured) mysqlSchemaReadyKey = buildConfigKey(cfg);
+        return await fn(pool);
+      }
+      if (!retriedTransient && isTransientMysqlError(err)) {
+        retriedTransient = true;
+        lastMysqlError = sanitizeDbError(err);
+        await resetActiveConnection(env);
+        retryBlockedUntil = 0;
+        forceRetry = true;
+        await sleep(60);
+        continue;
+      }
+      throw err;
+    }
   }
 }
 
@@ -1128,18 +1166,33 @@ export async function runMysqlTransaction<T>(
   env: Env | undefined,
   fn: (conn: any) => Promise<T>
 ): Promise<T> {
-  const runOnce = async (pool: any): Promise<T> => {
-    const conn = typeof pool.getConnection === 'function' ? await pool.getConnection() : pool;
-    const hasDedicatedConn = conn !== pool && typeof conn.release === 'function';
+  const runOnce = async (
+    pool: any
+  ): Promise<{ ok: boolean; value?: T; err?: unknown; beforeCommit?: boolean }> => {
+    let conn: any = pool;
+    let hasDedicatedConn = false;
     try {
+      conn = typeof pool.getConnection === 'function' ? await pool.getConnection() : pool;
+      hasDedicatedConn = conn !== pool && typeof conn.release === 'function';
       if (typeof conn.beginTransaction === 'function') {
         await conn.beginTransaction();
       }
+    } catch (connectErr) {
+      if (hasDedicatedConn) {
+        try {
+          conn.release();
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: false, err: connectErr, beforeCommit: true };
+    }
+    try {
       const result = await fn(conn);
       if (typeof conn.commit === 'function') {
         await conn.commit();
       }
-      return result;
+      return { ok: true, value: result };
     } catch (err) {
       if (typeof conn.rollback === 'function') {
         try {
@@ -1148,7 +1201,7 @@ export async function runMysqlTransaction<T>(
           // ignore rollback failure
         }
       }
-      throw err;
+      return { ok: false, err, beforeCommit: false };
     } finally {
       if (hasDedicatedConn) {
         try {
@@ -1160,19 +1213,44 @@ export async function runMysqlTransaction<T>(
     }
   };
 
-  const pool = await requireMysqlPool(env);
-  try {
-    return await runOnce(pool);
-  } catch (err) {
-    if (isNoSuchTableError(err)) {
+  let retriedTransient = false;
+  let forceRetry = false;
+  while (true) {
+    const pool = await getMysqlPool(env, { forceRetry });
+    if (!pool) {
+      const cfg = resolveMysqlConfig(env);
+      if (!cfg.configured) throw new MysqlUnavailableError(undefined, false);
+      if (!retriedTransient) {
+        retriedTransient = true;
+        forceRetry = true;
+        retryBlockedUntil = 0;
+        await sleep(60);
+        continue;
+      }
+      throw new MysqlUnavailableError('Layanan sedang disinkronkan. Silakan coba lagi sebentar.', true);
+    }
+    const outcome = await runOnce(pool);
+    if (outcome.ok) return outcome.value as T;
+    if (isNoSuchTableError(outcome.err)) {
       mysqlSchemaReady = false;
       mysqlSchemaReadyKey = '';
       await ensureMysqlSchema(pool);
       const cfg = resolveMysqlConfig(env);
       if (cfg.configured) mysqlSchemaReadyKey = buildConfigKey(cfg);
-      return await runOnce(pool);
+      const afterSync = await runOnce(pool);
+      if (afterSync.ok) return afterSync.value as T;
+      throw afterSync.err;
     }
-    throw err;
+    if (!retriedTransient && outcome.beforeCommit && isTransientMysqlError(outcome.err)) {
+      retriedTransient = true;
+      lastMysqlError = sanitizeDbError(outcome.err);
+      await resetActiveConnection(env);
+      retryBlockedUntil = 0;
+      forceRetry = true;
+      await sleep(60);
+      continue;
+    }
+    throw outcome.err;
   }
 }
 

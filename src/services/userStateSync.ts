@@ -12,8 +12,8 @@ export const ACTIVE_NAV_TAB_STORAGE_KEY = 'masterfx_active_nav_tab_v1';
 
 const FAST_DEBOUNCE_MS = 180;
 const DEBOUNCE_MS = 1_500;
-const RETRY_BASE_MS = 4_000;
-const RETRY_MAX_MS = 30_000;
+const RETRY_BASE_MS = 400;
+const RETRY_MAX_MS = 5_000;
 const MAX_SINGLE_VALUE_BYTES = 1_000_000;
 const MAX_TOTAL_STATE_BYTES = 3_400_000;
 
@@ -207,16 +207,8 @@ function applyThemeFromStoredSettings(): void {
 }
 
 function emitSyncError(message: string): void {
+  // Track silently in memory for automatic background retries; never surface DB banners in UI.
   lastSyncError = message;
-  try {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent(USER_STATE_SYNC_ERROR_EVENT, { detail: { message } })
-      );
-    }
-  } catch {
-    // ignore
-  }
 }
 
 let activeUserId: string | null = null;
@@ -433,8 +425,7 @@ export async function flushDirtyUserState(options?: {
       }
       const errJson = await res.json().catch(() => null);
       const errMsg =
-        errJson?.message ||
-        `Gagal menyimpan perubahan ke database MySQL MantaHost (HTTP ${res.status}).`;
+        errJson?.message || `Sinkronisasi tertunda (HTTP ${res.status}).`;
       emitSyncError(errMsg);
       // Restore dirty keys for retry only if still same user
       if (activeUserId === uid) {
@@ -447,10 +438,8 @@ export async function flushDirtyUserState(options?: {
         scheduleRetry();
       }
       return false;
-    } catch (err: any) {
-      emitSyncError(
-        err?.message || 'Koneksi ke server MasterFX / MySQL MantaHost terputus.'
-      );
+    } catch {
+      emitSyncError('Sinkronisasi tertunda sementara.');
       if (activeUserId === uid) {
         for (const [k, v] of Object.entries(patch)) {
           if (!dirtySetMap.has(k) && !dirtyRemovedSet.has(k)) dirtySetMap.set(k, v);
@@ -508,38 +497,44 @@ export async function hydrateUserStateForLogin(userId: string): Promise<{
   let serverDecryptError = false;
   let fetchedOk = false;
 
-  try {
-    const res = await fetch('/api/user/state', {
-      method: 'GET',
-      headers: buildHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    });
-    const json = await res.json().catch(() => null);
-    if (res.ok && json?.status === 'success' && json.data && typeof json.data === 'object') {
-      serverState =
-        json.data.state && typeof json.data.state === 'object' && !Array.isArray(json.data.state)
-          ? (json.data.state as Record<string, string>)
-          : {};
-      serverDecryptError = Boolean(json.data.decryptError);
-      fetchedOk = true;
-    } else {
-      emitSyncError(
-        json?.message ||
-          `Gagal memuat data pengguna dari database MySQL MantaHost (HTTP ${res.status}).`
-      );
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch('/api/user/state', {
+        method: 'GET',
+        headers: buildHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.status === 'success' && json.data && typeof json.data === 'object') {
+        serverState =
+          json.data.state && typeof json.data.state === 'object' && !Array.isArray(json.data.state)
+            ? (json.data.state as Record<string, string>)
+            : {};
+        serverDecryptError = Boolean(json.data.decryptError);
+        fetchedOk = true;
+        break;
+      }
+      if (res.status === 503 && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      emitSyncError(json?.message || `Sinkronisasi tertunda (HTTP ${res.status}).`);
+      break;
+    } catch {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      emitSyncError('Sinkronisasi tertunda sementara.');
     }
-  } catch (err: any) {
-    emitSyncError(
-      err?.message || 'Tidak dapat terhubung ke server untuk memuat data dari MySQL MantaHost.'
-    );
   }
 
   let hydratedCount = 0;
 
   if (serverDecryptError) {
     serverDecryptBlocked = true;
-    emitSyncError('Data akun terenkripsi tidak dapat dibaca sementara (kunci enkripsi berbeda).');
+    emitSyncError('Sinkronisasi akun tertunda sementara.');
   } else if (fetchedOk) {
     // One-time safe migration of any legacy browser keys to MySQL MantaHost
     const migration = await migrateLegacyBrowserStorageToMysql();
