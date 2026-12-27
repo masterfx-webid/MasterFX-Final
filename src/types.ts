@@ -24,7 +24,7 @@ export interface DataSourceInfo {
   accentColor: string;
 }
 
-export type NavigationTab = 'chart' | 'signals' | 'news' | 'calendar' | 'tv' | 'journal' | 'messages' | 'account' | 'profile' | 'donation' | 'admin' | '404';
+export type NavigationTab = 'chart' | 'signals' | 'news' | 'calendar' | 'tv' | 'journal' | 'messages' | 'account' | 'donation' | '404';
 
 export interface SymbolInfo {
   id: string;

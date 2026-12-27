@@ -2,10 +2,13 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
+  Users,
   Send,
   Reply,
   X,
   RefreshCw,
+  Copy,
+  Check,
   ArrowDown,
   ImagePlus,
   TrendingUp,
@@ -15,20 +18,13 @@ import {
   Megaphone,
   Lock,
   MessageSquare,
-  MessageCircle,
-  LogIn,
 } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
-import type { PublicUserProfile } from '../types/auth';
 import { notificationService } from '../services/notificationService';
 import { SymbolInfo } from '../types';
 import { ALL_SYMBOLS, resolveCanonicalSymbolCode } from '../constants/symbols';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { marketPriceService, MarketTicker, VerifiedLiveQuote } from '../services/marketPriceService';
 import { MessagesChatSkeleton, SkeletonBox } from './SkeletonLoader';
-import { UserAvatar } from './UserAvatar';
-import { UserProfileModal, type UserProfileModalTarget } from './UserProfileModal';
-import { DirectMessagePanel } from './DirectMessagePanel';
 import {
   evaluateSignal1mCandles,
   evaluateSignalLiveTick,
@@ -43,37 +39,52 @@ import {
 import {
   ANNOUNCEMENTS_CHANNEL_ID,
   ChatMessageItem,
+  ChatProfile,
   ChatReplyRef,
+  ChatRoomConfig,
   ChatSignalPayload,
   ChatSignalResultPayload,
-  CommunityChatSession,
   CommunityTabMode,
   CommunityUnreadSnapshot,
   DEFAULT_PUBLIC_CHANNEL_ID,
+  IttyChatSession,
   SignalLifecycleState,
-  communityChatService,
   communityUnreadTracker,
   compressChatImageFile,
+  generateRandomRoomCode,
+  getChatProfile,
   getCommunityLastReadAt,
   getSavedCommunityTab,
+  getSavedRoomConfig,
   isAllowedAnnouncementRoomMessage,
   isVerifiedRunningSignalState,
   isVerifiedTerminalSignalState,
+  ittyChatService,
   addDeletedMessageKeys,
+  clearSavedSpecialCode,
   fetchCommunityRoomState,
   filterOutDeletedMessages,
   getMessageMatchKeys,
+  getSavedSpecialCode,
   loadCachedMessages,
   loadDeletedMessageKeys,
   loadSignalLifecycleMap,
   mergeChatMessages,
   mergeSignalLifecycleMaps,
   persistCommunitySignalState,
+  popPreviousNonAdminName,
+  resolveIttyChannelId,
+  sanitizeRoomCode,
   saveCachedMessages,
+  saveChatProfile,
   saveCommunityTab,
+  savePreviousNonAdminName,
+  saveRoomConfig,
   saveSignalLifecycleMap,
+  saveSpecialCode,
   signalStateRank,
-} from '../services/communityChatService';
+  verifyCommunitySpecialCode,
+} from '../services/ittyChatService';
 import {
   BRIDGE_STORAGE_UPDATED_EVENT,
   isCommunityStorageKey,
@@ -83,6 +94,7 @@ export interface MessagesViewProps {
   isActive?: boolean;
   requestedTab?: { tab: CommunityTabMode; threadRootId?: string; nonce: number } | null;
   onComposerFocusChange?: (focused: boolean) => void;
+  onSettingsOpenChange?: (open: boolean) => void;
   currentSymbol?: SymbolInfo;
   livePrice?: number | null;
 }
@@ -200,38 +212,29 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   isActive = true,
   requestedTab = null,
   onComposerFocusChange,
+  onSettingsOpenChange,
   currentSymbol,
   livePrice,
 }) => {
-  const { user, refreshAuth } = useAuth();
-  const isAuthenticated = Boolean(user);
-  const isStaff = Boolean(user && user.role === 'admin');
-  const currentUserId = user?.id || '';
-  const currentDisplayName = (user?.fullName || user?.username || '').trim();
-
+  const [profile, setProfile] = useState<ChatProfile>(() => getChatProfile());
+  const [roomConfig, setRoomConfig] = useState<ChatRoomConfig>(() => getSavedRoomConfig());
   const [activeCommunityTab, setActiveCommunityTab] = useState<CommunityTabMode>(() =>
     getSavedCommunityTab()
   );
-  const [showDmView, setShowDmView] = useState<boolean>(false);
-  const [activeDmPeer, setActiveDmPeer] = useState<PublicUserProfile | null>(null);
-  const [dmRefreshSignal, setDmRefreshSignal] = useState<number>(0);
-  const [profileModalTarget, setProfileModalTarget] = useState<UserProfileModalTarget | null>(null);
-  const [onlineCount, setOnlineCount] = useState<number>(0);
+
+  const publicChannelId = useMemo(
+    () => resolveIttyChannelId(roomConfig),
+    [roomConfig]
+  );
 
   const activeChannelId = useMemo(
-    () =>
-      activeCommunityTab === 'announcements'
-        ? ANNOUNCEMENTS_CHANNEL_ID
-        : DEFAULT_PUBLIC_CHANNEL_ID,
-    [activeCommunityTab]
+    () => (activeCommunityTab === 'announcements' ? ANNOUNCEMENTS_CHANNEL_ID : publicChannelId),
+    [activeCommunityTab, publicChannelId]
   );
 
   const secondaryChannelId = useMemo(
-    () =>
-      activeCommunityTab === 'announcements'
-        ? DEFAULT_PUBLIC_CHANNEL_ID
-        : ANNOUNCEMENTS_CHANNEL_ID,
-    [activeCommunityTab]
+    () => (activeCommunityTab === 'announcements' ? publicChannelId : ANNOUNCEMENTS_CHANNEL_ID),
+    [activeCommunityTab, publicChannelId]
   );
 
   const [unreadSnapshot, setUnreadSnapshot] = useState<CommunityUnreadSnapshot>(() =>
@@ -240,8 +243,8 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
   const [messages, setMessages] = useState<ChatMessageItem[]>(() => {
     const initialTab = getSavedCommunityTab();
-    const initialCh =
-      initialTab === 'announcements' ? ANNOUNCEMENTS_CHANNEL_ID : DEFAULT_PUBLIC_CHANNEL_ID;
+    const initialPub = resolveIttyChannelId(getSavedRoomConfig());
+    const initialCh = initialTab === 'announcements' ? ANNOUNCEMENTS_CHANNEL_ID : initialPub;
     const cached = loadCachedMessages(initialCh);
     return initialCh === ANNOUNCEMENTS_CHANNEL_ID
       ? cached.filter(isAllowedAnnouncementRoomMessage)
@@ -250,6 +253,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isRoomSyncing, setIsRoomSyncing] = useState<boolean>(true);
+  const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false);
   const roomSyncSeqRef = useRef<number>(0);
   const [composerText, setComposerText] = useState<string>('');
   const [pendingImage, setPendingImage] = useState<string | null>(null);
@@ -296,25 +300,35 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   );
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
-  // Admin Clear-All Confirm State
+  // Settings Modal
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [draftName, setDraftName] = useState<string>(profile.senderName);
+  const [draftRoomMode, setDraftRoomMode] = useState<'public' | 'custom'>(roomConfig.mode);
+  const [draftCustomRoomCode, setDraftCustomRoomCode] = useState<string>(roomConfig.roomCode);
+  const [copiedCode, setCopiedCode] = useState<boolean>(false);
+  const [specialCode, setSpecialCode] = useState<string>(() => getSavedSpecialCode());
+  const [draftSpecialCode, setDraftSpecialCode] = useState<string>('');
+  const [specialCodeError, setSpecialCodeError] = useState<string | null>(null);
+  const [isVerifyingSpecialCode, setIsVerifyingSpecialCode] = useState<boolean>(false);
   const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
+  const [isSpecialCodeOpen, setIsSpecialCodeOpen] = useState<boolean>(false);
+  const hasSpecialAccess = Boolean(specialCode);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isAtBottomRef = useRef<boolean>(true);
-  const sessionRef = useRef<CommunityChatSession | null>(null);
-  const secondarySessionRef = useRef<CommunityChatSession | null>(null);
+  const sessionRef = useRef<IttyChatSession | null>(null);
+  const secondarySessionRef = useRef<IttyChatSession | null>(null);
   const activeChannelRef = useRef<string>(activeChannelId);
   activeChannelRef.current = activeChannelId;
   const secondaryChannelRef = useRef<string>(secondaryChannelId);
   secondaryChannelRef.current = secondaryChannelId;
-  const currentUserIdRef = useRef<string>(currentUserId);
-  currentUserIdRef.current = currentUserId;
+  const publicChannelRef = useRef<string>(publicChannelId);
+  publicChannelRef.current = publicChannelId;
   const activeCommunityTabRef = useRef<CommunityTabMode>(activeCommunityTab);
   activeCommunityTabRef.current = activeCommunityTab;
-  const canPostInActiveChannel =
-    isAuthenticated && (activeCommunityTab !== 'announcements' || isStaff);
+  const canPostInActiveChannel = activeCommunityTab !== 'announcements' || hasSpecialAccess;
   const canPostInActiveChannelRef = useRef<boolean>(canPostInActiveChannel);
   canPostInActiveChannelRef.current = canPostInActiveChannel;
   const messagesRef = useRef<ChatMessageItem[]>(messages);
@@ -336,35 +350,54 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   const isActiveRef = useRef<boolean>(isActive);
   isActiveRef.current = isActive;
 
-  // Subscribe to Community unread tracker & seed caches on mount
+  // Subscribe to Community unread tracker & seed caches on mount / room change
   useEffect(() => {
     return communityUnreadTracker.subscribe(setUnreadSnapshot);
   }, []);
 
   useEffect(() => {
-    const pubCached = loadCachedMessages(DEFAULT_PUBLIC_CHANNEL_ID);
+    communityUnreadTracker.setPublicChannelId(publicChannelId);
+    const pubCached = loadCachedMessages(publicChannelId);
     const annCached = loadCachedMessages(ANNOUNCEMENTS_CHANNEL_ID).filter(isAllowedAnnouncementRoomMessage);
-    communityUnreadTracker.updateRoomMessages(DEFAULT_PUBLIC_CHANNEL_ID, 'public', pubCached, false);
+    communityUnreadTracker.updateRoomMessages(publicChannelId, 'public', pubCached, false);
     communityUnreadTracker.updateRoomMessages(ANNOUNCEMENTS_CHANNEL_ID, 'announcements', annCached, false);
-  }, []);
+  }, [publicChannelId]);
 
-  // Keep Community tab, messages, tombstones, signals & unread counts synced across tabs/storage
+  // Keep Community chat identity, room, tab, messages, tombstones, signals & unread counts synced when switching servers
   useEffect(() => {
     const applySyncedCommunityKeys = (keys?: string[]) => {
       const hasRelevant =
         !keys || keys.length === 0 || keys.some((k) => isCommunityStorageKey(k));
       if (!hasRelevant) return;
 
+      const nextProfile = getChatProfile();
+      setProfile((prev) =>
+        prev.senderId === nextProfile.senderId && prev.senderName === nextProfile.senderName
+          ? prev
+          : nextProfile
+      );
+
+      const nextRoom = getSavedRoomConfig();
+      setRoomConfig((prev) =>
+        prev.mode === nextRoom.mode && prev.roomCode === nextRoom.roomCode ? prev : nextRoom
+      );
+
       const nextTab = getSavedCommunityTab();
       setActiveCommunityTab((prev) => (prev === nextTab ? prev : nextTab));
+
+      const nextSpecial = getSavedSpecialCode();
+      setSpecialCode((prev) => (prev === nextSpecial ? prev : nextSpecial));
 
       const nextSignals = loadSignalLifecycleMap();
       setSignalStates((prev) => mergeSignalLifecycleMaps(prev, nextSignals));
 
+      const resolvedPubChannel = resolveIttyChannelId(nextRoom);
+      communityUnreadTracker.setPublicChannelId(resolvedPubChannel);
+
       const targetActiveChannel =
-        nextTab === 'announcements' ? ANNOUNCEMENTS_CHANNEL_ID : DEFAULT_PUBLIC_CHANNEL_ID;
+        nextTab === 'announcements' ? ANNOUNCEMENTS_CHANNEL_ID : resolvedPubChannel;
       const targetSecondaryChannel =
-        nextTab === 'announcements' ? DEFAULT_PUBLIC_CHANNEL_ID : ANNOUNCEMENTS_CHANNEL_ID;
+        nextTab === 'announcements' ? resolvedPubChannel : ANNOUNCEMENTS_CHANNEL_ID;
       const targetSecondaryTab: CommunityTabMode =
         targetSecondaryChannel === ANNOUNCEMENTS_CHANNEL_ID ? 'announcements' : 'public';
 
@@ -454,7 +487,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   }, [requestedTab]);
 
   useEffect(() => {
-    if (!isAuthenticated || (activeCommunityTab === 'announcements' && !isStaff)) {
+    if (activeCommunityTab === 'announcements' && !hasSpecialAccess) {
       setIsSignalComposerOpen(false);
       setIsSignalPairListOpen(false);
       setReplyTarget(null);
@@ -462,18 +495,15 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       setIsComposerFocused(false);
       onComposerFocusChange?.(false);
     }
-  }, [activeCommunityTab, isAuthenticated, isStaff, onComposerFocusChange]);
+  }, [activeCommunityTab, hasSpecialAccess, onComposerFocusChange]);
 
   const handleSelectCommunityTab = useCallback(
     (tab: CommunityTabMode) => {
-      setShowDmView(false);
-      setActiveDmPeer(null);
       setActiveCommunityTab(tab);
       saveCommunityTab(tab);
       setConfirmDeleteMsgId(null);
-      setConfirmClearAll(false);
       setErrorBanner(null);
-      if (!isAuthenticated || (tab === 'announcements' && !isStaff)) {
+      if (tab === 'announcements' && !hasSpecialAccess) {
         setIsSignalComposerOpen(false);
         setIsSignalPairListOpen(false);
         setReplyTarget(null);
@@ -482,7 +512,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         onComposerFocusChange?.(false);
       }
     },
-    [isAuthenticated, isStaff, onComposerFocusChange]
+    [hasSpecialAccess, onComposerFocusChange]
   );
 
   const markActiveChannelRead = useCallback((msgsOverride?: ChatMessageItem[]) => {
@@ -502,6 +532,36 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       setSignalSymbol(currentSymbol);
     }
   }, [currentSymbol, isSignalComposerOpen]);
+
+  // Verify persisted special code silently on mount & sync Admin identity
+  useEffect(() => {
+    const saved = getSavedSpecialCode();
+    if (!saved) return;
+    void verifyCommunitySpecialCode(saved).then((res) => {
+      if (!res.valid) {
+        clearSavedSpecialCode();
+        setSpecialCode('');
+        setProfile((prev) => {
+          if (prev.senderName.trim().toLowerCase() !== 'admin') return prev;
+          const restored =
+            popPreviousNonAdminName() || `Trader-${Math.floor(1000 + Math.random() * 9000)}`;
+          const next = { ...prev, senderName: restored };
+          saveChatProfile(next);
+          setDraftName(restored);
+          return next;
+        });
+      } else {
+        setProfile((prev) => {
+          if (prev.senderName === 'Admin') return prev;
+          savePreviousNonAdminName(prev.senderName);
+          const next = { ...prev, senderName: 'Admin' };
+          saveChatProfile(next);
+          return next;
+        });
+        setDraftName('Admin');
+      }
+    });
+  }, []);
 
   // Reset focus/settings callbacks when tab becomes hidden; mark active room read when opened at bottom
   useEffect(() => {
@@ -1126,13 +1186,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   const notifyNewServerMessagesIfNeeded = useCallback(
     (channelId: string, msgs: ChatMessageItem[], prevLastReadMs: number, shouldMarkReadNow: boolean) => {
       if (shouldMarkReadNow) return;
-      const mySenderId = currentUserIdRef.current;
+      const mySenderId = getChatProfile().senderId;
       const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
       const minTs = Math.max(prevLastReadMs, cutoff24h);
       const recentUnseen = msgs.filter((m) => {
         if (m.pending || m.sendFailed) return false;
         if (channelId === ANNOUNCEMENTS_CHANNEL_ID && !isAllowedAnnouncementRoomMessage(m)) return false;
-        if (mySenderId && m.senderId && m.senderId === mySenderId) return false;
+        if (m.senderId && m.senderId === mySenderId) return false;
         const ts = Date.parse(m.createdAt);
         return Number.isFinite(ts) && ts > minTs;
       });
@@ -1299,23 +1359,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       return prev;
     });
 
-    const serverKeySet = new Set<string>();
-    for (const m of serverMsgsFiltered) {
-      if (m.clientMsgId) serverKeySet.add(`cid:${m.clientMsgId}`);
-      if (m.id) serverKeySet.add(`id:${String(m.id)}`);
-    }
-    const oldestServerMs =
-      serverMsgsFiltered.length >= 280 ? Date.parse(serverMsgsFiltered[0].createdAt) || 0 : 0;
-    const filteredPrev = filterOutDeletedMessages(messagesRef.current, deletedSet).filter((m) => {
-      if (m.pending || m.sendFailed) return true;
-      if (m.clientMsgId && serverKeySet.has(`cid:${m.clientMsgId}`)) return true;
-      if (m.id && serverKeySet.has(`id:${String(m.id)}`)) return true;
-      if (oldestServerMs > 0) {
-        const msgMs = Date.parse(m.createdAt);
-        if (Number.isFinite(msgMs) && msgMs < oldestServerMs) return true;
-      }
-      return false;
-    });
+    const filteredPrev = filterOutDeletedMessages(messagesRef.current, deletedSet);
     const merged = mergeChatMessages(filteredPrev, serverMsgsFiltered, true);
     const withStatesRaw = merged.map((m) => {
       if (!m.signal) return m;
@@ -1364,7 +1408,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     }
   }, [publishSignalTransitions, notifyNewServerMessagesIfNeeded]);
 
-  // Connect to native WebSocket room + sync authoritative backend state (Primary Active Channel)
+  // Connect to itty-sockets WebSocket room + sync authoritative backend state (Primary Active Channel)
   useEffect(() => {
     const cachedRaw = loadCachedMessages(activeChannelId);
     const cached =
@@ -1378,33 +1422,28 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
     void syncRoomFromServer(activeChannelId);
 
-    const session = communityChatService.connectRoom(
+    const session = ittyChatService.connectRoom(
       activeChannelId,
+      profile.senderName,
       {
-        onConnected: (info) => {
+        onConnected: () => {
           setErrorBanner(null);
-          if (typeof info.onlineCount === 'number') {
-            setOnlineCount(info.onlineCount);
-          }
           void syncRoomFromServer(activeChannelId);
-        },
-        onPresenceChange: (count) => {
-          setOnlineCount(count);
         },
         onMessage: (incomingMsg) => {
           if (activeChannelId === ANNOUNCEMENTS_CHANNEL_ID && !isAllowedAnnouncementRoomMessage(incomingMsg)) {
             return;
           }
-          const mySenderId = currentUserIdRef.current;
+          const mySenderId = getChatProfile().senderId;
           const isReadingHere =
             isActiveRef.current &&
             activeChannelRef.current === activeChannelId &&
             isAtBottomRef.current;
-          if (!incomingMsg.pending && (!mySenderId || incomingMsg.senderId !== mySenderId) && !isReadingHere) {
+          if (!incomingMsg.pending && incomingMsg.senderId !== mySenderId && !isReadingHere) {
             void notificationService.notifyIncomingCommunityMessage(incomingMsg);
           }
           setMessages((prev) => {
-            const next = mergeChatMessages(prev, [incomingMsg], true);
+            const next = mergeChatMessages(prev, [incomingMsg]);
             const cleanNext =
               activeChannelRef.current === ANNOUNCEMENTS_CHANNEL_ID
                 ? next.filter(isAllowedAnnouncementRoomMessage)
@@ -1420,6 +1459,28 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               void notificationService.markCommunityNotificationsRead(activeChannelRef.current);
             }
             return cleanNext;
+          });
+        },
+        onHistorySync: (syncedMsgs) => {
+          const cleanSynced =
+            activeChannelRef.current === ANNOUNCEMENTS_CHANNEL_ID
+              ? syncedMsgs.filter(isAllowedAnnouncementRoomMessage)
+              : syncedMsgs;
+          if (cleanSynced.length === 0) return;
+          setMessages((prev) => {
+            const next = mergeChatMessages(prev, cleanSynced);
+            saveCachedMessages(activeChannelRef.current, next);
+            const isReadingHere =
+              isActiveRef.current &&
+              activeChannelRef.current === activeChannelId &&
+              isAtBottomRef.current;
+            communityUnreadTracker.updateRoomMessages(
+              activeChannelRef.current,
+              activeCommunityTabRef.current,
+              next,
+              isReadingHere
+            );
+            return next;
           });
         },
         onSignalStateSync: (incomingStates) => {
@@ -1527,7 +1588,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
             return prev;
           });
         },
-        onSendFailed: (failedClientMsgId, errMsg) => {
+        onSendFailed: (failedClientMsgId) => {
           setMessages((prev) =>
             prev.map((m) =>
               m.clientMsgId === failedClientMsgId
@@ -1535,7 +1596,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                 : m
             )
           );
-          setErrorBanner(errMsg || 'Sebagian pesan gagal terkirim. Ketuk Kirim ulang pada pesan.');
+          setErrorBanner('Sebagian pesan gagal terkirim. Ketuk Kirim ulang pada pesan.');
         },
         onError: (errMsg) => {
           if (errMsg) setErrorBanner(errMsg);
@@ -1552,7 +1613,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         sessionRef.current = null;
       }
     };
-  }, [activeChannelId, scrollToBottom, syncRoomFromServer]);
+  }, [activeChannelId, profile.senderName, scrollToBottom, syncRoomFromServer]);
 
   // Background WebSocket listener & sync for the inactive sub-tab (Publik <-> Pengumuman)
   useEffect(() => {
@@ -1562,8 +1623,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
     void syncSecondaryRoomFromServer(secondaryChannelId);
 
-    const bgSession = communityChatService.connectRoom(
+    const bgSession = ittyChatService.connectRoom(
       secondaryChannelId,
+      profile.senderName,
       {
         onConnected: () => {
           void syncSecondaryRoomFromServer(secondaryChannelId);
@@ -1572,19 +1634,37 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
           if (secondaryChannelId === ANNOUNCEMENTS_CHANNEL_ID && !isAllowedAnnouncementRoomMessage(incomingMsg)) {
             return;
           }
-          const mySenderId = currentUserIdRef.current;
-          if (!incomingMsg.pending && (!mySenderId || incomingMsg.senderId !== mySenderId)) {
+          const mySenderId = getChatProfile().senderId;
+          if (!incomingMsg.pending && incomingMsg.senderId !== mySenderId) {
             void notificationService.notifyIncomingCommunityMessage(incomingMsg);
           }
           const deletedSet = new Set(loadDeletedMessageKeys(secondaryChannelId));
           const prevCached = filterOutDeletedMessages(loadCachedMessages(secondaryChannelId), deletedSet);
-          const merged = mergeChatMessages(prevCached, [incomingMsg], true);
+          const merged = mergeChatMessages(prevCached, [incomingMsg]);
           const cleanMerged =
             secondaryChannelId === ANNOUNCEMENTS_CHANNEL_ID
               ? merged.filter(isAllowedAnnouncementRoomMessage)
               : merged;
           saveCachedMessages(secondaryChannelId, cleanMerged);
           communityUnreadTracker.updateRoomMessages(secondaryChannelId, secondaryTab, cleanMerged, false);
+        },
+        onHistorySync: (syncedMsgs) => {
+          const cleanSynced =
+            secondaryChannelId === ANNOUNCEMENTS_CHANNEL_ID
+              ? syncedMsgs.filter(isAllowedAnnouncementRoomMessage)
+              : syncedMsgs;
+          if (cleanSynced.length === 0) return;
+          const deletedSet = new Set(loadDeletedMessageKeys(secondaryChannelId));
+          const prevLastReadMs = getCommunityLastReadAt(secondaryChannelId);
+          const prevCached = filterOutDeletedMessages(loadCachedMessages(secondaryChannelId), deletedSet);
+          const merged = mergeChatMessages(prevCached, cleanSynced);
+          const cleanMerged =
+            secondaryChannelId === ANNOUNCEMENTS_CHANNEL_ID
+              ? merged.filter(isAllowedAnnouncementRoomMessage)
+              : merged;
+          saveCachedMessages(secondaryChannelId, cleanMerged);
+          communityUnreadTracker.updateRoomMessages(secondaryChannelId, secondaryTab, cleanMerged, false);
+          notifyNewServerMessagesIfNeeded(secondaryChannelId, cleanMerged, prevLastReadMs, false);
         },
         onDeleteMessages: (deletedKeys) => {
           const deletedSet = new Set(deletedKeys);
@@ -1607,7 +1687,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   }, [
     secondaryChannelId,
     activeChannelId,
+    profile.senderName,
     syncSecondaryRoomFromServer,
+    notifyNewServerMessagesIfNeeded,
   ]);
 
   // Keep both Community rooms synced periodically (15s) even while user is on another app tab
@@ -1623,7 +1705,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         void syncSecondaryRoomFromServer(sec);
       }
     };
-    const timer = setInterval(syncBoth, isActive ? 5_000 : 15_000);
+    const timer = setInterval(syncBoth, 15_000);
     const handleVisibilityOrOnline = () => {
       if (document.visibilityState === 'visible') {
         syncBoth();
@@ -1730,11 +1812,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     (rootMsg: ChatMessageItem, e?: React.FormEvent) => {
       if (e) e.preventDefault();
       if (activeCommunityTabRef.current !== 'announcements') return;
-      if (!isAuthenticated || !currentUserId) {
-        setErrorBanner('Sesi akun belum aktif. Silakan muat ulang atau masuk kembali.');
-        void refreshAuth();
-        return;
-      }
       const rootKey = getAnnouncementRootKey(rootMsg);
       const draft = (threadDrafts[rootKey] || '').trim();
       if (!draft) return;
@@ -1742,21 +1819,23 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       const clientMsgId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const currentTarget = threadReplyTargets[rootKey] || {
         id: rootMsg.clientMsgId || rootMsg.id,
-        sender: rootMsg.sender,
+        sender: rootMsg.isAdmin ? 'Admin' : rootMsg.sender,
         ...(rootMsg.isAdmin ? { senderIsAdmin: true } : {}),
         text: buildReplySnippet(rootMsg),
       };
 
       const rawNowMs = Date.now() + serverClockOffsetRef.current;
       const createdAt = new Date(rawNowMs).toISOString();
+      const effectiveSender = hasSpecialAccess ? 'Admin' : profile.senderName;
+      const effectiveIsAdmin = hasSpecialAccess ? true : undefined;
 
       const optimistic: ChatMessageItem = {
         id: clientMsgId,
         room: ANNOUNCEMENTS_CHANNEL_ID,
         createdAt,
-        sender: currentDisplayName || 'Trader',
-        senderId: currentUserId,
-        ...(isStaff ? { isAdmin: true } : {}),
+        sender: effectiveSender,
+        senderId: profile.senderId,
+        ...(effectiveIsAdmin ? { isAdmin: true } : {}),
         text: draft,
         clientMsgId,
         replyTo: currentTarget,
@@ -1777,6 +1856,10 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
       try {
         sessionRef.current?.sendMessage({
+          sender: effectiveSender,
+          senderId: profile.senderId,
+          isAdmin: effectiveIsAdmin,
+          specialCode: hasSpecialAccess ? specialCode : undefined,
           text: draft,
           createdAt,
           clientMsgId,
@@ -1792,7 +1875,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     : m
                 )
               );
-              if (res.statusCode === 401) void refreshAuth();
               return;
             }
             if (typeof res.serverTimeMs === 'number' && Number.isFinite(res.serverTimeMs)) {
@@ -1807,7 +1889,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         setThreadReplyTargets((prev) => ({ ...prev, [rootKey]: currentTarget }));
       }
     },
-    [threadDrafts, threadReplyTargets, isAuthenticated, isStaff, currentUserId, currentDisplayName, refreshAuth]
+    [threadDrafts, threadReplyTargets, hasSpecialAccess, specialCode, profile.senderId, profile.senderName]
   );
 
   const handleJumpToMessage = useCallback((targetId: string | number) => {
@@ -2061,12 +2143,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       signalState?: SignalLifecycleState;
       signalResult?: ChatSignalResultPayload;
     }) => {
-      if (!isAuthenticated || !currentUserId) {
-        setErrorBanner('Sesi akun belum aktif. Silakan muat ulang atau masuk kembali.');
-        void refreshAuth();
-        return;
-      }
-      if (activeCommunityTabRef.current === 'announcements' && !isStaff) {
+      if (activeCommunityTabRef.current === 'announcements' && !hasSpecialAccess) {
         setErrorBanner('Hanya Admin yang dapat mengirim pesan di saluran Pengumuman.');
         return;
       }
@@ -2086,6 +2163,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       const utcNowMs = Math.max(rawNowMs, safeBaselineTs);
       const createdAt = new Date(utcNowMs).toISOString();
 
+      // Signals MUST strictly begin with PENDING status upon sending
       const normalizedSignal = payload.signal
         ? { ...payload.signal, initialStatus: 'pending' as const }
         : undefined;
@@ -2093,13 +2171,16 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         ? { status: 'pending' }
         : payload.signalState;
 
+      const effectiveSender = hasSpecialAccess ? 'Admin' : profile.senderName;
+      const effectiveIsAdmin = hasSpecialAccess ? true : undefined;
+
       const optimistic: ChatMessageItem = {
         id: clientMsgId,
         room: activeChannelRef.current,
         createdAt,
-        sender: currentDisplayName || 'Trader',
-        senderId: currentUserId,
-        ...(isStaff ? { isAdmin: true } : {}),
+        sender: effectiveSender,
+        senderId: profile.senderId,
+        ...(effectiveIsAdmin ? { isAdmin: true } : {}),
         text: payload.text,
         imageDataUrl: payload.imageDataUrl,
         signal: normalizedSignal,
@@ -2149,6 +2230,10 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
       try {
         sessionRef.current?.sendMessage({
+          sender: effectiveSender,
+          senderId: profile.senderId,
+          isAdmin: effectiveIsAdmin,
+          specialCode: hasSpecialAccess ? specialCode : undefined,
           text: payload.text,
           imageDataUrl: payload.imageDataUrl,
           signal: normalizedSignal,
@@ -2167,7 +2252,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     : m
                 )
               );
-              if (res.statusCode === 401) void refreshAuth();
               return;
             }
             if (typeof res.serverTimeMs === 'number' && Number.isFinite(res.serverTimeMs)) {
@@ -2192,17 +2276,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         if (currentReply) setReplyTarget(currentReply);
       }
     },
-    [replyTarget, isAuthenticated, isStaff, currentUserId, currentDisplayName, refreshAuth, getSynchronizedLiveSnapshot]
+    [replyTarget, profile, hasSpecialAccess, specialCode, getSynchronizedLiveSnapshot]
   );
 
   const handleRetryFailedMessage = useCallback(
     (msg: ChatMessageItem) => {
-      if (!isAuthenticated || !currentUserId) {
-        setErrorBanner('Sesi akun belum aktif. Silakan muat ulang atau masuk kembali.');
-        void refreshAuth();
-        return;
-      }
       const cid = msg.clientMsgId || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const retryIsAdmin = Boolean(msg.isAdmin || hasSpecialAccess);
       setErrorBanner(null);
       setMessages((prev) =>
         prev.map((m) =>
@@ -2210,6 +2290,8 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
             ? {
                 ...m,
                 clientMsgId: cid,
+                sender: retryIsAdmin ? 'Admin' : m.sender,
+                ...(retryIsAdmin ? { isAdmin: true } : {}),
                 pending: true,
                 sendFailed: false,
               }
@@ -2217,6 +2299,10 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         )
       );
       sessionRef.current?.sendMessage({
+        sender: retryIsAdmin ? 'Admin' : msg.sender || profile.senderName,
+        senderId: msg.senderId || profile.senderId,
+        isAdmin: retryIsAdmin || undefined,
+        specialCode: hasSpecialAccess ? specialCode : undefined,
         text: msg.text,
         imageDataUrl: msg.imageDataUrl,
         signal: msg.signal,
@@ -2236,12 +2322,11 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   : m
               )
             );
-            if (res.statusCode === 401) void refreshAuth();
           }
         },
       });
     },
-    [isAuthenticated, currentUserId, refreshAuth]
+    [profile.senderId, profile.senderName, hasSpecialAccess, specialCode]
   );
 
   const handleDeleteMessage = useCallback((msg: ChatMessageItem) => {
@@ -2294,15 +2379,11 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       return prev;
     });
 
-    void sessionRef.current?.deleteMessages(keys).then((res) => {
-      if (res && !res.ok && res.error) {
-        setErrorBanner(res.error);
-      }
-    });
-  }, []);
+    sessionRef.current?.deleteMessages(keys, profile.senderId, specialCode);
+  }, [profile.senderId, specialCode]);
 
   const handleClearAllMessages = useCallback(() => {
-    if (!isStaff) return;
+    if (!specialCode) return;
     const allKeys: string[] = [];
     for (const m of messagesRef.current) {
       allKeys.push(...getMessageMatchKeys(m));
@@ -2325,13 +2406,8 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     saveCachedMessages(activeChannelRef.current, []);
     setSignalStates({});
     saveSignalLifecycleMap({});
-    void sessionRef.current?.deleteMessages(uniqueKeys, true).then((res) => {
-      if (res && !res.ok && res.error) {
-        setErrorBanner(res.error);
-        void syncRoomFromServer(activeChannelRef.current);
-      }
-    });
-  }, [isStaff, syncRoomFromServer]);
+    sessionRef.current?.deleteMessages(uniqueKeys, profile.senderId, specialCode, true);
+  }, [profile.senderId, specialCode]);
 
   const handlePostSignal = useCallback(() => {
     if (!parsedSignalDraft.valid) return;
@@ -2414,6 +2490,125 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     [handleSendMessage]
   );
 
+  const handleApplySpecialCode = useCallback(async () => {
+    const trimmed = draftSpecialCode.trim();
+    if (!trimmed) {
+      setSpecialCodeError('Kode salah');
+      return false;
+    }
+    setIsVerifyingSpecialCode(true);
+    setSpecialCodeError(null);
+    const result = await verifyCommunitySpecialCode(trimmed);
+    setIsVerifyingSpecialCode(false);
+    if (!result.valid) {
+      setSpecialCodeError(result.message || 'Kode salah');
+      return false;
+    }
+    savePreviousNonAdminName(profile.senderName);
+    const adminProfile: ChatProfile = {
+      senderId: profile.senderId,
+      senderName: 'Admin',
+    };
+    saveChatProfile(adminProfile);
+    setProfile(adminProfile);
+    setDraftName('Admin');
+    saveSpecialCode(trimmed);
+    setSpecialCode(trimmed);
+    setDraftSpecialCode('');
+    setSpecialCodeError(null);
+    return true;
+  }, [draftSpecialCode, profile.senderId, profile.senderName]);
+
+  const handleDeactivateSpecialCode = useCallback(() => {
+    clearSavedSpecialCode();
+    setSpecialCode('');
+    setDraftSpecialCode('');
+    setSpecialCodeError(null);
+    setConfirmClearAll(false);
+    const restoredName =
+      popPreviousNonAdminName() || `Trader-${Math.floor(1000 + Math.random() * 9000)}`;
+    const restoredProfile: ChatProfile = {
+      senderId: profile.senderId,
+      senderName: restoredName,
+    };
+    saveChatProfile(restoredProfile);
+    setProfile(restoredProfile);
+    setDraftName(restoredName);
+  }, [profile.senderId]);
+
+  const handleSaveSettings = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (isSavingSettings) return;
+      setIsSavingSettings(true);
+      try {
+        let specialActive = hasSpecialAccess;
+        if (!hasSpecialAccess && draftSpecialCode.trim()) {
+          const ok = await handleApplySpecialCode();
+          if (!ok) return;
+          specialActive = true;
+        }
+        const cleanName = specialActive ? 'Admin' : draftName.trim().slice(0, 40) || 'Trader';
+        const nextProfile: ChatProfile = {
+          senderId: profile.senderId,
+          senderName: cleanName,
+        };
+        saveChatProfile(nextProfile);
+        setProfile(nextProfile);
+        void notificationService.updatePreferences({
+          communitySenderId: nextProfile.senderId,
+          communityName: nextProfile.senderName,
+        });
+
+        let cleanCode = sanitizeRoomCode(draftCustomRoomCode);
+        if (draftRoomMode === 'custom' && !cleanCode) {
+          cleanCode = generateRandomRoomCode();
+          setDraftCustomRoomCode(cleanCode);
+        }
+
+        const nextCfg: ChatRoomConfig = {
+          mode: draftRoomMode,
+          roomCode: draftRoomMode === 'custom' ? cleanCode : '',
+        };
+        saveRoomConfig(nextCfg);
+        setRoomConfig(nextCfg);
+        setIsSettingsOpen(false);
+      } finally {
+        setIsSavingSettings(false);
+      }
+    },
+    [
+      isSavingSettings,
+      hasSpecialAccess,
+      draftSpecialCode,
+      handleApplySpecialCode,
+      draftName,
+      draftRoomMode,
+      draftCustomRoomCode,
+      profile.senderId,
+    ]
+  );
+
+  const handleGenerateRoomCode = useCallback(() => {
+    const code = generateRandomRoomCode();
+    setDraftCustomRoomCode(code);
+    setDraftRoomMode('custom');
+  }, []);
+
+  const handleCopyRoomCode = useCallback(() => {
+    const codeToCopy =
+      draftRoomMode === 'custom'
+        ? sanitizeRoomCode(draftCustomRoomCode) || activeChannelId
+        : DEFAULT_PUBLIC_CHANNEL_ID;
+    navigator.clipboard
+      ?.writeText(codeToCopy)
+      .then(() => {
+        setCopiedCode(true);
+        setTimeout(() => setCopiedCode(false), 1800);
+      })
+      .catch(() => {});
+  }, [draftRoomMode, draftCustomRoomCode, activeChannelId]);
+
   const handleFocus = useCallback(() => {
     lastFocusAtRef.current = Date.now();
     setIsComposerFocused(true);
@@ -2426,21 +2621,30 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
   }, [onComposerFocusChange]);
 
   useEffect(() => {
-    return () => {
-      onComposerFocusChange?.(false);
-    };
-  }, [onComposerFocusChange]);
+    onSettingsOpenChange?.(isSettingsOpen);
+  }, [isSettingsOpen, onSettingsOpenChange]);
 
   useEffect(() => {
-    if (!lightboxImage) return;
+    return () => {
+      onComposerFocusChange?.(false);
+      onSettingsOpenChange?.(false);
+    };
+  }, [onComposerFocusChange, onSettingsOpenChange]);
+
+  useEffect(() => {
+    if (!isSettingsOpen && !lightboxImage) return;
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setLightboxImage(null);
+        if (lightboxImage) {
+          setLightboxImage(null);
+        } else {
+          setIsSettingsOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [lightboxImage]);
+  }, [isSettingsOpen, lightboxImage]);
 
   // Structure announcements vs inline dropdown comments when on Pengumuman tab
   const announcementStructure = useMemo(() => {
@@ -2786,100 +2990,103 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       {/* Top Floating Split-Capsule Institutional Header */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-4xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
-          {/* Left Floating Capsule: Chat Identity */}
+          {/* Left Floating Capsule: Community Identity */}
           <div className="pointer-events-auto relative h-[50px] pl-2 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 min-w-0">
             <div className="w-[34px] h-[34px] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
-              <MessageCircle className="w-[18px] h-[18px]" />
+              <Users className="w-[18px] h-[18px]" />
             </div>
               <div className="min-w-0 text-left">
                 <h1 className="text-[13px] sm:text-sm font-black tracking-tight uppercase truncate leading-tight">
-                  Chat
+                  Community
                 </h1>
                 <p className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] truncate leading-tight">
-                  {showDmView
-                    ? activeDmPeer
-                      ? `Pesan pribadi dengan ${activeDmPeer.fullName}`
-                      : 'Kotak masuk pesan pribadi'
-                    : activeCommunityTab === 'announcements'
-                      ? 'Pengumuman resmi Admin'
-                      : onlineCount > 0
-                        ? `Diskusi & sinyal • ${onlineCount} online`
-                        : 'Diskusi & sinyal trader'}
+                  {activeCommunityTab === 'announcements'
+                    ? 'Pengumuman resmi Admin'
+                    : roomConfig.mode === 'custom' && roomConfig.roomCode
+                      ? `Privat • ${roomConfig.roomCode}`
+                      : 'Diskusi & sinyal institusional'}
                 </p>
               </div>
           </div>
 
-          {/* Right Floating Capsule: Admin Clear & Refresh Actions */}
+          {/* Right Floating Capsule: Profile & Refresh Actions */}
           <div className="pointer-events-auto relative h-[50px] shrink-0 rounded-full fintech-capsule p-[5px] flex items-center gap-1">
-            {!showDmView && isStaff &&
-              (confirmClearAll ? (
-                <div className="inline-flex items-center gap-1 pl-2 pr-1">
-                  <button
-                    type="button"
-                    onClick={handleClearAllMessages}
-                    className="h-[34px] px-2.5 rounded-full bg-[#dc2626] text-[#ffffff] text-[10px] font-bold uppercase cursor-pointer hover:opacity-90"
-                  >
-                    Hapus
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearAll(false)}
-                    className="h-[34px] px-2 rounded-full text-[10px] font-bold uppercase text-[#737373] dark:text-[#a3a3a3] cursor-pointer hover:opacity-80"
-                  >
-                    Batal
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearAll(true)}
-                  className="w-[38px] h-[38px] rounded-full flex items-center justify-center hover:text-[#dc2626] text-[#737373] dark:text-[#a3a3a3] cursor-pointer active:scale-95 transition-colors shrink-0"
-                  title="Bersihkan pesan di saluran ini"
-                  aria-label="Bersihkan pesan di saluran ini"
-                >
-                  <Trash2 className="w-[15px] h-[15px]" />
-                </button>
-              ))}
-
             <button
               type="button"
               onClick={() => {
-                if (showDmView) {
-                  setDmRefreshSignal((n) => n + 1);
-                } else {
-                  void handleRefresh();
-                }
+                setDraftName(hasSpecialAccess ? 'Admin' : profile.senderName);
+                setDraftRoomMode(roomConfig.mode);
+                setDraftCustomRoomCode(roomConfig.roomCode);
+                setDraftSpecialCode('');
+                setSpecialCodeError(null);
+                setConfirmClearAll(false);
+                setIsSpecialCodeOpen(false);
+                setIsSettingsOpen(true);
               }}
-              disabled={!showDmView && isRefreshing}
-              className={`w-[38px] h-[38px] rounded-full flex items-center justify-center hover:text-[#ea580c] dark:hover:text-[#fb923c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-colors shrink-0 ${!showDmView && isRefreshing ? 'mfx-btn-skeleton opacity-90' : ''}`}
-              title="Segarkan Chat"
-              aria-label="Segarkan Chat"
+              className={`h-[38px] flex items-center justify-center rounded-full hover:text-[#ea580c] dark:hover:text-[#fb923c] text-[11px] font-bold cursor-pointer active:scale-95 transition-all shrink-0 ${
+                hasSpecialAccess
+                  ? 'gap-1.5 pl-2 pr-2.5 sm:pr-3'
+                  : 'w-[38px] sm:w-auto sm:gap-1.5 sm:pl-2 sm:pr-3'
+              }`}
+              title="Profil & Akses Community"
+              aria-label="Profil & Akses Community"
             >
-              <RefreshCw className={`w-[15px] h-[15px] ${!showDmView && isRefreshing ? 'text-[#ea580c] dark:text-[#fb923c]' : ''}`} />
+              <span
+                className="w-6 h-6 rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center overflow-hidden shrink-0"
+                aria-hidden="true"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a]"
+                >
+                  <circle cx="12" cy="8.5" r="3.2" />
+                  <path d="M5.5 19.5c0-3.2 2.9-5.5 6.5-5.5s6.5 2.3 6.5 5.5" />
+                </svg>
+              </span>
+              <span className={`max-w-[96px] truncate items-center gap-1 ${hasSpecialAccess ? 'inline-flex' : 'hidden sm:inline-flex'}`}>
+                <span>{hasSpecialAccess ? 'Admin' : profile.senderName}</span>
+                {hasSpecialAccess && <TwitterVerifiedBadge className="w-3.5 h-3.5" />}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              disabled={isRefreshing}
+              className={`w-[38px] h-[38px] rounded-full flex items-center justify-center hover:text-[#ea580c] dark:hover:text-[#fb923c] text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-colors shrink-0 ${isRefreshing ? 'mfx-btn-skeleton opacity-90' : ''}`}
+              title="Segarkan Community"
+              aria-label="Segarkan Community"
+            >
+              <RefreshCw className={`w-[15px] h-[15px] ${isRefreshing ? 'text-[#ea580c] dark:text-[#fb923c]' : ''}`} />
             </button>
           </div>
         </div>
 
-        {/* Sticky Sub-Tabs directly under Header: Publik, Pengumuman & Pesan */}
+        {/* Sticky Sub-Tabs directly under Header: Publik & Pengumuman (moves/stays with Header while scrolling) */}
         <div className="pointer-events-auto max-w-4xl lg:max-w-5xl mx-auto mt-2">
           <div
             role="tablist"
-            aria-label="Saluran Chat"
-            className="w-full h-[40px] rounded-full fintech-capsule p-[3px] grid grid-cols-3 gap-1"
+            aria-label="Saluran Community"
+            className="w-full h-[40px] rounded-full fintech-capsule p-[3px] grid grid-cols-2 gap-1"
           >
             <button
               id="btn_community_tab_public"
               type="button"
               role="tab"
-              aria-selected={!showDmView && activeCommunityTab === 'public'}
+              aria-selected={activeCommunityTab === 'public'}
               onClick={() => handleSelectCommunityTab('public')}
               className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
-                !showDmView && activeCommunityTab === 'public'
+                activeCommunityTab === 'public'
                   ? 'fintech-nav-pill-active font-extrabold'
                   : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
-              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              <Users className="w-3.5 h-3.5 shrink-0" />
               <span>Publik</span>
               {unreadSnapshot.publicUnreadCount > 0 && (
                 <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
@@ -2892,16 +3099,16 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               id="btn_community_tab_announcements"
               type="button"
               role="tab"
-              aria-selected={!showDmView && activeCommunityTab === 'announcements'}
+              aria-selected={activeCommunityTab === 'announcements'}
               onClick={() => handleSelectCommunityTab('announcements')}
               className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
-                !showDmView && activeCommunityTab === 'announcements'
+                activeCommunityTab === 'announcements'
                   ? 'fintech-nav-pill-active font-extrabold'
                   : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
               }`}
             >
               <Megaphone className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Pengumuman</span>
+              <span>Pengumuman</span>
               {unreadSnapshot.announcementsUnreadCount > 0 && (
                 <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] text-[9.5px] font-mono-num font-black inline-flex items-center justify-center leading-none">
                   {unreadSnapshot.announcementsUnreadCount > 99
@@ -2909,25 +3116,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                     : unreadSnapshot.announcementsUnreadCount}
                 </span>
               )}
-            </button>
-
-            <button
-              id="btn_community_tab_dm"
-              type="button"
-              role="tab"
-              aria-selected={showDmView}
-              onClick={() => {
-                setShowDmView(true);
-                setErrorBanner(null);
-              }}
-              className={`h-full rounded-full flex items-center justify-center gap-1.5 text-[11px] font-bold tracking-tight transition-all cursor-pointer active:scale-[0.99] border ${
-                showDmView
-                  ? 'fintech-nav-pill-active font-extrabold'
-                  : 'border-transparent text-[#525252] dark:text-[#a3a3a3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
-              }`}
-            >
-              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>Pesan</span>
             </button>
           </div>
         </div>
@@ -2954,21 +3142,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         </AnimatePresence>
       </header>
 
-      {/* Direct Messages View OR Public/Announcements Feed */}
-      {showDmView ? (
-        <DirectMessagePanel
-          currentUserId={currentUserId}
-          currentUserName={currentDisplayName || 'Anda'}
-          currentUserAvatar={user?.avatarUrl || null}
-          currentUserIsAdmin={isStaff}
-          isAuthenticated={isAuthenticated}
-          activePeer={activeDmPeer}
-          onSelectPeer={setActiveDmPeer}
-          onViewProfile={setProfileModalTarget}
-          onLightboxImage={setLightboxImage}
-          refreshSignal={dmRefreshSignal}
-        />
-      ) : (
+      {/* Messages & Signals Feed */}
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
@@ -2999,13 +3173,13 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   {activeCommunityTab === 'announcements' ? (
                     <Megaphone className="w-5 h-5" />
                   ) : (
-                    <MessageCircle className="w-5 h-5" />
+                    <Users className="w-5 h-5" />
                   )}
                 </div>
                 <h2 className="text-sm font-black uppercase tracking-tight">
                   {activeCommunityTab === 'announcements'
                     ? 'Belum Ada Pengumuman'
-                    : 'Chat Siap Digunakan'}
+                    : 'Community Siap Digunakan'}
                 </h2>
                 <p className="text-xs text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
                   {activeCommunityTab === 'announcements'
@@ -3027,7 +3201,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               }
 
               const msg = entry.msg;
-              const isMine = Boolean(currentUserId && msg.senderId === currentUserId);
+              const isMine = msg.senderId === profile.senderId;
               const msgIdStr = String(msg.id);
               const isHighlighted = highlightedMsgId === msgIdStr;
               const hasSignal = Boolean(msg.signal);
@@ -3044,17 +3218,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
               const threadReplyTarget = threadReplyTargets[rootKey];
               const threadDraft = threadDrafts[rootKey] || '';
 
-              const openSenderProfile = () => {
-                if (!msg.senderId) return;
-                setProfileModalTarget({
-                  userId: msg.senderId,
-                  displayName: msg.sender,
-                  avatarUrl: isMine ? user?.avatarUrl || msg.avatarUrl : msg.avatarUrl,
-                  isAdmin: msg.isAdmin,
-                });
-              };
-              const bubbleAvatarSrc = isMine ? user?.avatarUrl || msg.avatarUrl : msg.avatarUrl;
-
               return (
                 <div
                   key={entry.key}
@@ -3063,54 +3226,36 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                   className={`flex flex-col min-w-0 ${isMine ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`flex items-start gap-2 min-w-0 w-full ${
-                      isMine ? 'justify-end' : 'justify-start'
-                    }`}
+                    className={`group rounded-2xl px-3.5 py-2.5 transition-all select-text ${
+                      hasRichCard
+                        ? 'w-[92%] sm:w-[74%] max-w-md'
+                        : 'max-w-[85%] sm:max-w-[72%]'
+                    } ${isHighlighted ? 'ring-2 ring-[#ea580c] dark:ring-[#fb923c]' : ''} ${
+                      isMine
+                        ? 'fintech-bubble-mine'
+                        : 'fintech-card text-[#131722] dark:text-[#e5e5e5]'
+                    } ${msg.pending ? 'opacity-70' : ''}`}
                   >
-                    {!isMine && (
-                      <div className="pt-0.5 shrink-0">
-                        <UserAvatar
-                          src={bubbleAvatarSrc}
-                          name={msg.sender}
-                          seed={msg.senderId}
-                          size="sm"
-                          onClick={openSenderProfile}
-                          title={`Lihat profil ${msg.sender}`}
-                        />
-                      </div>
-                    )}
-                    <div
-                      className={`group rounded-2xl px-3.5 py-2.5 transition-all select-text min-w-0 ${
-                        hasRichCard
-                          ? 'w-[86%] sm:w-[74%] max-w-md'
-                          : 'max-w-[82%] sm:max-w-[70%]'
-                      } ${isHighlighted ? 'ring-2 ring-[#ea580c] dark:ring-[#fb923c]' : ''} ${
-                        isMine
-                          ? 'fintech-bubble-mine'
-                          : 'fintech-card text-[#131722] dark:text-[#e5e5e5]'
-                      } ${msg.pending ? 'opacity-70' : ''}`}
-                    >
-                      {/* Sender Header */}
-                      <div className="flex items-center justify-between gap-3 mb-1">
-                        <button
-                          type="button"
-                          onClick={openSenderProfile}
-                          className="inline-flex items-center gap-1 min-w-0 text-left cursor-pointer hover:underline decoration-[#ea580c]/60"
-                          title={`Lihat profil ${msg.sender}`}
-                        >
-                          <span className="text-[10.5px] font-mono-num font-black uppercase tracking-tight text-[#ea580c] dark:text-[#fb923c] truncate">
-                            {isMine ? `${msg.sender} (Anda)` : msg.sender}
-                          </span>
-                          {msg.isAdmin && <TwitterVerifiedBadge className="w-3.5 h-3.5" />}
-                        </button>
-                        <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
-                          {msg.pending
-                            ? 'Mengirim...'
-                            : msg.sendFailed
-                              ? 'Gagal terkirim'
-                              : formatMessageTime(msg.createdAt)}
+                    {/* Sender Header */}
+                    <div className="flex items-center justify-between gap-3 mb-1">
+                      <span className="inline-flex items-center gap-1 min-w-0">
+                        <span className="text-[10.5px] font-mono-num font-black uppercase tracking-tight text-[#ea580c] dark:text-[#fb923c] truncate">
+                          {isMine
+                            ? `${msg.isAdmin ? 'Admin' : msg.sender} (Anda)`
+                            : msg.isAdmin
+                              ? 'Admin'
+                              : msg.sender}
                         </span>
-                      </div>
+                        {msg.isAdmin && <TwitterVerifiedBadge className="w-3.5 h-3.5" />}
+                      </span>
+                      <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
+                        {msg.pending
+                          ? 'Mengirim...'
+                          : msg.sendFailed
+                            ? 'Gagal terkirim'
+                            : formatMessageTime(msg.createdAt)}
+                      </span>
+                    </div>
 
                     {/* Quoted Reply Snippet */}
                     {msg.replyTo && (
@@ -3188,7 +3333,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       </div>
                     ) : !msg.pending ? (
                       <div className="mt-1.5 flex items-center justify-end flex-wrap gap-x-3 gap-y-1">
-                        {(isMine || isStaff) &&
+                        {(isMine || hasSpecialAccess) &&
                           (confirmDeleteMsgId === (msg.clientMsgId || msgIdStr) ? (
                             <div className="inline-flex items-center gap-2 text-[10px] font-mono-num font-bold uppercase">
                               <span className="text-[#dc2626]">Hapus pesan?</span>
@@ -3250,19 +3395,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                         ) : null}
                       </div>
                     ) : null}
-                    </div>
-                    {isMine && (
-                      <div className="pt-0.5 shrink-0">
-                        <UserAvatar
-                          src={bubbleAvatarSrc}
-                          name={msg.sender}
-                          seed={msg.senderId}
-                          size="sm"
-                          onClick={openSenderProfile}
-                          title="Lihat profil Anda"
-                        />
-                      </div>
-                    )}
                   </div>
 
                   {/* Announcement Comment Dropdown (visible to all users including non-admin when opened) */}
@@ -3297,9 +3429,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           </div>
                         ) : (
                           threadComments.map((comment) => {
-                            const isCommentMine = Boolean(currentUserId && comment.senderId === currentUserId);
+                            const isCommentMine = comment.senderId === profile.senderId;
                             const commentKey = comment.clientMsgId || String(comment.id);
-                            const canDeleteComment = isCommentMine || isStaff;
+                            const canDeleteComment = isCommentMine || hasSpecialAccess;
                             const replyRefId =
                               comment.replyTo?.id !== undefined ? String(comment.replyTo.id).trim() : '';
                             const isReplyingToSubComment =
@@ -3315,35 +3447,16 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                 className={`px-3 py-2 ${comment.pending ? 'opacity-70' : ''}`}
                               >
                                 <div className="flex items-center justify-between gap-2 mb-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setProfileModalTarget({
-                                        userId: comment.senderId,
-                                        displayName: comment.sender,
-                                        avatarUrl: isCommentMine
-                                          ? user?.avatarUrl || comment.avatarUrl
-                                          : comment.avatarUrl,
-                                        isAdmin: comment.isAdmin,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1.5 min-w-0 text-left cursor-pointer hover:underline decoration-[#ea580c]/60"
-                                  >
-                                    <UserAvatar
-                                      src={
-                                        isCommentMine
-                                          ? user?.avatarUrl || comment.avatarUrl
-                                          : comment.avatarUrl
-                                      }
-                                      name={comment.sender}
-                                      seed={comment.senderId}
-                                      size="xs"
-                                    />
+                                  <span className="inline-flex items-center gap-1 min-w-0">
                                     <span className="text-[10px] font-mono-num font-black uppercase tracking-tight text-[#ea580c] dark:text-[#fb923c] truncate">
-                                      {isCommentMine ? `${comment.sender} (Anda)` : comment.sender}
+                                      {isCommentMine
+                                        ? `${comment.isAdmin ? 'Admin' : comment.sender} (Anda)`
+                                        : comment.isAdmin
+                                          ? 'Admin'
+                                          : comment.sender}
                                     </span>
                                     {comment.isAdmin && <TwitterVerifiedBadge className="w-3 h-3" />}
-                                  </button>
+                                  </span>
                                   <span className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
                                     {comment.pending
                                       ? 'Mengirim...'
@@ -3454,7 +3567,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                       </div>
 
                       {/* Inline Reply Composer inside Dropdown */}
-                      {isAuthenticated ? (
                       <form
                         onSubmit={(e) => handleSendAnnouncementComment(msg, e)}
                         className="border-t border-[#131722]/10 dark:border-[#d4d4d4]/10 p-2 bg-[#ffffff]/65 dark:bg-black/25 space-y-1.5"
@@ -3464,7 +3576,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                             <span>
                               Membalas{' '}
                               <strong className="text-[#131722] dark:text-[#e5e5e5]">
-                                {threadReplyTarget ? threadReplyTarget.sender : msg.sender}
+                                {threadReplyTarget ? threadReplyTarget.sender : 'Admin'}
                               </strong>
                             </span>
                             {(threadReplyTarget ? threadReplyTarget.senderIsAdmin : msg.isAdmin) && (
@@ -3506,7 +3618,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                               }
                             }}
                             placeholder={`Tulis komentar untuk ${
-                              threadReplyTarget ? threadReplyTarget.sender : msg.sender
+                              threadReplyTarget ? threadReplyTarget.sender : 'Admin'
                             }...`}
                             maxLength={1500}
                             className="flex-1 min-w-0 min-h-[36px] max-h-[80px] px-3 py-1.5 rounded-xl fintech-input text-[12px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] focus:border-[#ea580c] dark:focus:border-[#fb923c] focus:outline-none resize-none leading-[18px]"
@@ -3524,21 +3636,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                           </button>
                         </div>
                       </form>
-                      ) : (
-                        <div className="border-t border-[#131722]/10 dark:border-[#d4d4d4]/10 p-2 bg-[#ffffff]/65 dark:bg-black/25 flex items-center justify-between gap-2">
-                          <span className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] truncate">
-                            Masuk ke akun untuk ikut berkomentar
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void refreshAuth()}
-                            className={`h-[32px] px-3 rounded-full text-[10px] font-bold uppercase ${BTN_PRIMARY_FINTECH} cursor-pointer shrink-0 inline-flex items-center gap-1`}
-                          >
-                            <LogIn className="w-3 h-3" />
-                            <span>Masuk</span>
-                          </button>
-                        </div>
-                      )}
                     </div>
                   )}
                 </div>
@@ -3583,24 +3680,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
           })()}
         </AnimatePresence>
 
-        {!isAuthenticated ? (
-          <div className="pointer-events-auto max-w-4xl lg:max-w-5xl mx-auto h-[50px] rounded-full fintech-capsule pl-4 pr-1.5 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <Lock className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-              <span className="text-[11px] sm:text-xs font-semibold text-[#525252] dark:text-[#a3a3a3] truncate">
-                Masuk untuk mengirim pesan &amp; sinyal
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void refreshAuth()}
-              className={`h-[38px] px-4 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 ${BTN_PRIMARY_FINTECH} cursor-pointer shrink-0 active:scale-95 transition-transform whitespace-nowrap`}
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Masuk</span>
-            </button>
-          </div>
-        ) : !canPostInActiveChannel ? (
+        {!canPostInActiveChannel ? (
           <div className="pointer-events-auto max-w-4xl lg:max-w-5xl mx-auto h-[50px] rounded-full fintech-capsule px-4 flex items-center justify-center gap-2 text-[#525252] dark:text-[#a3a3a3]">
             <Lock className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
             <span className="text-[11px] sm:text-xs font-semibold truncate">
@@ -4107,7 +4187,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         )}
       </div>
     </div>
-      )}
 
       {/* Fullscreen Image Lightbox */}
       {typeof document !== 'undefined' &&
@@ -4142,24 +4221,335 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
           document.body
         )}
 
-      {/* Trader Public Profile Modal */}
+      {/* Profile & Room Access Bottom Sheet Drawer */}
       {typeof document !== 'undefined' &&
-        profileModalTarget &&
         createPortal(
-          <UserProfileModal
-            target={profileModalTarget}
-            currentUserId={currentUserId}
-            isAuthenticated={isAuthenticated}
-            onClose={() => setProfileModalTarget(null)}
-            onSendMessage={(peer) => {
-              setProfileModalTarget(null);
-              setActiveDmPeer(peer);
-              setShowDmView(true);
-            }}
-          />,
+          <AnimatePresence>
+            {isSettingsOpen && (
+              <div
+                id="messages_settings_wrapper"
+                className="fixed inset-0 z-[120] flex flex-col justify-end select-none font-['Plus_Jakarta_Sans',sans-serif]"
+              >
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.2 }}
+                  onClick={() => setIsSettingsOpen(false)}
+                  className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
+                />
+                <motion.div
+                  initial={{ y: '100%' }}
+                  animate={{ y: 0 }}
+                  exit={{ y: '100%' }}
+                  transition={{ type: 'spring', damping: 30, stiffness: 350, mass: 0.9 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative w-full max-w-xl mx-auto fintech-sheet flex flex-col rounded-t-2xl sm:rounded-2xl sm:mb-4 overflow-hidden z-10 max-h-[88dvh]"
+                >
+
+                  {/* Floating Split Capsule Header */}
+                  <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
+                    <div className="pointer-events-auto relative h-[50px] pl-2 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 min-w-0 text-left">
+                      <span
+                        className="w-[34px] h-[34px] rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center overflow-hidden shrink-0"
+                        aria-hidden="true"
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="w-5 h-5 text-[#737373] dark:text-[#8a8a8a]"
+                        >
+                          <circle cx="12" cy="8.5" r="3.2" />
+                          <path d="M5.5 19.5c0-3.2 2.9-5.5 6.5-5.5s6.5 2.3 6.5 5.5" />
+                        </svg>
+                      </span>
+                      <div className="min-w-0 text-left">
+                        <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
+                          PENGATURAN COMMUNITY
+                        </span>
+                        <h2 className="text-[13px] sm:text-sm font-black uppercase tracking-tight truncate leading-tight">
+                          Profil &amp; Akses Community
+                        </h2>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsSettingsOpen(false)}
+                      className="pointer-events-auto relative w-[50px] h-[50px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#737373] dark:text-[#8a8a8a] hover:text-[#ffffff] hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
+                      title="Tutup"
+                      aria-label="Tutup"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </header>
+
+                  <form
+                    onSubmit={handleSaveSettings}
+                    className="px-4 sm:px-5 pt-[70px] pb-6 sm:pb-7 space-y-4 overflow-y-auto relative z-10"
+                  >
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-[#525252] dark:text-[#e5e5e5] mb-1.5">
+                        Nama Tampilan Anda
+                      </label>
+                      {hasSpecialAccess ? (
+                        <div className="w-full px-3 py-2 rounded-xl text-xs fintech-subcard text-[#131722] dark:text-[#e5e5e5] flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-bold">
+                            <span>Admin</span>
+                            <TwitterVerifiedBadge className="w-4 h-4" />
+                          </span>
+                          <span className="text-[10px] font-mono-num font-semibold text-[#1D9BF0] uppercase">
+                            Terverifikasi
+                          </span>
+                        </div>
+                      ) : (
+                        <input
+                          type="text"
+                          value={draftName}
+                          onChange={(e) => setDraftName(e.target.value)}
+                          maxLength={40}
+                          placeholder="Nama trader..."
+                          className="w-full px-3 py-2 rounded-xl text-xs fintech-input text-[#131722] dark:text-[#e5e5e5] focus:border-[#ea580c] dark:focus:border-[#fb923c] outline-none"
+                        />
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block text-[11px] font-bold uppercase text-[#525252] dark:text-[#e5e5e5]">
+                        Mode Ruang Community
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftRoomMode('public');
+                            setIsSpecialCodeOpen(false);
+                            setSpecialCodeError(null);
+                          }}
+                          className={`px-3 py-2 rounded-xl border text-[11px] font-mono-num font-bold uppercase cursor-pointer text-left transition-colors ${
+                            draftRoomMode === 'public'
+                              ? BTN_ACTIVE_FINTECH
+                              : 'fintech-pill-inactive'
+                          }`}
+                        >
+                          Ruang Publik
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDraftRoomMode('custom')}
+                          className={`px-3 py-2 rounded-xl border text-[11px] font-mono-num font-bold uppercase cursor-pointer text-left transition-colors ${
+                            draftRoomMode === 'custom'
+                              ? BTN_ACTIVE_FINTECH
+                              : 'fintech-pill-inactive'
+                          }`}
+                        >
+                          Kode Kustom / Privat
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
+                        Gunakan Ruang Publik untuk diskusi &amp; berbagi sinyal sesama trader, atau buat kode ruang privat untuk komunitas Anda sendiri.
+                      </p>
+                    </div>
+
+                    {draftRoomMode === 'custom' ? (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-[11px] font-bold uppercase text-[#525252] dark:text-[#e5e5e5]">
+                            Kode Ruang Community
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={handleCopyRoomCode}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono-num font-bold fintech-pill-inactive cursor-pointer"
+                            >
+                              {copiedCode ? (
+                                <Check className="w-3 h-3 text-[#059669]" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedCode ? 'Tersalin' : 'Salin'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleGenerateRoomCode}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono-num font-bold border border-[#ea580c] text-[#ea580c] dark:text-[#fb923c] dark:border-[#fb923c] bg-transparent cursor-pointer"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Buat Kode</span>
+                            </button>
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={draftCustomRoomCode}
+                          onChange={(e) => setDraftCustomRoomCode(e.target.value)}
+                          placeholder="Contoh: mfx-gold-vip"
+                          className="w-full px-3 py-2 rounded-xl text-xs font-mono-num fintech-input text-[#131722] dark:text-[#e5e5e5] focus:border-[#ea580c] dark:focus:border-[#fb923c] outline-none"
+                        />
+                      </div>
+                    ) : (
+                      <div className="p-3 rounded-xl fintech-subcard space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-mono-num font-bold uppercase text-[#737373] dark:text-[#8a8a8a]">
+                            Kanal Publik Aktif
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleCopyRoomCode}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono-num font-bold fintech-pill-inactive cursor-pointer"
+                          >
+                            {copiedCode ? (
+                              <Check className="w-3 h-3 text-[#059669]" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            <span>{copiedCode ? 'Tersalin' : 'Salin'}</span>
+                          </button>
+                        </div>
+                        <div className="text-xs font-mono-num font-bold break-all select-all">
+                          {DEFAULT_PUBLIC_CHANNEL_ID}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Kode Khusus (hanya muncul saat menekan teks kecil 'Kode khusus' di tab Kode Kustom) */}
+                    {draftRoomMode === 'custom' && isSpecialCodeOpen && (
+                      <div className="space-y-1.5 pt-2 border-t border-[#131722]/10 dark:border-[#d4d4d4]/10">
+                        <label className="block text-[11px] font-bold uppercase text-[#525252] dark:text-[#e5e5e5]">
+                          Kode Khusus
+                        </label>
+                        {hasSpecialAccess ? (
+                          <div className="p-3 rounded-xl fintech-subcard space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-num font-bold text-[#059669] dark:text-[#34d399]">
+                                <span>Kode khusus aktif • Admin</span>
+                                <TwitterVerifiedBadge className="w-3.5 h-3.5" />
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleDeactivateSpecialCode}
+                                className="px-2 py-0.5 rounded-md text-[10px] font-mono-num font-bold uppercase fintech-pill-inactive hover:text-[#dc2626] cursor-pointer"
+                              >
+                                Nonaktifkan
+                              </button>
+                            </div>
+                            {confirmClearAll ? (
+                              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#131722]/10 dark:border-[#d4d4d4]/10">
+                                <span className="text-[11px] font-bold text-[#dc2626]">
+                                  Hapus semua pesan di ruang ini?
+                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={handleClearAllMessages}
+                                    className="px-2.5 py-1 rounded-md text-[10px] font-mono-num font-black uppercase bg-[#dc2626] text-[#ffffff] cursor-pointer"
+                                  >
+                                    Ya
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmClearAll(false)}
+                                    className="px-2.5 py-1 rounded-md text-[10px] font-mono-num font-bold uppercase fintech-pill-inactive cursor-pointer"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmClearAll(true)}
+                                className="w-full py-1.5 px-2.5 rounded-xl border border-transparent bg-transparent text-[#dc2626] dark:text-[#f87171] text-[10.5px] font-mono-num font-black uppercase flex items-center justify-center gap-1.5 cursor-pointer hover:underline transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Hapus Semua Pesan</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <div className="flex items-stretch gap-2">
+                              <input
+                                type="password"
+                                value={draftSpecialCode}
+                                onChange={(e) => {
+                                  setDraftSpecialCode(e.target.value);
+                                  if (specialCodeError) setSpecialCodeError(null);
+                                }}
+                                autoComplete="off"
+                                placeholder="Masukkan kode khusus..."
+                                className={`flex-1 min-w-0 px-3 py-2 rounded-xl text-xs font-mono-num fintech-input text-[#131722] dark:text-[#e5e5e5] focus:border-[#ea580c] dark:focus:border-[#fb923c] outline-none ${
+                                  specialCodeError
+                                    ? 'border-[#dc2626]'
+                                    : ''
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                disabled={isVerifyingSpecialCode}
+                                onClick={() => {
+                                  void handleApplySpecialCode();
+                                }}
+                                className={`px-3 py-2 rounded-xl text-[11px] font-mono-num font-black uppercase fintech-pill-inactive hover:border-[#ea580c] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer shrink-0 whitespace-nowrap ${isVerifyingSpecialCode ? 'mfx-btn-skeleton opacity-90' : ''}`}
+                              >
+                                {isVerifyingSpecialCode ? 'Memeriksa...' : 'Gunakan'}
+                              </button>
+                            </div>
+                            {specialCodeError && (
+                              <p className="text-[11px] font-bold text-[#dc2626] dark:text-[#f87171]">
+                                {specialCodeError}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      {draftRoomMode === 'custom' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsSpecialCodeOpen((prev) => !prev);
+                            setSpecialCodeError(null);
+                          }}
+                          className="text-[10px] font-mono-num text-[#737373]/60 dark:text-[#8a8a8a]/45 hover:text-[#737373] dark:hover:text-[#8a8a8a] transition-colors cursor-pointer py-1 select-none"
+                        >
+                          Kode khusus
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isSavingSettings}
+                          onClick={() => setIsSettingsOpen(false)}
+                          className="px-4 py-2 rounded-xl text-xs font-bold fintech-pill-inactive cursor-pointer disabled:opacity-50"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isSavingSettings}
+                          className={`px-4 py-2 rounded-xl text-xs font-mono-num font-black uppercase ${BTN_PRIMARY_FINTECH} cursor-pointer transition-all whitespace-nowrap ${isSavingSettings ? 'mfx-btn-skeleton opacity-90' : ''}`}
+                        >
+                          {isSavingSettings ? 'Menyimpan...' : 'Simpan'}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
           document.body
         )}
-
     </div>
   );
 });

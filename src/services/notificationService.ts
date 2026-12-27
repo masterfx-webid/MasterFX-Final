@@ -11,7 +11,8 @@ import { vpsAutoTradeService } from './vpsAutoTradeService';
 import {
   ANNOUNCEMENTS_CHANNEL_ID,
   communityUnreadTracker,
-} from './communityChatService';
+  getChatProfile,
+} from './ittyChatService';
 import {
   getHostCapabilities,
   isRunningInHostBridgeIframe,
@@ -917,10 +918,15 @@ class NotificationService {
   private async syncCommunityProfileAndRefresh() {
     await this.refreshAll();
     try {
-      const currentUserId = communityUnreadTracker.getCurrentUserId();
-      if (currentUserId && this.state.preferences.communitySenderId !== currentUserId) {
+      const chatProf = getChatProfile();
+      if (
+        chatProf.senderId &&
+        (this.state.preferences.communitySenderId !== chatProf.senderId ||
+          this.state.preferences.communityName !== chatProf.senderName)
+      ) {
         await this.updatePreferences({
-          communitySenderId: currentUserId,
+          communitySenderId: chatProf.senderId,
+          communityName: chatProf.senderName,
         });
       }
     } catch {

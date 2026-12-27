@@ -1,11 +1,5 @@
 import { Env, ExecutionContext } from './types';
-import {
-  corsHeaders,
-  corsHeadersForRequest,
-  jsonResponse,
-  errorResponse,
-} from './utils';
-import { isTransientMysqlError, runWithMysqlRequestScope } from './db/mysqlClient';
+import { corsHeaders, corsHeadersForRequest, jsonResponse, errorResponse } from './utils';
 
 import {
   handleBiquoteOhlc,
@@ -81,8 +75,7 @@ import {
   handlePostCommunityMessage,
   handlePostCommunitySignalState,
   handleDeleteCommunityMessages,
-  handleGetPublicUserProfile,
-  handleGetDmThreads,
+  handleVerifyCommunitySpecialCode,
 } from './routes/community';
 import {
   handleVpsProvision,
@@ -102,24 +95,6 @@ import {
   handleVpsWsUpgrade,
 } from './routes/vps';
 import {
-  handleVpsShopCatalog,
-  handleVpsShopSuggestName,
-  handleVpsShopListOrders,
-  handleVpsShopCreateOrder,
-  handleVpsShopGetOrder,
-  handleVpsShopCancelOrder,
-  handleVpsShopUserProvision,
-  handleVpsShopRefreshVps,
-  handleVpsShopConnectOrder,
-  handleAdminVpsShopGetConfig,
-  handleAdminVpsShopUpdateConfig,
-  handleAdminVpsShopTestTokenKoding,
-  handleAdminVpsShopTestPayqris,
-  handleAdminVpsShopListOrders,
-  handleAdminVpsShopSyncOrder,
-  handleAdminVpsShopProvisionOrder,
-} from './routes/vpsShop';
-import {
   handlePushVapidPublicKey,
   handlePushDiagnostics,
   handlePushListSubscriptions,
@@ -134,82 +109,12 @@ import {
   handleSendTestNotification,
 } from './routes/notifications';
 import {
-  handleAdminUpdatePayqrisSupport,
-  handlePayqrisCancelInvoice,
-  handlePayqrisCreateInvoice,
-  handlePayqrisInvoiceStatus,
-  handlePayqrisQrProxy,
-  handlePayqrisSummary,
-  handlePayqrisWebhook,
-} from './routes/payqris';
+  handleTrakteerSummary,
+  handleTrakteerWebhook,
+} from './routes/trakteer';
 import { handleCloudflareUsage } from './routes/cloudflareAnalytics';
-import {
-  handleAuthMe,
-  handleAuthStatus,
-  handleBootstrapAdmin,
-  handleBridgeExchange,
-  handleBridgeToken,
-  handleChangePassword,
-  handleGetPublicAppConfig,
-  handleLogin,
-  handleLogout,
-  handleRegister,
-  handleUpdateProfile,
-} from './routes/auth';
-import {
-  handleGetUserState,
-  handleSaveUserState,
-} from './routes/userState';
-import {
-  handleAdminAuditLogs,
-  handleAdminCreateAnnouncement,
-  handleAdminCreateUser,
-  handleAdminDatabaseSchemaSql,
-  handleAdminDatabaseStatus,
-  handleAdminDatabaseSync,
-  handleAdminDatabaseTest,
-  handleAdminDeleteAnnouncement,
-  handleAdminDeleteUser,
-  handleAdminGetSettings,
-  handleAdminListAnnouncements,
-  handleAdminListSessions,
-  handleAdminListUsers,
-  handleAdminOverview,
-  handleAdminRevokeSession,
-  handleAdminRevokeUserSessions,
-  handleAdminUpdateAnnouncement,
-  handleAdminUpdateSettings,
-  handleAdminUpdateUser,
-} from './routes/admin';
 
 export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionContext): Promise<Response> {
-  return runWithMysqlRequestScope(ctx, async () => {
-    try {
-      return await routeRequestInner(req, env, ctx);
-    } catch (err) {
-      if (isTransientMysqlError(err)) {
-        return new Response(
-          JSON.stringify({
-            status: 'error',
-            message: 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
-          }),
-          {
-            status: 503,
-            headers: new Headers(
-              corsHeadersForRequest(req, 'application/json; charset=utf-8', {
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Retry-After': '2',
-              })
-            ),
-          }
-        );
-      }
-      throw err;
-    }
-  });
-}
-
-async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext): Promise<Response> {
 
   const url = new URL(req.url);
   const pathname = url.pathname;
@@ -220,13 +125,7 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     if (
       pathname.startsWith('/api/ai/deatcode/') ||
       pathname.startsWith('/api/prexzy') ||
-      pathname === '/api/ai/chat' ||
-      pathname.startsWith('/api/auth/') ||
-      pathname.startsWith('/api/admin/') ||
-      pathname.startsWith('/api/vps-shop/') ||
-      pathname.startsWith('/api/user/') ||
-      pathname.startsWith('/api/community/') ||
-      pathname === '/api/app-config'
+      pathname === '/api/ai/chat'
     ) {
       return new Response(null, {
         status: 204,
@@ -248,127 +147,6 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
       runtime: typeof (globalThis as any).WebSocketPair !== 'undefined' ? 'cloudflare-worker' : 'standard-web',
       timestamp: new Date().toISOString(),
     });
-  }
-
-  // Public Platform Config (Menus, Maintenance Banner, Announcements, Plans)
-  if (pathname === '/api/app-config' && method === 'GET') {
-    return handleGetPublicAppConfig(req, env);
-  }
-
-  // Authentication & Account Routes
-  if (pathname === '/api/auth/status' && method === 'GET') {
-    return handleAuthStatus(req, env);
-  }
-  if (pathname === '/api/auth/bootstrap-admin' && method === 'POST') {
-    return handleBootstrapAdmin(req, env);
-  }
-  if (pathname === '/api/auth/register' && method === 'POST') {
-    return handleRegister(req, env);
-  }
-  if (pathname === '/api/auth/login' && method === 'POST') {
-    return handleLogin(req, env);
-  }
-  if (pathname === '/api/auth/logout' && method === 'POST') {
-    return handleLogout(req, env);
-  }
-  if (pathname === '/api/auth/me' && method === 'GET') {
-    return handleAuthMe(req, env);
-  }
-  if (pathname === '/api/auth/profile' && (method === 'PATCH' || method === 'PUT')) {
-    return handleUpdateProfile(req, env);
-  }
-  if (pathname === '/api/auth/password' && method === 'POST') {
-    return handleChangePassword(req, env);
-  }
-  if (pathname === '/api/auth/bridge-token' && method === 'POST') {
-    return handleBridgeToken(req, env);
-  }
-  if (pathname === '/api/auth/bridge-exchange' && method === 'POST') {
-    return handleBridgeExchange(req, env);
-  }
-
-  // Per-User Cloud App State Sync (Encrypted in Mantahost MySQL mfx_user_state)
-  if (pathname === '/api/user/state' && method === 'GET') {
-    return handleGetUserState(req, env);
-  }
-  if (
-    (pathname === '/api/user/state' && (method === 'PUT' || method === 'POST' || method === 'PATCH')) ||
-    (pathname === '/api/user/state/flush' && method === 'POST')
-  ) {
-    return handleSaveUserState(req, env);
-  }
-
-  // Admin Console Routes (RBAC Protected)
-  if (pathname === '/api/admin/overview' && method === 'GET') {
-    return handleAdminOverview(req, env);
-  }
-  if (pathname === '/api/admin/users' && method === 'GET') {
-    return handleAdminListUsers(req, url, env);
-  }
-  if (pathname === '/api/admin/users' && method === 'POST') {
-    return handleAdminCreateUser(req, env);
-  }
-  if (pathname.startsWith('/api/admin/users/') && pathname.endsWith('/revoke-sessions') && method === 'POST') {
-    const userId = decodeURIComponent(pathname.slice('/api/admin/users/'.length, -'/revoke-sessions'.length));
-    return handleAdminRevokeUserSessions(req, userId, env);
-  }
-  if (pathname.startsWith('/api/admin/users/') && (method === 'PATCH' || method === 'PUT')) {
-    const userId = decodeURIComponent(pathname.slice('/api/admin/users/'.length));
-    return handleAdminUpdateUser(req, userId, env);
-  }
-  if (pathname.startsWith('/api/admin/users/') && method === 'DELETE') {
-    const userId = decodeURIComponent(pathname.slice('/api/admin/users/'.length));
-    return handleAdminDeleteUser(req, userId, env);
-  }
-  if (pathname === '/api/admin/sessions' && method === 'GET') {
-    return handleAdminListSessions(req, env);
-  }
-  if (pathname === '/api/admin/sessions/revoke' && method === 'POST') {
-    return handleAdminRevokeSession(req, env);
-  }
-  if (pathname === '/api/admin/settings' && method === 'GET') {
-    return handleAdminGetSettings(req, env);
-  }
-  if (pathname === '/api/admin/settings' && (method === 'PUT' || method === 'PATCH')) {
-    return handleAdminUpdateSettings(req, env);
-  }
-  if (pathname === '/api/admin/announcements' && method === 'GET') {
-    return handleAdminListAnnouncements(req, env);
-  }
-  if (pathname === '/api/admin/announcements' && method === 'POST') {
-    return handleAdminCreateAnnouncement(req, env);
-  }
-  if (pathname.startsWith('/api/admin/announcements/') && (method === 'PATCH' || method === 'PUT')) {
-    const id = decodeURIComponent(pathname.slice('/api/admin/announcements/'.length));
-    return handleAdminUpdateAnnouncement(req, id, env);
-  }
-  if (pathname.startsWith('/api/admin/announcements/') && method === 'DELETE') {
-    const id = decodeURIComponent(pathname.slice('/api/admin/announcements/'.length));
-    return handleAdminDeleteAnnouncement(req, id, env);
-  }
-  if (pathname === '/api/admin/audit-logs' && method === 'GET') {
-    return handleAdminAuditLogs(req, url, env);
-  }
-  if (pathname === '/api/admin/database/status' && method === 'GET') {
-    return handleAdminDatabaseStatus(req, env);
-  }
-  if (pathname === '/api/admin/database/test' && method === 'POST') {
-    return handleAdminDatabaseTest(req, env);
-  }
-  if (pathname === '/api/admin/database/sync' && method === 'POST') {
-    return handleAdminDatabaseSync(req, env);
-  }
-  if (pathname === '/api/admin/database/schema-sql' && method === 'GET') {
-    return handleAdminDatabaseSchemaSql(req, env);
-  }
-  if (
-    pathname.startsWith('/api/admin/payqris/supports/') &&
-    (method === 'PATCH' || method === 'PUT')
-  ) {
-    const invoiceId = decodeURIComponent(
-      pathname.slice('/api/admin/payqris/supports/'.length)
-    );
-    return handleAdminUpdatePayqrisSupport(req, env, invoiceId);
   }
 
   // MasterFX Official Social Links Management
@@ -394,9 +172,9 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleDeleteSocialLink(req, url);
   }
 
-  // MasterFX Chat Persistence & Permanent Deletion
+  // MasterFX Community Chat Persistence & Permanent Deletion
   if (pathname === '/api/community/messages' && method === 'GET') {
-    return handleGetCommunityMessages(url, env, req);
+    return handleGetCommunityMessages(url, env);
   }
   if (pathname === '/api/community/messages' && method === 'POST') {
     return handlePostCommunityMessage(req, env, ctx);
@@ -407,11 +185,8 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   if (pathname === '/api/community/signal-state' && method === 'POST') {
     return handlePostCommunitySignalState(req, env);
   }
-  if (pathname === '/api/community/user-profile' && method === 'GET') {
-    return handleGetPublicUserProfile(url, env, req);
-  }
-  if (pathname === '/api/community/dm-threads' && method === 'GET') {
-    return handleGetDmThreads(env, req);
+  if (pathname === '/api/community/special-code' && method === 'POST') {
+    return handleVerifyCommunitySpecialCode(req, env);
   }
 
   // MasterFX Jurnal Trading (MT4 & MT5 REST Proxy & Session Management)
@@ -514,63 +289,6 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleVpsWsUpgrade(req, url, env, ctx);
   }
 
-  // MasterFX TokenKoding VPS Shop (Buy VPS with QRIS + Admin Configuration)
-  if (pathname === '/api/vps-shop/catalog' && method === 'GET') {
-    return handleVpsShopCatalog(req, url, env);
-  }
-  if (pathname === '/api/vps-shop/suggest-name' && method === 'GET') {
-    return handleVpsShopSuggestName(req, env);
-  }
-  if (pathname === '/api/vps-shop/orders' && method === 'GET') {
-    return handleVpsShopListOrders(req, env);
-  }
-  if (pathname === '/api/vps-shop/orders' && method === 'POST') {
-    return handleVpsShopCreateOrder(req, url, env);
-  }
-  if (pathname.startsWith('/api/vps-shop/orders/') && pathname.endsWith('/cancel') && method === 'POST') {
-    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length, -'/cancel'.length));
-    return handleVpsShopCancelOrder(req, id, env);
-  }
-  if (pathname.startsWith('/api/vps-shop/orders/') && pathname.endsWith('/provision') && method === 'POST') {
-    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length, -'/provision'.length));
-    return handleVpsShopUserProvision(req, id, env);
-  }
-  if (pathname.startsWith('/api/vps-shop/orders/') && pathname.endsWith('/refresh-vps') && method === 'POST') {
-    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length, -'/refresh-vps'.length));
-    return handleVpsShopRefreshVps(req, id, env);
-  }
-  if (pathname.startsWith('/api/vps-shop/orders/') && pathname.endsWith('/connect') && method === 'POST') {
-    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length, -'/connect'.length));
-    return handleVpsShopConnectOrder(req, id, env);
-  }
-  if (pathname.startsWith('/api/vps-shop/orders/') && method === 'GET') {
-    const id = decodeURIComponent(pathname.slice('/api/vps-shop/orders/'.length));
-    return handleVpsShopGetOrder(req, id, env);
-  }
-  if (pathname === '/api/admin/vps-shop/config' && method === 'GET') {
-    return handleAdminVpsShopGetConfig(req, url, env);
-  }
-  if (pathname === '/api/admin/vps-shop/config' && (method === 'PUT' || method === 'PATCH')) {
-    return handleAdminVpsShopUpdateConfig(req, url, env);
-  }
-  if (pathname === '/api/admin/vps-shop/test-tokenkoding' && method === 'POST') {
-    return handleAdminVpsShopTestTokenKoding(req, env);
-  }
-  if (pathname === '/api/admin/vps-shop/test-payqris' && method === 'POST') {
-    return handleAdminVpsShopTestPayqris(req, env);
-  }
-  if (pathname === '/api/admin/vps-shop/orders' && method === 'GET') {
-    return handleAdminVpsShopListOrders(req, env);
-  }
-  if (pathname.startsWith('/api/admin/vps-shop/orders/') && pathname.endsWith('/sync') && method === 'POST') {
-    const id = decodeURIComponent(pathname.slice('/api/admin/vps-shop/orders/'.length, -'/sync'.length));
-    return handleAdminVpsShopSyncOrder(req, id, env);
-  }
-  if (pathname.startsWith('/api/admin/vps-shop/orders/') && pathname.endsWith('/provision') && method === 'POST') {
-    const id = decodeURIComponent(pathname.slice('/api/admin/vps-shop/orders/'.length, -'/provision'.length));
-    return handleAdminVpsShopProvisionOrder(req, id, env);
-  }
-
   // MasterFX 24/7 Web Push & Notification Center
   if (pathname === '/api/push/vapid-public-key' && (method === 'GET' || method === 'POST')) {
     return handlePushVapidPublicKey(req, url, env);
@@ -609,35 +327,12 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleSendTestNotification(req, url, env);
   }
 
-  // PayQRIS Dynamic QRIS Payment Gateway & Webhook Integration
-  if (pathname === '/api/payqris/summary' && (method === 'GET' || method === 'HEAD')) {
-    return handlePayqrisSummary(req, url, env, ctx);
+  // Trakteer Public API Summary & Official Webhook Integration
+  if (pathname === '/api/trakteer/summary' && (method === 'GET' || method === 'HEAD')) {
+    return handleTrakteerSummary(req, url, env, ctx);
   }
-  if (pathname === '/api/payqris/webhook' && method === 'POST') {
-    return handlePayqrisWebhook(req, env, ctx);
-  }
-  if (pathname === '/api/payqris/invoices' && method === 'POST') {
-    return handlePayqrisCreateInvoice(req, url, env);
-  }
-  if (pathname === '/api/payqris/status' && method === 'GET') {
-    return handlePayqrisInvoiceStatus(req, url, env);
-  }
-  if (pathname === '/api/payqris/cancel' && method === 'POST') {
-    return handlePayqrisCancelInvoice(req, url, env);
-  }
-  if (pathname.startsWith('/api/payqris/invoices/') && pathname.endsWith('/cancel') && method === 'POST') {
-    const id = decodeURIComponent(
-      pathname.slice('/api/payqris/invoices/'.length, -'/cancel'.length)
-    );
-    return handlePayqrisCancelInvoice(req, url, env, id);
-  }
-  if (pathname.startsWith('/api/payqris/invoices/') && method === 'GET') {
-    const id = decodeURIComponent(pathname.slice('/api/payqris/invoices/'.length));
-    return handlePayqrisInvoiceStatus(req, url, env, id);
-  }
-  if (pathname.startsWith('/api/payqris/qr/') && (method === 'GET' || method === 'HEAD')) {
-    const refId = decodeURIComponent(pathname.slice('/api/payqris/qr/'.length));
-    return handlePayqrisQrProxy(req, refId);
+  if (pathname === '/api/trakteer/webhook' && method === 'POST') {
+    return handleTrakteerWebhook(req, env, ctx);
   }
 
   // Cloudflare GraphQL Analytics Usage & Remaining Credit Integration

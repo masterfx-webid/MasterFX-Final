@@ -58,16 +58,12 @@ import { ServerIframeOverlay } from './components/ServerIframeOverlay';
 import {
   BRIDGE_STORAGE_UPDATED_EVENT,
   getActiveIframeServer,
-  getCurrentHostServerId,
   getHostCapabilities,
   getPreloadingIframeServer,
   installChildRightEdgeObstacleReporter,
   isRunningInHostBridgeIframe,
-  MASTERFX_SERVERS,
   MasterFxServerItem,
   notifyHostBridgeAppReady,
-  openServerSwitcherPanel,
-  requestSwitchServer,
   subscribeActiveIframeServer,
   subscribePreloadingIframeServer,
 } from './services/serverBridgeService';
@@ -118,7 +114,6 @@ import { ChartCanvasSkeleton } from './components/SkeletonLoader';
 import { vpsAutoTradeService } from './services/vpsAutoTradeService';
 import { vpsStreamService } from './services/vpsStreamService';
 import { notificationService } from './services/notificationService';
-import { ACTIVE_NAV_TAB_STORAGE_KEY } from './services/userStateSync';
 import { speechService } from './services/speechService';
 import { idleScheduler, TaskPriority } from './utils/idleScheduler';
 import { MasterFxAiModal } from './components/MasterFxAiModal';
@@ -130,13 +125,13 @@ import {
   ParsedAiExecutionPlan,
 } from './utils/aiExecutionPlanParser';
 import { OnboardingLandingPage } from './components/OnboardingLandingPage';
-import { AlertCircle, ChevronLeft, Megaphone, MessageCircle, RefreshCw, X } from 'lucide-react';
+import { AlertCircle, ChevronLeft, Megaphone, RefreshCw, Users, X } from 'lucide-react';
 import {
   ANNOUNCEMENTS_CHANNEL_ID,
   CommunityTabMode,
   CommunityUnreadSnapshot,
   communityUnreadTracker,
-} from './services/communityChatService';
+} from './services/ittyChatService';
 import {
   isChartMtfIndicatorActive,
   migrateLegacySmcTimeframes,
@@ -144,10 +139,6 @@ import {
 import { updateDocumentSEO, TAB_SEO_CONFIGS } from './utils/seo';
 import { NotFoundPage } from './components/NotFoundPage';
 import { DonationView } from './components/DonationView';
-import { AdminDashboardView } from './components/AdminDashboardView';
-import { ProfileView } from './components/ProfileView';
-import { PlatformOverlays } from './components/PlatformOverlays';
-import { useAuth } from './contexts/AuthContext';
 import { CloudflareCreditExhaustedPopup } from './components/CloudflareCreditExhaustedPopup';
 import {
   fetchCloudflareUsage,
@@ -344,38 +335,11 @@ function calculate24hOpen(candlesList: Candle[], symbol: SymbolInfo, currentPric
 }
 
 export default function App() {
-  const { appConfig, user } = useAuth();
-  useEffect(() => {
-    communityUnreadTracker.setCurrentUserId(user?.id ?? null);
-  }, [user?.id]);
-  // Navigation State with URL sync: 'chart' | 'news' (contains Berita, Kalender, TV tabs) | 'journal' | 'messages' | 'admin' | '404'
+  // Navigation State with URL sync: 'chart' | 'news' (contains Berita, Kalender, TV tabs) | 'journal' | 'messages' | '404'
   const [activeTab, setActiveTab] = useState<NavigationTab>(() => {
     if (typeof window !== 'undefined') {
       const p = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-      if (p === '/' || p === '/chart' || p === '/index.html') {
-        try {
-          const savedTab = localStorage.getItem(ACTIVE_NAV_TAB_STORAGE_KEY);
-          const restorableTabs: NavigationTab[] = [
-            'chart',
-            'news',
-            'signals',
-            'journal',
-            'messages',
-            'account',
-            'donation',
-            'profile',
-            'admin',
-          ];
-          if (savedTab && restorableTabs.includes(savedTab as NavigationTab)) {
-            if (savedTab !== 'admin' || user?.role === 'admin') {
-              return savedTab as NavigationTab;
-            }
-          }
-        } catch {
-          // ignore storage errors
-        }
-        return 'chart';
-      }
+      if (p === '/' || p === '/chart' || p === '/index.html') return 'chart';
       if (
         p.includes('/news') ||
         p.includes('/berita') ||
@@ -391,8 +355,6 @@ export default function App() {
       if (p.includes('/messages') || p.includes('/pesan')) return 'messages';
       if (p.includes('/account') || p.includes('/akun')) return 'account';
       if (p.includes('/donasi') || p.includes('/donation')) return 'donation';
-      if (p.includes('/profile') || p.includes('/profil')) return 'profile';
-      if (p === '/admin' || p.startsWith('/admin/')) return 'admin';
       if (p.length > 1 && !p.startsWith('/api') && !p.startsWith('/assets') && !p.startsWith('/public') && !p.startsWith('/src')) {
         return '404';
       }
@@ -408,13 +370,6 @@ export default function App() {
       next.add(activeTab);
       return next;
     });
-    if (activeTab !== '404') {
-      try {
-        localStorage.setItem(ACTIVE_NAV_TAB_STORAGE_KEY, activeTab);
-      } catch {
-        // ignore storage errors
-      }
-    }
   }, [activeTab]);
 
   const [newsSubTab, setNewsSubTab] = useState<NewsHubSubTab>(() => {
@@ -553,7 +508,7 @@ export default function App() {
   const [isTodayNewsModalOpen, setIsTodayNewsModalOpen] = useState<boolean>(false);
   const [isAiAnalysisOpen, setIsAiAnalysisOpen] = useState<boolean>(false);
   const [isMessagesComposerFocused, setIsMessagesComposerFocused] = useState<boolean>(false);
-
+  const [isMessagesSettingsOpen, setIsMessagesSettingsOpen] = useState<boolean>(false);
   const [communityTabRequest, setCommunityTabRequest] = useState<{
     tab: CommunityTabMode;
     threadRootId?: string;
@@ -1037,19 +992,29 @@ export default function App() {
   }, [showBacktestToast]);
 
   // Modern Multi-Step Onboarding Landing Page state (Welcome → Fitur → Keunggulan → Terakhir)
-  // Aturan Khusus: Di aplikasi PWA (Standalone / Home Screen) landingpage dihilangkan sepenuhnya.
-  // Landingpage hanya muncul di website (browser reguler).
+  // Aturan Khusus: Hanya di aplikasi PWA (Standalone / Home Screen) landingpage muncul sekali lalu tersimpan agar tidak muncul lagi.
+  // Sedangkan di Browser reguler, tetap aktif / muncul seperti biasa.
   const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     if (isRunningInHostBridgeIframe()) return false;
     try {
-      if (checkIsPwaStandalone()) {
-        return false; // Di aplikasi PWA: landingpage dihilangkan sepenuhnya
+      const isPwa = checkIsPwaStandalone();
+      // Khusus jika sedang berjalan di Aplikasi PWA (Standalone / Home Screen App)
+      if (isPwa) {
+        const hasCompletedPwa =
+          localStorage.getItem(STORAGE_KEY_PWA_ONBOARDING_COMPLETED) === 'true' ||
+          localStorage.getItem('masterfx_pwa_launched_once') === 'true';
+
+        if (hasCompletedPwa) {
+          return false; // Di aplikasi PWA: sudah tersimpan, tidak muncul lagi
+        }
+        return true; // Di aplikasi PWA: baru pertama kali, muncul sekali
       }
-      // Di website/browser biasa: tetap tampil seperti biasa
+
+      // Di Browser biasa: tetap aktif / muncul seperti biasa
       return true;
     } catch {
-      return false;
+      return true;
     }
   });
 
@@ -1278,14 +1243,6 @@ export default function App() {
           setActiveTab('donation');
           return;
         }
-        if (tabParam === 'profile' || tabParam === 'profil') {
-          setActiveTab('profile');
-          return;
-        }
-        if (tabParam === 'admin') {
-          setActiveTab('admin');
-          return;
-        }
       } catch {
         // ignore invalid deep link
       }
@@ -1341,7 +1298,7 @@ export default function App() {
 
     const intervalId = window.setInterval(() => {
       void refreshCfUsageState(false);
-    }, 30_000);
+    }, 60_000);
 
     const handleVisibilityOrFocus = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
@@ -1415,8 +1372,6 @@ export default function App() {
       else if (p.includes('/messages') || p.includes('/pesan')) setActiveTab('messages');
       else if (p.includes('/account') || p.includes('/akun')) setActiveTab('account');
       else if (p.includes('/donasi') || p.includes('/donation')) setActiveTab('donation');
-      else if (p.includes('/profile') || p.includes('/profil')) setActiveTab('profile');
-      else if (p === '/admin' || p.startsWith('/admin/')) setActiveTab('admin');
       else if (p.length > 1 && !p.startsWith('/api') && !p.startsWith('/assets') && !p.startsWith('/public') && !p.startsWith('/src')) {
         setActiveTab('404');
       } else {
@@ -1477,15 +1432,9 @@ export default function App() {
         } else {
           parsed.bullBearOpacity = Math.max(1, Math.min(100, parsed.bullBearOpacity));
         }
-        if (parsed.theme === 'black') {
-          parsed.theme = 'dark';
-          if (parsed.backgroundColor === '#000000') {
-            parsed.backgroundColor = '#131722';
-          }
-        }
         const merged = { ...DEFAULT_CHART_SETTINGS, ...parsed };
         if (!parsed._version || parsed._version < 7) {
-          const isDarkSaved = parsed.theme === 'dark';
+          const isDarkSaved = parsed.theme === 'dark' || parsed.theme === 'black';
           const bgLower = typeof parsed.backgroundColor === 'string' ? parsed.backgroundColor.toLowerCase() : '';
           const gridLower = typeof parsed.gridColor === 'string' ? parsed.gridColor.toLowerCase() : '';
           const bullLower = typeof parsed.bullishBodyColor === 'string' ? parsed.bullishBodyColor.toLowerCase() : '';
@@ -1564,35 +1513,8 @@ export default function App() {
     return DEFAULT_CHART_SETTINGS;
   });
 
-  // Global App Theme (Terang / Gelap) — independent from Chart-only theme settings
-  const [appTheme, setAppTheme] = useState<'light' | 'dark'>(() => {
-    try {
-      const savedApp = localStorage.getItem('masterfx_app_theme');
-      if (savedApp === 'dark' || savedApp === 'light') return savedApp;
-      const savedChart = localStorage.getItem(STORAGE_KEY_SETTINGS) || localStorage.getItem('master_scalping_settings');
-      if (savedChart) {
-        const parsed = JSON.parse(savedChart);
-        if (parsed?.theme === 'dark') return 'dark';
-      }
-    } catch {
-      // ignore
-    }
-    return 'light';
-  });
-
-  const handleToggleAppTheme = useCallback(() => {
-    setAppTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      try {
-        localStorage.setItem('masterfx_app_theme', next);
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-
-  const isDark = appTheme === 'dark';
+  // Global Theme Synchronization across entire application
+  const isDark = chartSettings.theme === 'dark' || chartSettings.theme === 'black';
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -1600,13 +1522,13 @@ export default function App() {
     if (isDark) {
       root.classList.add('dark');
       root.classList.remove('light');
-      root.setAttribute('data-theme', 'dark');
+      root.setAttribute('data-theme', chartSettings.theme === 'black' ? 'black' : 'dark');
       root.style.colorScheme = 'dark';
-      document.body.style.backgroundColor = '#131722';
+      document.body.style.backgroundColor = chartSettings.theme === 'black' ? '#000000' : '#131722';
       document.body.style.color = '#e5e5e5';
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        meta.setAttribute('content', '#131722');
+        meta.setAttribute('content', chartSettings.theme === 'black' ? '#000000' : '#131722');
       }
     } else {
       root.classList.add('light');
@@ -1620,7 +1542,7 @@ export default function App() {
         meta.setAttribute('content', '#ffffff');
       }
     }
-  }, [isDark]);
+  }, [isDark, chartSettings.theme]);
 
   const handleUpdateChartSettings = useCallback((newSettings: Partial<ChartSettings>) => {
     setChartSettings((prev) => {
@@ -7318,6 +7240,7 @@ export default function App() {
     isTodayNewsModalOpen,
     isMetaTraderConnectOpen,
     isMessagesComposerFocused,
+    isMessagesSettingsOpen,
     isOnboardingOpen,
   ]);
 
@@ -7499,7 +7422,7 @@ export default function App() {
       ? (chartSettings?.showOHLCHeader ?? true)
         ? 'top-[calc(62px+max(8px,env(safe-area-inset-top,8px)))] sm:top-[calc(66px+max(8px,env(safe-area-inset-top,8px)))]'
         : 'top-[calc(34px+max(8px,env(safe-area-inset-top,8px)))] sm:top-[calc(38px+max(8px,env(safe-area-inset-top,8px)))]'
-      : activeTab === 'donation' || activeTab === 'profile' || activeTab === 'admin'
+      : activeTab === 'donation'
       ? 'top-[calc(52px+max(10px,env(safe-area-inset-top,10px)))] sm:top-[max(12px,env(safe-area-inset-top,12px))]'
       : 'top-[max(10px,env(safe-area-inset-top,10px))]';
 
@@ -7513,9 +7436,14 @@ export default function App() {
           onRefresh={() => {
             void refreshCfUsageState(true);
           }}
-          onSwitchServer={() => {
-            openServerSwitcherPanel();
-          }}
+          onSwitchServer={
+            canSwitchServer
+              ? () => {
+                  const handleBtn = document.getElementById('btn_server_iframe_edge_handle');
+                  handleBtn?.click();
+                }
+              : undefined
+          }
         />
         {canSwitchServer && (
           <ServerIframeOverlay
@@ -7552,7 +7480,7 @@ export default function App() {
                 onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
                 hoveredCandle={hoveredCandle}
                 chartSettings={chartSettings}
-                onOpenPwaModal={appConfig.menus.pwaInstall === false ? undefined : pwa.isInstalled ? (pwa.hasUpdate ? pwa.updateApp : undefined) : pwa.openModal}
+                onOpenPwaModal={pwa.isInstalled ? (pwa.hasUpdate ? pwa.updateApp : undefined) : pwa.openModal}
                 isAppInstalled={pwa.isInstalled}
                 hasPwaUpdate={pwa.hasUpdate}
                 onUpdatePwa={pwa.updateApp}
@@ -7796,6 +7724,7 @@ export default function App() {
               currentSymbol={currentSymbol}
               livePrice={isHistoryReady && !isReplayActive ? livePrice : null}
               onComposerFocusChange={setIsMessagesComposerFocused}
+              onSettingsOpenChange={setIsMessagesSettingsOpen}
             />
           </div>
         )}
@@ -7852,25 +7781,6 @@ export default function App() {
         {activeTab === 'donation' && (
           <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
             <DonationView onBack={() => handleSelectTab('chart')} />
-          </div>
-        )}
-
-        {/* PROFIL & PENGATURAN ALA TRADINGVIEW */}
-        {activeTab === 'profile' && (
-          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
-            <ProfileView
-              onBack={() => handleSelectTab('chart')}
-              onNavigate={handleSelectTab}
-              appTheme={appTheme}
-              onToggleAppTheme={handleToggleAppTheme}
-            />
-          </div>
-        )}
-
-        {/* PANEL ADMIN & KENDALI APLIKASI */}
-        {activeTab === 'admin' && (
-          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
-            <AdminDashboardView onBack={() => handleSelectTab('chart')} />
           </div>
         )}
 
@@ -8024,7 +7934,6 @@ export default function App() {
                           onSelectTab={handleSelectTab}
                           isChartTab={true}
                           communityUnreadCount={communityUnread.totalUnreadCount}
-                          enabledMenus={appConfig.menus as unknown as Record<string, boolean>}
                         />
                       ) : undefined
                     }
@@ -8037,8 +7946,7 @@ export default function App() {
         )}
 
         {/* Flat Horizontal Mobile Bottom Navigation Bar - Unified into BottomBar on lg+ when in Chart view */}
-        {activeTab !== 'admin' &&
-          !isChartFullscreen &&
+        {!isChartFullscreen &&
           !(isPenMode && !isCutMode) &&
           !isPenToolbarOpen &&
           !chartToolSheetMode &&
@@ -8056,7 +7964,7 @@ export default function App() {
           !isAiSettingsOpen &&
           !selectedChartOrder &&
           !newOrderDraft &&
-          !(activeTab === 'messages' && isMessagesComposerFocused) &&
+          !(activeTab === 'messages' && (isMessagesComposerFocused || isMessagesSettingsOpen)) &&
           !isOnboardingOpen && (
             <div className={activeTab === 'chart' ? 'bg-transparent lg:hidden' : 'bg-transparent'}>
               <MobileBottomNav
@@ -8064,7 +7972,6 @@ export default function App() {
                 onSelectTab={handleSelectTab}
                 isChartTab={activeTab === 'chart'}
                 communityUnreadCount={communityUnread.totalUnreadCount}
-                enabledMenus={appConfig.menus as unknown as Record<string, boolean>}
               />
             </div>
           )}
@@ -8443,7 +8350,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Floating Chat Unread Message Banner (appears outside Chat tab until read or dismissed) */}
+      {/* Floating Community Unread Message Banner (appears outside Community tab until read or dismissed) */}
       <AnimatePresence>
         {(() => {
           const unreadItem = communityUnread.latestUnread;
@@ -8487,7 +8394,7 @@ export default function App() {
                   {isAnnouncement ? (
                     <Megaphone className="w-3.5 h-3.5" />
                   ) : (
-                    <MessageCircle className="w-3.5 h-3.5" />
+                    <Users className="w-3.5 h-3.5" />
                   )}
                 </span>
                 <div className="min-w-0 flex-1">
@@ -8561,19 +8468,13 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Server Iframe Host & Switcher Drawer (opened from Profile menu) */}
+      {/* Persistent Server Switcher Right-Edge Button & Server Iframe Host */}
       {!isRunningInHostBridgeIframe() && (
         <ServerIframeOverlay
           activeServer={activeIframeServer}
           preloadServer={preloadingIframeServer}
         />
       )}
-
-      {/* Global Platform Announcement Banner & Maintenance Screen */}
-      <PlatformOverlays
-        onOpenAdmin={() => handleSelectTab('admin')}
-        hideOnAdmin={activeTab === 'admin'}
-      />
     </div>
   );
 }

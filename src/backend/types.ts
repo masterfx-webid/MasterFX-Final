@@ -1,5 +1,4 @@
 export interface Env {
-  AUTH_SESSION_SECRET?: string;
   AI_SESSION_SECRET?: string;
   DEATCODE_SESSION_SECRET?: string;
   JOURNAL_SESSION_SECRET?: string;
@@ -7,9 +6,8 @@ export interface Env {
   GEMINI_API_KEY?: string;
   APP_URL?: string;
   MRPC_API_KEY?: string;
-  PAYQRIS_API_KEY?: string;
-  PAYQRIS_WEBHOOK_SECRET?: string;
-  TOKENKODING_API_KEY?: string;
+  TRAKTEER_API_KEY?: string;
+  TRAKTEER_WEBHOOK_TOKEN?: string;
   CLOUDFLARE_API_TOKEN?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_ZONE_ID?: string;
@@ -26,28 +24,7 @@ export interface Env {
   DEFAULT_VPS_HOST?: string;
   DEFAULT_VPS_PORT?: string;
   DEFAULT_VPS_TOKEN?: string;
-  MYSQL_URL?: string;
-  DATABASE_URL?: string;
-  MYSQL_HOST?: string;
-  MYSQL_PORT?: string;
-  MYSQL_DATABASE?: string;
-  MYSQL_USER?: string;
-  MYSQL_PASSWORD?: string;
-  MYSQL_SSL?: string;
-  MYSQL_CA_CERT?: string;
-  HYPERDRIVE?: {
-    connectionString: string;
-    host: string;
-    port: number;
-    user: string;
-    password: string;
-    database: string;
-  };
-  AUTH_KV?: {
-    get: (key: string, type?: 'text' | 'json') => Promise<any>;
-    put: (key: string, value: string) => Promise<void>;
-  };
-  PAYQRIS_KV?: {
+  TRAKTEER_KV?: {
     get: (key: string, type?: 'text' | 'json') => Promise<any>;
     put: (key: string, value: string) => Promise<void>;
   };
