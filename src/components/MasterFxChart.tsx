@@ -2277,16 +2277,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       }
     }, [symbolInfo.id]);
 
-    // Keep chart scroll & scale freely movable so chart can be moved anytime
-    useEffect(() => {
-      if (!chartRef.current) return;
-      try {
-        chartRef.current.applyOptions({
-          handleScroll: true,
-          handleScale: true,
-        });
-      } catch {}
-    }, []);
+    // Keep chart scroll & scale configured with explicit TradingView touch/pinch/inertia options
 
     // Continuous sub-pixel affine horizontal coordinate mapping for Lightweight Charts time scale.
     // Guaranteed to find valid screen bar spacing across any zoom level, dataset length, or timeframe.
@@ -11911,10 +11902,16 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           vertTouchDrag: true,
         },
         handleScale: {
-          axisPressedMouseMove: true,
+          axisPressedMouseMove: {
+            time: true,
+            price: true,
+          },
           mouseWheel: true,
           pinch: true,
-          axisDoubleClickReset: true,
+          axisDoubleClickReset: {
+            time: true,
+            price: true,
+          },
         },
         kineticScroll: {
           touch: true,
@@ -12128,25 +12125,31 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ) {
             const lastIdx = count - 1;
             const span = Math.max(8, logicalRange.to - logicalRange.from);
-            const minVisibleBars = Math.min(count, Math.max(4, Math.round(span * 0.12)), 12);
+            const minVisibleBars = Math.min(count, 2);
 
-            // Safety guard: never allow the viewport to stay stranded in completely blank void
-            // past the last candle or before the first candle (e.g. from a race in lightweight-charts).
+            // Allow generous TradingView-style free panning left into history and right into future
+            // whitespace so kinetic scroll inertia never hits a stiff rubber-band wall.
             const metrics = getResponsiveChartMetrics(
               containerRef.current?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024)
             );
-            const maxAllowedRightMargin = isUserDraggingRef.current
-              ? Math.max(metrics.rightOffset + 10, 16)
-              : Math.max(metrics.rightOffset + 6, 12);
-            if (
-              logicalRange.from > lastIdx + 1 - minVisibleBars ||
-              logicalRange.to > lastIdx + maxAllowedRightMargin ||
-              logicalRange.to < minVisibleBars - 1
-            ) {
+            const maxAllowedRightMargin = Math.max(
+              Math.round(span * 0.85),
+              metrics.rightOffset + 10,
+              28
+            );
+            const isCompletelyStranded =
+              logicalRange.from > lastIdx || logicalRange.to < 0;
+            const isOutOfComfortBounds =
+              !isUserDraggingRef.current &&
+              (logicalRange.from > lastIdx + 1 - minVisibleBars ||
+                logicalRange.to > lastIdx + maxAllowedRightMargin ||
+                logicalRange.to < minVisibleBars - 1);
+
+            if (isCompletelyStranded || isOutOfComfortBounds) {
               let clampedFrom: number = Number(logicalRange.from);
               let clampedTo: number = Number(logicalRange.to);
               if (logicalRange.from > lastIdx + 1 - minVisibleBars || logicalRange.to > lastIdx + maxAllowedRightMargin) {
-                const maxTo = Math.min(lastIdx + maxAllowedRightMargin, lastIdx + Math.max(maxAllowedRightMargin, span - minVisibleBars));
+                const maxTo = Math.max(lastIdx + maxAllowedRightMargin, lastIdx + span - minVisibleBars);
                 clampedTo = maxTo;
                 clampedFrom = clampedTo - span;
               } else {
@@ -12179,13 +12182,13 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             userVisibleLogicalRangeRef.current = { from: logicalRange.from, to: logicalRange.to };
             setShowScrollToRealtime((prev) => (prev !== isFarFromRight ? isFarFromRight : prev));
 
-            // Only call applyOptions when shiftVisibleRangeOnNewBar actually flips and user isn't actively dragging,
+            // Only call applyOptions after drag + kinetic scroll inertia settle (>1200ms),
             // preventing mobile touch inertia cancellation & horizontal snap-back jitter.
             const desiredShift = !isFarFromRight;
             if (
               currentShiftVisibleRangeRef.current !== desiredShift &&
               !isUserDraggingRef.current &&
-              Date.now() - lastUserInteractAtMsRef.current > 250
+              Date.now() - lastUserInteractAtMsRef.current > 1200
             ) {
               currentShiftVisibleRangeRef.current = desiredShift;
               chart.timeScale().applyOptions({
@@ -12224,14 +12227,16 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               onLoadMoreHistoryRef.current?.();
             }
           }
-          try {
-            const pw = chart.priceScale('right')?.width();
-            if (pw && pw > 0 && Math.abs(pw - priceScaleWidthRef.current) > 1) {
-              priceScaleWidthRef.current = pw;
-              setPriceScaleWidth(pw);
+          if (!isUserDraggingRef.current) {
+            try {
+              const pw = chart.priceScale('right')?.width();
+              if (pw && pw > 0 && Math.abs(pw - priceScaleWidthRef.current) > 1) {
+                priceScaleWidthRef.current = pw;
+                setPriceScaleWidth(pw);
+              }
+            } catch {
+              // ignore
             }
-          } catch {
-            // ignore
           }
           schedulePriceBadgeSync();
         } catch {
@@ -14031,8 +14036,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 return null;
               }
               const span = Math.max(8, range.to - range.from);
-              const minVis = Math.min(sanitized.length, Math.max(6, Math.round(span * 0.15)), 14);
-              const maxFutureMargin = Math.max(metrics.rightOffset + 6, 12);
+              const minVis = Math.min(sanitized.length, 2);
+              const maxFutureMargin = Math.max(Math.round(span * 0.85), metrics.rightOffset + 10, 28);
               let from = range.from;
               let to = range.to;
               if (from > newLastIdx + 1 - minVis || to > newLastIdx + maxFutureMargin) {
@@ -14227,8 +14232,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 );
                 const shouldForceSet =
                   Boolean(preservedCutRange) ||
-                  (!alreadyAligned && (!isUserDraggingRef.current || (postRange && (postRange.from > newLastIdx - 2 || postRange.to < 2))));
-                if (shouldForceSet && (!isActivelyInteracting || preservedCutRange || !alreadyAligned)) {
+                  (!alreadyAligned && !isActivelyInteracting);
+                if (shouldForceSet) {
                   chartRef.current.timeScale().setVisibleLogicalRange(targetRange);
                 }
               } catch {

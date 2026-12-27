@@ -131,9 +131,6 @@ export function patchChartTouchSafety(chart: any): void {
         if (typeof origStartScroll === 'function') {
           priceScaleProto._internal_startScroll = function (this: any, x: number) {
             try {
-              if (typeof this._internal_isAutoScale === 'function' && this._internal_isAutoScale()) {
-                return;
-              }
               if (typeof this._internal_isEmpty === 'function' && this._internal_isEmpty()) {
                 return;
               }
@@ -141,10 +138,10 @@ export function patchChartTouchSafety(chart: any): void {
               if (!currentRange) {
                 return;
               }
-              this._private__scrollStartPoint = x;
-              if (typeof currentRange._internal_clone === 'function') {
-                this._private__priceRangeSnapshot = currentRange._internal_clone();
+              if (typeof this._internal_isAutoScale === 'function' && this._internal_isAutoScale()) {
+                return;
               }
+              return origStartScroll.call(this, x);
             } catch {
               return;
             }
