@@ -464,6 +464,104 @@ const TaperedOrbitalRing: React.FC<{
   );
 };
 
+interface HeroWindStreakDef {
+  kind: 'streak' | 'dot';
+  style: React.CSSProperties;
+}
+
+const HERO_WIND_PARTICLES: readonly HeroWindStreakDef[] = [
+  // Left flank wind streaks
+  { kind: 'streak', style: { left: '1%', top: '13.85%', width: '3.2%', height: '29.23%', animationDuration: '1.35s', animationDelay: '0s' } },
+  { kind: 'streak', style: { left: '10.5%', top: '26.15%', width: '2.6%', height: '23.08%', animationDuration: '1.6s', animationDelay: '-0.55s' } },
+  { kind: 'streak', style: { left: '20%', top: '33.85%', width: '3%', height: '26.15%', animationDuration: '1.25s', animationDelay: '-0.95s' } },
+  { kind: 'dot', style: { left: '4.4%', top: '41.46%', width: '4.2px', height: '4.2px', opacity: 0.48, animationDuration: '1.45s', animationDelay: '-0.3s' } },
+  { kind: 'dot', style: { left: '14.7%', top: '20.15%', width: '3.6px', height: '3.6px', opacity: 0.42, animationDuration: '1.65s', animationDelay: '-1.1s' } },
+  // Right flank wind streaks
+  { kind: 'streak', style: { left: '76.5%', top: '30.77%', width: '3%', height: '26.15%', animationDuration: '1.3s', animationDelay: '-0.25s' } },
+  { kind: 'streak', style: { left: '86.5%', top: '21.54%', width: '2.6%', height: '23.08%', animationDuration: '1.6s', animationDelay: '-0.85s' } },
+  { kind: 'streak', style: { left: '95.5%', top: '13.85%', width: '3.2%', height: '29.23%', animationDuration: '1.4s', animationDelay: '-0.48s' } },
+  { kind: 'dot', style: { left: '80.1%', top: '21.62%', width: '3.8px', height: '3.8px', opacity: 0.44, animationDuration: '1.5s', animationDelay: '-0.72s' } },
+  { kind: 'dot', style: { left: '90.4%', top: '41.46%', width: '4.2px', height: '4.2px', opacity: 0.48, animationDuration: '1.35s', animationDelay: '-0.12s' } },
+];
+
+const HeroSignalWatermark: React.FC<{ side: 'BUY' | 'SELL' }> = React.memo(({ side }) => {
+  const isBuy = side === 'BUY';
+  const windClass = isBuy ? 'signal-wind-down' : 'signal-wind-up';
+  const streakToneClass = isBuy ? 'signal-wind-streak-buy' : 'signal-wind-streak-sell';
+  const dotBgClass = isBuy ? 'bg-[#089981]' : 'bg-[#e11d48]';
+
+  return (
+    <div
+      aria-hidden="true"
+      className="signal-hero-watermark pointer-events-none select-none absolute right-5 sm:right-9 top-11 bottom-2 w-[96px] sm:w-[116px] flex items-center justify-center z-0"
+    >
+      {/* Pure GPU-composited HTML wind slipstream particles (never repaints SVG on mobile WebView) */}
+      <div className="absolute inset-0 pointer-events-none">
+        {HERO_WIND_PARTICLES.map((p, idx) =>
+          p.kind === 'streak' ? (
+            <span
+              key={idx}
+              className={`absolute rounded-full ${streakToneClass} ${windClass}`}
+              style={p.style}
+            />
+          ) : (
+            <span
+              key={idx}
+              className={`absolute rounded-full ${dotBgClass} ${windClass}`}
+              style={p.style}
+            />
+          )
+        )}
+      </div>
+
+      {/* Static SVG arrow promoted inside a dedicated GPU-composited HTML div wrapper */}
+      <div
+        className={`signal-hero-arrow-layer relative w-full h-full ${
+          isBuy ? 'signal-arrow-bob-up' : 'signal-arrow-bob-down'
+        }`}
+      >
+        {isBuy ? (
+          <svg
+            viewBox="0 0 100 130"
+            className="w-full h-full block"
+            preserveAspectRatio="xMidYMid meet"
+          >
+            <defs>
+              <linearGradient id="signalHeroArrowUp" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#089981" stopOpacity="0.25" />
+                <stop offset="55%" stopColor="#089981" stopOpacity="0.14" />
+                <stop offset="100%" stopColor="#089981" stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M50 2 L98 54 L67 54 L67 128 L33 128 L33 54 L2 54 Z"
+              fill="url(#signalHeroArrowUp)"
+            />
+          </svg>
+        ) : (
+          <svg
+            viewBox="0 0 100 130"
+            className="w-full h-full block"
+            preserveAspectRatio="xMidYMid meet"
+          >
+            <defs>
+              <linearGradient id="signalHeroArrowDown" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#e11d48" stopOpacity="0.02" />
+                <stop offset="45%" stopColor="#e11d48" stopOpacity="0.14" />
+                <stop offset="100%" stopColor="#e11d48" stopOpacity="0.25" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M33 2 L67 2 L67 76 L98 76 L50 128 L2 76 L33 76 Z"
+              fill="url(#signalHeroArrowDown)"
+            />
+          </svg>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export const SignalsView: React.FC<SignalsViewProps> = ({
   isActive,
   currentSymbol,
@@ -7300,198 +7398,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   />
 
                   {/* Large Transparent Directional Watermark Arrow + Side Wind Slipstream Particles */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none select-none absolute right-5 sm:right-9 top-11 bottom-2 w-[96px] sm:w-[116px] flex items-center justify-center z-0"
-                  >
-                    {/* Aerodynamic Wind Slipstream Particles Along Arrow Flanks */}
-                    <svg
-                      viewBox="0 0 100 130"
-                      className="absolute inset-0 w-full h-full overflow-visible"
-                      preserveAspectRatio="xMidYMid meet"
-                    >
-                      <defs>
-                        <linearGradient
-                          id={heroSignal.side === 'BUY' ? 'signalWindGradBuy' : 'signalWindGradSell'}
-                          x1="0"
-                          y1="0"
-                          x2="0"
-                          y2="1"
-                        >
-                          <stop
-                            offset="0%"
-                            stopColor={heroSignal.side === 'BUY' ? '#089981' : '#e11d48'}
-                            stopOpacity="0"
-                          />
-                          <stop
-                            offset="32%"
-                            stopColor={heroSignal.side === 'BUY' ? '#089981' : '#e11d48'}
-                            stopOpacity="0.62"
-                          />
-                          <stop
-                            offset="74%"
-                            stopColor={heroSignal.side === 'BUY' ? '#10b981' : '#f43f5e'}
-                            stopOpacity="0.40"
-                          />
-                          <stop
-                            offset="100%"
-                            stopColor={heroSignal.side === 'BUY' ? '#089981' : '#e11d48'}
-                            stopOpacity="0"
-                          />
-                        </linearGradient>
-                      </defs>
-                      {(() => {
-                        const windClass =
-                          heroSignal.side === 'BUY' ? 'signal-wind-down' : 'signal-wind-up';
-                        const windFill =
-                          heroSignal.side === 'BUY'
-                            ? 'url(#signalWindGradBuy)'
-                            : 'url(#signalWindGradSell)';
-                        const particleColor = heroSignal.side === 'BUY' ? '#089981' : '#e11d48';
-                        return (
-                          <>
-                            {/* Left flank wind streaks */}
-                            <rect
-                              x="1"
-                              y="18"
-                              width="3.2"
-                              height="38"
-                              rx="1.6"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.35s', animationDelay: '0s' }}
-                            />
-                            <rect
-                              x="10.5"
-                              y="34"
-                              width="2.6"
-                              height="30"
-                              rx="1.3"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.6s', animationDelay: '-0.55s' }}
-                            />
-                            <rect
-                              x="20"
-                              y="44"
-                              width="3.0"
-                              height="34"
-                              rx="1.5"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.25s', animationDelay: '-0.95s' }}
-                            />
-                            <circle
-                              cx="6.5"
-                              cy="56"
-                              r="2.1"
-                              fill={particleColor}
-                              fillOpacity="0.48"
-                              className={windClass}
-                              style={{ animationDuration: '1.45s', animationDelay: '-0.3s' }}
-                            />
-                            <circle
-                              cx="16.5"
-                              cy="28"
-                              r="1.8"
-                              fill={particleColor}
-                              fillOpacity="0.42"
-                              className={windClass}
-                              style={{ animationDuration: '1.65s', animationDelay: '-1.1s' }}
-                            />
-
-                            {/* Right flank wind streaks */}
-                            <rect
-                              x="76.5"
-                              y="40"
-                              width="3.0"
-                              height="34"
-                              rx="1.5"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.3s', animationDelay: '-0.25s' }}
-                            />
-                            <rect
-                              x="86.5"
-                              y="28"
-                              width="2.6"
-                              height="30"
-                              rx="1.3"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.6s', animationDelay: '-0.85s' }}
-                            />
-                            <rect
-                              x="95.5"
-                              y="18"
-                              width="3.2"
-                              height="38"
-                              rx="1.6"
-                              fill={windFill}
-                              className={windClass}
-                              style={{ animationDuration: '1.4s', animationDelay: '-0.48s' }}
-                            />
-                            <circle
-                              cx="82"
-                              cy="30"
-                              r="1.9"
-                              fill={particleColor}
-                              fillOpacity="0.44"
-                              className={windClass}
-                              style={{ animationDuration: '1.5s', animationDelay: '-0.72s' }}
-                            />
-                            <circle
-                              cx="92.5"
-                              cy="56"
-                              r="2.1"
-                              fill={particleColor}
-                              fillOpacity="0.48"
-                              className={windClass}
-                              style={{ animationDuration: '1.35s', animationDelay: '-0.12s' }}
-                            />
-                          </>
-                        );
-                      })()}
-                    </svg>
-
-                    {heroSignal.side === 'BUY' ? (
-                      <svg
-                        viewBox="0 0 100 130"
-                        className="relative w-full h-full signal-arrow-bob-up"
-                        preserveAspectRatio="xMidYMid meet"
-                      >
-                        <defs>
-                          <linearGradient id="signalHeroArrowUp" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#089981" stopOpacity="0.25" />
-                            <stop offset="55%" stopColor="#089981" stopOpacity="0.14" />
-                            <stop offset="100%" stopColor="#089981" stopOpacity="0.02" />
-                          </linearGradient>
-                        </defs>
-                        <path
-                          d="M50 2 L98 54 L67 54 L67 128 L33 128 L33 54 L2 54 Z"
-                          fill="url(#signalHeroArrowUp)"
-                        />
-                      </svg>
-                    ) : (
-                      <svg
-                        viewBox="0 0 100 130"
-                        className="relative w-full h-full signal-arrow-bob-down"
-                        preserveAspectRatio="xMidYMid meet"
-                      >
-                        <defs>
-                          <linearGradient id="signalHeroArrowDown" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#e11d48" stopOpacity="0.02" />
-                            <stop offset="45%" stopColor="#e11d48" stopOpacity="0.14" />
-                            <stop offset="100%" stopColor="#e11d48" stopOpacity="0.25" />
-                          </linearGradient>
-                        </defs>
-                        <path
-                          d="M33 2 L67 2 L67 76 L98 76 L50 128 L2 76 L33 76 Z"
-                          fill="url(#signalHeroArrowDown)"
-                        />
-                      </svg>
-                    )}
-                  </div>
+                  <HeroSignalWatermark side={heroSignal.side} />
 
                   <div className="relative z-10 p-3.5 sm:p-4">
                     {/* Row 1: SINYAL LIVE (never truncated) + BUY/SELL + Live Pips */}
