@@ -89,6 +89,8 @@ class MarketPriceService {
   private pendingOutliers: Map<string, { price: number; at: number }> = new Map();
   private biquotePollTimer: number | null = null;
   private notifyRafId: number | null = null;
+  private lastNotifyAtMs: number = 0;
+  private pendingNotify: boolean = false;
   private lastConversionFetchAt: number = 0;
   private isQuotesFetchInFlight: boolean = false;
   private directLatestFailedAt: number = 0;
@@ -1127,11 +1129,9 @@ class MarketPriceService {
     this.notifyListeners();
   }
 
-  private notifyListeners() {
-    if (this.notifyRafId !== null && typeof window !== 'undefined' && 'cancelAnimationFrame' in window) {
-      window.cancelAnimationFrame(this.notifyRafId);
-      this.notifyRafId = null;
-    }
+  private flushListeners() {
+    this.pendingNotify = false;
+    this.lastNotifyAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const snapshot = { ...this.tickers };
     this.listeners.forEach((listener) => {
       try {
@@ -1140,6 +1140,27 @@ class MarketPriceService {
         // ignore callback error
       }
     });
+  }
+
+  private notifyListeners() {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // Leading-edge 0ms dispatch on first tick / idle gap; coalesce rapid bursts into 1 paint frame (60fps)
+    if (this.notifyRafId === null && now - this.lastNotifyAtMs >= 16) {
+      this.flushListeners();
+      return;
+    }
+    this.pendingNotify = true;
+    if (this.notifyRafId !== null) return;
+    if (typeof window !== 'undefined' && 'requestAnimationFrame' in window) {
+      this.notifyRafId = window.requestAnimationFrame(() => {
+        this.notifyRafId = null;
+        if (this.pendingNotify) {
+          this.flushListeners();
+        }
+      });
+    } else {
+      this.flushListeners();
+    }
   }
 }
 

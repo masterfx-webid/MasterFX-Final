@@ -83,12 +83,13 @@ export const PairPage: React.FC<PairPageProps> = ({
     return () => window.removeEventListener('resize', syncCols);
   }, []);
 
-  // Sync active chart live price into market price service
+  // Sync active chart live price into market price service (skip when broker live quote is already authoritative)
   useEffect(() => {
-    if (livePrice && livePrice > 0) {
-      marketPriceService.updateSymbolPrice(currentSymbol.id, livePrice);
-    }
-  }, [livePrice, currentSymbol.id]);
+    if (!livePrice || livePrice <= 0) return;
+    const existing = marketPriceService.getTicker(currentSymbol.id);
+    if (currentSymbol.isBrokerLive && existing?.isBrokerQuote) return;
+    marketPriceService.updateSymbolPrice(currentSymbol.id, livePrice);
+  }, [livePrice, currentSymbol.id, currentSymbol.isBrokerLive]);
 
   // Focus search input whenever search mode is opened
   useEffect(() => {

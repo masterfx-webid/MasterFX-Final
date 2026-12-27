@@ -3801,13 +3801,16 @@ export default function App() {
           setLastLiveTickAtMs(tickNowMs);
         }
 
-        // Keep display sync with market price service when no live BiQuote/MRPC quote is present
-        marketPriceService.updateSymbolPrice(
-          activeSym.id,
-          normalizedLive.close,
-          dayOpenPriceRef.current || undefined,
-          false
-        );
+        // Keep display sync with market price service when not in authoritative MetaTrader broker mode
+        // (applyBrokerLiveQuotes already updates exact Bid/Ask tickers synchronously for MetaTrader).
+        if (tradingModeRef.current !== 'metatrader' && !activeSym.isBrokerLive) {
+          marketPriceService.updateSymbolPrice(
+            activeSym.id,
+            normalizedLive.close,
+            dayOpenPriceRef.current || undefined,
+            false
+          );
+        }
 
         const saveThrottledCache = (symId: string, gran: number, data: Candle[], force = false) => {
           const now = Date.now();

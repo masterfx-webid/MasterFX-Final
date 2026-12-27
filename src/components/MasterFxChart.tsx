@@ -12132,14 +12132,21 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
             // Safety guard: never allow the viewport to stay stranded in completely blank void
             // past the last candle or before the first candle (e.g. from a race in lightweight-charts).
-            if (logicalRange.from > lastIdx + 1 - minVisibleBars || logicalRange.to < minVisibleBars - 1) {
-              const metrics = getResponsiveChartMetrics(
-                containerRef.current?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024)
-              );
+            const metrics = getResponsiveChartMetrics(
+              containerRef.current?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024)
+            );
+            const maxAllowedRightMargin = isUserDraggingRef.current
+              ? Math.max(metrics.rightOffset + 10, 16)
+              : Math.max(metrics.rightOffset + 6, 12);
+            if (
+              logicalRange.from > lastIdx + 1 - minVisibleBars ||
+              logicalRange.to > lastIdx + maxAllowedRightMargin ||
+              logicalRange.to < minVisibleBars - 1
+            ) {
               let clampedFrom: number = Number(logicalRange.from);
               let clampedTo: number = Number(logicalRange.to);
-              if (clampedFrom > lastIdx + 1 - minVisibleBars) {
-                const maxTo = Math.min(lastIdx + Math.max(metrics.rightOffset + 8, Math.round(span * 0.45)), lastIdx + span - minVisibleBars);
+              if (logicalRange.from > lastIdx + 1 - minVisibleBars || logicalRange.to > lastIdx + maxAllowedRightMargin) {
+                const maxTo = Math.min(lastIdx + maxAllowedRightMargin, lastIdx + Math.max(maxAllowedRightMargin, span - minVisibleBars));
                 clampedTo = maxTo;
                 clampedFrom = clampedTo - span;
               } else {
@@ -13382,6 +13389,181 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const bullColor = currentSettings.bullishBodyColor || '#089981';
       const bearColor = currentSettings.bearishBodyColor || '#f23645';
 
+      const prevSigEarly = lastDataSignatureRef.current;
+      const isPriceBasedEarly =
+        currentSettings.chartType === 'renko' || currentSettings.chartType === 'point_figure';
+      const isSameSeriesEarly =
+        !isPriceBasedEarly &&
+        prevSigEarly.symbolId === symbolInfo.id &&
+        prevSigEarly.granularity === granularity &&
+        prevSigEarly.chartType === currentSettings.chartType &&
+        prevSigEarly.isReplayActive === isReplayActive &&
+        prevSigEarly.length > 0;
+
+      // O(1) fast path for live ticks & single-bar rollover: skips transforming all 500–5000 bars
+      // and never calls setData() or touches timeScale, keeping candle history strictly locked in place.
+      if (isSameSeriesEarly && candles.length > 0 && candles[0]?.time === prevSigEarly.firstTimestamp) {
+        const rawLast = candles[candles.length - 1];
+        const rawPrev = candles.length > 1 ? candles[candles.length - 2] : undefined;
+        const rawPrevPrev = candles.length > 2 ? candles[candles.length - 3] : undefined;
+        const snapMatch = (
+          snap: { time: number; open: number; high: number; low: number; close: number } | undefined,
+          bar: Candle | undefined
+        ) =>
+          Boolean(
+            snap &&
+              bar &&
+              snap.time === bar.time &&
+              snap.open === bar.open &&
+              snap.high === bar.high &&
+              snap.low === bar.low &&
+              snap.close === bar.close
+          );
+
+        const isFastSameBar =
+          candles.length === prevSigEarly.length &&
+          rawLast?.time === prevSigEarly.lastTimestamp &&
+          (candles.length < 2 || currentSettings.chartType === 'heikin_ashi' || snapMatch(prevSigEarly.prevLastBarSnapshot, rawPrev));
+        const isFastAppendOne =
+          candles.length === prevSigEarly.length + 1 &&
+          Boolean(rawPrev && rawPrev.time === prevSigEarly.lastTimestamp && rawLast && rawLast.time > prevSigEarly.lastTimestamp) &&
+          (candles.length < 3 || currentSettings.chartType === 'heikin_ashi' || snapMatch(prevSigEarly.prevLastBarSnapshot, rawPrevPrev));
+
+        if ((isFastSameBar || isFastAppendOne) && rawLast && currentSettings.chartType !== 'heikin_ashi' && currentSettings.chartType !== 'candle_volume') {
+          const sanTailCheck = sanitizedCandlesRef.current;
+          const tailUnchanged =
+            isFastSameBar &&
+            snapMatch(prevSigEarly.lastBarSnapshot, rawLast) &&
+            sanTailCheck.length === candles.length &&
+            sanTailCheck[sanTailCheck.length - 1]?.time === rawLast.time &&
+            sanTailCheck[sanTailCheck.length - 1]?.close === rawLast.close &&
+            sanTailCheck[sanTailCheck.length - 1]?.high === rawLast.high &&
+            sanTailCheck[sanTailCheck.length - 1]?.low === rawLast.low;
+
+          if (tailUnchanged) {
+            updatePriceBadgePosition();
+            return;
+          }
+
+          const ct = currentSettings.chartType;
+          const toTransformed = (bar: Candle): TransformedCandle => ({
+            time: bar.time as UTCTimestamp,
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.close,
+            volume: bar.volume,
+          });
+          const pushFastBar = (targetBar: TransformedCandle, priorBar: Candle | undefined) => {
+            if (ct === 'line' || ct === 'line_markers' || ct === 'step_line' || ct === 'area' || ct === 'baseline') {
+              mainSeriesRef.current.update({ time: targetBar.time, value: targetBar.close });
+            } else if (ct === 'area_hlc') {
+              mainSeriesRef.current.update({ time: targetBar.time, high: targetBar.high, low: targetBar.low, close: targetBar.close });
+            } else if (ct === 'columns') {
+              const isBull = priorBar ? targetBar.close >= priorBar.close : targetBar.close >= targetBar.open;
+              mainSeriesRef.current.update({ time: targetBar.time, value: targetBar.close, columnColor: isBull ? bullColor : bearColor });
+            } else if (ct === 'high_low') {
+              const isBull = currentSettings.colorBarByPrevClose && priorBar ? targetBar.close >= priorBar.close : targetBar.close >= targetBar.open;
+              mainSeriesRef.current.update({
+                time: targetBar.time,
+                high: targetBar.high,
+                low: targetBar.low,
+                close: targetBar.close,
+                fillColor: isBull ? `${bullColor}d8` : `${bearColor}d8`,
+                borderColor: isBull ? bullColor : bearColor,
+              });
+            } else if (ct === 'bar') {
+              const isBull = currentSettings.colorBarByPrevClose && priorBar ? targetBar.close >= priorBar.close : targetBar.close >= targetBar.open;
+              mainSeriesRef.current.update({
+                time: targetBar.time,
+                open: targetBar.open,
+                high: targetBar.high,
+                low: targetBar.low,
+                close: targetBar.close,
+                color: isBull ? (currentSettings.bullishBorderColor || bullColor) : (currentSettings.bearishBorderColor || bearColor),
+              });
+            } else {
+              const isHollow = ct === 'hollow';
+              const isBullColor =
+                isHollow || (currentSettings.colorBarByPrevClose && priorBar)
+                  ? priorBar
+                    ? targetBar.close >= priorBar.close
+                    : targetBar.close >= targetBar.open
+                  : targetBar.close >= targetBar.open;
+              const shouldBeHollow = isHollow && targetBar.close > targetBar.open;
+              const bodyCol = currentSettings.showBody ? (shouldBeHollow ? 'transparent' : isBullColor ? bullColor : bearColor) : 'transparent';
+              const borderCol =
+                currentSettings.showBorders || isHollow
+                  ? isBullColor
+                    ? (currentSettings.bullishBorderColor || bullColor)
+                    : (currentSettings.bearishBorderColor || bearColor)
+                  : isBullColor
+                  ? bullColor
+                  : bearColor;
+              const wickCol = currentSettings.showWicks
+                ? isBullColor
+                  ? (currentSettings.bullishWickColor || bullColor)
+                  : (currentSettings.bearishWickColor || bearColor)
+                : isBullColor
+                ? bullColor
+                : bearColor;
+              mainSeriesRef.current.update({
+                time: targetBar.time,
+                open: targetBar.open,
+                high: targetBar.high,
+                low: targetBar.low,
+                close: targetBar.close,
+                color: bodyCol,
+                borderColor: borderCol,
+                wickColor: wickCol,
+              });
+            }
+          };
+
+          try {
+            const lastT = toTransformed(rawLast);
+            if (isFastAppendOne && rawPrev) {
+              if (!snapMatch(prevSigEarly.lastBarSnapshot, rawPrev)) {
+                pushFastBar(toTransformed(rawPrev), rawPrevPrev);
+              }
+              pushFastBar(lastT, rawPrev);
+              const nextSan = sanitizedCandlesRef.current;
+              if (nextSan.length === candles.length - 1) {
+                nextSan.push(lastT);
+                if (rawPrev) nextSan[nextSan.length - 2] = toTransformed(rawPrev);
+              } else if (nextSan.length === candles.length) {
+                nextSan[nextSan.length - 1] = lastT;
+                if (rawPrev) nextSan[nextSan.length - 2] = toTransformed(rawPrev);
+              }
+            } else {
+              pushFastBar(lastT, rawPrev);
+              const nextSan = sanitizedCandlesRef.current;
+              if (nextSan.length === candles.length) {
+                nextSan[nextSan.length - 1] = lastT;
+              }
+            }
+            lastDataSignatureRef.current = {
+              symbolId: symbolInfo.id,
+              granularity,
+              chartType: currentSettings.chartType,
+              firstTimestamp: candles[0].time,
+              lastTimestamp: rawLast.time,
+              length: candles.length,
+              isReplayActive,
+              lastBarSnapshot: { time: rawLast.time, open: rawLast.open, high: rawLast.high, low: rawLast.low, close: rawLast.close },
+              prevLastBarSnapshot: rawPrev
+                ? { time: rawPrev.time, open: rawPrev.open, high: rawPrev.high, low: rawPrev.low, close: rawPrev.close }
+                : undefined,
+            };
+            updatePriceBadgePosition();
+            schedulePriceBadgeSync();
+            return;
+          } catch {
+            // Fall through to full sanitization path if lightweight-charts rejects incremental update
+          }
+        }
+      }
+
       const sanitized = getTransformedCandles(candles, currentSettings.chartType, symbolInfo.decimals);
 
       if (sanitized.length === 0) {
@@ -13850,10 +14032,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               }
               const span = Math.max(8, range.to - range.from);
               const minVis = Math.min(sanitized.length, Math.max(6, Math.round(span * 0.15)), 14);
-              const maxFutureMargin = Math.max(metrics.rightOffset + 8, 24);
+              const maxFutureMargin = Math.max(metrics.rightOffset + 6, 12);
               let from = range.from;
               let to = range.to;
-              if (from > newLastIdx + 1 - minVis) {
+              if (from > newLastIdx + 1 - minVis || to > newLastIdx + maxFutureMargin) {
                 to = newLastIdx + Math.min(maxFutureMargin, Math.max(metrics.rightOffset, span - minVis));
                 from = to - span;
               } else if (to < minVis - 1) {
@@ -13943,7 +14125,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 const span = Math.max(8, baseRange.to - baseRange.from);
                 const prevRightOffset = prevBarsLen > 0 ? baseRange.to - (prevBarsLen - 1) : metrics.rightOffset;
                 const safeRightOffset =
-                  Number.isFinite(prevRightOffset) && prevRightOffset >= -3 && prevRightOffset <= metrics.rightOffset + 24
+                  Number.isFinite(prevRightOffset) && prevRightOffset >= -1 && prevRightOffset <= metrics.rightOffset + 6
                     ? prevRightOffset
                     : metrics.rightOffset;
                 targetRange = clampRangeToSanitized({
@@ -13978,7 +14160,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 const span = Math.max(8, baseRange.to - baseRange.from);
                 const prevRightOffset = prevBarsLen > 0 ? baseRange.to - (prevBarsLen - 1) : metrics.rightOffset;
                 const safeRightOffset =
-                  Number.isFinite(prevRightOffset) && prevRightOffset >= -3 && prevRightOffset <= metrics.rightOffset + 24
+                  Number.isFinite(prevRightOffset) && prevRightOffset >= -1 && prevRightOffset <= metrics.rightOffset + 6
                     ? prevRightOffset
                     : metrics.rightOffset;
                 targetRange = clampRangeToSanitized({
@@ -14053,10 +14235,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 // ignore
               }
               releaseUpdateLockNextFrame();
-            } else if (wasScrolledAway || isReplayActive) {
+            } else {
               releaseUpdateLockNextFrame();
             }
           }
+        } else {
+          isUpdatingDatasetRef.current = false;
         }
       }
 
@@ -14121,7 +14305,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               if (isGap) {
                 return;
               }
-              candlesRef.current = [...list, { ...candleAktif }];
+              if (candlesRef.current === candlesPropRef.current) {
+                candlesRef.current = list.slice();
+              }
+              candlesRef.current.push({ ...candleAktif });
             }
           }
         }
