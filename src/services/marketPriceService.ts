@@ -1,6 +1,7 @@
 import { JournalQuote, SymbolInfo } from '../types';
 import { ALL_SYMBOLS, BIQUOTE_SYMBOLS, resolveCanonicalSymbolCode } from '../constants/symbols';
 import { biquoteService, BiquoteTick } from './biquoteService';
+import { idleScheduler } from '../utils/idleScheduler';
 
 export interface MarketTicker {
   symbolId: string;
@@ -423,7 +424,7 @@ class MarketPriceService {
         const rawUpper = rawCode.toUpperCase();
         const canonUpper = canonicalCode ? canonicalCode.toUpperCase() : '';
         const watched = this.isSymbolCodeWatched(rawUpper) || Boolean(canonUpper && this.isSymbolCodeWatched(canonUpper));
-        if (watched) {
+        if (watched && !idleScheduler.getIsInteracting()) {
           const liveQuoteSnapshot: VerifiedLiveQuote = {
             price: roundedForSignal,
             updatedAt: now,
@@ -431,7 +432,7 @@ class MarketPriceService {
             marketState: 'open',
             source: 'biquote_live',
           };
-          const tickerSnapshot = { ...this.tickers };
+          const tickerSnapshot = this.tickers;
           this.signalImmediateListeners.forEach((listener) => {
             try {
               listener(rawUpper, liveQuoteSnapshot, tickerSnapshot);
@@ -1129,9 +1130,12 @@ class MarketPriceService {
     this.notifyListeners();
   }
 
+  private notifyTimerId: number | null = null;
+
   private flushListeners() {
     this.pendingNotify = false;
     this.lastNotifyAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this.listeners.size === 0) return;
     const snapshot = { ...this.tickers };
     this.listeners.forEach((listener) => {
       try {
@@ -1142,25 +1146,46 @@ class MarketPriceService {
     });
   }
 
-  private notifyListeners() {
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    // Leading-edge 0ms dispatch on first tick / idle gap; coalesce rapid bursts into 1 paint frame (60fps)
-    if (this.notifyRafId === null && now - this.lastNotifyAtMs >= 16) {
+  private scheduleNotifyFlush(delayMs: number) {
+    if (this.notifyTimerId !== null || this.notifyRafId !== null) return;
+    if (typeof window === 'undefined') {
       this.flushListeners();
       return;
     }
-    this.pendingNotify = true;
-    if (this.notifyRafId !== null) return;
-    if (typeof window !== 'undefined' && 'requestAnimationFrame' in window) {
+    this.notifyTimerId = window.setTimeout(() => {
+      this.notifyTimerId = null;
+      if (!this.pendingNotify) return;
+      if (idleScheduler.getIsInteracting()) {
+        // Keep scrolling, tapping, and animations 100% fluid on low-RAM Android
+        this.scheduleNotifyFlush(90);
+        return;
+      }
       this.notifyRafId = window.requestAnimationFrame(() => {
         this.notifyRafId = null;
         if (this.pendingNotify) {
           this.flushListeners();
         }
       });
-    } else {
+    }, Math.max(0, delayMs));
+  }
+
+  private notifyListeners() {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const MIN_REACT_NOTIFY_MS = 120;
+    const elapsed = now - this.lastNotifyAtMs;
+    if (
+      !idleScheduler.getIsInteracting() &&
+      this.notifyTimerId === null &&
+      this.notifyRafId === null &&
+      elapsed >= MIN_REACT_NOTIFY_MS
+    ) {
       this.flushListeners();
+      return;
     }
+    this.pendingNotify = true;
+    this.scheduleNotifyFlush(
+      idleScheduler.getIsInteracting() ? 90 : Math.max(16, MIN_REACT_NOTIFY_MS - elapsed)
+    );
   }
 }
 

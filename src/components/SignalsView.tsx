@@ -66,6 +66,7 @@ import {
 } from '../services/botOrderMatcher';
 import { getInstitutionalSpreadBaseline } from '../services/institutionalRobotGuard';
 import { marketPriceService, MarketTicker } from '../services/marketPriceService';
+import { idleScheduler } from '../utils/idleScheduler';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import {
   ProfessionalSelect,
@@ -405,8 +406,9 @@ const TaperedOrbitalRing: React.FC<{
   maxThickness?: number;
   durationSec?: number;
   tone?: 'green' | 'orange';
+  paused?: boolean;
   className?: string;
-}> = ({ radius = 46, maxThickness = 7.5, durationSec = 2.2, tone = 'green', className = '' }) => {
+}> = ({ radius = 46, maxThickness = 7.5, durationSec = 2.2, tone = 'green', paused = false, className = '' }) => {
   const resolvedTone: 'green' | 'orange' = tone === 'orange' ? 'orange' : 'green';
   const { slices, headX, headY, headRadius } = React.useMemo(
     () => buildTaperedOrbitalSlices(radius, maxThickness, resolvedTone),
@@ -437,7 +439,10 @@ const TaperedOrbitalRing: React.FC<{
       <svg
         viewBox="0 0 100 100"
         className="absolute inset-0 w-full h-full animate-spin will-change-transform"
-        style={{ animationDuration: `${durationSec}s` }}
+        style={{
+          animationDuration: `${durationSec}s`,
+          animationPlayState: paused ? 'paused' : 'running',
+        }}
       >
         {slices.map((s, idx) => (
           <path key={idx} d={s.d} fill={s.fill} fillOpacity={s.opacity} />
@@ -710,6 +715,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     };
   }, [isActive]);
 
+  const isActiveRef = useRef<boolean>(isActive);
+  isActiveRef.current = isActive;
+  const screenRef = useRef<SignalPageScreen>(screen);
+  screenRef.current = screen;
+
   useEffect(() => {
     const syncMt = () => {
       const nextSession = journalService.getSession();
@@ -730,8 +740,45 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     };
     syncMt();
     const unsubJournal = journalService.subscribeState(syncMt);
-    const unsubJournalQuote = journalService.onQuoteTick(() => {
+    let quoteFlushTimer: number | null = null;
+    let lastQuoteFlushMs = 0;
+    let pendingQuoteTick = false;
+    const flushQuoteTick = () => {
+      quoteFlushTimer = null;
+      if (!pendingQuoteTick) return;
+      if (!isActiveRef.current || screenRef.current !== 'main') {
+        pendingQuoteTick = false;
+        return;
+      }
+      if (idleScheduler.getIsInteracting()) {
+        quoteFlushTimer = window.setTimeout(flushQuoteTick, 110);
+        return;
+      }
+      pendingQuoteTick = false;
+      lastQuoteFlushMs = Date.now();
       setMtQuoteTickSeq((v) => (v + 1) % 1_000_000);
+    };
+    const unsubJournalQuote = journalService.onQuoteTick((quote) => {
+      if (!isActiveRef.current || screenRef.current !== 'main') return;
+      const targetId = heroSymbolIdRef.current || '';
+      const targetUpper = targetId.replace(/^bq_broker_/i, '').replace(/^bq_/i, '').toUpperCase();
+      const qSymUpper = String(quote?.symbol || '').toUpperCase();
+      if (targetUpper && qSymUpper && qSymUpper !== targetUpper && !qSymUpper.startsWith(targetUpper)) {
+        return;
+      }
+      const elapsed = Date.now() - lastQuoteFlushMs;
+      if (!idleScheduler.getIsInteracting() && quoteFlushTimer === null && elapsed >= 180) {
+        lastQuoteFlushMs = Date.now();
+        setMtQuoteTickSeq((v) => (v + 1) % 1_000_000);
+        return;
+      }
+      pendingQuoteTick = true;
+      if (quoteFlushTimer === null) {
+        quoteFlushTimer = window.setTimeout(
+          flushQuoteTick,
+          idleScheduler.getIsInteracting() ? 110 : Math.max(40, 180 - elapsed)
+        );
+      }
     });
     const unsubAuto = mtAutoTradeService.subscribe((next) => {
       setMtSnapshot(next);
@@ -742,6 +789,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     return () => {
       unsubJournal();
       unsubJournalQuote();
+      if (quoteFlushTimer !== null) clearTimeout(quoteFlushTimer);
       unsubAuto();
       unsubVps();
     };
@@ -927,7 +975,29 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   }, [editingIndicator, editingStrategySlTp, editingStrategyBotRules.maxSpreadPips, screen]);
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || screen !== 'main') return;
+    let heroTimer: number | null = null;
+    let lastHeroFlushMs = 0;
+    let pendingHeroPrice: number | null = null;
+    let hasPendingHero = false;
+
+    const flushHeroPrice = () => {
+      heroTimer = null;
+      if (!hasPendingHero) return;
+      if (!isActiveRef.current || screenRef.current !== 'main') {
+        hasPendingHero = false;
+        return;
+      }
+      if (idleScheduler.getIsInteracting()) {
+        heroTimer = window.setTimeout(flushHeroPrice, 110);
+        return;
+      }
+      const next = pendingHeroPrice;
+      hasPendingHero = false;
+      lastHeroFlushMs = Date.now();
+      setHeroTickerPrice((prev) => (prev === next ? prev : next));
+    };
+
     const syncHeroPrice = (allTickers: Record<string, MarketTicker>) => {
       const targetId = heroSymbolIdRef.current;
       if (!targetId) return;
@@ -938,11 +1008,28 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           : ticker?.price && ticker.price > 0
             ? ticker.price
             : null;
-      setHeroTickerPrice((prev) => (prev === nextPrice ? prev : nextPrice));
+      const elapsed = Date.now() - lastHeroFlushMs;
+      if (!idleScheduler.getIsInteracting() && heroTimer === null && elapsed >= 180) {
+        lastHeroFlushMs = Date.now();
+        setHeroTickerPrice((prev) => (prev === nextPrice ? prev : nextPrice));
+        return;
+      }
+      pendingHeroPrice = nextPrice;
+      hasPendingHero = true;
+      if (heroTimer === null) {
+        heroTimer = window.setTimeout(
+          flushHeroPrice,
+          idleScheduler.getIsInteracting() ? 110 : Math.max(40, 180 - elapsed)
+        );
+      }
     };
     syncHeroPrice(marketPriceService.getAllTickers());
-    return marketPriceService.subscribe(syncHeroPrice);
-  }, [isActive]);
+    const unsub = marketPriceService.subscribe(syncHeroPrice);
+    return () => {
+      unsub();
+      if (heroTimer !== null) clearTimeout(heroTimer);
+    };
+  }, [isActive, screen]);
 
   const selectedTargetSymbols = useMemo(() => {
     const rawIds = collectStrategySymbolIds(snapshot.indicatorConfig, {
@@ -4642,7 +4729,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
         <div className="relative w-[112px] h-[112px] flex items-center justify-center mt-1">
           {(mtAutoEnabled || isVpsRunningAuto) && (
-            <TaperedOrbitalRing radius={46.5} maxThickness={6.8} durationSec={2.3} />
+            <TaperedOrbitalRing radius={46.5} maxThickness={6.8} durationSec={2.3} paused={!isActive} />
           )}
           <button
             type="button"
@@ -6420,7 +6507,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 }`}
               >
                 {(mtAutoEnabled || isVpsRunningAuto) && (
-                  <TaperedOrbitalRing radius={45.5} maxThickness={8.5} durationSec={2.1} />
+                  <TaperedOrbitalRing radius={45.5} maxThickness={8.5} durationSec={2.1} paused={!isActive} />
                 )}
                 <Bot className="relative z-10 w-4 h-4" />
               </button>
@@ -6820,7 +6907,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       <div
         ref={scrollContainerRef}
         onScroll={handleBodyScroll}
-        className={`flex-1 min-h-0 overflow-y-auto overflow-x-clip px-3 sm:px-5 pb-4 ${
+        className={`flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-y-contain touch-pan-y px-3 sm:px-5 pb-4 ${
           screen === 'bot_settings'
             ? 'pt-3.5'
             : 'pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))]'

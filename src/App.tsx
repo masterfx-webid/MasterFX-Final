@@ -366,6 +366,25 @@ export default function App() {
     }
     return 'chart';
   });
+  const activeTabRef = useRef<NavigationTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const pendingBrokerQuoteRef = useRef<{
+    symbol: string;
+    bid: number;
+    ask: number;
+    digits?: number;
+    updatedAtMs: number;
+  } | null>(null);
+  const brokerQuoteFlushTimerRef = useRef<number | null>(null);
+  const lastBrokerQuoteFlushAtRef = useRef<number>(0);
+  const pendingLivePriceFlushRef = useRef<{
+    price: number;
+    prevPrice: number | null;
+    symbolId: string;
+  } | null>(null);
+  const livePriceFlushTimerRef = useRef<number | null>(null);
+  const lastLivePriceFlushAtRef = useRef<number>(0);
+  const lastCandleCommitAtRef = useRef<number>(0);
 
   const [visitedTabs, setVisitedTabs] = useState<Set<NavigationTab>>(() => new Set([activeTab]));
   useEffect(() => {
@@ -879,27 +898,77 @@ export default function App() {
       if (!isMatch) return;
 
       const nowMs = Date.now();
-      setLiveBrokerQuote((prev) => {
-        if (
-          prev &&
-          prev.symbol.toUpperCase() === incomingUpper &&
-          prev.bid === bid &&
-          prev.ask === ask &&
-          prev.digits === digits
-        ) {
-          return prev;
+      const nextQuote = {
+        symbol: cleanIncoming,
+        bid,
+        ask,
+        digits,
+        updatedAtMs: nowMs,
+      };
+      pendingBrokerQuoteRef.current = nextQuote;
+
+      const commitBrokerQuote = () => {
+        brokerQuoteFlushTimerRef.current = null;
+        const latest = pendingBrokerQuoteRef.current;
+        if (!latest) return;
+        if (idleScheduler.getIsInteracting()) {
+          brokerQuoteFlushTimerRef.current = window.setTimeout(commitBrokerQuote, 90);
+          return;
         }
-        return {
-          symbol: cleanIncoming,
-          bid,
-          ask,
-          digits,
-          updatedAtMs: nowMs,
-        };
-      });
+        lastBrokerQuoteFlushAtRef.current = Date.now();
+        setLiveBrokerQuote((prev) => {
+          if (
+            prev &&
+            prev.symbol.toUpperCase() === latest.symbol.toUpperCase() &&
+            prev.bid === latest.bid &&
+            prev.ask === latest.ask &&
+            prev.digits === latest.digits
+          ) {
+            return prev;
+          }
+          return latest;
+        });
+      };
+
+      const minIntervalMs = activeTabRef.current === 'chart' ? 60 : 450;
+      const elapsed = nowMs - lastBrokerQuoteFlushAtRef.current;
+      if (!idleScheduler.getIsInteracting() && brokerQuoteFlushTimerRef.current === null && elapsed >= minIntervalMs) {
+        commitBrokerQuote();
+      } else if (brokerQuoteFlushTimerRef.current === null) {
+        brokerQuoteFlushTimerRef.current = window.setTimeout(
+          commitBrokerQuote,
+          idleScheduler.getIsInteracting() ? 90 : Math.max(16, minIntervalMs - elapsed)
+        );
+      }
     },
     []
   );
+
+  // Immediately flush buffered live price & quote when returning to the Chart tab
+  useEffect(() => {
+    if (activeTab !== 'chart') return;
+    if (pendingBrokerQuoteRef.current) {
+      const latest = pendingBrokerQuoteRef.current;
+      setLiveBrokerQuote((prev) =>
+        prev &&
+        prev.symbol.toUpperCase() === latest.symbol.toUpperCase() &&
+        prev.bid === latest.bid &&
+        prev.ask === latest.ask &&
+        prev.digits === latest.digits
+          ? prev
+          : latest
+      );
+    }
+    if (pendingLivePriceFlushRef.current) {
+      const p = pendingLivePriceFlushRef.current;
+      pendingLivePriceFlushRef.current = null;
+      if (p.prevPrice !== null && p.prevPrice !== p.price) {
+        setPrevPrice(p.prevPrice);
+      }
+      setLivePrice(p.price);
+      setLivePriceSymbolId(p.symbolId);
+    }
+  }, [activeTab]);
 
   const activeAvailableSymbols = useMemo(
     () =>
@@ -3786,22 +3855,60 @@ export default function App() {
 
         const prevLive = livePriceRef.current;
         const priceChanged = prevLive !== null && prevLive !== normalizedLive.close;
-        if (priceChanged) {
-          setPrevPrice(prevLive);
-        }
         livePriceRef.current = normalizedLive.close;
-        setLivePrice(normalizedLive.close);
         livePriceSymbolIdRef.current = activeSym.id;
-        setLivePriceSymbolId(activeSym.id);
 
         const tickNowMs = Date.now();
+        const flushLivePriceState = () => {
+          livePriceFlushTimerRef.current = null;
+          const pending = pendingLivePriceFlushRef.current;
+          if (!pending) return;
+          if (idleScheduler.getIsInteracting()) {
+            livePriceFlushTimerRef.current = window.setTimeout(flushLivePriceState, 80);
+            return;
+          }
+          pendingLivePriceFlushRef.current = null;
+          lastLivePriceFlushAtRef.current = Date.now();
+          if (pending.prevPrice !== null && pending.prevPrice !== pending.price) {
+            setPrevPrice(pending.prevPrice);
+          }
+          setLivePrice(pending.price);
+          setLivePriceSymbolId(pending.symbolId);
+        };
+
+        const priceMinIntervalMs = activeTabRef.current === 'chart' ? 45 : 450;
+        const priceElapsed = tickNowMs - lastLivePriceFlushAtRef.current;
+        if (
+          !idleScheduler.getIsInteracting() &&
+          livePriceFlushTimerRef.current === null &&
+          (isNewCandle || priceElapsed >= priceMinIntervalMs)
+        ) {
+          lastLivePriceFlushAtRef.current = tickNowMs;
+          if (priceChanged) setPrevPrice(prevLive);
+          setLivePrice(normalizedLive.close);
+          setLivePriceSymbolId(activeSym.id);
+        } else {
+          pendingLivePriceFlushRef.current = {
+            price: normalizedLive.close,
+            prevPrice: priceChanged ? prevLive : pendingLivePriceFlushRef.current?.prevPrice ?? null,
+            symbolId: activeSym.id,
+          };
+          if (livePriceFlushTimerRef.current === null) {
+            livePriceFlushTimerRef.current = window.setTimeout(
+              flushLivePriceState,
+              idleScheduler.getIsInteracting() ? 80 : Math.max(16, priceMinIntervalMs - priceElapsed)
+            );
+          }
+        }
+
         const isCurrentTickBar = normalizedLive.time + activeGran > Math.floor(tickNowMs / 1000) - 15;
         const isGenuineStreamTick = meta ? meta.isLiveTick === true : !meta;
         if (
+          activeTabRef.current === 'chart' &&
           isGenuineStreamTick &&
           (isCurrentTickBar || priceChanged) &&
           (priceChanged || isNewCandle || !meta?.fromSnapshot) &&
-          tickNowMs - lastLiveTickStateSyncRef.current >= 250
+          tickNowMs - lastLiveTickStateSyncRef.current >= 400
         ) {
           lastLiveTickStateSyncRef.current = tickNowMs;
           setLastLiveTickAtMs(tickNowMs);
@@ -3820,11 +3927,22 @@ export default function App() {
 
         const saveThrottledCache = (symId: string, gran: number, data: Candle[], force = false) => {
           const now = Date.now();
-          if (force || isNewCandle || now - lastCacheSaveTimeRef.current >= 4000) {
+          if (force || isNewCandle || now - lastCacheSaveTimeRef.current >= 15000) {
             lastCacheSaveTimeRef.current = now;
             saveCandlesCache(symId, gran, data);
           }
         };
+
+        // When user is on another tab (Robot/News/Journal/Community/Account) or actively touching/scrolling,
+        // skip copying the full candle array on same-bar ticks to keep mobile UI instant at 60/120fps.
+        const candleMinIntervalMs = activeTabRef.current === 'chart' ? 45 : 450;
+        if (
+          !isNewCandle &&
+          (idleScheduler.getIsInteracting() || tickNowMs - lastCandleCommitAtRef.current < candleMinIntervalMs)
+        ) {
+          return;
+        }
+        lastCandleCommitAtRef.current = tickNowMs;
 
         setCandles((prev) => {
           if (!prev || prev.length === 0) return [normalizedLive];

@@ -702,17 +702,19 @@ export function saveCandlesCache(symbolId: string, granularity: number, candles:
         // 1. Asynchronously save full deep dataset (NO truncation cap) to IndexedDB
         saveToIndexedDb(cacheKey, symbolId, granularity, dataToPersist).catch(() => {});
 
-        // 2. Save light compact slice (latest 300 bars) to localStorage ONLY when tail changed
-        try {
-          const lastBar = dataToPersist[dataToPersist.length - 1];
-          const stamp = `${lastBar?.time || 0}:${lastBar?.close || 0}:${dataToPersist.length >= 300 ? 300 : dataToPersist.length}`;
-          if (lastLocalStorageStamp.get(cacheKey) !== stamp) {
-            lastLocalStorageStamp.set(cacheKey, stamp);
-            const lightSlice = dataToPersist.slice(-300);
-            localStorage.setItem(cacheKey, JSON.stringify(lightSlice));
+        // 2. Save light compact slice (latest 200 bars) to localStorage ONLY when idle & tail changed
+        if (!idleScheduler.getIsInteracting()) {
+          try {
+            const lastBar = dataToPersist[dataToPersist.length - 1];
+            const stamp = `${lastBar?.time || 0}:${lastBar?.close || 0}:${dataToPersist.length >= 200 ? 200 : dataToPersist.length}`;
+            if (lastLocalStorageStamp.get(cacheKey) !== stamp) {
+              lastLocalStorageStamp.set(cacheKey, stamp);
+              const lightSlice = dataToPersist.slice(-200);
+              localStorage.setItem(cacheKey, JSON.stringify(lightSlice));
+            }
+          } catch {
+            // Quota exceeded or private mode, safely ignored as IndexedDB holds full data
           }
-        } catch {
-          // Quota exceeded or private mode, safely ignored as IndexedDB holds full data
         }
       };
 

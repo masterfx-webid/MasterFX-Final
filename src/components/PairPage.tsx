@@ -6,6 +6,7 @@ import { PairIcon } from './PairIcon';
 import { ArrowLeft, Search, X, TrendingUp, RefreshCw } from 'lucide-react';
 import { formatPrice, getSymbolPipInfo } from '../utils/formatters';
 import { marketPriceService, MarketTicker } from '../services/marketPriceService';
+import { idleScheduler } from '../utils/idleScheduler';
 import { BTN_ACTIVE_FINTECH } from '../utils/buttonStyles';
 import { PairListSkeleton, SkeletonLine } from './SkeletonLoader';
 
@@ -51,14 +52,35 @@ export const PairPage: React.FC<PairPageProps> = ({
   // Dynamic real-time tickers state from live tick stream
   const [tickers, setTickers] = useState<Record<string, MarketTicker>>(() => marketPriceService.getAllTickers());
 
-  // Subscribe to real-time market price service
+  // Subscribe to real-time market price service (deferred during scroll/touch)
   useEffect(() => {
+    let pendingTickers: Record<string, MarketTicker> | null = null;
+    let flushTimer: number | null = null;
+    const flush = () => {
+      flushTimer = null;
+      if (!pendingTickers) return;
+      if (idleScheduler.getIsInteracting()) {
+        flushTimer = window.setTimeout(flush, 90);
+        return;
+      }
+      const next = pendingTickers;
+      pendingTickers = null;
+      setTickers(next);
+    };
     const unsubscribe = marketPriceService.subscribe((updatedTickers) => {
+      if (idleScheduler.getIsInteracting()) {
+        pendingTickers = updatedTickers;
+        if (flushTimer === null) {
+          flushTimer = window.setTimeout(flush, 90);
+        }
+        return;
+      }
       setTickers(updatedTickers);
     });
 
     return () => {
       unsubscribe();
+      if (flushTimer !== null) clearTimeout(flushTimer);
     };
   }, []);
 

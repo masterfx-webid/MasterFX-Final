@@ -1198,10 +1198,12 @@ class AutoSignalService {
           this.pendingMarkAllDirty = false;
           const all = this.getSortedSignals();
 
-          try {
-            localStorage.setItem(LS_SIGNALS_KEY, JSON.stringify(trimSignalsBalanced(all, 450)));
-          } catch {
-            // ignore quota errors
+          if (!idleScheduler.getIsInteracting()) {
+            try {
+              localStorage.setItem(LS_SIGNALS_KEY, JSON.stringify(trimSignalsBalanced(all, 120)));
+            } catch {
+              // ignore quota errors
+            }
           }
 
           const toWrite: AutoSignalItem[] = [];
