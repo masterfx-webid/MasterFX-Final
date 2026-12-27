@@ -2749,6 +2749,7 @@ export type AutoSignalIndicatorKey = 'bbma' | 'grid';
 
 export type InstitutionalNewsImpactScope = 'high' | 'medium_high';
 export type InstitutionalHmrGuardMode = 'active_only' | 'active_and_imminent';
+export type BasketTakeProfitMode = 'currency' | 'pips' | 'percent';
 
 export interface AutoSignalBotExecutionRules {
   lotSize: number;
@@ -2763,6 +2764,9 @@ export interface AutoSignalBotExecutionRules {
   hmrGuardMode: InstitutionalHmrGuardMode;
   spreadFilterEnabled: boolean;
   maxSpreadPips: number | null;
+  basketTpEnabled: boolean;
+  basketTpMode: BasketTakeProfitMode;
+  basketTpTarget: number | null;
 }
 
 export const DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES: AutoSignalBotExecutionRules = {
@@ -2778,6 +2782,9 @@ export const DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES: AutoSignalBotExecutionRule
   hmrGuardMode: 'active_and_imminent',
   spreadFilterEnabled: true,
   maxSpreadPips: null,
+  basketTpEnabled: false,
+  basketTpMode: 'currency',
+  basketTpTarget: 50,
 };
 
 export interface AutoSignalBbmaConfig {

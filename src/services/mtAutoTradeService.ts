@@ -39,6 +39,12 @@ import {
   evaluateInstitutionalNewsFilter,
   resolveSymbolInfoForGuard,
 } from './institutionalRobotGuard';
+import {
+  BasketTradeInput,
+  evaluateBasketTakeProfit,
+  formatBasketTargetLabel,
+  formatBasketValue,
+} from './basketTakeProfit';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
 
@@ -1971,6 +1977,132 @@ class MtAutoTradeService {
     }
   }
 
+  private basketCloseCooldown = new Map<string, number>();
+
+  private async autoCloseOpenOrdersOnBasketTp(
+    snap: AutoSignalServiceSnapshot,
+    signalsById: Map<string, AutoSignalItem>
+  ) {
+    if (!this.config.enabled) return;
+    const session = journalService.getSession();
+    const summary = journalService.getLatestSummary();
+    if (!session) return;
+    const openTrades = journalService.getLatestOpenTrades();
+    if (openTrades.length === 0) return;
+
+    const strategyKeys: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
+    const anyEnabled = strategyKeys.some(
+      (k) => getStrategyBotRules(snap.indicatorConfig, k, this.config).basketTpEnabled
+    );
+    if (!anyEnabled) return;
+
+    const allRecords = this.getRecordsList();
+    const quotes = journalService.getLiveQuotes();
+    const groups = new Map<
+      AutoSignalIndicatorKey,
+      {
+        trades: JournalTrade[];
+        inputs: BasketTradeInput[];
+      }
+    >();
+
+    for (const openTrade of openTrades) {
+      if (openTrade.ticket === undefined) continue;
+      const sideRaw = String(openTrade.type || '').trim().toUpperCase();
+      if (sideRaw !== 'BUY' && sideRaw !== 'SELL') continue;
+      const ownership = this.resolveOpenTradeOwnership(
+        openTrade,
+        allRecords,
+        signalsById,
+        session.accountNumber,
+        session.platform
+      );
+      if (!ownership) continue;
+      const key = ownership.indicatorKey;
+      const stratBotRules = getStrategyBotRules(snap.indicatorConfig, key, this.config);
+      if (!stratBotRules.basketTpEnabled) continue;
+
+      const sym = String(openTrade.symbol || ownership.record?.brokerSymbol || '').trim();
+      const brokerMeta = this.getBrokerSymbolMeta(sym, ownership.signal?.symbolCode);
+      const q = quotes[sym] || (ownership.signal ? quotes[ownership.signal.symbolCode] : undefined);
+      const bid = q?.bid || brokerMeta?.bid || 0;
+      const ask = q?.ask || brokerMeta?.ask || 0;
+      const closePx = sideRaw === 'BUY' ? bid || ask : ask || bid;
+      const netProfit =
+        typeof openTrade.netProfit === 'number' && Number.isFinite(openTrade.netProfit)
+          ? openTrade.netProfit
+          : typeof openTrade.profit === 'number' && Number.isFinite(openTrade.profit)
+            ? openTrade.profit
+            : undefined;
+
+      let bucket = groups.get(key);
+      if (!bucket) {
+        bucket = { trades: [], inputs: [] };
+        groups.set(key, bucket);
+      }
+      bucket.trades.push(openTrade);
+      bucket.inputs.push({
+        ticket: openTrade.ticket,
+        symbol: sym || ownership.signal?.symbolCode || '',
+        side: sideRaw,
+        openPrice: openTrade.openPrice,
+        currentClosePrice: closePx > 0 ? closePx : undefined,
+        decimals:
+          typeof brokerMeta?.digits === 'number' && Number.isFinite(brokerMeta.digits)
+            ? brokerMeta.digits
+            : ownership.signal?.decimals,
+        pipSize:
+          typeof brokerMeta?.pipSize === 'number' && Number.isFinite(brokerMeta.pipSize) && brokerMeta.pipSize > 0
+            ? brokerMeta.pipSize
+            : ownership.signal?.pipSize,
+        netProfit,
+      });
+    }
+
+    const currency = summary?.currency || 'USD';
+    const balance = Number(summary?.balance || 0);
+    const nowMs = Date.now();
+
+    for (const [indKey, bucket] of groups.entries()) {
+      if (bucket.trades.length === 0 || !this.config.enabled || this.externalAutoExecutorGuard?.()) {
+        break;
+      }
+      const stratBotRules = getStrategyBotRules(snap.indicatorConfig, indKey, this.config);
+      if (!stratBotRules.basketTpEnabled) continue;
+
+      const evalRes = evaluateBasketTakeProfit({
+        mode: stratBotRules.basketTpMode,
+        target: stratBotRules.basketTpTarget,
+        trades: bucket.inputs,
+        accountBalance: balance,
+        currency,
+      });
+      if (!evalRes.reached) continue;
+
+      const cdKey = `${session.accountNumber}::${indKey}`;
+      const lastTry = this.basketCloseCooldown.get(cdKey) ?? 0;
+      if (nowMs - lastTry < 5_000) continue;
+      this.basketCloseCooldown.set(cdKey, nowMs);
+
+      const curLabel = formatBasketValue(evalRes.mode, evalRes.currentValue, currency, true);
+      const tgtLabel = formatBasketTargetLabel(evalRes.mode, evalRes.targetValue, currency);
+      const reasonNote = `Auto Basket TP ${indKey.toUpperCase()} tercapai (${curLabel} / ${tgtLabel}, ${evalRes.orderCount} posisi)`;
+
+      let closedCount = 0;
+      for (const trade of [...bucket.trades]) {
+        if (!this.config.enabled || this.externalAutoExecutorGuard?.()) break;
+        const ok = await this.closeTicketSafely(trade.ticket, reasonNote);
+        if (ok) closedCount += 1;
+      }
+      if (closedCount > 0) {
+        this.emitNotification(
+          `Basket TP ${indKey.toUpperCase()} tercapai (${curLabel}) — ${closedCount} posisi ditutup`,
+          'profit'
+        );
+      }
+    }
+  }
+
   private async evaluateCycle() {
     if (this.isEvaluating) {
       this.pendingReevaluate = true;
@@ -2041,6 +2173,9 @@ class MtAutoTradeService {
 
       // 1a. Auto-Close open positions whose signal closed due to opposite_signal or conflicting opposite-side positions
       await this.reconcileOppositeOpenOrders(snap, signalsById);
+
+      // 1a-ii. Auto Basket Take Profit: close all BUY & SELL robot orders once accumulated profit reaches target
+      await this.autoCloseOpenOrdersOnBasketTp(snap, signalsById);
 
       // 1b. Auto-Close running bot orders when strategy News Filter enters an active news window
       await this.autoCloseOpenOrdersOnNews(snap, signalsById);

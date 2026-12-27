@@ -494,6 +494,26 @@ export function normalizeBotExecutionRules(
       ? normalizeMaxSpread(fallback.maxSpreadPips)
       : base.maxSpreadPips;
 
+  const fbBasketEnabled =
+    typeof fallback?.basketTpEnabled === 'boolean'
+      ? fallback.basketTpEnabled
+      : base.basketTpEnabled;
+  const isBasketMode = (v: unknown): v is 'currency' | 'pips' | 'percent' =>
+    v === 'currency' || v === 'pips' || v === 'percent';
+  const fbBasketMode = isBasketMode(fallback?.basketTpMode)
+    ? fallback!.basketTpMode
+    : base.basketTpMode;
+  const normalizeBasketTarget = (val: unknown): number | null => {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return Math.max(0.1, Math.min(100_000_000, Math.round(n * 100) / 100));
+  };
+  const fbBasketTarget =
+    fallback?.basketTpTarget !== undefined
+      ? normalizeBasketTarget(fallback.basketTpTarget)
+      : base.basketTpTarget;
+
   return {
     lotSize,
     slEnabled: typeof raw?.slEnabled === 'boolean' ? raw.slEnabled : fbSlEnabled,
@@ -529,6 +549,11 @@ export function normalizeBotExecutionRules(
       typeof raw?.spreadFilterEnabled === 'boolean' ? raw.spreadFilterEnabled : fbSpreadEnabled,
     maxSpreadPips:
       raw?.maxSpreadPips !== undefined ? normalizeMaxSpread(raw.maxSpreadPips) : fbMaxSpread,
+    basketTpEnabled:
+      typeof raw?.basketTpEnabled === 'boolean' ? raw.basketTpEnabled : fbBasketEnabled,
+    basketTpMode: isBasketMode(raw?.basketTpMode) ? raw!.basketTpMode : fbBasketMode,
+    basketTpTarget:
+      raw?.basketTpTarget !== undefined ? normalizeBasketTarget(raw.basketTpTarget) : fbBasketTarget,
   };
 }
 

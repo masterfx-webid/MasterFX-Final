@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -300,6 +300,13 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
 
   const [view, setView] = useState<ModalView>(initialView);
   const [activeTab, setActiveTab] = useState<MainTab>('open');
+  const [visibleOpenLimit, setVisibleOpenLimit] = useState<number>(5);
+  const [visiblePendingLimit, setVisiblePendingLimit] = useState<number>(5);
+  const [visibleClosedLimit, setVisibleClosedLimit] = useState<number>(5);
+  const overviewScrollRef = useRef<HTMLDivElement | null>(null);
+  const openSentinelRef = useRef<HTMLDivElement | null>(null);
+  const pendingSentinelRef = useRef<HTMLDivElement | null>(null);
+  const closedSentinelRef = useRef<HTMLDivElement | null>(null);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [orderSheetTab, setOrderSheetTab] = useState<OrderSheetTab>('modify');
   const [closeConfirm, setCloseConfirm] = useState<{
@@ -321,17 +328,27 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
     return () => unsub();
   }, [isOpen]);
 
-  // Sync initialView when modal opens
+  // Sync initialView when modal opens and reset list pagination to 5 items
   useEffect(() => {
     if (isOpen) {
       setView(initialView);
       setSelectedOrderId(null);
       setCloseConfirm(null);
+      setVisibleOpenLimit(5);
+      setVisiblePendingLimit(5);
+      setVisibleClosedLimit(5);
       if (initialView === 'new_order') {
         setOrderMode('market');
       }
     }
   }, [isOpen, initialView]);
+
+  // Reset visible list limit to 5 when switching tabs or trading mode
+  useEffect(() => {
+    setVisibleOpenLimit(5);
+    setVisiblePendingLimit(5);
+    setVisibleClosedLimit(5);
+  }, [activeTab, tradingMode]);
 
   // Deposit & Withdraw states
   const [depositInput, setDepositInput] = useState<string>('');
@@ -467,27 +484,140 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
             Math.abs(journalSummary.equity - journalSummary.balance) >= 0.05))));
   const isOpenPositionsSyncing = isMtConnected && (isMtOpenTradesLoading || hasInferredOpenPositions);
 
-  // Closed trades grouped by date
+  // O(N) daily realized P/L totals across all closed trades so date headers stay accurate during progressive loading
+  const closedDateTotalPnlMap = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const tr of account.closedTrades) {
+      const label = formatIndonesianDateHeader(tr.closeTime || tr.openTime);
+      totals.set(
+        label,
+        roundCurrencyAmount((totals.get(label) || 0) + (tr.realizedPnl || 0), accountCurrency)
+      );
+    }
+    return totals;
+  }, [account.closedTrades, accountCurrency]);
+
+  const displayedOpenPositions = useMemo(
+    () => account.openPositions.slice(0, visibleOpenLimit),
+    [account.openPositions, visibleOpenLimit]
+  );
+
+  const displayedPendingOrders = useMemo(
+    () => account.pendingOrders.slice(0, visiblePendingLimit),
+    [account.pendingOrders, visiblePendingLimit]
+  );
+
+  // Only group the currently visible slice of closed trades (5 initially, expanding on scroll)
   const groupedClosedTrades = useMemo(() => {
     const groups: Array<{ dateLabel: string; totalPnl: number; trades: BacktestPosition[] }> = [];
-    const map = new Map<string, { totalPnl: number; trades: BacktestPosition[] }>();
-    for (const tr of account.closedTrades) {
+    const map = new Map<string, { dateLabel: string; totalPnl: number; trades: BacktestPosition[] }>();
+    const slice = account.closedTrades.slice(0, visibleClosedLimit);
+    for (const tr of slice) {
       const label = formatIndonesianDateHeader(tr.closeTime || tr.openTime);
       let grp = map.get(label);
       if (!grp) {
-        grp = { totalPnl: 0, trades: [] };
+        grp = {
+          dateLabel: label,
+          totalPnl: closedDateTotalPnlMap.get(label) ?? 0,
+          trades: [],
+        };
         map.set(label, grp);
-        groups.push({ dateLabel: label, ...grp });
+        groups.push(grp);
       }
       grp.trades.push(tr);
-      grp.totalPnl = roundCurrencyAmount(grp.totalPnl + (tr.realizedPnl || 0), accountCurrency);
-      const idx = groups.findIndex((g) => g.dateLabel === label);
-      if (idx >= 0) {
-        groups[idx].totalPnl = grp.totalPnl;
-      }
     }
     return groups;
-  }, [account.closedTrades, accountCurrency]);
+  }, [account.closedTrades, visibleClosedLimit, closedDateTotalPnlMap]);
+
+  const hasMoreOpen = visibleOpenLimit < account.openPositions.length;
+  const hasMorePending = visiblePendingLimit < account.pendingOrders.length;
+  const hasMoreClosed = visibleClosedLimit < account.closedTrades.length;
+
+  const handleLoadMoreActiveTab = useCallback(() => {
+    if (activeTab === 'open') {
+      setVisibleOpenLimit((prev) => Math.min(prev + 10, account.openPositions.length));
+    } else if (activeTab === 'pending') {
+      setVisiblePendingLimit((prev) => Math.min(prev + 10, account.pendingOrders.length));
+    } else if (activeTab === 'closed') {
+      setVisibleClosedLimit((prev) => Math.min(prev + 10, account.closedTrades.length));
+    }
+  }, [
+    activeTab,
+    account.openPositions.length,
+    account.pendingOrders.length,
+    account.closedTrades.length,
+  ]);
+
+  // Progressive scroll loading via IntersectionObserver + scroll fallback on modal body
+  useEffect(() => {
+    if (!isOpen || view !== 'overview') return;
+    const hasMore =
+      (activeTab === 'open' && hasMoreOpen) ||
+      (activeTab === 'pending' && hasMorePending) ||
+      (activeTab === 'closed' && hasMoreClosed);
+    if (!hasMore) return;
+
+    const rootEl = overviewScrollRef.current;
+    const targetEl =
+      activeTab === 'open'
+        ? openSentinelRef.current
+        : activeTab === 'pending'
+        ? pendingSentinelRef.current
+        : closedSentinelRef.current;
+    if (!rootEl) return;
+
+    let throttled = false;
+    let timerId: number | null = null;
+    const triggerLoadMore = () => {
+      if (throttled) return;
+      throttled = true;
+      handleLoadMoreActiveTab();
+      timerId = window.setTimeout(() => {
+        throttled = false;
+      }, 150);
+    };
+
+    const observer =
+      typeof IntersectionObserver !== 'undefined' && targetEl
+        ? new IntersectionObserver(
+            (entries) => {
+              if (entries[0]?.isIntersecting) {
+                triggerLoadMore();
+              }
+            },
+            {
+              root: rootEl,
+              rootMargin: '260px',
+              threshold: 0,
+            }
+          )
+        : null;
+
+    if (observer && targetEl) {
+      observer.observe(targetEl);
+    }
+
+    const onScroll = () => {
+      if (rootEl.scrollHeight - rootEl.scrollTop - rootEl.clientHeight <= 260) {
+        triggerLoadMore();
+      }
+    };
+
+    rootEl.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      if (observer) observer.disconnect();
+      rootEl.removeEventListener('scroll', onScroll);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [
+    isOpen,
+    view,
+    activeTab,
+    hasMoreOpen,
+    hasMorePending,
+    hasMoreClosed,
+    handleLoadMoreActiveTab,
+  ]);
 
   // Backtest Performance Statistics
   const stats = useMemo(() => {
@@ -760,7 +890,10 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
             </header>
 
             {/* Scrollable Body */}
-            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-5 pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))] pb-24 sm:pb-24">
+            <div
+              ref={overviewScrollRef}
+              className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-5 pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))] pb-24 sm:pb-24"
+            >
               <div className="max-w-3xl lg:max-w-5xl mx-auto w-full space-y-3">
               {/* Dual Mode Segmented Switcher: Backtest | MetaTrader */}
               <div className="grid grid-cols-2 p-1 rounded-full fintech-capsule max-w-2xl mx-auto lg:max-w-none">
@@ -1166,7 +1299,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                     </div>
                   ) : (
                     <div className="space-y-1.5">
-                      {account.openPositions.map((pos) => {
+                      {displayedOpenPositions.map((pos) => {
                         const livePx = getBacktestLivePrice(
                           pos.symbolId,
                           currentSymbol.id,
@@ -1256,6 +1389,17 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                           </div>
                         );
                       })}
+                      {hasMoreOpen && (
+                        <div ref={openSentinelRef} className="pt-1.5 flex justify-center">
+                          <button
+                            type="button"
+                            onClick={handleLoadMoreActiveTab}
+                            className={`px-3.5 py-1.5 rounded-full border text-[11px] font-bold transition-colors cursor-pointer hover:border-[#ea580c] ${subtleBg} ${borderCol} ${textMuted}`}
+                          >
+                            Tampilkan lebih banyak ({displayedOpenPositions.length}/{account.openPositions.length})
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                     </>
@@ -1285,7 +1429,8 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                       </button>
                     </div>
                   ) : (
-                    account.pendingOrders.map((ord) => {
+                    <>
+                    {displayedPendingOrders.map((ord) => {
                       const livePx = getBacktestLivePrice(
                         ord.symbolId,
                         currentSymbol.id,
@@ -1361,7 +1506,19 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                           </div>
                         </div>
                       );
-                    })
+                    })}
+                    {hasMorePending && (
+                      <div ref={pendingSentinelRef} className="pt-1.5 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={handleLoadMoreActiveTab}
+                          className={`px-3.5 py-1.5 rounded-full border text-[11px] font-bold transition-colors cursor-pointer hover:border-[#ea580c] ${subtleBg} ${borderCol} ${textMuted}`}
+                        >
+                          Tampilkan lebih banyak ({displayedPendingOrders.length}/{account.pendingOrders.length})
+                        </button>
+                      </div>
+                    )}
+                    </>
                   )}
                 </div>
               )}
@@ -1460,6 +1617,17 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                         })}
                       </div>
                     ))
+                  )}
+                  {hasMoreClosed && groupedClosedTrades.length > 0 && (
+                    <div ref={closedSentinelRef} className="pt-1.5 pb-1 flex flex-col items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleLoadMoreActiveTab}
+                        className={`px-3.5 py-1.5 rounded-full border text-[11px] font-bold transition-colors cursor-pointer hover:border-[#ea580c] ${subtleBg} ${borderCol} ${textMuted}`}
+                      >
+                        Tampilkan lebih banyak ({Math.min(visibleClosedLimit, account.closedTrades.length)}/{account.closedTrades.length})
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

@@ -486,7 +486,7 @@ class AutoSignalService {
       Array.isArray(tfs) && tfs.length > 0 ? [...new Set(tfs)].sort((a, b) => a - b).join(',') : 'all';
     const symPart = getStrategySymbolId(cfg, key);
     const botRules = getStrategyBotRules(cfg, key);
-    const rulesPart = `br:${botRules.newsFilterEnabled ? 1 : 0}:${botRules.newsImpactScope}:${botRules.newsBeforeMinutes}:${botRules.newsAfterMinutes}:${botRules.hmrFilterEnabled ? 1 : 0}:${botRules.hmrGuardMode}:${botRules.spreadFilterEnabled ? 1 : 0}:${botRules.maxSpreadPips ?? 'auto'}`;
+    const rulesPart = `br:${botRules.newsFilterEnabled ? 1 : 0}:${botRules.newsImpactScope}:${botRules.newsBeforeMinutes}:${botRules.newsAfterMinutes}:${botRules.hmrFilterEnabled ? 1 : 0}:${botRules.hmrGuardMode}:${botRules.spreadFilterEnabled ? 1 : 0}:${botRules.maxSpreadPips ?? 'auto'}:bt:${botRules.basketTpEnabled ? 1 : 0}:${botRules.basketTpMode}:${botRules.basketTpTarget ?? 'auto'}`;
     let corePart = '';
     switch (key) {
       case 'bbma': {

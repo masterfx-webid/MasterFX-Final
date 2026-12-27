@@ -12,6 +12,7 @@ import {
   AutoSignalItem,
   AutoSignalSlTpConfig,
   AutoSignalStats,
+  BasketTakeProfitMode,
   DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES,
   DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS,
   DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG,
@@ -63,8 +64,18 @@ import {
   isBrokerTradeConsistentWithSignal,
   isRecordScopedToSignalAndAccount,
   matchesBotOrderComment,
+  parseBotOrderComment,
 } from '../services/botOrderMatcher';
 import { getInstitutionalSpreadBaseline } from '../services/institutionalRobotGuard';
+import {
+  BasketTradeInput,
+  evaluateBasketTakeProfit,
+  formatBasketTargetLabel,
+  formatBasketValue,
+  getBasketCurrencyLabel,
+  getBasketPresetsForMode,
+  getDefaultBasketTarget,
+} from '../services/basketTakeProfit';
 import { marketPriceService, MarketTicker } from '../services/marketPriceService';
 import { idleScheduler } from '../utils/idleScheduler';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
@@ -584,6 +595,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     const r = getStrategyBotRules(snapshot.indicatorConfig, 'bbma', mtSnapshot.config);
     return r.maxSpreadPips && r.maxSpreadPips > 0 ? String(r.maxSpreadPips) : '';
   });
+  const [basketTpDraft, setBasketTpDraft] = useState<string>(() => {
+    const r = getStrategyBotRules(snapshot.indicatorConfig, 'bbma', mtSnapshot.config);
+    return r.basketTpTarget && r.basketTpTarget > 0 ? String(r.basketTpTarget) : '';
+  });
 
   const rootContainerRef = React.useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
@@ -617,7 +632,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const indicatorRescanTimerRef = React.useRef<number | null>(null);
   const indicatorNeedsRescanRef = React.useRef<boolean>(false);
   const focusedFieldRef = React.useRef<
-    Record<'sl' | 'tp1' | 'tp2' | 'tp3' | 'bePct' | 'beTrigPips' | 'beOffset' | 'maxSpread', boolean>
+    Record<
+      'sl' | 'tp1' | 'tp2' | 'tp3' | 'bePct' | 'beTrigPips' | 'beOffset' | 'maxSpread' | 'basketTp',
+      boolean
+    >
   >({
     sl: false,
     tp1: false,
@@ -627,6 +645,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     beTrigPips: false,
     beOffset: false,
     maxSpread: false,
+    basketTp: false,
   });
   const draftsRef = React.useRef<
     Record<'sl' | 'tp1' | 'tp2' | 'tp3' | 'bePct' | 'beTrigPips' | 'beOffset', string>
@@ -930,6 +949,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         beTrigPips: false,
         beOffset: false,
         maxSpread: false,
+        basketTp: false,
       };
     }
 
@@ -971,7 +991,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           : '';
       setMaxSpreadDraft((prev) => (prev === nextSpreadStr ? prev : nextSpreadStr));
     }
-  }, [editingIndicator, editingStrategySlTp, editingStrategyBotRules.maxSpreadPips, screen]);
+    if (switchedContext || !focusedFieldRef.current.basketTp) {
+      const nextBasketStr =
+        editingStrategyBotRules.basketTpTarget && editingStrategyBotRules.basketTpTarget > 0
+          ? String(editingStrategyBotRules.basketTpTarget)
+          : '';
+      setBasketTpDraft((prev) => (prev === nextBasketStr ? prev : nextBasketStr));
+    }
+  }, [
+    editingIndicator,
+    editingStrategySlTp,
+    editingStrategyBotRules.maxSpreadPips,
+    editingStrategyBotRules.basketTpTarget,
+    screen,
+  ]);
 
   useEffect(() => {
     if (!isActive || screen !== 'main') return;
@@ -3963,14 +3996,71 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       stratBotRules.hmrFilterEnabled !== defRules.hmrFilterEnabled ||
       stratBotRules.hmrGuardMode !== defRules.hmrGuardMode ||
       stratBotRules.spreadFilterEnabled !== defRules.spreadFilterEnabled ||
-      stratBotRules.maxSpreadPips !== defRules.maxSpreadPips;
+      stratBotRules.maxSpreadPips !== defRules.maxSpreadPips ||
+      stratBotRules.basketTpEnabled !== defRules.basketTpEnabled ||
+      stratBotRules.basketTpMode !== defRules.basketTpMode ||
+      stratBotRules.basketTpTarget !== defRules.basketTpTarget;
 
     const newsMinuteOptions = [5, 10, 15, 30, 45, 60, 90, 120];
     const spreadPresets = [2.0, 3.5, 5.0, 8.0];
+    const brokerCurrency = getBasketCurrencyLabel(mtSummary?.currency || 'USD');
+    const brokerBalance = Number(mtSummary?.balance || 0);
+    const basketMode: BasketTakeProfitMode = stratBotRules.basketTpMode || 'currency';
+    const basketPresets = getBasketPresetsForMode(basketMode, brokerCurrency);
+    const activeBasketTarget =
+      stratBotRules.basketTpTarget && stratBotRules.basketTpTarget > 0
+        ? stratBotRules.basketTpTarget
+        : getDefaultBasketTarget(basketMode, brokerCurrency);
+    const basketTradeInputs: BasketTradeInput[] = mtOpenTrades
+      .filter((t) => {
+        const sideRaw = String(t.type || '').trim().toUpperCase();
+        if (sideRaw !== 'BUY' && sideRaw !== 'SELL') return false;
+        const parsed = parseBotOrderComment(t.comment);
+        if (parsed?.indicatorKey) return parsed.indicatorKey === indicatorKey;
+        const matchedRec = combinedAutoRecords.find(
+          (r) =>
+            r.ticket !== undefined &&
+            String(r.ticket) === String(t.ticket) &&
+            !r.manual
+        );
+        return matchedRec?.primaryIndicator === indicatorKey;
+      })
+      .map((t) => {
+        const sideRaw = String(t.type || '').trim().toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+        const q = liveMtQuotes[t.symbol];
+        const symMeta =
+          mtSession && brokerAccountSymbols.length > 0
+            ? findAnySymbol(t.symbol, brokerAccountSymbols)
+            : undefined;
+        const closePx = sideRaw === 'BUY' ? q?.bid || q?.ask || 0 : q?.ask || q?.bid || 0;
+        return {
+          ticket: t.ticket,
+          symbol: t.symbol,
+          side: sideRaw,
+          openPrice: t.openPrice,
+          currentClosePrice: closePx > 0 ? closePx : undefined,
+          decimals: symMeta?.decimals,
+          pipSize: symMeta?.pipSize,
+          netProfit:
+            typeof t.netProfit === 'number' && Number.isFinite(t.netProfit)
+              ? t.netProfit
+              : typeof t.profit === 'number' && Number.isFinite(t.profit)
+                ? t.profit
+                : undefined,
+        };
+      });
+    const basketEval = evaluateBasketTakeProfit({
+      mode: basketMode,
+      target: activeBasketTarget,
+      trades: basketTradeInputs,
+      accountBalance: brokerBalance,
+      currency: brokerCurrency,
+    });
     const activeGuardsList = [
       stratBotRules.newsFilterEnabled ? 'News' : null,
       stratBotRules.hmrFilterEnabled ? 'HMR' : null,
       stratBotRules.spreadFilterEnabled ? 'Spread' : null,
+      stratBotRules.basketTpEnabled ? 'Basket TP' : null,
     ].filter((x): x is string => x !== null);
 
     return (
@@ -4368,6 +4458,177 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Auto Basket Take Profit */}
+            <div className="flex flex-col">
+              {renderSettingSwitchRow({
+                id: `chk_strategy_basket_tp_${indicatorKey}`,
+                label: 'Auto Basket TP',
+                description:
+                  'Tutup semua posisi BUY & SELL robot sekaligus saat akumulasi profit mencapai target.',
+                badge: stratBotRules.basketTpEnabled
+                  ? `Target ${formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency)}`
+                  : undefined,
+                badgeTone: stratBotRules.basketTpEnabled
+                  ? basketEval.orderCount > 0 && basketEval.currentValue >= 0
+                    ? 'green'
+                    : 'amber'
+                  : 'neutral',
+                checked: stratBotRules.basketTpEnabled,
+                onChange: (checked) =>
+                  updateStrategyBotRules(indicatorKey, {
+                    basketTpEnabled: checked,
+                    ...(checked && (!stratBotRules.basketTpTarget || stratBotRules.basketTpTarget <= 0)
+                      ? { basketTpTarget: getDefaultBasketTarget(basketMode, brokerCurrency) }
+                      : {}),
+                  }),
+              })}
+
+              {stratBotRules.basketTpEnabled && (
+                <div className="rounded-xl border border-[#f0f0f0] dark:border-[#2a2e39] bg-[#f5f5f5]/80 dark:bg-[#1e222d] p-3 mb-2.5 space-y-2.5">
+                  {/* Mode Selector: Currency / Pips / % Balance */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'currency' as BasketTakeProfitMode, label: brokerCurrency },
+                        { id: 'pips' as BasketTakeProfitMode, label: 'Pips' },
+                        { id: 'percent' as BasketTakeProfitMode, label: '% Saldo' },
+                      ]
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          const nextDef = getDefaultBasketTarget(m.id, brokerCurrency);
+                          setBasketTpDraft(String(nextDef));
+                          updateStrategyBotRules(indicatorKey, {
+                            basketTpMode: m.id,
+                            basketTpTarget: nextDef,
+                          });
+                        }}
+                        className={`h-9 px-2 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors ${
+                          basketMode === m.id
+                            ? BTN_ACTIVE_FINTECH
+                            : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Quick Presets */}
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {basketPresets.map((preset) => {
+                      const selected =
+                        Math.abs(activeBasketTarget - preset.value) < 0.01;
+                      return (
+                        <button
+                          key={preset.value}
+                          type="button"
+                          onClick={() => {
+                            setBasketTpDraft(String(preset.value));
+                            updateStrategyBotRules(indicatorKey, {
+                              basketTpTarget: preset.value,
+                            });
+                          }}
+                          className={`h-8 px-1 rounded-lg border text-[10.5px] font-mono-num font-bold flex items-center justify-center text-center whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
+                            selected
+                              ? BTN_ACTIVE_FINTECH
+                              : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Custom Target Input */}
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                      <span className="text-[11.5px] font-sans font-semibold text-[#1e222d] dark:text-[#e5e5e5]">
+                        Target Basket
+                      </span>
+                      <span className="text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
+                        {basketMode === 'currency'
+                          ? `Sesuai mata uang akun broker (${brokerCurrency}).`
+                          : basketMode === 'pips'
+                            ? 'Total akumulasi pips semua pair terbuka.'
+                            : brokerBalance > 0
+                              ? `Setara ${formatBasketValue('currency', (brokerBalance * activeBasketTarget) / 100, brokerCurrency)} dari saldo.`
+                              : 'Dihitung dari persentase saldo broker.'}
+                      </span>
+                    </div>
+                    <div className="relative w-32 shrink-0">
+                      <input
+                        id={`input_basket_tp_${indicatorKey}`}
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        data-form-type="other"
+                        data-lpignore="true"
+                        value={basketTpDraft}
+                        placeholder={String(getDefaultBasketTarget(basketMode, brokerCurrency))}
+                        onFocus={() => {
+                          focusedFieldRef.current.basketTp = true;
+                        }}
+                        onChange={(e) => {
+                          setBasketTpDraft(sanitizePipTextInput(e.target.value));
+                        }}
+                        onBlur={() => {
+                          focusedFieldRef.current.basketTp = false;
+                          const parsed = parsePipDraft(basketTpDraft);
+                          const clamped =
+                            parsed && parsed > 0
+                              ? Math.max(0.1, Math.min(100_000_000, Math.round(parsed * 100) / 100))
+                              : getDefaultBasketTarget(basketMode, brokerCurrency);
+                          setBasketTpDraft(String(clamped));
+                          updateStrategyBotRules(indicatorKey, { basketTpTarget: clamped });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') e.currentTarget.blur();
+                        }}
+                        className="w-full h-9 pl-2.5 pr-11 rounded-lg fintech-input text-[11px] font-mono-num font-bold tabular-nums outline-none text-[#1e222d] dark:text-[#e5e5e5] placeholder:text-[#737373] focus:border-[#ea580c] select-text"
+                      />
+                      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                        {basketMode === 'pips' ? 'pips' : basketMode === 'percent' ? '%' : brokerCurrency}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Live Basket Status */}
+                  <div className="rounded-lg border border-[#f0f0f0] dark:border-[#2a2e39] bg-white/75 dark:bg-[#131722]/75 px-2.5 py-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num tabular-nums">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] font-semibold">
+                        Aktif: {basketEval.orderCount} ({basketEval.buyCount}B / {basketEval.sellCount}S)
+                      </span>
+                      <span
+                        className={`font-black ${
+                          basketEval.currentValue > 0
+                            ? 'text-[#059669] dark:text-[#34d399]'
+                            : basketEval.currentValue < 0
+                              ? 'text-[#f23645]'
+                              : 'text-[#525252] dark:text-[#e5e5e5]'
+                        }`}
+                      >
+                        {formatBasketValue(basketMode, basketEval.currentValue, brokerCurrency, true)} /{' '}
+                        {formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#ea580c] transition-all duration-300"
+                        style={{ width: `${basketEval.progressPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </section>
       </>
@@ -4448,6 +4709,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 ? stratBotRules.maxSpreadPips
                   ? `Spread ≤${stratBotRules.maxSpreadPips}p`
                   : 'Spread'
+                : null,
+              stratBotRules.basketTpEnabled
+                ? `Basket ${formatBasketTargetLabel(
+                    stratBotRules.basketTpMode,
+                    stratBotRules.basketTpTarget,
+                    mtSummary?.currency || 'USD'
+                  )}`
                 : null,
             ].filter(Boolean);
             compactConfigLine +=
@@ -6724,6 +6992,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         bePct: false,
                         beTrigPips: false,
                         beOffset: false,
+                        maxSpread: false,
+                        basketTp: false,
                       };
                       setIsResettingIndicator(true);
                       setTimeout(() => setIsResettingIndicator(false), 450);

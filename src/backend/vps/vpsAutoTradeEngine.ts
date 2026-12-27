@@ -38,6 +38,12 @@ import {
   evaluateInstitutionalEntryGuard,
   evaluateInstitutionalNewsFilter,
 } from '../../services/institutionalRobotGuard';
+import {
+  BasketTradeInput,
+  evaluateBasketTakeProfit,
+  formatBasketTargetLabel,
+  formatBasketValue,
+} from '../../services/basketTakeProfit';
 import { handleEvents } from '../routes/events';
 import {
   findActiveJournalSession,
@@ -219,6 +225,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
   >();
   private newsCloseCooldown = new Map<string, number>();
   private oppositeCloseCooldown = new Map<string, number>();
+  private basketCloseCooldown = new Map<string, number>();
   private economicEventsCache: { events: EconomicEvent[]; fetchedAtMs: number } = {
     events: [],
     fetchedAtMs: 0,
@@ -2496,6 +2503,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const signals = this.storage.getUserSignals(uid);
       const byId = new Map<string, AutoSignalItem>(signals.map((s) => [s.id, s]));
       await this.reconcileOppositeOpenTrades(uid, this.storage.getUserState(uid), rt, byId);
+      await this.autoCloseOpenTradesOnBasketTp(uid, this.storage.getUserState(uid), rt, byId);
       await this.autoCloseOpenTradesOnNews(uid, this.storage.getUserState(uid), rt, byId);
       await this.reconcileOpenTradesSlTp(uid, this.storage.getUserState(uid), rt, byId);
     } catch {
@@ -3129,6 +3137,128 @@ export class VpsAutoTradeEngine extends EventEmitter {
     }
   }
 
+  private async autoCloseOpenTradesOnBasketTp(
+    uid: string,
+    userState: PersistedUserState,
+    rt: MtUserRuntime,
+    signalsById: Map<string, AutoSignalItem>
+  ): Promise<void> {
+    if (!rt.mtSessionId || rt.mtIsInvestor || !rt.mtOpenTradesVerified || rt.mtOpenTrades.length === 0) {
+      return;
+    }
+    if (!userState.autoTradeConfig.enabled) return;
+
+    const strategyKeys: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
+    const activeStrategies = strategyKeys.filter((k) => {
+      const r = getStrategyBotRules(userState.indicatorConfig, k, userState.autoTradeConfig);
+      return r.basketTpEnabled;
+    });
+    if (activeStrategies.length === 0) return;
+
+    const groups = new Map<
+      AutoSignalIndicatorKey,
+      {
+        trades: MtOpenTradeSnapshot[];
+        inputs: BasketTradeInput[];
+      }
+    >();
+
+    for (const openTrade of rt.mtOpenTrades) {
+      if (!openTrade || openTrade.ticket === undefined) continue;
+      const sideRaw = String(openTrade.type || '').trim().toUpperCase();
+      if (sideRaw !== 'BUY' && sideRaw !== 'SELL') continue;
+      const ownership = this.resolveOpenTradeOwnership(openTrade, userState.records, signalsById);
+      if (!ownership) continue;
+      const key = ownership.indicatorKey;
+      const stratBotRules = getStrategyBotRules(
+        userState.indicatorConfig,
+        key,
+        userState.autoTradeConfig
+      );
+      if (!stratBotRules.basketTpEnabled) continue;
+
+      const sym = String(openTrade.symbol || ownership.record?.brokerSymbol || '').trim();
+      const brokerMeta = this.getBrokerSymbolMetaForUser(uid, sym);
+      const sig = ownership.signal;
+      const mdQuote = sym ? this.marketData.getBrokerBidAsk(uid, sym, 20_000) : null;
+      const cachedQuote = sym ? this.brokerQuoteCache.get(`${uid}::${sym}`) : undefined;
+      const freshCached =
+        cachedQuote && Date.now() - cachedQuote.updatedAtMs <= 20_000 ? cachedQuote : null;
+      const bid = mdQuote?.bid || freshCached?.bid || 0;
+      const ask = mdQuote?.ask || freshCached?.ask || 0;
+      const closePx = sideRaw === 'BUY' ? bid || ask : ask || bid;
+
+      let bucket = groups.get(key);
+      if (!bucket) {
+        bucket = { trades: [], inputs: [] };
+        groups.set(key, bucket);
+      }
+      bucket.trades.push(openTrade);
+      bucket.inputs.push({
+        ticket: openTrade.ticket,
+        symbol: sym || sig?.symbolCode || '',
+        side: sideRaw,
+        openPrice: openTrade.openPrice,
+        currentClosePrice: closePx > 0 ? closePx : undefined,
+        decimals:
+          typeof brokerMeta?.digits === 'number' && Number.isFinite(brokerMeta.digits)
+            ? brokerMeta.digits
+            : sig?.decimals,
+        pipSize:
+          typeof brokerMeta?.pipSize === 'number' && Number.isFinite(brokerMeta.pipSize) && brokerMeta.pipSize > 0
+            ? brokerMeta.pipSize
+            : sig?.pipSize,
+        netProfit: typeof openTrade.profit === 'number' ? openTrade.profit : undefined,
+      });
+    }
+
+    const currency = rt.mtLastSummary?.currency || 'USD';
+    const balance = Number(rt.mtLastSummary?.balance || 0);
+    const nowMs = Date.now();
+
+    for (const [indKey, bucket] of groups.entries()) {
+      if (bucket.trades.length === 0) continue;
+      const latestState = this.storage.getUserState(uid);
+      if (!latestState.autoTradeConfig.enabled) break;
+      const stratBotRules = getStrategyBotRules(
+        latestState.indicatorConfig,
+        indKey,
+        latestState.autoTradeConfig
+      );
+      if (!stratBotRules.basketTpEnabled) continue;
+
+      const evalRes = evaluateBasketTakeProfit({
+        mode: stratBotRules.basketTpMode,
+        target: stratBotRules.basketTpTarget,
+        trades: bucket.inputs,
+        accountBalance: balance,
+        currency,
+      });
+      if (!evalRes.reached) continue;
+
+      const cdKey = `${uid}::${indKey}`;
+      const lastTry = this.basketCloseCooldown.get(cdKey) ?? 0;
+      if (nowMs - lastTry < 5_000) continue;
+      this.basketCloseCooldown.set(cdKey, nowMs);
+
+      const curLabel = formatBasketValue(evalRes.mode, evalRes.currentValue, currency, true);
+      const tgtLabel = formatBasketTargetLabel(evalRes.mode, evalRes.targetValue, currency);
+      const reasonNote = `Auto Basket TP ${indKey.toUpperCase()} tercapai (${curLabel} / ${tgtLabel}, ${evalRes.orderCount} posisi)`;
+      this.storage.addLog('info', reasonNote, uid);
+
+      for (const trade of [...bucket.trades]) {
+        if (!this.storage.getUserState(uid).autoTradeConfig.enabled) break;
+        await this.closeMtTicket(
+          uid,
+          this.storage.getUserState(uid),
+          rt,
+          trade.ticket,
+          reasonNote
+        );
+      }
+    }
+  }
+
   public async processSignalsForUser(rawUserId: string, signals: AutoSignalItem[]): Promise<void> {
     const uid = sanitizeVpsUserId(rawUserId);
     if (this.busyUsers.has(uid)) {
@@ -3182,6 +3312,9 @@ export class VpsAutoTradeEngine extends EventEmitter {
 
       // 1a. Auto-Close open positions whose signal ended due to opposite_signal or that conflict opposite-side within the same strategy
       await this.reconcileOppositeOpenTrades(uid, this.storage.getUserState(uid), rt, byId);
+
+      // 1a-ii. Auto Basket Take Profit: close all BUY & SELL robot orders once accumulated profit reaches target
+      await this.autoCloseOpenTradesOnBasketTp(uid, this.storage.getUserState(uid), rt, byId);
 
       // 1b. Auto-Close running bot orders when strategy News Filter enters an active news window
       await this.autoCloseOpenTradesOnNews(uid, this.storage.getUserState(uid), rt, byId);
