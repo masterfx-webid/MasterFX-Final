@@ -2290,7 +2290,13 @@ export class VpsStorage {
       low.includes('investor') ||
       low.includes('read-only') ||
       low.includes('dibatalkan secara manual') ||
-      low.includes('dilewati:')
+      low.includes('dilewati:') ||
+      low.includes('terhenti saat restart') ||
+      low.includes('timeout') ||
+      low.includes('timed out') ||
+      low.includes('network error') ||
+      low.includes('fetch failed') ||
+      low.includes('tidak pasti')
     );
   }
 

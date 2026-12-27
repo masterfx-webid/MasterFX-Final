@@ -1211,7 +1211,60 @@ class MtAutoTradeService {
         return { success: false, error: 'Robot Auto-Trade dinonaktifkan sebelum order dikirim.' };
       }
 
+      // Hard live-broker deduplication guard for auto-orders (prevents duplicating MFX_ or MFXVPS_ trades)
+      if (!isManual) {
+        const sigCanon = resolveCanonicalSymbolCode(sig.symbolCode);
+        const sigTf = String(sig.timeframeLabel || '').trim().toUpperCase();
+        const existingOpen = journalService.getLatestOpenTrades().find((t) => {
+          if (String(t.type || '').trim().toUpperCase() !== sig.side) return false;
+          const tComment = String(t.comment || '').trim();
+          if (
+            tComment &&
+            matchesBotOrderComment(tComment, sig) &&
+            isBrokerTradeConsistentWithSignal(t, sig)
+          ) {
+            return true;
+          }
+          if (tComment && isBotOrderComment(tComment)) {
+            const parsed = parseBotOrderComment(tComment);
+            const tradeCanon = resolveCanonicalSymbolCode(t.symbol || '');
+            const sameCanon = Boolean(sigCanon && tradeCanon && sigCanon === tradeCanon);
+            const sameTf = Boolean(parsed?.timeframeLabel && sigTf && parsed.timeframeLabel === sigTf);
+            const sameInd = !parsed?.indicatorKey || parsed.indicatorKey === sig.primaryIndicator;
+            return sameCanon && sameTf && sameInd;
+          }
+          return false;
+        });
+        if (existingOpen && existingOpen.ticket !== undefined) {
+          this.recordOutcome({
+            signalId: sig.id,
+            accountNumber: session.accountNumber,
+            platform: session.platform,
+            primaryIndicator: sig.primaryIndicator,
+            indicators: sig.indicators,
+            comment: existingOpen.comment || buildBotOrderComment(sig, 'client'),
+            symbolCode: sig.symbolCode,
+            brokerSymbol: existingOpen.symbol || brokerSym,
+            side: sig.side,
+            timeframeLabel: sig.timeframeLabel,
+            lots: Number(existingOpen.lots || stratBotRules.lotSize),
+            ticket: existingOpen.ticket,
+            entryPrice: existingOpen.openPrice && existingOpen.openPrice > 0 ? existingOpen.openPrice : livePx,
+            stopLoss: existingOpen.stopLoss && existingOpen.stopLoss > 0 ? existingOpen.stopLoss : null,
+            takeProfit: existingOpen.takeProfit && existingOpen.takeProfit > 0 ? existingOpen.takeProfit : null,
+            status: 'ordered',
+            note: `Disinkronkan dari posisi aktif broker (#${existingOpen.ticket}) — duplikat dicegah`,
+            createdAtMs: Date.now(),
+            manual: false,
+          });
+          return { success: true, ticket: existingOpen.ticket };
+        }
+      }
+
       const cleanComment = buildBotOrderComment(sig, 'client');
+      let appliedSl = stopLoss;
+      let appliedTp = takeProfit;
+      let needsProtectionRetry = false;
       let res = await journalService.sendOrder({
         symbol: brokerSym,
         operation: sig.side,
@@ -1223,7 +1276,7 @@ class MtAutoTradeService {
         comment: cleanComment,
       });
 
-      // ECN Market Execution fallback: open market order first, then apply SL & TP via OrderModify
+      // ECN Market Execution fallback: open market order first, then apply SL & TP via OrderModify with retries
       if (
         !res.success &&
         (stopLoss > 0 || takeProfit > 0) &&
@@ -1240,12 +1293,66 @@ class MtAutoTradeService {
         });
         if (rawOrderRes.success && rawOrderRes.ticket !== undefined) {
           res = rawOrderRes;
-          await journalService.modifyOrder({
-            ticket: rawOrderRes.ticket,
-            symbol: rawOrderRes.symbol || brokerSym,
-            stopLoss: stopLoss > 0 ? stopLoss : 0,
-            takeProfit: takeProfit > 0 ? takeProfit : 0,
-          });
+          const fillPx =
+            rawOrderRes.price && Number(rawOrderRes.price) > 0 ? Number(rawOrderRes.price) : livePx;
+          let targetSl =
+            stopLoss > 0 && fillPx > 0 && sig.customSlPips && sig.customSlPips > 0
+              ? roundPriceDecimals(Math.max(minPrice, fillPx - dir * sig.customSlPips * pipUnit), sig.decimals)
+              : stopLoss;
+          let targetTp =
+            takeProfit > 0 && fillPx > 0 && activeCustomTpPips && activeCustomTpPips > 0
+              ? roundPriceDecimals(Math.max(minPrice, fillPx + dir * activeCustomTpPips * pipUnit), sig.decimals)
+              : takeProfit;
+          const isBuySide = sig.side === 'BUY';
+          const modSym = rawOrderRes.symbol || brokerSym;
+          let modOk = false;
+          const retryDelays = [0, 350, 750, 1200];
+          for (let attempt = 0; attempt < retryDelays.length; attempt++) {
+            if (retryDelays[attempt] > 0) {
+              await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+              const qList = await journalService.fetchQuotes([modSym, sig.symbolCode]).catch(() => []);
+              const q = qList.find((item) => item.symbol === modSym) || journalService.getLiveQuotes()[modSym];
+              const closingPx = isBuySide ? q?.bid || fillPx : q?.ask || fillPx;
+              const spread =
+                q && q.bid > 0 && q.ask > q.bid ? q.ask - q.bid : pipUnit * 0.5;
+              const safeDist = Math.max(spread * 1.25, pipUnit * (0.5 + attempt * 0.75));
+              if (closingPx > 0) {
+                if (targetSl > 0 && (isBuySide ? targetSl >= closingPx - safeDist : targetSl <= closingPx + safeDist)) {
+                  targetSl = roundPriceDecimals(
+                    isBuySide ? Math.max(minPrice, closingPx - safeDist) : closingPx + safeDist,
+                    sig.decimals
+                  );
+                }
+                if (targetTp > 0 && (isBuySide ? targetTp <= closingPx + safeDist : targetTp >= closingPx - safeDist)) {
+                  targetTp = roundPriceDecimals(
+                    isBuySide ? closingPx + safeDist : Math.max(minPrice, closingPx - safeDist),
+                    sig.decimals
+                  );
+                }
+              }
+            }
+            const modRes = await journalService.modifyOrder({
+              ticket: rawOrderRes.ticket,
+              symbol: modSym,
+              stopLoss: targetSl > 0 ? targetSl : 0,
+              takeProfit: targetTp > 0 ? targetTp : 0,
+            });
+            if (modRes.success) {
+              modOk = true;
+              appliedSl = targetSl;
+              appliedTp = targetTp;
+              break;
+            }
+          }
+          if (!modOk) {
+            appliedSl = 0;
+            appliedTp = 0;
+            needsProtectionRetry = true;
+            this.emitNotification(
+              `Peringatan: #${rawOrderRes.ticket} (${modSym}) terbuka tanpa SL/TP — mencoba pasang proteksi ulang`,
+              'loss'
+            );
+          }
         } else if (!rawOrderRes.success) {
           res = rawOrderRes;
         }
@@ -1283,8 +1390,8 @@ class MtAutoTradeService {
           : undefined;
       const execPx = res.price && res.price > 0 ? res.price : livePx;
       const execSym = res.symbol || brokerSym;
-      const slLabel = stopLoss > 0 ? `SL ${stopLoss.toFixed(sig.decimals)}` : 'SL Off';
-      const tpLabel = takeProfit > 0 ? `TP ${takeProfit.toFixed(sig.decimals)}` : 'TP Off';
+      const slLabel = appliedSl > 0 ? `SL ${appliedSl.toFixed(sig.decimals)}` : 'SL Off';
+      const tpLabel = appliedTp > 0 ? `TP ${appliedTp.toFixed(sig.decimals)}` : 'TP Off';
 
       this.recordOutcome({
         signalId: sig.id,
@@ -1300,10 +1407,12 @@ class MtAutoTradeService {
         lots: stratBotRules.lotSize,
         ticket: confirmedTicket,
         entryPrice: execPx,
-        stopLoss: stopLoss > 0 ? stopLoss : null,
-        takeProfit: takeProfit > 0 ? takeProfit : null,
+        stopLoss: appliedSl > 0 ? appliedSl : null,
+        takeProfit: appliedTp > 0 ? appliedTp : null,
         status: 'ordered',
-        note: `${isManual ? 'Order Manual' : 'Auto-Order'} · ${slLabel} · ${tpLabel}`,
+        note: needsProtectionRetry
+          ? `${isManual ? 'Order Manual' : 'Auto-Order'} · Menunggu pemasangan SL/TP ulang`
+          : `${isManual ? 'Order Manual' : 'Auto-Order'} · ${slLabel} · ${tpLabel}`,
         createdAtMs: Date.now(),
         manual: isManual,
       });
@@ -1950,7 +2059,7 @@ class MtAutoTradeService {
 
       const activeAccountSetupKeys = new Set<string>();
       for (const rec of this.getRecordsList()) {
-        if (rec.status !== 'ordered' && rec.status !== 'pending') continue;
+        if (rec.status !== 'ordered' && rec.status !== 'pending' && rec.status !== 'closed') continue;
         if (String(rec.accountNumber || '').trim() !== activeAcc) continue;
         if (rec.platform && rec.platform !== activePlat) continue;
         const matchedSig = signalsById.get(rec.signalId);
@@ -1973,7 +2082,13 @@ class MtAutoTradeService {
             if (existing.status !== 'failed' && !isLegacyHoldSkip) return false;
             if (!isLegacyHoldSkip) {
               const errLow = String(existing.note || '').toLowerCase();
-              if (errLow.includes('investor') || errLow.includes('read-only')) return false;
+              if (
+                errLow.includes('investor') ||
+                errLow.includes('read-only') ||
+                /timeout|timed out|network|fetch failed|econnreset|aborted|502|503|504/i.test(errLow)
+              ) {
+                return false;
+              }
               const retryKey = `${activeAcc}::${sig.id}`;
               const attempts = this.retryAttemptCounts.get(retryKey) ?? 1;
               if (attempts >= 3 || nowMs - existing.createdAtMs < 20_000) return false;

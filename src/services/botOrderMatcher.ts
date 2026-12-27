@@ -301,8 +301,20 @@ export function isRecordScopedToSignalAndAccount(
     return false;
   }
 
+  const hasVerifiedBotCommentForSig = Boolean(
+    rec.comment && parseBotOrderComment(rec.comment) && matchesBotOrderComment(rec.comment, sig)
+  );
   if (!doesRecordSymbolMatchSignal(rec, sig)) {
-    return false;
+    const sigCanon = resolveCanonicalSymbolCode(sig.symbolCode);
+    const recCanon = resolveCanonicalSymbolCode(rec.brokerSymbol || rec.symbolCode);
+    if (
+      !hasVerifiedBotCommentForSig ||
+      !sigCanon ||
+      !recCanon ||
+      sigCanon !== recCanon
+    ) {
+      return false;
+    }
   }
 
   if (rec.side !== sig.side) return false;

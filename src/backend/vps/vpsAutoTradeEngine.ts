@@ -1708,6 +1708,77 @@ export class VpsAutoTradeEngine extends EventEmitter {
     return roundPriceDecimals(sig.slPrice, sig.decimals);
   }
 
+  private findMatchingLiveBrokerOrder(
+    rt: MtUserRuntime,
+    sig: AutoSignalItem
+  ): MtOpenTradeSnapshot | null {
+    if (!rt.mtOpenTrades || rt.mtOpenTrades.length === 0) return null;
+    const sigCanon = resolveCanonicalSymbolCode(sig.symbolCode);
+    const sigTf = String(sig.timeframeLabel || '').trim().toUpperCase();
+    for (const t of rt.mtOpenTrades) {
+      if (!t || t.ticket === undefined) continue;
+      if (String(t.type || '').trim().toUpperCase() !== sig.side) continue;
+      const comment = String(t.comment || '').trim();
+      if (
+        comment &&
+        matchesBotOrderComment(comment, sig) &&
+        isBrokerTradeConsistentWithSignal(t as JournalTrade, sig)
+      ) {
+        return t;
+      }
+      // Also prevent duplicate same-direction bot order on the exact same canonical symbol + TF + strategy
+      // (protects against confirmCandleTime shifts on rescan or MFX_ vs MFXVPS_ races).
+      if (comment && isBotOrderComment(comment)) {
+        const parsed = parseBotOrderComment(comment);
+        const tradeCanon = resolveCanonicalSymbolCode(t.symbol || '');
+        const sameCanon = Boolean(sigCanon && tradeCanon && sigCanon === tradeCanon);
+        const sameTf = Boolean(parsed?.timeframeLabel && sigTf && parsed.timeframeLabel === sigTf);
+        const sameInd = !parsed?.indicatorKey || parsed.indicatorKey === sig.primaryIndicator;
+        if (sameCanon && sameTf && sameInd) {
+          return t;
+        }
+      }
+    }
+    return null;
+  }
+
+  private async verifyAmbiguousSendOnBroker(
+    rt: MtUserRuntime,
+    uid: string,
+    userState: PersistedUserState,
+    sig: AutoSignalItem,
+    brokerSym: string,
+    sentAfterMs: number
+  ): Promise<MtOpenTradeSnapshot | null> {
+    if (!rt.mtSessionId) return null;
+    try {
+      const liveRes = await this.journalCall(
+        `/api/journal/live?sessionId=${encodeURIComponent(rt.mtSessionId)}`,
+        'GET'
+      ).catch(() => null);
+      if (liveRes?.success && liveRes.openTradesOk && Array.isArray(liveRes.openTrades)) {
+        const norm = this.normalizeOpenTrades(liveRes.openTrades);
+        this.inspectLiveOpenTradesDiff(uid, userState, rt, norm);
+        const exact = this.findMatchingLiveBrokerOrder(rt, sig);
+        if (exact) return exact;
+        const targetCanon = resolveCanonicalSymbolCode(brokerSym || sig.symbolCode);
+        const recentSameSide = norm.find((t) => {
+          if (String(t.type || '').toUpperCase() !== sig.side) return false;
+          if (resolveCanonicalSymbolCode(t.symbol || '') !== targetCanon) return false;
+          const parsedTime = parseTradeTimeSec(t.openTime);
+          if (parsedTime?.hasExplicitTimezone) {
+            return Math.abs(parsedTime.sec * 1000 - sentAfterMs) <= 45_000;
+          }
+          return false;
+        });
+        if (recentSameSide) return recentSameSide;
+      }
+    } catch {
+      // ignore live verification failure
+    }
+    return null;
+  }
+
   private async executeSignalForUser(
     uid: string,
     userState: PersistedUserState,
@@ -1898,6 +1969,47 @@ export class VpsAutoTradeEngine extends EventEmitter {
       }
     }
 
+    // Hard live-broker deduplication guard: never send a second order if a matching bot trade is already open
+    const existingLiveOrder = this.findMatchingLiveBrokerOrder(rt, syncedSig);
+    if (existingLiveOrder && existingLiveOrder.ticket !== undefined) {
+      const existingPx =
+        existingLiveOrder.openPrice && existingLiveOrder.openPrice > 0
+          ? Number(existingLiveOrder.openPrice)
+          : livePx;
+      this.storage.resolveOrderIntent(uid, sig.id, {
+        status: 'sent',
+        ticket: String(existingLiveOrder.ticket),
+        errorMessage: null,
+      });
+      this.storage.upsertTradeRecord(uid, {
+        signalId: sig.id,
+        accountNumber: userState.mtCredentials?.accountNumber,
+        platform: userState.mtCredentials?.platform,
+        primaryIndicator: sig.primaryIndicator,
+        indicators: sig.indicators,
+        comment: existingLiveOrder.comment || comment,
+        symbolCode: sig.symbolCode,
+        brokerSymbol: existingLiveOrder.symbol || brokerSym,
+        side: sig.side,
+        timeframeLabel: sig.timeframeLabel,
+        lots: Number(existingLiveOrder.lots || stratBotRules.lotSize),
+        ticket: existingLiveOrder.ticket,
+        entryPrice: existingPx,
+        stopLoss: existingLiveOrder.stopLoss && existingLiveOrder.stopLoss > 0 ? existingLiveOrder.stopLoss : null,
+        takeProfit: existingLiveOrder.takeProfit && existingLiveOrder.takeProfit > 0 ? existingLiveOrder.takeProfit : null,
+        status: 'ordered',
+        note: `Disinkronkan dari posisi aktif broker (#${existingLiveOrder.ticket}) — duplikat dicegah`,
+        createdAtMs: Date.now(),
+      });
+      this.storage.addLog(
+        'info',
+        `Duplikat dicegah: ${sig.side} ${existingLiveOrder.symbol || brokerSym} sudah aktif di broker (#${existingLiveOrder.ticket})`,
+        uid
+      );
+      this.emit('userUpdated', uid);
+      return;
+    }
+
     const lock = this.storage.acquireOrderIntentLock({
       userId: uid,
       signalId: sig.id,
@@ -2018,7 +2130,36 @@ export class VpsAutoTradeEngine extends EventEmitter {
       }).catch((err: any) => ({ success: false, error: err?.message }));
     };
 
+    const sendStartedAtMs = Date.now();
     let res = await sendOrderOnce();
+
+    if (!res?.success) {
+      const errLow = String(res?.error || '').toLowerCase();
+      const isAmbiguousTransportErr =
+        /timeout|timed out|network|fetch failed|econnreset|socket hang up|aborted|502|503|504/i.test(
+          errLow
+        );
+      if (isAmbiguousTransportErr) {
+        const alreadyOpened = await this.verifyAmbiguousSendOnBroker(
+          rt,
+          uid,
+          this.storage.getUserState(uid),
+          syncedSig,
+          brokerSym,
+          sendStartedAtMs
+        );
+        if (alreadyOpened && alreadyOpened.ticket !== undefined) {
+          res = {
+            success: true,
+            ticket: alreadyOpened.ticket,
+            symbol: alreadyOpened.symbol || brokerSym,
+            price: alreadyOpened.openPrice || livePx,
+          };
+          appliedSl = alreadyOpened.stopLoss && alreadyOpened.stopLoss > 0 ? alreadyOpened.stopLoss : 0;
+          appliedTp = alreadyOpened.takeProfit && alreadyOpened.takeProfit > 0 ? alreadyOpened.takeProfit : 0;
+        }
+      }
+    }
 
     if (!res?.success) {
       const errLow = String(res?.error || '').toLowerCase();
@@ -2033,6 +2174,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
         errLow.includes('rate limit') ||
         errLow.includes('rate_limit') ||
         errLow.includes('too many requests');
+      const isAmbiguousTransportErr =
+        /timeout|timed out|network|fetch failed|econnreset|socket hang up|aborted|502|503|504/i.test(
+          errLow
+        );
 
       if (isDeadSession) {
         const reconnected = await this.ensureMtSessionConnected(uid, {
@@ -2040,14 +2185,25 @@ export class VpsAutoTradeEngine extends EventEmitter {
           forceVerify: true,
         });
         if (reconnected && rt.mtSessionId) {
-          res = await sendOrderOnce();
+          const alreadyOpened = this.findMatchingLiveBrokerOrder(rt, syncedSig);
+          if (alreadyOpened && alreadyOpened.ticket !== undefined) {
+            res = {
+              success: true,
+              ticket: alreadyOpened.ticket,
+              symbol: alreadyOpened.symbol || brokerSym,
+              price: alreadyOpened.openPrice || livePx,
+            };
+          } else {
+            res = await sendOrderOnce();
+          }
         }
-      } else if (isRateLim) {
+      } else if (isRateLim && !isAmbiguousTransportErr) {
         await new Promise((r) => setTimeout(r, 1500));
         res = await sendOrderOnce();
       }
     }
 
+    let needsImmediateProtectionSync = false;
     if (
       !res?.success &&
       (stopLoss > 0 || takeProfit > 0) &&
@@ -2065,26 +2221,74 @@ export class VpsAutoTradeEngine extends EventEmitter {
       }).catch(() => null);
       if (rawRes?.success && rawRes.ticket !== undefined) {
         res = rawRes;
-        let modRes = await this.journalCall('/api/journal/order/modify', 'POST', {
-          sessionId: rt.mtSessionId,
-          ticket: rawRes.ticket,
-          symbol: rawRes.symbol || brokerSym,
-          stopLoss: stopLoss > 0 ? stopLoss : 0,
-          takeProfit: takeProfit > 0 ? takeProfit : 0,
-        }).catch(() => null);
-        if (!modRes?.success) {
-          await new Promise((r) => setTimeout(r, 500));
-          modRes = await this.journalCall('/api/journal/order/modify', 'POST', {
+        const fillPx = rawRes.price && Number(rawRes.price) > 0 ? Number(rawRes.price) : livePx;
+        const desiredSlFromFill =
+          stopLoss > 0 && syncedSig.customSlPips && syncedSig.customSlPips > 0
+            ? roundPriceDecimals(
+                Math.max(minPrice, fillPx - dir * syncedSig.customSlPips * pipUnit),
+                syncedSig.decimals
+              )
+            : stopLoss;
+        const desiredTpFromFill =
+          takeProfit > 0 && activeCustomTpPips && activeCustomTpPips > 0
+            ? roundPriceDecimals(
+                Math.max(minPrice, fillPx + dir * activeCustomTpPips * pipUnit),
+                syncedSig.decimals
+              )
+            : takeProfit;
+
+        let targetSl = desiredSlFromFill;
+        let targetTp = desiredTpFromFill;
+        let modOk = false;
+        const retryDelays = [0, 350, 750, 1200];
+        for (let attempt = 0; attempt < retryDelays.length; attempt++) {
+          if (retryDelays[attempt] > 0) {
+            await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+          }
+          // Refresh closing quote on retries to ensure stop distance respects broker spread
+          if (attempt > 0) {
+            await this.ensureFreshBrokerQuotesForOpenTrades(uid, rt, [rawRes.symbol || brokerSym]);
+            const q = this.brokerQuoteCache.get(`${uid}::${rawRes.symbol || brokerSym}`);
+            const closingPx = isBuy ? q?.bid || fillPx : q?.ask || fillPx;
+            const spread = q?.spread && q.spread > 0 ? q.spread : pipUnit * 0.5;
+            const safeDist = Math.max(spread * 1.25, pipUnit * (0.5 + attempt * 0.75));
+            if (targetSl > 0 && (isBuy ? targetSl >= closingPx - safeDist : targetSl <= closingPx + safeDist)) {
+              targetSl = roundPriceDecimals(
+                isBuy ? Math.max(minPrice, closingPx - safeDist) : closingPx + safeDist,
+                syncedSig.decimals
+              );
+            }
+            if (targetTp > 0 && (isBuy ? targetTp <= closingPx + safeDist : targetTp >= closingPx - safeDist)) {
+              targetTp = roundPriceDecimals(
+                isBuy ? closingPx + safeDist : Math.max(minPrice, closingPx - safeDist),
+                syncedSig.decimals
+              );
+            }
+          }
+          const modRes = await this.journalCall('/api/journal/order/modify', 'POST', {
             sessionId: rt.mtSessionId,
             ticket: rawRes.ticket,
             symbol: rawRes.symbol || brokerSym,
-            stopLoss: stopLoss > 0 ? stopLoss : 0,
-            takeProfit: takeProfit > 0 ? takeProfit : 0,
+            stopLoss: targetSl > 0 ? targetSl : 0,
+            takeProfit: targetTp > 0 ? targetTp : 0,
           }).catch(() => null);
+          if (modRes?.success) {
+            modOk = true;
+            appliedSl = targetSl;
+            appliedTp = targetTp;
+            break;
+          }
         }
-        if (!modRes?.success) {
+        if (!modOk) {
           appliedSl = 0;
           appliedTp = 0;
+          needsImmediateProtectionSync = true;
+          this.modifyAttemptCooldown.delete(`${uid}:${String(rawRes.ticket)}`);
+          this.storage.addLog(
+            'warn',
+            `Peringatan: Order #${rawRes.ticket} (${rawRes.symbol || brokerSym}) terbuka tanpa SL/TP — proteksi akan segera dicoba ulang otomatis`,
+            uid
+          );
         }
       } else if (rawRes && !rawRes.success) {
         res = rawRes;
@@ -2167,7 +2371,9 @@ export class VpsAutoTradeEngine extends EventEmitter {
       stopLoss: appliedSl > 0 ? appliedSl : null,
       takeProfit: appliedTp > 0 ? appliedTp : null,
       status: 'ordered',
-      note: `VPS Auto · ${slLabel} · ${tpLabel}`,
+      note: needsImmediateProtectionSync
+        ? `VPS Auto · Proteksi SL/TP menunggu sync ulang`
+        : `VPS Auto · ${slLabel} · ${tpLabel}`,
       createdAtMs: nowMs,
     });
     const newOpenSnap: MtOpenTradeSnapshot = {
@@ -3004,7 +3210,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
         }
       }
       for (const rec of currentUserState.records) {
-        if (rec.status !== 'ordered' && rec.status !== 'pending') continue;
+        if (rec.status !== 'ordered' && rec.status !== 'pending' && rec.status !== 'closed') continue;
         const sig = byId.get(rec.signalId);
         if (sig) {
           activeCanonSetupKeys.add(buildSetupKey(sig));
