@@ -50,6 +50,24 @@ export type DownstreamStreamEvent =
       mtapiId: string;
       serverTimeMs: number;
       quotes?: NormalizedBrokerTick[];
+    }
+  | {
+      type: 'account_state';
+      summary: any | null;
+      openTradesOk: boolean;
+      openTrades: any[];
+      pendingOrders: any[];
+      isInvestor?: boolean;
+      tradingAccessVerified?: boolean;
+      mtapiId: string;
+      serverTimeMs: number;
+      source: 'mrpc_stream' | 'mrpc_event';
+    }
+  | {
+      type: 'trade_event';
+      eventName: 'OnTrade' | 'OnTradeTransaction';
+      mtapiId: string;
+      serverTimeMs: number;
     };
 
 export interface UpstreamSocketLike {
@@ -86,6 +104,17 @@ export interface JournalTerminalAdapter {
     symbols: string[],
     env?: Env
   ) => Promise<NormalizedBrokerTick[]>;
+  fetchLiveSnapshot?: (
+    session: JournalSession,
+    env?: Env
+  ) => Promise<{
+    summary: any | null;
+    openTradesOk: boolean;
+    openTrades: any[];
+    pendingOrders: any[];
+    isInvestor?: boolean;
+    tradingAccessVerified?: boolean;
+  } | null>;
   isExpiredError: (message: string, statusCode?: number) => boolean;
   isValidBrokerSymbolName: (symbol: unknown) => symbol is string;
   getMrpcApiKey: (env?: Env) => string;
@@ -125,6 +154,32 @@ interface TerminalStreamState {
   selectedReadySymbols: Set<string>;
   selectingSymbols: Set<string>;
   syncingOperation: Promise<void> | null;
+  // Persistent MRPC account & trade event push streams (independent of symbol switches)
+  tradeEventWs: UpstreamSocketLike | null;
+  tradeEventGeneration: number;
+  tradeEventOpen: boolean;
+  tradeEventReconnectTimer: ReturnType<typeof setTimeout> | null;
+  tradeEventReconnectAttempt: number;
+  accountProfitWs: UpstreamSocketLike | null;
+  accountProfitGeneration: number;
+  accountProfitOpen: boolean;
+  accountProfitReconnectTimer: ReturnType<typeof setTimeout> | null;
+  accountProfitReconnectAttempt: number;
+  accountStreamsMtapiId: string;
+  lastAccountEventAtMs: number;
+  lastAccountStateBroadcast: {
+    summary: any | null;
+    openTradesOk: boolean;
+    openTrades: any[];
+    pendingOrders: any[];
+    isInvestor?: boolean;
+    tradingAccessVerified?: boolean;
+    mtapiId: string;
+    serverTimeMs: number;
+  } | null;
+  accountRefreshInFlight: boolean;
+  accountRefreshQueued: boolean;
+  accountRefreshSource: 'mrpc_stream' | 'mrpc_event';
   disposed: boolean;
 }
 
@@ -286,6 +341,28 @@ export function buildMrpcOnSymbolTickUrl(
   return u.toString();
 }
 
+export function buildMrpcEventStreamUrl(
+  platform: 'mt4' | 'mt5',
+  terminalId: string,
+  apiKey: string,
+  eventPath: '/OnTrade' | '/OnPositionProfit' | '/OnOpenedOrdersProfit' | '/OnTradeTransaction',
+  region?: 'de' | 'sg',
+  extraParams?: Record<string, string>
+): string {
+  const safeRegion: 'de' | 'sg' = region === 'sg' ? 'sg' : 'de';
+  const u = new URL(eventPath, MRPC_WS_REGIONS[safeRegion][platform]);
+  u.searchParams.set('id', terminalId);
+  if (apiKey) {
+    u.searchParams.set('apikey', apiKey);
+  }
+  if (extraParams) {
+    for (const [k, v] of Object.entries(extraParams)) {
+      u.searchParams.set(k, v);
+    }
+  }
+  return u.toString();
+}
+
 export class MrpcStreamManager {
   private terminalStreams = new Map<string, TerminalStreamState>();
   private adapter: JournalTerminalAdapter | null = null;
@@ -373,6 +450,22 @@ export class MrpcStreamManager {
         selectedReadySymbols: new Set(),
         selectingSymbols: new Set(),
         syncingOperation: null,
+        tradeEventWs: null,
+        tradeEventGeneration: 0,
+        tradeEventOpen: false,
+        tradeEventReconnectTimer: null,
+        tradeEventReconnectAttempt: 0,
+        accountProfitWs: null,
+        accountProfitGeneration: 0,
+        accountProfitOpen: false,
+        accountProfitReconnectTimer: null,
+        accountProfitReconnectAttempt: 0,
+        accountStreamsMtapiId: '',
+        lastAccountEventAtMs: 0,
+        lastAccountStateBroadcast: null,
+        accountRefreshInFlight: false,
+        accountRefreshQueued: false,
+        accountRefreshSource: 'mrpc_stream',
         disposed: false,
       };
       this.terminalStreams.set(cleanSessionId, state);
@@ -406,6 +499,16 @@ export class MrpcStreamManager {
         serverTimeMs: Date.now(),
         ...(state.statusReason ? { reason: state.statusReason } : {}),
       });
+      if (state.lastAccountStateBroadcast && state.lastAccountStateBroadcast.mtapiId === session.mtapiId) {
+        params.emit({
+          type: 'account_state',
+          ...state.lastAccountStateBroadcast,
+          source: 'mrpc_stream',
+        });
+      }
+      if (session.provider === 'mrpc' && session.mtapiId) {
+        this.ensureAccountEventStreams(state, session);
+      }
     }
 
     this.recomputeDesiredSymbolsAndSync(state, cleanSymbols);
@@ -486,7 +589,12 @@ export class MrpcStreamManager {
       return;
     }
     this.closeUpstreamSocket(state, 'terminal_renewed');
+    this.closeAccountEventSockets(state, 'terminal_renewed');
     state.activeStreamSymbols = [];
+
+    if (session.provider === 'mrpc' && session.mtapiId && state.subscribers.size > 0) {
+      this.ensureAccountEventStreams(state, session);
+    }
 
     if (state.desiredSymbols.length > 0) {
       void this.syncSymbolsAndConnect(state, state.desiredSymbols, 'terminal_renewed');
@@ -1228,6 +1336,281 @@ export class MrpcStreamManager {
     }, FALLBACK_CHECK_INTERVAL_MS);
   }
 
+  private ensureAccountEventStreams(
+    state: TerminalStreamState,
+    session: JournalSession
+  ): void {
+    if (!this.adapter || state.disposed || session.provider !== 'mrpc' || !session.mtapiId) return;
+    if (state.subscribers.size === 0) return;
+
+    if (state.accountStreamsMtapiId && state.accountStreamsMtapiId !== session.mtapiId) {
+      this.closeAccountEventSockets(state, 'terminal_changed');
+    }
+    state.accountStreamsMtapiId = session.mtapiId;
+
+    if (!state.tradeEventWs && !state.tradeEventReconnectTimer) {
+      this.openMrpcAccountEventSocket(state, session, 'trade');
+    }
+    if (!state.accountProfitWs && !state.accountProfitReconnectTimer) {
+      this.openMrpcAccountEventSocket(state, session, 'profit');
+    }
+  }
+
+  private openMrpcAccountEventSocket(
+    state: TerminalStreamState,
+    session: JournalSession,
+    kind: 'trade' | 'profit'
+  ): void {
+    if (!this.adapter || state.disposed || !session.mtapiId || state.subscribers.size === 0) return;
+
+    const apiKey = this.adapter.getMrpcApiKey(state.env);
+    const eventPath: '/OnTrade' | '/OnPositionProfit' | '/OnOpenedOrdersProfit' =
+      kind === 'trade'
+        ? '/OnTrade'
+        : session.platform === 'mt5'
+        ? '/OnPositionProfit'
+        : '/OnOpenedOrdersProfit';
+    const extraParams =
+      kind === 'profit'
+        ? session.platform === 'mt5'
+          ? { timerPeriodMilliseconds: '250', ignoreEmptyData: 'true' }
+          : { timerPeriodMilliseconds: '250' }
+        : undefined;
+
+    const url = buildMrpcEventStreamUrl(
+      session.platform,
+      session.mtapiId,
+      apiKey,
+      eventPath,
+      session.mrpcRegion,
+      extraParams
+    );
+    const headers: Record<string, string> = {
+      APIKey: apiKey,
+      id: session.mtapiId,
+    };
+
+    const nextGen =
+      kind === 'trade' ? ++state.tradeEventGeneration : ++state.accountProfitGeneration;
+    const isCurrentGen = () =>
+      !state.disposed &&
+      (kind === 'trade'
+        ? nextGen === state.tradeEventGeneration
+        : nextGen === state.accountProfitGeneration);
+
+    let ws: UpstreamSocketLike;
+    try {
+      ws = this.createUpstreamWebSocket(url, headers);
+    } catch {
+      this.scheduleAccountEventReconnect(state, kind);
+      return;
+    }
+
+    if (kind === 'trade') {
+      state.tradeEventWs = ws;
+    } else {
+      state.accountProfitWs = ws;
+    }
+
+    const handleOpen = () => {
+      if (!isCurrentGen()) {
+        try {
+          ws.close(1000, 'superseded');
+        } catch {}
+        return;
+      }
+      if (kind === 'trade') {
+        state.tradeEventOpen = true;
+        state.tradeEventReconnectAttempt = 0;
+      } else {
+        state.accountProfitOpen = true;
+        state.accountProfitReconnectAttempt = 0;
+      }
+      state.lastAccountEventAtMs = Date.now();
+      // Immediate authoritative account snapshot upon opening MRPC event stream
+      this.triggerCoalescedAccountRefresh(state, 'mrpc_stream');
+    };
+
+    const handleMessage = (rawData: any) => {
+      if (!isCurrentGen()) return;
+      const nowMs = Date.now();
+      state.lastAccountEventAtMs = nowMs;
+      const text = this.decodeSocketPayload(rawData);
+      if (!text) return;
+
+      let parsed: any;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object') return;
+
+      if (parsed.error) {
+        const errCode = String(parsed.error?.errorCode || parsed.error?.code || '');
+        const errMsg = String(parsed.error?.errorMessage || parsed.error?.message || errCode);
+        const combined = `${errCode} ${errMsg}`.trim();
+        if (combined && this.adapter?.isExpiredError(combined)) {
+          this.closeAccountEventSockets(state, 'terminal_expired');
+          void this.handleExpiredTerminal(state, session);
+          return;
+        }
+        return;
+      }
+
+      if (kind === 'trade') {
+        this.broadcastToSubscribers(state, {
+          type: 'trade_event',
+          eventName: 'OnTrade',
+          mtapiId: session.mtapiId,
+          serverTimeMs: nowMs,
+        });
+        this.triggerCoalescedAccountRefresh(state, 'mrpc_event');
+      } else {
+        this.triggerCoalescedAccountRefresh(state, 'mrpc_stream');
+      }
+    };
+
+    const handleCloseOrError = () => {
+      if (!isCurrentGen()) return;
+      if (kind === 'trade') {
+        state.tradeEventOpen = false;
+        if (state.tradeEventWs === ws) state.tradeEventWs = null;
+      } else {
+        state.accountProfitOpen = false;
+        if (state.accountProfitWs === ws) state.accountProfitWs = null;
+      }
+      if (state.subscribers.size > 0) {
+        this.scheduleAccountEventReconnect(state, kind);
+      }
+    };
+
+    if (typeof ws.on === 'function') {
+      ws.on('open', handleOpen);
+      ws.on('message', (data: any) => handleMessage(data));
+      ws.on('close', handleCloseOrError);
+      ws.on('error', handleCloseOrError);
+    } else if (typeof ws.addEventListener === 'function') {
+      ws.addEventListener('open', handleOpen);
+      ws.addEventListener('message', (ev: any) => handleMessage(ev?.data));
+      ws.addEventListener('close', handleCloseOrError);
+      ws.addEventListener('error', handleCloseOrError);
+    }
+  }
+
+  private scheduleAccountEventReconnect(
+    state: TerminalStreamState,
+    kind: 'trade' | 'profit'
+  ): void {
+    if (state.disposed || state.subscribers.size === 0) return;
+    if (kind === 'trade') {
+      if (state.tradeEventReconnectTimer) clearTimeout(state.tradeEventReconnectTimer);
+      const attempt = state.tradeEventReconnectAttempt;
+      state.tradeEventReconnectAttempt = Math.min(attempt + 1, 7);
+      const delayMs = Math.min(10_000, Math.round(800 * Math.pow(1.6, attempt)));
+      state.tradeEventReconnectTimer = setTimeout(() => {
+        state.tradeEventReconnectTimer = null;
+        const session = this.adapter?.getSessionById(state.sessionId);
+        if (!state.disposed && session && session.provider === 'mrpc' && state.subscribers.size > 0) {
+          this.openMrpcAccountEventSocket(state, session, 'trade');
+        }
+      }, delayMs);
+    } else {
+      if (state.accountProfitReconnectTimer) clearTimeout(state.accountProfitReconnectTimer);
+      const attempt = state.accountProfitReconnectAttempt;
+      state.accountProfitReconnectAttempt = Math.min(attempt + 1, 7);
+      const delayMs = Math.min(10_000, Math.round(800 * Math.pow(1.6, attempt)));
+      state.accountProfitReconnectTimer = setTimeout(() => {
+        state.accountProfitReconnectTimer = null;
+        const session = this.adapter?.getSessionById(state.sessionId);
+        if (!state.disposed && session && session.provider === 'mrpc' && state.subscribers.size > 0) {
+          this.openMrpcAccountEventSocket(state, session, 'profit');
+        }
+      }, delayMs);
+    }
+  }
+
+  private triggerCoalescedAccountRefresh(
+    state: TerminalStreamState,
+    source: 'mrpc_stream' | 'mrpc_event'
+  ): void {
+    if (!this.adapter?.fetchLiveSnapshot || state.disposed || state.subscribers.size === 0) return;
+    if (source === 'mrpc_event') {
+      state.accountRefreshSource = 'mrpc_event';
+    }
+    if (state.accountRefreshInFlight) {
+      state.accountRefreshQueued = true;
+      return;
+    }
+
+    const session = this.adapter.getSessionById(state.sessionId);
+    if (!session) return;
+    if (session.priorityOrderUntil && Date.now() < session.priorityOrderUntil) return;
+
+    state.accountRefreshInFlight = true;
+    const emitSource = state.accountRefreshSource;
+    state.accountRefreshSource = 'mrpc_stream';
+
+    void (async () => {
+      try {
+        const snap = await this.adapter!.fetchLiveSnapshot!(session, state.env);
+        if (!state.disposed && snap) {
+          const serverTimeMs = Date.now();
+          state.lastAccountStateBroadcast = {
+            ...snap,
+            mtapiId: session.mtapiId,
+            serverTimeMs,
+          };
+          this.broadcastToSubscribers(state, {
+            type: 'account_state',
+            ...snap,
+            mtapiId: session.mtapiId,
+            serverTimeMs,
+            source: emitSource,
+          });
+        }
+      } catch {
+        // ignore transient refresh failure; next MRPC event will retry cleanly
+      } finally {
+        state.accountRefreshInFlight = false;
+        if (state.accountRefreshQueued && !state.disposed && state.subscribers.size > 0) {
+          state.accountRefreshQueued = false;
+          this.triggerCoalescedAccountRefresh(state, state.accountRefreshSource);
+        }
+      }
+    })();
+  }
+
+  private closeAccountEventSockets(state: TerminalStreamState, reason: string): void {
+    state.tradeEventGeneration += 1;
+    state.accountProfitGeneration += 1;
+    state.tradeEventOpen = false;
+    state.accountProfitOpen = false;
+    state.accountStreamsMtapiId = '';
+    if (state.tradeEventReconnectTimer) {
+      clearTimeout(state.tradeEventReconnectTimer);
+      state.tradeEventReconnectTimer = null;
+    }
+    if (state.accountProfitReconnectTimer) {
+      clearTimeout(state.accountProfitReconnectTimer);
+      state.accountProfitReconnectTimer = null;
+    }
+    const tws = state.tradeEventWs;
+    state.tradeEventWs = null;
+    if (tws) {
+      try {
+        tws.close(1000, reason);
+      } catch {}
+    }
+    const pws = state.accountProfitWs;
+    state.accountProfitWs = null;
+    if (pws) {
+      try {
+        pws.close(1000, reason);
+      } catch {}
+    }
+  }
+
   private closeUpstreamSocket(state: TerminalStreamState, reason: string): void {
     state.upstreamGeneration += 1;
     state.upstreamOpen = false;
@@ -1262,6 +1645,7 @@ export class MrpcStreamManager {
       clearTimeout(state.idleDisposeTimer);
       state.idleDisposeTimer = null;
     }
+    this.closeAccountEventSockets(state, 'disposed');
     this.closeUpstreamSocket(state, 'disposed');
     state.subscribers.clear();
   }

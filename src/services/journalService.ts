@@ -113,6 +113,7 @@ class JournalService {
   private quoteStreamSessionId: string = '';
   private quoteStreamOpenedAtMs: number = 0;
   private lastQuoteStreamTickAtMs: number = 0;
+  private lastAccountStreamEventAtMs: number = 0;
   private quoteWsReconnectAttempt: number = 0;
   private quoteWsConsecutiveFailures: number = 0;
   private quoteWsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -461,11 +462,14 @@ class JournalService {
       this.livePollIntervalId = null;
     }
 
-    // 3. Continuous low-latency live data sync (500ms interval when tab is visible)
+    // 3. Pure event-driven MRPC WebSocket/SSE push sync (REST fallback stays dormant while stream is healthy)
     this.livePollIntervalId = setInterval(async () => {
       if (!this.isStreamingActive || !this.activeSession) return;
       if (this.inFlightOrderCount > 0) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      if (this.isAccountStreamHealthy()) {
         return;
       }
       if (this.isFetchingLive) return;
@@ -475,7 +479,24 @@ class JournalService {
       } finally {
         this.isFetchingLive = false;
       }
-    }, 500);
+    }, 1500);
+  }
+
+  public isAccountStreamHealthy(): boolean {
+    if (!this.activeSession?.sessionId) return false;
+    const now = Date.now();
+    const transportOpen =
+      (this.quoteWs !== null && this.quoteWs.readyState === WebSocket.OPEN) ||
+      (this.quoteSse !== null && this.quoteSse.readyState === EventSource.OPEN);
+    if (!transportOpen) return false;
+    if (this.quoteUpstreamStatus === 'fallback' || this.quoteUpstreamStatus === 'closed') {
+      return false;
+    }
+    const recentAccountPush =
+      this.lastAccountStreamEventAtMs > 0 && now - this.lastAccountStreamEventAtMs < 4000;
+    const recentlyOpened =
+      this.quoteStreamOpenedAtMs > 0 && now - this.quoteStreamOpenedAtMs < 3500;
+    return recentAccountPush || recentlyOpened;
   }
 
   /**
@@ -784,6 +805,8 @@ class JournalService {
     es.addEventListener('snapshot', parseAndDispatch);
     es.addEventListener('tick', parseAndDispatch);
     es.addEventListener('resync', parseAndDispatch);
+    es.addEventListener('account_state', parseAndDispatch);
+    es.addEventListener('trade_event', parseAndDispatch);
     es.onmessage = parseAndDispatch;
 
     es.onerror = () => {
@@ -845,6 +868,7 @@ class JournalService {
     this.quoteStreamStatus = 'closed';
     this.quoteUpstreamStatus = 'idle';
     this.quoteStreamSessionId = '';
+    this.lastAccountStreamEventAtMs = 0;
     this.lastStreamTickBySymbol.clear();
   }
 
@@ -986,7 +1010,233 @@ class JournalService {
           });
         } catch {}
       }
+      return;
     }
+
+    if (msg.type === 'trade_event') {
+      this.lastAccountStreamEventAtMs = Date.now();
+      if (this.activeSession && !this.isFetchingLive && this.inFlightOrderCount === 0) {
+        this.isFetchingLive = true;
+        this.fetchLiveState(false)
+          .catch(() => {})
+          .finally(() => {
+            this.isFetchingLive = false;
+          });
+      }
+      return;
+    }
+
+    if (msg.type === 'account_state') {
+      this.lastAccountStreamEventAtMs = Date.now();
+      if (this.activeSession && this.inFlightOrderCount === 0) {
+        this.applyLiveStatePayload(msg, this.liveStateEpoch, Date.now());
+      }
+      return;
+    }
+  }
+
+  private applyLiveStatePayload(
+    data: any,
+    reqEpoch: number,
+    startedAtMs: number
+  ): {
+    nextOpenTrades: JournalTrade[];
+    newlyVerified: boolean;
+  } {
+    if (!this.activeSession || reqEpoch !== this.liveStateEpoch) {
+      return { nextOpenTrades: this.latestOpenTrades, newlyVerified: false };
+    }
+
+    let stateChanged = false;
+    let newlyVerified = false;
+    const liveOpenCount =
+      data.openTradesOk !== false && Array.isArray(data.openTrades)
+        ? data.openTrades.length
+        : this.latestOpenTrades.length;
+
+    let shouldProbeAccess = false;
+    if (data.summary && !this.isSuspiciousZeroSummary(data.summary, liveOpenCount)) {
+      const nextName = data.summary.accountName || this.activeSession.accountName;
+      const nextCompany = data.summary.companyName || this.activeSession.companyName;
+      const nextMode = data.summary.tradeMode || this.activeSession.tradeMode;
+      const nextVerified = Boolean(data.tradingAccessVerified) || this.activeSession.tradingAccessVerified;
+      const explicitInvestor =
+        typeof data.summary.isInvestor === 'boolean'
+          ? data.summary.isInvestor
+          : typeof data.isInvestor === 'boolean'
+            ? data.isInvestor
+            : undefined;
+      const nextInvestor =
+        typeof explicitInvestor === 'boolean'
+          ? explicitInvestor
+          : this.activeSession.tradingAccessVerified
+            ? this.activeSession.isInvestor
+            : undefined;
+
+      if (typeof nextInvestor === 'boolean') {
+        data.summary.isInvestor = nextInvestor;
+        this.updateSavedAccountAccess(this.activeSession.platform, this.activeSession.accountNumber, nextInvestor);
+      } else if (data.summary.isInvestor !== undefined) {
+        delete data.summary.isInvestor;
+      }
+
+      if (!this.areSummariesEqual(this.latestSummary, data.summary)) {
+        this.latestSummary = data.summary;
+        stateChanged = true;
+      }
+      if (this.verifiedSummaryAccount !== this.activeSession.accountNumber) {
+        this.verifiedSummaryAccount = this.activeSession.accountNumber;
+        newlyVerified = true;
+      }
+
+      if (
+        (nextName && nextName !== this.activeSession.accountName) ||
+        (nextCompany && nextCompany !== this.activeSession.companyName) ||
+        (nextMode && nextMode !== this.activeSession.tradeMode) ||
+        nextInvestor !== this.activeSession.isInvestor ||
+        nextVerified !== this.activeSession.tradingAccessVerified
+      ) {
+        const nextSession: JournalAccountSession = {
+          ...this.activeSession,
+          ...(nextName ? { accountName: nextName } : {}),
+          ...(nextCompany ? { companyName: nextCompany } : {}),
+          ...(nextMode ? { tradeMode: nextMode } : {}),
+          ...(nextVerified ? { tradingAccessVerified: true } : {}),
+        };
+        if (typeof nextInvestor === 'boolean') {
+          nextSession.isInvestor = nextInvestor;
+        } else {
+          delete nextSession.isInvestor;
+        }
+        this.activeSession = nextSession;
+        this.saveSession(this.activeSession);
+        stateChanged = true;
+      }
+      this.saveSummaryToCache(this.latestSummary || data.summary, this.activeSession.accountNumber, this.activeSession.platform);
+      if (!nextVerified && !this.activeSession.tradingAccessVerified) {
+        shouldProbeAccess = true;
+      }
+    }
+    if (shouldProbeAccess) {
+      this.probeTradingAccess(false).catch(() => {});
+    }
+
+    let nextOpenTrades = this.latestOpenTrades;
+    if (data.openTradesOk !== false && Array.isArray(data.openTrades)) {
+      const nowMs = Date.now();
+      let freshOpenTrades: JournalTrade[] = [...data.openTrades];
+      let freshPendingOrders: JournalPendingOrder[] = Array.isArray(data.pendingOrders)
+        ? [...data.pendingOrders]
+        : [];
+
+      for (const [key, op] of Array.from(this.recentOptimisticOps.entries())) {
+        const isInFlightTemp = key.startsWith('opt_') && this.pendingTempTicketResolvers.has(key);
+        if (!isInFlightTemp && nowMs - op.at > 4000) {
+          this.recentOptimisticOps.delete(key);
+          continue;
+        }
+        if (op.action === 'remove') {
+          freshOpenTrades = freshOpenTrades.filter((t) => String(t.ticket) !== key);
+          freshPendingOrders = freshPendingOrders.filter((p) => String(p.ticket) !== key);
+        } else if (op.action === 'modify') {
+          freshOpenTrades = freshOpenTrades.map((t) => {
+            if (String(t.ticket) !== key) return t;
+            if (typeof op.lots === 'number' && op.lots > 0 && Math.abs(t.lots - op.lots) < 0.0001) {
+              this.recentOptimisticOps.delete(key);
+            }
+            return {
+              ...t,
+              ...(op.stopLoss !== undefined ? { stopLoss: op.stopLoss } : {}),
+              ...(op.takeProfit !== undefined ? { takeProfit: op.takeProfit } : {}),
+              ...(typeof op.lots === 'number' && op.lots > 0 ? { lots: op.lots } : {}),
+            };
+          });
+          freshPendingOrders = freshPendingOrders.map((p) =>
+            String(p.ticket) === key
+              ? {
+                  ...p,
+                  ...(op.stopLoss !== undefined ? { stopLoss: op.stopLoss } : {}),
+                  ...(op.takeProfit !== undefined ? { takeProfit: op.takeProfit } : {}),
+                  ...(typeof op.openPrice === 'number' && op.openPrice > 0
+                    ? { openPrice: op.openPrice }
+                    : {}),
+                }
+              : p
+          );
+        } else if (op.action === 'add') {
+          if (op.trade) {
+            const exists = freshOpenTrades.some((t) => String(t.ticket) === key);
+            if (exists) {
+              this.recentOptimisticOps.delete(key);
+            } else {
+              freshOpenTrades = [op.trade, ...freshOpenTrades];
+            }
+          }
+          if (op.pending) {
+            const exists = freshPendingOrders.some((p) => String(p.ticket) === key);
+            if (exists) {
+              this.recentOptimisticOps.delete(key);
+            } else {
+              freshPendingOrders = [op.pending, ...freshPendingOrders];
+            }
+          }
+        }
+      }
+
+      const refSummary = data.summary || this.latestSummary;
+      const summaryShowsOpenExposure =
+        Boolean(refSummary) &&
+        ((typeof refSummary?.margin === 'number' && refSummary.margin > 0.01) ||
+          (typeof refSummary?.profit === 'number' && Math.abs(refSummary.profit) >= 0.01) ||
+          (typeof refSummary?.equity === 'number' &&
+            typeof refSummary?.balance === 'number' &&
+            Math.abs(refSummary.equity - refSummary.balance) >= 0.05));
+      const hasOptimisticRemove = Array.from(this.recentOptimisticOps.values()).some(
+        (op) => op.action === 'remove'
+      );
+      const isInconsistentEmptySnapshot =
+        freshOpenTrades.length === 0 && summaryShowsOpenExposure && !hasOptimisticRemove;
+
+      if (!isInconsistentEmptySnapshot) {
+        if (!this.areOpenTradesEqual(this.latestOpenTrades, freshOpenTrades)) {
+          this.latestOpenTrades = freshOpenTrades;
+          stateChanged = true;
+        }
+        if (!this.arePendingOrdersEqual(this.latestPendingOrders, freshPendingOrders)) {
+          this.latestPendingOrders = freshPendingOrders;
+          stateChanged = true;
+        }
+        this.latestOpenTradesAccount = this.activeSession.accountNumber;
+        this.latestOpenTradesPlatform = this.activeSession.platform;
+        if (this.verifiedOpenTradesAccount !== this.activeSession.accountNumber) {
+          this.verifiedOpenTradesAccount = this.activeSession.accountNumber;
+          newlyVerified = true;
+        }
+      }
+      nextOpenTrades = this.latestOpenTrades;
+    }
+
+    const isTradeCountChanged =
+      this.previousOpenTradesCount >= 0 && this.previousOpenTradesCount !== nextOpenTrades.length;
+    this.previousOpenTradesCount = nextOpenTrades.length;
+
+    const latencyMs = typeof data.serverTimeMs === 'number' && data.serverTimeMs > 0
+      ? Math.max(1, Math.round(Math.abs(Date.now() - data.serverTimeMs)))
+      : Math.max(12, Math.round(Date.now() - startedAtMs));
+    this.streamLatencyMs = latencyMs;
+    this.emitStreamStatus('connected', this.streamLatencyMs);
+
+    if (stateChanged || isTradeCountChanged || newlyVerified) {
+      const summaryToEmit = this.latestSummary || data.summary || null;
+      for (const listener of this.liveListeners) {
+        try {
+          listener(summaryToEmit, nextOpenTrades, isTradeCountChanged);
+        } catch {}
+      }
+      this.emitStateChange();
+    }
+
+    return { nextOpenTrades, newlyVerified };
   }
 
   private emitStreamStatus(status: 'connected' | 'reconnecting' | 'disconnected', latencyMs?: number): void {

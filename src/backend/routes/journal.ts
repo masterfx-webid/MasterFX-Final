@@ -2170,6 +2170,93 @@ function extractHistoryList(data: any, platform: 'mt4' | 'mt5', provider: Journa
   return [];
 }
 
+async function fetchLiveStateForSession(
+  session: JournalSession,
+  env?: Env
+): Promise<{
+  summary: any | null;
+  openTradesOk: boolean;
+  openTrades: any[];
+  pendingOrders: any[];
+  isInvestor?: boolean;
+  tradingAccessVerified?: boolean;
+}> {
+  if (session.priorityOrderUntil && Date.now() < session.priorityOrderUntil) {
+    return {
+      summary: session.lastValidSummary || null,
+      openTradesOk: false,
+      openTrades: [],
+      pendingOrders: [],
+      ...(typeof session.isInvestor === 'boolean' ? { isInvestor: session.isInvestor } : {}),
+      tradingAccessVerified: Boolean(session.tradingProbeDone),
+    };
+  }
+
+  await ensureSessionReadyForUpstream(session, env);
+
+  const fetchBoth = async () =>
+    Promise.all([
+      fetchUpstream(
+        session,
+        '/AccountSummary',
+        {},
+        `${MTAPI_BASE[session.platform]}/AccountSummary?id=${encodeURIComponent(session.mtapiId)}`,
+        env
+      ).catch(() => null),
+      fetchUpstream(
+        session,
+        '/OpenedOrders',
+        {},
+        `${MTAPI_BASE[session.platform]}/OpenedOrders?id=${encodeURIComponent(session.mtapiId)}`,
+        env
+      ).catch(() => null),
+    ]);
+
+  let [summaryRes, openedRes] = await fetchBoth();
+
+  const needsRenew =
+    !session.mtapiId ||
+    (summaryRes && summaryRes.expired) ||
+    (openedRes && openedRes.expired);
+
+  if (needsRenew) {
+    const renewed = await renewSession(session, env);
+    if (renewed) {
+      [summaryRes, openedRes] = await fetchBoth();
+    }
+  }
+
+  let openTrades: any[] = [];
+  let pendingOrders: any[] = [];
+  const openTradesOk = Boolean(openedRes && openedRes.ok && openedRes.data);
+  if (openTradesOk && openedRes?.data) {
+    const rawList = extractOpenedList(openedRes.data, session.platform, session.provider);
+    openTrades = rawList
+      .map((item) => normalizeTradeItem(item, 'open', session.provider))
+      .filter((t): t is NonNullable<typeof t> => t !== null);
+
+    const rawPending = extractPendingList(openedRes.data, session.platform, session.provider);
+    pendingOrders = rawPending
+      .map((item) => normalizePendingOrderItem(item, session.provider))
+      .filter((p): p is NonNullable<typeof p> => p !== null);
+  }
+
+  const rawSummary =
+    summaryRes && summaryRes.ok && summaryRes.data
+      ? normalizeAccountSummary(summaryRes.data, session)
+      : null;
+  const summary = finalizeAccountSummary(rawSummary, session, openTrades, env);
+
+  return {
+    ...(typeof session.isInvestor === 'boolean' ? { isInvestor: session.isInvestor } : {}),
+    tradingAccessVerified: Boolean(session.tradingProbeDone),
+    summary,
+    openTradesOk,
+    openTrades,
+    pendingOrders,
+  };
+}
+
 /**
  * GET /api/journal/live?sessionId=...
  */
@@ -2200,60 +2287,7 @@ export async function handleJournalLive(req: Request, url: URL, env?: Env): Prom
   }
 
   try {
-    await ensureSessionReadyForUpstream(session, env);
-
-    const fetchBoth = async () =>
-      Promise.all([
-        fetchUpstream(
-          session,
-          '/AccountSummary',
-          {},
-          `${MTAPI_BASE[session.platform]}/AccountSummary?id=${encodeURIComponent(session.mtapiId)}`,
-          env
-        ).catch(() => null),
-        fetchUpstream(
-          session,
-          '/OpenedOrders',
-          {},
-          `${MTAPI_BASE[session.platform]}/OpenedOrders?id=${encodeURIComponent(session.mtapiId)}`,
-          env
-        ).catch(() => null),
-      ]);
-
-    let [summaryRes, openedRes] = await fetchBoth();
-
-    const needsRenew =
-      !session.mtapiId ||
-      (summaryRes && summaryRes.expired) ||
-      (openedRes && openedRes.expired);
-
-    if (needsRenew) {
-      const renewed = await renewSession(session, env);
-      if (renewed) {
-        [summaryRes, openedRes] = await fetchBoth();
-      }
-    }
-
-    let openTrades: any[] = [];
-    let pendingOrders: any[] = [];
-    const openTradesOk = Boolean(openedRes && openedRes.ok && openedRes.data);
-    if (openTradesOk && openedRes?.data) {
-      const rawList = extractOpenedList(openedRes.data, session.platform, session.provider);
-      openTrades = rawList
-        .map((item) => normalizeTradeItem(item, 'open', session.provider))
-        .filter((t): t is NonNullable<typeof t> => t !== null);
-
-      const rawPending = extractPendingList(openedRes.data, session.platform, session.provider);
-      pendingOrders = rawPending
-        .map((item) => normalizePendingOrderItem(item, session.provider))
-        .filter((p): p is NonNullable<typeof p> => p !== null);
-    }
-
-    const rawSummary =
-      summaryRes && summaryRes.ok && summaryRes.data
-        ? normalizeAccountSummary(summaryRes.data, session)
-        : null;
-    const summary = finalizeAccountSummary(rawSummary, session, openTrades, env);
+    const liveState = await fetchLiveStateForSession(session, env);
 
     return sessionJsonResponse(
       session,
@@ -2261,14 +2295,9 @@ export async function handleJournalLive(req: Request, url: URL, env?: Env): Prom
         success: true,
         timestamp: Date.now(),
         provider: session.provider,
-        ...(typeof session.isInvestor === 'boolean' ? { isInvestor: session.isInvestor } : {}),
-        tradingAccessVerified: Boolean(session.tradingProbeDone),
-        summary,
-        openTradesOk,
-        openTrades,
-        pendingOrders,
-        openCount: openTrades.length,
-        pendingCount: pendingOrders.length,
+        ...liveState,
+        openCount: liveState.openTrades.length,
+        pendingCount: liveState.pendingOrders.length,
       },
       200,
       'no-cache, no-store, must-revalidate, max-age=0'
@@ -6142,6 +6171,7 @@ mrpcStreamManager.registerTerminalAdapter({
   renewSession,
   ensureSymbolSelected,
   fetchSnapshotQuotes: fetchSnapshotQuotesForSession,
+  fetchLiveSnapshot: fetchLiveStateForSession,
   isExpiredError,
   isValidBrokerSymbolName,
   getMrpcApiKey,

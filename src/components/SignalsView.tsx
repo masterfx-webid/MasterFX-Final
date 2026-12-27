@@ -1094,6 +1094,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     const pollSignalQuotes = async () => {
       if (cancelled || isPolling || journalService.isOrderInFlight()) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const lastTickAt = journalService.getLastQuoteStreamTickAtMs();
+      if (
+        journalService.isQuoteStreamHealthy() &&
+        lastTickAt > 0 &&
+        Date.now() - lastTickAt < 2500
+      ) {
+        return;
+      }
       isPolling = true;
       try {
         const quotes = await journalService.fetchQuotes(brokerCodes);
@@ -1105,7 +1113,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       }
     };
     void pollSignalQuotes();
-    const timer = window.setInterval(pollSignalQuotes, 500);
+    const timer = window.setInterval(pollSignalQuotes, 1500);
     return () => {
       cancelled = true;
       clearInterval(timer);
