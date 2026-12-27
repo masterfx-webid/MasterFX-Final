@@ -1090,16 +1090,22 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     if (brokerCodes.length === 0) return;
 
     let cancelled = false;
+    let isPolling = false;
     const pollSignalQuotes = async () => {
-      if (cancelled || journalService.isOrderInFlight()) return;
+      if (cancelled || isPolling || journalService.isOrderInFlight()) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      const quotes = await journalService.fetchQuotes(brokerCodes);
-      if (!cancelled && quotes.length > 0) {
-        marketPriceService.applyBrokerLiveQuotes(quotes, accountSymbols);
+      isPolling = true;
+      try {
+        const quotes = await journalService.fetchQuotes(brokerCodes);
+        if (!cancelled && quotes.length > 0) {
+          marketPriceService.applyBrokerLiveQuotes(quotes, accountSymbols);
+        }
+      } finally {
+        isPolling = false;
       }
     };
     void pollSignalQuotes();
-    const timer = window.setInterval(pollSignalQuotes, 1500);
+    const timer = window.setInterval(pollSignalQuotes, 500);
     return () => {
       cancelled = true;
       clearInterval(timer);

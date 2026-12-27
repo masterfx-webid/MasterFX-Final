@@ -5360,7 +5360,7 @@ export default function App() {
     };
 
     const initialTimer = window.setTimeout(pollQuotesFallback, 200);
-    const intervalMs = isPairPageOpen ? 1000 : 500;
+    const intervalMs = 500;
     const timer = window.setInterval(pollQuotesFallback, intervalMs);
     return () => {
       isCancelled = true;
