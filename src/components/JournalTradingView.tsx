@@ -131,7 +131,6 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
     return active ? !journalService.hasVerifiedOpenTrades(active.accountNumber) : false;
   });
   const isFetchingOrdersRef = useRef<boolean>(false);
-  const openTradesCountRef = useRef<number>(0);
   const lastSyncedAccountRef = useRef<string>(session?.accountNumber || '');
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
@@ -217,13 +216,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
         setAccountSummary(summaryRes.summary);
         setIsSummaryLoading(false);
         setConnectionError(null);
-        if (active) {
-          setSession((prev) =>
-            prev?.sessionId === active.sessionId && prev?.accountNumber === active.accountNumber
-              ? prev
-              : active
-          );
-        }
+        if (active) setSession({ ...active });
       } else if (active && journalService.hasVerifiedSummary(active.accountNumber)) {
         setIsSummaryLoading(false);
       }
@@ -236,7 +229,6 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
       }
 
       if (!ordersRes.error && !ordersRes.fromCache && Array.isArray(ordersRes.openTrades)) {
-        openTradesCountRef.current = ordersRes.openTrades.length;
         setOpenTrades(ordersRes.openTrades);
         setIsOpenTradesLoading(false);
       } else if (active && journalService.hasVerifiedOpenTrades(active.accountNumber)) {
@@ -267,12 +259,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
         if (active && journalService.hasVerifiedOpenTrades(active.accountNumber)) {
           setIsOpenTradesLoading(false);
         }
-        const openCountChanged = openTradesCountRef.current !== liveData.openTrades.length;
-        openTradesCountRef.current = liveData.openTrades.length;
-        setOpenTrades(liveData.openTrades);
-        if (openCountChanged) {
-          loadAccountData();
-        }
+        setOpenTrades((prev) => {
+          // If open trades count changed, an order was closed or opened -> trigger full orders sync immediately
+          if (prev.length !== liveData.openTrades!.length) {
+            loadAccountData();
+          }
+          return liveData.openTrades!;
+        });
       }
 
       // If closedTrades hasn't been verified yet, immediately trigger background reload
@@ -308,12 +301,12 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
         if (active && journalService.hasVerifiedOpenTrades(active.accountNumber)) {
           setIsOpenTradesLoading(false);
         }
-        const openCountChanged = openTradesCountRef.current !== freshOpenTrades.length;
-        openTradesCountRef.current = freshOpenTrades.length;
-        setOpenTrades(freshOpenTrades);
-        if (openCountChanged) {
-          loadAccountData();
-        }
+        setOpenTrades((prev) => {
+          if (prev.length !== freshOpenTrades.length) {
+            loadAccountData();
+          }
+          return freshOpenTrades;
+        });
       }
 
       // If a trade event occurred (e.g. order opened or closed), update closed trade history

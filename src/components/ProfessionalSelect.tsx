@@ -26,7 +26,6 @@ export interface ProfessionalSelectProps {
   iconType?: 'time' | 'settings' | 'none';
   showCategoryTabs?: boolean;
   searchable?: boolean;
-  searchPlaceholder?: string;
   menuPlacement?: 'bottom' | 'top';
 }
 
@@ -63,7 +62,6 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
   buttonClassName = '',
   align = 'auto',
   searchable = false,
-  searchPlaceholder = 'Cari jenis MA...',
   menuPlacement = 'bottom',
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -289,8 +287,8 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder={searchPlaceholder}
-                        aria-label={searchPlaceholder}
+                        placeholder="Cari jenis MA..."
+                        aria-label="Cari jenis Moving Average"
                         className="w-full min-w-0 bg-transparent text-[11px] font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#737373] focus:outline-none select-text"
                       />
                       {searchQuery && (
@@ -330,25 +328,18 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
                               : 'bg-transparent text-[#131722] dark:text-[#e5e5e5] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
                           }`}
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="truncate">{opt.label}</span>
-                              {opt.badge && (
-                                <span
-                                  className={`shrink-0 text-[9.5px] font-mono-num px-1.5 py-0.5 rounded-md border ${
-                                    isSelected
-                                      ? 'bg-[#ea580c]/12 dark:bg-[#fb923c]/15 text-[#c2410c] dark:text-[#fb923c] border-[#ea580c]/25 font-bold'
-                                      : 'fintech-badge text-[#737373] dark:text-[#8a8a8a] font-medium'
-                                  }`}
-                                >
-                                  {opt.badge}
-                                </span>
-                              )}
-                            </div>
-                            {opt.description && (
-                              <div className="text-[10px] font-sans font-normal text-[#737373] dark:text-[#8a8a8a] truncate mt-0.5">
-                                {opt.description}
-                              </div>
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <span className="truncate">{opt.label}</span>
+                            {opt.badge && (
+                              <span
+                                className={`shrink-0 text-[9.5px] font-mono-num px-1.5 py-0.5 rounded-md border ${
+                                  isSelected
+                                    ? 'bg-[#ea580c]/12 dark:bg-[#fb923c]/15 text-[#c2410c] dark:text-[#fb923c] border-[#ea580c]/25 font-bold'
+                                    : 'fintech-badge text-[#737373] dark:text-[#8a8a8a] font-medium'
+                                }`}
+                              >
+                                {opt.badge}
+                              </span>
                             )}
                           </div>
 

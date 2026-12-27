@@ -43,16 +43,10 @@ const SS_HOST_BRIDGE_ORIGIN_KEY = 'mfx_host_bridge_origin';
 const SS_HOST_BRIDGE_PWA_KEY = 'mfx_host_bridge_pwa';
 const SS_LATE_SYNC_RELOADED_KEY = 'mfx_bridge_late_sync_reloaded';
 
-const SYNC_KEY_PREFIXES = ['masterfx_', 'master_scalping_', 'mfx_'];
-const SYNC_EXACT_KEYS = new Set<string>([
-  'smc_mtf_settings',
-  'pwa_apk_downloaded',
-  'market_news_lang_pref',
-  'market_news_region_pref',
-]);
+const SYNC_KEY_PREFIXES = ['masterfx_', 'mfx_'];
+const SYNC_EXACT_KEYS = new Set<string>(['smc_mtf_settings', 'pwa_apk_downloaded']);
 const EXCLUDED_SYNC_KEYS = new Set<string>([
   LS_ACTIVE_SERVER_IFRAME_KEY,
-  'mfx_session',
   'masterfx_pwa_modal_dismissed',
   'mfx_stale_js_reload',
   SS_HOST_BRIDGE_ACTIVE_KEY,
@@ -453,67 +447,6 @@ function notifyPreloadServerListeners() {
       // ignore
     }
   });
-}
-
-export const OPEN_SERVER_SWITCHER_EVENT = 'masterfx:open-server-switcher';
-
-export function openServerSwitcherPanel(): void {
-  if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent(OPEN_SERVER_SWITCHER_EVENT));
-}
-
-export function getCurrentHostServerId():
-  | 'home'
-  | 'server-1'
-  | 'server-2'
-  | 'server-3'
-  | 'server-4'
-  | null {
-  if (typeof window === 'undefined') return null;
-  const host = window.location.hostname.toLowerCase();
-  if (host === 'masterfx.web.id' || host === 'www.masterfx.web.id') {
-    return 'home';
-  }
-  const matched = MASTERFX_SERVERS.find((s) => host === s.host.toLowerCase());
-  return matched ? matched.id : null;
-}
-
-export function getCurrentBridgeServerId(): string | null {
-  if (typeof window === 'undefined') return activeIframeServerState?.id ?? null;
-  if (isRunningInHostBridgeIframe()) {
-    try {
-      const sid = sessionStorage.getItem(SS_HOST_BRIDGE_SERVER_KEY);
-      if (sid && MASTERFX_SERVERS.some((s) => s.id === sid)) return sid;
-    } catch {
-      // ignore
-    }
-    const host = window.location.hostname.toLowerCase();
-    const matched = MASTERFX_SERVERS.find((s) => host === s.host.toLowerCase());
-    if (matched) return matched.id;
-  }
-  return activeIframeServerState?.id ?? null;
-}
-
-export function requestSwitchServer(server: MasterFxServerItem | null): void {
-  if (typeof window === 'undefined') return;
-  if (isRunningInHostBridgeIframe()) {
-    notifyBridgeFlushListeners();
-    try {
-      const targetOrigin = getTrustedChildParentOrigin() || '*';
-      if (server) {
-        window.parent.postMessage(
-          { type: 'MFX_BRIDGE_SWITCH_SERVER', serverId: server.id },
-          targetOrigin
-        );
-      } else {
-        window.parent.postMessage({ type: 'MFX_BRIDGE_EXIT_IFRAME' }, targetOrigin);
-      }
-      return;
-    } catch {
-      // fall through
-    }
-  }
-  setActiveIframeServer(server);
 }
 
 export function setActiveIframeServer(server: MasterFxServerItem | null): void {
@@ -1064,143 +997,8 @@ function applySyncedSnapshot(
 
 let childBridgeInstalled = false;
 let handshakeResolved = false;
-let verifiedParentOrigin: string | null = null;
-let bridgeMemoryAuthToken: string | null = null;
-const bridgeAuthTokenListeners = new Set<(token: string) => void>();
-const bridgeAuthLogoutListeners = new Set<() => void>();
-const bridgeFlushListeners = new Set<() => void>();
 
-export function getTrustedChildParentOrigin(): string | null {
-  if (verifiedParentOrigin && isTrustedMasterFxOrigin(verifiedParentOrigin)) {
-    return verifiedParentOrigin;
-  }
-  if (typeof window !== 'undefined') {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const fromUrl = params.get('mfx_host_origin');
-      if (fromUrl && isTrustedMasterFxOrigin(fromUrl)) {
-        verifiedParentOrigin = new URL(fromUrl).origin;
-        return verifiedParentOrigin;
-      }
-      const fromSs = sessionStorage.getItem(SS_HOST_BRIDGE_ORIGIN_KEY);
-      if (fromSs && isTrustedMasterFxOrigin(fromSs)) {
-        verifiedParentOrigin = new URL(fromSs).origin;
-        return verifiedParentOrigin;
-      }
-    } catch {
-      // ignore invalid origin string
-    }
-  }
-  return null;
-}
-
-export function setBridgeAuthTokenInMemory(token: string | null): void {
-  bridgeMemoryAuthToken = token && token.length >= 20 ? token : null;
-}
-
-export function getBridgeAuthTokenInMemory(): string | null {
-  return bridgeMemoryAuthToken;
-}
-
-function notifyBridgeAuthTokenListeners(token: string): void {
-  if (!token || token.length < 20) return;
-  bridgeMemoryAuthToken = token;
-  bridgeAuthTokenListeners.forEach((cb) => {
-    try {
-      cb(token);
-    } catch {
-      // ignore
-    }
-  });
-}
-
-function notifyBridgeAuthLogoutListeners(): void {
-  bridgeMemoryAuthToken = null;
-  bridgeAuthLogoutListeners.forEach((cb) => {
-    try {
-      cb();
-    } catch {
-      // ignore
-    }
-  });
-}
-
-export function notifyBridgeAuthTokenLocal(token: string): void {
-  notifyBridgeAuthTokenListeners(token);
-}
-
-export function notifyBridgeAuthLogoutLocal(): void {
-  notifyBridgeAuthLogoutListeners();
-}
-
-function notifyBridgeFlushListeners(): void {
-  bridgeFlushListeners.forEach((cb) => {
-    try {
-      cb();
-    } catch {
-      // ignore
-    }
-  });
-}
-
-export function subscribeBridgeAuthToken(cb: (token: string) => void): () => void {
-  bridgeAuthTokenListeners.add(cb);
-  return () => {
-    bridgeAuthTokenListeners.delete(cb);
-  };
-}
-
-export function subscribeBridgeAuthLogout(cb: () => void): () => void {
-  bridgeAuthLogoutListeners.add(cb);
-  return () => {
-    bridgeAuthLogoutListeners.delete(cb);
-  };
-}
-
-export function subscribeBridgeFlushRequest(cb: () => void): () => void {
-  bridgeFlushListeners.add(cb);
-  return () => {
-    bridgeFlushListeners.delete(cb);
-  };
-}
-
-export function notifyChildAuthLoginToHost(token: string): void {
-  if (typeof window === 'undefined' || !token || token.length < 20) return;
-  bridgeMemoryAuthToken = token;
-  if (!isRunningInHostBridgeIframe()) return;
-  const targetOrigin = getTrustedChildParentOrigin();
-  if (!targetOrigin) return;
-  try {
-    window.parent.postMessage(
-      {
-        type: 'MFX_BRIDGE_AUTH_UPDATE',
-        authToken: token,
-      },
-      targetOrigin
-    );
-  } catch {
-    // ignore
-  }
-}
-
-export function notifyChildAuthLogoutToHost(): void {
-  bridgeMemoryAuthToken = null;
-  if (typeof window === 'undefined' || !isRunningInHostBridgeIframe()) return;
-  const targetOrigin = getTrustedChildParentOrigin();
-  if (!targetOrigin) return;
-  try {
-    window.parent.postMessage(
-      {
-        type: 'MFX_BRIDGE_AUTH_LOGOUT',
-      },
-      targetOrigin
-    );
-  } catch {
-    // ignore
-  }
-}
-
-export function waitForHostBridgeHandshake(timeoutMs = 1800): Promise<boolean> {
+export function waitForHostBridgeHandshake(timeoutMs = 550): Promise<boolean> {
   if (typeof window === 'undefined' || !isRunningInHostBridgeIframe()) {
     return Promise.resolve(false);
   }
@@ -1219,20 +1017,10 @@ export function waitForHostBridgeHandshake(timeoutMs = 1800): Promise<boolean> {
 
     const onMsg = (event: MessageEvent) => {
       if (event.source !== window.parent) return;
-      if (!event.origin || !isTrustedMasterFxOrigin(event.origin)) return;
       const data = event.data;
       if (!data || typeof data !== 'object') return;
       if (data.type === 'MFX_BRIDGE_SYNC_STATE' && data.snapshot) {
-        verifiedParentOrigin = event.origin;
-        try {
-          sessionStorage.setItem(SS_HOST_BRIDGE_ORIGIN_KEY, event.origin);
-        } catch {
-          // ignore
-        }
         applySyncedSnapshot(data.snapshot as BrowserBridgeSnapshot, true);
-        if (typeof data.authToken === 'string' && data.authToken.length >= 20) {
-          notifyBridgeAuthTokenListeners(data.authToken);
-        }
         handshakeResolved = true;
         finish(true);
       }
@@ -1241,14 +1029,13 @@ export function waitForHostBridgeHandshake(timeoutMs = 1800): Promise<boolean> {
     window.addEventListener('message', onMsg);
 
     try {
-      const targetOrigin = getTrustedChildParentOrigin() || '*';
       window.parent.postMessage(
         {
           type: 'MFX_BRIDGE_HELLO',
           serverId: getHostBridgeServerId(),
           origin: window.location.origin,
         },
-        targetOrigin
+        '*'
       );
     } catch {
       // ignore
@@ -1328,23 +1115,13 @@ export function installChildStorageBridge(): void {
 
   window.addEventListener('message', (event: MessageEvent) => {
     if (event.source !== window.parent) return;
-    if (!event.origin || !isTrustedMasterFxOrigin(event.origin)) return;
     const data = event.data;
     if (!data || typeof data !== 'object') return;
 
     if (data.type === 'MFX_BRIDGE_SYNC_STATE' && data.snapshot) {
-      verifiedParentOrigin = event.origin;
-      try {
-        sessionStorage.setItem(SS_HOST_BRIDGE_ORIGIN_KEY, event.origin);
-      } catch {
-        // ignore
-      }
       const wasHandshakeResolved = handshakeResolved;
       handshakeResolved = true;
       const res = applySyncedSnapshot(data.snapshot as BrowserBridgeSnapshot, true);
-      if (typeof data.authToken === 'string' && data.authToken.length >= 20) {
-        notifyBridgeAuthTokenListeners(data.authToken);
-      }
       // If initial boot timed out and critical accounts arrived shortly after, reload cleanly once
       if (!wasHandshakeResolved && res.criticalChanged) {
         try {
@@ -1356,24 +1133,6 @@ export function installChildStorageBridge(): void {
           // ignore
         }
       }
-      return;
-    }
-
-    if (data.type === 'MFX_BRIDGE_AUTH_UPDATE') {
-      if (typeof data.authToken === 'string' && data.authToken.length >= 20) {
-        verifiedParentOrigin = event.origin;
-        notifyBridgeAuthTokenListeners(data.authToken);
-      }
-      return;
-    }
-
-    if (data.type === 'MFX_BRIDGE_AUTH_LOGOUT') {
-      notifyBridgeAuthLogoutListeners();
-      return;
-    }
-
-    if (data.type === 'MFX_BRIDGE_FLUSH_REQUEST') {
-      notifyBridgeFlushListeners();
       return;
     }
 

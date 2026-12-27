@@ -126,7 +126,7 @@ export interface ChartSettings {
   logScale: boolean;
 
   // Kanvas & Tampilan
-  theme: 'light' | 'dark';
+  theme: 'light' | 'dark' | 'black';
   backgroundColor: string;
   showBullBearBg?: boolean; // Tampilkan gambar latar / gambar kustom di latar chart
   bullBearOpacity?: number; // Opasitas gambar latar (1-100, default 4)

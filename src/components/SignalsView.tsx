@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { idleScheduler } from '../utils/idleScheduler';
-import femaleRobotImg from '../assets/images/mfx_female_robot_transparent.webp';
-import mfxLogoWhiteImg from '../assets/images/mfx_logo_white.webp';
+import masterfxRobot104 from '../assets/images/masterfx_robot_mascot_104.png';
+import masterfxRobot156 from '../assets/images/masterfx_robot_mascot_156.png';
+import masterfxRobot208 from '../assets/images/masterfx_robot_mascot_208.png';
 import {
   AutoSignalBbmaConfig,
   AutoSignalBeTriggerMode,
@@ -45,8 +45,6 @@ import {
 import { journalService, JournalLoadingState } from '../services/journalService';
 import { mtAutoTradeService, MtAutoTradeSnapshot } from '../services/mtAutoTradeService';
 import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTradeService';
-import { robotVoiceService } from '../services/robotVoiceService';
-import { FemaleRobotButton } from './FemaleRobotButton';
 import {
   areIndicatorSubConfigsEqual,
   collectStrategySymbolIds,
@@ -75,8 +73,6 @@ import {
 } from './ProfessionalSelect';
 import { NumberStepper } from './settings/SettingsControls';
 import { VpsSettingsPage } from './VpsSettingsPage';
-import { VpsShopView } from './VpsShopView';
-import type { VpsShopConnectPrefill } from '../types/vpsShop';
 import { MetaTraderSettingsPage } from './MetaTraderSettingsPage';
 import { MetaTraderIcon } from './MetaTraderIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
@@ -96,7 +92,6 @@ import {
 import { PairIcon } from './PairIcon';
 import { InstrumentPickerModal } from './InstrumentPickerModal';
 import { RobotRiskConfirmModal } from './RobotRiskConfirmModal';
-import { RobotStopConfirmModal } from './RobotStopConfirmModal';
 import {
   SignalsCardListSkeleton,
   SkeletonBox,
@@ -109,6 +104,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   FileText,
   Play,
   Power,
@@ -116,7 +112,6 @@ import {
   RotateCcw,
   Server,
   Settings,
-  ShoppingBag,
   X,
 } from 'lucide-react';
 
@@ -352,6 +347,109 @@ function formatReasonDescription(reason: string): string {
     .trim();
 }
 
+const TAPERED_ORBITAL_SEGMENTS = 26;
+const TAPERED_ORBITAL_ARC_RAD = Math.PI * 1.55; // ~279deg graceful comet tail
+
+function buildTaperedOrbitalSlices(
+  radius: number,
+  maxThickness: number,
+  tone: 'green' | 'orange' = 'green'
+) {
+  const slices: Array<{ d: string; opacity: number; fill: string }> = [];
+  const minW = 0.35;
+  for (let i = 0; i < TAPERED_ORBITAL_SEGMENTS; i++) {
+    const t0 = i / TAPERED_ORBITAL_SEGMENTS;
+    const t1 = Math.min(1, (i + 1.06) / TAPERED_ORBITAL_SEGMENTS); // slight overlap eliminates seams
+    const a0 = t0 * TAPERED_ORBITAL_ARC_RAD;
+    const a1 = t1 * TAPERED_ORBITAL_ARC_RAD;
+    const w0 = minW + (maxThickness - minW) * Math.pow(t0, 1.65);
+    const w1 = minW + (maxThickness - minW) * Math.pow(t1, 1.65);
+
+    const x0Out = (50 + (radius + w0 * 0.5) * Math.cos(a0)).toFixed(2);
+    const y0Out = (50 + (radius + w0 * 0.5) * Math.sin(a0)).toFixed(2);
+    const x1Out = (50 + (radius + w1 * 0.5) * Math.cos(a1)).toFixed(2);
+    const y1Out = (50 + (radius + w1 * 0.5) * Math.sin(a1)).toFixed(2);
+    const x1In = (50 + (radius - w1 * 0.5) * Math.cos(a1)).toFixed(2);
+    const y1In = (50 + (radius - w1 * 0.5) * Math.sin(a1)).toFixed(2);
+    const x0In = (50 + (radius - w0 * 0.5) * Math.cos(a0)).toFixed(2);
+    const y0In = (50 + (radius - w0 * 0.5) * Math.sin(a0)).toFixed(2);
+
+    const tMid = (t0 + t1) * 0.5;
+    const opacity = Number((0.03 + 0.97 * Math.pow(tMid, 1.45)).toFixed(3));
+    const fill =
+      tone === 'orange'
+        ? tMid > 0.85
+          ? '#fb923c'
+          : tMid > 0.55
+            ? '#ea580c'
+            : '#ea580c'
+        : tMid > 0.85
+          ? '#34d399'
+          : tMid > 0.55
+            ? '#10b981'
+            : '#059669';
+
+    slices.push({
+      d: `M ${x0Out} ${y0Out} L ${x1Out} ${y1Out} L ${x1In} ${y1In} L ${x0In} ${y0In} Z`,
+      opacity,
+      fill,
+    });
+  }
+  const headAngle = TAPERED_ORBITAL_ARC_RAD;
+  const headX = Number((50 + radius * Math.cos(headAngle)).toFixed(2));
+  const headY = Number((50 + radius * Math.sin(headAngle)).toFixed(2));
+  return { slices, headX, headY, headRadius: maxThickness * 0.5 };
+}
+
+const TaperedOrbitalRing: React.FC<{
+  radius?: number;
+  maxThickness?: number;
+  durationSec?: number;
+  tone?: 'green' | 'orange';
+  className?: string;
+}> = ({ radius = 46, maxThickness = 7.5, durationSec = 2.2, tone = 'green', className = '' }) => {
+  const resolvedTone: 'green' | 'orange' = tone === 'orange' ? 'orange' : 'green';
+  const { slices, headX, headY, headRadius } = React.useMemo(
+    () => buildTaperedOrbitalSlices(radius, maxThickness, resolvedTone),
+    [radius, maxThickness, resolvedTone]
+  );
+  const trackStroke = resolvedTone === 'orange' ? '#ea580c' : '#089981';
+  const headFill = resolvedTone === 'orange' ? '#fb923c' : '#34d399';
+  const coreFill = resolvedTone === 'orange' ? '#ffedd5' : '#ecfdf5';
+
+  return (
+    <div
+      aria-hidden="true"
+      className={`pointer-events-none absolute inset-0 w-full h-full ${className}`}
+    >
+      {/* Subtle static orbital track */}
+      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full">
+        <circle
+          cx="50"
+          cy="50"
+          r={radius}
+          fill="none"
+          stroke={trackStroke}
+          strokeWidth="1"
+          strokeOpacity="0.18"
+        />
+      </svg>
+      {/* Rotating tapered comet ring: thick rounded leading head -> razor-thin tail */}
+      <svg
+        viewBox="0 0 100 100"
+        className="absolute inset-0 w-full h-full animate-spin will-change-transform"
+        style={{ animationDuration: `${durationSec}s` }}
+      >
+        {slices.map((s, idx) => (
+          <path key={idx} d={s.d} fill={s.fill} fillOpacity={s.opacity} />
+        ))}
+        <circle cx={headX} cy={headY} r={headRadius} fill={headFill} />
+        <circle cx={headX} cy={headY} r={headRadius * 0.45} fill={coreFill} fillOpacity="0.92" />
+      </svg>
+    </div>
+  );
+};
+
 export const SignalsView: React.FC<SignalsViewProps> = ({
   isActive,
   currentSymbol,
@@ -410,10 +508,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [mtReturnScreen, setMtReturnScreen] = useState<
     'main' | 'history' | 'bot_settings' | 'vps_settings'
   >('bot_settings');
-  const [botSettingsTab, setBotSettingsTab] = useState<'settings' | 'strategy' | 'buy_vps'>('settings');
-  const [vpsConnectPrefill, setVpsConnectPrefill] = useState<VpsShopConnectPrefill | null>(null);
   const [showRobotRiskConfirm, setShowRobotRiskConfirm] = useState(false);
-  const [showRobotStopConfirm, setShowRobotStopConfirm] = useState(false);
 
   const initialSymbolId =
     availableSymbols && availableSymbols.length > 0
@@ -617,19 +712,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   }, [isActive]);
 
   useEffect(() => {
-    if (!isActive) return;
-    let quoteTickTimer: number | null = null;
-    let quoteTickPending = false;
-    const flushQuoteTick = () => {
-      quoteTickTimer = null;
-      if (!quoteTickPending) return;
-      if (idleScheduler.getIsInteracting()) {
-        quoteTickTimer = window.setTimeout(flushQuoteTick, 250);
-        return;
-      }
-      quoteTickPending = false;
-      setMtQuoteTickSeq((v) => (v + 1) % 1_000_000);
-    };
     const syncMt = () => {
       const nextSession = journalService.getSession();
       setMtSession(nextSession);
@@ -650,10 +732,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     syncMt();
     const unsubJournal = journalService.subscribeState(syncMt);
     const unsubJournalQuote = journalService.onQuoteTick(() => {
-      quoteTickPending = true;
-      if (quoteTickTimer === null) {
-        quoteTickTimer = window.setTimeout(flushQuoteTick, 450);
-      }
+      setMtQuoteTickSeq((v) => (v + 1) % 1_000_000);
     });
     const unsubAuto = mtAutoTradeService.subscribe((next) => {
       setMtSnapshot(next);
@@ -662,15 +741,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       setVpsSnapshot(next);
     });
     return () => {
-      if (quoteTickTimer !== null) {
-        window.clearTimeout(quoteTickTimer);
-      }
       unsubJournal();
       unsubJournalQuote();
       unsubAuto();
       unsubVps();
     };
-  }, [isActive]);
+  }, []);
 
   // Actively verify real MetaTrader open positions, pending orders, and closed history
   useEffect(() => {
@@ -847,20 +923,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   useEffect(() => {
     if (!isActive) return;
-    let heroTimer: number | null = null;
-    let pendingHeroPrice: number | null | undefined = undefined;
-    const flushHeroPrice = () => {
-      heroTimer = null;
-      if (pendingHeroPrice === undefined) return;
-      if (idleScheduler.getIsInteracting()) {
-        heroTimer = window.setTimeout(flushHeroPrice, 220);
-        return;
-      }
-      const nextPrice = pendingHeroPrice;
-      pendingHeroPrice = undefined;
-      setHeroTickerPrice((prev) => (prev === nextPrice ? prev : nextPrice));
-    };
-    const syncHeroPrice = (allTickers: Record<string, MarketTicker>, immediate = false) => {
+    const syncHeroPrice = (allTickers: Record<string, MarketTicker>) => {
       const targetId = heroSymbolIdRef.current;
       if (!targetId) return;
       const ticker = allTickers[targetId] || marketPriceService.getTicker(targetId);
@@ -870,21 +933,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           : ticker?.price && ticker.price > 0
             ? ticker.price
             : null;
-      if (immediate) {
-        setHeroTickerPrice((prev) => (prev === nextPrice ? prev : nextPrice));
-        return;
-      }
-      pendingHeroPrice = nextPrice;
-      if (heroTimer === null) {
-        heroTimer = window.setTimeout(flushHeroPrice, 350);
-      }
+      setHeroTickerPrice((prev) => (prev === nextPrice ? prev : nextPrice));
     };
-    syncHeroPrice(marketPriceService.getAllTickers(), true);
-    const unsub = marketPriceService.subscribe((tickers) => syncHeroPrice(tickers, false));
-    return () => {
-      if (heroTimer !== null) window.clearTimeout(heroTimer);
-      unsub();
-    };
+    syncHeroPrice(marketPriceService.getAllTickers());
+    return marketPriceService.subscribe(syncHeroPrice);
   }, [isActive]);
 
   const selectedTargetSymbols = useMemo(() => {
@@ -948,7 +1000,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
     let cancelled = false;
     const pollSignalQuotes = async () => {
-      if (cancelled || journalService.isOrderInFlight() || idleScheduler.getIsInteracting()) return;
+      if (cancelled || journalService.isOrderInFlight()) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const quotes = await journalService.fetchQuotes(brokerCodes);
       if (!cancelled && quotes.length > 0) {
@@ -956,7 +1008,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       }
     };
     void pollSignalQuotes();
-    const timer = window.setInterval(pollSignalQuotes, 3500);
+    const timer = window.setInterval(pollSignalQuotes, 1500);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -1503,43 +1555,29 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   };
 
   const handleToggleMtAutoTrade = () => {
-    robotVoiceService.unlockAudio();
     if (!isMtConnected || isMtInvestor) {
-      robotVoiceService.announceNeedMtConnection();
       openMetaTraderSettingsPage(screen === 'bot_settings' ? 'bot_settings' : 'main');
       return;
     }
     if (mtSnapshot.config.enabled) {
       setShowRobotRiskConfirm(false);
-      setShowRobotStopConfirm(true);
+      vpsAutoTradeService.clearError();
+      mtAutoTradeService.updateConfig({ enabled: false });
+      void vpsAutoTradeService.flushPendingSync();
       return;
     }
-    setShowRobotStopConfirm(false);
     setShowRobotRiskConfirm(true);
   };
 
-  const handleConfirmRobotDeactivation = () => {
-    robotVoiceService.unlockAudio();
-    setShowRobotStopConfirm(false);
-    setShowRobotRiskConfirm(false);
-    vpsAutoTradeService.clearError();
-    mtAutoTradeService.updateConfig({ enabled: false });
-    void vpsAutoTradeService.flushPendingSync();
-    robotVoiceService.announceBotDeactivated();
-  };
-
   const handleConfirmRobotRiskActivation = () => {
-    robotVoiceService.unlockAudio();
     setShowRobotRiskConfirm(false);
     if (!isMtConnected || isMtInvestor) {
-      robotVoiceService.announceNeedMtConnection();
       openMetaTraderSettingsPage(screen === 'bot_settings' ? 'bot_settings' : 'main');
       return;
     }
     vpsAutoTradeService.clearError();
     mtAutoTradeService.updateConfig({ enabled: true });
     void vpsAutoTradeService.flushPendingSync();
-    robotVoiceService.announceBotActivated(Boolean(vpsSnapshot.profile && vpsSnapshot.reachableExternally));
   };
 
   const handleManualMtOrder = async (sig: AutoSignalItem) => {
@@ -1631,7 +1669,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       equityCurve: IndicatorEquityPoint[];
     };
 
-    if (!isActive || (screen !== 'settings' && screen !== 'bot_settings')) {
+    if (!isActive || screen !== 'settings') {
       return {} as Partial<Record<AutoSignalIndicatorKey, StrategyCardRecapStats>>;
     }
 
@@ -1722,7 +1760,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   }, [isActive, screen, snapshot.signals, resolveStrategySymbol, snapshot.indicatorConfig]);
 
   const sortedIndicatorOrder = useMemo(() => {
-    if (!isActive || (screen !== 'settings' && screen !== 'bot_settings')) {
+    if (!isActive || screen !== 'settings') {
       return SIGNAL_INDICATOR_ORDER;
     }
     return [...SIGNAL_INDICATOR_ORDER].sort((a, b) => {
@@ -2143,7 +2181,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   // Main Screen: "SINYAL HARI INI" uses all today's SMC signals
   const mainTodayFiltered = useMemo(() => {
-    if (!isActive || (screen !== 'main' && !((screen === 'settings' || screen === 'bot_settings') && returnScreen === 'main'))) {
+    if (!isActive || (screen !== 'main' && !(screen === 'settings' && returnScreen === 'main'))) {
       return [];
     }
     const todayRaw = autoSignalService.filterTodaySignals(symbolScopedSignals);
@@ -2177,7 +2215,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const isHistoryContext =
     screen === 'history' ||
     screen === 'history_settings' ||
-    ((screen === 'settings' || screen === 'bot_settings') && returnScreen === 'history');
+    (screen === 'settings' && returnScreen === 'history');
 
   const historyPeriodCounts = useMemo(() => {
     if (!isActive || !isHistoryContext) {
@@ -2204,7 +2242,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   ]);
 
   const historyFilteredSignals = useMemo(() => {
-    if (!isActive || (screen !== 'history' && !((screen === 'settings' || screen === 'bot_settings') && returnScreen === 'history'))) {
+    if (!isActive || (screen !== 'history' && !(screen === 'settings' && returnScreen === 'history'))) {
       return [];
     }
     const periodRaw = autoSignalService.filterSignalsByPeriod(
@@ -2522,7 +2560,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
     const isReturning =
       prevScreen !== screen &&
-      ((prevScreen === 'indicator_edit' && (screen === 'settings' || screen === 'bot_settings')) ||
+      ((prevScreen === 'indicator_edit' && screen === 'settings') ||
         (prevScreen === 'bot_settings' && screen === 'settings') ||
         (prevScreen === 'vps_settings' && screen === 'bot_settings') ||
         (prevScreen === 'mt_settings' && screen !== 'mt_settings') ||
@@ -2568,34 +2606,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     setVisibleCount((prev) => Math.min(orderedSignals.length, prev + SCROLL_LOAD_STEP));
   }, [orderedSignals.length]);
 
-  const scrollRafRef = React.useRef<number | null>(null);
-
   const handleBodyScroll = React.useCallback(() => {
-    if (scrollRafRef.current !== null) return;
-    scrollRafRef.current = window.requestAnimationFrame(() => {
-      scrollRafRef.current = null;
-      const el = scrollContainerRef.current;
-      if (!el) return;
-      savedScrollTopByScreenRef.current[screen] = el.scrollTop;
-      if (!hasMoreSignals) return;
-      if (el.scrollTop > 12) {
-        hasScrolledRef.current = true;
-      }
-      const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-      if (hasScrolledRef.current && distanceToBottom <= 160) {
-        loadMoreBatch();
-      }
-    });
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    savedScrollTopByScreenRef.current[screen] = el.scrollTop;
+    if (!hasMoreSignals) return;
+    if (el.scrollTop > 12) {
+      hasScrolledRef.current = true;
+    }
+    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (hasScrolledRef.current && distanceToBottom <= 160) {
+      loadMoreBatch();
+    }
   }, [screen, hasMoreSignals, loadMoreBatch]);
-
-  useEffect(() => {
-    return () => {
-      if (scrollRafRef.current !== null) {
-        window.cancelAnimationFrame(scrollRafRef.current);
-        scrollRafRef.current = null;
-      }
-    };
-  }, []);
 
   useEffect(() => {
     const rootEl = scrollContainerRef.current;
@@ -2743,16 +2766,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   const openSettingsScreen = (from: 'main' | 'history') => {
     setReturnScreen(from);
-    setBotSettingsTab('strategy');
-    setScreen('bot_settings');
+    setScreen('settings');
   };
 
-  const openBotSettingsScreen = (
-    from: 'main' | 'history' = 'main',
-    tab: 'settings' | 'strategy' | 'buy_vps' = 'settings'
-  ) => {
+  const openBotSettingsScreen = (from: 'main' | 'history' = 'main') => {
     setReturnScreen(from);
-    setBotSettingsTab(tab);
     setScreen('bot_settings');
   };
 
@@ -4346,8 +4364,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
             const openIndicatorDetail = () => {
               if (scrollContainerRef.current) {
-                savedScrollTopByScreenRef.current.bot_settings =
-                  scrollContainerRef.current.scrollTop;
                 savedScrollTopByScreenRef.current.settings =
                   scrollContainerRef.current.scrollTop;
               }
@@ -4611,19 +4627,45 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center justify-center mt-0.5">
-          <FemaleRobotButton
+        <div className="relative w-[112px] h-[112px] flex items-center justify-center mt-1">
+          {(mtAutoEnabled || isVpsRunningAuto) && (
+            <TaperedOrbitalRing radius={46.5} maxThickness={6.8} durationSec={2.3} />
+          )}
+          <button
+            type="button"
+            role="switch"
             id="toggle_mt_autotrade_master"
-            active={mtAutoEnabled}
-            isVpsActive={isVpsRunningAuto}
-            needsConnect={!isMtConnected || isMtInvestor}
-            ariaLabel={
+            aria-checked={mtAutoEnabled}
+            aria-label={
               mtAutoEnabled
                 ? 'Matikan Bot Auto-Trade'
                 : 'Nyalakan Bot Auto-Trade'
             }
             onClick={handleToggleMtAutoTrade}
-          />
+            className={`relative w-24 h-24 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 border-2 ${
+              mtAutoEnabled
+                ? 'bg-[#089981] border-[#059669] text-[#ffffff]'
+                : !isMtConnected || isMtInvestor
+                  ? 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#ea580c]/45 text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]'
+                  : 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#363a45] text-[#525252] dark:text-[#e5e5e5] hover:border-[#089981]/55 hover:text-[#059669]'
+            }`}
+          >
+            <MasterFxBrandLogo
+              size="xl"
+              rounded="none"
+              showBg={false}
+              tight
+              primaryColor={mtAutoEnabled ? '#ffffff' : 'currentColor'}
+              accentColor={mtAutoEnabled ? '#fb923c' : '#ea580c'}
+              className={`transition-all duration-200 ${
+                mtAutoEnabled
+                  ? ''
+                  : !isMtConnected || isMtInvestor
+                    ? 'text-[#131722] dark:text-[#e5e5e5] opacity-95'
+                    : 'text-[#131722] dark:text-[#e5e5e5] opacity-75 grayscale-[25%]'
+              }`}
+            />
+          </button>
         </div>
 
         <div className="space-y-1 max-w-sm">
@@ -5039,7 +5081,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => setBotSettingsTab('strategy')}
+            onClick={() => setScreen('settings')}
             className="text-[10px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline cursor-pointer shrink-0"
           >
             Atur Strategi
@@ -5048,13 +5090,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
         {botSignalSyncSummary.enabledStrategyDetails.length === 0 ? (
           <div className="fintech-subcard rounded-xl p-3 text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug">
-            Belum ada strategi yang diaktifkan. Buka tab{' '}
+            Belum ada strategi yang diaktifkan. Buka menu{' '}
             <button
               type="button"
-              onClick={() => setBotSettingsTab('strategy')}
+              onClick={() => setScreen('settings')}
               className="font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline cursor-pointer"
             >
-              Strategi
+              Atur Strategi
             </button>{' '}
             untuk memilih pair, lot, SL/TP, dan aturan bot per strategi.
           </div>
@@ -5798,7 +5840,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             void vpsAutoTradeService.flushPendingSync();
           }
           setActivePicker(null);
-          setScreen('bot_settings');
+          setScreen('settings');
         }}
         className={`w-full h-12 rounded-xl ${BTN_PRIMARY_FINTECH} text-[12.5px] font-mono-num font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all`}
       >
@@ -5823,10 +5865,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     <div aria-hidden="true" className="signal-border-ring">
       <div
         className={`signal-ring-beam signal-ring-beam-cw ${
-          side === 'BUY' ? 'signal-ring-buy-dual' : 'signal-ring-sell-dual'
+          side === 'BUY' ? 'signal-ring-buy-a' : 'signal-ring-sell-a'
         }`}
       />
-      <div className="signal-border-ring-inner" />
+      <div
+        className={`signal-ring-beam signal-ring-beam-ccw ${
+          side === 'BUY' ? 'signal-ring-buy-b' : 'signal-ring-sell-b'
+        }`}
+      />
     </div>
   );
 
@@ -6346,21 +6392,41 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </div>
             </div>
 
-            {/* Right Floating Capsule (Refresh Action) */}
-            <button
-              type="button"
-              id="btn_header_rescan"
-              onClick={handleManualScan}
-              disabled={isTargetSignalsLoading}
-              aria-label="Pindai Ulang"
-              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
-            >
-              <RefreshCw
-                className={`w-4 h-4 ${
-                  isTargetSignalsLoading ? 'text-[#ea580c] dark:text-[#fb923c]' : ''
+            {/* Right Floating Capsule (Action Buttons) */}
+            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] shrink-0 p-[5px] flex items-center gap-1`}>
+              <button
+                type="button"
+                id="btn_header_bot_settings"
+                onClick={() => openBotSettingsScreen('main')}
+                title="Pengaturan Bot Auto-Trade & VPS"
+                aria-label="Pengaturan Bot Auto-Trade"
+                className={`relative w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
+                  mtAutoEnabled || isVpsRunningAuto
+                    ? 'bg-[#089981]/10 text-[#059669] dark:text-[#34d399]'
+                    : 'border border-transparent bg-transparent text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                 }`}
-              />
-            </button>
+              >
+                {(mtAutoEnabled || isVpsRunningAuto) && (
+                  <TaperedOrbitalRing radius={45.5} maxThickness={8.5} durationSec={2.1} />
+                )}
+                <Bot className="relative z-10 w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                id="btn_header_rescan"
+                onClick={handleManualScan}
+                disabled={isTargetSignalsLoading}
+                aria-label="Pindai Ulang"
+                className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer bg-transparent text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${
+                    isTargetSignalsLoading ? 'text-[#ea580c] dark:text-[#fb923c]' : ''
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </header>
       ) : screen === 'history' ? (
@@ -6494,7 +6560,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         void vpsAutoTradeService.flushPendingSync();
                       }
                       setActivePicker(null);
-                      setScreen('bot_settings');
+                      setScreen('settings');
                     }}
                     className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
                   >
@@ -6590,87 +6656,38 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 </h1>
               </div>
             </div>
-            {botSettingsTab === 'strategy' && (activeFilterCount > 0 || isCustomIndicatorConfig) && (
-              <button
-                type="button"
-                id="btn_reset_strategy_settings"
-                onClick={() => {
-                  resetAllSettings();
-                }}
-                className={`${floatingFintechCapsule} relative h-[50px] px-4 flex items-center justify-center text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95 transition-colors shrink-0`}
-              >
-                Reset
-              </button>
-            )}
           </div>
 
-          {/* Underline Tabs Bar: Pengaturan | Strategi | Beli VPS */}
+          {/* Underline Tabs Bar: Pengaturan | my.vpshosting.id */}
           <div
             role="tablist"
             aria-label="Navigasi Pengaturan Bot"
-            className="max-w-3xl lg:max-w-5xl mx-auto mt-2 grid grid-cols-3 border-b border-[#e5e5e5] dark:border-[#2a2e39]"
+            className="max-w-3xl lg:max-w-5xl mx-auto mt-2 flex items-center border-b border-[#e5e5e5] dark:border-[#2a2e39]"
           >
             <button
               type="button"
               id="tab_bot_settings_main"
               role="tab"
-              aria-selected={botSettingsTab === 'settings'}
-              onClick={() => setBotSettingsTab('settings')}
-              className={`relative py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
-                botSettingsTab === 'settings'
-                  ? 'text-[#ea580c] dark:text-[#fb923c]'
-                  : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
-              }`}
+              aria-selected={true}
+              className="relative flex-1 py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 text-[#ea580c] dark:text-[#fb923c]"
             >
               <Settings className="w-3.5 h-3.5 shrink-0 text-current" />
               <span className="font-sans font-bold">Pengaturan</span>
-              {botSettingsTab === 'settings' && (
-                <span className="absolute bottom-0 inset-x-3 h-[2px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
-              )}
+              <span className="absolute bottom-0 inset-x-2 h-[2px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
             </button>
 
-            <button
-              type="button"
-              id="tab_bot_settings_strategy"
-              role="tab"
-              aria-selected={botSettingsTab === 'strategy'}
-              onClick={() => setBotSettingsTab('strategy')}
-              className={`relative py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
-                botSettingsTab === 'strategy'
-                  ? 'text-[#ea580c] dark:text-[#fb923c]'
-                  : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
-              }`}
+            <a
+              id="tab_bot_vpshosting_portal"
+              href="https://my.vpshosting.id"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="relative flex-1 py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]"
+              title="Buka Portal my.vpshosting.id"
             >
-              <Bot className="w-3.5 h-3.5 shrink-0 text-current" />
-              <span className="font-sans font-bold">Strategi</span>
-              {activeStrategyCount > 0 && (
-                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#ea580c]/12 text-[#c2410c] dark:bg-[#fb923c]/15 dark:text-[#fb923c] text-[9px] font-mono-num font-bold flex items-center justify-center tabular-nums">
-                  {activeStrategyCount}
-                </span>
-              )}
-              {botSettingsTab === 'strategy' && (
-                <span className="absolute bottom-0 inset-x-3 h-[2px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              id="tab_bot_buy_vps"
-              role="tab"
-              aria-selected={botSettingsTab === 'buy_vps'}
-              onClick={() => setBotSettingsTab('buy_vps')}
-              className={`relative py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
-                botSettingsTab === 'buy_vps'
-                  ? 'text-[#ea580c] dark:text-[#fb923c]'
-                  : 'text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
-              }`}
-            >
-              <ShoppingBag className="w-3.5 h-3.5 shrink-0 text-current" />
-              <span className="font-sans font-bold">Beli VPS</span>
-              {botSettingsTab === 'buy_vps' && (
-                <span className="absolute bottom-0 inset-x-3 h-[2px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
-              )}
-            </button>
+              <Server className="w-3.5 h-3.5 shrink-0 text-current" />
+              <span className="font-sans font-bold">my.vpshosting.id</span>
+              <ExternalLink className="w-3 h-3 shrink-0 opacity-75" />
+            </a>
           </div>
         </header>
       ) : screen === 'vps_settings' ? (
@@ -6790,7 +6807,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       <div
         ref={scrollContainerRef}
         onScroll={handleBodyScroll}
-        className={`flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-y-contain [-webkit-overflow-scrolling:touch] px-3 sm:px-5 pb-4 ${
+        className={`flex-1 min-h-0 overflow-y-auto overflow-x-clip px-3 sm:px-5 pb-4 ${
           screen === 'bot_settings'
             ? 'pt-3.5'
             : 'pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))]'
@@ -6805,8 +6822,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             renderIndicatorEditPage()
           ) : screen === 'vps_settings' ? (
             <VpsSettingsPage
-              connectPrefill={vpsConnectPrefill}
-              onClearConnectPrefill={() => setVpsConnectPrefill(null)}
               onOpenMetaTraderConnect={() => openMetaTraderSettingsPage('vps_settings')}
             />
           ) : screen === 'mt_settings' ? (
@@ -6817,18 +6832,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               }}
             />
           ) : screen === 'bot_settings' ? (
-            botSettingsTab === 'buy_vps' ? (
-              <VpsShopView
-                onOpenVpsSettings={(prefill) => {
-                  setVpsConnectPrefill(prefill ?? null);
-                  setScreen('vps_settings');
-                }}
-              />
-            ) : botSettingsTab === 'strategy' ? (
-              renderSettingsPage()
-            ) : (
-              renderBotSettingsPage()
-            )
+            renderBotSettingsPage()
           ) : screen === 'settings' ? (
             renderSettingsPage()
           ) : screen === 'history_settings' ? (
@@ -6909,43 +6913,160 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     }`}
                   />
 
-                  {/* Large Transparent Directional Watermark Arrow + GPU Wind Slipstream Layers */}
+                  {/* Large Transparent Directional Watermark Arrow + Side Wind Slipstream Particles */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none select-none absolute right-5 sm:right-9 top-11 bottom-2 w-[96px] sm:w-[116px] flex items-center justify-center z-0 overflow-hidden"
-                    style={{ contain: 'layout style paint' }}
+                    className="pointer-events-none select-none absolute right-5 sm:right-9 top-11 bottom-2 w-[96px] sm:w-[116px] flex items-center justify-center z-0"
                   >
-                    {/* Grouped HTML GPU layers (2 layers instead of 10 animated SVG nodes) */}
-                    {(() => {
-                      const isBuyArrow = heroSignal.side === 'BUY';
-                      const windClass = isBuyArrow ? 'signal-wind-down' : 'signal-wind-up';
-                      const streakColor = isBuyArrow ? 'from-transparent via-[#089981]/55 to-transparent' : 'from-transparent via-[#e11d48]/55 to-transparent';
-                      const dotColor = isBuyArrow ? 'bg-[#089981]/45' : 'bg-[#e11d48]/45';
-                      return (
-                        <>
-                          <div
-                            className={`absolute inset-0 ${windClass}`}
-                            style={{ animationDuration: '1.35s' }}
-                          >
-                            <span className={`absolute left-[1%] top-[14%] w-[3px] h-[30%] rounded-full bg-gradient-to-b ${streakColor}`} />
-                            <span className={`absolute left-[20%] top-[34%] w-[3px] h-[26%] rounded-full bg-gradient-to-b ${streakColor}`} />
-                            <span className={`absolute right-[20%] top-[30%] w-[3px] h-[26%] rounded-full bg-gradient-to-b ${streakColor}`} />
-                            <span className={`absolute right-[2%] top-[14%] w-[3px] h-[30%] rounded-full bg-gradient-to-b ${streakColor}`} />
-                            <span className={`absolute left-[6%] top-[44%] w-1 h-1 rounded-full ${dotColor}`} />
-                            <span className={`absolute right-[6%] top-[43%] w-1 h-1 rounded-full ${dotColor}`} />
-                          </div>
-                          <div
-                            className={`absolute inset-0 ${windClass}`}
-                            style={{ animationDuration: '1.65s', animationDelay: '-0.68s' }}
-                          >
-                            <span className={`absolute left-[10%] top-[26%] w-[2.5px] h-[23%] rounded-full bg-gradient-to-b ${streakColor}`} />
-                            <span className={`absolute right-[10%] top-[22%] w-[2.5px] h-[23%] rounded-full bg-gradient-to-b ${streakColor}`} />
-                            <span className={`absolute left-[15%] top-[22%] w-1 h-1 rounded-full ${dotColor}`} />
-                            <span className={`absolute right-[16%] top-[24%] w-1 h-1 rounded-full ${dotColor}`} />
-                          </div>
-                        </>
-                      );
-                    })()}
+                    {/* Aerodynamic Wind Slipstream Particles Along Arrow Flanks */}
+                    <svg
+                      viewBox="0 0 100 130"
+                      className="absolute inset-0 w-full h-full overflow-visible"
+                      preserveAspectRatio="xMidYMid meet"
+                    >
+                      <defs>
+                        <linearGradient
+                          id={heroSignal.side === 'BUY' ? 'signalWindGradBuy' : 'signalWindGradSell'}
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="0%"
+                            stopColor={heroSignal.side === 'BUY' ? '#089981' : '#e11d48'}
+                            stopOpacity="0"
+                          />
+                          <stop
+                            offset="32%"
+                            stopColor={heroSignal.side === 'BUY' ? '#089981' : '#e11d48'}
+                            stopOpacity="0.62"
+                          />
+                          <stop
+                            offset="74%"
+                            stopColor={heroSignal.side === 'BUY' ? '#10b981' : '#f43f5e'}
+                            stopOpacity="0.40"
+                          />
+                          <stop
+                            offset="100%"
+                            stopColor={heroSignal.side === 'BUY' ? '#089981' : '#e11d48'}
+                            stopOpacity="0"
+                          />
+                        </linearGradient>
+                      </defs>
+                      {(() => {
+                        const windClass =
+                          heroSignal.side === 'BUY' ? 'signal-wind-down' : 'signal-wind-up';
+                        const windFill =
+                          heroSignal.side === 'BUY'
+                            ? 'url(#signalWindGradBuy)'
+                            : 'url(#signalWindGradSell)';
+                        const particleColor = heroSignal.side === 'BUY' ? '#089981' : '#e11d48';
+                        return (
+                          <>
+                            {/* Left flank wind streaks */}
+                            <rect
+                              x="1"
+                              y="18"
+                              width="3.2"
+                              height="38"
+                              rx="1.6"
+                              fill={windFill}
+                              className={windClass}
+                              style={{ animationDuration: '1.35s', animationDelay: '0s' }}
+                            />
+                            <rect
+                              x="10.5"
+                              y="34"
+                              width="2.6"
+                              height="30"
+                              rx="1.3"
+                              fill={windFill}
+                              className={windClass}
+                              style={{ animationDuration: '1.6s', animationDelay: '-0.55s' }}
+                            />
+                            <rect
+                              x="20"
+                              y="44"
+                              width="3.0"
+                              height="34"
+                              rx="1.5"
+                              fill={windFill}
+                              className={windClass}
+                              style={{ animationDuration: '1.25s', animationDelay: '-0.95s' }}
+                            />
+                            <circle
+                              cx="6.5"
+                              cy="56"
+                              r="2.1"
+                              fill={particleColor}
+                              fillOpacity="0.48"
+                              className={windClass}
+                              style={{ animationDuration: '1.45s', animationDelay: '-0.3s' }}
+                            />
+                            <circle
+                              cx="16.5"
+                              cy="28"
+                              r="1.8"
+                              fill={particleColor}
+                              fillOpacity="0.42"
+                              className={windClass}
+                              style={{ animationDuration: '1.65s', animationDelay: '-1.1s' }}
+                            />
+
+                            {/* Right flank wind streaks */}
+                            <rect
+                              x="76.5"
+                              y="40"
+                              width="3.0"
+                              height="34"
+                              rx="1.5"
+                              fill={windFill}
+                              className={windClass}
+                              style={{ animationDuration: '1.3s', animationDelay: '-0.25s' }}
+                            />
+                            <rect
+                              x="86.5"
+                              y="28"
+                              width="2.6"
+                              height="30"
+                              rx="1.3"
+                              fill={windFill}
+                              className={windClass}
+                              style={{ animationDuration: '1.6s', animationDelay: '-0.85s' }}
+                            />
+                            <rect
+                              x="95.5"
+                              y="18"
+                              width="3.2"
+                              height="38"
+                              rx="1.6"
+                              fill={windFill}
+                              className={windClass}
+                              style={{ animationDuration: '1.4s', animationDelay: '-0.48s' }}
+                            />
+                            <circle
+                              cx="82"
+                              cy="30"
+                              r="1.9"
+                              fill={particleColor}
+                              fillOpacity="0.44"
+                              className={windClass}
+                              style={{ animationDuration: '1.5s', animationDelay: '-0.72s' }}
+                            />
+                            <circle
+                              cx="92.5"
+                              cy="56"
+                              r="2.1"
+                              fill={particleColor}
+                              fillOpacity="0.48"
+                              className={windClass}
+                              style={{ animationDuration: '1.35s', animationDelay: '-0.12s' }}
+                            />
+                          </>
+                        );
+                      })()}
+                    </svg>
 
                     {heroSignal.side === 'BUY' ? (
                       <svg
@@ -7375,7 +7496,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         {/* Row 3: Live Price / Scanning Status */}
                         <div className="mt-1.5 text-[11.5px] font-mono-num font-bold tracking-[0.04em] tabular-nums text-[#c2410c] dark:text-[#fb923c]">
                           {activeStrategyCount === 0
-                            ? 'AKTIFKAN MINIMAL 1 STRATEGI DI PENGATURAN BOT'
+                            ? 'AKTIFKAN MINIMAL 1 STRATEGI DI STRATEGI ROBOT'
                             : searchingLivePrice && searchingLivePrice > 0
                               ? `HARGA LIVE: ${formatIndoNumber(searchingLivePrice, activeTargetSymbol.decimals)}`
                               : snapshot.isScanning
@@ -7637,7 +7758,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         </div>
       </div>
 
-      {/* Floating Bottom-Right Pengaturan Bot (Robot Mascot) Button (above MobileBottomNav) */}
+      {/* Floating Bottom-Right Strategi Robot Button (above MobileBottomNav) */}
       {(screen === 'main' || screen === 'history') && (
         <div
           className="pointer-events-none absolute inset-x-0 z-30 px-3 sm:px-5 select-none"
@@ -7649,74 +7770,33 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <button
               type="button"
               id={screen === 'main' ? 'btn_toggle_signal_filters' : 'btn_toggle_history_filters'}
-              onClick={() => openBotSettingsScreen(screen, 'settings')}
+              onClick={() => openSettingsScreen(screen)}
               aria-label={
-                mtAutoEnabled || isVpsRunningAuto
-                  ? `Pengaturan & Strategi Bot (Auto-Trade Aktif, ${activeStrategyCount} strategi)`
-                  : activeStrategyCount > 0
-                    ? `Pengaturan & Strategi Bot (${activeStrategyCount} aktif)`
-                    : 'Pengaturan & Strategi Bot'
+                activeStrategyCount > 0
+                  ? `Strategi Robot (${activeStrategyCount} aktif)`
+                  : 'Strategi Robot'
               }
               title={
-                mtAutoEnabled || isVpsRunningAuto
-                  ? `Pengaturan & Strategi Bot (Auto-Trade Aktif, ${activeStrategyCount} strategi)`
-                  : activeStrategyCount > 0
-                    ? `Pengaturan & Strategi Bot (${activeStrategyCount} aktif)`
-                    : 'Pengaturan & Strategi Bot'
+                activeStrategyCount > 0
+                  ? `Strategi Robot (${activeStrategyCount} aktif)`
+                  : 'Strategi Robot'
               }
-              className="pointer-events-auto relative w-[56px] h-[56px] p-0 border-0 bg-transparent shadow-none flex items-center justify-center cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:outline-none"
-              style={{ transform: 'translate3d(0, 0, 0)', contain: 'layout style' }}
+              className="pointer-events-auto relative w-[52px] h-[52px] p-0 border-0 bg-transparent shadow-none flex items-center justify-center cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:outline-none"
             >
-              <span className="relative z-[1] block w-full h-full pointer-events-none select-none">
+              <span className="relative block w-full h-full pointer-events-none select-none">
                 <img
-                  src={femaleRobotImg}
-                  width={56}
-                  height={56}
+                  src={masterfxRobot156}
+                  srcSet={`${masterfxRobot104} 104w, ${masterfxRobot156} 156w, ${masterfxRobot208} 208w`}
+                  sizes="52px"
+                  width={52}
+                  height={52}
                   decoding="sync"
-                  alt="Pengaturan & Strategi Bot MasterFX"
+                  alt="Karakter Anime Robot MasterFX"
+                  referrerPolicy="no-referrer"
                   className="w-full h-full object-contain select-none pointer-events-none"
                 />
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center p-[1.5px]"
-                  style={{
-                    top: '88.8%',
-                    width: '24%',
-                    height: '24%',
-                    background: 'linear-gradient(180deg, #1e293b 0%, #334155 50%, #0f172a 100%)',
-                    boxShadow:
-                      mtAutoEnabled || isVpsRunningAuto
-                        ? '0 0 7px rgba(16, 185, 129, 0.75), inset 0 1px 2px rgba(0, 0, 0, 0.85)'
-                        : '0 0 7px rgba(239, 68, 68, 0.72), inset 0 1px 2px rgba(0, 0, 0, 0.85)',
-                  }}
-                >
-                  <span
-                    className="w-full h-full rounded-full flex items-center justify-center overflow-hidden"
-                    style={{
-                      background:
-                        mtAutoEnabled || isVpsRunningAuto
-                          ? 'radial-gradient(circle at 50% 42%, #10b981 0%, #059669 58%, #064e3b 100%)'
-                          : 'radial-gradient(circle at 50% 42%, #ef4444 0%, #dc2626 58%, #7f1d1d 100%)',
-                      boxShadow:
-                        mtAutoEnabled || isVpsRunningAuto
-                          ? '0 0 6px rgba(16, 185, 129, 0.9), inset 0 0.5px 1.5px rgba(167, 243, 208, 0.65)'
-                          : '0 0 6px rgba(239, 68, 68, 0.85), inset 0 0.5px 1.5px rgba(254, 202, 202, 0.62)',
-                    }}
-                  >
-                    <img
-                      src={mfxLogoWhiteImg}
-                      alt=""
-                      draggable={false}
-                      className="w-[78%] h-auto object-contain select-none pointer-events-none"
-                      style={{
-                        filter:
-                          mtAutoEnabled || isVpsRunningAuto
-                            ? 'none'
-                            : 'brightness(0) invert(1)',
-                      }}
-                    />
-                  </span>
-                </span>
+                <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-left" />
+                <span aria-hidden="true" className="mfx-robot-eyelid mfx-robot-eyelid-right" />
               </span>
               {activeStrategyCount > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ea580c] text-[#ffffff] border border-[#ffffff] dark:border-[#1e222d] text-[9.5px] font-mono-num font-bold flex items-center justify-center tabular-nums">
@@ -7762,20 +7842,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         isVpsConnected={isVpsConnected}
         onCancel={() => setShowRobotRiskConfirm(false)}
         onConfirm={handleConfirmRobotRiskActivation}
-      />
-
-      <RobotStopConfirmModal
-        isOpen={showRobotStopConfirm && mtSnapshot.config.enabled}
-        accountLabel={
-          mtSession
-            ? `${mtSession.platform.toUpperCase()} #${mtSession.accountNumber}`
-            : 'Akun MetaTrader'
-        }
-        brokerLabel={mtSession?.brokerName ?? null}
-        activeStrategyCount={activeStrategyCount}
-        isVpsConnected={isVpsConnected}
-        onCancel={() => setShowRobotStopConfirm(false)}
-        onConfirm={handleConfirmRobotDeactivation}
       />
     </div>
   );

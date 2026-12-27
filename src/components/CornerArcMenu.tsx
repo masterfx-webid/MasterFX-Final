@@ -7,7 +7,7 @@ import {
   Tv,
   BarChart2,
   BookOpen,
-  MessageCircle,
+  Users,
 } from 'lucide-react';
 
 export interface CornerArcMenuProps {
@@ -32,7 +32,7 @@ const ARC_ITEMS: ArcItem[] = [
   { id: 'tv', tab: 'tv', label: 'TV', icon: Tv, title: 'Live TV Finansial' },
   { id: 'news', tab: 'news', label: 'BERITA', icon: Newspaper, title: 'Berita Pasar' },
   { id: 'journal', tab: 'journal', label: 'JURNAL', icon: BookOpen, title: 'MasterFX Jurnal Trading' },
-  { id: 'messages', tab: 'messages', label: 'CHAT', icon: MessageCircle, title: 'Chat & Sinyal Trader' },
+  { id: 'messages', tab: 'messages', label: 'COMMUNITY', icon: Users, title: 'Community & Sinyal Trader' },
   { id: 'calendar', tab: 'calendar', label: 'KALENDER', icon: Calendar, title: 'Kalender Ekonomi' },
   { id: 'chart', tab: 'chart', label: 'CHART', icon: BarChart2, title: 'Grafik Interaktif' },
 ];

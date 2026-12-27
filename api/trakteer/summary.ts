@@ -1,4 +1,4 @@
-import { handlePayqrisSummary } from '../../src/backend/routes/payqris';
+import { handleTrakteerSummary } from '../../src/backend/routes/trakteer';
 import { corsHeaders } from '../../src/backend/utils';
 
 export async function OPTIONS(): Promise<Response> {
@@ -10,9 +10,5 @@ export async function OPTIONS(): Promise<Response> {
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
-  return handlePayqrisSummary(
-    request,
-    url,
-    typeof process !== 'undefined' ? (process.env as any) : undefined
-  );
+  return handleTrakteerSummary(request, url, typeof process !== 'undefined' ? (process.env as any) : undefined);
 }

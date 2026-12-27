@@ -10,7 +10,7 @@ import {
   Tv,
   X,
   BookOpen,
-  MessageCircle,
+  Users,
 } from 'lucide-react';
 import { BTN_ACTIVE_FINTECH } from '../utils/buttonStyles';
 
@@ -111,9 +111,9 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
     },
     {
       id: 'messages',
-      name: 'Chat',
-      shortLabel: 'Chat',
-      icon: MessageCircle,
+      name: 'Community',
+      shortLabel: 'Community',
+      icon: Users,
       tab: 'messages',
     },
   ];
@@ -279,9 +279,9 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                 </button>
               </div>
 
-              {/* Row 3 (Bottom Arc): Chat & TV */}
+              {/* Row 3 (Bottom Arc): Community & TV */}
               <div className="flex items-center justify-end gap-5 sm:gap-6 pr-2">
-                {/* Chat */}
+                {/* Community */}
                 <button
                   type="button"
                   id="btn_radial_messages"
@@ -295,10 +295,10 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                         : 'fintech-pill-inactive'
                     }`}
                   >
-                    <MessageCircle className="w-5 h-5" />
+                    <Users className="w-5 h-5" />
                   </div>
                   <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'messages' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
-                    Chat
+                    Community
                   </span>
                 </button>
 

@@ -20,9 +20,6 @@ import { autoSignalService } from './autoSignalService';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
 import { mtAutoTradeService } from './mtAutoTradeService';
-import { getAuthMemoryToken } from './authService';
-import { isRunningInHostBridgeIframe } from './serverBridgeService';
-import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 import { getOrCreateVpsUserId, vpsStreamService } from './vpsStreamService';
 
 const LS_VPS_PROFILE_KEY = 'mfx_vps_autotrade_profile_v1';
@@ -153,36 +150,6 @@ class VpsAutoTradeService {
     if (typeof window !== 'undefined') {
       void this.refreshStatus(true);
       this.startPolling();
-      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
-        this.rehydrateFromStorage();
-      });
-    }
-  }
-
-  public rehydrateFromStorage(): void {
-    const prevKey = this.profile
-      ? `${this.profile.host}:${this.profile.agentPort}:${this.profile.agentToken}`
-      : '';
-    this.profile = null;
-    this.savedProfiles = [];
-    this.loadSavedProfiles();
-    this.loadProfile();
-    const nextKey = this.profile
-      ? `${this.profile.host}:${this.profile.agentPort}:${this.profile.agentToken}`
-      : '';
-    if (prevKey !== nextKey) {
-      this.status = null;
-      this.error = null;
-      this.hasHydratedFromVps = false;
-      this.syncConfirmed = false;
-      this.pendingUserConfigDirty = false;
-      this.lastKnownVpsConfigUpdatedAtMs = 0;
-      this.lastSyncSignature = '';
-      vpsStreamService.notifyRemoteProfileChanged(this.profile);
-    }
-    this.emit();
-    if (typeof window !== 'undefined') {
-      void this.refreshStatus(true);
     }
   }
 
@@ -1553,185 +1520,76 @@ class VpsAutoTradeService {
 
       const returnedProfile = data.profile as VpsConnectionProfile;
       const remoteStatus = (data.status as VpsWorkerStatus) || null;
-      return this.activateProvisionedProfile({
-        returnedProfile,
-        remoteStatus,
-        reachableExternally: data.reachableExternally !== false,
-        expiresAtMs: params.expiresAtMs,
-        billingCycleDays: params.billingCycleDays,
-        syncPayload,
+      const resolvedExpiry =
+        params.expiresAtMs !== undefined
+          ? params.expiresAtMs && Number.isFinite(params.expiresAtMs) && params.expiresAtMs > 0
+            ? Math.round(params.expiresAtMs)
+            : null
+          : returnedProfile.expiresAtMs ?? remoteStatus?.expiresAtMs ?? this.profile?.expiresAtMs ?? null;
+      const resolvedBillingCycleDays =
+        params.billingCycleDays !== undefined
+          ? params.billingCycleDays && Number.isFinite(params.billingCycleDays) && params.billingCycleDays >= 1
+            ? Math.min(3650, Math.round(params.billingCycleDays))
+            : null
+          : returnedProfile.billingCycleDays ??
+            remoteStatus?.billingCycleDays ??
+            this.profile?.billingCycleDays ??
+            null;
+
+      this.profile = {
+        ...returnedProfile,
+        expiresAtMs: resolvedExpiry,
+        billingCycleDays: resolvedBillingCycleDays,
+        osInstalledAtMs:
+          remoteStatus?.systemTelemetry?.osInstalledAtMs ??
+          returnedProfile.osInstalledAtMs ??
+          this.profile?.osInstalledAtMs ??
+          null,
+        workerFirstStartedAtMs:
+          remoteStatus?.workerFirstStartedAtMs ??
+          remoteStatus?.systemTelemetry?.workerFirstStartedAtMs ??
+          returnedProfile.workerFirstStartedAtMs ??
+          this.profile?.workerFirstStartedAtMs ??
+          null,
+        hostInfo:
+          remoteStatus?.hostInfo ?? returnedProfile.hostInfo ?? this.profile?.hostInfo ?? null,
+      };
+      this.reachableExternally = data.reachableExternally !== false;
+      const hadPendingBeforeProvision =
+        this.pendingUserConfigDirty || this.localMutationSeq > this.confirmedMutationSeq;
+      this.hasHydratedFromVps = false;
+      this.pendingUserConfigDirty = hadPendingBeforeProvision;
+      this.applyIncomingStatus(remoteStatus);
+      this.syncConfirmed = Boolean(remoteStatus?.ok) && !this.pendingUserConfigDirty;
+      this.lastSyncedAtMs = Date.now();
+      this.error = null;
+      this.saveProfile();
+      this.upsertSavedProfile(this.profile, {
+        mtAccountNumber:
+          remoteStatus?.mtAccountNumber || syncPayload.mtCredentials?.accountNumber,
+        reachableExternally: this.reachableExternally,
+        touchConnectedAt: true,
       });
+      this.startPolling();
+      vpsStreamService.notifyRemoteProfileChanged(this.profile);
+      this.emit();
+
+      // Automatically arm Auto-Trade if MT Master account is connected and not yet armed
+      const mtCreds = syncPayload.mtCredentials;
+      if (mtCreds?.password && !mtAutoTradeService.getSnapshot().config.enabled) {
+        mtAutoTradeService.updateConfig({ enabled: true });
+      }
+
+      this.emitNotice(
+        `VPS ${this.profile.host} terhubung — Auto-Trade siap berjalan 24/7`,
+        'profit'
+      );
+      return {
+        success: true,
+        reachableExternally: this.reachableExternally,
+      };
     } catch (err: any) {
       const errMsg = err?.message || 'Gagal menghubungi server untuk provisioning VPS.';
-      this.error = errMsg;
-      this.emit();
-      return { success: false, error: errMsg };
-    } finally {
-      this.isProvisioning = false;
-      this.emit();
-    }
-  }
-
-  private activateProvisionedProfile(args: {
-    returnedProfile: VpsConnectionProfile;
-    remoteStatus: VpsWorkerStatus | null;
-    reachableExternally: boolean;
-    expiresAtMs?: number | null;
-    billingCycleDays?: number | null;
-    syncPayload: VpsSyncPayload;
-  }): { success: true; reachableExternally: boolean } {
-    const { returnedProfile, remoteStatus, reachableExternally, syncPayload } = args;
-    const resolvedExpiry =
-      args.expiresAtMs !== undefined
-        ? args.expiresAtMs && Number.isFinite(args.expiresAtMs) && args.expiresAtMs > 0
-          ? Math.round(args.expiresAtMs)
-          : null
-        : returnedProfile.expiresAtMs ?? remoteStatus?.expiresAtMs ?? this.profile?.expiresAtMs ?? null;
-    const resolvedBillingCycleDays =
-      args.billingCycleDays !== undefined
-        ? args.billingCycleDays && Number.isFinite(args.billingCycleDays) && args.billingCycleDays >= 1
-          ? Math.min(3650, Math.round(args.billingCycleDays))
-          : null
-        : returnedProfile.billingCycleDays ??
-          remoteStatus?.billingCycleDays ??
-          this.profile?.billingCycleDays ??
-          null;
-
-    this.profile = {
-      ...returnedProfile,
-      expiresAtMs: resolvedExpiry,
-      billingCycleDays: resolvedBillingCycleDays,
-      osInstalledAtMs:
-        remoteStatus?.systemTelemetry?.osInstalledAtMs ??
-        returnedProfile.osInstalledAtMs ??
-        this.profile?.osInstalledAtMs ??
-        null,
-      workerFirstStartedAtMs:
-        remoteStatus?.workerFirstStartedAtMs ??
-        remoteStatus?.systemTelemetry?.workerFirstStartedAtMs ??
-        returnedProfile.workerFirstStartedAtMs ??
-        this.profile?.workerFirstStartedAtMs ??
-        null,
-      hostInfo:
-        remoteStatus?.hostInfo ?? returnedProfile.hostInfo ?? this.profile?.hostInfo ?? null,
-    };
-    this.reachableExternally = reachableExternally;
-    const hadPendingBeforeProvision =
-      this.pendingUserConfigDirty || this.localMutationSeq > this.confirmedMutationSeq;
-    this.hasHydratedFromVps = false;
-    this.pendingUserConfigDirty = hadPendingBeforeProvision;
-    this.applyIncomingStatus(remoteStatus);
-    this.syncConfirmed = Boolean(remoteStatus?.ok) && !this.pendingUserConfigDirty;
-    this.lastSyncedAtMs = Date.now();
-    this.error = null;
-    this.saveProfile();
-    this.upsertSavedProfile(this.profile, {
-      mtAccountNumber:
-        remoteStatus?.mtAccountNumber || syncPayload.mtCredentials?.accountNumber,
-      reachableExternally: this.reachableExternally,
-      touchConnectedAt: true,
-    });
-    this.startPolling();
-    vpsStreamService.notifyRemoteProfileChanged(this.profile);
-    this.emit();
-
-    // Automatically arm Auto-Trade if MT Master account is connected and not yet armed
-    const mtCreds = syncPayload.mtCredentials;
-    if (mtCreds?.password && !mtAutoTradeService.getSnapshot().config.enabled) {
-      mtAutoTradeService.updateConfig({ enabled: true });
-    }
-
-    this.emitNotice(
-      `VPS ${this.profile.host} terhubung — Auto-Trade siap berjalan 24/7`,
-      'profit'
-    );
-    return {
-      success: true,
-      reachableExternally: this.reachableExternally,
-    };
-  }
-
-  public async connectFromShopOrder(params: {
-    orderId: string;
-    agentPort?: number;
-    password?: string;
-    expiresAtMs?: number | null;
-    billingCycleDays?: number | null;
-  }): Promise<{
-    success: boolean;
-    error?: string;
-    code?: string;
-    reachableExternally?: boolean;
-  }> {
-    this.isProvisioning = true;
-    this.error = null;
-    this.emit();
-
-    try {
-      const syncPayload = this.buildSyncPayload();
-      if (params.expiresAtMs !== undefined) {
-        syncPayload.expiresAtMs =
-          params.expiresAtMs && Number.isFinite(params.expiresAtMs) && params.expiresAtMs > 0
-            ? Math.round(params.expiresAtMs)
-            : null;
-      }
-      if (params.billingCycleDays !== undefined) {
-        syncPayload.billingCycleDays =
-          params.billingCycleDays && Number.isFinite(params.billingCycleDays) && params.billingCycleDays >= 1
-            ? Math.min(3650, Math.round(params.billingCycleDays))
-            : null;
-      }
-
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'MasterFX',
-      };
-      if (isRunningInHostBridgeIframe()) {
-        headers['X-MFX-Bridge'] = '1';
-      }
-      const token = getAuthMemoryToken();
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-
-      const res = await fetchWithTimeout(
-        `/api/vps-shop/orders/${encodeURIComponent(params.orderId)}/connect`,
-        {
-          method: 'POST',
-          headers,
-          credentials: 'include',
-          body: JSON.stringify({
-            agentPort: params.agentPort,
-            ...(params.password ? { password: params.password } : {}),
-            syncPayload,
-          }),
-        },
-        VPS_SSH_TIMEOUT_MS
-      );
-
-      const payload = await res.json().catch(() => ({}));
-      const profile = payload?.data?.profile as VpsConnectionProfile | undefined;
-      if (!res.ok || payload?.status === 'error' || !profile) {
-        const errMsg = payload?.message || payload?.error || `Gagal menghubungkan VPS (${res.status}).`;
-        this.error = errMsg;
-        this.emit();
-        return {
-          success: false,
-          error: errMsg,
-          code: typeof payload?.code === 'string' ? payload.code : undefined,
-        };
-      }
-
-      return this.activateProvisionedProfile({
-        returnedProfile: profile,
-        remoteStatus: (payload?.data?.status as VpsWorkerStatus) || null,
-        reachableExternally: payload?.data?.reachableExternally !== false,
-        expiresAtMs: params.expiresAtMs,
-        billingCycleDays: params.billingCycleDays,
-        syncPayload,
-      });
-    } catch (err: any) {
-      const errMsg = err?.message || 'Gagal menghubungi server untuk menghubungkan VPS.';
       this.error = errMsg;
       this.emit();
       return { success: false, error: errMsg };

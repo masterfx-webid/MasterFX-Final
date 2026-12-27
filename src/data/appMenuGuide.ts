@@ -10,7 +10,7 @@ export const APP_MENU_OVERVIEW = `PETA MENU UTAMA MASTERFX (6 Navigasi Bawah + K
 3. Robot — Mesin Robot Trading & Auto Signal (Strategi BBMA Oma Ally & Grid Trading Bot, Kontrol Bot Auto-Trade ON/OFF, Pengaturan Pair/Lot/SL/TP/Break Even, 3 Proteksi Institusi, Koneksi VPS 24/7, dan Riwayat Robot).
 4. News — Pusat Berita Pasar Global dengan 3 sub-tab: Berita, Kalender Ekonomi, dan TV (Live TV Finansial Bloomberg TV & CNBC TV).
 5. Jurnal — MasterFX Jurnal Trading MetaTrader (MT4/MT5): Saldo/Ekuitas/Margin Level, posisi floating, riwayat transaksi tertutup, statistik Winrate/Profit Factor, kalender harian, dan detail order.
-6. Chat — Ruang diskusi trader, pesan pribadi, dan feed sinyal real-time.
+6. Community — Ruang diskusi komunitas trader dan feed sinyal real-time.
 • Kontrol Cepat & Global: Pengaturan AI (ikon gear di dalam modal Asisten untuk pilih model AI & cek status online), Server 1–4 / Home (panel node server mengambang di kanan layar — sinkron otomatis tema & pengaturan antar server), Pengaturan Push Notifikasi Background (Cloud VPS 24/7), Tema Dark/Light, dan tombol Donasi.`;
 
 const GUIDE_SECTIONS: Array<{
@@ -39,12 +39,12 @@ const GUIDE_SECTIONS: Array<{
   4. Tab "Indikator":
      - BBMA Oma Ally ("PARAMETER BBMA"): "BB Period", "BB Deviation", "LWMA Cepat (5)", "LWMA Lambat (10)", "EMA Trend (50)", plus toggle setup: "Extreme (EXT)", "MHV", "CSK & CSAK", "Momentum (CSM)", "Reentry (RE)", "Filter Zero Loss" (searah EMA 50), dan "Konfirmasi Multi-Timeframe (MTF)" (blokir entry melawan CSM/CSAK HTF).
      - Grid Trading Bot ("PARAMETER GRID BOT"): pilih "Arah Grid Bot" (Neutral / Long / Short), "Jarak Grid (Spacing)" (Arithmetic / Geometric), "Mode Rentang Harga" (Auto lookback kausal / Manual Upper–Lower), "Jumlah Grid" (default 8 = 4 Sell atas + 4 Buy bawah), "Auto Flip Order (Buy ↔ Sell)", "Auto Re-center / Trail Grid", jeda di luar range, "Estimasi Fee / Sisi (%)", "Min. Profit / Grid (%)", "Cooldown Antar Fill (Bar)", dan "Tampilkan Tangga Grid di Preview".
-• Beli VPS: Tab "Beli VPS" (pembayaran QRIS otomatis) & pengaturan Cloud VPS 24/7 tersedia langsung dari pengaturan bot.
+• Portal VPS: Tab "my.vpshosting.id" & pengaturan Cloud VPS 24/7 tersedia langsung dari pengaturan bot.
 • Tips rekomendasi setting aman pemula: mulai dari Lot kecil (0.01), aktifkan Auto Stop Loss (SL), Break Even Otomatis (Auto / 50% TP1), Filter News (-15/+15 menit), Filter HMR Broker, dan Filter Spread (Auto).`,
   },
   {
     id: 'vps',
-    keywords: /\b(vps|cloud\s*vps|beli\s*vps|systemd|ssh|terminal|ubuntu|linux|24\/7|hosting|server\s*vps|push\s*notifikasi|notifikasi\s*background)\b/i,
+    keywords: /\b(vps|cloud\s*vps|systemd|ssh|terminal|ubuntu|linux|24\/7|hosting|vpshosting|server\s*vps|push\s*notifikasi|notifikasi\s*background)\b/i,
     content: `PANDUAN MENU CLOUD VPS & TERMINAL (di dalam Menu "Robot" → Pengaturan Bot → VPS):
 • Kelola Server VPS: Lihat status koneksi VPS, daftar "VPS Tersimpan", hubungkan server VPS baru (IP/Host, Username default root, Password SSH dengan tombol tampilkan/sembunyikan).
 • Layanan Otomatis: Menjalankan service systemd (masterfx-autotrade) 24/7 di Ubuntu/Linux VPS agar bot tetap berjalan meski aplikasi ditutup.
@@ -94,14 +94,14 @@ const GUIDE_SECTIONS: Array<{
 • Halaman Pengaturan AI: Filter model berdasarkan status ("Semua", "Utama", "Online", "Baru") maupun provider, tombol "Sinkron" untuk mengecek status online model secara langsung, dan ketuk model untuk langsung berpindah.`,
   },
   {
-    id: 'news_tv_chat',
-    keywords: /\b(news|berita|kalender|tv|live\s*tv|bloomberg|cnbc|chat|obrolan|pesan\s*pribadi|chat\s*trader|server\s*1|server\s*2|server\s*3|server\s*4|tema|dark|light|donasi)\b/i,
-    content: `PANDUAN MENU NEWS, KALENDER, LIVE TV, CHAT & SERVER:
+    id: 'news_tv_community',
+    keywords: /\b(news|berita|kalender|tv|live\s*tv|bloomberg|cnbc|community|komunitas|obrolan|chat\s*trader|server\s*1|server\s*2|server\s*3|server\s*4|tema|dark|light|donasi)\b/i,
+    content: `PANDUAN MENU NEWS, KALENDER, LIVE TV, COMMUNITY & SERVER:
 • Menu "News" (navigasi bawah) punya 3 tab kategori:
   1. "Berita" — Feed artikel berita pasar global lengkap (bisa dibuka halaman detail artikel).
   2. "Kalender" — Jadwal rilis ekonomi makro lengkap dengan filter dampak dan penanda vertikal di chart.
   3. "TV" — Siaran Live TV Finansial (Bloomberg TV US, CNBC TV US, dan daftar saluran TV lainnya via drawer saluran).
-• Menu "Chat" — Ruang obrolan trader, pesan pribadi 1-lawan-1, profil trader, & feed sinyal diskusi real-time (lengkap dengan badge pesan belum dibaca di navigasi bawah).
+• Menu "Community" — Ruang obrolan komunitas trader & feed sinyal diskusi real-time (lengkap dengan badge pesan belum dibaca di navigasi bawah).
 • Node Server Mengambang (ikon server di tepi kanan layar): Pilih antara Home, Server 1, Server 2, Server 3, atau Server 4, serta tombol Muat Ulang. Perubahan tema (Dark/Light) dan pengaturan tersinkronisasi otomatis lintas server.
 • Tombol "Donasi" di bilah atas chart membuka halaman dukungan MasterFX.`,
   },

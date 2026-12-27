@@ -107,7 +107,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 async function bootstrap() {
   if (typeof window !== 'undefined') {
     if (isRunningInHostBridgeIframe()) {
-      await waitForHostBridgeHandshake(1800);
+      await waitForHostBridgeHandshake(550);
       installChildStorageBridge();
     } else {
       installHostStorageBridge();

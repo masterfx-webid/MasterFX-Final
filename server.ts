@@ -15,10 +15,7 @@ import type { Env } from './src/backend/types';
 import type { VpsOrchestrator } from './src/backend/vps/vpsOrchestrator';
 
 async function expressToWebRequest(req: express.Request, signal?: AbortSignal): Promise<Request> {
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-  const protocol = forwardedProto === 'https' || forwardedProto === 'http'
-    ? forwardedProto
-    : (req.protocol || 'http');
+  const protocol = req.protocol || 'http';
   const host = req.get('host') || '127.0.0.1:3000';
   const fullUrl = `${protocol}://${host}${req.originalUrl || req.url}`;
 
@@ -36,9 +33,7 @@ async function expressToWebRequest(req: express.Request, signal?: AbortSignal): 
   const method = req.method.toUpperCase();
   let body: any = null;
   if (method !== 'GET' && method !== 'HEAD') {
-    if (Buffer.isBuffer(req.body)) {
-      body = req.body;
-    } else if (req.body) {
+    if (req.body) {
       body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
     }
   }
@@ -121,7 +116,6 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
 
 async function startServer() {
   const app = express();
-  app.set('trust proxy', 1);
   
   // Port 3000 strictly required in development by AI Studio preview environment
   let PORT = 3000;
@@ -150,9 +144,7 @@ async function startServer() {
     HOST = hostArgEq.split('=')[1] || HOST;
   }
 
-  // Preserve raw bytes on PayQRIS webhook for HMAC-SHA256 X-Signature verification
-  app.use('/api/payqris/webhook', express.raw({ type: '*/*', limit: '64kb' }));
-  app.use(express.json({ limit: '6mb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   // Health check endpoint
   app.get(['/healthz', '/health'], (_req, res) => {
@@ -167,9 +159,8 @@ async function startServer() {
     APP_URL: process.env.APP_URL,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     MRPC_API_KEY: process.env.MRPC_API_KEY,
-    PAYQRIS_API_KEY: process.env.PAYQRIS_API_KEY,
-    PAYQRIS_WEBHOOK_SECRET: process.env.PAYQRIS_WEBHOOK_SECRET,
-    TOKENKODING_API_KEY: process.env.TOKENKODING_API_KEY,
+    TRAKTEER_API_KEY: process.env.TRAKTEER_API_KEY,
+    TRAKTEER_WEBHOOK_TOKEN: process.env.TRAKTEER_WEBHOOK_TOKEN,
     CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
     CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
     CLOUDFLARE_ZONE_ID: process.env.CLOUDFLARE_ZONE_ID,

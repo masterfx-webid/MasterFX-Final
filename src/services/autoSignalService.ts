@@ -41,7 +41,6 @@ import { fetchEconomicEvents, getInitialEconomicEvents } from './economicCalenda
 import { evaluateInstitutionalEntryGuard } from './institutionalRobotGuard';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
-import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 import { vpsStreamService } from './vpsStreamService';
 import {
   applySignalSlTpConfig,
@@ -294,52 +293,6 @@ class AutoSignalService {
       }, 350);
     }
     this.attachLivePriceListeners();
-    if (typeof window !== 'undefined') {
-      window.addEventListener(USER_STATE_HYDRATED_EVENT, (ev: Event) => {
-        const detail = (ev as CustomEvent<{ switchedUser?: boolean; hydratedCount?: number }>)?.detail;
-        this.rehydrateFromStorage({
-          switchedUser: Boolean(detail?.switchedUser),
-          hasServerHydration: (detail?.hydratedCount ?? 0) > 0,
-        });
-      });
-    }
-  }
-
-  private clearIndexedDbSignals(): void {
-    this.getIdb()
-      .then((db) => {
-        if (!db) return;
-        try {
-          const tx = db.transaction(IDB_STORE, 'readwrite');
-          tx.objectStore(IDB_STORE).clear();
-        } catch {
-          // ignore
-        }
-      })
-      .catch(() => {});
-  }
-
-  public rehydrateFromStorage(options?: {
-    switchedUser?: boolean;
-    hasServerHydration?: boolean;
-  }): void {
-    this.signalsMap.clear();
-    this.openSignalsByCode.clear();
-    this.sortedSignalsCache = null;
-    this.activeScanSymbolIds = [];
-    this.slTpConfig = { ...DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG };
-    this.indicatorConfig = normalizeIndicatorSettings(DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS);
-    this.lastLocalIndicatorEditAtMs = 0;
-    if (options?.switchedUser) {
-      this.isHydrated = true;
-      this.clearIndexedDbSignals();
-    } else if (options?.hasServerHydration) {
-      this.isHydrated = true;
-    }
-    this.loadPreferencesSync();
-    this.syncCachedSnapshotRefs();
-    this.loadSignalsSyncFallback();
-    this.emitSnapshot();
   }
 
   private syncCachedSnapshotRefs() {
@@ -1292,7 +1245,7 @@ class AutoSignalService {
       };
 
       scheduleFlush();
-    }, 1500);
+    }, 650);
   }
 
   private getWorker(): Worker | null {
@@ -1828,7 +1781,7 @@ class AutoSignalService {
         ...(typeof ask === 'number' && ask > 0 ? { ask } : {}),
       });
       if (this.liveTickFlushTimer === null && typeof window !== 'undefined') {
-        this.liveTickFlushTimer = window.setTimeout(flushLiveTicks, 500);
+        this.liveTickFlushTimer = window.setTimeout(flushLiveTicks, 200);
       }
     };
 

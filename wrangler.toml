@@ -1,6 +1,6 @@
 name = "masterfx-v1"
 main = "src/worker.ts"
-compatibility_date = "2026-08-04"
+compatibility_date = "2024-11-01"
 compatibility_flags = ["nodejs_compat"]
 # Preserve variables configured via Cloudflare Dashboard on every redeploy
 keep_vars = true
@@ -8,9 +8,6 @@ keep_vars = true
 [assets]
 directory = "./dist"
 binding = "ASSETS"
-
-[triggers]
-crons = ["* * * * *"]
 
 # Non-secret environment variables and secrets are managed via Cloudflare Dashboard (preserved by keep_vars = true).
 # - CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_R2_ENDPOINT

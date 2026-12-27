@@ -26,79 +26,17 @@ export interface CloudflareUsageData {
   subrequestsCount: number | null;
   syncedAt: string | null;
   runtime?: 'cloudflare-worker' | 'node';
-  status?: 'online' | 'down' | 'unknown';
-  isDown?: boolean;
-  creditExhausted?: boolean;
   warning: string | null;
 }
 
 export const CLOUDFLARE_USAGE_UPDATED_EVENT = 'masterfx:cloudflare-usage-updated';
 
-function buildDownUsageFallback(warning: string): CloudflareUsageData {
-  const now = new Date();
-  const nextUtcMidnight = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0, 0)
-  );
-  return {
-    ok: false,
-    configured: false,
-    provider: 'cloudflare-graphql',
-    endpoint: '',
-    dataset: 'workersInvocationsAdaptive',
-    plan: 'free',
-    window: {
-      periodLabel: 'Periode Aktif',
-      startIso: now.toISOString(),
-      endIso: now.toISOString(),
-      resetsAtIso: nextUtcMidnight.toISOString(),
-    },
-    usedCount: null,
-    quotaLimit: 0,
-    remainingCount: 0,
-    usedPercent: 100,
-    remainingPercent: 0,
-    errorsCount: null,
-    subrequestsCount: null,
-    syncedAt: now.toISOString(),
-    status: 'down',
-    isDown: true,
-    creditExhausted: true,
-    warning,
-  };
-}
-
-function isRateLimitBody(text: string): boolean {
-  const lower = text.toLowerCase();
-  return (
-    lower.includes('temporarily rate limited') ||
-    lower.includes('error 1027') ||
-    lower.includes('code":1027') ||
-    lower.includes('error 1101') ||
-    lower.includes('error 1102') ||
-    lower.includes('daily request limit') ||
-    lower.includes('exceeded the daily') ||
-    lower.includes('exceeded resource') ||
-    lower.includes('exceeded cpu') ||
-    lower.includes('worker threw exception') ||
-    lower.includes('worker exceeded') ||
-    lower.includes('quota exceeded') ||
-    lower.includes('kredit habis')
-  );
-}
-
 export function isCloudflareCreditExhausted(
   usage: CloudflareUsageData | null | undefined
 ): boolean {
-  if (!usage) return false;
-  if (usage.isDown === true || usage.status === 'down' || usage.creditExhausted === true) {
-    return true;
-  }
-  if (!usage.configured) return false;
+  if (!usage || !usage.configured) return false;
   if (typeof usage.remainingCount === 'number' && Number.isFinite(usage.remainingCount)) {
-    if (usage.remainingCount <= 0) return true;
-  }
-  if (typeof usage.remainingPercent === 'number' && Number.isFinite(usage.remainingPercent)) {
-    if (usage.remainingPercent <= 0) return true;
+    return usage.remainingCount <= 0;
   }
   if (
     typeof usage.usedCount === 'number' &&
@@ -126,32 +64,10 @@ export async function fetchCloudflareUsage(
   });
 
   if (!res.ok) {
-    const raw = await res.text().catch(() => '');
-    if (res.status === 429 || isRateLimitBody(raw)) {
-      const downPayload = buildDownUsageFallback('Kredit habis / server sedang down.');
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent(CLOUDFLARE_USAGE_UPDATED_EVENT, { detail: downPayload }));
-      }
-      return downPayload;
-    }
     throw new Error(`Gagal memuat data analitik penggunaan (HTTP ${res.status})`);
   }
 
-  const rawText = await res.text();
-  let data: CloudflareUsageData;
-  try {
-    data = JSON.parse(rawText) as CloudflareUsageData;
-  } catch {
-    if (isRateLimitBody(rawText)) {
-      const downPayload = buildDownUsageFallback('Kredit habis / server sedang down.');
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent(CLOUDFLARE_USAGE_UPDATED_EVENT, { detail: downPayload }));
-      }
-      return downPayload;
-    }
-    throw new Error('Respons analitik penggunaan tidak valid');
-  }
-
+  const data = (await res.json()) as CloudflareUsageData;
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(CLOUDFLARE_USAGE_UPDATED_EVENT, { detail: data }));
   }

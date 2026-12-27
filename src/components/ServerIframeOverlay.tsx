@@ -7,6 +7,7 @@ import {
   Loader2,
   RefreshCw,
   Server,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import {
@@ -15,7 +16,6 @@ import {
   collectBrowserBridgeSnapshot,
   detectHostStandalonePwa,
   dispatchBridgeStorageUpdated,
-  getBridgeAuthTokenInMemory,
   installHostStorageBridge,
   isCriticalAccountKey,
   isSyncableStorageKey,
@@ -23,9 +23,6 @@ import {
   MASTERFX_SERVERS,
   MasterFxServerItem,
   mergeBridgeStorageValue,
-  notifyBridgeAuthLogoutLocal,
-  notifyBridgeAuthTokenLocal,
-  OPEN_SERVER_SWITCHER_EVENT,
   postHostKeyUpdateToTabs,
   preconnectServerOrigins,
   RightEdgeObstructionBand,
@@ -37,9 +34,9 @@ import {
   subscribeHostKeyUpdates,
   subscribeServerPreloadStatus,
 } from '../services/serverBridgeService';
-import { authApi, getAuthMemoryToken } from '../services/authService';
-import { flushDirtyUserState } from '../services/userStateSync';
+import { collectRightEdgeObstructions, solveSafeRightEdgeTop } from '../utils/rightEdgeLayout';
 import { notificationService } from '../services/notificationService';
+import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 
 const NO_BLUR_STYLE: React.CSSProperties = {
   backdropFilter: 'none',
@@ -48,6 +45,7 @@ const NO_BLUR_STYLE: React.CSSProperties = {
 
 const PAINT_SETTLE_FALLBACK_MS = 650;
 const SWITCH_TIMEOUT_MS = 9500;
+const EDGE_HANDLE_HEIGHT_PX = 44;
 
 interface ServerIframeOverlayProps {
   activeServer: MasterFxServerItem | null;
@@ -65,6 +63,7 @@ interface ServerIframeInstanceProps {
   visible: boolean;
   hasActiveSibling: boolean;
   reloadNonce: number;
+  onReloadRequest: (serverId: string) => void;
   onExitToHost: () => void;
   onForceOpenServer: (nextServer: MasterFxServerItem) => void;
   onClosePanel: () => void;
@@ -75,8 +74,6 @@ interface ServerIframeInstanceProps {
     sourceServerId: string,
     payload: { storage: 'local' | 'session'; key: string; value: string | null }
   ) => void;
-  onRelayAuthUpdate?: (sourceServerId: string, token: string) => void;
-  onRelayAuthLogout?: (sourceServerId: string) => void;
   registerContentWindow?: (serverId: string, win: Window | null) => void;
 }
 
@@ -85,6 +82,7 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
   visible,
   hasActiveSibling,
   reloadNonce,
+  onReloadRequest,
   onExitToHost,
   onForceOpenServer,
   onClosePanel,
@@ -92,8 +90,6 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
   onFrameStatusChange,
   onIframeObstructionsChange,
   onRelayKeyUpdate,
-  onRelayAuthUpdate,
-  onRelayAuthLogout,
   registerContentWindow,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -114,13 +110,6 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
   } | null>(null);
 
   const isStandalonePwa = useMemo(() => detectHostStandalonePwa(), []);
-  const serverOrigin = useMemo(() => {
-    try {
-      return new URL(server.url).origin;
-    } catch {
-      return '';
-    }
-  }, [server.url]);
 
   const iframeSrc = useMemo(() => {
     const base = buildServerIframeUrl(server, isStandalonePwa);
@@ -172,56 +161,35 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
   }, []);
 
   const postSnapshotToIframe = useCallback(
-    async (forceFresh = false, explicitOrigin?: string) => {
+    (forceFresh = false) => {
       const win = iframeRef.current?.contentWindow;
       if (!win) return;
-      const targetOrigin =
-        explicitOrigin && isTrustedMasterFxOrigin(explicitOrigin)
-          ? explicitOrigin
-          : serverOrigin && isTrustedMasterFxOrigin(serverOrigin)
-            ? serverOrigin
-            : '';
-      if (!targetOrigin) return;
-
-      let authToken = getAuthMemoryToken() || getBridgeAuthTokenInMemory();
-      if (!authToken) {
-        try {
-          const bridge = await authApi.getBridgeToken();
-          authToken = bridge.token || null;
-        } catch {
-          // User may not be logged in yet (e.g., AuthGate fallback)
-          authToken = null;
-        }
-      }
-
       const { snapshot } = buildCurrentSnapshot(forceFresh);
       try {
         win.postMessage(
           {
             type: 'MFX_BRIDGE_SYNC_STATE',
             snapshot,
-            ...(authToken ? { authToken } : {}),
           },
-          targetOrigin
+          '*'
         );
       } catch {
         // ignore
       }
     },
-    [buildCurrentSnapshot, serverOrigin]
+    [buildCurrentSnapshot]
   );
 
-  // Re-sync the latest Home state & auth session whenever a warm/preloaded iframe becomes visible
+  // Re-sync the latest Home state whenever a warm/preloaded iframe becomes visible
   const prevVisibleRef = useRef<boolean>(visible);
   useEffect(() => {
     const becameVisible = visible && !prevVisibleRef.current;
     prevVisibleRef.current = visible;
     if (becameVisible && isBridgeConnectedRef.current) {
       cachedSnapRef.current = null;
-      void flushDirtyUserState({ keepalive: true });
-      void postSnapshotToIframe(true, serverOrigin);
+      postSnapshotToIframe(true);
     }
-  }, [visible, postSnapshotToIframe, serverOrigin]);
+  }, [visible, postSnapshotToIframe]);
 
   const handleExit = useCallback(() => {
     onClosePanel();
@@ -315,32 +283,8 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
         setIsLoaded(true);
         setIsBridgeConnected(true);
         setLoadTimedOut(false);
-        const replyOrigin =
-          event.origin && event.origin === serverOrigin && isTrustedMasterFxOrigin(event.origin)
-            ? event.origin
-            : undefined;
-        void postSnapshotToIframe(true, replyOrigin);
+        postSnapshotToIframe(true);
         schedulePaintFallback();
-        return;
-      }
-
-      if (data.type === 'MFX_BRIDGE_AUTH_UPDATE') {
-        if (
-          event.origin &&
-          event.origin === serverOrigin &&
-          isTrustedMasterFxOrigin(event.origin) &&
-          typeof data.authToken === 'string' &&
-          data.authToken.length >= 20
-        ) {
-          onRelayAuthUpdate?.(server.id, data.authToken);
-        }
-        return;
-      }
-
-      if (data.type === 'MFX_BRIDGE_AUTH_LOGOUT') {
-        if (event.origin && event.origin === serverOrigin && isTrustedMasterFxOrigin(event.origin)) {
-          onRelayAuthLogout?.(server.id);
-        }
         return;
       }
 
@@ -499,13 +443,10 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
     onClosePanel,
     onForceOpenServer,
     onIframeObstructionsChange,
-    onRelayAuthLogout,
-    onRelayAuthUpdate,
     onRelayKeyUpdate,
     postSnapshotToIframe,
     schedulePaintFallback,
     server.id,
-    serverOrigin,
   ]);
 
   // Keep iframe synced if host push state updates
@@ -555,10 +496,10 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
           setIsLoaded(true);
           setLoadTimedOut(false);
           if (!isBridgeConnectedRef.current) {
-            void postSnapshotToIframe(false, serverOrigin);
+            postSnapshotToIframe();
             window.setTimeout(() => {
               if (!isBridgeConnectedRef.current) {
-                void postSnapshotToIframe(false, serverOrigin);
+                postSnapshotToIframe();
               }
             }, 350);
           }
@@ -568,6 +509,80 @@ const ServerIframeInstance: React.FC<ServerIframeInstanceProps> = ({
         allow="clipboard-read; clipboard-write; fullscreen; autoplay; geolocation"
         className="w-full h-full flex-1 border-0 block bg-[#ffffff] dark:bg-[#131722]"
       />
+
+      {/* Initial Connecting Overlay (shown only if user forced entry before background render finished) */}
+      {visible && (
+        <AnimatePresence>
+          {!isAppReady && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="absolute inset-0 z-20 flex items-center justify-center p-5 bg-[#ffffff] dark:bg-[#131722]"
+            >
+              <div className="w-full max-w-sm rounded-3xl fintech-card p-5 text-center space-y-4">
+                <div className="flex flex-col items-center gap-2.5">
+                  <div className="relative w-14 h-14 rounded-2xl fintech-subcard flex items-center justify-center">
+                    <MasterFxBrandLogo size="md" rounded="none" showBg={false} tight />
+                    {!loadTimedOut && (
+                      <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c] block">
+                      {loadTimedOut ? 'KONEKSI SERVER LAMBAT' : 'MEMUAT SERVER'}
+                    </span>
+                    <h2 className="text-base font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                      {server.label}
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl fintech-subcard px-3.5 py-2.5 text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed flex items-center justify-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    {loadTimedOut
+                      ? 'Server belum merespons. Anda dapat mencoba ulang atau kembali ke Home.'
+                      : `Menyiapkan tampilan & akun (${syncedKeysCount} item)...`}
+                  </span>
+                </div>
+
+                {loadTimedOut && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleExit}
+                      className="h-10 rounded-full fintech-pill-inactive text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors"
+                    >
+                      <Home className="w-3.5 h-3.5" />
+                      <span>Home</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoadTimedOut(false);
+                        setIsLoaded(false);
+                        setIsAppReady(false);
+                        onReadyStateChange(server.id, false);
+                        onReloadRequest(server.id);
+                      }}
+                      className="h-10 rounded-full fintech-pill-active text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Muat Ulang</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
     </div>
   );
 };
@@ -583,17 +598,15 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
   const [isPanelOpen, setIsPanelOpen] = useState<boolean>(false);
   const [reloadNonceMap, setReloadNonceMap] = useState<Record<string, number>>({});
   const [frameStatusMap, setFrameStatusMap] = useState<Record<string, ServerFrameStatus>>({});
-  const [, setIframeObstructionsMap] = useState<
+  const [iframeObstructionsMap, setIframeObstructionsMap] = useState<
     Record<string, RightEdgeObstructionBand[]>
   >({});
 
-  // Allow Profile menu or alerts to open the server switcher drawer without any floating edge handle
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleOpen = () => setIsPanelOpen(true);
-    window.addEventListener(OPEN_SERVER_SWITCHER_EVENT, handleOpen);
-    return () => window.removeEventListener(OPEN_SERVER_SWITCHER_EVENT, handleOpen);
-  }, []);
+  const [safeEdgeTop, setSafeEdgeTop] = useState<number>(() =>
+    typeof window !== 'undefined'
+      ? Math.max(12, Math.round(window.innerHeight * 0.44 - EDGE_HANDLE_HEIGHT_PX / 2))
+      : 280
+  );
 
   // Bounded warm pool (max 1 recently active inactive server while in server mode, 0 when on Home)
   const [warmInactiveServer, setWarmInactiveServer] = useState<MasterFxServerItem | null>(null);
@@ -613,15 +626,6 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
         setIsPanelOpen(false);
       }
     } else if (prev && prev.id !== activeServer.id) {
-      // Ask the leaving server iframe to flush any pending unsaved state immediately
-      const prevWin = frameWindowsRef.current.get(prev.id);
-      if (prevWin) {
-        try {
-          prevWin.postMessage({ type: 'MFX_BRIDGE_FLUSH_REQUEST' }, new URL(prev.url).origin);
-        } catch {
-          // ignore
-        }
-      }
       setWarmInactiveServer(prev);
       setPendingSwitchServer((cur) => (cur?.id === activeServer.id ? null : cur));
       setIsPanelOpen(false);
@@ -675,37 +679,6 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
     },
     []
   );
-
-  const handleRelayAuthUpdate = useCallback((sourceServerId: string, token: string) => {
-    notifyBridgeAuthTokenLocal(token);
-    frameWindowsRef.current.forEach((win, targetServerId) => {
-      if (!win || targetServerId === sourceServerId) return;
-      const targetSrv = MASTERFX_SERVERS.find((s) => s.id === targetServerId);
-      if (!targetSrv) return;
-      try {
-        win.postMessage(
-          { type: 'MFX_BRIDGE_AUTH_UPDATE', authToken: token },
-          new URL(targetSrv.url).origin
-        );
-      } catch {
-        // ignore
-      }
-    });
-  }, []);
-
-  const handleRelayAuthLogout = useCallback((sourceServerId: string) => {
-    notifyBridgeAuthLogoutLocal();
-    frameWindowsRef.current.forEach((win, targetServerId) => {
-      if (!win || targetServerId === sourceServerId) return;
-      const targetSrv = MASTERFX_SERVERS.find((s) => s.id === targetServerId);
-      if (!targetSrv) return;
-      try {
-        win.postMessage({ type: 'MFX_BRIDGE_AUTH_LOGOUT' }, new URL(targetSrv.url).origin);
-      } catch {
-        // ignore
-      }
-    });
-  }, []);
 
   // Sync changes made directly on Home (or another same-origin tab) to all mounted server iframes
   useEffect(() => {
@@ -825,11 +798,6 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
   }, []);
 
   const handleRequestSwitchServer = useCallback((nextServer: MasterFxServerItem) => {
-    // Flush dirty host state and ensure in-memory bridge token is ready before switching
-    void flushDirtyUserState({ keepalive: true });
-    if (!getAuthMemoryToken()) {
-      void authApi.getBridgeToken().catch(() => {});
-    }
     if (readyMapRef.current[nextServer.id]) {
       setIsPanelOpen(false);
       setPendingSwitchServer(null);
@@ -841,10 +809,6 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
   }, []);
 
   const handleForceOpenServer = useCallback((nextServer: MasterFxServerItem) => {
-    void flushDirtyUserState({ keepalive: true });
-    if (!getAuthMemoryToken()) {
-      void authApi.getBridgeToken().catch(() => {});
-    }
     setIsPanelOpen(false);
     setPendingSwitchServer(null);
     setActiveIframeServer(nextServer);
@@ -929,6 +893,87 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isPanelOpen, handleCancelPendingSwitch]);
 
+  // Continuously compute a collision-free vertical position along the right edge
+  const activeIframeObstructions = activeServer
+    ? iframeObstructionsMap[activeServer.id] || []
+    : [];
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    let rafId = 0;
+
+    const recomputeNow = () => {
+      rafId = 0;
+      const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
+      if (vh <= 0) return;
+
+      const hostBands = collectRightEdgeObstructions(document, {
+        ignoreIds: ['btn_server_iframe_edge_handle'],
+      });
+      const combined = [...hostBands, ...activeIframeObstructions];
+      const nextTop = solveSafeRightEdgeTop({
+        viewportHeight: vh,
+        buttonHeight: EDGE_HANDLE_HEIGHT_PX,
+        preferredRatio: 0.44,
+        obstructions: combined,
+        minMarginTop: 12,
+        minMarginBottom: 12,
+      });
+
+      setSafeEdgeTop((prev) => (Math.abs(prev - nextTop) >= 1 ? nextTop : prev));
+    };
+
+    const scheduleRecompute = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(recomputeNow);
+    };
+
+    scheduleRecompute();
+
+    const mutationObserver = new MutationObserver((mutations) => {
+      const hasRelevant = mutations.some((m) => {
+        const target = m.target as Element | null;
+        return !(
+          target &&
+          (target.id === 'btn_server_iframe_edge_handle' ||
+            target.closest?.('#btn_server_iframe_edge_handle'))
+        );
+      });
+      if (hasRelevant) {
+        scheduleRecompute();
+      }
+    });
+
+    if (document.body) {
+      mutationObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'class', 'aria-hidden', 'hidden'],
+      });
+    }
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && document.body) {
+      resizeObserver = new ResizeObserver(() => scheduleRecompute());
+      resizeObserver.observe(document.body);
+    }
+
+    window.addEventListener('resize', scheduleRecompute);
+    window.addEventListener('scroll', scheduleRecompute, { passive: true, capture: true });
+    const intervalId = window.setInterval(scheduleRecompute, 350);
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      mutationObserver.disconnect();
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', scheduleRecompute);
+      window.removeEventListener('scroll', scheduleRecompute, true);
+      window.clearInterval(intervalId);
+    };
+  }, [activeServer?.id, isPanelOpen, activeIframeObstructions]);
+
   const frames = useMemo(() => {
     const list: Array<{ server: MasterFxServerItem; visible: boolean }> = [];
     const seen = new Set<string>();
@@ -966,6 +1011,16 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
   const pendingTargetServer = pendingSwitchServer || (!activeServer ? preloadServer : null);
   const pendingTargetLabel = pendingTargetServer?.label ?? null;
 
+  const statusDotColorClass = activeServer
+    ? activeStatus?.loadTimedOut
+      ? 'bg-rose-500'
+      : activeStatus?.isAppReady
+        ? 'bg-emerald-500'
+        : 'bg-[#ea580c]'
+    : pendingTargetServer
+      ? 'bg-[#ea580c]'
+      : 'bg-emerald-500';
+
   const activeLabel = activeServer ? activeServer.label : 'HOME (UTAMA)';
 
   return createPortal(
@@ -978,6 +1033,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
           visible={item.visible}
           hasActiveSibling={hasActiveSibling}
           reloadNonce={reloadNonceMap[item.server.id] || 0}
+          onReloadRequest={handleReloadServerById}
           onExitToHost={handleExitToHost}
           onForceOpenServer={handleForceOpenServer}
           onClosePanel={handleClosePanel}
@@ -985,13 +1041,34 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
           onFrameStatusChange={handleFrameStatusChange}
           onIframeObstructionsChange={handleIframeObstructionsChange}
           onRelayKeyUpdate={handleRelayKeyUpdate}
-          onRelayAuthUpdate={handleRelayAuthUpdate}
-          onRelayAuthLogout={handleRelayAuthLogout}
           registerContentWindow={registerContentWindow}
         />
       ))}
 
-      {/* Quick Server Switcher Bottom Sheet (opened from Profile menu) */}
+      {/* Persistent Blinking Right-Edge Handle (always visible & collision-aware) */}
+      <button
+        id="btn_server_iframe_edge_handle"
+        type="button"
+        onClick={() => setIsPanelOpen((prev) => !prev)}
+        style={{
+          ...NO_BLUR_STYLE,
+          top: `${safeEdgeTop}px`,
+        }}
+        title={`${activeLabel} · Ketuk untuk ganti server`}
+        aria-label={`Kontrol ${activeLabel}`}
+        aria-expanded={isPanelOpen}
+        className="fixed right-0 z-[10010] h-11 pl-2.5 pr-2 rounded-l-2xl fintech-capsule border-r-0 flex flex-col items-center justify-center gap-1 cursor-pointer opacity-90 hover:opacity-100 hover:border-[#ea580c] active:scale-95 transition-[top,opacity,border-color,transform] duration-200 ease-out"
+      >
+        <span className="relative flex h-2 w-2 items-center justify-center" aria-hidden="true">
+          <span
+            className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${statusDotColorClass}`}
+          />
+          <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${statusDotColorClass}`} />
+        </span>
+        <Server className="w-3.5 h-3.5 text-[#131722] dark:text-[#e5e5e5]" strokeWidth={1.5} />
+      </button>
+
+      {/* Quick Server Switcher Bottom Sheet — Exact light Design */}
       <AnimatePresence>
         {isPanelOpen && (
           <div
@@ -1105,14 +1182,13 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                   </span>
                 </div>
 
-                {/* Clean Symmetrical Circular Server Selector */}
-                <div className="grid grid-cols-4 gap-3 place-items-center py-2">
+                {/* Clean 2x2 Server Grid */}
+                <div className="grid grid-cols-2 gap-2.5">
                   {MASTERFX_SERVERS.map((srv) => {
                     const active = activeServer?.id === srv.id;
                     const isPreparing =
                       pendingSwitchServer?.id === srv.id ||
                       (!activeServer && preloadServer?.id === srv.id);
-                    const serverNumber = srv.label.match(/\d+/)?.[0] || srv.id.replace(/\D+/g, '') || srv.label;
 
                     return (
                       <button
@@ -1126,7 +1202,7 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                         aria-label={srv.label}
                         aria-pressed={active || isPreparing}
                         onClick={() => handleSelectServerFromPanel(srv)}
-                        className={`w-14 h-14 sm:w-16 sm:h-16 aspect-square rounded-full border flex items-center justify-center transition-colors select-none cursor-pointer active:scale-95 ${
+                        className={`h-[60px] px-3 rounded-2xl border flex items-center justify-center gap-1.5 transition-colors select-none cursor-pointer active:scale-[0.98] ${
                           active
                             ? 'fintech-pill-active'
                             : isPreparing
@@ -1134,13 +1210,10 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
                               : 'fintech-subcard hover:border-[#ea580c] text-[#131722] dark:text-[#e5e5e5]'
                         }`}
                       >
-                        {isPreparing ? (
-                          <Loader2 className="w-5 h-5 animate-spin shrink-0" />
-                        ) : (
-                          <span className="text-lg font-bold font-mono-num leading-none">
-                            {serverNumber}
-                          </span>
-                        )}
+                        {isPreparing && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
+                        <span className="text-[13.5px] font-bold tracking-tight whitespace-nowrap leading-none">
+                          {srv.label}
+                        </span>
                       </button>
                     );
                   })}

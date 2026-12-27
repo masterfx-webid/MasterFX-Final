@@ -331,7 +331,7 @@ export const TAB_SEO_CONFIGS: Record<string, SEOConfig> = {
     keywords: [
       'donasi masterfx',
       'dukungan komunitas masterfx',
-      'qris donasi masterfx',
+      'trakteer masterfx',
       'hosting server masterfx',
       'aplikasi trading komunitas',
     ],

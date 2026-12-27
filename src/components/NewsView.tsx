@@ -15,7 +15,6 @@ import { newsPreloader } from '../services/newsPreloader';
 import { speechService } from '../services/speechService';
 import { isAlreadyIndonesian } from '../services/newsTranslator';
 import { detectNewsSentiment, isDuplicatePreview } from '../utils/newsSentiment';
-import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 import { ArticleDetailPage } from './ArticleDetailPage';
 import { CountryFlagIcon } from './CountryFlagIcon';
 import { FloatingScrollButtons } from './FloatingScrollButtons';
@@ -67,30 +66,8 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     return 'all';
   });
 
-  // Display Language: restore saved preference, defaulting to Indonesian
-  const [language, setLanguage] = useState<'id' | 'us'>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('market_news_lang_pref');
-      if (saved === 'id' || saved === 'us') return saved;
-    }
-    return 'id';
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onHydrated = () => {
-      const savedRegion = localStorage.getItem('market_news_region_pref');
-      if (savedRegion === 'id' || savedRegion === 'us' || savedRegion === 'all') {
-        setNewsRegion(savedRegion);
-      }
-      const savedLang = localStorage.getItem('market_news_lang_pref');
-      if (savedLang === 'id' || savedLang === 'us') {
-        setLanguage(savedLang);
-      }
-    };
-    window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
-    return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
-  }, []);
+  // Display Language: always default to Indonesian so ALL regions (ID, US/Global, Semua) auto-translate to Bahasa Indonesia
+  const [language, setLanguage] = useState<'id' | 'us'>('id');
 
   const handleLanguageChange = useCallback((newLang: 'id' | 'us') => {
     setLanguage(newLang);

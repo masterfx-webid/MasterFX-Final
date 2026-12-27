@@ -5,7 +5,7 @@ import path from 'path';
 export function getMfxSvgString({
   width = 512,
   height = 512,
-  bg = '#ffffff',
+  bg = '#f6f2e9',
   rx = 0,
   showBg = true,
   scale = 1.0,
@@ -62,16 +62,16 @@ async function generateAllAssets() {
     fs.mkdirSync(publicDir, { recursive: true });
   }
 
-  // 1. Standard SVG Icon & Favicon with pure white background #ffffff
-  const standardSvg = getMfxSvgString({ width: 512, height: 512, bg: '#ffffff', rx: 0, showBg: true });
+  // 1. Standard SVG Icon & Favicon with warm light background #f6f2e9
+  const standardSvg = getMfxSvgString({ width: 512, height: 512, bg: '#f6f2e9', rx: 0, showBg: true });
   fs.writeFileSync(path.join(publicDir, 'icon.svg'), standardSvg);
   fs.writeFileSync(path.join(publicDir, 'favicon.svg'), standardSvg);
 
-  // 2. Maskable SVG Icon (Safe zone for Android adaptive icons - scaled to 78% with pure white background #ffffff)
+  // 2. Maskable SVG Icon (Safe zone for Android adaptive icons - scaled to 78% with warm light background #f6f2e9)
   const maskableSvg = getMfxSvgString({
     width: 512,
     height: 512,
-    bg: '#ffffff',
+    bg: '#f6f2e9',
     rx: 0,
     showBg: true,
     scale: 0.78,

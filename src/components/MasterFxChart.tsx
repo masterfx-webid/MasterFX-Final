@@ -1225,7 +1225,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
           const refBasePriceScaleW = isSameViewportPreset ? Math.max(74, livePriceScaleW) : 74;
 
-          const isDark = currentSettings.theme === 'dark';
+          const isDark = currentSettings.theme === 'dark' || currentSettings.theme === 'black';
           const textColor = isDark ? '#e5e5e5' : '#737373';
           const borderColor = isDark ? 'rgba(209, 212, 220, 0.15)' : '#e5e5e5';
           const gridColor = currentSettings.gridColor || (isDark ? 'rgba(209, 212, 220, 0.05)' : 'rgba(0, 0, 0, 0.04)');
@@ -2719,7 +2719,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const showStats = stroke.showLabel !== false;
       const dec = chartSettingsRef.current.precision >= 0 ? chartSettingsRef.current.precision : symbolInfoRef.current.decimals;
       const isDarkChart =
-        chartSettingsRef.current.theme === 'dark';
+        chartSettingsRef.current.theme === 'dark' || chartSettingsRef.current.theme === 'black';
       const resolveInk = (col?: string): string => {
         const raw = col || '#64748b';
         const c = raw.toLowerCase();
@@ -8737,7 +8737,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const ch = activeCrosshairRef.current;
         const plotH = Math.max(0, height - 26);
         const curSettings = chartSettingsRef.current;
-        const isDarkCh = curSettings.theme === 'dark';
+        const isDarkCh = curSettings.theme === 'dark' || curSettings.theme === 'black';
         const chColor = curSettings.crosshairColor || (isDarkCh ? '#e5e5e5' : '#2a2e39');
         const chLw = snapHairlineWidth(1, metrics.dpr);
         const cx = snapStrokeCoord(ch.x, metrics.dpr, chLw.physicalPx);
@@ -11802,8 +11802,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const container = containerRef.current;
       const currentSettings = chartSettingsRef.current;
 
-      const isDark = currentSettings.theme === 'dark';
-      const bgSolid = isDark ? '#131722' : '#ffffff';
+      const isDark = currentSettings.theme === 'dark' || currentSettings.theme === 'black';
+      const bgSolid = isDark ? (currentSettings.theme === 'black' ? '#000000' : '#131722') : '#ffffff';
       const textColor = isDark ? '#e5e5e5' : '#737373';
       const borderColor = isDark ? 'rgba(209, 212, 220, 0.15)' : '#e5e5e5';
       const gridColor = currentSettings.gridColor || (isDark ? 'rgba(209, 212, 220, 0.05)' : 'rgba(19, 23, 34, 0.04)');
@@ -12943,7 +12943,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const series = mainSeriesRef.current;
       const currentSettings = chartSettings;
 
-      const isDark = currentSettings.theme === 'dark';
+      const isDark = currentSettings.theme === 'dark' || currentSettings.theme === 'black';
       const textColor = isDark ? '#e5e5e5' : '#737373';
       const borderColor = isDark ? 'rgba(209, 212, 220, 0.15)' : '#e5e5e5';
       const gridColor = currentSettings.gridColor || (isDark ? 'rgba(209, 212, 220, 0.05)' : 'rgba(0, 0, 0, 0.04)');
@@ -13690,7 +13690,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               }
             } else if (basePrice > 0) {
               try {
-                const isDark = currentSettings.theme === 'dark';
+                const isDark = currentSettings.theme === 'dark' || currentSettings.theme === 'black';
                 baselinePriceLineRef.current = mainSeriesRef.current.createPriceLine({
                   price: basePrice,
                   color: isDark ? 'rgba(226, 224, 216, 0.35)' : 'rgba(19, 23, 34, 0.28)',
@@ -14496,7 +14496,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       }
     }, [isLogScaleProp, updatePriceBadgePosition]);
 
-    const isDarkTheme = chartSettings.theme === 'dark';
+    const isDarkTheme = chartSettings.theme === 'dark' || chartSettings.theme === 'black';
     const isDarkThemeRef = useRef(isDarkTheme);
     isDarkThemeRef.current = isDarkTheme;
     isPenDrawingActiveRef.current = isPenMode;
@@ -15088,11 +15088,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         ref={containerRef}
         id="chart_canvas_container"
         className={`w-full h-full relative overflow-hidden select-none touch-none ${
-          isDarkTheme ? 'bg-[#131722]' : 'bg-[#ffffff]'
+          isDarkTheme ? (chartSettings.theme === 'black' ? 'bg-[#000000]' : 'bg-[#131722]') : 'bg-[#ffffff]'
         } ${isCutMode ? 'cursor-crosshair' : 'cursor-default'}`}
         style={{
           backgroundColor: isDarkTheme
-            ? (chartSettings.backgroundColor || '#131722')
+            ? (chartSettings.backgroundColor || (chartSettings.theme === 'black' ? '#000000' : '#131722'))
             : (!chartSettings.backgroundColor ||
               ['#f5f5f5', '#f5f5f5', '#f0f0f0'].includes(chartSettings.backgroundColor.toLowerCase())
                 ? '#ffffff'
@@ -15783,7 +15783,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             width: `${priceScaleWidth}px`,
             bottom: `${bottomOverlayInset}px`,
             backgroundColor: isDarkTheme
-              ? (chartSettings.backgroundColor || '#131722')
+              ? (chartSettings.backgroundColor || (chartSettings.theme === 'black' ? '#000000' : '#131722'))
               : (!chartSettings.backgroundColor ||
                 ['#f5f5f5', '#f5f5f5', '#f0f0f0'].includes(chartSettings.backgroundColor.toLowerCase())
                   ? '#ffffff'

@@ -1,11 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Home, RefreshCw, Server, X } from 'lucide-react';
+import { RefreshCw, Server } from 'lucide-react';
 import { CloudflareUsageData } from '../services/cloudflareAnalyticsService';
-import {
-  getCurrentBridgeServerId,
-  MASTERFX_SERVERS,
-  requestSwitchServer,
-} from '../services/serverBridgeService';
 
 export interface CloudflareCreditExhaustedPopupProps {
   usage: CloudflareUsageData;
@@ -46,14 +41,13 @@ function splitDuration(remainingMs: number): { hours: string; minutes: string; s
 }
 
 /**
- * Layar kunci penuh saat kredit penggunaan habis (0) atau server down.
- * Tombol Pindah Server selalu tersedia (baik di host maupun di dalam iframe server)
- * agar pengguna dapat langsung berpindah ke server lain yang masih Online.
+ * Layar kunci penuh (blank screen) saat kredit penggunaan Cloudflare habis (0).
+ * Seluruh aplikasi tidak dapat dibuka hingga kredit kembali tersedia (> 0),
+ * tetapi pengguna tetap dapat berpindah ke server lainnya melalui tombol Pindah Server.
  */
 export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedPopupProps> =
-  React.memo(({ usage, isRefreshing = false, onRefresh }) => {
+  React.memo(({ usage, isRefreshing = false, onRefresh, onSwitchServer }) => {
     const [nowMs, setNowMs] = useState<number>(() => Date.now());
-    const [isPickerOpen, setIsPickerOpen] = useState(false);
     const lastAutoRefreshRef = useRef<number>(0);
     const onRefreshRef = useRef(onRefresh);
 
@@ -84,7 +78,6 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
 
     const remainingMs = Math.max(0, targetMs - nowMs);
     const { hours, minutes, seconds } = splitDuration(remainingMs);
-    const currentServerId = getCurrentBridgeServerId();
 
     return (
       <div
@@ -167,7 +160,7 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
           </section>
 
           {/* Symmetrical Actions */}
-          <div className="mt-7 sm:mt-8 flex flex-col items-center w-full gap-3">
+          <div className="mt-7 sm:mt-8 flex flex-col items-center w-full">
             <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 w-full max-w-[300px] sm:max-w-[348px]">
               <button
                 id="btn_cf_credit_popup_refresh"
@@ -180,94 +173,22 @@ export const CloudflareCreditExhaustedPopup: React.FC<CloudflareCreditExhaustedP
                 <span>{isRefreshing ? 'Memeriksa...' : 'Cek Lagi'}</span>
               </button>
 
-              <button
-                id="btn_cf_credit_switch_server"
-                type="button"
-                onClick={() => setIsPickerOpen(true)}
-                className="flex-1 min-w-[132px] inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-[#ea580c] hover:bg-[#dc4e07] active:scale-[0.98] text-xs font-semibold tracking-wide text-[#ffffff] transition-all cursor-pointer"
-              >
-                <Server className="w-3.5 h-3.5" />
-                <span>Pindah Server</span>
-              </button>
+              {onSwitchServer && (
+                <button
+                  id="btn_cf_credit_switch_server"
+                  type="button"
+                  onClick={onSwitchServer}
+                  className="flex-1 min-w-[132px] inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-[#ea580c] hover:bg-[#dc4e07] active:scale-[0.98] text-xs font-semibold tracking-wide text-[#ffffff] transition-all cursor-pointer"
+                >
+                  <Server className="w-3.5 h-3.5" />
+                  <span>Pindah Server</span>
+                </button>
+              )}
             </div>
           </div>
         </main>
-
-        {/* Built-in Server Picker Sheet (works identically on host & inside bridged server iframes) */}
-        {isPickerOpen && (
-          <div
-            className="fixed inset-0 z-[9995] flex items-end sm:items-center justify-center bg-[#131722]/55 p-3 sm:p-4"
-            onClick={() => setIsPickerOpen(false)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Pilih Server"
-              className="w-full max-w-[380px] rounded-3xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#1a1e29] text-[#131722] dark:text-[#e5e5e5] p-4 sm:p-5 space-y-3.5 shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Server className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
-                  <h2 className="text-sm font-black tracking-tight">Pilih Server</h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsPickerOpen(false)}
-                  aria-label="Tutup"
-                  className="w-8 h-8 rounded-full border border-[#e5e5e5] dark:border-[#2a2e39] inline-flex items-center justify-center text-neutral-500 hover:text-[#131722] dark:hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-4 gap-3 place-items-center py-1">
-                {MASTERFX_SERVERS.map((srv) => {
-                  const isCurrent = currentServerId === srv.id;
-                  const serverNumber = srv.label.match(/\d+/)?.[0] || srv.id.replace(/\D+/g, '') || srv.label;
-
-                  return (
-                    <button
-                      key={srv.id}
-                      type="button"
-                      aria-label={srv.label}
-                      aria-pressed={isCurrent}
-                      title={srv.label}
-                      onClick={() => {
-                        setIsPickerOpen(false);
-                        requestSwitchServer(srv);
-                      }}
-                      className={`w-14 h-14 aspect-square rounded-full border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
-                        isCurrent
-                          ? 'border-[#ea580c] bg-[#ea580c] text-white'
-                          : 'border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 text-neutral-700 dark:text-neutral-200 hover:border-[#ea580c] hover:text-[#ea580c] dark:hover:text-[#fb923c]'
-                      }`}
-                    >
-                      <span className="text-lg font-bold font-mono-num leading-none">
-                        {serverNumber}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsPickerOpen(false);
-                  requestSwitchServer(null);
-                }}
-                className="w-full h-10 rounded-full border border-[#e5e5e5] dark:border-[#2a2e39] bg-neutral-50 dark:bg-[#131722]/60 hover:border-[#ea580c] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Home className="w-3.5 h-3.5" />
-                <span>Server Utama (Home)</span>
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     );
   });
 
 CloudflareCreditExhaustedPopup.displayName = 'CloudflareCreditExhaustedPopup';
-

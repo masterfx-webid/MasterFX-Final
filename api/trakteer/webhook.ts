@@ -1,4 +1,4 @@
-import { handlePayqrisWebhook } from '../../src/backend/routes/payqris';
+import { handleTrakteerWebhook } from '../../src/backend/routes/trakteer';
 import { corsHeaders } from '../../src/backend/utils';
 
 export async function OPTIONS(): Promise<Response> {
@@ -9,8 +9,5 @@ export async function OPTIONS(): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  return handlePayqrisWebhook(
-    request,
-    typeof process !== 'undefined' ? (process.env as any) : undefined
-  );
+  return handleTrakteerWebhook(request, typeof process !== 'undefined' ? (process.env as any) : undefined);
 }

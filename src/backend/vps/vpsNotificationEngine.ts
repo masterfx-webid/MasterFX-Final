@@ -1698,20 +1698,20 @@ export class VpsNotificationEngine {
           ? 'MASTERFX — PENGUMUMAN ADMIN'
           : msg.isAdmin
             ? 'MASTERFX — PESAN ADMIN'
-            : 'MASTERFX — PESAN CHAT';
-      let body = `${senderName}: ${preview || (isAnnouncementComment ? 'Komentar baru pada pengumuman.' : isAnnouncementsRoom ? 'Pengumuman baru dari Admin.' : 'Pesan baru di Chat.')}`;
+            : 'MASTERFX — PESAN COMMUNITY';
+      let body = `${senderName}: ${preview || (isAnnouncementComment ? 'Komentar baru pada pengumuman.' : isAnnouncementsRoom ? 'Pengumuman baru dari Admin.' : 'Pesan baru di Community.')}`;
 
       if (isDirectReply) {
         subType = 'community_reply';
-        title = isAnnouncementsRoom ? 'MASTERFX — BALASAN PENGUMUMAN' : 'MASTERFX — BALASAN CHAT';
-        body = `${senderName} ${isAnnouncementsRoom ? 'membalas di Pengumuman.' : 'membalas pesan Anda.'}\n${preview ? `"${preview}"` : 'Lihat balasan di Chat.'}`;
+        title = isAnnouncementsRoom ? 'MASTERFX — BALASAN PENGUMUMAN' : 'MASTERFX — BALASAN COMMUNITY';
+        body = `${senderName} ${isAnnouncementsRoom ? 'membalas di Pengumuman.' : 'membalas pesan Anda.'}\n${preview ? `"${preview}"` : 'Lihat balasan di Community.'}`;
       } else if (isMentioned) {
         subType = 'community_mention';
-        title = 'MASTERFX — MENTION CHAT';
-        body = `${senderName} menyebut Anda di Chat.\n${preview ? `"${preview}"` : 'Buka obrolan Chat.'}`;
+        title = 'MASTERFX — MENTION COMMUNITY';
+        body = `${senderName} menyebut Anda di Community.\n${preview ? `"${preview}"` : 'Buka obrolan Community.'}`;
       } else if (msg.signal) {
         subType = 'community_signal';
-        title = `MASTERFX — SIGNAL CHAT (${msg.signal.symbolCode})`;
+        title = `MASTERFX — SIGNAL COMMUNITY (${msg.signal.symbolCode})`;
         body =
           `${senderName} • ${msg.signal.side} ${msg.signal.symbolCode} @ ${msg.signal.entry}\n` +
           `SL: ${msg.signal.sl} | TP: ${msg.signal.tp}` +

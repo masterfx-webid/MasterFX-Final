@@ -8,7 +8,6 @@ import {
   MtAutoTradeRecord,
   SymbolInfo,
 } from '../types';
-import { robotVoiceService } from './robotVoiceService';
 import {
   buildBrokerSymbolInfo,
   findAnySymbol,
@@ -42,7 +41,6 @@ import {
 } from './institutionalRobotGuard';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
-import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 const LS_MT_AUTOTRADE_CONFIG_KEY = 'mfx_mt_autotrade_config_v1';
 const LS_MT_AUTOTRADE_RECORDS_KEY = 'mfx_mt_autotrade_records_v1';
@@ -120,20 +118,6 @@ class MtAutoTradeService {
       }
       return ids;
     });
-    if (typeof window !== 'undefined') {
-      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
-        this.rehydrateFromStorage();
-      });
-    }
-  }
-
-  public rehydrateFromStorage(): void {
-    this.config = { ...DEFAULT_MT_AUTOTRADE_CONFIG };
-    this.recordsMap.clear();
-    this.scopedSymbolIds = [DEFAULT_SIGNAL_SYMBOL_ID];
-    this.loadFromStorage();
-    this.loadInitialSignalScope();
-    this.emitSnapshot();
   }
 
   private loadFromStorage() {
@@ -1290,7 +1274,6 @@ class MtAutoTradeService {
           manual: isManual,
         });
         this.emitNotification(`Gagal order MT ${sig.symbolCode}: ${errMsg}`, 'loss');
-        robotVoiceService.announceOrderFailed(sig.symbolCode);
         return { success: false, error: errMsg };
       }
 
@@ -1333,14 +1316,6 @@ class MtAutoTradeService {
         `${isManual ? 'MT Order' : 'MT Auto-Order'} ${sig.side} ${stratBotRules.lotSize.toFixed(2)} lot ${execSym} (${slLabel}, ${tpLabel})`,
         'profit'
       );
-      robotVoiceService.announceOrderOpened({
-        side: sig.side,
-        symbol: execSym,
-        lots: stratBotRules.lotSize,
-        price: execPx,
-        isManual,
-        ticket: confirmedTicket,
-      });
 
       return { success: true, ticket: confirmedTicket };
     } finally {
@@ -1366,11 +1341,6 @@ class MtAutoTradeService {
     const ok = await this.closeTicketSafely(rec.ticket, 'Ditutup manual dari Robot Trading');
     if (ok) {
       this.emitNotification(`Order MT ${rec.symbolCode} (#${rec.ticket}) ditutup`, 'profit');
-      robotVoiceService.announceOrderClosed({
-        symbol: rec.brokerSymbol || rec.symbolCode,
-        reason: 'Ditutup manual',
-        ticket: rec.ticket,
-      });
       return { success: true };
     }
     return { success: false, error: 'Gagal menutup posisi di MetaTrader.' };
