@@ -271,7 +271,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
   };
 
   const { activeSymbols, safeSymbolIndex } = useMemo(() => {
-    const rawPool = symbols && symbols.length > 0 ? symbols : BIQUOTE_SYMBOLS;
+    const rawPool = symbols !== undefined ? symbols : BIQUOTE_SYMBOLS;
     const findMatchIndex = (pool: SymbolInfo[]): number => {
       const exactIdIdx = pool.findIndex((s) => s.id === currentSymbol.id);
       if (exactIdIdx >= 0) return exactIdIdx;

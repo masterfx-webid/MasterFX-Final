@@ -546,7 +546,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
   }, [account.closedTrades, account.initialBalance, account.balance, accountCurrency]);
 
   const symbolCatalog = useMemo(
-    () => (availableSymbols && availableSymbols.length > 0 ? availableSymbols : BIQUOTE_SYMBOLS),
+    () => (availableSymbols !== undefined ? availableSymbols : BIQUOTE_SYMBOLS),
     [availableSymbols]
   );
 

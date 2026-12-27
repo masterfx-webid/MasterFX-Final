@@ -385,8 +385,17 @@ class MtAutoTradeService {
     tradingMode: 'backtest' | 'metatrader',
     availableSymbols: Array<{ id: string; code: string; brokerSymbol?: string; isBrokerLive?: boolean }>
   ) {
-    if (!Array.isArray(availableSymbols) || availableSymbols.length === 0) return;
-    const validIds = new Set(availableSymbols.map((s) => s.id));
+    if (!Array.isArray(availableSymbols) || availableSymbols.length === 0) {
+      return;
+    }
+    const modeSymbols = availableSymbols.filter((s) =>
+      tradingMode === 'metatrader'
+        ? Boolean(s.isBrokerLive || s.id.startsWith('bq_broker_'))
+        : !s.isBrokerLive && !s.id.startsWith('bq_broker_')
+    );
+    if (modeSymbols.length === 0) return;
+
+    const validIds = new Set(modeSymbols.map((s) => s.id));
     const current = this.scopedSymbolIds;
     const next: string[] = [];
     const seen = new Set<string>();
@@ -397,7 +406,7 @@ class MtAutoTradeService {
         mappedId = id;
       } else {
         const stripped = id.replace(/^bq_broker_/i, '').replace(/^bq_/i, '');
-        const matched = findAnySymbol(stripped, availableSymbols as any);
+        const matched = findAnySymbol(stripped, modeSymbols as any);
         if (matched && validIds.has(matched.id)) {
           mappedId = matched.id;
         }
@@ -409,22 +418,13 @@ class MtAutoTradeService {
     }
 
     if (next.length === 0) {
-      const fallback =
-        findAnySymbol('XAUUSD', availableSymbols as any) || availableSymbols[0];
+      const fallback = findAnySymbol('XAUUSD', modeSymbols as any) || modeSymbols[0];
       if (fallback?.id) {
         next.push(fallback.id);
       }
     }
 
-    if (next.length === 0) return;
-    if (tradingMode === 'metatrader') {
-      const brokerOnly = next.filter((id) => id.startsWith('bq_broker_'));
-      if (brokerOnly.length > 0 && brokerOnly.join(',') !== current.join(',')) {
-        this.setSignalScope(brokerOnly);
-        return;
-      }
-    }
-    if (next.join(',') !== current.join(',')) {
+    if (next.length > 0 && next.join(',') !== current.join(',')) {
       this.setSignalScope(next);
     }
   }

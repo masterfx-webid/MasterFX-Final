@@ -243,13 +243,14 @@ function resolveInitialSavedSymbol(): SymbolInfo {
       const exactBroker = cachedBrokerInfos.find((s) => s.id === targetId);
       if (exactBroker) return exactBroker;
 
-      if (savedTradingMode === 'metatrader' && hasSession) {
+      if (savedTradingMode === 'metatrader') {
         const matchedBroker = findAnySymbol(targetId, cachedBrokerInfos);
         if (matchedBroker && matchedBroker.isBrokerLive) return matchedBroker;
+        if (hasSession) return cachedBrokerInfos[0];
       }
     }
 
-    if (!targetId.startsWith('bq_broker_')) {
+    if (!targetId.startsWith('bq_broker_') && savedTradingMode === 'backtest') {
       const directBq = findSymbolById(targetId);
       if (directBq) return directBq;
     }
@@ -257,6 +258,10 @@ function resolveInitialSavedSymbol(): SymbolInfo {
     if (savedSnapshot && savedSnapshot.id === targetId) {
       if (savedTradingMode === 'backtest' && savedSnapshot.isBrokerLive) {
         return findCanonicalSymbolForBroker(savedSnapshot.code) || fallback;
+      }
+      if (savedTradingMode === 'metatrader' && !savedSnapshot.isBrokerLive) {
+        const matchedBroker = findAnySymbol(savedSnapshot.code, cachedBrokerInfos);
+        if (matchedBroker && matchedBroker.isBrokerLive) return matchedBroker;
       }
       return savedSnapshot;
     }
@@ -928,6 +933,7 @@ export default function App() {
   }, [brokerSymbolInfos]);
 
   useEffect(() => {
+    autoSignalService.setTradingMode(tradingMode);
     autoSignalService.setAvailableSymbols(activeAvailableSymbols);
     autoSignalService.reconcileIndicatorSymbolsForTradingMode(tradingMode, activeAvailableSymbols);
     mtAutoTradeService.reconcileSignalScopeForTradingMode(tradingMode, activeAvailableSymbols);
@@ -4721,8 +4727,25 @@ export default function App() {
     });
   }, []);
 
-  // Handle Symbol Change
-  const handleSelectSymbol = useCallback((symbol: SymbolInfo) => {
+  // Handle Symbol Change (enforce strict trading-mode isolation)
+  const handleSelectSymbol = useCallback((rawSymbol: SymbolInfo) => {
+    let symbol = rawSymbol;
+    const activeMode = tradingModeRef.current;
+    const isRawBroker = Boolean(rawSymbol.isBrokerLive || rawSymbol.id.startsWith('bq_broker_'));
+    if (activeMode === 'metatrader' && !isRawBroker) {
+      const brokerPool = activeAvailableSymbolsRef.current.filter(
+        (s) => s.isBrokerLive || s.id.startsWith('bq_broker_')
+      );
+      if (brokerPool.length > 0) {
+        symbol = findAnySymbol(rawSymbol.code, brokerPool) || brokerPool[0];
+      }
+    } else if (activeMode === 'backtest' && isRawBroker) {
+      symbol =
+        findAnySymbol(rawSymbol.code, BIQUOTE_SYMBOLS) ||
+        findCanonicalSymbolForBroker(rawSymbol.code) ||
+        BIQUOTE_SYMBOLS[0];
+    }
+
     if (loadMoreMetaRef.current?.safetyTimer) {
       clearTimeout(loadMoreMetaRef.current.safetyTimer);
     }
@@ -6996,10 +7019,55 @@ export default function App() {
     [tradingMode, activeAccount.pendingOrders, showBacktestToast]
   );
 
-  const handleChangeTradingMode = useCallback((mode: TradingAccountMode) => {
-    journalService.setTradingMode(mode);
-    setTradingMode(mode);
-  }, []);
+  const handleChangeTradingMode = useCallback(
+    (mode: TradingAccountMode) => {
+      journalService.setTradingMode(mode);
+      tradingModeRef.current = mode;
+      setTradingMode(mode);
+      autoSignalService.setTradingMode(mode);
+
+      const cur = currentSymbolRef.current;
+      const isCurBroker = Boolean(cur.isBrokerLive || cur.id.startsWith('bq_broker_'));
+      if (mode === 'metatrader') {
+        if (!isCurBroker && brokerSymbolInfos.length > 0) {
+          const matched = findAnySymbol(cur.code, brokerSymbolInfos) || brokerSymbolInfos[0];
+          if (matched) {
+            handleSelectSymbol(matched);
+          }
+        }
+      } else if (isCurBroker) {
+        const matched =
+          findAnySymbol(cur.code, BIQUOTE_SYMBOLS) ||
+          findCanonicalSymbolForBroker(cur.code) ||
+          BIQUOTE_SYMBOLS[0];
+        if (matched) {
+          handleSelectSymbol(matched);
+        }
+      }
+    },
+    [brokerSymbolInfos, handleSelectSymbol]
+  );
+
+  // Strictly keep currentSymbol aligned with active tradingMode when broker symbols hydrate or mode changes externally
+  useEffect(() => {
+    const isCurBroker = Boolean(currentSymbol.isBrokerLive || currentSymbol.id.startsWith('bq_broker_'));
+    if (tradingMode === 'metatrader') {
+      if (brokerSymbolInfos.length > 0 && !isCurBroker) {
+        const matched = findAnySymbol(currentSymbol.code, brokerSymbolInfos) || brokerSymbolInfos[0];
+        if (matched && matched.id !== currentSymbol.id) {
+          handleSelectSymbol(matched);
+        }
+      }
+    } else if (isCurBroker) {
+      const matched =
+        findAnySymbol(currentSymbol.code, BIQUOTE_SYMBOLS) ||
+        findCanonicalSymbolForBroker(currentSymbol.code) ||
+        BIQUOTE_SYMBOLS[0];
+      if (matched && matched.id !== currentSymbol.id) {
+        handleSelectSymbol(matched);
+      }
+    }
+  }, [tradingMode, brokerSymbolInfos, currentSymbol, handleSelectSymbol]);
 
   const handleSyncMetaTrader = useCallback(async () => {
     if (!journalSession) return;
@@ -7040,13 +7108,25 @@ export default function App() {
       setIsMetaTraderConnectOpen(false);
       setIsMetaTraderSyncing(true);
       try {
-        await Promise.all([
+        const [fetchedSyms] = await Promise.all([
           journalService.fetchBrokerSymbols(true),
           journalService.syncAll(true),
         ]);
         if (metaTraderConnectPurpose === 'trading') {
           journalService.setTradingMode('metatrader');
+          tradingModeRef.current = 'metatrader';
           setTradingMode('metatrader');
+          autoSignalService.setTradingMode('metatrader');
+          const freshInfos = Array.isArray(fetchedSyms)
+            ? fetchedSyms.map((item) => buildBrokerSymbolInfo(item))
+            : [];
+          if (freshInfos.length > 0) {
+            const cur = currentSymbolRef.current;
+            const matched = findAnySymbol(cur.code, freshInfos) || freshInfos[0];
+            if (matched && matched.id !== cur.id) {
+              handleSelectSymbol(matched);
+            }
+          }
         }
         showBacktestToast(
           `Terhubung ke ${session.platform.toUpperCase()} #${session.accountNumber}`,
@@ -7056,7 +7136,7 @@ export default function App() {
         setIsMetaTraderSyncing(false);
       }
     },
-    [metaTraderConnectPurpose, showBacktestToast]
+    [metaTraderConnectPurpose, showBacktestToast, handleSelectSymbol]
   );
 
   const handleBacktestDeposit = useCallback(

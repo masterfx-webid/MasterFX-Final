@@ -29,10 +29,9 @@ import {
   TradingAccountMode,
 } from '../types';
 import {
-  ALL_SYMBOLS,
+  BIQUOTE_SYMBOLS,
   buildBrokerSymbolInfo,
   findAnySymbol,
-  resolveCanonicalSymbolCode,
 } from '../constants/symbols';
 import {
   ALL_SCAN_TIMEFRAMES,
@@ -812,7 +811,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       const nonBroker = availableSymbols.filter((s) => !s.isBrokerLive && !s.id.startsWith('bq_broker_'));
       if (nonBroker.length > 0) return nonBroker;
     }
-    return ALL_SYMBOLS;
+    return BIQUOTE_SYMBOLS;
   }, [availableSymbols, isBrokerSymbolsActive, brokerAccountSymbols, effectiveTradingMode]);
 
   const defaultSignalSymbolId = useMemo(() => {
@@ -825,8 +824,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   }, [accountSymbols, currentSymbol]);
 
   useEffect(() => {
+    autoSignalService.setTradingMode(effectiveTradingMode);
     autoSignalService.setAvailableSymbols(accountSymbols);
-  }, [accountSymbols]);
+  }, [accountSymbols, effectiveTradingMode]);
 
   const resolveStrategySymbol = React.useCallback(
     (key: AutoSignalIndicatorKey, indCfg = snapshot.indicatorConfig): SymbolInfo => {
@@ -963,15 +963,15 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       }
     }
     if (resolved.length > 0) return resolved;
+    if (accountSymbols.length === 0) return [];
     const fallbackSym =
       accountSymbols.find((s) => s.id === defaultSignalSymbolId) ||
       accountSymbols.find((s) => s.id === currentSymbol.id) ||
-      accountSymbols[0] ||
-      currentSymbol;
-    return [fallbackSym];
+      accountSymbols[0];
+    return fallbackSym ? [fallbackSym] : [];
   }, [snapshot.indicatorConfig, accountSymbols, defaultSignalSymbolId, currentSymbol]);
 
-  const activeTargetSymbol = selectedTargetSymbols[0] || currentSymbol;
+  const activeTargetSymbol = selectedTargetSymbols[0] || accountSymbols[0] || currentSymbol;
 
   useEffect(() => {
     const ids = selectedTargetSymbols.map((s) => s.id);
@@ -989,9 +989,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     marketPriceService.setWatchedSignalSymbols(watchedCodes);
   }, [isActive, activePicker, selectedTargetSymbols, editingStrategySymbol.code]);
 
-  // Poll fresh broker quotes for watched signal instruments when MetaTrader account is connected
+  // Poll fresh broker quotes for watched signal instruments ONLY in MetaTrader mode
   useEffect(() => {
-    if (!isActive || !mtSession || activePicker === 'symbol') return;
+    if (!isActive || effectiveTradingMode !== 'metatrader' || !mtSession || activePicker === 'symbol') return;
     const watchedPool = [...selectedTargetSymbols, editingStrategySymbol];
     const brokerCodes = Array.from(
       new Set(
@@ -1018,7 +1018,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [isActive, mtSession, activePicker, selectedTargetSymbols, editingStrategySymbol, accountSymbols]);
+  }, [isActive, effectiveTradingMode, mtSession, activePicker, selectedTargetSymbols, editingStrategySymbol, accountSymbols]);
 
   const isMtConnected = Boolean(mtSession);
   const isMtInvestor = Boolean(
@@ -1044,6 +1044,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   useEffect(() => {
     if (!isActive || activePicker === 'symbol') return;
+    if (selectedTargetSymbols.length === 0) return;
+    if (effectiveTradingMode === 'metatrader' && !isBrokerSymbolsActive) return;
     const runScan = (isPeriodic = false) => {
       if (isPeriodic && autoSignalService.getSnapshot().isScanning) {
         return;
@@ -1640,27 +1642,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
   };
 
-  // Scope by chosen pair(s) (and strictly exclude sub-minute timeframes)
+  // Scope strictly by active trading mode + chosen pair(s) (no cross-mode leakage)
   const symbolScopedSignals = useMemo(() => {
-    if (!isActive) return [];
+    if (!isActive || selectedTargetSymbols.length === 0) return [];
+    const expectBroker = effectiveTradingMode === 'metatrader';
+    if (expectBroker && !isBrokerSymbolsActive) return [];
     const allowedIds = new Set(selectedTargetSymbols.map((s) => s.id));
-    const allowedCanonCodes = new Set(
-      selectedTargetSymbols.map((s) => resolveCanonicalSymbolCode(s.code))
-    );
-    const exactMatchCanonCodes = new Set<string>();
-    for (const s of snapshot.signals) {
-      if (s.timeframeSec >= 60 && allowedIds.has(s.symbolId)) {
-        exactMatchCanonCodes.add(resolveCanonicalSymbolCode(s.symbolCode));
-      }
-    }
     return snapshot.signals.filter((s) => {
       if (s.timeframeSec < 60) return false;
-      if (allowedIds.has(s.symbolId)) return true;
-      const canon = resolveCanonicalSymbolCode(s.symbolCode);
-      if (!allowedCanonCodes.has(canon)) return false;
-      return !exactMatchCanonCodes.has(canon);
+      const isBrokerSig = s.symbolId.startsWith('bq_broker_');
+      if (isBrokerSig !== expectBroker) return false;
+      return allowedIds.has(s.symbolId);
     });
-  }, [isActive, snapshot.signals, selectedTargetSymbols]);
+  }, [isActive, snapshot.signals, selectedTargetSymbols, effectiveTradingMode, isBrokerSymbolsActive]);
 
   const indicatorCardStatsMap = useMemo(() => {
     type StrategyCardRecapStats = {
@@ -1678,21 +1672,21 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       return {} as Partial<Record<AutoSignalIndicatorKey, StrategyCardRecapStats>>;
     }
 
+    const expectBroker = effectiveTradingMode === 'metatrader';
     const normInd = normalizeIndicatorSettings(snapshot.indicatorConfig);
     const map: Partial<Record<AutoSignalIndicatorKey, StrategyCardRecapStats>> = {};
 
     for (const key of SIGNAL_INDICATOR_ORDER) {
       const stratSym = resolveStrategySymbol(key, normInd);
-      const targetCanon = resolveCanonicalSymbolCode(stratSym.code);
-      const hasExactForStrat = snapshot.signals.some(
-        (s) => s.timeframeSec >= 60 && s.symbolId === stratSym.id
-      );
-      const stratScopedSignals = snapshot.signals.filter((s) => {
-        if (s.timeframeSec < 60) return false;
-        if (s.symbolId === stratSym.id) return true;
-        if (hasExactForStrat) return false;
-        return resolveCanonicalSymbolCode(s.symbolCode) === targetCanon;
-      });
+      const stratScopedSignals =
+        expectBroker && !isBrokerSymbolsActive
+          ? []
+          : snapshot.signals.filter((s) => {
+              if (s.timeframeSec < 60) return false;
+              const isBrokerSig = s.symbolId.startsWith('bq_broker_');
+              if (isBrokerSig !== expectBroker) return false;
+              return s.symbolId === stratSym.id;
+            });
 
       const dailySignals = autoSignalService.filterTodaySignals(stratScopedSignals);
       const isolatedCfg: AutoSignalIndicatorSettings = {
@@ -1762,7 +1756,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
 
     return map;
-  }, [isActive, screen, snapshot.signals, resolveStrategySymbol, snapshot.indicatorConfig]);
+  }, [isActive, screen, snapshot.signals, resolveStrategySymbol, snapshot.indicatorConfig, effectiveTradingMode, isBrokerSymbolsActive]);
 
   const sortedIndicatorOrder = useMemo(() => {
     if (!isActive || screen !== 'settings') {
@@ -2010,7 +2004,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       marketPriceService.getVerifiedLiveQuote(heroSignal.symbolId) ||
       marketPriceService.getVerifiedLiveQuote(heroSignal.symbolCode);
     const ticker = marketPriceService.getTicker(heroSignal.symbolId);
-    const mtLiveQuotes = mtSession ? journalService.getLiveQuotes() : {};
+    const mtLiveQuotes = effectiveTradingMode === 'metatrader' && mtSession ? journalService.getLiveQuotes() : {};
     const mtLiveQuote =
       mtLiveQuotes[brokerMetrics.brokerSymbol] ||
       mtLiveQuotes[heroSignal.symbolCode] ||
@@ -2144,6 +2138,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   }, [
     heroSignal,
     heroTickerPrice,
+    effectiveTradingMode,
     mtSession,
     mtQuoteTickSeq,
     brokerAccountSymbols,
@@ -2159,7 +2154,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       marketPriceService.getVerifiedLiveQuote(sym.id) ||
       marketPriceService.getVerifiedLiveQuote(sym.code);
     const ticker = marketPriceService.getTicker(sym.id);
-    const mtLiveQuotes = mtSession ? journalService.getLiveQuotes() : {};
+    const mtLiveQuotes = effectiveTradingMode === 'metatrader' && mtSession ? journalService.getLiveQuotes() : {};
     const mtLiveQuote =
       (sym.brokerSymbol ? mtLiveQuotes[sym.brokerSymbol] : undefined) || mtLiveQuotes[sym.code];
     const mtQuotePrice =
@@ -2188,6 +2183,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     activeTargetSymbol,
     heroTickerPrice,
     mtSession,
+    effectiveTradingMode,
     mtQuoteTickSeq,
   ]);
 
@@ -2659,9 +2655,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     if (!isActive || screen !== 'indicator_edit') return counts;
     const indCfg = snapshot.indicatorConfig;
     const stratSymbolId = editingStrategySymbol.id;
+    const expectBroker = effectiveTradingMode === 'metatrader';
+    if (expectBroker && !isBrokerSymbolsActive) return counts;
     for (let i = 0; i < snapshot.signals.length; i++) {
       const sig = snapshot.signals[i];
       if (sig.timeframeSec < 60 || sig.symbolId !== stratSymbolId) continue;
+      if (sig.symbolId.startsWith('bq_broker_') !== expectBroker) continue;
       const inds =
         Array.isArray(sig.indicators) && sig.indicators.length > 0
           ? sig.indicators
@@ -2694,6 +2693,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     editingStrategySymbol.id,
     editingIndicator,
     snapshot.indicatorConfig,
+    effectiveTradingMode,
+    isBrokerSymbolsActive,
   ]);
 
   const timeframeMatrix = useMemo(() => {

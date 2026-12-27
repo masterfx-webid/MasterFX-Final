@@ -18,6 +18,7 @@ import {
 import { marketPriceService } from './marketPriceService';
 import { idleScheduler, TaskPriority, waitUntilIdle, yieldToMainThread } from '../utils/idleScheduler';
 import { mapGranularityToBiquoteInterval } from './biquoteService';
+import { journalService } from './journalService';
 
 interface PreloadTask {
   symbol: SymbolInfo;
@@ -85,8 +86,8 @@ class HistoryPreloaderService {
     // 1. Cooperative idle warming of memory cache from localStorage
     this.warmMemoryCacheSliced();
 
-    // 2. Skip TradingView background matrix preload when user is actively viewing a MetaTrader broker symbol
-    if (activeSymbolId.startsWith('bq_broker_')) {
+    // 2. Skip TradingView/BiQuote background matrix preload in MetaTrader mode or for broker symbols
+    if (activeSymbolId.startsWith('bq_broker_') || journalService.getTradingMode() === 'metatrader') {
       this.preloadIndicatorsInIdleSlices(activeSymbolId, activeGranularity);
       return;
     }
@@ -114,7 +115,7 @@ class HistoryPreloaderService {
     // Reprioritize idle scheduler tasks
     idleScheduler.prioritize((task) => task.id.includes(activeSymbolId));
 
-    if (activeSymbolId.startsWith('bq_broker_')) {
+    if (activeSymbolId.startsWith('bq_broker_') || journalService.getTradingMode() === 'metatrader') {
       return;
     }
 

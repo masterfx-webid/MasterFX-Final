@@ -212,6 +212,7 @@ class AutoSignalService {
   private progressDirty = true;
   private activeScanSymbolIds: string[] = [];
   private availableSymbolsMap: Map<string, SymbolInfo> = new Map();
+  private activeTradingMode: 'backtest' | 'metatrader' = journalService.getTradingMode();
   private primarySymbol: SymbolInfo | null = null;
   private isScanning = false;
   private activeSymbolScanCounts: Map<string, number> = new Map();
@@ -2130,7 +2131,22 @@ class AutoSignalService {
     return false;
   }
 
+  public setTradingMode(mode: 'backtest' | 'metatrader'): void {
+    this.activeTradingMode = mode;
+  }
+
+  public isSymbolAllowedForTradingMode(
+    symbolId: string,
+    mode: 'backtest' | 'metatrader' = this.activeTradingMode
+  ): boolean {
+    const isBroker = symbolId.startsWith('bq_broker_');
+    return mode === 'metatrader' ? isBroker : !isBroker;
+  }
+
   public shouldRunLocalFallbackScan(symbol: SymbolInfo): boolean {
+    if (!symbol?.id || !this.isSymbolAllowedForTradingMode(symbol.id)) {
+      return false;
+    }
     const indCfg = this.getIndicatorConfig();
     const hasTargetingStrategy = AUTO_SIGNAL_INDICATOR_KEYS.some(
       (k) =>
@@ -2585,35 +2601,35 @@ class AutoSignalService {
     tradingMode: 'backtest' | 'metatrader',
     availableSymbols: SymbolInfo[]
   ): void {
-    if (!Array.isArray(availableSymbols) || availableSymbols.length === 0) return;
-    const validIds = new Set(availableSymbols.map((s) => s.id));
+    this.activeTradingMode = tradingMode;
+    if (!Array.isArray(availableSymbols) || availableSymbols.length === 0) {
+      return;
+    }
+    const modeSymbols = availableSymbols.filter((s) =>
+      this.isSymbolAllowedForTradingMode(s.id, tradingMode)
+    );
+    if (modeSymbols.length === 0) {
+      return;
+    }
+    const validIds = new Set(modeSymbols.map((s) => s.id));
     const current = this.indicatorConfig;
     const patch: Partial<AutoSignalIndicatorSettings> = {};
     let hasPatch = false;
 
     for (const key of AUTO_SIGNAL_INDICATOR_KEYS) {
-      const curId = getStrategySymbolId(current, key, 'bq_XAUUSD');
+      const curId = getStrategySymbolId(current, key, modeSymbols[0].id);
       let mappedId: string | undefined;
 
-      if (tradingMode === 'metatrader') {
-        if (curId.startsWith('bq_broker_') && validIds.has(curId)) {
-          mappedId = curId;
-        } else {
-          const stripped = curId.replace(/^bq_broker_/i, '').replace(/^bq_/i, '');
-          const matched = findAnySymbol(stripped, availableSymbols);
-          if (matched && validIds.has(matched.id)) {
-            mappedId = matched.id;
-          }
-        }
+      if (this.isSymbolAllowedForTradingMode(curId, tradingMode) && validIds.has(curId)) {
+        mappedId = curId;
       } else {
-        if (!curId.startsWith('bq_broker_') && validIds.has(curId)) {
-          mappedId = curId;
+        const stripped = curId.replace(/^bq_broker_/i, '').replace(/^bq_/i, '');
+        const matched = findAnySymbol(stripped, modeSymbols);
+        if (matched && validIds.has(matched.id)) {
+          mappedId = matched.id;
         } else {
-          const stripped = curId.replace(/^bq_broker_/i, '').replace(/^bq_/i, '');
-          const matched = findAnySymbol(stripped, availableSymbols);
-          if (matched && validIds.has(matched.id)) {
-            mappedId = matched.id;
-          }
+          mappedId =
+            (findAnySymbol('XAUUSD', modeSymbols) || modeSymbols[0])?.id;
         }
       }
 
@@ -2632,13 +2648,14 @@ class AutoSignalService {
       });
       const resolvedIds = synced
         .map((id) => {
-          if (validIds.has(id)) return id;
+          if (validIds.has(id) && this.isSymbolAllowedForTradingMode(id, tradingMode)) return id;
           const stripped = id.replace(/^bq_broker_/i, '').replace(/^bq_/i, '');
-          return findAnySymbol(stripped, availableSymbols)?.id || id;
+          return findAnySymbol(stripped, modeSymbols)?.id || modeSymbols[0].id;
         })
-        .filter(Boolean);
-      if (resolvedIds.length > 0 && resolvedIds.join(',') !== this.activeScanSymbolIds.join(',')) {
-        this.setActiveScanSymbols(resolvedIds);
+        .filter((id) => this.isSymbolAllowedForTradingMode(id, tradingMode));
+      const deduped = Array.from(new Set(resolvedIds));
+      if (deduped.length > 0 && deduped.join(',') !== this.activeScanSymbolIds.join(',')) {
+        this.setActiveScanSymbols(deduped);
       }
     }
   }
@@ -3085,6 +3102,7 @@ class AutoSignalService {
         symbolIds.filter(
           (id) =>
             typeof id === 'string' &&
+            this.isSymbolAllowedForTradingMode(id, this.activeTradingMode) &&
             (this.availableSymbolsMap.has(id) ||
               ALL_SYMBOLS.some((s) => s.id === id) ||
               id.startsWith('bq_broker_'))
