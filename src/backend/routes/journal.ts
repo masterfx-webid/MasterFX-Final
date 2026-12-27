@@ -2541,14 +2541,13 @@ export async function handleJournalOrders(req: Request, url: URL, env?: Env): Pr
       );
     }
 
-    const rawOpened =
-      openedRes && openedRes.ok && openedRes.data
-        ? extractOpenedList(openedRes.data, session.platform, session.provider)
-        : [];
-    const rawPending =
-      openedRes && openedRes.ok && openedRes.data
-        ? extractPendingList(openedRes.data, session.platform, session.provider)
-        : [];
+    const openTradesOk = Boolean(openedRes && openedRes.ok && openedRes.data);
+    const rawOpened = openTradesOk && openedRes?.data
+      ? extractOpenedList(openedRes.data, session.platform, session.provider)
+      : [];
+    const rawPending = openTradesOk && openedRes?.data
+      ? extractPendingList(openedRes.data, session.platform, session.provider)
+      : [];
 
     const validClosedTrades = historyBundle.rawItems
       .map((t) => normalizeTradeItem(t, 'closed', session.provider))
@@ -2576,6 +2575,7 @@ export async function handleJournalOrders(req: Request, url: URL, env?: Env): Pr
         accountNumber: session.accountNumber,
         renewCount: session.renewCount || 0,
         trades: validClosedTrades,
+        openTradesOk,
         openTrades,
         pendingOrders,
         count: validClosedTrades.length,

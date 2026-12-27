@@ -2360,19 +2360,35 @@ class JournalService {
               }
             }
 
-            if (!this.areOpenTradesEqual(this.latestOpenTrades, freshOpenTrades)) {
-              this.latestOpenTrades = freshOpenTrades;
-              stateChanged = true;
-            }
-            if (!this.arePendingOrdersEqual(this.latestPendingOrders, freshPendingOrders)) {
-              this.latestPendingOrders = freshPendingOrders;
-              stateChanged = true;
-            }
-            this.latestOpenTradesAccount = this.activeSession.accountNumber;
-            this.latestOpenTradesPlatform = this.activeSession.platform;
-            if (this.verifiedOpenTradesAccount !== this.activeSession.accountNumber) {
-              this.verifiedOpenTradesAccount = this.activeSession.accountNumber;
-              newlyVerified = true;
+            const refSummary = data.summary || this.latestSummary;
+            const summaryShowsOpenExposure =
+              Boolean(refSummary) &&
+              ((typeof refSummary?.margin === 'number' && refSummary.margin > 0.01) ||
+                (typeof refSummary?.profit === 'number' && Math.abs(refSummary.profit) >= 0.01) ||
+                (typeof refSummary?.equity === 'number' &&
+                  typeof refSummary?.balance === 'number' &&
+                  Math.abs(refSummary.equity - refSummary.balance) >= 0.05));
+            const hasOptimisticRemove = Array.from(this.recentOptimisticOps.values()).some(
+              (op) => op.action === 'remove'
+            );
+            const isInconsistentEmptySnapshot =
+              freshOpenTrades.length === 0 && summaryShowsOpenExposure && !hasOptimisticRemove;
+
+            if (!isInconsistentEmptySnapshot) {
+              if (!this.areOpenTradesEqual(this.latestOpenTrades, freshOpenTrades)) {
+                this.latestOpenTrades = freshOpenTrades;
+                stateChanged = true;
+              }
+              if (!this.arePendingOrdersEqual(this.latestPendingOrders, freshPendingOrders)) {
+                this.latestPendingOrders = freshPendingOrders;
+                stateChanged = true;
+              }
+              this.latestOpenTradesAccount = this.activeSession.accountNumber;
+              this.latestOpenTradesPlatform = this.activeSession.platform;
+              if (this.verifiedOpenTradesAccount !== this.activeSession.accountNumber) {
+                this.verifiedOpenTradesAccount = this.activeSession.accountNumber;
+                newlyVerified = true;
+              }
             }
             nextOpenTrades = this.latestOpenTrades;
           }
@@ -2465,11 +2481,32 @@ class JournalService {
         const data = await res.json().catch(() => null);
         if (data && data.success) {
           const freshTrades = Array.isArray(data.trades) ? data.trades : [];
-          const freshOpenTrades = Array.isArray(data.openTrades) ? data.openTrades : [];
-          const freshPendingOrders = Array.isArray(data.pendingOrders) ? data.pendingOrders : this.latestPendingOrders;
+          const hasOpenTradesPayload = data.openTradesOk !== false && Array.isArray(data.openTrades);
+          const freshOpenTrades = hasOpenTradesPayload ? data.openTrades : this.latestOpenTrades;
+          const freshPendingOrders =
+            hasOpenTradesPayload && Array.isArray(data.pendingOrders)
+              ? data.pendingOrders
+              : this.latestPendingOrders;
 
-          const openChanged = !this.areOpenTradesEqual(this.latestOpenTrades, freshOpenTrades);
-          const pendingChanged = !this.arePendingOrdersEqual(this.latestPendingOrders, freshPendingOrders);
+          const refSummary = this.latestSummary;
+          const summaryShowsOpenExposure =
+            Boolean(refSummary) &&
+            ((typeof refSummary?.margin === 'number' && refSummary.margin > 0.01) ||
+              (typeof refSummary?.profit === 'number' && Math.abs(refSummary.profit) >= 0.01) ||
+              (typeof refSummary?.equity === 'number' &&
+                typeof refSummary?.balance === 'number' &&
+                Math.abs(refSummary.equity - refSummary.balance) >= 0.05));
+          const hasOptimisticRemove = Array.from(this.recentOptimisticOps.values()).some(
+            (op) => op.action === 'remove'
+          );
+          const canApplyOpenTrades =
+            hasOpenTradesPayload &&
+            !(freshOpenTrades.length === 0 && summaryShowsOpenExposure && !hasOptimisticRemove);
+
+          const openChanged =
+            canApplyOpenTrades && !this.areOpenTradesEqual(this.latestOpenTrades, freshOpenTrades);
+          const pendingChanged =
+            canApplyOpenTrades && !this.arePendingOrdersEqual(this.latestPendingOrders, freshPendingOrders);
           const closedChanged =
             this.latestClosedTradesAccount !== this.activeSession.accountNumber ||
             !this.areClosedTradesEqual(this.latestClosedTrades, freshTrades);
@@ -2481,10 +2518,12 @@ class JournalService {
           if (closedChanged) this.latestClosedTrades = freshTrades;
           this.latestClosedTradesAccount = this.activeSession.accountNumber;
           this.latestClosedTradesPlatform = this.activeSession.platform;
-          this.latestOpenTradesAccount = this.activeSession.accountNumber;
-          this.latestOpenTradesPlatform = this.activeSession.platform;
           this.verifiedOrdersAccount = this.activeSession.accountNumber;
-          this.verifiedOpenTradesAccount = this.activeSession.accountNumber;
+          if (canApplyOpenTrades) {
+            this.latestOpenTradesAccount = this.activeSession.accountNumber;
+            this.latestOpenTradesPlatform = this.activeSession.platform;
+            this.verifiedOpenTradesAccount = this.activeSession.accountNumber;
+          }
 
           if (closedChanged || openChanged) {
             this.saveTradesToCache(
@@ -2494,7 +2533,13 @@ class JournalService {
               this.activeSession.platform
             );
           }
-          if (openChanged || pendingChanged || closedChanged || !wasOrdersVerified || !wasOpenVerified) {
+          if (
+            openChanged ||
+            pendingChanged ||
+            closedChanged ||
+            !wasOrdersVerified ||
+            (canApplyOpenTrades && !wasOpenVerified)
+          ) {
             this.emitStateChange();
           }
 

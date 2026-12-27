@@ -456,6 +456,16 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
       ? Math.max(0, roundCurrencyAmount(journalSummary.freeMargin, accountCurrency))
       : Math.max(0, roundCurrencyAmount(equity - usedMargin, accountCurrency));
   const maxWithdraw = Math.max(0, roundCurrencyAmount(Math.min(account.balance, freeMargin), accountCurrency));
+  const hasInferredOpenPositions =
+    isMtConnected &&
+    account.openPositions.length === 0 &&
+    (Math.abs(floatingPnl) >= 0.01 ||
+      (Boolean(journalSummary) &&
+        ((typeof journalSummary?.margin === 'number' && journalSummary.margin > 0.01) ||
+          (typeof journalSummary?.equity === 'number' &&
+            typeof journalSummary?.balance === 'number' &&
+            Math.abs(journalSummary.equity - journalSummary.balance) >= 0.05))));
+  const isOpenPositionsSyncing = isMtConnected && (isMtOpenTradesLoading || hasInferredOpenPositions);
 
   // Closed trades grouped by date
   const groupedClosedTrades = useMemo(() => {
@@ -1055,7 +1065,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
               {/* Navigation Tabs: Terbuka | Tertunda | Tertutup | Statistik */}
               <div className={`flex items-center border-b ${borderCol}`}>
                 {[
-                  { id: 'open' as MainTab, label: 'Terbuka', count: account.openPositions.length, isLoading: isMtConnected && isMtOpenTradesLoading },
+                  { id: 'open' as MainTab, label: 'Terbuka', count: account.openPositions.length, isLoading: isOpenPositionsSyncing },
                   { id: 'pending' as MainTab, label: 'Tertunda', count: account.pendingOrders.length, isLoading: isMtConnected && (isMtOpenTradesLoading || isMtOrdersLoading) },
                   { id: 'closed' as MainTab, label: 'Tertutup', count: account.closedTrades.length, isLoading: isMtConnected && isMtOrdersLoading },
                   { id: 'stats' as MainTab, label: 'Statistik', count: null, isLoading: false },
@@ -1098,15 +1108,15 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
               {/* TAB 1: TERBUKA (Screenshot 2) */}
               {activeTab === 'open' && (
                 <div className="space-y-2.5">
-                  {isMtConnected && isMtOpenTradesLoading ? (
+                  {isMtConnected && isMtOpenTradesLoading && !hasInferredOpenPositions ? (
                     <BacktestPositionListSkeleton count={2} withHeaderBar />
                   ) : (
                     <>
-                  <div className="flex items-center justify-between px-1 py-1">
-                    <span className={`text-xs font-semibold ${textMuted}`}>Total P/L</span>
-                    <div className="flex items-center gap-3">
+                  <div className="flex items-center justify-between gap-2 px-1.5 sm:px-2 py-1 min-w-0">
+                    <span className={`text-xs font-semibold shrink-0 whitespace-nowrap ${textMuted}`}>Total P/L</span>
+                    <div className="flex items-center justify-end gap-2.5 sm:gap-3 shrink-0 min-w-0">
                       <span
-                        className={`text-sm font-black font-mono-num tabular-nums ${
+                        className={`text-sm font-black font-mono-num tabular-nums whitespace-nowrap shrink-0 ${
                           floatingPnl > 0
                             ? 'text-[#089981]'
                             : floatingPnl < 0
@@ -1120,7 +1130,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setCloseConfirm({ payload: { kind: 'all' } })}
-                          className="text-[10.5px] font-bold uppercase px-2.5 py-1 rounded-lg border border-[#f23645]/40 text-[#f23645] hover:bg-[#f23645] hover:text-[#ffffff] transition-colors cursor-pointer"
+                          className="text-[10.5px] font-bold uppercase px-2.5 py-1 rounded-lg border border-[#f23645]/40 text-[#f23645] hover:bg-[#f23645] hover:text-[#ffffff] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         >
                           {account.openPositions.length === 1 ? 'Tutup Order' : 'Tutup Semua'}
                         </button>
@@ -1128,7 +1138,9 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                     </div>
                   </div>
 
-                  {account.openPositions.length === 0 ? (
+                  {hasInferredOpenPositions ? (
+                    <BacktestPositionListSkeleton count={2} withHeaderBar={false} />
+                  ) : account.openPositions.length === 0 ? (
                     <div className={`rounded-2xl border p-6 text-center space-y-2.5 ${cardBg} ${borderCol}`}>
                       <p className={`text-xs ${textMuted}`}>
                         Belum ada posisi terbuka.{' '}
