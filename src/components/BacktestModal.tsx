@@ -584,8 +584,15 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
   }, [account.closedTrades, account.initialBalance, account.balance, accountCurrency]);
 
   const symbolCatalog = useMemo(
-    () => (availableSymbols && availableSymbols.length > 0 ? availableSymbols : BIQUOTE_SYMBOLS),
-    [availableSymbols]
+    () => {
+      if (availableSymbols !== undefined) {
+        if (availableSymbols.length > 0) return availableSymbols;
+        if (tradingMode === 'metatrader' && journalSession) return [];
+      }
+      if (tradingMode === 'metatrader' && journalSession) return [];
+      return BIQUOTE_SYMBOLS;
+    },
+    [availableSymbols, tradingMode, journalSession]
   );
 
   const filteredSymbols = useMemo(() => {

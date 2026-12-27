@@ -11577,7 +11577,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       }
 
       // Scheduled market closure without recent live tick -> TUTUP
-      if (isScheduledMarketClosure(candleStartTime, serverNow) && !hasRecentTick15s) {
+      if (isScheduledMarketClosure(candleStartTime, serverNow, prevTrackedSymbolIdRef.current) && !hasRecentTick15s) {
         return 'TUTUP';
       }
 
@@ -14120,7 +14120,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             } else {
               const isGap =
                 candleAktif.time - prevLast.time > Math.max(gran * 1.8, 120) &&
-                !isScheduledMarketClosure(prevLast.time, candleAktif.time);
+                !isScheduledMarketClosure(prevLast.time, candleAktif.time, prevTrackedSymbolIdRef.current);
               if (isGap) {
                 return;
               }

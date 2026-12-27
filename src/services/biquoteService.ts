@@ -14,6 +14,7 @@ import {
   hasRecentIntraSessionGap,
   isScheduledMarketClosure,
   isWeekendMarketBreak,
+  is24x7CryptoSymbol,
 } from '../utils/cache';
 import { yieldToMainThread } from '../utils/idleScheduler';
 
@@ -175,7 +176,7 @@ export class BiquoteService {
           const nowSec = Math.floor(Date.now() / 1000);
           const lastTime = this.currentCandle?.time || 0;
           if (lastTime > 0 && nowSec - lastTime > Math.max(this.currentGranularity * 1.5, 90)) {
-            if (!isScheduledMarketClosure(lastTime, nowSec)) {
+            if (!isScheduledMarketClosure(lastTime, nowSec, this.currentSymbolId)) {
               this.syncGap(true);
             }
           }
@@ -816,10 +817,10 @@ export class BiquoteService {
     if (!this.currentCandle || this.currentCandle.time !== bucketTime) {
       // Check if there is an intra-session gap between the last candle and incoming live tick (at least 120s for sub-minute TFs)
       if (this.currentCandle && bucketTime - this.currentCandle.time > Math.max(gran * 1.8, 120)) {
-        if (!isScheduledMarketClosure(this.currentCandle.time, bucketTime) && Date.now() - this.lastSyncGapTime > 5000) {
-          // Gap detected (e.g. app returned from background / sleep). Backfill missing data with cooldown guard.
+        if (!isScheduledMarketClosure(this.currentCandle.time, bucketTime, this.currentSymbolId) && Date.now() - this.lastSyncGapTime > 4000) {
+          // Gap detected (e.g. app returned from background / stale cache). Force backfill missing bars immediately.
           this.lastSyncGapTime = Date.now();
-          this.syncGap(false);
+          void this.syncGap(true);
           return;
         }
       }
@@ -934,16 +935,18 @@ export class BiquoteService {
         const latestTime = cached[cached.length - 1].time;
         const elapsedSec = Math.max(0, nowSec - latestTime);
         const missingBars = Math.ceil(elapsedSec / granularity);
-        const isWeekendGap = isWeekendMarketBreak(latestTime, nowSec);
+        const isWeekendGap = isWeekendMarketBreak(latestTime, nowSec, targetSymbolId);
+        const maxInstantCacheBars = isBrokerChart ? 12 : 60;
 
-        // Render existing gap-free cache immediately without re-downloading deep history
-        if (!hasGap && !forceRefresh && (missingBars <= 500 || isWeekendGap || cached.length >= 200)) {
+        // Render recent gap-free cache immediately, then fetch fresh tail bars whenever missing >= 2 bars
+        // (Never bypass staleness check purely because cached.length >= 200.)
+        if (!hasGap && !forceRefresh && (missingBars <= maxInstantCacheBars || isWeekendGap)) {
           this.currentCandle = { ...cached[cached.length - 1] };
           this.hasLoadedHistory = true;
           this.emitHistory(cached, targetSymbolId, granularity);
           this.emitStatus('connected');
 
-          if ((isBrokerChart || cached.length >= 200) && (missingBars <= 1 || isWeekendGap)) {
+          if (missingBars <= 1 || isWeekendGap) {
             this.onLoadingStateCallback?.(false, false);
             return;
           }

@@ -9,6 +9,7 @@ import {
   hasRecentIntraSessionGap,
   isCandlesMatchingGranularity,
   isScheduledMarketClosure,
+  is24x7CryptoSymbol,
   mergeCandleArrays,
 } from '../../utils/cache';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
@@ -1305,7 +1306,7 @@ export class VpsMarketDataEngine extends EventEmitter {
     // New bar opened -> check for intra-session gap
     if (
       bucketTime - lastCandle.time > Math.max(gran * 1.8, 120) &&
-      !isScheduledMarketClosure(lastCandle.time, bucketTime)
+      (is24x7CryptoSymbol(series.symbolCode) || !isScheduledMarketClosure(lastCandle.time, bucketTime, series.symbolCode))
     ) {
       const lastTry = this.lastBackfillAttempt.get(series.seriesKey) || 0;
       if (!this.backfillInFlight.has(series.seriesKey) && Date.now() - lastTry > 5_000) {

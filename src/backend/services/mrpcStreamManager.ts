@@ -675,37 +675,20 @@ export class MrpcStreamManager {
       }
     }
 
-    // Ensure all desired symbols are selected in Market Watch before opening OnSymbolTick
+    if (resyncReason) {
+      void this.fetchAndEmitSnapshot(state, session, symbols, resyncReason);
+    }
+
+    // Open MRPC OnSymbolTick WebSocket immediately (0 ms) without blocking on sequential Market Watch HTTP calls.
+    // Ensure unselected symbols in Market Watch in the background so ticks start streaming instantaneously.
+    this.openMrpcOnSymbolTickSocket(state, session, symbols);
+
     const unselected = symbols.filter(
       (s) => !state.selectedReadySymbols.has(s) && !state.selectingSymbols.has(s)
     );
-    for (let i = 0; i < unselected.length; i += 3) {
-      if (state.disposed) return;
-      const chunk = unselected.slice(i, i + 3);
-      for (const s of chunk) state.selectingSymbols.add(s);
-      await Promise.all(
-        chunk.map(async (sym) => {
-          try {
-            const sel = await this.adapter!.ensureSymbolSelected(session, sym, state.env).catch(
-              () => ({ ok: false, errCode: '', errMsg: '' })
-            );
-            if (sel.ok) {
-              state.selectedReadySymbols.add(sym);
-            }
-          } finally {
-            state.selectingSymbols.delete(sym);
-          }
-        })
-      );
+    if (unselected.length > 0) {
+      void this.ensureAndSnapshotSymbols(state, session, unselected);
     }
-
-    if (state.disposed) return;
-
-    if (resyncReason) {
-      await this.fetchAndEmitSnapshot(state, session, symbols, resyncReason);
-    }
-
-    this.openMrpcOnSymbolTickSocket(state, session, symbols);
   }
 
   private openMrpcOnSymbolTickSocket(

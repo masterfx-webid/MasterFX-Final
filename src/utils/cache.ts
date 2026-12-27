@@ -321,10 +321,26 @@ export function deduplicateCollidingBarsClient(candles: Candle[], granularity: n
 }
 
 /**
+ * Identifies 24/7 crypto instruments (including broker-suffixed symbols like BTCUSDm, ETHUSD.pro, SOLUSDT)
+ * that never close for weekend or daily Forex rollover breaks.
+ */
+export function is24x7CryptoSymbol(symbolIdOrCode?: string): boolean {
+  if (!symbolIdOrCode) return false;
+  const cleaned = String(symbolIdOrCode)
+    .replace(/^bq_(?:broker_)?/i, '')
+    .replace(/^cry/i, '')
+    .replace(/[^A-Za-z0-9]/g, '')
+    .toUpperCase();
+  if (!cleaned) return false;
+  return /^(BTC|ETH|SOL|XRP|BNB|ADA|DOGE|LTC|DOT|AVAX|LINK|MATIC|POL|TRX|UNI|ATOM|XLM|BCH|ETC|NEAR|APT|ARB|OP|SUI|PEPE|SHIB|TON|AAVE|FIL|ICP|ALGO|HBAR|VET|SAND|MANA|AXS|CRV|LDO|INJ|RNDR|FTM|RUNE|ETC)(USD|USDT|USDC|EUR|GBP|JPY|BTC|ETH)?(M|C|I|R|E|S|Z|B|K|P|X|H|PRO|ECN|RAW|CENT|STD|MINI|MICRO)?$/.test(cleaned);
+}
+
+/**
  * Checks whether the time gap between two epochs corresponds to a normal weekend market closure.
  * Forex & Metals: Closes Friday ~21:00-22:00 UTC and reopens Sunday ~21:00-22:00 UTC (~48h, min 36h).
  */
-export function isWeekendMarketBreak(prevEpochSec: number, nextEpochSec: number): boolean {
+export function isWeekendMarketBreak(prevEpochSec: number, nextEpochSec: number, symbolIdOrCode?: string): boolean {
+  if (is24x7CryptoSymbol(symbolIdOrCode)) return false;
   if (nextEpochSec <= prevEpochSec) return false;
   const diff = nextEpochSec - prevEpochSec;
   if (diff < 36 * 3600) return false;
@@ -340,8 +356,9 @@ export function isWeekendMarketBreak(prevEpochSec: number, nextEpochSec: number)
  * - Weekend closure (Fri/Sat -> Sun/Mon, >= 36h)
  * - Daily Forex/Metals rollover maintenance closure (~20:45-00:30 UTC, 40m to 3.5h)
  */
-export function isScheduledMarketClosure(prevEpochSec: number, nextEpochSec: number): boolean {
-  if (isWeekendMarketBreak(prevEpochSec, nextEpochSec)) return true;
+export function isScheduledMarketClosure(prevEpochSec: number, nextEpochSec: number, symbolIdOrCode?: string): boolean {
+  if (is24x7CryptoSymbol(symbolIdOrCode)) return false;
+  if (isWeekendMarketBreak(prevEpochSec, nextEpochSec, symbolIdOrCode)) return true;
   if (nextEpochSec <= prevEpochSec) return false;
   const diff = nextEpochSec - prevEpochSec;
   if (diff < 40 * 60 || diff > 3.5 * 3600) return false;

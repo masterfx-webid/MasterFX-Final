@@ -107,6 +107,7 @@ import {
   hasRecentIntraSessionGap,
   isScheduledMarketClosure,
   isWeekendMarketBreak,
+  is24x7CryptoSymbol,
   markCandlesVerifiedClean,
 } from './utils/cache';
 import { marketPriceService } from './services/marketPriceService';
@@ -494,7 +495,9 @@ export default function App() {
           const nowSec = Math.floor(Date.now() / 1000);
           const lastCachedTime = directCached[directCached.length - 1].time;
           const missingBars = Math.ceil(Math.max(0, nowSec - lastCachedTime) / initGran);
-          if (missingBars <= 500 || isWeekendMarketBreak(lastCachedTime, nowSec) || directCached.length >= 200) {
+          const isBrokerBoot = Boolean(initSym.isBrokerLive || journalService.getTradingMode() === 'metatrader');
+          const maxBootGapBars = isBrokerBoot ? 12 : 60;
+          if (missingBars <= maxBootGapBars || isWeekendMarketBreak(lastCachedTime, nowSec, initSym.id)) {
             return { candles: directCached, ready: true };
           }
         }
@@ -982,7 +985,7 @@ export default function App() {
 
   const activeAvailableSymbols = useMemo(
     () =>
-      tradingMode === 'metatrader' && journalSession && brokerSymbolInfos.length > 0
+      tradingMode === 'metatrader' && journalSession
         ? brokerSymbolInfos
         : BIQUOTE_SYMBOLS,
     [tradingMode, journalSession, brokerSymbolInfos]
@@ -1010,10 +1013,13 @@ export default function App() {
   }, [brokerSymbolInfos]);
 
   useEffect(() => {
+    if (tradingMode === 'metatrader' && journalSession && activeAvailableSymbols.length === 0) {
+      return;
+    }
     autoSignalService.setAvailableSymbols(activeAvailableSymbols);
     autoSignalService.reconcileIndicatorSymbolsForTradingMode(tradingMode, activeAvailableSymbols);
     mtAutoTradeService.reconcileSignalScopeForTradingMode(tradingMode, activeAvailableSymbols);
-  }, [activeAvailableSymbols, tradingMode]);
+  }, [activeAvailableSymbols, tradingMode, journalSession]);
 
   useEffect(() => {
     autoSignalService.updateBackgroundPrimarySymbol(currentSymbol);
@@ -3940,10 +3946,12 @@ export default function App() {
       meta?: { isLiveTick?: boolean; fromSnapshot?: boolean }
     ) => {
         if (isReplayActiveRef.current) return;
-        const isMrpcSource = biquoteService.getLatestTick()?.source === 'mrpc';
+        const latestTickObj = biquoteService.getLatestTick();
+        const isMrpcSource = latestTickObj?.source === 'mrpc';
+        const isDirectMrpcLiveTick = isMrpcSource && !meta?.fromSnapshot;
         const vpsBrokerStale =
           !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
-        if (vpsConnectedRef.current && !(isMrpcSource && vpsBrokerStale)) return;
+        if (vpsConnectedRef.current && !isDirectMrpcLiveTick && !(isMrpcSource && vpsBrokerStale)) return;
         // Do not accept live ticks before historical candle dataset is fully ready
         if (!isHistoryReadyRef.current) {
           return;
@@ -4950,7 +4958,7 @@ export default function App() {
       !hasRecentIntraSessionGap(directCached, granularity) &&
       lastCachedTime > 0 &&
       (Math.ceil(Math.max(0, nowSec - lastCachedTime) / granularity) <= maxCacheGapBars ||
-        isWeekendMarketBreak(lastCachedTime, nowSec))
+        isWeekendMarketBreak(lastCachedTime, nowSec, symbol.id))
     );
 
     if (isFreshDirectCache && directCached) {
@@ -5239,10 +5247,11 @@ export default function App() {
         );
       }
 
+      const isLiveStreamTick = Boolean(matchedQuote && !matchedQuote.fromSnapshot);
       const vpsBrokerStale =
         !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
       if (
-        vpsBrokerStale &&
+        (isLiveStreamTick || vpsBrokerStale) &&
         (tradingModeRef.current === 'metatrader' || curSym.isBrokerLive) &&
         !isReplayActiveRef.current
       ) {
@@ -5478,7 +5487,7 @@ export default function App() {
       !hasRecentIntraSessionGap(directCached, newGranularity) &&
       lastCachedTime > 0 &&
       (Math.ceil(Math.max(0, nowSec - lastCachedTime) / newGranularity) <= maxCacheGapBars ||
-        isWeekendMarketBreak(lastCachedTime, nowSec))
+        isWeekendMarketBreak(lastCachedTime, nowSec, currentSymbol.id))
     );
 
     const prevReplayTime = isReplayActive && candles[replayIndex] ? candles[replayIndex].time : null;
@@ -8231,7 +8240,7 @@ export default function App() {
                 ? `${journalSession.platform.toUpperCase()} · ${journalSession.brokerName}`
                 : undefined
             }
-            isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && isLoadingBrokerSymbols}
+            isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && (isLoadingBrokerSymbols || journalLoadingState.isLoadingSymbols || !journalLoadingState.hasVerifiedSymbols)}
             onRefreshSymbols={
               tradingMode === 'metatrader' && journalSession
                 ? () => {
