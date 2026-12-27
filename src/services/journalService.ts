@@ -2963,6 +2963,8 @@ class JournalService {
     return [];
   }
 
+  private inflightBrokerBars = new Map<string, Promise<Candle[]>>();
+
   public async fetchBrokerBars(
     symbol: string,
     timeframeSec: number,
@@ -2970,38 +2972,52 @@ class JournalService {
     beforeEpoch?: number
   ): Promise<Candle[]> {
     if (!this.activeSession || !symbol) return [];
-    const buildUrl = (sessId: string) => {
+    const sessId = this.activeSession.sessionId;
+    const endKey = beforeEpoch && beforeEpoch > 0 ? Math.floor(beforeEpoch) : 'latest';
+    const dedupeKey = `${sessId}|${symbol.toUpperCase()}|${Math.round(timeframeSec)}|${Math.round(count)}|${endKey}`;
+    const existing = this.inflightBrokerBars.get(dedupeKey);
+    if (existing) return existing;
+
+    const buildUrl = (activeSessId: string) => {
       const endQuery =
         beforeEpoch && beforeEpoch > 0 ? `&end=${Math.floor(beforeEpoch)}` : '';
-      return `/api/journal/bars?sessionId=${encodeURIComponent(sessId)}&symbol=${encodeURIComponent(symbol)}&timeframe=${Math.round(timeframeSec)}&count=${Math.round(count)}${endQuery}&_t=${Date.now()}`;
+      return `/api/journal/bars?sessionId=${encodeURIComponent(activeSessId)}&symbol=${encodeURIComponent(symbol)}&timeframe=${Math.round(timeframeSec)}&count=${Math.round(count)}${endQuery}&_t=${Date.now()}`;
     };
-    try {
-      let res = await fetch(buildUrl(this.activeSession.sessionId), {
-        headers: this.getAuthHeaders(),
-        cache: 'no-store',
-        signal: AbortSignal.timeout(22000),
-      });
-      if (res.status === 401) {
-        const renewed = await this.autoRenewSession(false);
-        if (renewed && this.activeSession) {
-          res = await fetch(buildUrl(this.activeSession.sessionId), {
-            headers: this.getAuthHeaders(),
-            cache: 'no-store',
-            signal: AbortSignal.timeout(22000),
-          });
+
+    const reqPromise = (async (): Promise<Candle[]> => {
+      try {
+        let res = await fetch(buildUrl(sessId), {
+          headers: this.getAuthHeaders(),
+          cache: 'no-store',
+          signal: AbortSignal.timeout(12000),
+        });
+        if (res.status === 401) {
+          const renewed = await this.autoRenewSession(false);
+          if (renewed && this.activeSession) {
+            res = await fetch(buildUrl(this.activeSession.sessionId), {
+              headers: this.getAuthHeaders(),
+              cache: 'no-store',
+              signal: AbortSignal.timeout(12000),
+            });
+          }
         }
+        if (!res.ok) return [];
+        this.syncMtapiIdFromResponse(res);
+        const data = await res.json().catch(() => null);
+        if (data && data.success) {
+          const list = Array.isArray(data.candles) ? data.candles : Array.isArray(data.bars) ? data.bars : null;
+          if (list) return list as Candle[];
+        }
+      } catch {
+        // ignore
+      } finally {
+        this.inflightBrokerBars.delete(dedupeKey);
       }
-      if (!res.ok) return [];
-      this.syncMtapiIdFromResponse(res);
-      const data = await res.json().catch(() => null);
-      if (data && data.success) {
-        const list = Array.isArray(data.candles) ? data.candles : Array.isArray(data.bars) ? data.bars : null;
-        if (list) return list as Candle[];
-      }
-    } catch {
-      // ignore
-    }
-    return [];
+      return [];
+    })();
+
+    this.inflightBrokerBars.set(dedupeKey, reqPromise);
+    return reqPromise;
   }
 
   public async sendOrder(params: {

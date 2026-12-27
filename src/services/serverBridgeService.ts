@@ -1375,3 +1375,32 @@ export function installChildRightEdgeObstacleReporter(): () => void {
     window.clearInterval(intervalId);
   };
 }
+
+// In-memory auth bridge helpers required by authService.ts
+let bridgeAuthTokenInMemory: string | null = null;
+
+export function setBridgeAuthTokenInMemory(token: string | null): void {
+  bridgeAuthTokenInMemory = token && token.length > 0 ? token : null;
+}
+
+export function getBridgeAuthTokenInMemory(): string | null {
+  return bridgeAuthTokenInMemory;
+}
+
+export function notifyChildAuthLoginToHost(token: string): void {
+  if (typeof window === 'undefined' || !token) return;
+  if (!isRunningInHostBridgeIframe()) return;
+  try {
+    window.parent.postMessage(
+      {
+        type: 'MFX_BRIDGE_AUTH_LOGIN',
+        serverId: getHostBridgeServerId(),
+        token,
+      },
+      '*'
+    );
+  } catch {
+    // ignore
+  }
+}
+

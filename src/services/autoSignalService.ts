@@ -3328,7 +3328,7 @@ class AutoSignalService {
               }
 
               this.setCandleMemEntry(key, mergedBroker);
-              saveCandlesCache(symbol.id, timeframeSec, mergedBroker);
+              saveCandlesCache(symbol.id, timeframeSec, mergedBroker, { immediate: true });
               return mergedBroker;
             }
           }
@@ -3350,7 +3350,7 @@ class AutoSignalService {
         if (workerCandles && workerCandles.length > 0) {
           markCandlesVerifiedClean(workerCandles, timeframeSec);
           this.setCandleMemEntry(key, workerCandles);
-          saveCandlesCache(symbol.id, timeframeSec, workerCandles);
+          saveCandlesCache(symbol.id, timeframeSec, workerCandles, { immediate: true });
           return workerCandles;
         }
 
@@ -3407,7 +3407,7 @@ class AutoSignalService {
         if (mergedCandles.length > 0) {
           markCandlesVerifiedClean(mergedCandles, timeframeSec);
           this.setCandleMemEntry(key, mergedCandles);
-          saveCandlesCache(symbol.id, timeframeSec, mergedCandles);
+          saveCandlesCache(symbol.id, timeframeSec, mergedCandles, { immediate: true });
         }
         return mergedCandles;
       } catch {
@@ -3701,15 +3701,15 @@ class AutoSignalService {
             scanAbortedByConfigChange = true;
             return;
           }
-          const minDeepThreshold = isBrokerSym ? 250 : tfSec >= 86400 ? 350 : 2000;
-
-          if (
-            !forceRefresh &&
+          const minDeepThreshold = isBrokerSym ? 60 : tfSec >= 86400 ? 180 : 300;
+          const isFreshOrReusable = Boolean(
             cached &&
-            cached.length >= minDeepThreshold &&
-            isCandlesMatchingGranularity(cached, tfSec) &&
-            this.isCacheFreshForTimeframe(cached, tfSec, nowSec)
-          ) {
+              cached.length >= minDeepThreshold &&
+              isCandlesMatchingGranularity(cached, tfSec) &&
+              (this.isCacheFreshForTimeframe(cached, tfSec, nowSec) || (!isBackground && cached.length >= (isBrokerSym ? 120 : 500)))
+          );
+
+          if (!forceRefresh && isFreshOrReusable && cached) {
             tfCandles = cached;
             this.setCandleMemEntry(pKey, cached);
           } else if (!isBrokerSym && this.getWorker() && !this.inflightFetches.has(pKey)) {
@@ -4874,10 +4874,8 @@ class AutoSignalService {
     for (const sym of validSymbols) {
       const isBroker = this.isBrokerSymbol(sym);
 
-      for (const tfSec of orderedTfs) {
-        if (options?.signal?.aborted) {
-          return emitProgress(false, '');
-        }
+      const processTf = async (tfSec: number) => {
+        if (options?.signal?.aborted) return;
         const tfLabel = formatSignalTimeframeLabel(tfSec);
         const key = `${sym.id}_${tfSec}`;
         emitProgress(true, `Memuat ${sym.code} ${tfLabel}...`);
@@ -4892,7 +4890,6 @@ class AutoSignalService {
           signalsFound: prevProg?.signalsFound || 0,
           lastScannedAtMs: prevProg?.lastScannedAtMs,
         });
-        emitProgress(true, `Memuat ${sym.code} ${tfLabel}...`);
 
         try {
           let candles: Candle[] = [];
@@ -4929,7 +4926,7 @@ class AutoSignalService {
             if (candles.length > 0) {
               markCandlesVerifiedClean(candles, tfSec);
               this.setCandleMemEntry(key, candles, Date.now());
-              saveCandlesCache(sym.id, tfSec, candles);
+              saveCandlesCache(sym.id, tfSec, candles, { immediate: true });
             }
           } else if (tfSec === 604800) {
             const base1d = this.getCandleMemEntry(`${sym.id}_86400`)?.candles || [];
@@ -4955,7 +4952,7 @@ class AutoSignalService {
             if (candles.length > 0) {
               markCandlesVerifiedClean(candles, 604800);
               this.setCandleMemEntry(key, candles, Date.now());
-              saveCandlesCache(sym.id, 604800, candles);
+              saveCandlesCache(sym.id, 604800, candles, { immediate: true });
             }
           } else {
             candles = await this.fetchCandlesForTimeframeIsolated(sym, tfSec, forceRefresh);
@@ -4980,7 +4977,7 @@ class AutoSignalService {
             if (candles.length > 0) {
               markCandlesVerifiedClean(candles, tfSec);
               this.setCandleMemEntry(key, candles, Date.now());
-              saveCandlesCache(sym.id, tfSec, candles);
+              saveCandlesCache(sym.id, tfSec, candles, { immediate: true });
             }
           }
 
@@ -5026,6 +5023,18 @@ class AutoSignalService {
         completedCount += 1;
         this.emitSnapshotThrottled();
         emitProgress(completedCount < totalCount, completedCount < totalCount ? `Menyiapkan ${sym.code}...` : '');
+      };
+
+      // Download base timeframes first (1m and 1d) in parallel so derived 3m/1w reuse them cleanly,
+      // then download remaining timeframes in fast parallel batches of 3.
+      const baseTfs = orderedTfs.filter((tf) => tf === 60 || tf === 86400);
+      const restTfs = orderedTfs.filter((tf) => tf !== 60 && tf !== 86400);
+      await Promise.all(baseTfs.map((tf) => processTf(tf)));
+      for (let i = 0; i < restTfs.length; i += 3) {
+        if (options?.signal?.aborted) {
+          return emitProgress(false, '');
+        }
+        await Promise.all(restTfs.slice(i, i + 3).map((tf) => processTf(tf)));
       }
     }
 

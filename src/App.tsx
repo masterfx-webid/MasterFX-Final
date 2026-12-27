@@ -96,6 +96,8 @@ import {
 import {
   saveCandlesCache,
   loadCandlesCache,
+  getCachedCandlesInstant,
+  subscribeCandlesCacheUpdated,
   getTimeframeBucket,
   isCandlesMatchingGranularity,
   deduplicateCollidingBarsClient,
@@ -420,26 +422,16 @@ export default function App() {
     return DEFAULT_GRANULARITY;
   });
 
-  // Initial data initialization from direct cache (only if fresh & gap-free)
+  // Initial data initialization from local cache (stale-while-revalidate: instant display if any valid bars exist)
   const initialBootState = useRef<{ candles: Candle[]; ready: boolean }>(
     (() => {
       try {
         const initSym = currentSymbol;
         const initGran = granularity;
 
-        const directCached = loadCandlesCache(initSym.id, initGran);
-        if (
-          directCached &&
-          directCached.length >= 50 &&
-          isCandlesMatchingGranularity(directCached, initGran) &&
-          !hasRecentIntraSessionGap(directCached, initGran)
-        ) {
-          const nowSec = Math.floor(Date.now() / 1000);
-          const lastCachedTime = directCached[directCached.length - 1].time;
-          const missingBars = Math.ceil(Math.max(0, nowSec - lastCachedTime) / initGran);
-          if (missingBars <= 500 || isWeekendMarketBreak(lastCachedTime, nowSec) || directCached.length >= 200) {
-            return { candles: directCached, ready: true };
-          }
+        const instantCached = getCachedCandlesInstant(initSym.id, initGran);
+        if (instantCached && instantCached.length >= 10) {
+          return { candles: instantCached, ready: true };
         }
       } catch {
         // ignore
@@ -3623,16 +3615,42 @@ export default function App() {
   // Deferred cleanly and skipped while a server iframe covers the host UI
   useEffect(() => {
     if (activeIframeServer) return;
+    // Start fast background candle preloader almost immediately so chart & Robot Sinyal are instant
+    const fastPreloadTimer = setTimeout(() => {
+      if (activeIframeServerRef.current) return;
+      historyPreloader.startPreload(
+        currentSymbolRef.current.id,
+        granularityRef.current,
+        currentSymbolRef.current
+      );
+    }, 250);
+
     const initTimer = setTimeout(() => {
       if (activeIframeServerRef.current) return;
       loadEconomicEvents();
-      // Only run browser HTTP history preloader when VPS engine is offline (fallback mode)
-      if (!vpsConnectedRef.current && !vpsBootPendingRef.current) {
-        historyPreloader.startPreload(currentSymbolRef.current.id, granularityRef.current);
-      }
       // Non-blocking background pre-load of all real news headlines and articles
       newsPreloader.startPreload(currentSymbolRef.current.code);
-    }, 2400);
+    }, 1800);
+
+    // If background preloader finishes downloading candles for the active chart while still loading, display instantly
+    const unsubCache = subscribeCandlesCacheUpdated((symId, gran, freshCandles) => {
+      if (
+        symId !== currentSymbolRef.current.id ||
+        gran !== granularityRef.current ||
+        !freshCandles ||
+        freshCandles.length < 10
+      ) {
+        return;
+      }
+      if (!isHistoryReadyRef.current || candlesRef.current.length === 0) {
+        candlesRef.current = freshCandles;
+        setCandles(freshCandles);
+        setIsHistoryReady(true);
+        isHistoryReadyRef.current = true;
+        setIsHistoryLoading(false);
+        setReplayIndex(freshCandles.length - 1);
+      }
+    });
 
     const interval = setInterval(() => {
       if (activeIframeServerRef.current) return;
@@ -3640,8 +3658,10 @@ export default function App() {
     }, 120000);
 
     return () => {
+      clearTimeout(fastPreloadTimer);
       clearTimeout(initTimer);
       clearInterval(interval);
+      unsubCache();
     };
   }, [loadEconomicEvents, activeIframeServer]);
 
@@ -4256,7 +4276,12 @@ export default function App() {
         }
         setConnectionStatus('connected');
         setErrorMessage(null);
-        historyPreloader.pause();
+        // Keep fast local IndexedDB cache warm in background even while VPS stream is connected
+        historyPreloader.startPreload(
+          currentSymbolRef.current.id,
+          granularityRef.current,
+          currentSymbolRef.current
+        );
         biquoteService.disconnect();
       } else if (vpsStreamService.hasInitialHandshakeFailed()) {
         vpsSupportsCandlePatternsRef.current = null;
@@ -4874,27 +4899,20 @@ export default function App() {
     setCurrentSymbol(symbol);
     currentSymbolRef.current = symbol;
     marketPriceService.setActiveChartSymbol(symbol.code);
-    if (!vpsConnectedRef.current && !vpsBootPendingRef.current) {
-      historyPreloader.reprioritizeQueue(symbol.id, granularity);
-    }
+    historyPreloader.reprioritizeQueue(symbol.id, granularity, symbol);
     newsPreloader.startPreload(symbol.code);
 
-    const directCached = loadCandlesCache(symbol.id, granularity);
-    const nowSec = Math.floor(Date.now() / 1000);
-    const lastCachedTime = directCached && directCached.length > 0 ? directCached[directCached.length - 1].time : 0;
-    const isBrokerSym = Boolean(symbol.isBrokerLive || tradingModeRef.current === 'metatrader');
-    const maxCacheGapBars = isBrokerSym ? 2 : 12;
-    const isFreshDirectCache = Boolean(
-      directCached &&
-      directCached.length >= 50 &&
-      isCandlesMatchingGranularity(directCached, granularity) &&
-      !hasRecentIntraSessionGap(directCached, granularity) &&
-      lastCachedTime > 0 &&
-      (Math.ceil(Math.max(0, nowSec - lastCachedTime) / granularity) <= maxCacheGapBars ||
-        isWeekendMarketBreak(lastCachedTime, nowSec))
-    );
+    const instantCached = getCachedCandlesInstant(symbol.id, granularity);
+    const signalCached =
+      !instantCached ? autoSignalService.getCandlesForSignalOverlay(symbol.id, granularity) : null;
+    const directCached =
+      instantCached && instantCached.length >= 10
+        ? instantCached
+        : signalCached && signalCached.length >= 10 && isCandlesMatchingGranularity(signalCached, granularity)
+          ? signalCached
+          : null;
 
-    if (isFreshDirectCache && directCached) {
+    if (directCached) {
       setIsHistoryReady(true);
       isHistoryReadyRef.current = true;
       setIsHistoryLoading(false);
@@ -5380,29 +5398,22 @@ export default function App() {
 
     setGranularity(newGranularity);
     granularityRef.current = newGranularity;
-    if (!vpsConnectedRef.current && !vpsBootPendingRef.current) {
-      historyPreloader.reprioritizeQueue(currentSymbol.id, newGranularity);
-    }
+    historyPreloader.reprioritizeQueue(currentSymbol.id, newGranularity, currentSymbol);
     const targetPrice = livePrice || marketPriceService.getTicker(currentSymbol.id)?.price || currentSymbol.defaultPrice;
     lastVpsBrokerTickAtMsRef.current = 0;
-    const directCached = loadCandlesCache(currentSymbol.id, newGranularity);
-    const nowSec = Math.floor(Date.now() / 1000);
-    const lastCachedTime = directCached && directCached.length > 0 ? directCached[directCached.length - 1].time : 0;
-    const isBrokerSym = Boolean(currentSymbol.isBrokerLive || tradingModeRef.current === 'metatrader');
-    const maxCacheGapBars = isBrokerSym ? 2 : 12;
-    const isFreshDirectCache = Boolean(
-      directCached &&
-      directCached.length >= 50 &&
-      isCandlesMatchingGranularity(directCached, newGranularity) &&
-      !hasRecentIntraSessionGap(directCached, newGranularity) &&
-      lastCachedTime > 0 &&
-      (Math.ceil(Math.max(0, nowSec - lastCachedTime) / newGranularity) <= maxCacheGapBars ||
-        isWeekendMarketBreak(lastCachedTime, nowSec))
-    );
+    const instantCached = getCachedCandlesInstant(currentSymbol.id, newGranularity);
+    const signalCached =
+      !instantCached ? autoSignalService.getCandlesForSignalOverlay(currentSymbol.id, newGranularity) : null;
+    const directCached =
+      instantCached && instantCached.length >= 10
+        ? instantCached
+        : signalCached && signalCached.length >= 10 && isCandlesMatchingGranularity(signalCached, newGranularity)
+          ? signalCached
+          : null;
 
     const prevReplayTime = isReplayActive && candles[replayIndex] ? candles[replayIndex].time : null;
 
-    if (isFreshDirectCache && directCached) {
+    if (directCached) {
       setIsHistoryReady(true);
       isHistoryReadyRef.current = true;
       setIsHistoryLoading(false);
@@ -5501,11 +5512,9 @@ export default function App() {
         }
       }
 
-      if (!vpsConnectedRef.current && !vpsBootPendingRef.current) {
-        historyPreloader.reprioritizeQueue(targetSymbol.id, targetGranularity);
-      }
+      historyPreloader.reprioritizeQueue(targetSymbol.id, targetGranularity, targetSymbol);
 
-      const diskCached = loadCandlesCache(targetSymbol.id, targetGranularity);
+      const diskCached = getCachedCandlesInstant(targetSymbol.id, targetGranularity);
       const signalCached = autoSignalService.getCandlesForSignalOverlay(targetSymbol.id, targetGranularity);
       const candidate =
         diskCached && diskCached.length >= 20 && isCandlesMatchingGranularity(diskCached, targetGranularity)

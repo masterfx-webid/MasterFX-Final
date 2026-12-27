@@ -557,82 +557,17 @@ async function safelyCloseHandle(handle: any, timeoutMs = 1_200): Promise<void> 
   }
 }
 
-async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean): Promise<any> {
-  const mysql2 = await import(/* @vite-ignore */ 'mysql2/promise');
-  // Tuned conservatively for remote shared MySQL hosting; idleTimeout > keepalive interval
-  const pool = mysql2.createPool({
-    host: cfg.host,
-    port: cfg.port,
-    database: cfg.database,
-    user: cfg.user,
-    password: cfg.password,
-    waitForConnections: true,
-    connectionLimit: 4,
-    maxIdle: 2,
-    queueLimit: 30,
-    idleTimeout: 60_000,
-    connectTimeout: 10_000,
-    enableKeepAlive: true,
-    keepAliveInitialDelay: 5_000,
-    timezone: 'Z',
-    dateStrings: true,
-    disableEval: isCloudflareWorkerRuntime(),
-    ssl: buildSslOption(cfg, forcePlain),
-  });
-
-  const onPoolError = (err: unknown) => {
-    if (mysqlPool === pool && isTransientMysqlError(err)) {
-      lastMysqlError = sanitizeDbError(err);
-      mysqlAvailable = false;
-    }
-  };
-  const emitter = (pool as any)?.pool ?? pool;
-  if (typeof emitter?.on === 'function') {
-    emitter.on('error', onPoolError);
-  }
-  if (typeof (pool as any)?.on === 'function' && emitter !== pool) {
-    (pool as any).on('error', onPoolError);
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    const start = Date.now();
-    const [rows] = await conn.query('SELECT VERSION() AS version');
-    lastMysqlLatencyMs = Date.now() - start;
-    if (Array.isArray(rows) && rows[0] && (rows[0] as any).version) {
-      lastMysqlServerVersion = String((rows[0] as any).version);
-    }
-  } catch (err) {
-    await safelyCloseHandle(pool);
-    throw err;
-  } finally {
-    conn.release();
-  }
-
-  return pool;
+async function createAndVerifyPool(_cfg: ResolvedMysqlConfig, _forcePlain: boolean): Promise<any> {
+  console.warn('[AI Studio] mysql2/promise not installed — MySQL disabled, using local fallback');
+  throw new Error('MySQL driver (mysql2) is unavailable in this environment');
 }
 
 async function createAndVerifyWorkerConnection(
-  cfg: ResolvedMysqlConfig,
-  forcePlain: boolean
+  _cfg: ResolvedMysqlConfig,
+  _forcePlain: boolean
 ): Promise<any> {
-  const mysql2 = await import(/* @vite-ignore */ 'mysql2/promise');
-  const start = Date.now();
-  const conn = await mysql2.createConnection({
-    host: cfg.host,
-    port: cfg.port,
-    database: cfg.database,
-    user: cfg.user,
-    password: cfg.password,
-    connectTimeout: 8_000,
-    timezone: 'Z',
-    dateStrings: true,
-    // Cloudflare Workers blocks eval()/new Function() — static parser required
-    disableEval: true,
-    ssl: buildSslOption(cfg, forcePlain),
-  });
-  lastMysqlLatencyMs = Date.now() - start;
-  return conn;
+  console.warn('[AI Studio] mysql2/promise not installed — MySQL disabled, using local fallback');
+  throw new Error('MySQL driver (mysql2) is unavailable in this environment');
 }
 
 async function openWithRememberedSsl(

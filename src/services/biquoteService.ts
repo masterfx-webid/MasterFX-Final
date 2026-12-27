@@ -927,7 +927,7 @@ export class BiquoteService {
 
       const nowSec = Math.floor(Date.now() / 1000);
       const isBrokerChart = targetSymbolId.startsWith('bq_broker_') && Boolean(journalService.getSession());
-      const minDeepThreshold = isBrokerChart || granularity >= 604800 ? 10 : 50;
+      const minDeepThreshold = isBrokerChart || granularity >= 604800 ? 10 : 20;
 
       if (cached && cached.length >= minDeepThreshold && isCandlesMatchingGranularity(cached, granularity)) {
         const hasGap = hasRecentIntraSessionGap(cached, granularity);
@@ -936,15 +936,16 @@ export class BiquoteService {
         const missingBars = Math.ceil(elapsedSec / granularity);
         const isWeekendGap = isWeekendMarketBreak(latestTime, nowSec);
 
-        // Render existing gap-free cache immediately without re-downloading deep history
-        if (!hasGap && !forceRefresh && (missingBars <= 500 || isWeekendGap || cached.length >= 200)) {
-          this.currentCandle = { ...cached[cached.length - 1] };
-          this.hasLoadedHistory = true;
-          this.emitHistory(cached, targetSymbolId, granularity);
-          this.emitStatus('connected');
+        // ALWAYS display existing valid cached candles immediately (0ms stale-while-revalidate)
+        // so users never get stuck on "MEMUAT DATA CHART LIVE..." while delta refreshes in background
+        this.currentCandle = { ...cached[cached.length - 1] };
+        this.hasLoadedHistory = true;
+        this.emitHistory(cached, targetSymbolId, granularity);
+        this.emitStatus('connected');
+        this.onLoadingStateCallback?.(false, false);
 
+        if (!hasGap && !forceRefresh && (missingBars <= 500 || isWeekendGap || cached.length >= 200)) {
           if ((isBrokerChart || cached.length >= 200) && (missingBars <= 1 || isWeekendGap)) {
-            this.onLoadingStateCallback?.(false, false);
             return;
           }
 
@@ -959,13 +960,11 @@ export class BiquoteService {
               const lastCandle = merged[merged.length - 1];
               this.currentCandle = { ...lastCandle };
               this.hasLoadedHistory = true;
-              saveCandlesCache(targetSymbolId, granularity, merged);
+              saveCandlesCache(targetSymbolId, granularity, merged, { immediate: true });
               this.emitHistory(merged, targetSymbolId, granularity);
               this.emitStatus('connected');
-              this.onLoadingStateCallback?.(false, false);
               return;
             }
-            this.onLoadingStateCallback?.(false, false);
             return;
           }
 
@@ -1026,7 +1025,7 @@ export class BiquoteService {
       // BROKER-ONLY: When viewing a MetaTrader broker symbol (bq_broker_*), exclusively use authentic broker OHLC bars.
       // Never fallback to TradingView/OANDA prices or pollute broker cache keys with third-party feeds.
       if (isBrokerChart) {
-        const brokerCandles = await this.fetchAndNormalizeBrokerCandles(targetSymbolId, granularity);
+        const brokerCandles = await this.fetchAndNormalizeBrokerCandles(targetSymbolId, granularity, 1000);
         if (this.historyRequestId !== reqId || this.isDestroyed || this.currentGranularity !== granularity || this.currentSymbolId !== targetSymbolId) {
           return;
         }
@@ -1044,7 +1043,7 @@ export class BiquoteService {
 
           this.currentCandle = { ...finalBroker[finalBroker.length - 1] };
           this.hasLoadedHistory = true;
-          saveCandlesCache(targetSymbolId, granularity, finalBroker);
+          saveCandlesCache(targetSymbolId, granularity, finalBroker, { immediate: true });
           this.emitHistory(finalBroker, targetSymbolId, granularity);
           this.emitStatus('connected');
           return;
@@ -1140,7 +1139,7 @@ export class BiquoteService {
 
           this.currentCandle = { ...lastCandle };
           this.hasLoadedHistory = true;
-          saveCandlesCache(targetSymbolId, granularity, finalCandles);
+          saveCandlesCache(targetSymbolId, granularity, finalCandles, { immediate: true });
           this.emitHistory(finalCandles, targetSymbolId, granularity);
           this.emitStatus('connected');
         }
@@ -1152,7 +1151,7 @@ export class BiquoteService {
         if (this.hasLoadedHistory) {
           this.onLoadingStateCallback?.(false, false);
         } else if (!this.isDestroyed && this.currentGranularity === granularity && this.currentSymbolId === targetSymbolId) {
-          // Keep loading screen visible until data completes, and auto-retry cleanly
+          // Keep loading screen visible until data completes, and auto-retry quickly
           this.onLoadingStateCallback?.(true, false);
           this.historyRetryTimer = window.setTimeout(() => {
             this.historyRetryTimer = null;
@@ -1165,7 +1164,7 @@ export class BiquoteService {
             ) {
               this.loadHistoryCandles(symbolCode, granularity, true);
             }
-          }, 2500);
+          }, 1200);
         }
       }
     }
