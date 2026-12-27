@@ -1999,6 +1999,8 @@ class AutoSignalService {
         if (scanChanged) {
           this.lastScanMeta.clear();
           this.lastSymbolScanMeta.clear();
+          this.completedScanSymbolIds.clear();
+          this.syncScanningSnapshots();
         }
         if (slTpChangedKeys.length > 0) {
           const slTpKeySet = new Set(slTpChangedKeys);
@@ -2164,10 +2166,9 @@ class AutoSignalService {
     if (this.hasMatchingSignalsForSymbol(symbol.id, indCfg, symbol.code)) {
       return false;
     }
-    if (!this.vpsStrategySynced || !this.hasReceivedVpsPostScanUpdate) {
-      return true;
-    }
-    return false;
+    // Always allow local Web Worker scan over real chart history when VPS has not
+    // returned any signals matching the active strategy for this symbol.
+    return true;
   }
 
   public applyVpsSignals(
@@ -2228,15 +2229,9 @@ class AutoSignalService {
           return;
         }
         const vpsReturnedSymbol = vpsSymbolIdsPresent.has(val.symbolId);
-        const authoritativeBrokerPostScan =
-          isPostScanUpdate && this.vpsStrategySynced && this.vpsBrokerAuthorityActive;
-        if (
-          !authoritativeBrokerPostScan &&
-          !vpsReturnedSymbol &&
-          matchesLocalCfg &&
-          isBrokerSig &&
-          Boolean(journalService.getSession())
-        ) {
+        // Never wipe locally scanned history signals matching the user's active strategy
+        // when the VPS snapshot did not return any signals for that symbol.
+        if (!vpsReturnedSymbol && matchesLocalCfg) {
           return;
         }
         toRemove.push(id);
@@ -2255,14 +2250,21 @@ class AutoSignalService {
     const wasScanning = this.isScanning;
     if (isPostScanUpdate || vpsSignals.length > 0) {
       this.clearVpsManualScanWait();
+      const activeIndCfgForComplete = this.getIndicatorConfig();
       for (const activeId of this.activeScanSymbolIds) {
-        const isBrokerSym = activeId.startsWith('bq_broker_');
-        if (
-          vpsSymbolIdsPresent.has(activeId) ||
-          (isPostScanUpdate &&
-            this.vpsStrategySynced &&
-            (!isBrokerSym || this.vpsBrokerAuthorityActive))
-        ) {
+        const hasTargetingStrategy = AUTO_SIGNAL_INDICATOR_KEYS.some(
+          (k) =>
+            Boolean(activeIndCfgForComplete[k]?.enabled) &&
+            doesStrategyTargetSymbol(
+              getStrategySymbolId(activeIndCfgForComplete, k),
+              activeId,
+              this.resolveKnownSymbol(activeId)?.code
+            )
+        );
+        // Only mark complete from a VPS snapshot when VPS actually supplied signals for this symbol
+        // (or when no strategy targets it). Empty VPS pushes must not prematurely hide skeleton loading
+        // before local candle history has been scanned.
+        if (vpsSymbolIdsPresent.has(activeId) || !hasTargetingStrategy) {
           this.completedScanSymbolIds.add(activeId);
         }
       }
@@ -2512,6 +2514,22 @@ class AutoSignalService {
           this.lastSymbolScanMeta.delete(symId);
         }
       }
+      for (const symId of Array.from(affectedRescanSymbols)) {
+        if (symId) {
+          this.completedScanSymbolIds.delete(symId);
+        }
+      }
+      for (const symId of Array.from(this.completedScanSymbolIds)) {
+        const symCode = this.resolveKnownSymbol(symId)?.code || '';
+        const meta = this.lastSymbolScanMeta.get(symId);
+        if (
+          meta &&
+          meta.indKey !== this.getSymbolDetectionConfigKey(symId, symCode, nextConfig)
+        ) {
+          this.completedScanSymbolIds.delete(symId);
+        }
+      }
+      this.syncScanningSnapshots();
 
       const staleOpenIds: string[] = [];
       this.signalsMap.forEach((sig, id) => {
@@ -4654,6 +4672,17 @@ class AutoSignalService {
     }
 
     const finalBounds = this.getCandleBounds(merged);
+    if (totalAdded > 0) {
+      this.lastScanMeta.delete(key);
+      this.lastSymbolScanMeta.delete(symbol.id);
+      this.completedScanSymbolIds.delete(symbol.id);
+      this.syncScanningSnapshots();
+      emitState(`Memindai ulang sinyal ${symbol.code} ${tfLabel}...`);
+      await this.scanSymbolAcrossTimeframes(symbol, [timeframeSec], {
+        forceRefresh: true,
+        background: false,
+      });
+    }
     emitState('');
     this.emitSnapshotThrottled();
 
@@ -4997,6 +5026,68 @@ class AutoSignalService {
         completedCount += 1;
         this.emitSnapshotThrottled();
         emitProgress(completedCount < totalCount, completedCount < totalCount ? `Menyiapkan ${sym.code}...` : '');
+      }
+    }
+
+    if (!options?.signal?.aborted) {
+      const indCfgNow = this.getIndicatorConfig();
+      for (const sym of validSymbols) {
+        if (options?.signal?.aborted) break;
+        const activeTfsForSym = orderedTfs.filter((tfSec) =>
+          AUTO_SIGNAL_INDICATOR_KEYS.some((k) =>
+            isIndicatorActiveOnSymbolAndTimeframe(indCfgNow, k, sym.id, tfSec, sym.code)
+          )
+        );
+        if (activeTfsForSym.length === 0) continue;
+        const expectedIndKey = this.getSymbolDetectionConfigKey(sym.id, sym.code, indCfgNow);
+        const needsScanTfs: number[] = [];
+        for (const tfSec of activeTfsForSym) {
+          const key = `${sym.id}_${tfSec}`;
+          const memCandles = this.candleMemCache.get(key)?.candles;
+          if (!memCandles || memCandles.length < 36) continue;
+          const prevMeta = this.lastScanMeta.get(key);
+          const hasScanMetaMatch = Boolean(
+            prevMeta &&
+              prevMeta.candleLen === memCandles.length &&
+              prevMeta.indicatorConfigKey === expectedIndKey
+          );
+          if (forceRefresh || !hasScanMetaMatch || !this.completedScanSymbolIds.has(sym.id)) {
+            needsScanTfs.push(tfSec);
+          }
+        }
+        if (needsScanTfs.length > 0) {
+          emitProgress(true, `Memindai history ${sym.code}...`);
+          await this.scanSymbolAcrossTimeframes(sym, needsScanTfs, {
+            forceRefresh: forceRefresh || needsScanTfs.some((tf) => {
+              const prevMeta = this.lastScanMeta.get(`${sym.id}_${tf}`);
+              const memLen = this.candleMemCache.get(`${sym.id}_${tf}`)?.candles.length || 0;
+              return !prevMeta || prevMeta.candleLen !== memLen || prevMeta.indicatorConfigKey !== expectedIndKey;
+            }),
+            background: false,
+          });
+          // Re-sync per-timeframe matched signals count in scanProgress for this period window
+          for (const tfSec of activeTfsForSym) {
+            const key = `${sym.id}_${tfSec}`;
+            const curProg = this.scanProgress.get(key);
+            if (!curProg) continue;
+            let matchedSignals = 0;
+            this.signalsMap.forEach((s) => {
+              if (
+                s.symbolId === sym.id &&
+                s.timeframeSec === tfSec &&
+                s.createdAtSec >= targetStartSec &&
+                s.createdAtSec <= targetEndSec
+              ) {
+                matchedSignals += 1;
+              }
+            });
+            this.setScanProgressEntry(key, {
+              ...curProg,
+              signalsFound: matchedSignals,
+            });
+          }
+          this.emitSnapshotThrottled();
+        }
       }
     }
 

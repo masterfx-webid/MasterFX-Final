@@ -2840,13 +2840,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     const scanningSet = new Set(snapshot.scanningSymbolIds);
     for (const sym of selectedTargetSymbols) {
       if (scanningSet.has(sym.id)) return true;
-      const isVpsOnly =
-        autoSignalService.isVpsAuthoritativeForSymbol(sym) &&
-        !autoSignalService.shouldRunLocalFallbackScan(sym);
-      if (!isVpsOnly && !completedSet.has(sym.id)) return true;
-      if (isVpsOnly && !completedSet.has(sym.id) && (vpsSnapshot.isSyncing || !vpsSnapshot.status)) {
-        return true;
-      }
+      if (!completedSet.has(sym.id)) return true;
     }
     return false;
   }, [
@@ -2857,9 +2851,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     snapshot.completedScanSymbolIds,
     snapshot.scanningSymbolIds,
     selectedTargetSymbols,
-    vpsSnapshot.isSyncing,
-    vpsSnapshot.status,
   ]);
+  const isHistoryDataLoading = isTargetSignalsLoading || isLoadingHistoryCoverage;
   const hasAnyCustomIndicatorEnabled = SIGNAL_INDICATOR_ORDER.some(
     (k) => snapshot.indicatorConfig[k].enabled !== DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS[k].enabled
   );
@@ -6977,6 +6970,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   setHistoryCustomEndDate(toIso(end));
                 }}
                 periodCounts={historyPeriodCounts}
+                isLoading={isHistoryDataLoading}
               />
 
               <DataSamplingInfoCard
@@ -7806,6 +7800,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   setHistoryCustomEndDate(toIso(end));
                 }}
                 periodCounts={historyPeriodCounts}
+                isLoading={isHistoryDataLoading}
               />
 
               {/* Interactive Growth Chart + Symmetrical Compact Pips / TP / SL / Win Rate */}
@@ -7814,7 +7809,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 stats={historyStats}
                 periodLabel={historyPeriodLabel}
                 dateRangeText={historyDateRangeText}
-                isScanning={isTargetSignalsLoading || isLoadingHistoryCoverage}
+                isScanning={isHistoryDataLoading}
                 outcomeFilter={historyOutcomeFilter}
                 onChangeOutcomeFilter={setHistoryOutcomeFilter}
                 onOpenSignalOnChart={onOpenSignalOnChart}
@@ -7838,7 +7833,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       </button>
                     )}
                   </div>
-                  {orderedSignals.length === 0 && isTargetSignalsLoading ? (
+                  {orderedSignals.length === 0 && isHistoryDataLoading ? (
                     <SkeletonLine className="h-3.5 w-16 shrink-0" />
                   ) : (
                     <span className="text-[12px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums shrink-0">
@@ -7847,7 +7842,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   )}
                 </div>
 
-                {orderedSignals.length === 0 && isTargetSignalsLoading ? (
+                {orderedSignals.length === 0 && isHistoryDataLoading ? (
                   <SignalsCardListSkeleton count={3} />
                 ) : orderedSignals.length === 0 ? (
                   <div className="fintech-card rounded-2xl py-6 px-10 sm:px-6 text-center">

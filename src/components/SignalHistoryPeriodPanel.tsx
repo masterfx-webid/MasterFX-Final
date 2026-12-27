@@ -550,6 +550,7 @@ export interface SignalHistoryPeriodBarProps {
   onChangeCustomEndDate: (date: string) => void;
   onApplyPresetDays: (days: number) => void;
   periodCounts: Record<HistoryPeriodMode, number>;
+  isLoading?: boolean;
 }
 
 export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = React.memo(
@@ -562,6 +563,7 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
     onChangeCustomEndDate,
     onApplyPresetDays,
     periodCounts,
+    isLoading = false,
   }) => {
     const todayIso = useMemo(() => getLocalDateInputValue(0), []);
     const [pickerOpen, setPickerOpen] = useState(false);
@@ -627,7 +629,17 @@ export const SignalHistoryPeriodBar: React.FC<SignalHistoryPeriodBarProps> = Rea
                       isSelected ? 'opacity-90' : 'opacity-60'
                     }`}
                   >
-                    {periodCounts[tab.id]}
+                    {isLoading && periodCounts[tab.id] === 0 ? (
+                      <span
+                        className={`inline-block h-2.5 w-3.5 rounded animate-pulse align-middle ${
+                          isSelected
+                            ? 'bg-white/45'
+                            : 'bg-[#d4d4d4] dark:bg-[#3a3f4b]'
+                        }`}
+                      />
+                    ) : (
+                      periodCounts[tab.id]
+                    )}
                   </span>
                 </button>
               );
