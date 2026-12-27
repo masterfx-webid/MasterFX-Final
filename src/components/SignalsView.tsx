@@ -830,21 +830,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   );
 
   const accountSymbols = useMemo(() => {
-    if (availableSymbols !== undefined) {
-      if (availableSymbols.length > 0) return availableSymbols;
-      if (effectiveTradingMode === 'metatrader' && mtSession) return [];
+    if (availableSymbols && availableSymbols.length > 0) {
+      return availableSymbols;
     }
     if (isBrokerSymbolsActive) {
       return brokerAccountSymbols;
     }
-    if (effectiveTradingMode === 'metatrader' && mtSession) {
-      return [];
-    }
     if (currentSymbol.isBrokerLive && effectiveTradingMode === 'metatrader') {
-      return [currentSymbol];
+      return [currentSymbol, ...ALL_SYMBOLS.filter((s) => s.id !== currentSymbol.id)];
     }
     return ALL_SYMBOLS;
-  }, [availableSymbols, isBrokerSymbolsActive, brokerAccountSymbols, currentSymbol, effectiveTradingMode, mtSession]);
+  }, [availableSymbols, isBrokerSymbolsActive, brokerAccountSymbols, currentSymbol, effectiveTradingMode]);
 
   const defaultSignalSymbolId = useMemo(() => {
     const matched =

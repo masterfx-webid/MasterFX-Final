@@ -38,7 +38,7 @@ import {
 } from '../types';
 import { ChartEconomicMarkersOverlay, clusterChartEconomicEvents, PositionedChartEvent } from './ChartEconomicMarkersOverlay';
 import { FloatingTimeAxisOverlay } from './FloatingTimeAxisOverlay';
-import { calculatePositionPnl, formatCurrencyCompact, getOpenPositionFloatingPnl } from '../services/backtestService';
+import { calculatePositionPnl, formatCurrencyCompact } from '../services/backtestService';
 import { matchesImpactFilter, matchesPair } from '../services/economicCalendarService';
 import {
   renderSmcOverlay,
@@ -839,9 +839,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 }
               } else {
                 const floatingPnl =
-                  typeof ord.unrealizedPnl === 'number' && Number.isFinite(ord.unrealizedPnl)
-                    ? getOpenPositionFloatingPnl(ord, snapRefPrice, backtestCurrency)
-                    : snapRefPrice > 0
+                  snapRefPrice > 0
                     ? calculatePositionPnl({ ...ord, entryPrice: effEntry }, snapRefPrice, backtestCurrency)
                     : 0;
                 entryRightText = formatCurrencyCompact(floatingPnl, backtestCurrency, { signed: true });
@@ -11577,7 +11575,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       }
 
       // Scheduled market closure without recent live tick -> TUTUP
-      if (isScheduledMarketClosure(candleStartTime, serverNow, prevTrackedSymbolIdRef.current) && !hasRecentTick15s) {
+      if (isScheduledMarketClosure(candleStartTime, serverNow) && !hasRecentTick15s) {
         return 'TUTUP';
       }
 
@@ -14120,7 +14118,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             } else {
               const isGap =
                 candleAktif.time - prevLast.time > Math.max(gran * 1.8, 120) &&
-                !isScheduledMarketClosure(prevLast.time, candleAktif.time, prevTrackedSymbolIdRef.current);
+                !isScheduledMarketClosure(prevLast.time, candleAktif.time);
               if (isGap) {
                 return;
               }

@@ -415,11 +415,8 @@ export const PairPage: React.FC<PairPageProps> = ({
                   {visibleSymbols.map((sym) => {
                     const isSelected = sym.id === currentSymbol.id;
                     const ticker = tickers[sym.id] || marketPriceService.getTicker(sym.id);
-                    const hasAuthenticPrice = sym.isBrokerLive
-                      ? Boolean(ticker?.isBrokerQuote && ticker.price > 0)
-                      : Boolean((ticker?.price ?? sym.defaultPrice ?? 0) > 0);
-                    const price = hasAuthenticPrice ? (ticker?.price ?? (sym.defaultPrice ?? 0)) : 0;
-                    const change24h = hasAuthenticPrice ? (ticker?.change24h ?? (sym.defaultChange ?? 0)) : 0;
+                    const price = ticker?.price ?? (sym.defaultPrice ?? 0);
+                    const change24h = ticker?.change24h ?? (sym.defaultChange ?? 0);
                     const isPositiveChange = change24h >= 0;
                     const isBullish = ticker?.signal ? (ticker.signal === 'Bullish' || ticker.signal === 'Buy') : isPositiveChange;
                     const displaySignal = isBullish ? 'Bullish' : 'Bearish';

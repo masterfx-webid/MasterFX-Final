@@ -195,16 +195,9 @@ class MarketPriceService {
   }
 
   public getTicker(symbolId: string): MarketTicker | undefined {
-    const isBrokerId = typeof symbolId === 'string' && symbolId.startsWith('bq_broker_');
-    const direct = this.tickers[symbolId];
-    if (direct && (!isBrokerId || !this.brokerAuthorityMode || direct.isBrokerQuote)) {
-      return direct;
-    }
+    if (this.tickers[symbolId]) return this.tickers[symbolId];
     const brokerMatch = this.findBrokerTicker(symbolId);
     if (brokerMatch) return brokerMatch;
-    if (isBrokerId && this.brokerAuthorityMode) {
-      return direct;
-    }
     const clean = stripSymbolPrefixes(symbolId);
     return (
       this.tickers[`bq_${clean.toUpperCase()}`] ||
@@ -231,22 +224,27 @@ class MarketPriceService {
     for (const sym of symbols) {
       this.dynamicSymbols.set(sym.id, sym);
       const existing = this.tickers[sym.id];
+      const canonicalCode = resolveCanonicalSymbolCode(sym.code);
+      const canonicalTicker = canonicalCode ? this.tickers[`bq_${canonicalCode}`] : undefined;
       const basePrice =
-        typeof sym.defaultPrice === 'number' && sym.defaultPrice > 0 ? sym.defaultPrice : 0;
-      const baseOpen = basePrice > 0 ? basePrice / (1 + (sym.defaultChange ?? 0) / 100) : 0;
+        sym.defaultPrice && sym.defaultPrice > 0
+          ? sym.defaultPrice
+          : canonicalTicker?.price ?? 100;
+      const baseOpen = canonicalTicker?.open24h && canonicalTicker.open24h > 0
+        ? canonicalTicker.open24h
+        : basePrice / (1 + (sym.defaultChange ?? 0) / 100);
       if (!existing) {
         this.tickers[sym.id] = {
           symbolId: sym.id,
           price: basePrice,
           open24h: baseOpen,
-          high24h: basePrice,
-          low24h: basePrice,
-          change24h: Number((sym.defaultChange ?? 0).toFixed(2)),
+          high24h: Math.max(basePrice, canonicalTicker?.high24h ?? basePrice),
+          low24h: Math.min(basePrice, canonicalTicker?.low24h ?? basePrice),
+          change24h: canonicalTicker?.change24h ?? Number((sym.defaultChange ?? 0).toFixed(2)),
           changeAmount: basePrice - baseOpen,
-          signal: (sym.defaultChange ?? 0) >= 0 ? 'Bullish' : 'Bearish',
+          signal: (canonicalTicker?.change24h ?? sym.defaultChange ?? 0) >= 0 ? 'Bullish' : 'Bearish',
           lastUpdated: now,
           direction: 'neutral',
-          isBrokerQuote: false,
         };
         changed = true;
       }

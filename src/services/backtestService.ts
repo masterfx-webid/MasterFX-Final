@@ -484,17 +484,6 @@ export function calculatePositionPnl(
   return roundCurrencyAmount(converted, currency);
 }
 
-export function getOpenPositionFloatingPnl(
-  pos: Pick<BacktestPosition, 'symbolCode' | 'side' | 'lots' | 'entryPrice' | 'unrealizedPnl'>,
-  exitPrice: number,
-  currency: BacktestCurrency = 'USD'
-): number {
-  if (typeof pos.unrealizedPnl === 'number' && Number.isFinite(pos.unrealizedPnl)) {
-    return roundCurrencyAmount(pos.unrealizedPnl, currency);
-  }
-  return calculatePositionPnl(pos, exitPrice, currency);
-}
-
 export function calculatePipsBetween(
   symbolCode: string,
   entryPrice: number,
@@ -801,7 +790,7 @@ export function calculateTotalFloatingPnl(
   let total = 0;
   for (const pos of account.openPositions) {
     const { price: px } = resolveSafePositionPrice(pos, activeSymbolId, activeLivePrice);
-    total += getOpenPositionFloatingPnl(pos, px, cur);
+    total += calculatePositionPnl(pos, px, cur);
   }
   return roundCurrencyAmount(total, cur);
 }

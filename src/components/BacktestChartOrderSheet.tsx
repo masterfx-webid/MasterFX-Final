@@ -5,7 +5,6 @@ import { BacktestCurrency, BacktestOffsetUnit, BacktestPosition, SymbolInfo } fr
 import {
   calculatePipsBetween,
   calculatePositionPnl,
-  getOpenPositionFloatingPnl,
   formatCurrencyCompact,
   formatCurrencyWithCode,
   formatOffsetDisplayValue,
@@ -220,7 +219,7 @@ export const BacktestChartOrderSheet: React.FC<BacktestChartOrderSheetProps> = (
   const anchorPrice = isPending ? draft.entryPrice : refPrice;
   const spec = getSymbolSpec(order.symbolCode, draft.entryPrice);
 
-  const floatingPnl = !isPending ? getOpenPositionFloatingPnl(order, refPrice, currency) : 0;
+  const floatingPnl = !isPending ? calculatePositionPnl(order, refPrice, currency) : 0;
 
   const tpPnl =
     typeof draft.takeProfit === 'number' && draft.takeProfit > 0

@@ -1,7 +1,6 @@
 import { Env } from '../types';
 import { jsonResponse, errorResponse } from '../utils';
 import { mrpcStreamManager, NormalizedBrokerTick } from '../services/mrpcStreamManager';
-import { is24x7CryptoSymbol } from '../../utils/cache';
 
 const MRPC_BASE: Record<'mt4' | 'mt5', string> = {
   mt4: 'https://mt4.mrpc.pro',
@@ -1489,12 +1488,9 @@ function finalizeAccountSummary(
   }
 
   if (openTrades.length > 0 && cleanSummary.balance > 0 && liveFloating !== null) {
-    const roundedLiveFloating = Number(liveFloating.toFixed(2));
     if (cleanSummary.profit === 0 && liveFloating !== 0) {
-      cleanSummary.profit = roundedLiveFloating;
+      cleanSummary.profit = Number(liveFloating.toFixed(2));
       cleanSummary.equity = Number((cleanSummary.balance + liveFloating).toFixed(2));
-    } else if (Math.abs(cleanSummary.profit - roundedLiveFloating) >= 0.01) {
-      cleanSummary.profit = roundedLiveFloating;
     }
   }
 
@@ -4074,12 +4070,7 @@ function normalizeAndAggregateBrokerBars(
   return agg;
 }
 
-function getMinimumLookbackMs(
-  tfSec: number,
-  fetchCount: number,
-  isHistoricalPage = false,
-  is24x7 = false
-): number {
+function getMinimumLookbackMs(tfSec: number, fetchCount: number, isHistoricalPage = false): number {
   const nominalSpanMs = fetchCount * Math.max(tfSec, 60) * 1000;
   if (isHistoricalPage) {
     // Keep historical page lookback tight first so pageNumber=0 returns bars immediately before endEpoch
@@ -4092,11 +4083,6 @@ function getMinimumLookbackMs(
     if (tfSec <= 14400) return Math.max(paddedHist, 90 * 24 * 3600 * 1000);
     if (tfSec <= 86400) return Math.max(paddedHist, 450 * 24 * 3600 * 1000);
     return 2000 * 24 * 3600 * 1000;
-  }
-  // 24/7 crypto (e.g. BTCUSDm) has NO weekend closure — adding 58h/72h weekend pad explodes page 0 bar counts
-  // and causes paginated /QuoteHistory/Bars to return stale hours-old bars instead of the live edge.
-  if (is24x7) {
-    return Math.round(nominalSpanMs * 1.2) + 2 * 3600 * 1000;
   }
   // Size lookback to match requested page size (+ weekend closure pad) so MetaRPC pageNumber=0
   // includes current bars right up to now rather than truncating at old bars.
@@ -4169,66 +4155,41 @@ export async function handleJournalBars(req: Request, url: URL, env?: Env): Prom
       ? new Date(anchorMs + 6 * 60 * 60 * 1000)
       : new Date(nowMs + 24 * 60 * 60 * 1000);
     const toUnixUtcSec = isHistorical ? Math.max(1, endEpochSec!) : Math.floor(toDate.getTime() / 1000);
-    const is24x7 = is24x7CryptoSymbol(targetSymbol);
-    const lookbackMs = getMinimumLookbackMs(effectiveFetchTfSec, fetchCount, isHistorical, is24x7) * lookbackMultiplier;
+    const lookbackMs = getMinimumLookbackMs(effectiveFetchTfSec, fetchCount, isHistorical) * lookbackMultiplier;
     const fromDate = new Date(Math.max(0, anchorMs - lookbackMs));
     const fromUnixSec = Math.floor(fromDate.getTime() / 1000);
     const mrpcBarsTf = mapMtTimeframeToMrpcBarsEnum(mtTimeframe, session.platform);
     const mtapiBarsPath = session.platform === 'mt5' ? '/PriceHistory' : '/QuoteHistory';
 
-    let rawBars: any[] = [];
-    // For live MT5 MetaRPC requests, /PriceHistory (fromTime=0, toTime=0, maxBars=N) returns the newest N bars
-    // directly up to the current live tick without pagination window truncation.
-    if (!isHistorical && session.provider === 'mrpc' && session.platform === 'mt5') {
-      const liveMt5Res = await fetchUpstreamFlex(
-        session,
-        '/PriceHistory',
-        [
-          ['symbol', targetSymbol],
-          ['timeframe', String(mapMtTimeframeToMql5PeriodInt(mtTimeframe))],
-          ['fromTime', '0'],
-          ['toTime', '0'],
-          ['maxBars', String(fetchCount)],
-        ],
-        '/PriceHistory',
-        { symbol: targetSymbol },
-        env,
-        14000
-      ).catch(() => null);
-      rawBars = liveMt5Res?.ok && liveMt5Res.data ? extractRawBarsArray(liveMt5Res.data) : [];
-    }
+    let barsRes = await fetchUpstreamFlex(
+      session,
+      '/QuoteHistory/Bars',
+      [
+        ['symbol', targetSymbol],
+        ['timeframe', mrpcBarsTf],
+        ['fromTimeUtc', String(fromUnixSec)],
+        ['toTimeUtc', String(toUnixUtcSec)],
+        ['pageNumber', '0'],
+        ['pageSize', String(fetchCount)],
+      ],
+      mtapiBarsPath,
+      {
+        symbol: targetSymbol,
+        timeframe: String(Math.max(1, Math.round(effectiveFetchTfSec / 60))),
+        from: fromDate.toISOString(),
+        to: toDate.toISOString(),
+      },
+      env,
+      18000
+    );
 
-    if (rawBars.length === 0) {
-      const barsRes = await fetchUpstreamFlex(
-        session,
-        '/QuoteHistory/Bars',
-        [
-          ['symbol', targetSymbol],
-          ['timeframe', mrpcBarsTf],
-          ['fromTimeUtc', String(fromUnixSec)],
-          ['toTimeUtc', String(toUnixUtcSec)],
-          ['pageNumber', '0'],
-          ['pageSize', String(fetchCount)],
-        ],
-        mtapiBarsPath,
-        {
-          symbol: targetSymbol,
-          timeframe: String(Math.max(1, Math.round(effectiveFetchTfSec / 60))),
-          from: fromDate.toISOString(),
-          to: toDate.toISOString(),
-        },
-        env,
-        18000
-      );
-
-      rawBars = barsRes?.ok && barsRes.data ? extractRawBarsArray(barsRes.data) : [];
-    }
+    let rawBars = barsRes?.ok && barsRes.data ? extractRawBarsArray(barsRes.data) : [];
 
     // When paginating historical windows that span weekend/holiday closures or multiple pages,
     // widen lookback up to 4x/12x/30x if empty, and advance up to 2 follow-up windows if page 0 stopped before anchorSec.
     if (isHistorical && rawBars.length === 0 && lookbackMultiplier === 1) {
       for (const mult of [4, 12, 30]) {
-        const widerFromMs = Math.max(0, anchorMs - getMinimumLookbackMs(effectiveFetchTfSec, fetchCount, true, is24x7) * mult);
+        const widerFromMs = Math.max(0, anchorMs - getMinimumLookbackMs(effectiveFetchTfSec, fetchCount, true) * mult);
         const widerFromDate = new Date(widerFromMs);
         const widerRes = await fetchUpstreamFlex(
           session,
@@ -4273,11 +4234,9 @@ export async function handleJournalBars(req: Request, url: URL, env?: Env): Prom
     };
 
     let maxBarSec = getMaxBarSec(rawBars);
-    const recencyLagThresholdSec = isHistorical
-      ? Math.max(effectiveFetchTfSec * 8, 2400)
-      : Math.max(effectiveFetchTfSec * 3, 300);
+    const recencyLagThresholdSec = Math.max(effectiveFetchTfSec * 8, 2400);
     const isPageTruncatedBeforeAnchor =
-      rawBars.length >= (isHistorical ? Math.max(10, Math.floor(fetchCount * 0.6)) : 1) &&
+      rawBars.length >= Math.max(10, Math.floor(fetchCount * 0.6)) &&
       maxBarSec > 0 &&
       maxBarSec < anchorSec - recencyLagThresholdSec;
 

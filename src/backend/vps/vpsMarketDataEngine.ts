@@ -9,7 +9,6 @@ import {
   hasRecentIntraSessionGap,
   isCandlesMatchingGranularity,
   isScheduledMarketClosure,
-  is24x7CryptoSymbol,
   mergeCandleArrays,
 } from '../../utils/cache';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
@@ -203,7 +202,7 @@ export class VpsMarketDataEngine extends EventEmitter {
 
     this.pollTimer = setInterval(() => {
       void this.pollStaleTvPrices();
-    }, 1_000);
+    }, 1000);
 
     this.brokerPollTimer = setInterval(() => {
       void this.pollWatchedBrokerQuotes();
@@ -1306,7 +1305,7 @@ export class VpsMarketDataEngine extends EventEmitter {
     // New bar opened -> check for intra-session gap
     if (
       bucketTime - lastCandle.time > Math.max(gran * 1.8, 120) &&
-      (is24x7CryptoSymbol(series.symbolCode) || !isScheduledMarketClosure(lastCandle.time, bucketTime, series.symbolCode))
+      !isScheduledMarketClosure(lastCandle.time, bucketTime)
     ) {
       const lastTry = this.lastBackfillAttempt.get(series.seriesKey) || 0;
       if (!this.backfillInFlight.has(series.seriesKey) && Date.now() - lastTry > 5_000) {
@@ -1652,7 +1651,7 @@ export class VpsMarketDataEngine extends EventEmitter {
           const diag = mrpcStreamManager.getStreamDiagnostics(sessionId);
           const nowMs = Date.now();
           const nowSec = Math.floor(nowMs / 1000);
-          const staleThresholdMs = diag?.upstreamOpen ? 3_500 : 1_200;
+          const staleThresholdMs = diag?.upstreamOpen ? 2_000 : 500;
           const staleSymbols = symbols.filter((sym) => {
             const latest = this.brokerLatestTicks.get(`${uid}::${sym}`);
             const ageMs = latest ? nowMs - latest.updatedAtMs : Infinity;

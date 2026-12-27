@@ -124,7 +124,6 @@ interface TerminalStreamState {
   >;
   selectedReadySymbols: Set<string>;
   selectingSymbols: Set<string>;
-  snapshotInFlight: boolean;
   syncingOperation: Promise<void> | null;
   disposed: boolean;
 }
@@ -135,13 +134,13 @@ const MRPC_WS_BASE: Record<'mt4' | 'mt5', string> = {
 };
 
 const MAX_STREAM_SYMBOLS_PER_TERMINAL = 40;
-const SUBSCRIBE_DEBOUNCE_MS = 0;
+const SUBSCRIBE_DEBOUNCE_MS = 20;
 const IDLE_DISPOSE_GRACE_MS = 1_500;
 const HEARTBEAT_INTERVAL_MS = 20_000;
 const STALE_SOCKET_TIMEOUT_MS = 65_000;
-const FALLBACK_CHECK_INTERVAL_MS = 1_000;
-const FALLBACK_STALE_THRESHOLD_MS = 1_200;
-const WS_QUIET_PROBE_THRESHOLD_MS = 4_000;
+const FALLBACK_CHECK_INTERVAL_MS = 350;
+const FALLBACK_STALE_THRESHOLD_MS = 450;
+const WS_QUIET_PROBE_THRESHOLD_MS = 1_800;
 
 function toFiniteNum(v: any, fallback = 0): number {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -366,7 +365,6 @@ export class MrpcStreamManager {
         lastTickBySymbol: new Map(),
         selectedReadySymbols: new Set(),
         selectingSymbols: new Set(),
-        snapshotInFlight: false,
         syncingOperation: null,
         disposed: false,
       };
@@ -591,7 +589,7 @@ export class MrpcStreamManager {
       return;
     }
 
-    const delayMs = !state.upstreamOpen && state.activeStreamSymbols.length === 0 ? 0 : SUBSCRIBE_DEBOUNCE_MS;
+    const delayMs = !state.upstreamOpen && state.activeStreamSymbols.length === 0 ? 40 : SUBSCRIBE_DEBOUNCE_MS;
     this.scheduleStreamConnect(state, delayMs);
   }
 
@@ -599,13 +597,6 @@ export class MrpcStreamManager {
     if (state.disposed) return;
     if (state.debounceTimer) {
       clearTimeout(state.debounceTimer);
-      state.debounceTimer = null;
-    }
-    if (delayMs <= 0) {
-      if (state.desiredSymbols.length > 0) {
-        void this.syncSymbolsAndConnect(state, state.desiredSymbols);
-      }
-      return;
     }
     state.debounceTimer = setTimeout(() => {
       state.debounceTimer = null;
@@ -675,20 +666,37 @@ export class MrpcStreamManager {
       }
     }
 
-    if (resyncReason) {
-      void this.fetchAndEmitSnapshot(state, session, symbols, resyncReason);
-    }
-
-    // Open MRPC OnSymbolTick WebSocket immediately (0 ms) without blocking on sequential Market Watch HTTP calls.
-    // Ensure unselected symbols in Market Watch in the background so ticks start streaming instantaneously.
-    this.openMrpcOnSymbolTickSocket(state, session, symbols);
-
+    // Ensure all desired symbols are selected in Market Watch before opening OnSymbolTick
     const unselected = symbols.filter(
       (s) => !state.selectedReadySymbols.has(s) && !state.selectingSymbols.has(s)
     );
-    if (unselected.length > 0) {
-      void this.ensureAndSnapshotSymbols(state, session, unselected);
+    for (let i = 0; i < unselected.length; i += 3) {
+      if (state.disposed) return;
+      const chunk = unselected.slice(i, i + 3);
+      for (const s of chunk) state.selectingSymbols.add(s);
+      await Promise.all(
+        chunk.map(async (sym) => {
+          try {
+            const sel = await this.adapter!.ensureSymbolSelected(session, sym, state.env).catch(
+              () => ({ ok: false, errCode: '', errMsg: '' })
+            );
+            if (sel.ok) {
+              state.selectedReadySymbols.add(sym);
+            }
+          } finally {
+            state.selectingSymbols.delete(sym);
+          }
+        })
+      );
     }
+
+    if (state.disposed) return;
+
+    if (resyncReason) {
+      await this.fetchAndEmitSnapshot(state, session, symbols, resyncReason);
+    }
+
+    this.openMrpcOnSymbolTickSocket(state, session, symbols);
   }
 
   private openMrpcOnSymbolTickSocket(
@@ -1030,8 +1038,6 @@ export class MrpcStreamManager {
   ): Promise<void> {
     if (!this.adapter || state.disposed || symbols.length === 0) return;
     if (session.priorityOrderUntil && Date.now() < session.priorityOrderUntil) return;
-    if (!resyncReason && state.snapshotInFlight) return;
-    state.snapshotInFlight = true;
 
     try {
       const rawQuotes = await this.adapter.fetchSnapshotQuotes(session, symbols, state.env);
@@ -1106,8 +1112,6 @@ export class MrpcStreamManager {
       }
     } catch {
       // keep existing state; fallback / reconnect loop will retry
-    } finally {
-      state.snapshotInFlight = false;
     }
   }
 

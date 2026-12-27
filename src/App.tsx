@@ -107,7 +107,6 @@ import {
   hasRecentIntraSessionGap,
   isScheduledMarketClosure,
   isWeekendMarketBreak,
-  is24x7CryptoSymbol,
   markCandlesVerifiedClean,
 } from './utils/cache';
 import { marketPriceService } from './services/marketPriceService';
@@ -260,22 +259,6 @@ function resolveInitialSavedSymbol(): SymbolInfo {
       if (savedTradingMode === 'metatrader' && hasSession) {
         const matchedBroker = findAnySymbol(targetId, cachedBrokerInfos);
         if (matchedBroker && matchedBroker.isBrokerLive) return matchedBroker;
-      }
-    }
-
-    if (savedTradingMode === 'metatrader' && hasSession && !targetId.startsWith('bq_broker_')) {
-      const targetCanon = findCanonicalSymbolForBroker(targetId)?.code?.toUpperCase();
-      if (targetCanon) {
-        const liveTradeSyms = [
-          ...journalService.getLatestOpenTrades().map((t) => t.symbol),
-          ...journalService.getLatestPendingOrders().map((p) => p.symbol),
-        ];
-        const matchedTradeSym = liveTradeSyms.find(
-          (sym) => findCanonicalSymbolForBroker(sym)?.code?.toUpperCase() === targetCanon
-        );
-        if (matchedTradeSym) {
-          return buildBrokerSymbolInfo({ symbol: matchedTradeSym });
-        }
       }
     }
 
@@ -495,9 +478,7 @@ export default function App() {
           const nowSec = Math.floor(Date.now() / 1000);
           const lastCachedTime = directCached[directCached.length - 1].time;
           const missingBars = Math.ceil(Math.max(0, nowSec - lastCachedTime) / initGran);
-          const isBrokerBoot = Boolean(initSym.isBrokerLive || journalService.getTradingMode() === 'metatrader');
-          const maxBootGapBars = isBrokerBoot ? 12 : 60;
-          if (missingBars <= maxBootGapBars || isWeekendMarketBreak(lastCachedTime, nowSec, initSym.id)) {
+          if (missingBars <= 500 || isWeekendMarketBreak(lastCachedTime, nowSec) || directCached.length >= 200) {
             return { candles: directCached, ready: true };
           }
         }
@@ -932,7 +913,6 @@ export default function App() {
   const [metaTraderConnectPurpose, setMetaTraderConnectPurpose] = useState<'journal' | 'trading'>('journal');
   const [isMetaTraderSyncing, setIsMetaTraderSyncing] = useState<boolean>(false);
   const lastHydratedAccountRef = useRef<string>('');
-  const lastBrokerSymbolsRetryAtRef = useRef<number>(0);
   const brokerSymbolsFetchSeqRef = useRef<number>(0);
 
   const brokerSymbolInfos = useMemo(
@@ -985,7 +965,7 @@ export default function App() {
 
   const activeAvailableSymbols = useMemo(
     () =>
-      tradingMode === 'metatrader' && journalSession
+      tradingMode === 'metatrader' && journalSession && brokerSymbolInfos.length > 0
         ? brokerSymbolInfos
         : BIQUOTE_SYMBOLS,
     [tradingMode, journalSession, brokerSymbolInfos]
@@ -1013,13 +993,10 @@ export default function App() {
   }, [brokerSymbolInfos]);
 
   useEffect(() => {
-    if (tradingMode === 'metatrader' && journalSession && activeAvailableSymbols.length === 0) {
-      return;
-    }
     autoSignalService.setAvailableSymbols(activeAvailableSymbols);
     autoSignalService.reconcileIndicatorSymbolsForTradingMode(tradingMode, activeAvailableSymbols);
     mtAutoTradeService.reconcileSignalScopeForTradingMode(tradingMode, activeAvailableSymbols);
-  }, [activeAvailableSymbols, tradingMode, journalSession]);
+  }, [activeAvailableSymbols, tradingMode]);
 
   useEffect(() => {
     autoSignalService.updateBackgroundPrimarySymbol(currentSymbol);
@@ -1042,21 +1019,13 @@ export default function App() {
 
       if (!sess) {
         lastHydratedAccountRef.current = '';
-        lastBrokerSymbolsRetryAtRef.current = 0;
         brokerSymbolsFetchSeqRef.current += 1;
         setIsLoadingBrokerSymbols(false);
         marketPriceService.clearBrokerLiveQuotes();
       } else {
         journalService.startLiveStream();
-        const needsAccountHydration = lastHydratedAccountRef.current !== sess.accountNumber;
-        const needsEmptySymbolsRetry =
-          !needsAccountHydration &&
-          syms.length === 0 &&
-          !journalService.isOrderInFlight() &&
-          Date.now() - lastBrokerSymbolsRetryAtRef.current > 5000;
-        if (needsAccountHydration || needsEmptySymbolsRetry) {
+        if (lastHydratedAccountRef.current !== sess.accountNumber) {
           lastHydratedAccountRef.current = sess.accountNumber;
-          lastBrokerSymbolsRetryAtRef.current = Date.now();
           const seq = ++brokerSymbolsFetchSeqRef.current;
           setIsLoadingBrokerSymbols(true);
           journalService
@@ -1067,9 +1036,7 @@ export default function App() {
                 setIsLoadingBrokerSymbols(false);
               }
             });
-          if (needsAccountHydration) {
-            journalService.syncAll(false).catch(() => {});
-          }
+          journalService.syncAll(false).catch(() => {});
         }
       }
     };
@@ -1264,7 +1231,9 @@ export default function App() {
         const viewParam = parsed.searchParams.get('view') || '';
 
         if (symbolParam) {
-          const matchedSym = findAnySymbol(symbolParam, activeAvailableSymbols);
+          const matchedSym = activeAvailableSymbols.find(
+            (s) => s.code.toUpperCase() === symbolParam.toUpperCase() || s.id === symbolParam
+          );
           if (matchedSym) {
             setCurrentSymbol(matchedSym);
             persistLastSymbol(matchedSym);
@@ -3594,16 +3563,7 @@ export default function App() {
         try {
           const nextSym = resolveInitialSavedSymbol();
           if (nextSym?.id) {
-            const keepLiveBroker =
-              journalService.getTradingMode() === 'metatrader' &&
-              Boolean(journalService.getSession());
-            setCurrentSymbol((prev) => {
-              if (prev.id === nextSym.id) return prev;
-              if (keepLiveBroker && prev.isBrokerLive && !nextSym.isBrokerLive) {
-                return prev;
-              }
-              return nextSym;
-            });
+            setCurrentSymbol((prev) => (prev.id === nextSym.id ? prev : nextSym));
           }
         } catch {
           // ignore
@@ -3946,12 +3906,10 @@ export default function App() {
       meta?: { isLiveTick?: boolean; fromSnapshot?: boolean }
     ) => {
         if (isReplayActiveRef.current) return;
-        const latestTickObj = biquoteService.getLatestTick();
-        const isMrpcSource = latestTickObj?.source === 'mrpc';
-        const isDirectMrpcLiveTick = isMrpcSource && !meta?.fromSnapshot;
+        const isMrpcSource = biquoteService.getLatestTick()?.source === 'mrpc';
         const vpsBrokerStale =
           !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
-        if (vpsConnectedRef.current && !isDirectMrpcLiveTick && !(isMrpcSource && vpsBrokerStale)) return;
+        if (vpsConnectedRef.current && !(isMrpcSource && vpsBrokerStale)) return;
         // Do not accept live ticks before historical candle dataset is fully ready
         if (!isHistoryReadyRef.current) {
           return;
@@ -4006,7 +3964,7 @@ export default function App() {
           isGenuineStreamTick &&
           (isCurrentTickBar || priceChanged) &&
           (priceChanged || isNewCandle || !meta?.fromSnapshot) &&
-          tickNowMs - lastLiveTickStateSyncRef.current >= 0
+          tickNowMs - lastLiveTickStateSyncRef.current >= 250
         ) {
           lastLiveTickStateSyncRef.current = tickNowMs;
           setLastLiveTickAtMs(tickNowMs);
@@ -4150,7 +4108,7 @@ export default function App() {
           livePriceSymbolIdRef.current = activeSym.id;
           setLivePriceSymbolId(activeSym.id);
           const batchNowMs = Date.now();
-          if (priceChanged && batchNowMs - lastLiveTickStateSyncRef.current >= 0) {
+          if (priceChanged && batchNowMs - lastLiveTickStateSyncRef.current >= 250) {
             lastLiveTickStateSyncRef.current = batchNowMs;
             setLastLiveTickAtMs(batchNowMs);
           }
@@ -4545,7 +4503,7 @@ export default function App() {
       const isCurrentVpsBar = normalizedLive.time + activeGran > Math.floor(vpsTickNowMs / 1000) - 15;
       if (
         (isCurrentVpsBar || priceChanged) &&
-        vpsTickNowMs - lastLiveTickStateSyncRef.current >= 0
+        vpsTickNowMs - lastLiveTickStateSyncRef.current >= 250
       ) {
         lastLiveTickStateSyncRef.current = vpsTickNowMs;
         setLastLiveTickAtMs(vpsTickNowMs);
@@ -4958,7 +4916,7 @@ export default function App() {
       !hasRecentIntraSessionGap(directCached, granularity) &&
       lastCachedTime > 0 &&
       (Math.ceil(Math.max(0, nowSec - lastCachedTime) / granularity) <= maxCacheGapBars ||
-        isWeekendMarketBreak(lastCachedTime, nowSec, symbol.id))
+        isWeekendMarketBreak(lastCachedTime, nowSec))
     );
 
     if (isFreshDirectCache && directCached) {
@@ -5007,42 +4965,22 @@ export default function App() {
 
   // Keep active chart symbol synchronized when switching between Backtest and MetaTrader modes or switching accounts
   useEffect(() => {
-    if (tradingMode === 'metatrader' && journalSession) {
-      if (brokerSymbolInfos.length > 0) {
-        const exactBroker = brokerSymbolInfos.find((s) => s.id === currentSymbolRef.current.id);
-        if (!currentSymbolRef.current.isBrokerLive || !exactBroker) {
-          const matched = findAnySymbol(currentSymbolRef.current.code, brokerSymbolInfos);
-          if (matched && matched.isBrokerLive && matched.id !== currentSymbolRef.current.id) {
-            handleSelectSymbol(matched);
-          }
-        } else if (
-          exactBroker.decimals !== currentSymbolRef.current.decimals ||
-          exactBroker.contractSize !== currentSymbolRef.current.contractSize ||
-          exactBroker.pipSize !== currentSymbolRef.current.pipSize ||
-          exactBroker.description !== currentSymbolRef.current.description ||
-          exactBroker.brokerSymbol !== currentSymbolRef.current.brokerSymbol
-        ) {
-          setCurrentSymbol(exactBroker);
-          currentSymbolRef.current = exactBroker;
-          persistLastSymbol(exactBroker);
+    if (tradingMode === 'metatrader' && journalSession && brokerSymbolInfos.length > 0) {
+      const exactBroker = brokerSymbolInfos.find((s) => s.id === currentSymbolRef.current.id);
+      if (!currentSymbolRef.current.isBrokerLive || !exactBroker) {
+        const matched = findAnySymbol(currentSymbolRef.current.code, brokerSymbolInfos);
+        if (matched && matched.isBrokerLive && matched.id !== currentSymbolRef.current.id) {
+          handleSelectSymbol(matched);
         }
-      } else if (!currentSymbolRef.current.isBrokerLive) {
-        const curCanon = findCanonicalSymbolForBroker(currentSymbolRef.current.code)?.code?.toUpperCase();
-        if (curCanon) {
-          const activeOrderSyms = [
-            ...journalOpenTrades.map((t) => t.symbol),
-            ...journalPendingOrders.map((p) => p.symbol),
-          ];
-          const matchedOrderSym = activeOrderSyms.find(
-            (sym) => findCanonicalSymbolForBroker(sym)?.code?.toUpperCase() === curCanon
-          );
-          if (matchedOrderSym) {
-            const brokerInfo = buildBrokerSymbolInfo({ symbol: matchedOrderSym });
-            if (brokerInfo.id !== currentSymbolRef.current.id) {
-              handleSelectSymbol(brokerInfo);
-            }
-          }
-        }
+      } else if (
+        exactBroker.decimals !== currentSymbolRef.current.decimals ||
+        exactBroker.contractSize !== currentSymbolRef.current.contractSize ||
+        exactBroker.pipSize !== currentSymbolRef.current.pipSize ||
+        exactBroker.description !== currentSymbolRef.current.description
+      ) {
+        setCurrentSymbol(exactBroker);
+        currentSymbolRef.current = exactBroker;
+        persistLastSymbol(exactBroker);
       }
     } else if (tradingMode === 'backtest' && currentSymbolRef.current.isBrokerLive) {
       const canonical = findCanonicalSymbolForBroker(currentSymbolRef.current.code) || BIQUOTE_SYMBOLS[0];
@@ -5050,7 +4988,7 @@ export default function App() {
         handleSelectSymbol(canonical);
       }
     }
-  }, [tradingMode, journalSession, brokerSymbolInfos, journalOpenTrades, journalPendingOrders, handleSelectSymbol]);
+  }, [tradingMode, journalSession, brokerSymbolInfos, handleSelectSymbol]);
 
   // Keep VPS WebSocket synchronized with user's active chart source/symbol/timeframe & indicator/strategy config
   useEffect(() => {
@@ -5247,11 +5185,10 @@ export default function App() {
         );
       }
 
-      const isLiveStreamTick = Boolean(matchedQuote && !matchedQuote.fromSnapshot);
       const vpsBrokerStale =
         !vpsConnectedRef.current || Date.now() - lastVpsBrokerTickAtMsRef.current > 1000;
       if (
-        (isLiveStreamTick || vpsBrokerStale) &&
+        vpsBrokerStale &&
         (tradingModeRef.current === 'metatrader' || curSym.isBrokerLive) &&
         !isReplayActiveRef.current
       ) {
@@ -5357,7 +5294,7 @@ export default function App() {
       if (
         journalService.isQuoteStreamHealthy() &&
         lastTickAt > 0 &&
-        Date.now() - lastTickAt < 2000
+        Date.now() - lastTickAt < 1500
       ) {
         return;
       }
@@ -5449,8 +5386,8 @@ export default function App() {
       }
     };
 
-    const initialTimer = window.setTimeout(pollQuotesFallback, 150);
-    const intervalMs = isPairPageOpen ? 1500 : 1000;
+    const initialTimer = window.setTimeout(pollQuotesFallback, 200);
+    const intervalMs = isPairPageOpen ? 1000 : 500;
     const timer = window.setInterval(pollQuotesFallback, intervalMs);
     return () => {
       isCancelled = true;
@@ -5487,7 +5424,7 @@ export default function App() {
       !hasRecentIntraSessionGap(directCached, newGranularity) &&
       lastCachedTime > 0 &&
       (Math.ceil(Math.max(0, nowSec - lastCachedTime) / newGranularity) <= maxCacheGapBars ||
-        isWeekendMarketBreak(lastCachedTime, nowSec, currentSymbol.id))
+        isWeekendMarketBreak(lastCachedTime, nowSec))
     );
 
     const prevReplayTime = isReplayActive && candles[replayIndex] ? candles[replayIndex].time : null;
@@ -6330,6 +6267,11 @@ export default function App() {
         (r) => curCanon && findCanonicalSymbolForBroker(r.symbol)?.code?.toUpperCase() === curCanon
       );
 
+    // If user is on a non-broker TradingView symbol that doesn't exist on the connected broker, omit broker spread
+    if (!currentSymbol.isBrokerLive && !matchedBrokerInfo && !matchedRaw) {
+      return null;
+    }
+
     const matchesCurrent = (symStr: string) => {
       const upper = symStr.toUpperCase();
       if (upper === targetUpper || upper === currentSymbol.code.toUpperCase()) return true;
@@ -6344,11 +6286,6 @@ export default function App() {
       liveQuotesMap[targetBrokerCode] ||
       Object.values(liveQuotesMap).find((q) => matchesCurrent(q.symbol)) ||
       null;
-
-    // If user is on a non-broker TradingView symbol that doesn't exist on the connected broker and has no live broker quote, omit broker spread
-    if (!currentSymbol.isBrokerLive && !matchedBrokerInfo && !matchedRaw && !quoteFromState && !quoteFromService) {
-      return null;
-    }
     const tickerFallback = marketPriceService.getTicker(currentSymbol.id);
 
     const digits =
@@ -8240,7 +8177,7 @@ export default function App() {
                 ? `${journalSession.platform.toUpperCase()} · ${journalSession.brokerName}`
                 : undefined
             }
-            isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && (isLoadingBrokerSymbols || journalLoadingState.isLoadingSymbols || !journalLoadingState.hasVerifiedSymbols)}
+            isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && isLoadingBrokerSymbols}
             onRefreshSymbols={
               tradingMode === 'metatrader' && journalSession
                 ? () => {
