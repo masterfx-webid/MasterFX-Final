@@ -18,6 +18,38 @@ import {
   SymbolInfo,
 } from '../types';
 import { findAnySymbol } from '../constants/symbols';
+import {
+  BROKER_SPECS_VERSION,
+  clearActiveBrokerSymbolSpecs,
+  deriveBrokerPipSize,
+  deriveBrokerPointSize,
+  inferDigitsFromPoint,
+  setActiveBrokerSymbolSpecs,
+} from '../utils/brokerUnitMath';
+
+function normalizeClientBrokerSymbols(symbols: JournalBrokerSymbol[]): JournalBrokerSymbol[] {
+  return symbols
+    .filter((s) => s && typeof s.symbol === 'string' && s.symbol.trim().length > 0)
+    .map((s) => {
+      const digits =
+        typeof s.digits === 'number' && Number.isFinite(s.digits)
+          ? Math.max(0, Math.min(10, Math.round(s.digits)))
+          : inferDigitsFromPoint(s.point ?? s.tickSize, 5);
+      const point = deriveBrokerPointSize(digits, s.point);
+      const tickSize =
+        typeof s.tickSize === 'number' && Number.isFinite(s.tickSize) && s.tickSize > 0
+          ? s.tickSize
+          : point;
+      const pipSize = deriveBrokerPipSize(digits, point, tickSize);
+      return {
+        ...s,
+        digits,
+        point,
+        tickSize,
+        pipSize,
+      };
+    });
+}
 
 const STORAGE_KEY_SESSION = 'masterfx_journal_session';
 const STORAGE_KEY_AUTH = 'masterfx_journal_auth_v1';
@@ -256,8 +288,18 @@ class JournalService {
         if (symRaw) {
           const parsedSyms = JSON.parse(symRaw);
           if (Array.isArray(parsedSyms) && parsedSyms.length > 0) {
-            this.brokerSymbols = parsedSyms;
+            const normalized = normalizeClientBrokerSymbols(parsedSyms);
+            this.brokerSymbols = normalized;
             this.brokerSymbolsAccount = String(this.activeSession.accountNumber).trim();
+            setActiveBrokerSymbolSpecs(normalized);
+            const hasStaleSpecs = normalized.some((s) => s.specsVersion !== BROKER_SPECS_VERSION);
+            if (hasStaleSpecs) {
+              setTimeout(() => {
+                if (this.activeSession) {
+                  void this.fetchBrokerSymbols(true);
+                }
+              }, 1200);
+            }
           }
         }
       }
@@ -1448,6 +1490,7 @@ class JournalService {
     this.latestClosedTradesPlatform = '';
     this.brokerSymbols = [];
     this.brokerSymbolsAccount = '';
+    clearActiveBrokerSymbolSpecs();
     this.liveQuotes = {};
     this.verifiedSummaryAccount = '';
     this.verifiedOrdersAccount = '';
@@ -1480,6 +1523,7 @@ class JournalService {
     this.latestClosedTradesPlatform = '';
     this.brokerSymbols = [];
     this.brokerSymbolsAccount = '';
+    clearActiveBrokerSymbolSpecs();
     this.liveQuotes = {};
     this.verifiedSummaryAccount = '';
     this.verifiedOrdersAccount = '';
@@ -2186,6 +2230,7 @@ class JournalService {
         this.latestClosedTradesPlatform = '';
         this.brokerSymbols = [];
         this.brokerSymbolsAccount = '';
+        clearActiveBrokerSymbolSpecs();
       } else if (!this.latestSummary && cachedSummary) {
         this.latestSummary = cachedSummary;
       }
@@ -2898,14 +2943,16 @@ class JournalService {
         this.syncMtapiIdFromResponse(res);
         const data = await res.json().catch(() => null);
         if (data && data.success && Array.isArray(data.symbols) && data.symbols.length > 0) {
-          this.brokerSymbols = data.symbols;
+          const normalized = normalizeClientBrokerSymbols(data.symbols);
+          this.brokerSymbols = normalized;
           this.brokerSymbolsAccount = this.activeSession?.accountNumber || sessionAtStart.accountNumber;
           this.verifiedSymbolsAccount = this.brokerSymbolsAccount;
+          setActiveBrokerSymbolSpecs(normalized);
           if (typeof window !== 'undefined') {
             try {
               localStorage.setItem(
                 `${STORAGE_KEY_CACHE_SYMBOLS}_${String(this.brokerSymbolsAccount).trim()}`,
-                JSON.stringify(data.symbols)
+                JSON.stringify(normalized)
               );
             } catch {}
           }

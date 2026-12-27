@@ -88,7 +88,7 @@ function buildBrokerSymbolStub(symbolId: string): SymbolInfo {
     nameId: rawCode,
     category: canonical?.category || 'Forex',
     decimals: canonical?.decimals ?? 5,
-    pipSize: canonical?.pipSize ?? 0.0001,
+    pipSize: canonical?.pipSize ?? Math.pow(10, -Math.max(0, (canonical?.decimals ?? 5) === 4 ? 4 : (canonical?.decimals ?? 5) - 1)),
     defaultPrice: canonical?.defaultPrice ?? 1,
     isBrokerLive: true,
   };

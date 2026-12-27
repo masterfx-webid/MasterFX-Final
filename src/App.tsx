@@ -188,7 +188,7 @@ import {
   validateOrderMargin,
   withdrawFunds,
 } from './services/backtestService';
-import { formatPrice, getSymbolPipInfo } from './utils/formatters';
+import { formatPrice, resolveBrokerPipUnitInfo } from './utils/formatters';
 
 const STORAGE_KEY_SYMBOL = 'masterfx_symbol_id';
 const STORAGE_KEY_SYMBOL_INFO = 'masterfx_last_symbol_info_v1';
@@ -6332,11 +6332,14 @@ export default function App() {
 
     const spreadPrice = Number(Math.max(0, ask - bid).toFixed(Math.min(8, digits + 2)));
     const spreadPoints = pointSize > 0 ? Math.max(0, Math.round(spreadPrice / pointSize)) : 0;
-    const pipInfo = getSymbolPipInfo(
+    const pipInfo = resolveBrokerPipUnitInfo(
       digits,
-      currentSymbol.code || currentSymbol.brokerSymbol || currentSymbol.id,
-      currentSymbol.category,
-      bid
+      matchedRaw?.symbol || targetBrokerCode,
+      {
+        point: pointSize,
+        tickSize: matchedRaw?.tickSize,
+        pipSize: matchedRaw?.pipSize,
+      }
     );
     const spreadUnit: 'pips' | 'pts' = pipInfo.pipLabel === 'pts' ? 'pts' : 'pips';
     const pipFactor = Math.pow(10, pipInfo.pipDecimals);

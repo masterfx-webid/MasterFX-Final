@@ -33,7 +33,7 @@ import {
   isEventPast,
 } from './economicCalendarService';
 import { calculateSmcMtf, calculateRallySmcOnly } from './smcMtfEngine';
-import { getSymbolPipInfo } from '../utils/formatters';
+import { resolveBrokerPipUnitInfo } from '../utils/formatters';
 import { loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
@@ -2065,7 +2065,15 @@ ${statsStr}`;
         ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.`
         : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.`;
 
-    const pipInfo = getSymbolPipInfo(dec, currentSymbol.id || currentSymbol.code, currentSymbol.category, effectiveLivePrice);
+    const pipInfo = resolveBrokerPipUnitInfo(
+      dec,
+      currentSymbol.brokerSymbol || currentSymbol.code || currentSymbol.id,
+      {
+        point: currentSymbol.point,
+        tickSize: currentSymbol.tickSize,
+        pipSize: currentSymbol.pipSize,
+      }
+    );
     const pipUnit = pipInfo.pipLabel === 'pts' ? 'Pt' : 'Pip';
 
     const corePrompt = `INSTRUKSI / PERTANYAAN TRADER:

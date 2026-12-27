@@ -69,7 +69,7 @@ import {
   createEmptyHistoryStack,
   pushChartHistoryEntry,
 } from '../utils/chartHistory';
-import { formatCountdown, formatPrice, formatPipDifference, formatTickMark, formatCrosshairDateTime, getSymbolPipInfo, isColorLight } from '../utils/formatters';
+import { formatCountdown, formatPrice, formatPipDifference, formatTickMark, formatCrosshairDateTime, resolveBrokerPipUnitInfo, isColorLight } from '../utils/formatters';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { ChevronRight, Scissors, Mic, X, Trash2, Check } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
@@ -5836,17 +5836,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ? pt1.price - pt0.price
               : null;
           const pct = diffPrice !== null && pt0.price ? (diffPrice / pt0.price) * 100 : null;
-          const refRulerPrice =
-            typeof pt0?.price === 'number' && pt0.price > 0
-              ? pt0.price
-              : typeof pt1?.price === 'number' && pt1.price > 0
-                ? pt1.price
-                : undefined;
-          const rulerPipInfo = getSymbolPipInfo(
+          const rulerPipInfo = resolveBrokerPipUnitInfo(
             dec,
-            symbolInfoRef.current.id,
-            symbolInfoRef.current.category,
-            refRulerPrice
+            symbolInfoRef.current.brokerSymbol || symbolInfoRef.current.code || symbolInfoRef.current.id,
+            {
+              point: symbolInfoRef.current.point,
+              tickSize: symbolInfoRef.current.tickSize,
+              pipSize: symbolInfoRef.current.pipSize,
+            }
           );
           const pipsVal = diffPrice !== null ? Math.round(diffPrice * rulerPipInfo.pipMultiplier * 10) / 10 : null;
           const gran = granularityRef.current > 0 ? granularityRef.current : 60;
@@ -7328,18 +7325,18 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               row1Segments.push(pctPart);
             }
             if (sItems.pipsChange) {
-              const refInfoPrice =
-                typeof pt0?.price === 'number' && pt0.price > 0
-                  ? pt0.price
-                  : typeof pt1?.price === 'number' && pt1.price > 0
-                    ? pt1.price
-                    : undefined;
               const pipStr = formatPipDifference(
                 diffPx,
                 dec,
-                symbolInfoRef.current.id,
+                symbolInfoRef.current.brokerSymbol || symbolInfoRef.current.code || symbolInfoRef.current.id,
                 symbolInfoRef.current.category,
-                { showSign: true, showUnit: false, referencePrice: refInfoPrice }
+                {
+                  showSign: true,
+                  showUnit: false,
+                  point: symbolInfoRef.current.point,
+                  tickSize: symbolInfoRef.current.tickSize,
+                  pipSize: symbolInfoRef.current.pipSize,
+                }
               );
               row1Segments.push(pipStr);
             }
@@ -8111,18 +8108,18 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               else if (pctPart) row1Segments.push(pctPart);
 
               if (sItems.pipsChange) {
-                const refLinePrice =
-                  typeof pt0?.price === 'number' && pt0.price > 0
-                    ? pt0.price
-                    : typeof pt1?.price === 'number' && pt1.price > 0
-                      ? pt1.price
-                      : undefined;
                 const pipStr = formatPipDifference(
                   diffPx,
                   dec,
-                  symbolInfoRef.current.id,
+                  symbolInfoRef.current.brokerSymbol || symbolInfoRef.current.code || symbolInfoRef.current.id,
                   symbolInfoRef.current.category,
-                  { showSign: true, showUnit: false, referencePrice: refLinePrice }
+                  {
+                    showSign: true,
+                    showUnit: false,
+                    point: symbolInfoRef.current.point,
+                    tickSize: symbolInfoRef.current.tickSize,
+                    pipSize: symbolInfoRef.current.pipSize,
+                  }
                 );
                 row1Segments.push(pipStr);
               }

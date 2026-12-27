@@ -9,7 +9,7 @@ import {
   SymbolInfo,
 } from '../types';
 import { findAnySymbol } from '../constants/symbols';
-import { getSymbolPipInfo } from '../utils/formatters';
+import { resolveBrokerPipUnitInfo } from '../utils/formatters';
 import { getPairCountryMapping } from './economicCalendarService';
 import { evaluateBrokerHmrStatus, formatHmrCountdown } from './brokerHmrService';
 import { calculateOrderRequiredMargin, normalizeBacktestCurrency } from '../utils/marginMath';
@@ -192,18 +192,9 @@ export function evaluateInstitutionalSpread(params: {
       : 5;
   const bid = typeof params.bid === 'number' && Number.isFinite(params.bid) && params.bid > 0 ? params.bid : 0;
   const ask = typeof params.ask === 'number' && Number.isFinite(params.ask) && params.ask > 0 ? params.ask : 0;
-  const refPx =
-    bid > 0
-      ? bid
-      : ask > 0
-        ? ask
-        : typeof params.referencePrice === 'number' && params.referencePrice > 0
-          ? params.referencePrice
-          : typeof params.entryPrice === 'number' && params.entryPrice > 0
-            ? params.entryPrice
-            : undefined;
-
-  const pipInfo = getSymbolPipInfo(safeDigits, params.symbolCode, params.category, refPx);
+  const pipInfo = resolveBrokerPipUnitInfo(safeDigits, params.symbolCode, {
+    pipSize: params.pipSize,
+  });
   let spreadPrice = 0;
   if (ask > 0 && bid > 0 && ask >= bid) {
     spreadPrice = ask - bid;
@@ -218,7 +209,7 @@ export function evaluateInstitutionalSpread(params: {
     Number.isFinite(params.spreadPoints) &&
     params.spreadPoints > 0
   ) {
-    spreadPrice = params.spreadPoints * Math.pow(10, -safeDigits);
+    spreadPrice = params.spreadPoints * (pipInfo.pointSize > 0 ? pipInfo.pointSize : Math.pow(10, -safeDigits));
   }
 
   if (spreadPrice <= 0 || pipInfo.pipSize <= 0) {
@@ -559,12 +550,16 @@ export function evaluateInstitutionalEntryGuard(params: {
       : spreadPrice > 0
         ? Math.round(spreadPrice * Math.pow(10, digits))
         : 0;
-  const pipInfo = getSymbolPipInfo(
+  const pipInfo = resolveBrokerPipUnitInfo(
     digits,
-    symbolInfo.code || params.symbolCode,
-    symbolInfo.category,
-    bid > 0 ? bid : ask > 0 ? ask : params.entryPrice ?? undefined
+    symbolInfo.brokerSymbol || symbolInfo.code || params.symbolCode,
+    {
+      point: symbolInfo.point,
+      tickSize: symbolInfo.tickSize,
+      pipSize: params.pipSize ?? symbolInfo.pipSize,
+    }
   );
+  const effectivePointSize = pipInfo.pointSize > 0 ? pipInfo.pointSize : pointSize;
   const spreadValue =
     spreadPrice > 0 && pipInfo.pipSize > 0 ? Number((spreadPrice / pipInfo.pipSize).toFixed(2)) : 0;
   const brokerSpread: BrokerSpreadInfo | null =
@@ -579,7 +574,7 @@ export function evaluateInstitutionalEntryGuard(params: {
           spreadUnit: 'pips',
           spreadFormatted: `${spreadValue.toFixed(1)} pips`,
           digits,
-          pointSize,
+          pointSize: effectivePointSize,
           updatedAtMs: nowSec * 1000,
         }
       : null;

@@ -158,13 +158,9 @@ export function calculateSignedTradePips(trade: BasketTradeInput): number {
   }
   const decimals =
     typeof trade.decimals === 'number' && Number.isFinite(trade.decimals)
-      ? Math.max(0, Math.min(8, Math.round(trade.decimals)))
-      : /jpy/i.test(trade.symbol)
-        ? 3
-        : /xau|xag|gold|btc|eth|us30|us100|nas|spx/i.test(trade.symbol)
-          ? 2
-          : 5;
-  const pipUnit = getPipMultiplier(trade.symbol, decimals, trade.pipSize, undefined, openPx);
+      ? Math.max(0, Math.min(10, Math.round(trade.decimals)))
+      : 5;
+  const pipUnit = getPipMultiplier(trade.symbol, decimals, trade.pipSize);
   if (!Number.isFinite(pipUnit) || pipUnit <= 0) return 0;
   const diff = trade.side === 'BUY' ? closePx - openPx : openPx - closePx;
   return diff / pipUnit;

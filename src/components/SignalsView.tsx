@@ -60,6 +60,7 @@ import {
   isSignalMatchingUserConfig,
   normalizeIndicatorSettings,
 } from '../services/autoSignalEngine';
+import { deriveBrokerPipSize } from '../utils/brokerUnitMath';
 import {
   isBrokerTradeConsistentWithSignal,
   isRecordScopedToSignalAndAccount,
@@ -1642,7 +1643,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         ? findAnySymbol(mtMatch?.brokerSymbol || sig.symbolCode, brokerAccountSymbols)
         : undefined;
     const decimals = matchedBrokerSym?.decimals ?? sig.decimals;
-    const pipSize = matchedBrokerSym?.pipSize ?? sig.pipSize;
+    const pipSize = matchedBrokerSym
+      ? deriveBrokerPipSize(decimals, matchedBrokerSym.point, matchedBrokerSym.tickSize)
+      : deriveBrokerPipSize(decimals);
     const hasBrokerEntry = Boolean(mtMatch?.openPrice && mtMatch.openPrice > 0);
     const entryPrice = hasBrokerEntry ? mtMatch!.openPrice! : sig.entryPrice;
     const eps = Math.pow(10, -Math.max(0, Math.min(8, decimals))) * 0.5;
@@ -1722,6 +1725,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           )
         : null;
 
+    const rescaledResultPips =
+      realizedClosedPips !== null
+        ? realizedClosedPips
+        : sig.isClosed &&
+            typeof sig.resultPips === 'number' &&
+            Number.isFinite(sig.resultPips) &&
+            typeof sig.pipSize === 'number' &&
+            sig.pipSize > 0 &&
+            pipSize > 0 &&
+            Math.abs(sig.pipSize - pipSize) > Math.min(sig.pipSize, pipSize) * 1e-4
+          ? Number(((sig.resultPips * sig.pipSize) / pipSize).toFixed(1))
+          : null;
+
     return {
       brokerSymbol: matchedBrokerSym?.brokerSymbol || mtMatch?.brokerSymbol || sig.symbolCode,
       decimals,
@@ -1736,7 +1752,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       tp1Price,
       tp2Price,
       tp3Price,
-      realizedClosedPips,
+      realizedClosedPips: rescaledResultPips,
     };
   };
 
@@ -4065,11 +4081,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             Number(
               computePricePips(
                 liveBrokerQ.ask - liveBrokerQ.bid,
-                stratSym.code,
+                stratSym.brokerSymbol || stratSym.code,
                 stratSym.decimals ?? 5,
-                stratSym.pipSize,
-                stratSym.category,
-                liveBrokerQ.bid
+                deriveBrokerPipSize(stratSym.decimals ?? 5, stratSym.point, stratSym.tickSize)
               ).toFixed(1)
             )
           )

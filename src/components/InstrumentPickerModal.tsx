@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Search, Target, TrendingUp, X } from 'lucide-react';
 import { AssetCategory, SymbolInfo } from '../types';
 import { PairIcon } from './PairIcon';
-import { formatPrice, getSymbolPipInfo } from '../utils/formatters';
+import { formatPrice, resolveBrokerPipUnitInfo } from '../utils/formatters';
+import { formatBrokerStepSize } from '../utils/brokerUnitMath';
 import { marketPriceService, MarketTicker } from '../services/marketPriceService';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { PairListSkeleton, SkeletonLine } from './SkeletonLoader';
@@ -446,16 +447,16 @@ export const InstrumentPickerModal: React.FC<InstrumentPickerModalProps> = ({
                     ? sym.name.slice(`${sym.code} · `.length)
                     : sym.name);
 
-                const refPx = price > 0 ? price : sym.defaultPrice;
-                const pip = getSymbolPipInfo(sym.decimals, sym.id || sym.code, sym.category, refPx);
-                const effPipSize =
-                  sym.isBrokerLive && sym.pipSize && sym.pipSize > 0 ? sym.pipSize : pip.pipSize;
-                const pipSizeDisplay =
-                  effPipSize >= 1
-                    ? effPipSize.toFixed(1)
-                    : effPipSize.toFixed(
-                        Math.min(8, Math.max(1, Math.round(-Math.log10(effPipSize))))
-                      );
+                const pip = resolveBrokerPipUnitInfo(
+                  sym.decimals,
+                  sym.brokerSymbol || sym.code || sym.id,
+                  {
+                    point: sym.point,
+                    tickSize: sym.tickSize,
+                    pipSize: sym.pipSize,
+                  }
+                );
+                const pipSizeDisplay = formatBrokerStepSize(pip.pipSize);
                 const pipStr =
                   pip.pipLabel === 'pts' ? `Pt ${pipSizeDisplay}` : `Pip ${pipSizeDisplay}`;
 

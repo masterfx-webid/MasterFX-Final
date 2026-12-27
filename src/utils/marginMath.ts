@@ -1,6 +1,6 @@
 import { BacktestCurrency } from '../types';
 import { findCanonicalSymbolForBroker, findSymbolById, resolveCanonicalSymbolCode } from '../constants/symbols';
-import { getSymbolPipInfo } from './formatters';
+import { getActiveBrokerSymbolSpec } from './brokerUnitMath';
 
 const DEFAULT_USD_IDR_RATE = 16800;
 
@@ -103,7 +103,15 @@ function getSymbolMarginSpec(
   referencePrice = 100,
   usdIdrRate?: number
 ): { contractSize: number; quoteConversion: (price: number) => number } {
-  const rawUpper = (symbolCode || 'XAUUSD').replace(/^bq_/i, '').toUpperCase();
+  const rawUpper = (symbolCode || 'XAUUSD').replace(/^bq_broker_/i, '').replace(/^bq_/i, '').toUpperCase();
+  const brokerSpec = getActiveBrokerSymbolSpec(symbolCode) || getActiveBrokerSymbolSpec(rawUpper);
+  if (brokerSpec && typeof brokerSpec.contractSize === 'number' && brokerSpec.contractSize > 0) {
+    const marginCur = (brokerSpec.currencyMargin || brokerSpec.currencyBase || 'USD').toUpperCase();
+    return {
+      contractSize: brokerSpec.contractSize,
+      quoteConversion: () => getCurrencyUsdRatePure(marginCur, usdIdrRate),
+    };
+  }
   const code = resolveCanonicalSymbolCode(rawUpper) || rawUpper;
   const symMeta = findSymbolById(`bq_${code}`) || findCanonicalSymbolForBroker(rawUpper);
 
@@ -201,8 +209,6 @@ function getSymbolMarginSpec(
     return { contractSize, quoteConversion: () => getCurrencyUsdRatePure(q, usdIdrRate) };
   }
 
-  // Ensure pip info import remains consistent for callers if extended later
-  void getSymbolPipInfo;
   const cleanFx = code.slice(0, 6);
   const base = cleanFx.slice(0, 3);
   const quote = cleanFx.slice(3, 6) || 'USD';

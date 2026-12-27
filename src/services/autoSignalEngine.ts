@@ -36,7 +36,12 @@ import {
   parseTimeframeToSeconds,
   registerHtfCacheForMap,
 } from './smcMtfEngine';
-import { getSymbolPipInfo } from '../utils/formatters';
+import {
+  deriveBrokerPipSize,
+  deriveBrokerPointSize,
+  getActiveBrokerSymbolSpec,
+  getBrokerUnitInfo,
+} from '../utils/brokerUnitMath';
 import { getTimeframeBucket } from '../utils/cache';
 import {
   evaluateInstitutionalEntryGuard,
@@ -925,11 +930,18 @@ export function getPipMultiplier(
   symbolCode: string,
   decimals: number,
   explicitPipSize?: number,
-  category?: string,
-  referencePrice?: number
+  _category?: string,
+  _referencePrice?: number
 ): number {
-  if (explicitPipSize && explicitPipSize > 0) return explicitPipSize;
-  return getSymbolPipInfo(decimals, symbolCode, category, referencePrice).pipSize;
+  const activeSpec = getActiveBrokerSymbolSpec(symbolCode);
+  if (activeSpec) {
+    const unit = getBrokerUnitInfo(activeSpec);
+    if (unit.pipSize > 0) return unit.pipSize;
+  }
+  if (typeof explicitPipSize === 'number' && Number.isFinite(explicitPipSize) && explicitPipSize > 0) {
+    return explicitPipSize;
+  }
+  return deriveBrokerPipSize(decimals);
 }
 
 export function computePricePips(
@@ -3142,28 +3154,30 @@ export function computeAdaptiveBrokerSlippagePoints(
   brokerSym?: {
     symbol?: string;
     digits?: number;
+    point?: number;
+    tickSize?: number;
     pipSize?: number;
     spread?: number;
   } | null,
   fallbackSymbolCode?: string
 ): number {
   const rawSym = String(brokerSym?.symbol || fallbackSymbolCode || '').trim();
-  const hasDigits =
-    typeof brokerSym?.digits === 'number' &&
-    Number.isFinite(brokerSym.digits) &&
-    brokerSym.digits >= 0 &&
-    brokerSym.digits <= 8;
-  const digits = hasDigits ? Math.round(brokerSym!.digits!) : /jpy/i.test(rawSym) ? 3 : 5;
-  const point = Math.pow(10, -digits);
-  const pipSize =
-    typeof brokerSym?.pipSize === 'number' && Number.isFinite(brokerSym.pipSize) && brokerSym.pipSize > 0
-      ? brokerSym.pipSize
-      : getPipMultiplier(rawSym, digits, undefined, undefined, undefined);
-  const pointsPerPip =
-    point > 0 && pipSize > 0 ? Math.max(1, Math.round(pipSize / point)) : digits === 5 || digits === 3 ? 10 : 1;
+  const activeSpec = getActiveBrokerSymbolSpec(rawSym);
+  const effectiveSpec = brokerSym || activeSpec;
+  const unit = getBrokerUnitInfo(effectiveSpec);
+  const digits =
+    typeof effectiveSpec?.digits === 'number' &&
+    Number.isFinite(effectiveSpec.digits) &&
+    effectiveSpec.digits >= 0 &&
+    effectiveSpec.digits <= 10
+      ? Math.round(effectiveSpec.digits)
+      : unit.digits;
+  const point = deriveBrokerPointSize(digits, effectiveSpec?.point);
+  const pipSize = deriveBrokerPipSize(digits, point, effectiveSpec?.tickSize);
+  const pointsPerPip = point > 0 && pipSize > 0 ? Math.max(1, Math.round(pipSize / point)) : unit.pointsPerPip;
   const spreadPoints =
-    typeof brokerSym?.spread === 'number' && Number.isFinite(brokerSym.spread) && brokerSym.spread > 0
-      ? Math.round(brokerSym.spread)
+    typeof effectiveSpec?.spread === 'number' && Number.isFinite(effectiveSpec.spread) && effectiveSpec.spread > 0
+      ? Math.round(effectiveSpec.spread)
       : 0;
   const baseTolerance = Math.max(pointsPerPip * 3, Math.round(spreadPoints * 1.5), 15);
   return Math.max(10, Math.min(500, baseTolerance));

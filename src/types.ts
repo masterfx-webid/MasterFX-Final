@@ -33,6 +33,13 @@ export interface SymbolInfo {
   nameId: string; // Indonesian asset display name
   category: AssetCategory;
   decimals: number;
+  point?: number;
+  tickSize?: number;
+  tickValue?: number;
+  tickValueProfit?: number;
+  tickValueLoss?: number;
+  stopsLevel?: number;
+  freezeLevel?: number;
   pipSize?: number;
   description?: string;
   badge?: string;
@@ -50,8 +57,11 @@ export interface SymbolInfo {
   maxVolume?: number;
   volumeStep?: number;
   spread?: number;
+  currencyBase?: string;
   currencyProfit?: string;
+  currencyMargin?: string;
   tradeAllowed?: boolean;
+  specsVersion?: number;
 }
 
 export type TimeframeCategory = 'all' | 'minutes' | 'hours_days';
@@ -2446,17 +2456,26 @@ export interface JournalBrokerSymbol {
   description?: string;
   digits: number;
   point?: number;
+  tickSize?: number;
+  tickValue?: number;
+  tickValueProfit?: number;
+  tickValueLoss?: number;
+  stopsLevel?: number;
+  freezeLevel?: number;
   pipSize?: number;
   contractSize?: number;
   minVolume?: number;
   maxVolume?: number;
   volumeStep?: number;
   tradeAllowed?: boolean;
+  currencyBase?: string;
   currencyProfit?: string;
+  currencyMargin?: string;
   spread?: number;
   groupName?: string;
   bid?: number;
   ask?: number;
+  specsVersion?: number;
 }
 
 export interface JournalQuote {
