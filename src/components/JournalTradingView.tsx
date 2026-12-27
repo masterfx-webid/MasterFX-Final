@@ -77,14 +77,51 @@ export function getBestServerHost(accessArr: string[] = []): string {
   return publicOne || accessArr[0];
 }
 
+function parseTradeDate(rawTime?: string | number | null): Date | null {
+  if (rawTime === undefined || rawTime === null || rawTime === '') return null;
+  if (typeof rawTime === 'number') {
+    if (!Number.isFinite(rawTime) || rawTime <= 0) return null;
+    const ms = rawTime > 1e11 ? rawTime : rawTime * 1000;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const trimmed = String(rawTime).trim();
+  if (!trimmed || trimmed.startsWith('0001-01-01') || trimmed.startsWith('1970-01-01')) {
+    return null;
+  }
+  if (/^\d{9,13}$/.test(trimmed)) {
+    const n = Number(trimmed);
+    const ms = n > 1e11 ? n : n * 1000;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  // Normalize MT4/MT5 dot dates ("2026.12.27 15:30:00" -> "2026-12-27T15:30:00")
+  const normalized = /^\d{4}\.\d{2}\.\d{2}/.test(trimmed)
+    ? trimmed.replace(/^(\d{4})\.(\d{2})\.(\d{2})/, '$1-$2-$3').replace(' ', 'T')
+    : trimmed.includes(' ') && !trimmed.includes('T')
+      ? trimmed.replace(' ', 'T')
+      : trimmed;
+  const d = new Date(normalized);
+  if (!isNaN(d.getTime())) return d;
+  return null;
+}
+
+function toLocalDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function extractTradeDateKey(rawTime?: string): string {
+  const d = parseTradeDate(rawTime);
+  if (d) {
+    return toLocalDateKey(d);
+  }
   if (!rawTime) return '';
   const trimmed = String(rawTime).trim();
   const match = trimmed.match(/^(\d{4})[-./](\d{2})[-./](\d{2})/);
-  if (match) {
-    return `${match[1]}-${match[2]}-${match[3]}`;
-  }
-  return trimmed.split(/[T ]/)[0] || '';
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : '';
 }
 
 interface JournalTradingViewProps {
@@ -453,28 +490,46 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
     let list = [...closedTrades];
     const now = new Date();
 
-    // 1. Period filter
+    // 1. Period filter — strictly aligned to user's local timezone calendar boundaries
+    // (fixes UTC date leakage where yesterday's trades appeared in "Hari Ini")
     if (periodFilter === 'today') {
-      const y = now.getFullYear();
-      const m = String(now.getMonth() + 1).padStart(2, '0');
-      const day = String(now.getDate()).padStart(2, '0');
-      const localTodayStr = `${y}-${m}-${day}`;
-      const utcTodayStr = now.toISOString().split('T')[0];
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+      const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
       list = list.filter((t) => {
-        const d = extractTradeDateKey(t.closeTime || t.openTime);
-        return d === localTodayStr || d === utcTodayStr;
+        const d = parseTradeDate(t.closeTime || t.openTime);
+        return d !== null && d >= startOfToday && d <= endOfToday;
       });
     } else if (periodFilter === 'week') {
-      const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      // Calendar week starting Monday 00:00:00 through Sunday 23:59:59 (matches Journal Calendar)
+      const daysSinceMonday = (now.getDay() + 6) % 7;
+      const startOfWeek = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() - daysSinceMonday,
+        0,
+        0,
+        0,
+        0
+      );
+      const endOfWeek = new Date(
+        startOfWeek.getFullYear(),
+        startOfWeek.getMonth(),
+        startOfWeek.getDate() + 6,
+        23,
+        59,
+        59,
+        999
+      );
       list = list.filter((t) => {
-        const d = new Date(t.closeTime || t.openTime);
-        return !isNaN(d.getTime()) && d >= oneWeekAgo;
+        const d = parseTradeDate(t.closeTime || t.openTime);
+        return d !== null && d >= startOfWeek && d <= endOfWeek;
       });
     } else if (periodFilter === 'month') {
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+      const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
       list = list.filter((t) => {
-        const d = new Date(t.closeTime || t.openTime);
-        return !isNaN(d.getTime()) && d >= startOfMonth;
+        const d = parseTradeDate(t.closeTime || t.openTime);
+        return d !== null && d >= startOfMonth && d <= endOfMonth;
       });
     }
 
@@ -1800,7 +1855,10 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                   {t.closePrice.toFixed(4)}
                                 </td>
                                 <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
-                                  {t.closeTime ? new Date(t.closeTime).toLocaleTimeString() : '-'}
+                                  {(() => {
+                                    const dt = parseTradeDate(t.closeTime);
+                                    return dt ? dt.toLocaleTimeString('id-ID') : '-';
+                                  })()}
                                 </td>
                                 <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                                   {fmtMoney(t.commission)}
@@ -2077,10 +2135,16 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                 {t.closePrice.toFixed(4)}
                               </td>
                               <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
-                                {t.openTime ? new Date(t.openTime).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'}
+                                {(() => {
+                                  const dt = parseTradeDate(t.openTime);
+                                  return dt ? dt.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-';
+                                })()}
                               </td>
                               <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
-                                {t.closeTime ? new Date(t.closeTime).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'}
+                                {(() => {
+                                  const dt = parseTradeDate(t.closeTime);
+                                  return dt ? dt.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-';
+                                })()}
                               </td>
                               <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                                 {fmtMoney(t.commission)}

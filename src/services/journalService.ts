@@ -3878,9 +3878,24 @@ class JournalService {
     if (!list || list.length === 0) return [];
     const map = new Map<string, { tradeCount: number; netPnl: number; winCount: number; lossCount: number }>();
     list.forEach((t) => {
-      const rawDate = (t.closeTime || t.openTime || '').trim();
-      const match = rawDate.match(/^(\d{4})[-./](\d{2})[-./](\d{2})/);
-      const d = match ? `${match[1]}-${match[2]}-${match[3]}` : rawDate.split(/[T ]/)[0];
+      const rawDate = String(t.closeTime || t.openTime || '').trim();
+      if (!rawDate || rawDate.startsWith('0001-01-01') || rawDate.startsWith('1970-01-01')) return;
+      const normalized = /^\d{4}\.\d{2}\.\d{2}/.test(rawDate)
+        ? rawDate.replace(/^(\d{4})\.(\d{2})\.(\d{2})/, '$1-$2-$3').replace(' ', 'T')
+        : rawDate.includes(' ') && !rawDate.includes('T')
+          ? rawDate.replace(' ', 'T')
+          : rawDate;
+      const parsed = new Date(normalized);
+      let d = '';
+      if (!isNaN(parsed.getTime())) {
+        const y = parsed.getFullYear();
+        const m = String(parsed.getMonth() + 1).padStart(2, '0');
+        const day = String(parsed.getDate()).padStart(2, '0');
+        d = `${y}-${m}-${day}`;
+      } else {
+        const match = rawDate.match(/^(\d{4})[-./](\d{2})[-./](\d{2})/);
+        d = match ? `${match[1]}-${match[2]}-${match[3]}` : '';
+      }
       if (!d) return;
       const curr = map.get(d) || { tradeCount: 0, netPnl: 0, winCount: 0, lossCount: 0 };
       curr.tradeCount++;
