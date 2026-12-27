@@ -205,25 +205,26 @@
 
 .signal-arrow-bob-up {
   animation: signal-arrow-bob-up 2.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-  backface-visibility: hidden;
+  animation-play-state: running;
   will-change: transform;
 }
 
 .signal-arrow-bob-down {
   animation: signal-arrow-bob-down 2.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-  backface-visibility: hidden;
+  animation-play-state: running;
   will-change: transform;
 }
 
 @keyframes signal-loading-arrow-spin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
+  from { transform: translateZ(0) rotate(0deg); }
+  to { transform: translateZ(0) rotate(360deg); }
 }
 
-.signal-loading-arrow-spin {
+.signal-loading-arrow-spin,
+.mfx-gpu-spin {
   animation: signal-loading-arrow-spin 1.8s linear infinite;
-  transform-origin: center center;
-  backface-visibility: hidden;
+  animation-play-state: running;
+  transform-origin: 50% 50%;
   will-change: transform;
 }
 
@@ -243,13 +244,13 @@
 
 .signal-wind-down {
   animation: signal-wind-down 1.45s linear infinite;
-  backface-visibility: hidden;
+  animation-play-state: running;
   will-change: transform, opacity;
 }
 
 .signal-wind-up {
   animation: signal-wind-up 1.45s linear infinite;
-  backface-visibility: hidden;
+  animation-play-state: running;
   will-change: transform, opacity;
 }
 

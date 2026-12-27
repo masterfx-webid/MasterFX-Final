@@ -414,6 +414,7 @@ const TaperedOrbitalRing: React.FC<{
     () => buildTaperedOrbitalSlices(radius, maxThickness, resolvedTone),
     [radius, maxThickness, resolvedTone]
   );
+  if (paused) return null;
   const trackStroke = resolvedTone === 'orange' ? '#ea580c' : '#089981';
   const headFill = resolvedTone === 'orange' ? '#fb923c' : '#34d399';
   const coreFill = resolvedTone === 'orange' ? '#ffedd5' : '#ecfdf5';
@@ -424,7 +425,7 @@ const TaperedOrbitalRing: React.FC<{
       className={`pointer-events-none absolute inset-0 w-full h-full ${className}`}
     >
       {/* Subtle static orbital track */}
-      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full">
+      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full block">
         <circle
           cx="50"
           cy="50"
@@ -435,21 +436,19 @@ const TaperedOrbitalRing: React.FC<{
           strokeOpacity="0.18"
         />
       </svg>
-      {/* Rotating tapered comet ring: thick rounded leading head -> razor-thin tail */}
-      <svg
-        viewBox="0 0 100 100"
-        className="absolute inset-0 w-full h-full animate-spin will-change-transform"
-        style={{
-          animationDuration: `${durationSec}s`,
-          animationPlayState: paused ? 'paused' : 'running',
-        }}
+      {/* Rotate a pure HTML div wrapper (not inline SVG) so Android WebView GPU compositor never stalls */}
+      <div
+        className="absolute inset-0 w-full h-full mfx-gpu-spin"
+        style={{ animationDuration: `${durationSec}s` }}
       >
-        {slices.map((s, idx) => (
-          <path key={idx} d={s.d} fill={s.fill} fillOpacity={s.opacity} />
-        ))}
-        <circle cx={headX} cy={headY} r={headRadius} fill={headFill} />
-        <circle cx={headX} cy={headY} r={headRadius * 0.45} fill={coreFill} fillOpacity="0.92" />
-      </svg>
+        <svg viewBox="0 0 100 100" className="w-full h-full block">
+          {slices.map((s, idx) => (
+            <path key={idx} d={s.d} fill={s.fill} fillOpacity={s.opacity} />
+          ))}
+          <circle cx={headX} cy={headY} r={headRadius} fill={headFill} />
+          <circle cx={headX} cy={headY} r={headRadius * 0.45} fill={coreFill} fillOpacity="0.92" />
+        </svg>
+      </div>
     </div>
   );
 };
@@ -6520,11 +6519,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 aria-label="Pindai Ulang"
                 className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer bg-transparent text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
               >
-                <RefreshCw
-                  className={`w-4 h-4 ${
-                    isTargetSignalsLoading ? 'text-[#ea580c] dark:text-[#fb923c]' : ''
+                <span
+                  className={`inline-flex items-center justify-center ${
+                    isTargetSignalsLoading ? 'mfx-gpu-spin text-[#ea580c] dark:text-[#fb923c]' : ''
                   }`}
-                />
+                  style={isTargetSignalsLoading ? { animationDuration: '1s' } : undefined}
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </span>
               </button>
             </div>
           </div>
@@ -6580,13 +6582,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 aria-label="Pindai Ulang"
                 className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading || isLoadingHistoryCoverage ? 'mfx-btn-skeleton !opacity-95' : ''}`}
               >
-                <RefreshCw
-                  className={`w-4 h-4 ${
+                <span
+                  className={`inline-flex items-center justify-center ${
                     isTargetSignalsLoading || isLoadingHistoryCoverage
-                      ? 'animate-spin text-[#ea580c] dark:text-[#fb923c]'
+                      ? 'mfx-gpu-spin text-[#ea580c] dark:text-[#fb923c]'
                       : ''
                   }`}
-                />
+                  style={isTargetSignalsLoading || isLoadingHistoryCoverage ? { animationDuration: '1s' } : undefined}
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </span>
               </button>
             </div>
           </div>
@@ -6627,13 +6632,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               aria-label="Sinkron Ulang Data"
               className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isTargetSignalsLoading || isLoadingHistoryCoverage ? 'mfx-btn-skeleton !opacity-95' : ''}`}
             >
-              <RefreshCw
-                className={`w-4 h-4 ${
+              <span
+                className={`inline-flex items-center justify-center ${
                   isTargetSignalsLoading || isLoadingHistoryCoverage
-                    ? 'animate-spin text-[#ea580c] dark:text-[#fb923c]'
+                    ? 'mfx-gpu-spin text-[#ea580c] dark:text-[#fb923c]'
                     : ''
                 }`}
-              />
+                style={isTargetSignalsLoading || isLoadingHistoryCoverage ? { animationDuration: '1s' } : undefined}
+              >
+                <RefreshCw className="w-4 h-4" />
+              </span>
             </button>
           </div>
         </header>
@@ -7466,49 +7474,53 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   {/* Top gradient accent bar */}
                   <div className="h-[2px] w-full bg-gradient-to-r from-[#ea580c]/20 via-[#ea580c] to-[#ea580c]/20" />
 
-                  {/* Large Transparent Rotating Loading Arrow Watermark */}
+                  {/* Large Transparent Rotating Loading Arrow Watermark (rotated on div wrapper for 60fps Android WebView) */}
                   <div
                     aria-hidden="true"
                     className="pointer-events-none select-none absolute right-5 sm:right-9 top-11 bottom-2 w-[96px] sm:w-[116px] flex items-center justify-center z-0"
                   >
-                    <svg
-                      viewBox="0 0 120 120"
-                      className={`w-[92px] h-[92px] sm:w-[110px] sm:h-[110px] overflow-visible ${
-                        activeStrategyCount > 0
+                    <div
+                      className={`w-[92px] h-[92px] sm:w-[110px] sm:h-[110px] flex items-center justify-center ${
+                        activeStrategyCount > 0 && isActive
                           ? 'signal-loading-arrow-spin'
                           : 'opacity-45'
                       }`}
-                      preserveAspectRatio="xMidYMid meet"
                     >
-                      <defs>
-                        <linearGradient
-                          id="signalHeroLoadingArrowGrad"
-                          x1="28"
-                          y1="92"
-                          x2="96"
-                          y2="82"
-                          gradientUnits="userSpaceOnUse"
-                        >
-                          <stop offset="0%" stopColor="#ea580c" stopOpacity="0.03" />
-                          <stop offset="48%" stopColor="#ea580c" stopOpacity="0.16" />
-                          <stop offset="100%" stopColor="#ea580c" stopOpacity="0.30" />
-                        </linearGradient>
-                      </defs>
-                      <circle
-                        cx="60"
-                        cy="60"
-                        r="53"
-                        fill="none"
-                        stroke="#ea580c"
-                        strokeOpacity="0.10"
-                        strokeWidth="1"
-                        strokeDasharray="5 7"
-                      />
-                      <path
-                        d="M 40.2 79.8 L 28.9 91.1 A 44 44 0 1 1 99.88 78.60 L 109.5 83.2 L 76.5 92.5 L 75.5 67.2 L 85.38 71.83 A 28 28 0 1 0 40.2 79.8 Z"
-                        fill="url(#signalHeroLoadingArrowGrad)"
-                      />
-                    </svg>
+                      <svg
+                        viewBox="0 0 120 120"
+                        className="w-full h-full block"
+                        preserveAspectRatio="xMidYMid meet"
+                      >
+                        <defs>
+                          <linearGradient
+                            id="signalHeroLoadingArrowGrad"
+                            x1="28"
+                            y1="92"
+                            x2="96"
+                            y2="82"
+                            gradientUnits="userSpaceOnUse"
+                          >
+                            <stop offset="0%" stopColor="#ea580c" stopOpacity="0.03" />
+                            <stop offset="48%" stopColor="#ea580c" stopOpacity="0.16" />
+                            <stop offset="100%" stopColor="#ea580c" stopOpacity="0.30" />
+                          </linearGradient>
+                        </defs>
+                        <circle
+                          cx="60"
+                          cy="60"
+                          r="53"
+                          fill="none"
+                          stroke="#ea580c"
+                          strokeOpacity="0.10"
+                          strokeWidth="1"
+                          strokeDasharray="5 7"
+                        />
+                        <path
+                          d="M 40.2 79.8 L 28.9 91.1 A 44 44 0 1 1 99.88 78.60 L 109.5 83.2 L 76.5 92.5 L 75.5 67.2 L 85.38 71.83 A 28 28 0 1 0 40.2 79.8 Z"
+                          fill="url(#signalHeroLoadingArrowGrad)"
+                        />
+                      </svg>
+                    </div>
                   </div>
 
                   {(() => {
