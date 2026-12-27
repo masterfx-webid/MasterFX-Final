@@ -685,14 +685,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           if (!Number.isFinite(n) || n <= 0) {
             return DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG.beTriggerPct ?? 20;
           }
-          return Math.max(5, Math.min(95, Math.round(n)));
+          return Math.max(1, Math.round(n));
         };
         const parseOffsetOnUnmount = (raw: string): number => {
           const cleaned = raw.trim().replace(',', '.');
           if (!cleaned) return 0;
           const n = Number(cleaned);
           if (!Number.isFinite(n) || n <= 0) return 0;
-          return Math.min(500, Math.round(n * 10) / 10);
+          return Math.round(n * 10) / 10;
         };
         const targetInd = slTpCommitTargetIndRef.current || editingIndicatorRef.current;
         const latestDrafts = draftsRef.current;
@@ -3075,7 +3075,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     if (!cleaned) return fallbackPct;
     const parsed = Number(cleaned);
     if (!Number.isFinite(parsed) || parsed <= 0) return fallbackPct;
-    return Math.max(5, Math.min(95, Math.round(parsed)));
+    return Math.max(1, Math.round(parsed));
   };
 
   const parseOffsetDraft = (raw: string): number => {
@@ -3083,7 +3083,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     if (!cleaned) return 0;
     const parsed = Number(cleaned);
     if (!Number.isFinite(parsed) || parsed <= 0) return 0;
-    return Math.min(500, Math.round(parsed * 10) / 10);
+    return Math.round(parsed * 10) / 10;
   };
 
   type SlTpDraftField = 'sl' | 'tp1' | 'tp2' | 'tp3' | 'bePct' | 'beTrigPips' | 'beOffset';
@@ -3760,7 +3760,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             ? 'TP Hit'
                             : '1:1'
                         : beMode === 'tp_pct'
-                          ? '5–95%'
+                          ? '% TP1'
                           : 'Min Pips'}
                     </span>
                   </div>

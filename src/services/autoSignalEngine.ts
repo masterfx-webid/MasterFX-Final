@@ -986,14 +986,15 @@ export function normalizeBeTriggerPct(value?: number | null): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     return null;
   }
-  return Math.max(5, Math.min(95, Math.round(value)));
+  const rounded = Math.round(value);
+  return rounded >= 1 ? rounded : 1;
 }
 
 export function normalizeBeOffsetPips(value?: number | null): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     return 0;
   }
-  return Math.min(500, Math.round(value * 10) / 10);
+  return Math.round(value * 10) / 10;
 }
 
 export type SlTpSymbolRef =

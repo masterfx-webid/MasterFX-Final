@@ -649,9 +649,11 @@ class AutoSignalService {
       scannedMinTimeSec?: number;
       indicatorConfig?: AutoSignalIndicatorSettings;
       isDeactivatedTf?: boolean;
+      historyOnlyMerge?: boolean;
     }
   ) {
     const activeIndCfg = options?.indicatorConfig ?? this.getIndicatorConfig();
+    const historyOnlyMerge = Boolean(options?.historyOnlyMerge);
     const activeConfigHash = computeAutoSignalConfigSnapshot({
       capturedAtSec: 0,
       timeframeSec: tfSec,
@@ -666,6 +668,10 @@ class AutoSignalService {
     const toRemove: string[] = [];
     this.signalsMap.forEach((sig, id) => {
       if (sig.symbolId !== symbolId || sig.timeframeSec !== tfSec || nextIds.has(id)) {
+        return;
+      }
+      // When enriching history alongside an authoritative VPS feed, never touch open/live VPS signals
+      if (historyOnlyMerge && !sig.isClosed) {
         return;
       }
       const isStaleOpen = !sig.isClosed;
@@ -684,7 +690,13 @@ class AutoSignalService {
       this.removeSignalById(id);
     }
     for (const rawSig of nextSignals) {
+      if (historyOnlyMerge && !rawSig.isClosed) {
+        continue;
+      }
       const existing = this.signalsMap.get(rawSig.id);
+      if (historyOnlyMerge && existing && !existing.isClosed) {
+        continue;
+      }
       const sig = mergePreservedSignalActivation(existing, rawSig);
       if (existing && existing.isClosed && !sig.isClosed) {
         const incomingHash = sig.configSnapshot?.configHash ?? activeConfigHash;
@@ -710,7 +722,9 @@ class AutoSignalService {
       }
       this.upsertSignal(sig, true);
     }
-    this.reconcileOpenOppositeSignals(symbolId);
+    if (!historyOnlyMerge) {
+      this.reconcileOpenOppositeSignals(symbolId);
+    }
   }
 
   private hasSignalChanged(prev: AutoSignalItem, next: AutoSignalItem): boolean {
@@ -2135,6 +2149,42 @@ class AutoSignalService {
     return false;
   }
 
+  private hasMatchingClosedHistoryForSymbol(
+    symbolId: string,
+    indCfg: AutoSignalIndicatorSettings = this.indicatorConfig,
+    symbolCode?: string
+  ): boolean {
+    const resolvedCode = symbolCode || this.resolveKnownSymbol(symbolId)?.code;
+    const enabledKeys = AUTO_SIGNAL_INDICATOR_KEYS.filter(
+      (k) =>
+        Boolean(indCfg[k]?.enabled) &&
+        doesStrategyTargetSymbol(getStrategySymbolId(indCfg, k), symbolId, resolvedCode)
+    );
+    if (enabledKeys.length === 0) return false;
+    const matchedKeys = new Set<AutoSignalIndicatorKey>();
+    for (const sig of this.signalsMap.values()) {
+      if (!sig.isClosed || sig.symbolId !== symbolId) continue;
+      if (isSignalMatchingUserConfig(sig, undefined, indCfg, { checkClosedConfig: true })) {
+        const sigInds =
+          Array.isArray(sig.indicators) && sig.indicators.length > 0
+            ? sig.indicators
+            : [sig.primaryIndicator];
+        for (const ind of sigInds) {
+          if (
+            indCfg[ind]?.enabled &&
+            doesStrategyTargetSymbol(getStrategySymbolId(indCfg, ind), symbolId, resolvedCode)
+          ) {
+            matchedKeys.add(ind);
+          }
+        }
+        if (matchedKeys.size >= enabledKeys.length) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   public setTradingMode(mode: 'backtest' | 'metatrader'): void {
     this.activeTradingMode = mode;
   }
@@ -2163,12 +2213,15 @@ class AutoSignalService {
     if (!this.isVpsAuthoritativeForSymbol(symbol)) {
       return true;
     }
-    if (this.hasMatchingSignalsForSymbol(symbol.id, indCfg, symbol.code)) {
-      return false;
+    // Always allow local Web Worker scan over downloaded candle history when VPS has not
+    // returned any matching signals OR only sent open/live signals with zero closed history.
+    if (!this.hasMatchingSignalsForSymbol(symbol.id, indCfg, symbol.code)) {
+      return true;
     }
-    // Always allow local Web Worker scan over real chart history when VPS has not
-    // returned any signals matching the active strategy for this symbol.
-    return true;
+    if (!this.hasMatchingClosedHistoryForSymbol(symbol.id, indCfg, symbol.code)) {
+      return true;
+    }
+    return false;
   }
 
   public applyVpsSignals(
@@ -2229,8 +2282,11 @@ class AutoSignalService {
           return;
         }
         const vpsReturnedSymbol = vpsSymbolIdsPresent.has(val.symbolId);
-        // Never wipe locally scanned history signals matching the user's active strategy
-        // when the VPS snapshot did not return any signals for that symbol.
+        // Never wipe valid closed historical signals matching the user's active strategy
+        // just because the VPS snapshot omitted older history or only pushed live open signals.
+        if (val.isClosed && matchesLocalCfg) {
+          return;
+        }
         if (!vpsReturnedSymbol && matchesLocalCfg) {
           return;
         }
@@ -2842,10 +2898,18 @@ class AutoSignalService {
           !sig.isClosed || activeScopeSet.size === 0 || activeScopeSet.has(sig.symbolId);
         if (!checkedKeys.has(key)) {
           checkedKeys.add(key);
-          let cached =
-            this.getCandleMemEntry(key)?.candles ||
-            loadCandlesCache(sig.symbolId, sig.timeframeSec) ||
-            (await loadCandlesCacheAsync(sig.symbolId, sig.timeframeSec));
+          let cached = this.getCandleMemEntry(key)?.candles || null;
+          if (!cached || cached.length <= 400) {
+            const syncMem = loadCandlesCache(sig.symbolId, sig.timeframeSec);
+            const idbCached =
+              syncMem && syncMem.length > 400
+                ? syncMem
+                : await loadCandlesCacheAsync(sig.symbolId, sig.timeframeSec);
+            cached =
+              idbCached && idbCached.length > (syncMem?.length || 0)
+                ? idbCached
+                : syncMem || cached;
+          }
           if (changeVer !== this.rrChangeVersion) return;
           if (
             shouldBackfillFromNetwork &&
@@ -2870,10 +2934,18 @@ class AutoSignalService {
         if (ltfSec && !checkedLtfKeys.has(key)) {
           checkedLtfKeys.add(key);
           const ltfCacheKey = `${sig.symbolId}_${ltfSec}`;
-          let ltfCached =
-            this.getCandleMemEntry(ltfCacheKey)?.candles ||
-            loadCandlesCache(sig.symbolId, ltfSec) ||
-            (await loadCandlesCacheAsync(sig.symbolId, ltfSec));
+          let ltfCached = this.getCandleMemEntry(ltfCacheKey)?.candles || null;
+          if (!ltfCached || ltfCached.length <= 400) {
+            const syncLtf = loadCandlesCache(sig.symbolId, ltfSec);
+            const idbLtf =
+              syncLtf && syncLtf.length > 400
+                ? syncLtf
+                : await loadCandlesCacheAsync(sig.symbolId, ltfSec);
+            ltfCached =
+              idbLtf && idbLtf.length > (syncLtf?.length || 0)
+                ? idbLtf
+                : syncLtf || ltfCached;
+          }
           if (changeVer !== this.rrChangeVersion) return;
           if (shouldBackfillFromNetwork && (!ltfCached || ltfCached.length === 0) && symObj) {
             const loadedLtf = await this.fetchCandlesForTimeframeIsolated(symObj, ltfSec, false);
@@ -3257,9 +3329,14 @@ class AutoSignalService {
           }
         }
 
-        // Load existing fast memCache / IndexedDB cache first
+        // Load existing fast memCache / deep IndexedDB cache first (never stop at a compact localStorage slice!)
         const syncMem = loadCandlesCache(symbol.id, timeframeSec);
-        const rawCached = syncMem && syncMem.length >= 60 ? syncMem : await loadCandlesCacheAsync(symbol.id, timeframeSec);
+        const idbCached =
+          syncMem && syncMem.length > 400
+            ? null
+            : await loadCandlesCacheAsync(symbol.id, timeframeSec);
+        const rawCached =
+          idbCached && idbCached.length > (syncMem?.length || 0) ? idbCached : syncMem;
         const cached =
           rawCached && rawCached.length >= 60 && isCandlesMatchingGranularity(rawCached, timeframeSec)
             ? rawCached
@@ -3503,6 +3580,7 @@ class AutoSignalService {
       keepScanningFlag?: boolean;
       watchlistRunId?: number;
       isMultiPair?: boolean;
+      allowLocalHistoryScan?: boolean;
     }
   ): Promise<AutoSignalItem[]> {
     const forceRefresh = Boolean(options?.forceRefresh);
@@ -3513,21 +3591,28 @@ class AutoSignalService {
     const isWatchlistCancelled = () =>
       expectedWatchlistRunId !== undefined && expectedWatchlistRunId !== this.watchlistRunId;
 
-    // Avoid double browser/VPS signal scanning while VPS is authoritative AND already supplying/synced for this symbol
-    if (this.isVpsAuthoritativeForSymbol(symbol)) {
+    // Avoid double browser/VPS live scanning while VPS is authoritative AND already supplying/synced,
+    // while still allowing local history reconstruction over downloaded candle caches.
+    const isVpsAuth = this.isVpsAuthoritativeForSymbol(symbol);
+    const allowLocalHistoryScan = Boolean(options?.allowLocalHistoryScan);
+    if (isVpsAuth) {
       if (!isBackground || forceRefresh) {
         const sent = vpsStreamService.requestSignals();
         if (this.vpsSignalSyncHandler && (!sent || forceRefresh)) {
           void this.vpsSignalSyncHandler(forceRefresh);
         }
-        if (forceRefresh && (sent || this.vpsSignalSyncHandler)) {
+        if (forceRefresh && (sent || this.vpsSignalSyncHandler) && !allowLocalHistoryScan) {
           this.startVpsManualScanWait();
         }
       }
-      if (!this.shouldRunLocalFallbackScan(symbol)) {
+      if (!allowLocalHistoryScan && !this.shouldRunLocalFallbackScan(symbol)) {
         return this.getSortedSignals().filter((s) => s.symbolId === symbol.id);
       }
     }
+    const historyOnlyMerge =
+      isVpsAuth &&
+      (allowLocalHistoryScan ||
+        this.hasMatchingSignalsForSymbol(symbol.id, this.getIndicatorConfig(), symbol.code));
     const validTfs = timeframesSec.filter((t) => t >= 60);
     if (validTfs.length === 0) return [];
 
@@ -3691,12 +3776,14 @@ class AutoSignalService {
         }
 
         const isBrokerSym = this.isBrokerSymbol(symbol);
-        if (!tfCandles && tfSec !== 180 && tfSec !== 604800) {
+        if (!tfCandles && tfSec !== 604800) {
           const syncMem = loadCandlesCache(symbol.id, tfSec);
-          const cached =
-            syncMem && syncMem.length >= 60
-              ? syncMem
+          const idbCached =
+            syncMem && syncMem.length > 400
+              ? null
               : await loadCandlesCacheAsync(symbol.id, tfSec);
+          const cached =
+            idbCached && idbCached.length > (syncMem?.length || 0) ? idbCached : syncMem;
           if (isWatchlistCancelled()) {
             scanAbortedByConfigChange = true;
             return;
@@ -3706,10 +3793,12 @@ class AutoSignalService {
             cached &&
               cached.length >= minDeepThreshold &&
               isCandlesMatchingGranularity(cached, tfSec) &&
-              (this.isCacheFreshForTimeframe(cached, tfSec, nowSec) || (!isBackground && cached.length >= (isBrokerSym ? 120 : 500)))
+              (this.isCacheFreshForTimeframe(cached, tfSec, nowSec) ||
+                historyOnlyMerge ||
+                (!isBackground && cached.length >= (isBrokerSym ? 120 : 500)))
           );
 
-          if (!forceRefresh && isFreshOrReusable && cached) {
+          if ((!forceRefresh || (historyOnlyMerge && cached && cached.length >= minDeepThreshold)) && isFreshOrReusable && cached) {
             tfCandles = cached;
             this.setCandleMemEntry(pKey, cached);
           } else if (!isBrokerSym && this.getWorker() && !this.inflightFetches.has(pKey)) {
@@ -3824,6 +3913,7 @@ class AutoSignalService {
               this.replaceSignalsForSymbolTimeframe(symbol.id, tfSec, workerOut.signals, {
                 scannedMinTimeSec: workerOut.candles[0]?.time,
                 indicatorConfig: indicatorConfigSnapshot,
+                historyOnlyMerge,
               });
               collected.push(...workerOut.signals);
               this.setScanProgressEntry(pKey, {
@@ -4023,6 +4113,7 @@ class AutoSignalService {
           this.replaceSignalsForSymbolTimeframe(symbol.id, tfSec, signals, {
             scannedMinTimeSec: tfCandles[0]?.time,
             indicatorConfig: indicatorConfigSnapshot,
+            historyOnlyMerge,
           });
           collected.push(...signals);
         }
@@ -4681,6 +4772,7 @@ class AutoSignalService {
       await this.scanSymbolAcrossTimeframes(symbol, [timeframeSec], {
         forceRefresh: true,
         background: false,
+        allowLocalHistoryScan: true,
       });
     }
     emitState('');
@@ -5073,6 +5165,7 @@ class AutoSignalService {
               return !prevMeta || prevMeta.candleLen !== memLen || prevMeta.indicatorConfigKey !== expectedIndKey;
             }),
             background: false,
+            allowLocalHistoryScan: true,
           });
           // Re-sync per-timeframe matched signals count in scanProgress for this period window
           for (const tfSec of activeTfsForSym) {
