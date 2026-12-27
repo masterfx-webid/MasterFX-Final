@@ -1193,6 +1193,23 @@ class VpsAutoTradeService {
     return false;
   }
 
+  /**
+   * Protection filters (Auto Basket TP, News auto-close, Opposite close, Signal End close, BE/SL/TP sync)
+   * should only be delegated to the VPS when the worker build actually includes them and matches the
+   * user's latest strategy rules. Otherwise, the browser safely runs protection-only guards on verified
+   * robot positions without sending duplicate entry orders.
+   */
+  public isVpsActivelyHandlingProtections(): boolean {
+    if (!this.isVpsActivelyHandlingAutoTrade()) {
+      return false;
+    }
+    const workerVer = Number(this.status?.workerBuildVersion || 0);
+    if (!Number.isFinite(workerVer) || workerVer < EXPECTED_VPS_WORKER_BUILD_VERSION) {
+      return false;
+    }
+    return this.isStrategySyncedWithVps();
+  }
+
   public isHttpSignalsAuthorityLive(): boolean {
     return Boolean(
       this.reachableExternally &&
@@ -1304,6 +1321,9 @@ class VpsAutoTradeService {
   private attachReactiveSync() {
     mtAutoTradeService.setExternalAutoExecutorGuard(() =>
       this.isVpsActivelyHandlingAutoTrade()
+    );
+    mtAutoTradeService.setExternalProtectionExecutorGuard(() =>
+      this.isVpsActivelyHandlingProtections()
     );
 
     const initialPayload = this.buildSyncPayload();

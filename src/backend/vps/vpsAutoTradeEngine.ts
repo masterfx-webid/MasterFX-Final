@@ -30,9 +30,11 @@ import {
   isBotOrderComment,
   isBrokerAutoCloseCommentOnly,
   isBrokerTradeConsistentWithSignal,
+  isManualOrderComment,
   matchesBotOrderComment,
   parseBotOrderComment,
   parseTradeTimeSec,
+  resolveBotOpenTradeOwnership,
 } from '../../services/botOrderMatcher';
 import {
   evaluateInstitutionalEntryGuard,
@@ -226,6 +228,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
   private newsCloseCooldown = new Map<string, number>();
   private oppositeCloseCooldown = new Map<string, number>();
   private basketCloseCooldown = new Map<string, number>();
+  private lastBasketTargetSigByKey = new Map<string, string>();
   private economicEventsCache: { events: EconomicEvent[]; fetchedAtMs: number } = {
     events: [],
     fetchedAtMs: 0,
@@ -2492,9 +2495,26 @@ export class VpsAutoTradeEngine extends EventEmitter {
 
     const userState = this.storage.getUserState(uid);
     if (!userState.autoTradeConfig.enabled) return;
-    const hasOpenTracked =
-      userState.records.some((r) => r.status === 'ordered' && r.ticket !== undefined) ||
-      rt.mtOpenTrades.some((t) => isBotOrderComment(t.comment));
+    const manualTickets = new Set<string>();
+    let hasOpenTracked = false;
+    for (const r of userState.records) {
+      if (r.ticket === undefined) continue;
+      if (r.manual === true || isManualOrderComment(r.comment)) {
+        manualTickets.add(String(r.ticket));
+        continue;
+      }
+      if (r.status === 'ordered') {
+        hasOpenTracked = true;
+      }
+    }
+    if (!hasOpenTracked) {
+      hasOpenTracked = rt.mtOpenTrades.some(
+        (t) =>
+          !manualTickets.has(String(t.ticket)) &&
+          !isManualOrderComment(t.comment) &&
+          isBotOrderComment(t.comment)
+      );
+    }
     if (!hasOpenTracked) return;
 
     this.lastTickSyncAtByUser.set(uid, nowMs);
@@ -2805,11 +2825,29 @@ export class VpsAutoTradeEngine extends EventEmitter {
       }
     };
 
+    const manualTickets = new Set<string>();
+    const activeAcc = String(userState.mtCredentials?.accountNumber || '').trim();
+    const activePlat = String(userState.mtCredentials?.platform || '').trim().toLowerCase();
     for (const rec of [...userState.records]) {
-      if (rec.status !== 'ordered' || rec.ticket === undefined) continue;
+      if (rec.ticket === undefined) continue;
+      const recAcc = String(rec.accountNumber || '').trim();
+      if (activeAcc && recAcc && recAcc !== activeAcc) continue;
+      const recPlat = String(rec.platform || '').trim().toLowerCase();
+      if (activePlat && recPlat && recPlat !== activePlat) continue;
       const ticketKey = String(rec.ticket);
+      if (rec.manual === true || isManualOrderComment(rec.comment)) {
+        manualTickets.add(ticketKey);
+        handledTickets.add(ticketKey);
+        continue;
+      }
+      if (rec.status !== 'ordered') continue;
       const openTrade = openByTicket.get(ticketKey);
       if (!openTrade) continue;
+      if (isManualOrderComment(openTrade.comment)) {
+        manualTickets.add(ticketKey);
+        handledTickets.add(ticketKey);
+        continue;
+      }
       const sig = byId.get(rec.signalId);
       if (!sig) continue;
       await syncCandidate(rec, openTrade, sig);
@@ -2817,9 +2855,9 @@ export class VpsAutoTradeEngine extends EventEmitter {
 
     for (const openTrade of rt.mtOpenTrades) {
       const ticketKey = String(openTrade.ticket);
-      if (handledTickets.has(ticketKey)) continue;
+      if (handledTickets.has(ticketKey) || manualTickets.has(ticketKey)) continue;
       const comment = String(openTrade.comment || '');
-      if (!isBotOrderComment(comment)) continue;
+      if (isManualOrderComment(comment) || !isBotOrderComment(comment)) continue;
       const matchedSig = allSignals.find(
         (s) =>
           !s.isClosed &&
@@ -2835,52 +2873,21 @@ export class VpsAutoTradeEngine extends EventEmitter {
   private resolveOpenTradeOwnership(
     openTrade: MtOpenTradeSnapshot,
     records: MtAutoTradeRecord[],
-    signalsById: Map<string, AutoSignalItem>
+    signalsById: Map<string, AutoSignalItem>,
+    accountNumber?: string | null,
+    platform?: string | null
   ): {
     indicatorKey: AutoSignalIndicatorKey;
     record: MtAutoTradeRecord | null;
     signal?: AutoSignalItem;
   } | null {
-    const ticketKey = String(openTrade.ticket);
-    let matchedRec: MtAutoTradeRecord | null = null;
-    for (const rec of records) {
-      if (rec.ticket === undefined || String(rec.ticket) !== ticketKey) continue;
-      if (rec.manual) return null;
-      if (rec.status === 'ordered' || !matchedRec) {
-        matchedRec = rec;
-      }
-    }
-
-    const comment = String(openTrade.comment || matchedRec?.comment || '');
-    const parsedComment = parseBotOrderComment(comment);
-    if (!matchedRec && !isBotOrderComment(comment)) {
-      return null;
-    }
-
-    let matchedSig = matchedRec ? signalsById.get(matchedRec.signalId) : undefined;
-    if (!matchedSig && isBotOrderComment(comment)) {
-      for (const s of signalsById.values()) {
-        if (
-          matchesBotOrderComment(comment, s) &&
-          isBrokerTradeConsistentWithSignal(openTrade as JournalTrade, s, matchedRec ?? undefined)
-        ) {
-          matchedSig = s;
-          break;
-        }
-      }
-    }
-
-    const indicatorKey =
-      matchedSig?.primaryIndicator ||
-      matchedRec?.primaryIndicator ||
-      parsedComment?.indicatorKey;
-    if (!indicatorKey) return null;
-
-    return {
-      indicatorKey,
-      record: matchedRec,
-      signal: matchedSig,
-    };
+    return resolveBotOpenTradeOwnership({
+      openTrade,
+      records,
+      signalsById,
+      accountNumber,
+      platform,
+    });
   }
 
   private async reconcileOppositeOpenTrades(
@@ -2905,7 +2912,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
 
     for (const openTrade of [...rt.mtOpenTrades]) {
       const ticketKey = String(openTrade.ticket);
-      const ownership = this.resolveOpenTradeOwnership(openTrade, userState.records, signalsById);
+      const ownership = this.resolveOpenTradeOwnership(
+        openTrade,
+        userState.records,
+        signalsById,
+        userState.mtCredentials?.accountNumber,
+        userState.mtCredentials?.platform
+      );
       if (!ownership) continue;
 
       const stratBotRules = getStrategyBotRules(
@@ -3029,7 +3042,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     for (const rec of userState.records) {
       if (rec.ticket === undefined) continue;
       const ticketKey = String(rec.ticket);
-      if (rec.manual) {
+      if (rec.manual === true || isManualOrderComment(rec.comment)) {
         manualTickets.add(ticketKey);
         handledTickets.add(ticketKey);
         continue;
@@ -3038,6 +3051,11 @@ export class VpsAutoTradeEngine extends EventEmitter {
 
       const openTrade = openByTicket.get(ticketKey);
       if (!openTrade) continue;
+      if (isManualOrderComment(openTrade.comment)) {
+        manualTickets.add(ticketKey);
+        handledTickets.add(ticketKey);
+        continue;
+      }
       handledTickets.add(ticketKey);
 
       const sig = signalsById.get(rec.signalId);
@@ -3068,7 +3086,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const ticketKey = String(openTrade.ticket);
       if (handledTickets.has(ticketKey) || manualTickets.has(ticketKey)) continue;
       const comment = String(openTrade.comment || '');
-      if (!isBotOrderComment(comment)) continue;
+      if (isManualOrderComment(comment) || !isBotOrderComment(comment)) continue;
 
       const parsedComment = parseBotOrderComment(comment);
       let matchedSig: AutoSignalItem | undefined;
@@ -3167,7 +3185,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
       if (!openTrade || openTrade.ticket === undefined) continue;
       const sideRaw = String(openTrade.type || '').trim().toUpperCase();
       if (sideRaw !== 'BUY' && sideRaw !== 'SELL') continue;
-      const ownership = this.resolveOpenTradeOwnership(openTrade, userState.records, signalsById);
+      const ownership = this.resolveOpenTradeOwnership(
+        openTrade,
+        userState.records,
+        signalsById,
+        userState.mtCredentials?.accountNumber,
+        userState.mtCredentials?.platform
+      );
       if (!ownership) continue;
       const key = ownership.indicatorKey;
       const stratBotRules = getStrategyBotRules(
@@ -3234,11 +3258,17 @@ export class VpsAutoTradeEngine extends EventEmitter {
         accountBalance: balance,
         currency,
       });
-      if (!evalRes.reached) continue;
 
       const cdKey = `${uid}::${indKey}`;
+      const targetSig = `${evalRes.mode}:${evalRes.targetValue}`;
+      if (this.lastBasketTargetSigByKey.get(cdKey) !== targetSig) {
+        this.lastBasketTargetSigByKey.set(cdKey, targetSig);
+        this.basketCloseCooldown.delete(cdKey);
+      }
+      if (!evalRes.reached) continue;
+
       const lastTry = this.basketCloseCooldown.get(cdKey) ?? 0;
-      if (nowMs - lastTry < 5_000) continue;
+      if (nowMs - lastTry < 4_000) continue;
       this.basketCloseCooldown.set(cdKey, nowMs);
 
       const curLabel = formatBasketValue(evalRes.mode, evalRes.currentValue, currency, true);
@@ -3246,15 +3276,20 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const reasonNote = `Auto Basket TP ${indKey.toUpperCase()} tercapai (${curLabel} / ${tgtLabel}, ${evalRes.orderCount} posisi)`;
       this.storage.addLog('info', reasonNote, uid);
 
+      let closedCount = 0;
       for (const trade of [...bucket.trades]) {
         if (!this.storage.getUserState(uid).autoTradeConfig.enabled) break;
-        await this.closeMtTicket(
+        const ok = await this.closeMtTicket(
           uid,
           this.storage.getUserState(uid),
           rt,
           trade.ticket,
           reasonNote
         );
+        if (ok) closedCount += 1;
+      }
+      if (closedCount > 0) {
+        this.basketCloseCooldown.delete(cdKey);
       }
     }
   }
@@ -3290,9 +3325,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const refreshedState = currentUserState;
       const byId = new Map<string, AutoSignalItem>(signals.map((s) => [s.id, s]));
 
-      // 1. Auto-Close open tracked positions when signal hits TP/SL or ends (excluding opposite-signal closure which is governed by autoCloseOnOppositeSignal)
+      // 1. Auto-Close open tracked ROBOT positions when signal hits TP/SL or ends (never touch manual orders)
       for (const rec of [...refreshedState.records]) {
         if (rec.status !== 'ordered' || rec.ticket === undefined) continue;
+        if (rec.manual === true || isManualOrderComment(rec.comment)) continue;
         const sig = byId.get(rec.signalId);
         if (!sig || !sig.isClosed || sig.closedReason === 'opposite_signal') continue;
         const stratBotRules = getStrategyBotRules(

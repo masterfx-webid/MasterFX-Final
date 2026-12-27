@@ -65,6 +65,7 @@ import {
   isRecordScopedToSignalAndAccount,
   matchesBotOrderComment,
   parseBotOrderComment,
+  resolveBotOpenTradeOwnership,
 } from '../services/botOrderMatcher';
 import { getInstitutionalSpreadBaseline } from '../services/institutionalRobotGuard';
 import {
@@ -4109,19 +4110,22 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       stratBotRules.basketTpTarget && stratBotRules.basketTpTarget > 0
         ? stratBotRules.basketTpTarget
         : getDefaultBasketTarget(basketMode, brokerCurrency);
+    const activeAccRef = resolveActiveMtAccountRef();
+    const signalsByIdForBasket = new Map<string, AutoSignalItem>(
+      snapshot.signals.map((item) => [item.id, item])
+    );
     const basketTradeInputs: BasketTradeInput[] = mtOpenTrades
       .filter((t) => {
         const sideRaw = String(t.type || '').trim().toUpperCase();
         if (sideRaw !== 'BUY' && sideRaw !== 'SELL') return false;
-        const parsed = parseBotOrderComment(t.comment);
-        if (parsed?.indicatorKey) return parsed.indicatorKey === indicatorKey;
-        const matchedRec = combinedAutoRecords.find(
-          (r) =>
-            r.ticket !== undefined &&
-            String(r.ticket) === String(t.ticket) &&
-            !r.manual
-        );
-        return matchedRec?.primaryIndicator === indicatorKey;
+        const ownership = resolveBotOpenTradeOwnership({
+          openTrade: t,
+          records: combinedAutoRecords,
+          signalsById: signalsByIdForBasket,
+          accountNumber: activeAccRef?.accountNumber ?? mtSession?.accountNumber,
+          platform: activeAccRef?.platform ?? mtSession?.platform,
+        });
+        return ownership?.indicatorKey === indicatorKey;
       })
       .map((t) => {
         const sideRaw = String(t.type || '').trim().toUpperCase() === 'SELL' ? 'SELL' : 'BUY';

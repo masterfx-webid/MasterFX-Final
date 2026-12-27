@@ -52,13 +52,48 @@ export function buildBotOrderComment(
   return `${prefix}_${tf}_${epochSec}_${sideChar}_${indTag}`.slice(0, 31);
 }
 
+/**
+ * Manual orders triggered from a signal card must NEVER use MFX_/MFXVPS_ prefixes
+ * so no protection filter (Basket TP, News, Opposite, Signal End, BE/SL/TP sync)
+ * on any device or VPS can ever misclassify them as robot-executed orders.
+ */
+export function buildManualOrderComment(
+  sig: Pick<
+    AutoSignalItem,
+    'timeframeLabel' | 'confirmCandleTime' | 'createdAtSec' | 'side' | 'primaryIndicator'
+  >
+): string {
+  const tf = String(sig.timeframeLabel || 'M5')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 5) || 'M5';
+  const epochSec = Math.max(
+    1,
+    Math.floor(
+      typeof sig.confirmCandleTime === 'number' && sig.confirmCandleTime > 0
+        ? sig.confirmCandleTime
+        : sig.createdAtSec || Math.floor(Date.now() / 1000)
+    )
+  );
+  const sideChar = sig.side === 'SELL' ? 'S' : 'B';
+  const indTag = INDICATOR_COMMENT_TAGS[sig.primaryIndicator] || 'SG';
+  return `MFXMAN_${tf}_${epochSec}_${sideChar}_${indTag}`.slice(0, 31);
+}
+
+export function isManualOrderComment(comment: string | undefined | null): boolean {
+  const raw = String(comment || '').trim();
+  if (!raw) return false;
+  return /^MFXMAN(?:_|\b)/i.test(raw);
+}
+
 export function parseBotOrderComment(
   comment: string | undefined | null
 ): ParsedBotOrderComment | null {
   const raw = String(comment || '').trim();
   if (!raw) return null;
-  // Ignore connection probe orders (e.g. MFX_PROBE)
-  if (/^MFX_PROBE\b/i.test(raw)) return null;
+  // Ignore manual orders and connection probe orders (e.g. MFXMAN_*, MFX_PROBE)
+  if (isManualOrderComment(raw) || /^MFX_PROBE\b/i.test(raw)) return null;
 
   // Brokers on MT4/MT5 append "[sl 3657.668]" / "[tp ...]" / "from #1234" and truncate at 31 chars,
   // often stripping the closing "]" (e.g. "MFXVPS_M5_1765421100_S_BB[sl 36").
@@ -444,3 +479,100 @@ export function isBrokerTradeConsistentWithSignal(
 
   return true;
 }
+
+export interface BotOpenTradeOwnership {
+  indicatorKey: AutoSignalIndicatorKey;
+  record: MtAutoTradeRecord | null;
+  signal?: AutoSignalItem;
+}
+
+/**
+ * Single source of truth determining whether a live broker position is owned by the
+ * MasterFX trading robot (and which strategy owns it).
+ *
+ * Manual trade precedence (strict):
+ * 1. If the trade comment is explicitly marked manual (`MFXMAN_*`), return null.
+ * 2. If ANY execution record matching this ticket (and account/platform when supplied)
+ *    has `manual === true`, return null.
+ * 3. Only return ownership when backed by a non-manual robot record OR a valid
+ *    structured/legacy `MFX_` / `MFXVPS_` bot comment.
+ */
+export function resolveBotOpenTradeOwnership(params: {
+  openTrade: {
+    ticket: string | number;
+    symbol?: string;
+    type?: string;
+    side?: string;
+    openTime?: string | number;
+    comment?: string;
+  };
+  records: MtAutoTradeRecord[];
+  signalsById?: Map<string, AutoSignalItem>;
+  accountNumber?: string | null;
+  platform?: MetaTraderPlatform | string | null;
+}): BotOpenTradeOwnership | null {
+  const { openTrade, records, signalsById, accountNumber, platform } = params;
+  const ticketKey = String(openTrade.ticket ?? '').trim();
+  if (!ticketKey) return null;
+
+  if (isManualOrderComment(openTrade.comment)) {
+    return null;
+  }
+
+  const activeAcc = String(accountNumber || '').trim();
+  const activePlat = String(platform || '').trim().toLowerCase();
+
+  let matchedRec: MtAutoTradeRecord | null = null;
+  for (const rec of records) {
+    if (rec.ticket === undefined || rec.ticket === null) continue;
+    if (String(rec.ticket).trim() !== ticketKey) continue;
+    const recAcc = String(rec.accountNumber || '').trim();
+    if (activeAcc && recAcc && recAcc !== activeAcc) continue;
+    const recPlat = String(rec.platform || '').trim().toLowerCase();
+    if (activePlat && recPlat && recPlat !== activePlat) continue;
+
+    // Manual flag ALWAYS wins even if another record or comment exists for this ticket
+    if (rec.manual === true || isManualOrderComment(rec.comment)) {
+      return null;
+    }
+
+    if (rec.status === 'ordered' || !matchedRec) {
+      matchedRec = rec;
+    }
+  }
+
+  const comment = String(openTrade.comment || matchedRec?.comment || '').trim();
+  if (isManualOrderComment(comment)) {
+    return null;
+  }
+  const parsedComment = parseBotOrderComment(comment);
+  if (!matchedRec && !parsedComment) {
+    return null;
+  }
+
+  let matchedSig = matchedRec && signalsById ? signalsById.get(matchedRec.signalId) : undefined;
+  if (!matchedSig && parsedComment && signalsById) {
+    for (const s of signalsById.values()) {
+      if (
+        matchesBotOrderComment(comment, s) &&
+        isBrokerTradeConsistentWithSignal(openTrade, s, matchedRec ?? undefined)
+      ) {
+        matchedSig = s;
+        break;
+      }
+    }
+  }
+
+  const indicatorKey =
+    matchedSig?.primaryIndicator ||
+    matchedRec?.primaryIndicator ||
+    parsedComment?.indicatorKey;
+  if (!indicatorKey) return null;
+
+  return {
+    indicatorKey,
+    record: matchedRec,
+    signal: matchedSig,
+  };
+}
+
