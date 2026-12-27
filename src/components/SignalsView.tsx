@@ -798,17 +798,22 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   );
 
   const accountSymbols = useMemo(() => {
+    if (effectiveTradingMode === 'metatrader') {
+      if (availableSymbols && availableSymbols.length > 0) {
+        const brokerOnly = availableSymbols.filter((s) => s.isBrokerLive || s.id.startsWith('bq_broker_'));
+        if (brokerOnly.length > 0) return brokerOnly;
+      }
+      if (isBrokerSymbolsActive) {
+        return brokerAccountSymbols;
+      }
+      return [];
+    }
     if (availableSymbols && availableSymbols.length > 0) {
-      return availableSymbols;
-    }
-    if (isBrokerSymbolsActive) {
-      return brokerAccountSymbols;
-    }
-    if (currentSymbol.isBrokerLive && effectiveTradingMode === 'metatrader') {
-      return [currentSymbol, ...ALL_SYMBOLS.filter((s) => s.id !== currentSymbol.id)];
+      const nonBroker = availableSymbols.filter((s) => !s.isBrokerLive && !s.id.startsWith('bq_broker_'));
+      if (nonBroker.length > 0) return nonBroker;
     }
     return ALL_SYMBOLS;
-  }, [availableSymbols, isBrokerSymbolsActive, brokerAccountSymbols, currentSymbol, effectiveTradingMode]);
+  }, [availableSymbols, isBrokerSymbolsActive, brokerAccountSymbols, effectiveTradingMode]);
 
   const defaultSignalSymbolId = useMemo(() => {
     const matched =
@@ -2038,17 +2043,23 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             : mtAsk || mtBid
         : null;
 
-    const livePrice =
-      mtQuotePrice && mtQuotePrice > 0
-        ? mtQuotePrice
-        : verified?.price ??
-          (heroTickerPrice && heroTickerPrice > 0
-            ? heroTickerPrice
-            : ticker?.verifiedLivePrice && ticker.verifiedLivePrice > 0
+    // Match candle chart live price (Bid-based in MT4/MT5 mode), while keeping Bid/Ask exact for P/L
+    const chartLivePrice =
+      mtBid > 0
+        ? mtBid
+        : heroTickerPrice && heroTickerPrice > 0
+          ? heroTickerPrice
+          : verified?.price ??
+            (ticker?.verifiedLivePrice && ticker.verifiedLivePrice > 0
               ? ticker.verifiedLivePrice
               : ticker?.price && ticker.price > 0
                 ? ticker.price
                 : brokerMetrics.entryPrice);
+
+    const livePrice =
+      mtQuotePrice && mtQuotePrice > 0
+        ? mtQuotePrice
+        : chartLivePrice;
 
     const diff =
       heroSignal.side === 'BUY'
@@ -2114,6 +2125,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         : floatingPips;
     return {
       livePrice,
+      chartLivePrice,
       isVerifiedLive: Boolean(verified?.price || mtQuotePrice),
       displayPips,
       primaryTpLabel,
@@ -7192,7 +7204,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           : 'text-[#be123c] dark:text-[#fb7185]'
                       }`}
                     >
-                      HARGA LIVE: {formatIndoNumber(heroLiveData.livePrice, heroLiveData.effectiveDecimals)}
+                      HARGA LIVE: {formatIndoNumber(heroLiveData.chartLivePrice, heroLiveData.effectiveDecimals)}
                     </div>
 
                     <div className="border-t border-[#f0f0f0] dark:border-[#2a2e39] my-3" />

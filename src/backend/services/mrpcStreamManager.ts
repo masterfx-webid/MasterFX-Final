@@ -128,13 +128,18 @@ interface TerminalStreamState {
   disposed: boolean;
 }
 
-const MRPC_WS_BASE: Record<'mt4' | 'mt5', string> = {
-  mt4: 'wss://mt4.mrpc.pro',
-  mt5: 'wss://mt5.mrpc.pro',
+const MRPC_WS_REGIONS: Record<'de' | 'sg', Record<'mt4' | 'mt5', string>> = {
+  de: {
+    mt4: 'wss://mt4.mrpc.pro',
+    mt5: 'wss://mt5.mrpc.pro',
+  },
+  sg: {
+    mt4: 'wss://mt4-sg.mrpc.pro',
+    mt5: 'wss://mt5-sg.mrpc.pro',
+  },
 };
 
 const MAX_STREAM_SYMBOLS_PER_TERMINAL = 40;
-const SUBSCRIBE_DEBOUNCE_MS = 20;
 const IDLE_DISPOSE_GRACE_MS = 1_500;
 const HEARTBEAT_INTERVAL_MS = 20_000;
 const STALE_SOCKET_TIMEOUT_MS = 65_000;
@@ -262,9 +267,11 @@ export function buildMrpcOnSymbolTickUrl(
   platform: 'mt4' | 'mt5',
   terminalId: string,
   apiKey: string,
-  symbols: string[]
+  symbols: string[],
+  region?: 'de' | 'sg'
 ): string {
-  const u = new URL('/OnSymbolTick', MRPC_WS_BASE[platform]);
+  const safeRegion: 'de' | 'sg' = region === 'sg' ? 'sg' : 'de';
+  const u = new URL('/OnSymbolTick', MRPC_WS_REGIONS[safeRegion][platform]);
   const cleanSymbols = Array.from(
     new Set(symbols.map((sym) => String(sym || '').trim()).filter(Boolean))
   );
@@ -589,14 +596,25 @@ export class MrpcStreamManager {
       return;
     }
 
-    const delayMs = !state.upstreamOpen && state.activeStreamSymbols.length === 0 ? 40 : SUBSCRIBE_DEBOUNCE_MS;
-    this.scheduleStreamConnect(state, delayMs);
+    // Zero-delay stream start/update for 0ms OnSymbolTick delivery
+    if (state.debounceTimer) {
+      clearTimeout(state.debounceTimer);
+      state.debounceTimer = null;
+    }
+    void this.syncSymbolsAndConnect(state, nextDesired);
   }
 
   private scheduleStreamConnect(state: TerminalStreamState, delayMs: number): void {
     if (state.disposed) return;
     if (state.debounceTimer) {
       clearTimeout(state.debounceTimer);
+    }
+    if (delayMs <= 0) {
+      state.debounceTimer = null;
+      if (!state.disposed && state.desiredSymbols.length > 0) {
+        void this.syncSymbolsAndConnect(state, state.desiredSymbols);
+      }
+      return;
     }
     state.debounceTimer = setTimeout(() => {
       state.debounceTimer = null;
@@ -666,34 +684,39 @@ export class MrpcStreamManager {
       }
     }
 
-    // Ensure all desired symbols are selected in Market Watch before opening OnSymbolTick
+    // Open OnSymbolTick WebSocket immediately (0ms) — run Market Watch selection in parallel
+    // so initial live ticks are never blocked by sequential HTTP round-trips.
     const unselected = symbols.filter(
       (s) => !state.selectedReadySymbols.has(s) && !state.selectingSymbols.has(s)
     );
-    for (let i = 0; i < unselected.length; i += 3) {
-      if (state.disposed) return;
-      const chunk = unselected.slice(i, i + 3);
-      for (const s of chunk) state.selectingSymbols.add(s);
-      await Promise.all(
-        chunk.map(async (sym) => {
-          try {
-            const sel = await this.adapter!.ensureSymbolSelected(session, sym, state.env).catch(
-              () => ({ ok: false, errCode: '', errMsg: '' })
-            );
-            if (sel.ok) {
-              state.selectedReadySymbols.add(sym);
-            }
-          } finally {
-            state.selectingSymbols.delete(sym);
-          }
-        })
-      );
+    if (unselected.length > 0) {
+      for (const s of unselected) state.selectingSymbols.add(s);
+      void (async () => {
+        for (let i = 0; i < unselected.length; i += 6) {
+          if (state.disposed) return;
+          const chunk = unselected.slice(i, i + 6);
+          await Promise.all(
+            chunk.map(async (sym) => {
+              try {
+                const sel = await this.adapter!.ensureSymbolSelected(session, sym, state.env).catch(
+                  () => ({ ok: false, errCode: '', errMsg: '' })
+                );
+                if (sel.ok) {
+                  state.selectedReadySymbols.add(sym);
+                }
+              } finally {
+                state.selectingSymbols.delete(sym);
+              }
+            })
+          );
+        }
+      })();
     }
 
     if (state.disposed) return;
 
     if (resyncReason) {
-      await this.fetchAndEmitSnapshot(state, session, symbols, resyncReason);
+      void this.fetchAndEmitSnapshot(state, session, symbols, resyncReason);
     }
 
     this.openMrpcOnSymbolTickSocket(state, session, symbols);
@@ -711,7 +734,8 @@ export class MrpcStreamManager {
       session.platform,
       session.mtapiId,
       apiKey,
-      symbols
+      symbols,
+      session.mrpcRegion
     );
     const headers: Record<string, string> = {
       APIKey: apiKey,

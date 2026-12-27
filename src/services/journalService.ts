@@ -243,7 +243,7 @@ class JournalService {
         this.savedCredentials = JSON.parse(rawAuth);
       }
       const rawMode = localStorage.getItem(STORAGE_KEY_TRADING_MODE);
-      if (rawMode === 'metatrader' && this.activeSession?.sessionId) {
+      if (rawMode === 'metatrader') {
         this.tradingMode = 'metatrader';
       } else if (rawMode === 'backtest') {
         this.tradingMode = 'backtest';
@@ -619,11 +619,11 @@ class JournalService {
 
     if (this.quoteSse) {
       if (!unchanged) {
-        if (this.quoteSseDebounceTimer) clearTimeout(this.quoteSseDebounceTimer);
-        this.quoteSseDebounceTimer = setTimeout(() => {
+        if (this.quoteSseDebounceTimer) {
+          clearTimeout(this.quoteSseDebounceTimer);
           this.quoteSseDebounceTimer = null;
-          this.openQuoteSseStream();
-        }, 200);
+        }
+        this.openQuoteSseStream();
       }
       return;
     }
@@ -1595,6 +1595,10 @@ class JournalService {
         serverName: creds.serverName || creds.host,
         accessList: creds.accessList || [],
         provider: this.activeSession?.provider || 'mrpc',
+        ...(this.activeSession?.mrpcRegion ? { mrpcRegion: this.activeSession.mrpcRegion } : {}),
+        ...(typeof this.activeSession?.mrpcPingMs === 'number'
+          ? { mrpcPingMs: this.activeSession.mrpcPingMs }
+          : {}),
         ...(this.activeSession?.mtapiId ? { mtapiId: this.activeSession.mtapiId } : {}),
         ...(this.activeSession?.accountName ? { accountName: this.activeSession.accountName } : {}),
         ...(this.activeSession?.tradeMode ? { tradeMode: this.activeSession.tradeMode } : {}),
@@ -1670,6 +1674,10 @@ class JournalService {
             sessionId: data.sessionId,
             ...(nextMtapiId ? { mtapiId: String(nextMtapiId) } : {}),
             ...(data.provider ? { provider: data.provider } : {}),
+            ...(data.mrpcRegion === 'sg' || data.mrpcRegion === 'de'
+              ? { mrpcRegion: data.mrpcRegion }
+              : {}),
+            ...(typeof data.mrpcPingMs === 'number' ? { mrpcPingMs: data.mrpcPingMs } : {}),
             renewCount: (this.activeSession.renewCount || 0) + 1,
             lastRenewedAt: Date.now(),
           };
@@ -1872,6 +1880,12 @@ class JournalService {
         sessionId: data.sessionId,
         ...(data.mtapiId ? { mtapiId: String(data.mtapiId) } : {}),
         provider: data.provider || 'mrpc',
+        ...(data.mrpcRegion === 'sg' || data.mrpcRegion === 'de' || data.account?.mrpcRegion === 'sg' || data.account?.mrpcRegion === 'de'
+          ? { mrpcRegion: (data.mrpcRegion || data.account?.mrpcRegion) as 'sg' | 'de' }
+          : {}),
+        ...(typeof (data.mrpcPingMs ?? data.account?.mrpcPingMs) === 'number'
+          ? { mrpcPingMs: Number(data.mrpcPingMs ?? data.account?.mrpcPingMs) }
+          : {}),
         accountNumber: accNum,
         platform: data.account.platform,
         brokerName: data.account.brokerName,
@@ -2545,9 +2559,7 @@ class JournalService {
       } catch {}
     }
     this.clearSession();
-    if (this.tradingMode === 'metatrader') {
-      this.setTradingMode('backtest');
-    }
+    // Preserve the user's selected trading mode even after disconnecting MetaTrader
   }
 
   // =========================================================================

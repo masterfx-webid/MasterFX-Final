@@ -312,9 +312,10 @@ class MarketPriceService {
           : now;
 
       const prevMeta = this.lastBrokerTickMeta.get(rawCode);
+      const brokerPriceChanged = !prevMeta || prevMeta.bid !== bid || prevMeta.ask !== ask;
       if (!q.fromSnapshot && prevMeta) {
-        if (timeMsc < prevMeta.timeMsc - 1000) continue;
-        if (prevMeta.timeMsc === timeMsc && prevMeta.bid === bid && prevMeta.ask === ask) continue;
+        if (timeMsc < prevMeta.timeMsc - (brokerPriceChanged ? 5000 : 1500)) continue;
+        if (!brokerPriceChanged && prevMeta.timeMsc === timeMsc) continue;
       }
 
       const symMeta =
@@ -731,11 +732,9 @@ class MarketPriceService {
     if (!tick || !tick.symbol) return;
     const code = String(tick.symbol).toUpperCase();
 
-    // Never overwrite broker-authoritative quotes with BiQuote SignalR ticks (preserve USDIDR conversion feed)
+    // Strictly isolate MetaTrader broker authority mode from BiQuote ticks (preserve USDIDR conversion feed)
     if (this.brokerAuthorityMode && code !== 'USDIDR') {
-      if (this.tickers[`bq_${code}`]?.isBrokerQuote || this.hasBrokerLiveQuoteForCode(code)) {
-        return;
-      }
+      return;
     }
 
     // Process visible pairs, watched signal pairs (including canonical alias), active chart pair, and core BiQuote conversion pairs
@@ -971,11 +970,7 @@ class MarketPriceService {
 
       if (data && typeof data === 'object') {
         for (const code of targetCodes) {
-          if (
-            this.brokerAuthorityMode &&
-            code !== 'USDIDR' &&
-            (this.tickers[`bq_${code}`]?.isBrokerQuote || this.hasBrokerLiveQuoteForCode(code))
-          ) {
+          if (this.brokerAuthorityMode && code !== 'USDIDR') {
             continue;
           }
           const quote = data[code];
@@ -1133,29 +1128,18 @@ class MarketPriceService {
   }
 
   private notifyListeners() {
-    if (this.notifyRafId !== null) return;
-    if (typeof window !== 'undefined' && 'requestAnimationFrame' in window) {
-      this.notifyRafId = window.requestAnimationFrame(() => {
-        this.notifyRafId = null;
-        const snapshot = { ...this.tickers };
-        this.listeners.forEach((listener) => {
-          try {
-            listener(snapshot);
-          } catch {
-            // ignore callback error
-          }
-        });
-      });
-    } else {
-      const snapshot = { ...this.tickers };
-      this.listeners.forEach((listener) => {
-        try {
-          listener(snapshot);
-        } catch {
-          // ignore callback error
-        }
-      });
+    if (this.notifyRafId !== null && typeof window !== 'undefined' && 'cancelAnimationFrame' in window) {
+      window.cancelAnimationFrame(this.notifyRafId);
+      this.notifyRafId = null;
     }
+    const snapshot = { ...this.tickers };
+    this.listeners.forEach((listener) => {
+      try {
+        listener(snapshot);
+      } catch {
+        // ignore callback error
+      }
+    });
   }
 }
 

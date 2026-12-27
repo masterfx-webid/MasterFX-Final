@@ -898,8 +898,10 @@ export default function App() {
 
   const activeAvailableSymbols = useMemo(
     () =>
-      tradingMode === 'metatrader' && journalSession && brokerSymbolInfos.length > 0
-        ? brokerSymbolInfos
+      tradingMode === 'metatrader'
+        ? journalSession
+          ? brokerSymbolInfos
+          : []
         : BIQUOTE_SYMBOLS,
     [tradingMode, journalSession, brokerSymbolInfos]
   );
@@ -4905,9 +4907,7 @@ export default function App() {
 
   // Keep MarketPriceService authority flag synchronized with active MetaTrader mode & session
   useEffect(() => {
-    marketPriceService.setBrokerAuthorityMode(
-      tradingMode === 'metatrader' && Boolean(journalSession)
-    );
+    marketPriceService.setBrokerAuthorityMode(tradingMode === 'metatrader');
   }, [tradingMode, journalSession]);
 
   const isPairPageOpenRef = useRef(isPairPageOpen);
@@ -7985,9 +7985,11 @@ export default function App() {
             currentSymbol={currentSymbol}
             symbols={activeAvailableSymbols}
             sourceBadgeLabel={
-              tradingMode === 'metatrader' && journalSession
-                ? `${journalSession.platform.toUpperCase()} · ${journalSession.brokerName}`
-                : undefined
+              tradingMode === 'metatrader'
+                ? journalSession
+                  ? `${journalSession.platform.toUpperCase()} · ${journalSession.brokerName}`
+                  : 'METATRADER · BELUM TERHUBUNG'
+                : 'BACKTEST · MASTERFX'
             }
             isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && isLoadingBrokerSymbols}
             onRefreshSymbols={

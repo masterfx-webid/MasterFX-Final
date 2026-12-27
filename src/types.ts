@@ -2351,6 +2351,8 @@ export interface JournalAccountSession {
   sessionId: string;
   mtapiId?: string;
   provider?: 'mrpc' | 'mtapi';
+  mrpcRegion?: 'de' | 'sg';
+  mrpcPingMs?: number;
   accountNumber: string;
   platform: MetaTraderPlatform;
   brokerName: string;

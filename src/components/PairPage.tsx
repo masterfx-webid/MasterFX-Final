@@ -378,8 +378,14 @@ export const PairPage: React.FC<PairPageProps> = ({
         ) : filteredSymbols.length === 0 ? (
           <div className="py-16 text-center text-[#737373] dark:text-[#8a8a8a] rounded-2xl fintech-card p-6 m-1">
             <TrendingUp className="w-8 h-8 mx-auto mb-2 text-[#ea580c] opacity-60" />
-            <p className="text-xs font-bold uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] font-sans">Instrumen Tidak Ditemukan</p>
-            <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-1 font-sans">Coba kata kunci lain atau pilih kategori Semua</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] font-sans">
+              {activeSymbols.length === 0 ? 'Belum Ada Pair Akun' : 'Instrumen Tidak Ditemukan'}
+            </p>
+            <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-1 font-sans">
+              {activeSymbols.length === 0
+                ? 'Hubungkan akun MetaTrader atau beralih ke mode Backtest untuk melihat daftar pair.'
+                : 'Coba kata kunci lain atau pilih kategori Semua'}
+            </p>
             {onRefreshSymbols && (
               <button
                 type="button"

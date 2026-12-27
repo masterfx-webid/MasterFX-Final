@@ -2,10 +2,100 @@ import { Env } from '../types';
 import { jsonResponse, errorResponse } from '../utils';
 import { mrpcStreamManager, NormalizedBrokerTick } from '../services/mrpcStreamManager';
 
-const MRPC_BASE: Record<'mt4' | 'mt5', string> = {
-  mt4: 'https://mt4.mrpc.pro',
-  mt5: 'https://mt5.mrpc.pro',
+export type MrpcRegion = 'de' | 'sg';
+
+const MRPC_REGIONS: Record<MrpcRegion, Record<'mt4' | 'mt5', string>> = {
+  de: {
+    mt4: 'https://mt4.mrpc.pro',
+    mt5: 'https://mt5.mrpc.pro',
+  },
+  sg: {
+    mt4: 'https://mt4-sg.mrpc.pro',
+    mt5: 'https://mt5-sg.mrpc.pro',
+  },
 };
+
+export function getMrpcBaseUrl(platform: 'mt4' | 'mt5', region?: MrpcRegion): string {
+  const safeRegion: MrpcRegion = region === 'sg' ? 'sg' : 'de';
+  return MRPC_REGIONS[safeRegion][platform];
+}
+
+interface MrpcRegionProbeEntry {
+  ordered: Array<{ region: MrpcRegion; pingMs: number; ok: boolean }>;
+  checkedAt: number;
+}
+
+const mrpcRegionProbeCache: Partial<Record<'mt4' | 'mt5', MrpcRegionProbeEntry>> = {};
+const MRPC_PROBE_TTL_MS = 60_000;
+const MRPC_PROBE_TIMEOUT_MS = 2_600;
+
+async function measureMrpcRegionPing(
+  platform: 'mt4' | 'mt5',
+  region: MrpcRegion
+): Promise<{ region: MrpcRegion; pingMs: number; ok: boolean }> {
+  const baseUrl = MRPC_REGIONS[region][platform];
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), MRPC_PROBE_TIMEOUT_MS);
+  const start = Date.now();
+  try {
+    // Lightweight TLS/HTTP RTT probe (mrpc.pro /Ping requires a terminal GUID header)
+    const res = await fetch(`${baseUrl}/apiui`, {
+      method: 'HEAD',
+      signal: controller.signal,
+    }).catch(() =>
+      fetch(baseUrl, {
+        method: 'GET',
+        signal: controller.signal,
+      })
+    );
+    const pingMs = Math.max(1, Date.now() - start);
+    try {
+      res.body?.cancel?.();
+    } catch {}
+    return {
+      region,
+      pingMs,
+      ok: res.status > 0 && res.status < 500,
+    };
+  } catch {
+    return {
+      region,
+      pingMs: 9_999,
+      ok: false,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function probeMrpcRegions(
+  platform: 'mt4' | 'mt5',
+  preferredRegion?: MrpcRegion | 'auto'
+): Promise<Array<{ region: MrpcRegion; pingMs: number; ok: boolean }>> {
+  const now = Date.now();
+  const cached = mrpcRegionProbeCache[platform];
+  let ordered: Array<{ region: MrpcRegion; pingMs: number; ok: boolean }>;
+  if (cached && now - cached.checkedAt < MRPC_PROBE_TTL_MS) {
+    ordered = [...cached.ordered];
+  } else {
+    const results = await Promise.all([
+      measureMrpcRegionPing(platform, 'sg'),
+      measureMrpcRegionPing(platform, 'de'),
+    ]);
+    ordered = results.sort((a, b) => {
+      if (a.ok !== b.ok) return a.ok ? -1 : 1;
+      return a.pingMs - b.pingMs;
+    });
+    mrpcRegionProbeCache[platform] = { ordered, checkedAt: now };
+  }
+
+  if (preferredRegion === 'sg' || preferredRegion === 'de') {
+    const pref = ordered.find((r) => r.region === preferredRegion);
+    const rest = ordered.filter((r) => r.region !== preferredRegion);
+    return pref ? [pref, ...rest] : ordered;
+  }
+  return ordered;
+}
 
 const MTAPI_BASE: Record<'mt4' | 'mt5', string> = {
   mt4: 'https://mt4.mtapi.io',
@@ -36,6 +126,8 @@ export interface JournalSession {
   sessionId?: string;
   mtapiId: string;
   provider: JournalProvider;
+  mrpcRegion?: MrpcRegion;
+  mrpcPingMs?: number;
   platform: 'mt4' | 'mt5';
   accountNumber: string;
   password?: string;
@@ -296,12 +388,13 @@ async function disconnectUpstream(
   provider: JournalProvider,
   platform: 'mt4' | 'mt5',
   terminalId: string,
-  env?: Env
+  env?: Env,
+  mrpcRegion?: MrpcRegion
 ): Promise<void> {
   if (!terminalId) return;
   try {
     if (provider === 'mrpc') {
-      await fetch(`${MRPC_BASE[platform]}/Disconnect?reason=MasterFXCleanup`, {
+      await fetch(`${getMrpcBaseUrl(platform, mrpcRegion)}/Disconnect?reason=MasterFXCleanup`, {
         headers: getMrpcHeaders(env, terminalId),
         signal: AbortSignal.timeout(5000),
       }).catch(() => null);
@@ -425,6 +518,8 @@ interface ConnectMetaTraderOptions {
   accessList?: string[];
   previousMtapiId?: string;
   previousProvider?: JournalProvider;
+  previousMrpcRegion?: MrpcRegion;
+  preferredRegion?: MrpcRegion | 'auto';
   env?: Env;
 }
 
@@ -432,6 +527,8 @@ interface ConnectMetaTraderResult {
   success: boolean;
   mtapiId?: string;
   provider: JournalProvider;
+  mrpcRegion?: MrpcRegion;
+  mrpcPingMs?: number;
   hostUsed: string;
   portUsed: number;
   error?: string;
@@ -443,9 +540,19 @@ interface ConnectMetaTraderResult {
  * with bounded fast fallback to mtapi.io so requests never exceed proxy timeouts.
  */
 async function establishMetaTraderConnection(options: ConnectMetaTraderOptions): Promise<ConnectMetaTraderResult> {
-  const { platform, user, password, serverName, previousMtapiId, previousProvider, env } = options;
+  const {
+    platform,
+    user,
+    password,
+    serverName,
+    previousMtapiId,
+    previousProvider,
+    previousMrpcRegion,
+    preferredRegion = 'auto',
+    env,
+  } = options;
   const startedAt = Date.now();
-  const MAX_TOTAL_MS = 46000;
+  const MAX_TOTAL_MS = 48000;
 
   const finalizeSuccess = (result: ConnectMetaTraderResult): ConnectMetaTraderResult => {
     if (
@@ -454,7 +561,13 @@ async function establishMetaTraderConnection(options: ConnectMetaTraderOptions):
       result.mtapiId &&
       previousMtapiId !== result.mtapiId
     ) {
-      disconnectUpstream(previousProvider || 'mrpc', platform, previousMtapiId, env).catch(() => {});
+      disconnectUpstream(
+        previousProvider || 'mrpc',
+        platform,
+        previousMtapiId,
+        env,
+        previousMrpcRegion
+      ).catch(() => {});
     }
     return result;
   };
@@ -490,145 +603,174 @@ async function establishMetaTraderConnection(options: ConnectMetaTraderOptions):
   let lastRawCode = 'CONNECTION_FAILED';
 
   // =========================================================================
-  // 1. PRIMARY: MetaRPC (mt4.mrpc.pro / mt5.mrpc.pro)
+  // 1. PRIMARY: MetaRPC with auto low-ping region selection (SG vs DE)
   // =========================================================================
-  const mrpcBase = MRPC_BASE[platform];
   const mrpcHeaders = getMrpcHeaders(env);
-
-  // 1a. Try ConnectEx when we have an exact broker cluster/server name
+  const regionCandidates = await probeMrpcRegions(platform, preferredRegion);
   const clusterName = (serverName || '').trim();
   const isRawIpOrHost = /^\d{1,3}(\.\d{1,3}){3}$/.test(clusterName);
-  if (clusterName && !isRawIpOrHost) {
-    try {
-      const url = new URL('/ConnectEx', mrpcBase);
-      url.search = new URLSearchParams({
-        user: String(user),
-        password: String(password),
-        mtClusterName: clusterName,
-        timeoutSeconds: '32',
-        name: 'MasterFX Journal',
-      }).toString();
+  const directHost = candidateHosts.find((c) => c.host !== clusterName) || candidateHosts[0];
 
-      const res = await fetch(url.toString(), {
-        headers: mrpcHeaders,
-        signal: AbortSignal.timeout(38000),
-      });
+  for (let rIdx = 0; rIdx < regionCandidates.length; rIdx++) {
+    const candidate = regionCandidates[rIdx];
+    const mrpcBase = getMrpcBaseUrl(platform, candidate.region);
+    const hasNextRegion = rIdx < regionCandidates.length - 1;
+    const regionRemainingMs = MAX_TOTAL_MS - (Date.now() - startedAt);
+    if (regionRemainingMs < 8000) break;
 
-      const text = await res.text();
-      let body: any = null;
+    const perRegionBudgetMs = hasNextRegion
+      ? Math.min(22000, Math.floor(regionRemainingMs * 0.52))
+      : regionRemainingMs - 2000;
+    const regionStartedAt = Date.now();
+    let regionApiKeyError = false;
+
+    // 1a. Try ConnectEx when we have an exact broker cluster/server name
+    if (clusterName && !isRawIpOrHost) {
       try {
-        body = JSON.parse(text);
-      } catch {
-        body = null;
-      }
+        const timeoutSec = Math.min(28, Math.max(10, Math.floor((perRegionBudgetMs - 3000) / 1000)));
+        const url = new URL('/ConnectEx', mrpcBase);
+        url.search = new URLSearchParams({
+          user: String(user),
+          password: String(password),
+          mtClusterName: clusterName,
+          timeoutSeconds: String(timeoutSec),
+          name: 'MasterFX Journal',
+        }).toString();
 
-      const guid = body?.data?.terminalInstanceGuid;
-      if (res.ok && guid && !body?.error) {
-        return finalizeSuccess({
-          success: true,
-          mtapiId: String(guid),
-          provider: 'mrpc',
-          hostUsed: candidateHosts[0]?.host || clusterName,
-          portUsed: candidateHosts[0]?.port || 443,
+        const res = await fetch(url.toString(), {
+          headers: mrpcHeaders,
+          signal: AbortSignal.timeout((timeoutSec + 4) * 1000),
         });
-      }
 
-      if (body?.error) {
-        const { code, message } = extractMrpcErrorMessage(body.error);
-        lastRawCode = code || 'MRPC_ERROR';
-        lastError = message || text;
-
-        // Clean up terminal if timeout returned a terminalId property
-        const props = Array.isArray(body.error.properties) ? body.error.properties : [];
-        const tidProp = props.find((p: any) => p?.errorArgKey === 'terminalId' && p?.errorArgValue);
-        if (tidProp?.errorArgValue) {
-          disconnectUpstream('mrpc', platform, String(tidProp.errorArgValue), env).catch(() => {});
+        const text = await res.text();
+        let body: any = null;
+        try {
+          body = JSON.parse(text);
+        } catch {
+          body = null;
         }
 
-        if (isInvalidCredentialsMessage(`${lastRawCode} ${lastError}`)) {
-          return {
-            success: false,
+        const guid = body?.data?.terminalInstanceGuid;
+        if (res.ok && guid && !body?.error) {
+          return finalizeSuccess({
+            success: true,
+            mtapiId: String(guid),
             provider: 'mrpc',
+            mrpcRegion: candidate.region,
+            mrpcPingMs: candidate.ok ? candidate.pingMs : undefined,
             hostUsed: candidateHosts[0]?.host || clusterName,
             portUsed: candidateHosts[0]?.port || 443,
-            error: mapFriendlyError(lastError, lastRawCode),
-            rawCode: lastRawCode,
-          };
+          });
         }
-      } else if (!res.ok) {
-        lastError = text || `HTTP ${res.status}`;
-        lastRawCode = `HTTP_${res.status}`;
+
+        if (body?.error) {
+          const { code, message } = extractMrpcErrorMessage(body.error);
+          lastRawCode = code || 'MRPC_ERROR';
+          lastError = message || text;
+
+          // Clean up terminal if timeout returned a terminalId property
+          const props = Array.isArray(body.error.properties) ? body.error.properties : [];
+          const tidProp = props.find((p: any) => p?.errorArgKey === 'terminalId' && p?.errorArgValue);
+          if (tidProp?.errorArgValue) {
+            disconnectUpstream('mrpc', platform, String(tidProp.errorArgValue), env, candidate.region).catch(() => {});
+          }
+
+          if (isInvalidCredentialsMessage(`${lastRawCode} ${lastError}`)) {
+            return {
+              success: false,
+              provider: 'mrpc',
+              mrpcRegion: candidate.region,
+              hostUsed: candidateHosts[0]?.host || clusterName,
+              portUsed: candidateHosts[0]?.port || 443,
+              error: mapFriendlyError(lastError, lastRawCode),
+              rawCode: lastRawCode,
+            };
+          }
+          if (lastRawCode.includes('API_KEY')) {
+            regionApiKeyError = true;
+          }
+        } else if (!res.ok) {
+          lastError = text || `HTTP ${res.status}`;
+          lastRawCode = `HTTP_${res.status}`;
+        }
+      } catch (err: any) {
+        lastError = err?.message || 'MetaRPC ConnectEx timeout';
+        lastRawCode = err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'TIMEOUT' : 'MRPC_NETWORK_ERROR';
       }
-    } catch (err: any) {
-      lastError = err?.message || 'MetaRPC ConnectEx timeout';
-      lastRawCode = err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'TIMEOUT' : 'MRPC_NETWORK_ERROR';
     }
-  }
 
-  // 1b. Try MetaRPC Connect with direct host/port if ConnectEx failed or was skipped and budget remains
-  const remainingAfterEx = MAX_TOTAL_MS - (Date.now() - startedAt);
-  const directHost = candidateHosts.find((c) => c.host !== clusterName) || candidateHosts[0];
-  if (directHost && remainingAfterEx > 18000 && !lastRawCode.includes('API_KEY')) {
-    try {
-      const timeoutSec = Math.min(24, Math.max(12, Math.floor((remainingAfterEx - 6000) / 1000)));
-      const url = new URL('/Connect', mrpcBase);
-      url.search = new URLSearchParams({
-        user: String(user),
-        password: String(password),
-        host: directHost.host,
-        port: String(directHost.port),
-        timeoutSeconds: String(timeoutSec),
-        name: 'MasterFX Journal',
-      }).toString();
-
-      const res = await fetch(url.toString(), {
-        headers: mrpcHeaders,
-        signal: AbortSignal.timeout((timeoutSec + 5) * 1000),
-      });
-
-      const text = await res.text();
-      let body: any = null;
+    // 1b. Try MetaRPC Connect with direct host/port if ConnectEx failed or was skipped and budget remains
+    const remainingInRegion = perRegionBudgetMs - (Date.now() - regionStartedAt);
+    const shouldTryDirectInRegion =
+      directHost &&
+      remainingInRegion > 10000 &&
+      !regionApiKeyError &&
+      !hasNextRegion;
+    if (shouldTryDirectInRegion) {
       try {
-        body = JSON.parse(text);
-      } catch {
-        body = null;
-      }
+        const timeoutSec = Math.min(20, Math.max(10, Math.floor((remainingInRegion - 3000) / 1000)));
+        const url = new URL('/Connect', mrpcBase);
+        url.search = new URLSearchParams({
+          user: String(user),
+          password: String(password),
+          host: directHost.host,
+          port: String(directHost.port),
+          timeoutSeconds: String(timeoutSec),
+          name: 'MasterFX Journal',
+        }).toString();
 
-      const guid = body?.data?.terminalInstanceGuid;
-      if (res.ok && guid && !body?.error) {
-        return finalizeSuccess({
-          success: true,
-          mtapiId: String(guid),
-          provider: 'mrpc',
-          hostUsed: directHost.host,
-          portUsed: directHost.port,
+        const res = await fetch(url.toString(), {
+          headers: mrpcHeaders,
+          signal: AbortSignal.timeout((timeoutSec + 4) * 1000),
         });
-      }
 
-      if (body?.error) {
-        const { code, message } = extractMrpcErrorMessage(body.error);
-        lastRawCode = code || lastRawCode;
-        lastError = message || lastError;
-
-        const props = Array.isArray(body.error.properties) ? body.error.properties : [];
-        const tidProp = props.find((p: any) => p?.errorArgKey === 'terminalId' && p?.errorArgValue);
-        if (tidProp?.errorArgValue) {
-          disconnectUpstream('mrpc', platform, String(tidProp.errorArgValue), env).catch(() => {});
+        const text = await res.text();
+        let body: any = null;
+        try {
+          body = JSON.parse(text);
+        } catch {
+          body = null;
         }
 
-        if (isInvalidCredentialsMessage(`${lastRawCode} ${lastError}`)) {
-          return {
-            success: false,
+        const guid = body?.data?.terminalInstanceGuid;
+        if (res.ok && guid && !body?.error) {
+          return finalizeSuccess({
+            success: true,
+            mtapiId: String(guid),
             provider: 'mrpc',
+            mrpcRegion: candidate.region,
+            mrpcPingMs: candidate.ok ? candidate.pingMs : undefined,
             hostUsed: directHost.host,
             portUsed: directHost.port,
-            error: mapFriendlyError(lastError, lastRawCode),
-            rawCode: lastRawCode,
-          };
+          });
         }
+
+        if (body?.error) {
+          const { code, message } = extractMrpcErrorMessage(body.error);
+          lastRawCode = code || lastRawCode;
+          lastError = message || lastError;
+
+          const props = Array.isArray(body.error.properties) ? body.error.properties : [];
+          const tidProp = props.find((p: any) => p?.errorArgKey === 'terminalId' && p?.errorArgValue);
+          if (tidProp?.errorArgValue) {
+            disconnectUpstream('mrpc', platform, String(tidProp.errorArgValue), env, candidate.region).catch(() => {});
+          }
+
+          if (isInvalidCredentialsMessage(`${lastRawCode} ${lastError}`)) {
+            return {
+              success: false,
+              provider: 'mrpc',
+              mrpcRegion: candidate.region,
+              hostUsed: directHost.host,
+              portUsed: directHost.port,
+              error: mapFriendlyError(lastError, lastRawCode),
+              rawCode: lastRawCode,
+            };
+          }
+        }
+      } catch (err: any) {
+        lastError = err?.message || lastError;
       }
-    } catch (err: any) {
-      lastError = err?.message || lastError;
     }
   }
 
@@ -787,6 +929,8 @@ async function saveSessionToEdgeCache(
       sessionId,
       mtapiId: session.mtapiId || '',
       provider: session.provider,
+      ...(session.mrpcRegion ? { mrpcRegion: session.mrpcRegion } : {}),
+      ...(typeof session.mrpcPingMs === 'number' ? { mrpcPingMs: session.mrpcPingMs } : {}),
       platform: session.platform,
       accountNumber: session.accountNumber,
       password: session.password,
@@ -863,6 +1007,12 @@ async function loadSessionFromEdgeCache(
       sessionId,
       mtapiId: decoded.mtapiId ? String(decoded.mtapiId) : '',
       provider: decoded.provider === 'mtapi' ? 'mtapi' : 'mrpc',
+      ...(decoded.mrpcRegion === 'sg' || decoded.mrpcRegion === 'de'
+        ? { mrpcRegion: decoded.mrpcRegion }
+        : {}),
+      ...(typeof decoded.mrpcPingMs === 'number' && Number.isFinite(decoded.mrpcPingMs)
+        ? { mrpcPingMs: decoded.mrpcPingMs }
+        : {}),
       platform: decoded.platform === 'mt5' ? 'mt5' : 'mt4',
       accountNumber: String(decoded.accountNumber),
       password: String(decoded.password),
@@ -917,6 +1067,8 @@ async function ensureSessionReadyForUpstream(session: JournalSession, env?: Env)
     if (restored && restored.mtapiId) {
       session.mtapiId = restored.mtapiId;
       session.provider = restored.provider;
+      if (restored.mrpcRegion) session.mrpcRegion = restored.mrpcRegion;
+      if (typeof restored.mrpcPingMs === 'number') session.mrpcPingMs = restored.mrpcPingMs;
       session.host = restored.host || session.host;
       session.port = restored.port || session.port;
       if (!session.lastValidSummary && restored.lastValidSummary) {
@@ -973,12 +1125,15 @@ async function renewSession(session: JournalSession, env?: Env): Promise<boolean
         accessList: session.accessList,
         previousMtapiId: session.mtapiId,
         previousProvider: session.provider,
+        previousMrpcRegion: session.mrpcRegion,
         env,
       });
 
       if (res.success && res.mtapiId) {
         session.mtapiId = res.mtapiId;
         session.provider = res.provider;
+        if (res.mrpcRegion) session.mrpcRegion = res.mrpcRegion;
+        if (typeof res.mrpcPingMs === 'number') session.mrpcPingMs = res.mrpcPingMs;
         session.host = res.hostUsed;
         session.port = res.portUsed;
         session.lastActive = Date.now();
@@ -1067,7 +1222,7 @@ export async function handleJournalConnect(req: Request, env?: Env): Promise<Res
           inheritedValidSummary = cleanInheritedSummary;
         }
         if (prevSess.mtapiId && prevSess.mtapiId !== connectResult.mtapiId) {
-          disconnectUpstream(prevSess.provider, prevSess.platform, prevSess.mtapiId, env).catch(() => {});
+          disconnectUpstream(prevSess.provider, prevSess.platform, prevSess.mtapiId, env, prevSess.mrpcRegion).catch(() => {});
         }
       }
       sessions.delete(previousSessionId);
@@ -1079,7 +1234,7 @@ export async function handleJournalConnect(req: Request, env?: Env): Promise<Res
     for (const [existingId, sess] of sessions.entries()) {
       if (sess.accountNumber === cleanUser && sess.lastActive < staleThreshold) {
         if (sess.mtapiId && sess.mtapiId !== connectResult.mtapiId) {
-          disconnectUpstream(sess.provider, sess.platform, sess.mtapiId, env).catch(() => {});
+          disconnectUpstream(sess.provider, sess.platform, sess.mtapiId, env, sess.mrpcRegion).catch(() => {});
         }
         sessions.delete(existingId);
         deleteSessionFromEdgeCache(existingId).catch(() => {});
@@ -1092,6 +1247,8 @@ export async function handleJournalConnect(req: Request, env?: Env): Promise<Res
       sessionId,
       mtapiId: connectResult.mtapiId,
       provider: connectResult.provider,
+      ...(connectResult.mrpcRegion ? { mrpcRegion: connectResult.mrpcRegion } : {}),
+      ...(typeof connectResult.mrpcPingMs === 'number' ? { mrpcPingMs: connectResult.mrpcPingMs } : {}),
       platform: targetPlatform,
       accountNumber: cleanUser,
       password: String(password),
@@ -1121,6 +1278,8 @@ export async function handleJournalConnect(req: Request, env?: Env): Promise<Res
       sessionId,
       mtapiId: sessionObj.mtapiId,
       provider: sessionObj.provider,
+      ...(sessionObj.mrpcRegion ? { mrpcRegion: sessionObj.mrpcRegion } : {}),
+      ...(typeof sessionObj.mrpcPingMs === 'number' ? { mrpcPingMs: sessionObj.mrpcPingMs } : {}),
       account: {
         accountNumber: sessionObj.accountNumber,
         platform: targetPlatform,
@@ -1131,6 +1290,8 @@ export async function handleJournalConnect(req: Request, env?: Env): Promise<Res
         accessList: cleanAccessList,
         connectedAt: sessionObj.createdAt,
         isAutoRenewActive: true,
+        ...(sessionObj.mrpcRegion ? { mrpcRegion: sessionObj.mrpcRegion } : {}),
+        ...(typeof sessionObj.mrpcPingMs === 'number' ? { mrpcPingMs: sessionObj.mrpcPingMs } : {}),
         ...(typeof sessionObj.isInvestor === 'boolean' ? { isInvestor: sessionObj.isInvestor } : {}),
         tradingAccessVerified: Boolean(sessionObj.tradingProbeDone),
       },
@@ -1198,6 +1359,12 @@ export async function restoreSessionWithAuthString(
     sessionId: cleanId,
     mtapiId: decoded.mtapiId ? String(decoded.mtapiId) : '',
     provider: decoded.provider === 'mtapi' ? 'mtapi' : 'mrpc',
+    ...(decoded.mrpcRegion === 'sg' || decoded.mrpcRegion === 'de'
+      ? { mrpcRegion: decoded.mrpcRegion }
+      : {}),
+    ...(typeof decoded.mrpcPingMs === 'number' && Number.isFinite(decoded.mrpcPingMs)
+      ? { mrpcPingMs: decoded.mrpcPingMs }
+      : {}),
     platform: decoded.platform === 'mt5' ? 'mt5' : 'mt4',
     accountNumber: String(decoded.accountNumber),
     password: String(decoded.password),
@@ -1250,6 +1417,12 @@ async function getActiveSessionAsync(
         sessionId,
         mtapiId: decoded.mtapiId ? String(decoded.mtapiId) : '',
         provider: decoded.provider === 'mtapi' ? 'mtapi' : 'mrpc',
+        ...(decoded.mrpcRegion === 'sg' || decoded.mrpcRegion === 'de'
+          ? { mrpcRegion: decoded.mrpcRegion }
+          : {}),
+        ...(typeof decoded.mrpcPingMs === 'number' && Number.isFinite(decoded.mrpcPingMs)
+          ? { mrpcPingMs: decoded.mrpcPingMs }
+          : {}),
         platform: decoded.platform === 'mt5' ? 'mt5' : 'mt4',
         accountNumber: String(decoded.accountNumber),
         password: String(decoded.password),
@@ -1676,7 +1849,7 @@ async function fetchUpstream(
   const targetUrl =
     session.provider === 'mrpc'
       ? (() => {
-          const u = new URL(mrpcPath, MRPC_BASE[session.platform]);
+          const u = new URL(mrpcPath, getMrpcBaseUrl(session.platform, session.mrpcRegion));
           if (Object.keys(mrpcParams).length > 0) {
             u.search = new URLSearchParams(mrpcParams).toString();
           }
@@ -1780,6 +1953,8 @@ export async function handleJournalStatus(req: Request, url: URL, env?: Env): Pr
       connected: isConnected,
       mtapiId: session.mtapiId,
       provider: session.provider,
+      ...(session.mrpcRegion ? { mrpcRegion: session.mrpcRegion } : {}),
+      ...(typeof session.mrpcPingMs === 'number' ? { mrpcPingMs: session.mrpcPingMs } : {}),
       accountNumber: session.accountNumber,
       platform: session.platform,
       brokerName: session.brokerName,
@@ -2523,7 +2698,7 @@ export async function handleJournalDisconnect(req: Request, url: URL, env?: Env)
     const restored = sessions.get(sessionId) || (await loadSessionFromEdgeCache(sessionId, env));
     await deleteSessionFromEdgeCache(sessionId);
     if (restored) {
-      await disconnectUpstream(restored.provider, restored.platform, restored.mtapiId, env);
+      await disconnectUpstream(restored.provider, restored.platform, restored.mtapiId, env, restored.mrpcRegion);
       sessions.delete(sessionId);
     }
   }
@@ -2837,7 +3012,7 @@ async function fetchUpstreamFlex(
     const targetUrl =
       session.provider === 'mrpc'
         ? (() => {
-            const u = new URL(mrpcPath, MRPC_BASE[session.platform]);
+            const u = new URL(mrpcPath, getMrpcBaseUrl(session.platform, session.mrpcRegion));
             for (const [k, v] of mrpcParams) {
               u.searchParams.append(k, v);
             }
