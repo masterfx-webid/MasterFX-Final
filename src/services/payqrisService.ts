@@ -103,42 +103,6 @@ export function isSafePayqrisQrUrl(url?: string | null): boolean {
   }
 }
 
-const PAYQRIS_RETRY_DELAYS_MS = [160, 380];
-
-function isRetryablePayqrisStatus(status: number): boolean {
-  return status === 502 || status === 503 || status === 504;
-}
-
-async function fetchPayqrisWithRetry(
-  url: string,
-  init: RequestInit,
-  signal?: AbortSignal
-): Promise<{ res: Response; data: any }> {
-  let lastErr: unknown = null;
-  for (let attempt = 0; attempt <= PAYQRIS_RETRY_DELAYS_MS.length; attempt += 1) {
-    if (signal?.aborted) {
-      throw signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError');
-    }
-    try {
-      const res = await fetch(url, { ...init, signal });
-      const data = await res.json().catch(() => null);
-      if (isRetryablePayqrisStatus(res.status) && attempt < PAYQRIS_RETRY_DELAYS_MS.length) {
-        await new Promise((resolve) => setTimeout(resolve, PAYQRIS_RETRY_DELAYS_MS[attempt]));
-        continue;
-      }
-      return { res, data };
-    } catch (err: any) {
-      if (err?.name === 'AbortError' || signal?.aborted) throw err;
-      lastErr = err;
-      if (attempt < PAYQRIS_RETRY_DELAYS_MS.length) {
-        await new Promise((resolve) => setTimeout(resolve, PAYQRIS_RETRY_DELAYS_MS[attempt]));
-        continue;
-      }
-    }
-  }
-  throw lastErr instanceof Error ? lastErr : new Error('Permintaan belum dapat diproses.');
-}
-
 export async function fetchPayqrisSummary(
   forceRefresh = false,
   signal?: AbortSignal
@@ -147,16 +111,14 @@ export async function fetchPayqrisSummary(
     ? `/api/payqris/summary?period=weekly&refresh=1&_t=${Date.now()}`
     : '/api/payqris/summary?period=weekly';
 
-  const { res, data } = await fetchPayqrisWithRetry(
-    endpoint,
-    {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-    },
-    signal
-  );
+  const res = await fetch(endpoint, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    signal,
+  });
 
+  const data = await res.json().catch(() => null);
   if (!res.ok || !data || data.ok !== true) {
     throw new Error(data?.error || 'Gagal memuat ringkasan donasi.');
   }
@@ -203,16 +165,14 @@ export async function fetchPayqrisInvoiceStatus(
   if (params.invoiceId) qs.set('invoiceId', params.invoiceId);
   if (params.referenceId) qs.set('referenceId', params.referenceId);
 
-  const { res, data } = await fetchPayqrisWithRetry(
-    `/api/payqris/status?${qs.toString()}`,
-    {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-    },
-    signal
-  );
+  const res = await fetch(`/api/payqris/status?${qs.toString()}`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    signal,
+  });
 
+  const data = await res.json().catch(() => null);
   if (!res.ok || !data || data.ok !== true || !data.invoice) {
     throw new Error(data?.error || 'Gagal memeriksa status invoice QRIS.');
   }
@@ -220,17 +180,15 @@ export async function fetchPayqrisInvoiceStatus(
 }
 
 export async function cancelPayqrisInvoice(invoiceId: string): Promise<PayqrisInvoice | null> {
-  const { res, data } = await fetchPayqrisWithRetry(
-    `/api/payqris/invoices/${encodeURIComponent(invoiceId)}/cancel`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-    }
-  );
+  const res = await fetch(`/api/payqris/invoices/${encodeURIComponent(invoiceId)}/cancel`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+  });
 
+  const data = await res.json().catch(() => null);
   if (!res.ok || !data || data.ok !== true) {
     throw new Error(data?.error || 'Gagal membatalkan invoice QRIS.');
   }
@@ -258,7 +216,7 @@ export async function updatePayqrisSupportAttribution(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const { res, data } = await fetchPayqrisWithRetry(
+  const res = await fetch(
     `/api/admin/payqris/supports/${encodeURIComponent(invoiceId)}`,
     {
       method: 'PATCH',
@@ -268,6 +226,7 @@ export async function updatePayqrisSupportAttribution(
     }
   );
 
+  const data = await res.json().catch(() => null);
   if (!res.ok || !data || data.ok !== true || !data.support) {
     throw new Error(data?.error || 'Gagal memperbarui data pendonasi.');
   }

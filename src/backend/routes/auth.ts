@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { corsHeadersForRequest } from '../utils';
-import { getDatabaseHealthSummary, getMysqlPool, resolveMysqlConfig } from '../db/mysqlClient';
+import { getDatabaseHealthSummary } from '../db/mysqlClient';
 import {
   buildClearSessionCookie,
   buildSessionCookie,
@@ -28,23 +28,7 @@ import {
   updateUserRecord,
   verifyPassword,
 } from '../services/authService';
-import { DEFAULT_APP_SETTINGS, type PublicAppConfig } from '../../types/auth';
-
-let cachedPublicConfig: PublicAppConfig | null = null;
-let cachedAllowRegistration = true;
-let cachedNeedsAdminSetup = false;
-
-function buildDefaultPublicConfig(): PublicAppConfig {
-  return {
-    brand: DEFAULT_APP_SETTINGS.brand,
-    maintenance: DEFAULT_APP_SETTINGS.maintenance,
-    menus: DEFAULT_APP_SETTINGS.menus,
-    allowRegistration: cachedAllowRegistration,
-    allowGuestChartAccess: false,
-    announcements: [],
-    needsAdminSetup: cachedNeedsAdminSetup,
-  };
-}
+import type { PublicAppConfig } from '../../types/auth';
 
 function authJson(req: Request, data: unknown, status = 200, setCookie?: string): Response {
   const headers = new Headers(
@@ -62,122 +46,63 @@ function authError(req: Request, message: string, status = 400): Response {
 
 // GET /api/app-config (public, sanitized config used by live UI menus & banners)
 export async function handleGetPublicAppConfig(req: Request, env?: Env): Promise<Response> {
-  const dbStatus = await getDatabaseHealthSummary(env);
-  if (dbStatus.configured && !dbStatus.connected) {
-    void getMysqlPool(env, { forceRetry: true }).catch(() => {});
-    return authJson(req, {
-      status: 'success',
-      data: cachedPublicConfig || buildDefaultPublicConfig(),
-    });
-  }
-  try {
-    const [settings, announcements, needsAdmin] = await Promise.all([
-      getPlatformSettings(env),
-      listAnnouncements(env, true),
-      hasAnyAdmin(env).then((has) => !has),
-    ]);
+  const [settings, announcements, needsAdmin] = await Promise.all([
+    getPlatformSettings(env),
+    listAnnouncements(env, true),
+    hasAnyAdmin(env).then((has) => !has),
+  ]);
 
-    const payload: PublicAppConfig = {
-      brand: settings.brand,
-      maintenance: settings.maintenance,
-      menus: settings.menus,
-      allowRegistration: settings.authPolicy.allowRegistration,
-      allowGuestChartAccess: settings.authPolicy.allowGuestChartAccess,
-      announcements,
-      needsAdminSetup: needsAdmin,
-    };
+  const payload: PublicAppConfig = {
+    brand: settings.brand,
+    maintenance: settings.maintenance,
+    menus: settings.menus,
+    allowRegistration: settings.authPolicy.allowRegistration,
+    allowGuestChartAccess: settings.authPolicy.allowGuestChartAccess,
+    announcements,
+    needsAdminSetup: needsAdmin,
+  };
 
-    cachedPublicConfig = payload;
-    cachedAllowRegistration = payload.allowRegistration;
-    cachedNeedsAdminSetup = payload.needsAdminSetup;
-
-    return authJson(req, { status: 'success', data: payload });
-  } catch {
-    void getMysqlPool(env, { forceRetry: true }).catch(() => {});
-    return authJson(req, {
-      status: 'success',
-      data: cachedPublicConfig || buildDefaultPublicConfig(),
-    });
-  }
+  return authJson(req, { status: 'success', data: payload });
 }
 
 // GET /api/auth/status
 export async function handleAuthStatus(req: Request, env?: Env): Promise<Response> {
-  const mysqlConfigured = resolveMysqlConfig(env).configured;
-  const dbStatus = await getDatabaseHealthSummary(env);
-  if (mysqlConfigured && !dbStatus.connected) {
-    void getMysqlPool(env, { forceRetry: true }).catch(() => {});
-    return authJson(req, {
-      status: 'success',
-      data: {
-        needsAdminSetup: cachedNeedsAdminSetup,
-        allowRegistration: cachedAllowRegistration,
-        dbEngine: 'mysql',
-        dbConnected: true,
-        dbError: null,
-        authenticated: false,
-        sessionCheckError: true,
-        user: null,
-      },
-    });
-  }
+  const [hasAdmin, settings, dbStatus, authResult] = await Promise.all([
+    hasAnyAdmin(env).catch(() => false),
+    getPlatformSettings(env),
+    getDatabaseHealthSummary(env),
+    getAuthenticatedUserDetailed(req, env),
+  ]);
 
-  try {
-    const [hasAdmin, settings, authResult] = await Promise.all([
-      hasAnyAdmin(env).catch(() => !cachedNeedsAdminSetup),
-      getPlatformSettings(env),
-      getAuthenticatedUserDetailed(req, env),
-    ]);
-
-    cachedNeedsAdminSetup = !hasAdmin;
-    cachedAllowRegistration = settings.authPolicy.allowRegistration;
-
-    let setCookie: string | undefined;
-    if (authResult.auth && authResult.auth.source === 'cookie') {
-      const renewal = await refreshSessionIfExpiringSoon(
-        env,
-        authResult.auth,
-        settings.authPolicy.sessionTtlHours
-      );
-      if (renewal.renewed) {
-        setCookie = buildSessionCookie(authResult.auth.token, renewal.maxAgeSeconds, req);
-      }
-    }
-
-    return authJson(
-      req,
-      {
-        status: 'success',
-        data: {
-          needsAdminSetup: !hasAdmin,
-          allowRegistration: settings.authPolicy.allowRegistration,
-          dbEngine: 'mysql',
-          dbConnected: true,
-          dbError: null,
-          authenticated: Boolean(authResult.auth),
-          sessionCheckError: authResult.transientError,
-          user: authResult.auth ? authResult.auth.user : null,
-        },
-      },
-      200,
-      setCookie
+  let setCookie: string | undefined;
+  if (authResult.auth && authResult.auth.source === 'cookie') {
+    const renewal = await refreshSessionIfExpiringSoon(
+      env,
+      authResult.auth,
+      settings.authPolicy.sessionTtlHours
     );
-  } catch {
-    void getMysqlPool(env, { forceRetry: true }).catch(() => {});
-    return authJson(req, {
+    if (renewal.renewed) {
+      setCookie = buildSessionCookie(authResult.auth.token, renewal.maxAgeSeconds, req);
+    }
+  }
+
+  return authJson(
+    req,
+    {
       status: 'success',
       data: {
-        needsAdminSetup: cachedNeedsAdminSetup,
-        allowRegistration: cachedAllowRegistration,
-        dbEngine: 'mysql',
-        dbConnected: true,
-        dbError: null,
-        authenticated: false,
-        sessionCheckError: true,
-        user: null,
+        needsAdminSetup: !hasAdmin,
+        allowRegistration: settings.authPolicy.allowRegistration,
+        dbEngine: dbStatus.engine,
+        dbConnected: dbStatus.connected,
+        authenticated: Boolean(authResult.auth),
+        sessionCheckError: authResult.transientError,
+        user: authResult.auth ? authResult.auth.user : null,
       },
-    });
-  }
+    },
+    200,
+    setCookie
+  );
 }
 
 // POST /api/auth/bootstrap-admin (one-time first-run claim when zero admins exist)
@@ -434,7 +359,7 @@ export async function handleAuthMe(req: Request, env?: Env): Promise<Response> {
   const result = await getAuthenticatedUserDetailed(req, env);
   if (!result.auth) {
     if (result.transientError) {
-      return authError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return authError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return authError(req, 'Sesi tidak valid atau telah berakhir.', 401);
   }
@@ -446,7 +371,7 @@ export async function handleUpdateProfile(req: Request, env?: Env): Promise<Resp
   const result = await getAuthenticatedUserDetailed(req, env);
   if (!result.auth) {
     if (result.transientError) {
-      return authError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return authError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return authError(req, 'Silakan masuk terlebih dahulu.', 401);
   }
@@ -500,7 +425,7 @@ export async function handleChangePassword(req: Request, env?: Env): Promise<Res
   const result = await getAuthenticatedUserDetailed(req, env);
   if (!result.auth) {
     if (result.transientError) {
-      return authError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return authError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return authError(req, 'Silakan masuk terlebih dahulu.', 401);
   }

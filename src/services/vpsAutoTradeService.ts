@@ -1,4 +1,3 @@
-import { appMemoryStore } from './appMemoryStore';
 import {
   AutoSignalIndicatorSettings,
   AutoSignalItem,
@@ -23,7 +22,7 @@ import { marketPriceService } from './marketPriceService';
 import { mtAutoTradeService } from './mtAutoTradeService';
 import { getAuthMemoryToken } from './authService';
 import { isRunningInHostBridgeIframe } from './serverBridgeService';
-import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
+import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 import { getOrCreateVpsUserId, vpsStreamService } from './vpsStreamService';
 
 const LS_VPS_PROFILE_KEY = 'mfx_vps_autotrade_profile_v1';
@@ -91,8 +90,6 @@ class VpsAutoTradeService {
   private lastSyncSignature = '';
   private lastAutoEnabledState: boolean | null = null;
   private error: string | null = null;
-  private lastVpsDbError: string | null = null;
-  private mysqlSyncInFlight: Promise<void> | null = null;
 
   private listeners: Set<VpsListener> = new Set();
   private noticeListeners: Set<VpsNoticeListener> = new Set();
@@ -162,286 +159,6 @@ class VpsAutoTradeService {
     }
   }
 
-  private buildAuthHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'MasterFX',
-    };
-    if (isRunningInHostBridgeIframe()) {
-      headers['X-MFX-Bridge'] = '1';
-    }
-    const token = getAuthMemoryToken();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-    return headers;
-  }
-
-  public getLastDbError(): string | null {
-    return this.lastVpsDbError;
-  }
-
-  private async fetchVpsAccountApiWithRetry(url: string, init: RequestInit): Promise<Response> {
-    const delays = [160, 380];
-    let lastErr: unknown = null;
-    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
-      try {
-        const res = await fetch(url, init);
-        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < delays.length) {
-          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
-          continue;
-        }
-        return res;
-      } catch (err) {
-        lastErr = err;
-        if (attempt < delays.length) {
-          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
-          continue;
-        }
-      }
-    }
-    throw lastErr instanceof Error ? lastErr : new Error('Permintaan belum dapat diproses.');
-  }
-
-  private async persistVpsAccountToMysql(
-    profile: SavedVpsProfile,
-    isActive: boolean
-  ): Promise<void> {
-    if (typeof window === 'undefined' || !profile.host) return;
-    try {
-      const res = await this.fetchVpsAccountApiWithRetry('/api/vps/accounts', {
-        method: 'PUT',
-        headers: this.buildAuthHeaders(),
-        credentials: 'include',
-        cache: 'no-store',
-        body: JSON.stringify({
-          ...profile,
-          isActive,
-        }),
-      });
-      if (!res.ok) {
-        this.lastVpsDbError = null;
-        return;
-      }
-      this.lastVpsDbError = null;
-    } catch {
-      this.lastVpsDbError = null;
-    }
-  }
-
-  private async setActiveVpsAccountInMysql(profileId: string | null): Promise<void> {
-    if (typeof window === 'undefined') return;
-    try {
-      await this.fetchVpsAccountApiWithRetry('/api/vps/accounts/active', {
-        method: 'POST',
-        headers: this.buildAuthHeaders(),
-        credentials: 'include',
-        cache: 'no-store',
-        body: JSON.stringify({ profileId }),
-      });
-      this.lastVpsDbError = null;
-    } catch {
-      // keep non-fatal UI state
-    }
-  }
-
-  private async deleteVpsAccountFromMysql(profileId: string): Promise<void> {
-    if (typeof window === 'undefined' || !profileId) return;
-    try {
-      await this.fetchVpsAccountApiWithRetry(`/api/vps/accounts/${encodeURIComponent(profileId)}`, {
-        method: 'DELETE',
-        headers: this.buildAuthHeaders(),
-        credentials: 'include',
-        cache: 'no-store',
-      });
-      this.lastVpsDbError = null;
-    } catch {
-      // ignore network error
-    }
-  }
-
-  public syncSavedProfilesFromMysql(): Promise<void> {
-    if (typeof window === 'undefined') return Promise.resolve();
-    if (this.mysqlSyncInFlight) return this.mysqlSyncInFlight;
-    const task = (async () => {
-      try {
-        const res = await this.fetchVpsAccountApiWithRetry('/api/vps/accounts', {
-          method: 'GET',
-          headers: this.buildAuthHeaders(),
-          credentials: 'include',
-          cache: 'no-store',
-        });
-        if (!res.ok) {
-          this.lastVpsDbError = null;
-          return;
-        }
-        const json = await res.json().catch(() => null);
-        const decryptErrorCount = Number(json?.data?.decryptErrorCount || 0);
-        const dbProfiles = Array.isArray(json?.data?.profiles)
-          ? (json.data.profiles as SavedVpsProfile[]).filter((p) => p && p.host)
-          : [];
-        const dbActiveId =
-          typeof json?.data?.activeProfileId === 'string' && json.data.activeProfileId.trim()
-            ? json.data.activeProfileId.trim()
-            : null;
-        this.lastVpsDbError = null;
-
-        // If dedicated MySQL table is empty while hydrated userState still holds VPS profiles, migrate once!
-        if (dbProfiles.length === 0 && this.savedProfiles.length > 0) {
-          const activeId = this.profile
-            ? this.getSavedProfileId(this.profile.host, this.profile.agentPort)
-            : null;
-          await fetch('/api/vps/accounts/sync', {
-            method: 'POST',
-            headers: this.buildAuthHeaders(),
-            credentials: 'include',
-            cache: 'no-store',
-            body: JSON.stringify({
-              profiles: this.savedProfiles,
-              activeProfileId: activeId,
-            }),
-          }).catch(() => {});
-          return;
-        }
-
-        if (dbProfiles.length === 0) return;
-
-        const prevKey = this.profile
-          ? `${this.profile.host}:${this.profile.agentPort}:${this.profile.agentToken}`
-          : '';
-
-        const localById = new Map<string, SavedVpsProfile>();
-        for (const localP of this.savedProfiles) {
-          localById.set(localP.id, localP);
-        }
-
-        const mergedById = new Map<string, SavedVpsProfile>();
-        for (const p of dbProfiles) {
-          const localMatch = localById.get(p.id);
-          if (!p.agentToken && localMatch?.agentToken) {
-            const healed: SavedVpsProfile = { ...p, agentToken: localMatch.agentToken };
-            mergedById.set(p.id, healed);
-            void this.persistVpsAccountToMysql(
-              healed,
-              Boolean(
-                this.profile &&
-                  this.getSavedProfileId(this.profile.host, this.profile.agentPort) === healed.id
-              )
-            );
-          } else {
-            mergedById.set(p.id, p);
-          }
-        }
-        for (const localP of this.savedProfiles) {
-          if (!mergedById.has(localP.id)) {
-            mergedById.set(localP.id, localP);
-            void this.persistVpsAccountToMysql(
-              localP,
-              Boolean(
-                this.profile &&
-                  this.getSavedProfileId(this.profile.host, this.profile.agentPort) === localP.id
-              )
-            );
-          }
-        }
-        this.savedProfiles = Array.from(mergedById.values()).sort(
-          (a, b) => b.lastConnectedAtMs - a.lastConnectedAtMs
-        );
-
-        if (decryptErrorCount > 0 && this.savedProfiles.some((p) => !p.agentToken)) {
-          this.lastVpsDbError = null;
-        }
-
-        appMemoryStore.setItemSilent(LS_VPS_SAVED_PROFILES_KEY, JSON.stringify(this.savedProfiles));
-
-        // Restore active VPS profile only when its agentToken is readable
-        if (!this.profile && dbActiveId) {
-          const matched = this.savedProfiles.find((p) => p.id === dbActiveId && Boolean(p.agentToken));
-          if (matched) {
-            this.profile = {
-              host: matched.host,
-              sshPort: matched.sshPort,
-              username: matched.username,
-              agentPort: matched.agentPort,
-              agentToken: matched.agentToken,
-              label: matched.label,
-              provisionedAtMs: matched.provisionedAtMs,
-              lastSyncedAtMs: matched.lastSyncedAtMs,
-              expiresAtMs: matched.expiresAtMs ?? null,
-              billingCycleDays: matched.billingCycleDays ?? null,
-              osInstalledAtMs: matched.osInstalledAtMs ?? null,
-              workerFirstStartedAtMs: matched.workerFirstStartedAtMs ?? null,
-              hostInfo: matched.hostInfo ?? null,
-              ...(matched.shopOrderId ? { shopOrderId: matched.shopOrderId } : {}),
-              ...(matched.shopOrderCode ? { shopOrderCode: matched.shopOrderCode } : {}),
-              ...(matched.expiryLocked ? { expiryLocked: true } : {}),
-            };
-            appMemoryStore.setItemSilent(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
-          }
-        } else if (this.profile) {
-          // Keep authoritative expiry / shop lock metadata synchronized on the active profile
-          const activeId = this.getSavedProfileId(this.profile.host, this.profile.agentPort);
-          const matched = this.savedProfiles.find((p) => p.id === activeId);
-          if (matched) {
-            const shopLockChanged =
-              Boolean(matched.expiryLocked) !== Boolean(this.profile.expiryLocked) ||
-              (matched.shopOrderId || null) !== (this.profile.shopOrderId || null) ||
-              (matched.expiryLocked &&
-                (matched.expiresAtMs !== this.profile.expiresAtMs ||
-                  matched.billingCycleDays !== this.profile.billingCycleDays));
-            if (shopLockChanged) {
-              this.profile = {
-                ...this.profile,
-                ...(matched.expiryLocked
-                  ? {
-                      expiresAtMs: matched.expiresAtMs ?? this.profile.expiresAtMs ?? null,
-                      billingCycleDays:
-                        matched.billingCycleDays ?? this.profile.billingCycleDays ?? null,
-                      shopOrderId: matched.shopOrderId ?? null,
-                      shopOrderCode: matched.shopOrderCode ?? null,
-                      expiryLocked: true,
-                    }
-                  : {
-                      shopOrderId: null,
-                      shopOrderCode: null,
-                      expiryLocked: false,
-                    }),
-              };
-              appMemoryStore.setItemSilent(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
-            }
-          }
-        }
-
-        const nextKey = this.profile
-          ? `${this.profile.host}:${this.profile.agentPort}:${this.profile.agentToken}`
-          : '';
-        if (prevKey !== nextKey) {
-          this.status = null;
-          this.error = null;
-          this.hasHydratedFromVps = false;
-          this.syncConfirmed = false;
-          this.pendingUserConfigDirty = false;
-          this.lastKnownVpsConfigUpdatedAtMs = 0;
-          this.lastSyncSignature = '';
-          vpsStreamService.notifyRemoteProfileChanged(this.profile);
-          this.emit();
-          void this.refreshStatus(true);
-        } else {
-          this.emit();
-        }
-      } catch (err: any) {
-        this.lastVpsDbError =
-          err?.message || 'Tidak dapat terhubung ke server untuk memuat akun VPS.';
-      }
-    })();
-    this.mysqlSyncInFlight = task;
-    return task.finally(() => {
-      if (this.mysqlSyncInFlight === task) {
-        this.mysqlSyncInFlight = null;
-      }
-    });
-  }
-
   public rehydrateFromStorage(): void {
     const prevKey = this.profile
       ? `${this.profile.host}:${this.profile.agentPort}:${this.profile.agentToken}`
@@ -465,7 +182,6 @@ class VpsAutoTradeService {
     }
     this.emit();
     if (typeof window !== 'undefined') {
-      void this.syncSavedProfilesFromMysql();
       void this.refreshStatus(true);
     }
   }
@@ -1247,7 +963,7 @@ class VpsAutoTradeService {
   private loadSavedProfiles() {
     if (typeof window === 'undefined') return;
     try {
-      const raw = appMemoryStore.getItem(LS_VPS_SAVED_PROFILES_KEY);
+      const raw = localStorage.getItem(LS_VPS_SAVED_PROFILES_KEY);
       if (!raw) {
         this.savedProfiles = [];
         return;
@@ -1258,7 +974,7 @@ class VpsAutoTradeService {
         return;
       }
       this.savedProfiles = parsed
-        .filter((item) => item && item.host)
+        .filter((item) => item && item.host && item.agentToken)
         .map((item) => {
           const host = String(item.host).trim();
           const agentPort = Number(item.agentPort) || 3847;
@@ -1314,7 +1030,7 @@ class VpsAutoTradeService {
   private persistSavedProfiles() {
     if (typeof window === 'undefined') return;
     try {
-      appMemoryStore.setItem(LS_VPS_SAVED_PROFILES_KEY, JSON.stringify(this.savedProfiles));
+      localStorage.setItem(LS_VPS_SAVED_PROFILES_KEY, JSON.stringify(this.savedProfiles));
     } catch {
       // ignore
     }
@@ -1353,26 +1069,18 @@ class VpsAutoTradeService {
     nextList.unshift(merged);
     this.savedProfiles = nextList.sort((a, b) => b.lastConnectedAtMs - a.lastConnectedAtMs);
     this.persistSavedProfiles();
-    const isActive = Boolean(
-      this.profile &&
-        this.getSavedProfileId(this.profile.host, this.profile.agentPort) === merged.id
-    );
-    void this.persistVpsAccountToMysql(merged, isActive);
-    flushCriticalUserState();
   }
 
   public removeSavedProfile(id: string): void {
     this.savedProfiles = this.savedProfiles.filter((item) => item.id !== id);
     this.persistSavedProfiles();
-    void this.deleteVpsAccountFromMysql(id);
-    flushCriticalUserState();
     this.emit();
   }
 
   private loadProfile() {
     if (typeof window === 'undefined') return;
     try {
-      const raw = appMemoryStore.getItem(LS_VPS_PROFILE_KEY);
+      const raw = localStorage.getItem(LS_VPS_PROFILE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<VpsConnectionProfile>;
       if (parsed && parsed.host && parsed.agentToken) {
@@ -1428,9 +1136,9 @@ class VpsAutoTradeService {
     if (typeof window === 'undefined') return;
     try {
       if (this.profile) {
-        appMemoryStore.setItem(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
+        localStorage.setItem(LS_VPS_PROFILE_KEY, JSON.stringify(this.profile));
       } else {
-        appMemoryStore.removeItem(LS_VPS_PROFILE_KEY);
+        localStorage.removeItem(LS_VPS_PROFILE_KEY);
       }
     } catch {
       // ignore
@@ -1873,22 +1581,14 @@ class VpsAutoTradeService {
     syncPayload: VpsSyncPayload;
   }): { success: true; reachableExternally: boolean } {
     const { returnedProfile, remoteStatus, reachableExternally, syncPayload } = args;
-    const isLockedFromShop = Boolean(
-      returnedProfile.expiryLocked || returnedProfile.shopOrderId
-    );
-    const resolvedExpiry = isLockedFromShop
-      ? returnedProfile.expiresAtMs ?? args.expiresAtMs ?? remoteStatus?.expiresAtMs ?? null
-      : args.expiresAtMs !== undefined
+    const resolvedExpiry =
+      args.expiresAtMs !== undefined
         ? args.expiresAtMs && Number.isFinite(args.expiresAtMs) && args.expiresAtMs > 0
           ? Math.round(args.expiresAtMs)
           : null
         : returnedProfile.expiresAtMs ?? remoteStatus?.expiresAtMs ?? this.profile?.expiresAtMs ?? null;
-    const resolvedBillingCycleDays = isLockedFromShop
-      ? returnedProfile.billingCycleDays ??
-        args.billingCycleDays ??
-        remoteStatus?.billingCycleDays ??
-        null
-      : args.billingCycleDays !== undefined
+    const resolvedBillingCycleDays =
+      args.billingCycleDays !== undefined
         ? args.billingCycleDays && Number.isFinite(args.billingCycleDays) && args.billingCycleDays >= 1
           ? Math.min(3650, Math.round(args.billingCycleDays))
           : null
@@ -1914,13 +1614,6 @@ class VpsAutoTradeService {
         null,
       hostInfo:
         remoteStatus?.hostInfo ?? returnedProfile.hostInfo ?? this.profile?.hostInfo ?? null,
-      ...(isLockedFromShop
-        ? {
-            shopOrderId: returnedProfile.shopOrderId ?? null,
-            shopOrderCode: returnedProfile.shopOrderCode ?? null,
-            expiryLocked: true,
-          }
-        : {}),
     };
     this.reachableExternally = reachableExternally;
     const hadPendingBeforeProvision =
@@ -2330,11 +2023,7 @@ class VpsAutoTradeService {
             return accepted;
           }
           this.syncConfirmed = false;
-          if (res.status === 501 || /cloud vps engine/i.test(String(data?.error || ''))) {
-            this.error = null;
-          } else {
-            this.error = data?.error || 'Konfirmasi sinkronisasi VPS gagal.';
-          }
+          this.error = data?.error || 'Konfirmasi sinkronisasi VPS gagal.';
           return false;
         }
 
@@ -2569,9 +2258,6 @@ class VpsAutoTradeService {
     billingCycleDays?: number | null;
   }): Promise<void> {
     if (!this.profile) return;
-    if (this.profile.expiryLocked) {
-      return;
-    }
     const normalizedExpiry =
       typeof params.expiresAtMs === 'number' &&
       Number.isFinite(params.expiresAtMs) &&
@@ -2722,8 +2408,6 @@ class VpsAutoTradeService {
     this.pendingUserConfigDirty = false;
     this.lastKnownVpsConfigUpdatedAtMs = 0;
     this.saveProfile();
-    void this.setActiveVpsAccountInMysql(null);
-    flushCriticalUserState();
     vpsStreamService.notifyRemoteProfileChanged(null);
     this.emit();
 

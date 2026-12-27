@@ -1,4 +1,3 @@
-import { appMemoryStore, sessionMemoryStore } from '../services/appMemoryStore';
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, Trash2 } from 'lucide-react';
 import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
@@ -39,11 +38,11 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   private handleResetAndReload = () => {
     try {
-      if (typeof window !== 'undefined' && appMemoryStore) {
-        appMemoryStore.clear();
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.clear();
       }
-      if (typeof window !== 'undefined' && sessionMemoryStore) {
-        sessionMemoryStore.clear();
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.clear();
       }
     } catch {
       // ignore

@@ -1,5 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
-import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import Hls from 'hls.js';
 import { SymbolInfo } from '../types';
@@ -108,7 +106,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
   const [currentChannel, setCurrentChannel] = useState<TvChannelItem>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const savedId = appMemoryStore.getItem('masterfx_tv_active_channel_id');
+        const savedId = localStorage.getItem('masterfx_tv_active_channel_id');
         if (savedId) {
           const found = findTvChannelById(savedId);
           if (found) return found;
@@ -120,23 +118,6 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
     return INITIAL_FEATURED_CHANNELS[0];
   });
   const [isChannelModalOpen, setIsChannelModalOpen] = useState<boolean>(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onHydrated = () => {
-      try {
-        const savedId = appMemoryStore.getItem('masterfx_tv_active_channel_id');
-        if (savedId) {
-          const found = findTvChannelById(savedId);
-          if (found) setCurrentChannel(found);
-        }
-      } catch {
-        // ignore
-      }
-    };
-    window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
-    return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
-  }, []);
 
   const activeChannel = currentChannel.id;
 
@@ -331,7 +312,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
     setCurrentChannel(ch);
     currentChannelRef.current = ch;
     try {
-      appMemoryStore.setItem('masterfx_tv_active_channel_id', ch.id);
+      localStorage.setItem('masterfx_tv_active_channel_id', ch.id);
     } catch {
       // ignore
     }

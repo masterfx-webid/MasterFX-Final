@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { idleScheduler } from '../utils/idleScheduler';
-import { appMemoryStore } from '../services/appMemoryStore';
-import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 import femaleRobotImg from '../assets/images/mfx_female_robot_transparent.webp';
 import mfxLogoWhiteImg from '../assets/images/mfx_logo_white.webp';
 import {
@@ -405,47 +403,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [mtManualBusyId, setMtManualBusyId] = useState<string | null>(null);
   const [heroTickerPrice, setHeroTickerPrice] = useState<number | null>(null);
   const [mtQuoteTickSeq, setMtQuoteTickSeq] = useState(0);
-  const readSignalsUiState = () => {
-    try {
-      const raw = appMemoryStore.getItem('mfx_signals_ui_state_v1');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') return parsed as Record<string, any>;
-      }
-    } catch {
-      // ignore
-    }
-    return {};
-  };
-  const [screen, setScreen] = useState<SignalPageScreen>(() => {
-    const saved = readSignalsUiState().screen;
-    const valid: SignalPageScreen[] = [
-      'main',
-      'history',
-      'history_settings',
-      'settings',
-      'indicator_edit',
-      'bot_settings',
-      'vps_settings',
-      'mt_settings',
-    ];
-    return typeof saved === 'string' && valid.includes(saved as SignalPageScreen)
-      ? (saved as SignalPageScreen)
-      : 'main';
-  });
-  const [editingIndicator, setEditingIndicator] = useState<AutoSignalIndicatorKey>(() => {
-    const saved = readSignalsUiState().editingIndicator;
-    return typeof saved === 'string' && saved.trim() ? (saved as AutoSignalIndicatorKey) : 'bbma';
-  });
+  const [screen, setScreen] = useState<SignalPageScreen>('main');
+  const [editingIndicator, setEditingIndicator] = useState<AutoSignalIndicatorKey>('bbma');
   const [isResettingIndicator, setIsResettingIndicator] = useState(false);
   const [returnScreen, setReturnScreen] = useState<'main' | 'history'>('main');
   const [mtReturnScreen, setMtReturnScreen] = useState<
     'main' | 'history' | 'bot_settings' | 'vps_settings'
   >('bot_settings');
-  const [botSettingsTab, setBotSettingsTab] = useState<'settings' | 'strategy' | 'buy_vps'>(() => {
-    const saved = readSignalsUiState().botSettingsTab;
-    return saved === 'strategy' || saved === 'buy_vps' || saved === 'settings' ? saved : 'settings';
-  });
+  const [botSettingsTab, setBotSettingsTab] = useState<'settings' | 'strategy' | 'buy_vps'>('settings');
   const [vpsConnectPrefill, setVpsConnectPrefill] = useState<VpsShopConnectPrefill | null>(null);
   const [showRobotRiskConfirm, setShowRobotRiskConfirm] = useState(false);
   const [showRobotStopConfirm, setShowRobotStopConfirm] = useState(false);
@@ -458,82 +423,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         : DEFAULT_SIGNAL_SYMBOL_ID;
 
   const [historyOutcomeFilter, setHistoryOutcomeFilter] =
-    useState<HistoryOutcomeFilter>(() => {
-      const saved = readSignalsUiState().historyOutcomeFilter;
-      return saved === 'tp' || saved === 'sl' || saved === 'all' ? saved : 'all';
-    });
+    useState<HistoryOutcomeFilter>('all');
   const [historyPeriodMode, setHistoryPeriodMode] =
-    useState<HistoryPeriodMode>(() => {
-      const saved = readSignalsUiState().historyPeriodMode;
-      return saved === 'daily' || saved === 'weekly' || saved === 'monthly' || saved === 'custom'
-        ? saved
-        : 'daily';
-    });
-
-  useEffect(() => {
-    try {
-      const nextJson = JSON.stringify({
-        screen,
-        editingIndicator,
-        botSettingsTab,
-        historyOutcomeFilter,
-        historyPeriodMode,
-      });
-      if (appMemoryStore.getItem('mfx_signals_ui_state_v1') !== nextJson) {
-        appMemoryStore.setItem('mfx_signals_ui_state_v1', nextJson);
-        flushCriticalUserState();
-      }
-    } catch {
-      // ignore
-    }
-  }, [screen, editingIndicator, botSettingsTab, historyOutcomeFilter, historyPeriodMode]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onHydrated = () => {
-      const saved = readSignalsUiState();
-      const validScreens: SignalPageScreen[] = [
-        'main',
-        'history',
-        'history_settings',
-        'settings',
-        'indicator_edit',
-        'bot_settings',
-        'vps_settings',
-        'mt_settings',
-      ];
-      if (typeof saved.screen === 'string' && validScreens.includes(saved.screen as SignalPageScreen)) {
-        setScreen(saved.screen as SignalPageScreen);
-      }
-      if (typeof saved.editingIndicator === 'string' && saved.editingIndicator.trim()) {
-        setEditingIndicator(saved.editingIndicator as AutoSignalIndicatorKey);
-      }
-      if (
-        saved.botSettingsTab === 'settings' ||
-        saved.botSettingsTab === 'strategy' ||
-        saved.botSettingsTab === 'buy_vps'
-      ) {
-        setBotSettingsTab(saved.botSettingsTab);
-      }
-      if (
-        saved.historyOutcomeFilter === 'all' ||
-        saved.historyOutcomeFilter === 'tp' ||
-        saved.historyOutcomeFilter === 'sl'
-      ) {
-        setHistoryOutcomeFilter(saved.historyOutcomeFilter);
-      }
-      if (
-        saved.historyPeriodMode === 'daily' ||
-        saved.historyPeriodMode === 'weekly' ||
-        saved.historyPeriodMode === 'monthly' ||
-        saved.historyPeriodMode === 'custom'
-      ) {
-        setHistoryPeriodMode(saved.historyPeriodMode);
-      }
-    };
-    window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
-    return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
-  }, []);
+    useState<HistoryPeriodMode>('daily');
   const [historyCustomStartDate, setHistoryCustomStartDate] = useState<string>(() => {
     const d = new Date();
     d.setDate(d.getDate() - 6);

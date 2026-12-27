@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Env } from '../types';
 import {
+  getMysqlPool,
   loadFallbackState,
   resolveMysqlConfig,
   runMysqlOperation,
@@ -322,7 +323,7 @@ export async function getPublicUserProfile(
   const cleanId = String(userId || '').trim();
   if (!cleanId || cleanId.length > 64) return null;
   const res = await runMysqlOperation(env, async (pool) => {
-    const [rows] = await pool.query(
+    const [rows] = await pool.execute(
       `SELECT id, username, full_name, role, status, avatar_url, bio, created_at
        FROM mfx_users
        WHERE id = ? AND status = 'active'
@@ -352,7 +353,7 @@ export async function getPublicUserProfilesMap(
 
   const res = await runMysqlOperation(env, async (pool) => {
     const placeholders = unique.map(() => '?').join(', ');
-    const [rows] = await pool.query(
+    const [rows] = await pool.execute(
       `SELECT id, username, full_name, role, avatar_url, bio, created_at
        FROM mfx_users
        WHERE id IN (${placeholders})`,
@@ -498,32 +499,28 @@ export async function logAudit(
 ): Promise<void> {
   const id = generateId('aud');
   const now = new Date();
-  try {
-    const res = await runMysqlOperation(
-      env,
-      async (pool) => {
-        await pool.query(
-          `INSERT INTO mfx_audit_logs (id, actor_user_id, actor_email, action, target_type, target_id, details_json, ip_address, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            id,
-            entry.actorUserId || null,
-            entry.actorEmail || null,
-            entry.action.slice(0, 100),
-            entry.targetType ? entry.targetType.slice(0, 60) : null,
-            entry.targetId ? entry.targetId.slice(0, 120) : null,
-            entry.details ? JSON.stringify(entry.details) : null,
-            entry.ipAddress ? entry.ipAddress.slice(0, 64) : null,
-            toMysqlDateTime(now),
-          ]
-        );
-        return true;
-      },
-      { maxRetries: 2 }
-    );
-    if (res.usedMysql) return;
-  } catch {
-    // fall through
+  const pool = await getMysqlPool(env);
+  if (pool) {
+    try {
+      await pool.execute(
+        `INSERT INTO mfx_audit_logs (id, actor_user_id, actor_email, action, target_type, target_id, details_json, ip_address, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          entry.actorUserId || null,
+          entry.actorEmail || null,
+          entry.action.slice(0, 100),
+          entry.targetType ? entry.targetType.slice(0, 60) : null,
+          entry.targetId ? entry.targetId.slice(0, 120) : null,
+          entry.details ? JSON.stringify(entry.details) : null,
+          entry.ipAddress ? entry.ipAddress.slice(0, 64) : null,
+          toMysqlDateTime(now),
+        ]
+      );
+      return;
+    } catch {
+      // fall through
+    }
   }
   const state = await loadFallbackState(env);
   state.auditLogs.unshift({
@@ -549,7 +546,7 @@ export async function getPlatformSettings(env?: Env): Promise<AppPlatformSetting
   }
   try {
     const res = await runMysqlOperation(env, async (pool) => {
-      const [rows] = await pool.query(
+      const [rows] = await pool.execute(
         `SELECT setting_value FROM mfx_app_settings WHERE setting_key = ? LIMIT 1`,
         ['platform_settings']
       );
@@ -646,7 +643,7 @@ export async function savePlatformSettings(
 ): Promise<AppPlatformSettings> {
   const cleaned = mergePlatformSettings(DEFAULT_APP_SETTINGS, next);
   const res = await runMysqlOperation(env, async (pool) => {
-    await pool.query(
+    await pool.execute(
       `INSERT INTO mfx_app_settings (setting_key, setting_value, updated_by, updated_at)
        VALUES (?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
@@ -671,7 +668,7 @@ export async function hasAnyAdmin(env?: Env): Promise<boolean> {
   }
   try {
     const res = await runMysqlOperation(env, async (pool) => {
-      const [rows] = await pool.query(
+      const [rows] = await pool.execute(
         `SELECT COUNT(*) AS cnt FROM mfx_users WHERE role = 'admin'`
       );
       const cnt = Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
@@ -693,7 +690,7 @@ export async function hasAnyAdmin(env?: Env): Promise<boolean> {
 
 export async function countAdmins(env?: Env): Promise<number> {
   const res = await runMysqlOperation(env, async (pool) => {
-    const [rows] = await pool.query(
+    const [rows] = await pool.execute(
       `SELECT COUNT(*) AS cnt FROM mfx_users WHERE role = 'admin' AND status = 'active'`
     );
     return Array.isArray(rows) && rows[0] ? Number((rows[0] as any).cnt || 0) : 0;
@@ -709,7 +706,7 @@ export async function findUserRowByEmailOrUsername(
 ): Promise<LocalUserRecord | null> {
   const normalized = identifier.trim().toLowerCase();
   const res = await runMysqlOperation(env, async (pool) => {
-    const [rows] = await pool.query(
+    const [rows] = await pool.execute(
       `SELECT * FROM mfx_users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1`,
       [normalized, normalized]
     );
@@ -727,7 +724,7 @@ export async function findUserRowByEmailOrUsername(
 
 export async function findUserRowById(env: Env | undefined, id: string): Promise<LocalUserRecord | null> {
   const res = await runMysqlOperation(env, async (pool) => {
-    const [rows] = await pool.query(`SELECT * FROM mfx_users WHERE id = ? LIMIT 1`, [id]);
+    const [rows] = await pool.execute(`SELECT * FROM mfx_users WHERE id = ? LIMIT 1`, [id]);
     if (Array.isArray(rows) && rows[0]) return rows[0] as LocalUserRecord;
     return null;
   });
@@ -769,7 +766,7 @@ export async function createUserRecord(
 
   const mapped = mapDbUserToAuthUser(record);
   const res = await runMysqlOperation(env, async (pool) => {
-    await pool.query(
+    await pool.execute(
       `INSERT INTO mfx_users (
         id, username, email, full_name, password_hash, role, status,
         avatar_url, bio, email_verified, last_login_at, created_at, updated_at
@@ -843,7 +840,7 @@ export async function updateUserRecord(
   };
 
   const res = await runMysqlOperation(env, async (pool) => {
-    await pool.query(
+    await pool.execute(
       `UPDATE mfx_users SET
         username = ?, email = ?, full_name = ?, password_hash = ?, role = ?, status = ?,
         avatar_url = ?, bio = ?, email_verified = ?, last_login_at = ?, updated_at = ?
@@ -883,7 +880,7 @@ export async function updateUserRecord(
 
 export async function deleteUserRecord(env: Env | undefined, userId: string): Promise<boolean> {
   const res = await runMysqlOperation(env, async (pool) => {
-    const [result] = await pool.query(`DELETE FROM mfx_users WHERE id = ?`, [userId]);
+    const [result] = await pool.execute(`DELETE FROM mfx_users WHERE id = ?`, [userId]);
     return Number((result as any)?.affectedRows || 0) > 0;
   });
   invalidateSessionCacheForUser(userId);
@@ -941,7 +938,7 @@ export async function createSession(
   const userAgent = (req.headers.get('user-agent') || '').slice(0, 500) || null;
 
   const res = await runMysqlOperation(env, async (pool) => {
-    await pool.query(
+    await pool.execute(
       `INSERT INTO mfx_sessions (token_hash, user_id, ip_address, user_agent, expires_at, created_at, revoked_at)
        VALUES (?, ?, ?, ?, ?, ?, NULL)`,
       [tokenHash, userId, ip, userAgent, toMysqlDateTime(expiresAt), toMysqlDateTime(now)]
@@ -971,7 +968,7 @@ export async function revokeSessionToken(env: Env | undefined, token: string): P
   const tokenHash = hashSessionToken(token);
   markTokenHashRevoked(tokenHash);
   const res = await runMysqlOperation(env, async (pool) => {
-    await pool.query(
+    await pool.execute(
       `UPDATE mfx_sessions SET revoked_at = ? WHERE token_hash = ?`,
       [toMysqlDateTime(new Date()), tokenHash]
     );
@@ -990,7 +987,7 @@ export async function revokeSessionByPrefix(env: Env | undefined, prefix: string
   if (!prefix || prefix.length < 8) return false;
   invalidateSessionCacheByPrefix(prefix);
   const res = await runMysqlOperation(env, async (pool) => {
-    const [result] = await pool.query(
+    const [result] = await pool.execute(
       `UPDATE mfx_sessions SET revoked_at = ? WHERE token_hash LIKE ? AND revoked_at IS NULL`,
       [toMysqlDateTime(new Date()), `${prefix}%`]
     );
@@ -1013,7 +1010,7 @@ export async function revokeSessionByPrefix(env: Env | undefined, prefix: string
 export async function revokeAllUserSessions(env: Env | undefined, userId: string): Promise<number> {
   invalidateSessionCacheForUser(userId);
   const res = await runMysqlOperation(env, async (pool) => {
-    const [result] = await pool.query(
+    const [result] = await pool.execute(
       `UPDATE mfx_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
       [toMysqlDateTime(new Date()), userId]
     );
@@ -1073,18 +1070,12 @@ export async function refreshSessionIfExpiringSoon(
   const tokenHash = hashSessionToken(auth.token);
 
   try {
-    const res = await runMysqlOperation(
-      env,
-      async (pool) => {
-        await pool.query(
-          `UPDATE mfx_sessions SET expires_at = ? WHERE token_hash = ? AND revoked_at IS NULL`,
-          [toMysqlDateTime(newExpiresAt), tokenHash]
-        );
-        return true;
-      },
-      { maxRetries: 2 }
-    );
-    if (res.usedMysql) {
+    const pool = await getMysqlPool(env);
+    if (pool) {
+      await pool.execute(
+        `UPDATE mfx_sessions SET expires_at = ? WHERE token_hash = ? AND revoked_at IS NULL`,
+        [toMysqlDateTime(newExpiresAt), tokenHash]
+      );
       return { renewed: true, maxAgeSeconds };
     }
     const state = await loadFallbackState(env);
@@ -1130,7 +1121,7 @@ export async function getAuthenticatedUserDetailed(
     const dbRes = await runMysqlOperation<AuthCheckResult>(
       env,
       async (pool) => {
-        const [rows] = await pool.query(
+        const [rows] = await pool.execute(
           `SELECT u.*, s.expires_at, s.revoked_at
            FROM mfx_sessions s
            INNER JOIN mfx_users u ON u.id = s.user_id
@@ -1157,7 +1148,7 @@ export async function getAuthenticatedUserDetailed(
 
         // Session row absent (e.g., created during brief fallback/isolate switch): accept valid signed token if user is active
         if (verifiedSigned && verifiedSigned.st === 'active') {
-          const [userRows] = await pool.query(
+          const [userRows] = await pool.execute(
             `SELECT * FROM mfx_users WHERE id = ? LIMIT 1`,
             [verifiedSigned.uid]
           );
@@ -1304,7 +1295,7 @@ export async function listUsers(
       args.push(statusFilter);
     }
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-    const [countRows] = await pool.query(`SELECT COUNT(*) AS cnt FROM mfx_users ${whereSql}`, args);
+    const [countRows] = await pool.execute(`SELECT COUNT(*) AS cnt FROM mfx_users ${whereSql}`, args);
     const total = Array.isArray(countRows) && countRows[0] ? Number((countRows[0] as any).cnt || 0) : 0;
     const [rows] = await pool.query(
       `SELECT * FROM mfx_users ${whereSql} ORDER BY created_at DESC LIMIT ${Math.floor(pageSize)} OFFSET ${Math.floor(offset)}`,
@@ -1435,29 +1426,25 @@ export async function createAnnouncement(
     updatedAt: now.toISOString(),
   };
 
-  const res = await runMysqlOperation(
-    env,
-    async (pool) => {
-      await pool.query(
-        `INSERT INTO mfx_announcements (id, title, body, level, target_role, is_active, created_by, starts_at, ends_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
-        [
-          item.id,
-          item.title,
-          item.body,
-          item.level,
-          item.targetRole,
-          item.isActive ? 1 : 0,
-          item.createdBy,
-          toMysqlDateTime(now),
-          toMysqlDateTime(now),
-        ]
-      );
-      return item;
-    },
-    { maxRetries: 2 }
-  );
-  if (res.usedMysql) return res.value;
+  const pool = await getMysqlPool(env);
+  if (pool) {
+    await pool.execute(
+      `INSERT INTO mfx_announcements (id, title, body, level, target_role, is_active, created_by, starts_at, ends_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+      [
+        item.id,
+        item.title,
+        item.body,
+        item.level,
+        item.targetRole,
+        item.isActive ? 1 : 0,
+        item.createdBy,
+        toMysqlDateTime(now),
+        toMysqlDateTime(now),
+      ]
+    );
+    return item;
+  }
   const state = await loadFallbackState(env);
   state.announcements.unshift(item);
   await saveFallbackState(env);
@@ -1469,46 +1456,26 @@ export async function updateAnnouncement(
   id: string,
   patch: Partial<Pick<AppAnnouncement, 'title' | 'body' | 'level' | 'targetRole' | 'isActive'>>
 ): Promise<AppAnnouncement | null> {
-  const res = await runMysqlOperation(
-    env,
-    async (pool) => {
-      const [rows] = await pool.query(
-        `SELECT * FROM mfx_announcements WHERE id = ? LIMIT 1`,
-        [id]
-      );
-      const r = Array.isArray(rows) ? (rows[0] as Record<string, any> | undefined) : undefined;
-      if (!r) return null;
-      const existing: AppAnnouncement = {
-        id: String(r.id),
-        title: String(r.title),
-        body: String(r.body),
-        level: ANNOUNCEMENT_LEVELS.includes(r.level) ? r.level : 'info',
-        targetRole: (r.target_role || 'all') as 'all' | UserRole,
-        isActive: Boolean(Number(r.is_active || 0)),
-        createdBy: r.created_by ? String(r.created_by) : null,
-        startsAt: toIso(r.starts_at),
-        endsAt: toIso(r.ends_at),
-        createdAt: toIso(r.created_at) || new Date().toISOString(),
-        updatedAt: toIso(r.updated_at) || new Date().toISOString(),
-      };
-      const next: AppAnnouncement = {
-        ...existing,
-        title: patch.title !== undefined ? patch.title.trim().slice(0, 180) : existing.title,
-        body: patch.body !== undefined ? patch.body.trim().slice(0, 2000) : existing.body,
-        level: patch.level && ANNOUNCEMENT_LEVELS.includes(patch.level) ? patch.level : existing.level,
-        targetRole: patch.targetRole ?? existing.targetRole,
-        isActive: patch.isActive !== undefined ? Boolean(patch.isActive) : existing.isActive,
-        updatedAt: new Date().toISOString(),
-      };
-      await pool.query(
-        `UPDATE mfx_announcements SET title = ?, body = ?, level = ?, target_role = ?, is_active = ?, updated_at = ? WHERE id = ?`,
-        [next.title, next.body, next.level, next.targetRole, next.isActive ? 1 : 0, toMysqlDateTime(new Date()), id]
-      );
-      return next;
-    },
-    { maxRetries: 2 }
-  );
-  if (res.usedMysql) return res.value;
+  const pool = await getMysqlPool(env);
+  if (pool) {
+    const all = await listAnnouncements(env, false);
+    const existing = all.find((a) => a.id === id);
+    if (!existing) return null;
+    const next: AppAnnouncement = {
+      ...existing,
+      title: patch.title !== undefined ? patch.title.trim().slice(0, 180) : existing.title,
+      body: patch.body !== undefined ? patch.body.trim().slice(0, 2000) : existing.body,
+      level: patch.level && ANNOUNCEMENT_LEVELS.includes(patch.level) ? patch.level : existing.level,
+      targetRole: patch.targetRole ?? existing.targetRole,
+      isActive: patch.isActive !== undefined ? Boolean(patch.isActive) : existing.isActive,
+      updatedAt: new Date().toISOString(),
+    };
+    await pool.execute(
+      `UPDATE mfx_announcements SET title = ?, body = ?, level = ?, target_role = ?, is_active = ?, updated_at = ? WHERE id = ?`,
+      [next.title, next.body, next.level, next.targetRole, next.isActive ? 1 : 0, toMysqlDateTime(new Date()), id]
+    );
+    return next;
+  }
   const state = await loadFallbackState(env);
   const idx = state.announcements.findIndex((a) => a.id === id);
   if (idx === -1) return null;
@@ -1526,15 +1493,11 @@ export async function updateAnnouncement(
 }
 
 export async function deleteAnnouncement(env: Env | undefined, id: string): Promise<boolean> {
-  const res = await runMysqlOperation(
-    env,
-    async (pool) => {
-      const [result] = await pool.query(`DELETE FROM mfx_announcements WHERE id = ?`, [id]);
-      return Number((result as any)?.affectedRows || 0) > 0;
-    },
-    { maxRetries: 2 }
-  );
-  if (res.usedMysql) return res.value;
+  const pool = await getMysqlPool(env);
+  if (pool) {
+    const [result] = await pool.execute(`DELETE FROM mfx_announcements WHERE id = ?`, [id]);
+    return Number((result as any)?.affectedRows || 0) > 0;
+  }
   const state = await loadFallbackState(env);
   const prev = state.announcements.length;
   state.announcements = state.announcements.filter((a) => a.id !== id);

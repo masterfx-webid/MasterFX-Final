@@ -1,4 +1,3 @@
-import { appMemoryStore, sessionMemoryStore } from './appMemoryStore';
 import {
   MetaTraderPlatform,
   JournalAccountSession,
@@ -19,8 +18,7 @@ import {
   SymbolInfo,
 } from '../types';
 import { findAnySymbol } from '../constants/symbols';
-import { flushCriticalUserState, flushDirtyUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
-import { getAuthMemoryToken } from './authService';
+import { USER_STATE_HYDRATED_EVENT } from './userStateSync';
 
 const STORAGE_KEY_SESSION = 'masterfx_journal_session';
 const STORAGE_KEY_AUTH = 'masterfx_journal_auth_v1';
@@ -129,7 +127,7 @@ class JournalService {
     { timeMsc: number; bid: number; ask: number; last: number; fromSnapshot?: boolean }
   > = new Map();
 
-  // In-memory latest state for instant 0ms access (not bounded by 5MB appMemoryStore quota)
+  // In-memory latest state for instant 0ms access (not bounded by 5MB localStorage quota)
   private latestSummary: JournalAccountSummary | null = null;
   private latestOpenTrades: JournalTrade[] = [];
   private latestOpenTradesAccount: string = '';
@@ -143,8 +141,6 @@ class JournalService {
   private liveQuotes: Record<string, JournalQuote> = {};
   private tradingMode: TradingAccountMode = 'backtest';
   private stateListeners: Set<() => void> = new Set();
-  private lastDbError: string | null = null;
-  private isSyncingAccountsFromDb = false;
 
   // Verified live fetch state for the current active session (prevents premature spinner dismissal on failure)
   private verifiedSummaryAccount: string = '';
@@ -238,214 +234,6 @@ class JournalService {
     }
     this.emitStateChange();
     this.notifyLiveListeners(false);
-    void this.syncSavedAccountsFromMysql();
-    if (this.activeSession && this.savedCredentials) {
-      void this.autoRenewSession(false);
-    }
-  }
-
-  public getLastDbError(): string | null {
-    return this.lastDbError;
-  }
-
-  private getMtAccountApiHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'MasterFX',
-    };
-    const token = getAuthMemoryToken();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-    return headers;
-  }
-
-  private async fetchAccountApiWithRetry(url: string, init: RequestInit): Promise<Response> {
-    const delays = [160, 380];
-    let lastErr: unknown = null;
-    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
-      try {
-        const res = await fetch(url, init);
-        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < delays.length) {
-          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
-          continue;
-        }
-        return res;
-      } catch (err) {
-        lastErr = err;
-        if (attempt < delays.length) {
-          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
-          continue;
-        }
-      }
-    }
-    throw lastErr instanceof Error ? lastErr : new Error('Permintaan belum dapat diproses.');
-  }
-
-  private async persistAccountToMysql(account: SavedJournalAccount, isActive: boolean): Promise<boolean> {
-    if (typeof window === 'undefined') return false;
-    try {
-      const res = await this.fetchAccountApiWithRetry('/api/journal/accounts', {
-        method: 'PUT',
-        headers: this.getMtAccountApiHeaders(),
-        credentials: 'include',
-        cache: 'no-store',
-        body: JSON.stringify({ ...account, isActive }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || json?.status === 'error') {
-        this.lastDbError = null;
-        return false;
-      }
-      this.lastDbError = null;
-      this.emitStateChange();
-      return true;
-    } catch {
-      this.lastDbError = null;
-      return false;
-    }
-  }
-
-  private async deleteAccountFromMysql(platform: MetaTraderPlatform, accountNumber: string): Promise<void> {
-    if (typeof window === 'undefined') return;
-    try {
-      const res = await this.fetchAccountApiWithRetry(
-        `/api/journal/accounts/${encodeURIComponent(platform)}/${encodeURIComponent(accountNumber)}`,
-        {
-          method: 'DELETE',
-          headers: this.getMtAccountApiHeaders(),
-          credentials: 'include',
-          cache: 'no-store',
-        }
-      );
-      if (!res.ok) {
-        this.lastDbError = null;
-      }
-    } catch {
-      this.lastDbError = null;
-    }
-  }
-
-  public async syncSavedAccountsFromMysql(): Promise<SavedJournalAccount[]> {
-    if (typeof window === 'undefined' || this.isSyncingAccountsFromDb) {
-      return this.getSavedAccounts();
-    }
-    this.isSyncingAccountsFromDb = true;
-    try {
-      const localAccounts = this.getSavedAccounts();
-      const res = await this.fetchAccountApiWithRetry('/api/journal/accounts', {
-        method: 'GET',
-        headers: this.getMtAccountApiHeaders(),
-        credentials: 'include',
-        cache: 'no-store',
-      });
-      const json = await res.json().catch(() => null);
-      if (res.status === 401) {
-        return localAccounts;
-      }
-      if (!res.ok || json?.status !== 'success') {
-        this.lastDbError = null;
-        return localAccounts;
-      }
-
-      this.lastDbError = null;
-      const dbAccounts: SavedJournalAccount[] = Array.isArray(json.data?.accounts)
-        ? json.data.accounts
-        : [];
-      const activeId: string | null = json.data?.activeAccountId || null;
-
-      const decryptErrorCount = Number(json.data?.decryptErrorCount || 0);
-      const localById = new Map(
-        localAccounts.map((a) => [`${a.platform}_${String(a.accountNumber).trim()}`, a])
-      );
-
-      // Heal accounts missing in DB OR whose DB password came back empty while RAM holds a password
-      const dbById = new Map(
-        dbAccounts.map((a) => [`${a.platform}_${String(a.accountNumber).trim()}`, a])
-      );
-      const toSyncBack: SavedJournalAccount[] = [];
-      for (const localAcc of localAccounts) {
-        const key = `${localAcc.platform}_${String(localAcc.accountNumber).trim()}`;
-        const dbMatch = dbById.get(key);
-        if (!dbMatch || (!dbMatch.password && localAcc.password)) {
-          toSyncBack.push(localAcc);
-        }
-      }
-
-      let finalAccounts: SavedJournalAccount[] = dbAccounts.map((dbAcc) => {
-        const key = `${dbAcc.platform}_${String(dbAcc.accountNumber).trim()}`;
-        const localMatch = localById.get(key);
-        if (!dbAcc.password && localMatch?.password) {
-          return { ...dbAcc, password: localMatch.password };
-        }
-        return dbAcc;
-      });
-
-      if (toSyncBack.length > 0) {
-        const syncRes = await fetch('/api/journal/accounts/sync', {
-          method: 'POST',
-          headers: this.getMtAccountApiHeaders(),
-          credentials: 'include',
-          cache: 'no-store',
-          body: JSON.stringify({
-            accounts: toSyncBack.map((a) => ({
-              ...a,
-              isActive: Boolean(
-                this.activeSession &&
-                  this.activeSession.platform === a.platform &&
-                  String(this.activeSession.accountNumber).trim() === String(a.accountNumber).trim()
-              ),
-            })),
-          }),
-        });
-        const syncJson = await syncRes.json().catch(() => null);
-        if (syncRes.ok && syncJson?.status === 'success' && Array.isArray(syncJson.data?.accounts)) {
-          finalAccounts = (syncJson.data.accounts as SavedJournalAccount[]).map((dbAcc) => {
-            const key = `${dbAcc.platform}_${String(dbAcc.accountNumber).trim()}`;
-            const localMatch = localById.get(key);
-            if (!dbAcc.password && localMatch?.password) {
-              return { ...dbAcc, password: localMatch.password };
-            }
-            return dbAcc;
-          });
-        }
-      }
-
-      if (decryptErrorCount > 0 && finalAccounts.some((a) => !a.password)) {
-        this.lastDbError = null;
-      }
-
-      appMemoryStore.setItemSilent(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(finalAccounts));
-
-      // If no live session is hydrated yet on a fresh device, prime savedCredentials & auto-reconnect once
-      if (!this.activeSession && finalAccounts.length > 0) {
-        const target =
-          (activeId && finalAccounts.find((a) => a.id === activeId)) || finalAccounts[0];
-        if (target && target.password) {
-          this.savedCredentials = {
-            platform: target.platform,
-            user: target.accountNumber,
-            password: target.password,
-            host: target.host,
-            port: target.port,
-            brokerName: target.brokerName,
-            serverName: target.serverName,
-            accessList: target.accessList || [target.host],
-          };
-          if (this.tradingMode === 'metatrader') {
-            void this.autoRenewSession(false);
-          }
-        }
-      }
-
-      this.emitStateChange();
-      return finalAccounts;
-    } catch {
-      this.lastDbError = null;
-      return this.getSavedAccounts();
-    } finally {
-      this.isSyncingAccountsFromDb = false;
-    }
   }
 
   private initAppLifecycleHandlers(): void {
@@ -472,7 +260,7 @@ class JournalService {
   private loadSessionFromStorage(): void {
     if (typeof window === 'undefined') return;
     try {
-      const raw = sessionMemoryStore.getItem(STORAGE_KEY_SESSION) || appMemoryStore.getItem(STORAGE_KEY_SESSION);
+      const raw = sessionStorage.getItem(STORAGE_KEY_SESSION) || localStorage.getItem(STORAGE_KEY_SESSION);
       if (raw) {
         const parsedSession = JSON.parse(raw);
         if (parsedSession && typeof parsedSession === 'object') {
@@ -485,21 +273,18 @@ class JournalService {
         }
         this.activeSession = parsedSession;
       }
-      const rawAuth = sessionMemoryStore.getItem(STORAGE_KEY_AUTH) || appMemoryStore.getItem(STORAGE_KEY_AUTH);
+      const rawAuth = sessionStorage.getItem(STORAGE_KEY_AUTH) || localStorage.getItem(STORAGE_KEY_AUTH);
       if (rawAuth) {
         this.savedCredentials = JSON.parse(rawAuth);
       }
-      const rawMode = appMemoryStore.getItem(STORAGE_KEY_TRADING_MODE);
-      if (
-        rawMode === 'metatrader' &&
-        (this.activeSession?.sessionId || this.getSavedAccounts().length > 0)
-      ) {
+      const rawMode = localStorage.getItem(STORAGE_KEY_TRADING_MODE);
+      if (rawMode === 'metatrader' && this.activeSession?.sessionId) {
         this.tradingMode = 'metatrader';
       } else if (rawMode === 'backtest') {
         this.tradingMode = 'backtest';
       }
       if (this.activeSession?.accountNumber) {
-        const symRaw = appMemoryStore.getItem(
+        const symRaw = localStorage.getItem(
           `${STORAGE_KEY_CACHE_SYMBOLS}_${String(this.activeSession.accountNumber).trim()}`
         );
         if (symRaw) {
@@ -542,8 +327,7 @@ class JournalService {
     this.tradingMode = mode;
     if (typeof window !== 'undefined') {
       try {
-        appMemoryStore.setItem(STORAGE_KEY_TRADING_MODE, mode);
-        flushCriticalUserState();
+        localStorage.setItem(STORAGE_KEY_TRADING_MODE, mode);
       } catch {
         // ignore
       }
@@ -674,12 +458,12 @@ class JournalService {
     }
     if (typeof window !== 'undefined') {
       try {
-        sessionMemoryStore.setItem(STORAGE_KEY_SESSION, JSON.stringify(session));
-        appMemoryStore.setItem(STORAGE_KEY_SESSION, JSON.stringify(session));
+        sessionStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(session));
+        localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(session));
         if (this.savedCredentials) {
           const authStr = JSON.stringify(this.savedCredentials);
-          sessionMemoryStore.setItem(STORAGE_KEY_AUTH, authStr);
-          appMemoryStore.setItem(STORAGE_KEY_AUTH, authStr);
+          sessionStorage.setItem(STORAGE_KEY_AUTH, authStr);
+          localStorage.setItem(STORAGE_KEY_AUTH, authStr);
         }
       } catch {
         // ignore storage errors
@@ -1284,7 +1068,7 @@ class JournalService {
   public getSavedAccounts(): SavedJournalAccount[] {
     if (typeof window === 'undefined') return [];
     try {
-      const raw = appMemoryStore.getItem(STORAGE_KEY_SAVED_ACCOUNTS);
+      const raw = localStorage.getItem(STORAGE_KEY_SAVED_ACCOUNTS);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
@@ -1322,7 +1106,6 @@ class JournalService {
           ...prev,
           ...account,
           id,
-          password: account.password ? account.password : prev.password,
           lastBalance: account.lastBalance ?? prev.lastBalance,
           lastEquity: account.lastEquity ?? prev.lastEquity,
           lastCurrency: account.lastCurrency ?? prev.lastCurrency,
@@ -1332,7 +1115,7 @@ class JournalService {
       }
 
       list.unshift(merged);
-      appMemoryStore.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
+      localStorage.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
     } catch {}
   }
 
@@ -1344,13 +1127,11 @@ class JournalService {
       const list = this.getSavedAccounts().filter(
         (item) => item.id !== id && !(item.platform === platform && String(item.accountNumber).trim() === cleanAcc)
       );
-      appMemoryStore.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
-      appMemoryStore.removeItem(`${STORAGE_KEY_CACHE_SUMMARY}_${cleanAcc}`);
-      sessionMemoryStore.removeItem(`${STORAGE_KEY_CACHE_SUMMARY}_${cleanAcc}`);
-      appMemoryStore.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
-      sessionMemoryStore.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
-      void this.deleteAccountFromMysql(platform, cleanAcc);
-      void flushDirtyUserState();
+      localStorage.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
+      localStorage.removeItem(`${STORAGE_KEY_CACHE_SUMMARY}_${cleanAcc}`);
+      sessionStorage.removeItem(`${STORAGE_KEY_CACHE_SUMMARY}_${cleanAcc}`);
+      localStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
+      sessionStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${cleanAcc}`);
     } catch {}
   }
 
@@ -1377,7 +1158,7 @@ class JournalService {
           ...(summary.tradeMode ? { tradeMode: summary.tradeMode } : {}),
           ...(typeof summary.isInvestor === 'boolean' ? { isInvestor: summary.isInvestor } : {}),
         };
-        appMemoryStore.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
+        localStorage.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
       }
     } catch {}
   }
@@ -1397,7 +1178,7 @@ class JournalService {
       );
       if (idx >= 0 && list[idx].isInvestor !== isInvestor) {
         list[idx] = { ...list[idx], isInvestor };
-        appMemoryStore.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
+        localStorage.setItem(STORAGE_KEY_SAVED_ACCOUNTS, JSON.stringify(list));
       }
     } catch {}
   }
@@ -1460,14 +1241,14 @@ class JournalService {
 
     if (typeof window !== 'undefined') {
       try {
-        sessionMemoryStore.removeItem(STORAGE_KEY_SESSION);
-        appMemoryStore.removeItem(STORAGE_KEY_SESSION);
-        sessionMemoryStore.removeItem(STORAGE_KEY_AUTH);
-        appMemoryStore.removeItem(STORAGE_KEY_AUTH);
-        sessionMemoryStore.removeItem(STORAGE_KEY_CACHE_SUMMARY);
-        appMemoryStore.removeItem(STORAGE_KEY_CACHE_SUMMARY);
-        sessionMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
-        appMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
+        sessionStorage.removeItem(STORAGE_KEY_SESSION);
+        localStorage.removeItem(STORAGE_KEY_SESSION);
+        sessionStorage.removeItem(STORAGE_KEY_AUTH);
+        localStorage.removeItem(STORAGE_KEY_AUTH);
+        sessionStorage.removeItem(STORAGE_KEY_CACHE_SUMMARY);
+        localStorage.removeItem(STORAGE_KEY_CACHE_SUMMARY);
+        sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+        localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
       } catch {}
     }
     this.emitStateChange();
@@ -1491,10 +1272,10 @@ class JournalService {
     this.verifiedSymbolsAccount = '';
     if (typeof window === 'undefined') return;
     try {
-      sessionMemoryStore.removeItem(STORAGE_KEY_CACHE_SUMMARY);
-      sessionMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
-      appMemoryStore.removeItem(STORAGE_KEY_CACHE_SUMMARY);
-      appMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
+      sessionStorage.removeItem(STORAGE_KEY_CACHE_SUMMARY);
+      sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+      localStorage.removeItem(STORAGE_KEY_CACHE_SUMMARY);
+      localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
     } catch {}
     this.emitStateChange();
   }
@@ -1601,10 +1382,10 @@ class JournalService {
     };
     try {
       const raw = JSON.stringify(envelope);
-      sessionMemoryStore.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
-      appMemoryStore.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
-      sessionMemoryStore.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
-      appMemoryStore.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
+      sessionStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
+      localStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
+      sessionStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
+      localStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
       this.updateSavedAccountSnapshot(plat, acc, summary);
     } catch {}
   }
@@ -1635,12 +1416,12 @@ class JournalService {
     };
     try {
       // Remove redundant legacy general copies first to maximize available quota for large histories
-      appMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
-      sessionMemoryStore.removeItem(STORAGE_KEY_CACHE_TRADES);
-      sessionMemoryStore.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`);
+      localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+      sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+      sessionStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`);
 
       const raw = JSON.stringify(envelope);
-      appMemoryStore.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, raw);
+      localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, raw);
     } catch {
       // Fallback: if full history exceeds browser storage quota (~5MB), cache openTrades + latest 1000 closed trades
       // while preserving 100% of trades in memory (`this.latestClosedTrades`)
@@ -1649,7 +1430,7 @@ class JournalService {
           ...envelope,
           trades: trades.slice(0, 1000),
         });
-        appMemoryStore.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, trimmedRaw);
+        localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, trimmedRaw);
       } catch {}
     }
   }
@@ -1674,8 +1455,8 @@ class JournalService {
 
     try {
       const specificRaw =
-        appMemoryStore.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`) ||
-        sessionMemoryStore.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`);
+        localStorage.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`) ||
+        sessionStorage.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`);
       if (specificRaw) {
         const parsed = JSON.parse(specificRaw);
         if (
@@ -1689,8 +1470,8 @@ class JournalService {
       }
 
       const generalRaw =
-        appMemoryStore.getItem(STORAGE_KEY_CACHE_TRADES) ||
-        sessionMemoryStore.getItem(STORAGE_KEY_CACHE_TRADES);
+        localStorage.getItem(STORAGE_KEY_CACHE_TRADES) ||
+        sessionStorage.getItem(STORAGE_KEY_CACHE_TRADES);
       if (generalRaw) {
         const parsed = JSON.parse(generalRaw);
         if (
@@ -1717,8 +1498,8 @@ class JournalService {
 
     try {
       const specificRaw =
-        sessionMemoryStore.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`) ||
-        appMemoryStore.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`);
+        sessionStorage.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`) ||
+        localStorage.getItem(`${STORAGE_KEY_CACHE_TRADES}_${targetAccount}`);
       if (specificRaw) {
         const parsed = JSON.parse(specificRaw);
         if (
@@ -1732,8 +1513,8 @@ class JournalService {
       }
 
       const generalRaw =
-        sessionMemoryStore.getItem(STORAGE_KEY_CACHE_TRADES) ||
-        appMemoryStore.getItem(STORAGE_KEY_CACHE_TRADES);
+        sessionStorage.getItem(STORAGE_KEY_CACHE_TRADES) ||
+        localStorage.getItem(STORAGE_KEY_CACHE_TRADES);
       if (generalRaw) {
         const parsed = JSON.parse(generalRaw);
         if (
@@ -1756,8 +1537,8 @@ class JournalService {
 
     try {
       const specificRaw =
-        sessionMemoryStore.getItem(`${STORAGE_KEY_CACHE_SUMMARY}_${targetAccount}`) ||
-        appMemoryStore.getItem(`${STORAGE_KEY_CACHE_SUMMARY}_${targetAccount}`);
+        sessionStorage.getItem(`${STORAGE_KEY_CACHE_SUMMARY}_${targetAccount}`) ||
+        localStorage.getItem(`${STORAGE_KEY_CACHE_SUMMARY}_${targetAccount}`);
       if (specificRaw) {
         const parsed = JSON.parse(specificRaw);
         if (parsed && String(parsed.accountNumber) === targetAccount && parsed.summary) {
@@ -1766,8 +1547,8 @@ class JournalService {
       }
 
       const generalRaw =
-        sessionMemoryStore.getItem(STORAGE_KEY_CACHE_SUMMARY) ||
-        appMemoryStore.getItem(STORAGE_KEY_CACHE_SUMMARY);
+        sessionStorage.getItem(STORAGE_KEY_CACHE_SUMMARY) ||
+        localStorage.getItem(STORAGE_KEY_CACHE_SUMMARY);
       if (generalRaw) {
         const parsed = JSON.parse(generalRaw);
         if (parsed && String(parsed.accountNumber) === targetAccount && parsed.summary) {
@@ -2102,7 +1883,7 @@ class JournalService {
       }
 
       if (!res.ok || !data.success) {
-        let errMsg = data?.error || data?.message;
+        let errMsg = data?.error;
         if (!errMsg) {
           if (res.status === 502 || res.status === 504 || res.status === 408) {
             errMsg = 'Koneksi ke server broker melebihi batas waktu (timeout). Silakan coba tekan Hubungkan kembali.';
@@ -2184,8 +1965,8 @@ class JournalService {
 
       this.saveSession(sessionObj, normalizedParams);
 
-      // Persist account profile immediately to MySQL MantaHost (dedicated table + immediate state flush)
-      const savedEntry: SavedJournalAccount = {
+      // Persist account profile locally for seamless 1-tap reconnect
+      this.saveAccountToLocal({
         id: `${sessionObj.platform}_${accNum}`,
         platform: sessionObj.platform,
         accountNumber: accNum,
@@ -2200,10 +1981,7 @@ class JournalService {
         lastEquity: cachedSummary?.equity,
         lastCurrency: cachedSummary?.currency,
         ...(typeof sessionObj.isInvestor === 'boolean' ? { isInvestor: sessionObj.isInvestor } : {}),
-      };
-      this.saveAccountToLocal(savedEntry);
-      void this.persistAccountToMysql(savedEntry, true);
-      void flushDirtyUserState();
+      });
 
       // Start the persistent stream pipeline automatically and pre-warm broker symbols
       this.startLiveStream();
@@ -2853,7 +2631,7 @@ class JournalService {
           this.verifiedSymbolsAccount = this.brokerSymbolsAccount;
           if (typeof window !== 'undefined') {
             try {
-              appMemoryStore.setItem(
+              localStorage.setItem(
                 `${STORAGE_KEY_CACHE_SYMBOLS}_${String(this.brokerSymbolsAccount).trim()}`,
                 JSON.stringify(data.symbols)
               );

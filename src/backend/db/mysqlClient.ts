@@ -129,65 +129,6 @@ export const MYSQL_SCHEMA_STATEMENTS: string[] = [
     CONSTRAINT fk_mfx_user_state_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
-  `CREATE TABLE IF NOT EXISTS mfx_metatrader_accounts (
-    id VARCHAR(120) NOT NULL PRIMARY KEY,
-    user_id VARCHAR(64) NOT NULL,
-    platform ENUM('mt4','mt5') NOT NULL DEFAULT 'mt5',
-    account_number VARCHAR(64) NOT NULL,
-    credentials_ciphertext MEDIUMTEXT NOT NULL,
-    broker_name VARCHAR(160) NOT NULL DEFAULT '',
-    server_name VARCHAR(191) NOT NULL DEFAULT '',
-    host VARCHAR(191) NOT NULL,
-    port INT UNSIGNED NOT NULL DEFAULT 443,
-    access_list_json JSON NULL,
-    is_investor TINYINT(1) NULL,
-    is_active TINYINT(1) NOT NULL DEFAULT 0,
-    last_balance DECIMAL(20,4) NULL,
-    last_equity DECIMAL(20,4) NULL,
-    last_currency VARCHAR(16) NULL,
-    last_connected_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-    UNIQUE KEY uniq_mfx_mt_user_plat_acc (user_id, platform, account_number),
-    KEY idx_mfx_mt_user_active (user_id, is_active, last_connected_at),
-    CONSTRAINT fk_mfx_mt_accounts_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
-
-  `CREATE TABLE IF NOT EXISTS mfx_vps_accounts (
-    id VARCHAR(128) NOT NULL PRIMARY KEY,
-    user_id VARCHAR(64) NOT NULL,
-    profile_id VARCHAR(120) NOT NULL,
-    label VARCHAR(191) NOT NULL DEFAULT '',
-    host VARCHAR(191) NOT NULL,
-    ssh_port INT UNSIGNED NOT NULL DEFAULT 22,
-    username VARCHAR(120) NOT NULL DEFAULT 'root',
-    agent_port INT UNSIGNED NOT NULL DEFAULT 3847,
-    credentials_ciphertext MEDIUMTEXT NOT NULL,
-    is_active TINYINT(1) NOT NULL DEFAULT 0,
-    last_mt_account_number VARCHAR(64) NULL,
-    reachable_externally TINYINT(1) NULL,
-    meta_json JSON NULL,
-    last_connected_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-    UNIQUE KEY uniq_mfx_vps_user_profile (user_id, profile_id),
-    KEY idx_mfx_vps_user_active (user_id, is_active, last_connected_at),
-    CONSTRAINT fk_mfx_vps_accounts_user FOREIGN KEY (user_id) REFERENCES mfx_users(id) ON DELETE CASCADE
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
-
-  `CREATE TABLE IF NOT EXISTS mfx_social_links (
-    id VARCHAR(64) NOT NULL PRIMARY KEY,
-    platform VARCHAR(40) NOT NULL DEFAULT 'website',
-    title VARCHAR(120) NOT NULL,
-    description VARCHAR(500) NOT NULL DEFAULT '',
-    url VARCHAR(500) NOT NULL,
-    is_enabled TINYINT(1) NOT NULL DEFAULT 1,
-    sort_order INT NOT NULL DEFAULT 0,
-    badge VARCHAR(40) NULL,
-    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-    KEY idx_mfx_social_links_order (sort_order, is_enabled)
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
-
   `CREATE TABLE IF NOT EXISTS mfx_vps_shop_orders (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
     user_id VARCHAR(64) NOT NULL,
@@ -217,9 +158,6 @@ const CORE_TABLE_NAMES = [
   'mfx_chat_signal_states',
   'mfx_chat_deleted_keys',
   'mfx_user_state',
-  'mfx_metatrader_accounts',
-  'mfx_vps_accounts',
-  'mfx_social_links',
   'mfx_vps_shop_orders',
 ] as const;
 
@@ -437,9 +375,9 @@ function isConnectionLimitError(err: unknown): boolean {
 }
 
 function computeBackoffMs(): number {
-  // Ultra-short cooldown so transient blips reconnect seamlessly without blocking requests
+  // Keep failure cooldown short so one transient blip never causes multi-second 503 outages
   const step = Math.min(consecutiveFailures, 3);
-  return Math.min(350, 100 * step);
+  return Math.min(900, 300 * step);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -573,26 +511,11 @@ function stopNodeKeepalive(): void {
   }
 }
 
-function triggerBackgroundReconnect(env?: Env): void {
-  if (!isNodeRuntime() || nodeInitPoolPromise) return;
-  retryBlockedUntil = 0;
-  void getMysqlPool(env, { forceRetry: true }).catch(() => {
-    // Silent background reconnect; next request or keepalive will retry
-  });
-}
-
 function startNodeKeepalive(): void {
   if (!isNodeRuntime() || nodeKeepaliveTimer) return;
   nodeKeepaliveTimer = setInterval(() => {
     const active = mysqlPool;
-    if (!active) {
-      triggerBackgroundReconnect();
-      return;
-    }
-    if (!mysqlAvailable) {
-      triggerBackgroundReconnect();
-      return;
-    }
+    if (!active || !mysqlAvailable) return;
     const start = Date.now();
     Promise.resolve(active.query('SELECT 1 AS ok'))
       .then(() => {
@@ -604,10 +527,10 @@ function startNodeKeepalive(): void {
         if (isTransientMysqlError(err)) {
           lastMysqlError = sanitizeDbError(err);
           mysqlAvailable = false;
-          triggerBackgroundReconnect();
+          // Next caller will transparently reconnect via single-flight mutex
         }
       });
-  }, 15_000);
+  }, 20_000);
   if (typeof (nodeKeepaliveTimer as any).unref === 'function') {
     (nodeKeepaliveTimer as any).unref();
   }
@@ -648,21 +571,19 @@ async function createAndVerifyPool(cfg: ResolvedMysqlConfig, forcePlain: boolean
     maxIdle: 2,
     queueLimit: 30,
     idleTimeout: 60_000,
-    connectTimeout: 4_500,
+    connectTimeout: 10_000,
     enableKeepAlive: true,
-    keepAliveInitialDelay: 4_000,
+    keepAliveInitialDelay: 5_000,
     timezone: 'Z',
     dateStrings: true,
     disableEval: isCloudflareWorkerRuntime(),
     ssl: buildSslOption(cfg, forcePlain),
-    allowPublicKeyRetrieval: forcePlain || cfg.sslMode === 'disabled',
   });
 
   const onPoolError = (err: unknown) => {
     if (mysqlPool === pool && isTransientMysqlError(err)) {
       lastMysqlError = sanitizeDbError(err);
       mysqlAvailable = false;
-      triggerBackgroundReconnect();
     }
   };
   const emitter = (pool as any)?.pool ?? pool;
@@ -703,13 +624,12 @@ async function createAndVerifyWorkerConnection(
     database: cfg.database,
     user: cfg.user,
     password: cfg.password,
-    connectTimeout: 4_500,
+    connectTimeout: 8_000,
     timezone: 'Z',
     dateStrings: true,
     // Cloudflare Workers blocks eval()/new Function() — static parser required
     disableEval: true,
     ssl: buildSslOption(cfg, forcePlain),
-    allowPublicKeyRetrieval: forcePlain || cfg.sslMode === 'disabled',
   });
   lastMysqlLatencyMs = Date.now() - start;
   return conn;
@@ -734,16 +654,9 @@ async function openWithRememberedSsl(
     try {
       return await opener(cfg, true);
     } catch (plainErr) {
-      // Retry TLS if server insists on secure transport or rejects plain-TCP RSA public key retrieval
-      const code = String((plainErr as any)?.code || '').toUpperCase();
+      // Only fall back to TLS if server insists on secure transport
       const msg = String((plainErr as any)?.message || plainErr).toLowerCase();
-      if (
-        code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' ||
-        msg.includes('ssl') ||
-        msg.includes('tls') ||
-        msg.includes('secure transport') ||
-        msg.includes('rsa public key')
-      ) {
+      if (msg.includes('ssl') || msg.includes('tls') || msg.includes('secure transport')) {
         const handle = await opener(cfg, false);
         preferredPlainByKey.set(key, false);
         return handle;
@@ -768,61 +681,25 @@ async function openWithRememberedSsl(
   }
 }
 
-export function isNoSuchTableError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const code = String((err as any).code || '').toUpperCase();
-  const errno = Number((err as any).errno || 0);
-  const msg = String((err as any).message || '');
-  return (
-    code === 'ER_NO_SUCH_TABLE' ||
-    errno === 1146 ||
-    /table\s+['`][^'`]+['`]\s+doesn't exist/i.test(msg)
-  );
-}
-
-function isForeignKeyDdlError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const errno = Number((err as any).errno || 0);
-  const msg = String((err as any).message || '').toLowerCase();
-  return (
-    errno === 1005 ||
-    errno === 1215 ||
-    errno === 1822 ||
-    errno === 3780 ||
-    msg.includes('foreign key constraint is incorrectly formed') ||
-    msg.includes('cannot add foreign key constraint') ||
-    msg.includes('incompatible') && msg.includes('foreign key')
-  );
-}
-
-function stripForeignKeyConstraints(ddl: string): string {
-  return ddl.replace(/,\s*CONSTRAINT\s+[`a-zA-Z0-9_]+\s+FOREIGN\s+KEY\s*\([^)]+\)\s*REFERENCES\s+[^,)\n]+(?:\s+ON\s+(?:DELETE|UPDATE)\s+(?:CASCADE|SET\s+NULL|RESTRICT|NO\s+ACTION))*/gi, '');
-}
-
 async function verifySchemaFastOrSync(handle: any, key: string): Promise<void> {
   if (mysqlSchemaReady && mysqlSchemaReadyKey === key) return;
   try {
-    // Verify ALL core tables (including newly added mfx_metatrader_accounts, mfx_vps_accounts, mfx_social_links)
-    const placeholders = CORE_TABLE_NAMES.map(() => '?').join(', ');
+    // Single fast metadata check verifies core chat tables and upgraded avatar_url column
     const [checkRows] = await handle.query(
       `SELECT
          (SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES
           WHERE TABLE_SCHEMA = DATABASE()
-            AND TABLE_NAME IN (${placeholders})) AS tbl_cnt,
+            AND TABLE_NAME IN ('mfx_users', 'mfx_chat_messages', 'mfx_chat_signal_states', 'mfx_chat_deleted_keys')) AS tbl_cnt,
          (SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
           WHERE TABLE_SCHEMA = DATABASE()
             AND TABLE_NAME = 'mfx_users'
             AND COLUMN_NAME = 'avatar_url'
-          LIMIT 1) AS avatar_type`,
-      [...CORE_TABLE_NAMES]
+          LIMIT 1) AS avatar_type`
     );
     const row = Array.isArray(checkRows) ? (checkRows[0] as any) : null;
     const tblCnt = Number(row?.tbl_cnt || 0);
     const avatarType = String(row?.avatar_type || '').toLowerCase();
-    if (
-      tblCnt === CORE_TABLE_NAMES.length &&
-      (avatarType === 'mediumtext' || avatarType === 'longtext')
-    ) {
+    if (tblCnt === 4 && (avatarType === 'mediumtext' || avatarType === 'longtext')) {
       mysqlSchemaReady = true;
       mysqlSchemaReadyKey = key;
       return;
@@ -915,9 +792,9 @@ export async function getMysqlPool(
             try {
               await verifySchemaFastOrSync(conn, key);
             } catch (ddlErr) {
-              console.warn('[MySQL][Worker] Schema check failed, will retry:', sanitizeDbError(ddlErr));
-              mysqlSchemaReady = false;
-              mysqlSchemaReadyKey = '';
+              console.warn('[MySQL][Worker] Schema check skipped:', sanitizeDbError(ddlErr));
+              mysqlSchemaReady = true;
+              mysqlSchemaReadyKey = key;
             }
           }
 
@@ -1042,7 +919,7 @@ export async function runMysqlOperation<T>(
     if (!pool) {
       if (attempt < maxRetries) {
         forceRetry = true;
-        await sleep(60 + Math.floor(Math.random() * 50));
+        await sleep(180 + Math.floor(Math.random() * 140));
         continue;
       }
       return { usedMysql: false };
@@ -1057,13 +934,12 @@ export async function runMysqlOperation<T>(
         await resetActiveConnection(env);
         retryBlockedUntil = 0;
         forceRetry = true;
-        await sleep(isConnectionLimitError(err) ? 150 + Math.floor(Math.random() * 100) : 50 + Math.floor(Math.random() * 40));
+        await sleep(isConnectionLimitError(err) ? 260 + Math.floor(Math.random() * 180) : 140);
         continue;
       }
       if (isTransientMysqlError(err)) {
         lastMysqlError = sanitizeDbError(err);
         mysqlAvailable = false;
-        triggerBackgroundReconnect(env);
         throw err;
       }
       throw err;
@@ -1072,186 +948,6 @@ export async function runMysqlOperation<T>(
 
   if (lastErr) throw lastErr;
   return { usedMysql: false };
-}
-
-export class MysqlUnavailableError extends Error {
-  public readonly statusCode = 503;
-  public readonly code = 'MYSQL_UNAVAILABLE';
-  public readonly configured: boolean;
-
-  constructor(message?: string, configured = false) {
-    super(
-      message ||
-        (configured
-          ? 'Permintaan belum dapat diproses. Silakan coba lagi.'
-          : 'Layanan belum tersedia.')
-    );
-    this.name = 'MysqlUnavailableError';
-    this.configured = configured;
-  }
-}
-
-export function isMysqlUnavailableError(err: unknown): err is MysqlUnavailableError {
-  return (
-    err instanceof MysqlUnavailableError ||
-    (Boolean(err) && typeof err === 'object' && (err as any).code === 'MYSQL_UNAVAILABLE')
-  );
-}
-
-/**
- * Strictly requires an active MySQL MantaHost pool.
- * Never falls back to local JSON files, SQLite, or KV.
- */
-export async function requireMysqlPool(env?: Env): Promise<any> {
-  const cfg = resolveMysqlConfig(env);
-  if (!cfg.configured) {
-    throw new MysqlUnavailableError(undefined, false);
-  }
-  const pool = await getMysqlPool(env);
-  if (!pool) {
-    throw new MysqlUnavailableError('Permintaan belum dapat diproses. Silakan coba lagi.', true);
-  }
-  return pool;
-}
-
-/**
- * Executes a callback with fast automatic retry on transient socket drops and schema sync.
- */
-export async function retryWithMysqlSchema<T>(
-  env: Env | undefined,
-  fn: (pool: any) => Promise<T>
-): Promise<T> {
-  let retriedTransient = false;
-  let forceRetry = false;
-  while (true) {
-    let pool = await getMysqlPool(env, { forceRetry });
-    if (!pool) {
-      const cfg = resolveMysqlConfig(env);
-      if (!cfg.configured) throw new MysqlUnavailableError(undefined, false);
-      if (!retriedTransient) {
-        retriedTransient = true;
-        forceRetry = true;
-        retryBlockedUntil = 0;
-        await sleep(60);
-        continue;
-      }
-      throw new MysqlUnavailableError('Permintaan belum dapat diproses. Silakan coba lagi.', true);
-    }
-    try {
-      return await fn(pool);
-    } catch (err) {
-      if (isNoSuchTableError(err)) {
-        mysqlSchemaReady = false;
-        mysqlSchemaReadyKey = '';
-        await ensureMysqlSchema(pool);
-        const cfg = resolveMysqlConfig(env);
-        if (cfg.configured) mysqlSchemaReadyKey = buildConfigKey(cfg);
-        return await fn(pool);
-      }
-      if (!retriedTransient && isTransientMysqlError(err)) {
-        retriedTransient = true;
-        lastMysqlError = sanitizeDbError(err);
-        await resetActiveConnection(env);
-        retryBlockedUntil = 0;
-        forceRetry = true;
-        await sleep(60);
-        continue;
-      }
-      throw err;
-    }
-  }
-}
-
-export async function runMysqlTransaction<T>(
-  env: Env | undefined,
-  fn: (conn: any) => Promise<T>
-): Promise<T> {
-  const runOnce = async (
-    pool: any
-  ): Promise<{ ok: boolean; value?: T; err?: unknown; beforeCommit?: boolean }> => {
-    let conn: any = pool;
-    let hasDedicatedConn = false;
-    try {
-      conn = typeof pool.getConnection === 'function' ? await pool.getConnection() : pool;
-      hasDedicatedConn = conn !== pool && typeof conn.release === 'function';
-      if (typeof conn.beginTransaction === 'function') {
-        await conn.beginTransaction();
-      }
-    } catch (connectErr) {
-      if (hasDedicatedConn) {
-        try {
-          conn.release();
-        } catch {
-          // ignore
-        }
-      }
-      return { ok: false, err: connectErr, beforeCommit: true };
-    }
-    try {
-      const result = await fn(conn);
-      if (typeof conn.commit === 'function') {
-        await conn.commit();
-      }
-      return { ok: true, value: result };
-    } catch (err) {
-      if (typeof conn.rollback === 'function') {
-        try {
-          await conn.rollback();
-        } catch {
-          // ignore rollback failure
-        }
-      }
-      return { ok: false, err, beforeCommit: false };
-    } finally {
-      if (hasDedicatedConn) {
-        try {
-          conn.release();
-        } catch {
-          // ignore release failure
-        }
-      }
-    }
-  };
-
-  let retriedTransient = false;
-  let forceRetry = false;
-  while (true) {
-    const pool = await getMysqlPool(env, { forceRetry });
-    if (!pool) {
-      const cfg = resolveMysqlConfig(env);
-      if (!cfg.configured) throw new MysqlUnavailableError(undefined, false);
-      if (!retriedTransient) {
-        retriedTransient = true;
-        forceRetry = true;
-        retryBlockedUntil = 0;
-        await sleep(60);
-        continue;
-      }
-      throw new MysqlUnavailableError('Layanan sedang disinkronkan. Silakan coba lagi sebentar.', true);
-    }
-    const outcome = await runOnce(pool);
-    if (outcome.ok) return outcome.value as T;
-    if (isNoSuchTableError(outcome.err)) {
-      mysqlSchemaReady = false;
-      mysqlSchemaReadyKey = '';
-      await ensureMysqlSchema(pool);
-      const cfg = resolveMysqlConfig(env);
-      if (cfg.configured) mysqlSchemaReadyKey = buildConfigKey(cfg);
-      const afterSync = await runOnce(pool);
-      if (afterSync.ok) return afterSync.value as T;
-      throw afterSync.err;
-    }
-    if (!retriedTransient && outcome.beforeCommit && isTransientMysqlError(outcome.err)) {
-      retriedTransient = true;
-      lastMysqlError = sanitizeDbError(outcome.err);
-      await resetActiveConnection(env);
-      retryBlockedUntil = 0;
-      forceRetry = true;
-      await sleep(60);
-      continue;
-    }
-    throw outcome.err;
-  }
 }
 
 export async function ensureMysqlSchema(pool: any): Promise<void> {
@@ -1284,18 +980,7 @@ export async function ensureMysqlSchema(pool: any): Promise<void> {
   }
 
   for (const stmt of MYSQL_SCHEMA_STATEMENTS) {
-    try {
-      await pool.query(stmt);
-    } catch (ddlErr) {
-      if (isForeignKeyDdlError(ddlErr) && /FOREIGN\s+KEY/i.test(stmt)) {
-        // Legacy shared-hosting tables may have mismatched collation/engine on parent table;
-        // retry creation without the FK constraint so app-scoped user_id queries stay operational.
-        console.warn('[MySQL] Retrying CREATE TABLE without FK constraint:', sanitizeDbError(ddlErr));
-        await pool.query(stripForeignKeyConstraints(stmt));
-      } else {
-        throw ddlErr;
-      }
-    }
+    await pool.query(stmt);
   }
 
   // Fallback data copy if legacy tables still exist alongside newly created mfx_chat_* tables
@@ -1512,14 +1197,8 @@ function normalizeParsedFallbackState(parsed: any): LocalFallbackState {
 let lastKvLoadAt = 0;
 
 export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> {
-  const cfg = resolveMysqlConfig(env);
-  if (cfg.configured) {
-    throw new MysqlUnavailableError(
-      `Database MySQL MantaHost tidak dapat dijangkau${lastMysqlError ? ` (${lastMysqlError})` : ''}. Penyimpanan lokal (app-platform-db.json) telah dinonaktifkan.`,
-      true
-    );
-  }
-  if (fallbackLoaded && fallbackState) {
+  const kv = getAuthKv(env);
+  if (fallbackLoaded && fallbackState && (!kv || Date.now() - lastKvLoadAt < 4_000)) {
     return fallbackState;
   }
   let loaded: LocalFallbackState | null = null;
@@ -1538,7 +1217,17 @@ export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> 
         }
       }
     } catch {
-      // ignore corrupted file, start fresh in memory
+      // ignore corrupted file, recreate fresh
+    }
+  } else if (kv) {
+    try {
+      const parsed = await kv.get(CF_AUTH_KV_KEY, 'json');
+      if (parsed && typeof parsed === 'object') {
+        loaded = normalizeParsedFallbackState(parsed);
+      }
+      lastKvLoadAt = Date.now();
+    } catch {
+      // keep existing memory state on transient KV error
     }
   }
   fallbackState = loaded || fallbackState || defaultFallbackState();
@@ -1547,42 +1236,51 @@ export async function loadFallbackState(env?: Env): Promise<LocalFallbackState> 
 }
 
 export async function saveFallbackState(env?: Env): Promise<void> {
-  const cfg = resolveMysqlConfig(env);
-  if (cfg.configured) {
-    throw new MysqlUnavailableError(
-      'Permintaan belum dapat diproses. Silakan coba lagi.',
-      true
-    );
+  if (!fallbackState) return;
+  if (isNodeRuntime()) {
+    try {
+      const fs = await getNodeBuiltin('fs');
+      const path = await getNodeBuiltin('path');
+      if (fs && path) {
+        const dataDir = path.join(process.cwd(), 'data');
+        if (!fs.existsSync(dataDir)) {
+          fs.mkdirSync(dataDir, { recursive: true });
+        }
+        const filePath = path.join(dataDir, 'app-platform-db.json');
+        const tmpPath = `${filePath}.tmp`;
+        fs.writeFileSync(tmpPath, JSON.stringify(fallbackState, null, 2), 'utf-8');
+        fs.renameSync(tmpPath, filePath);
+      }
+    } catch {
+      // ignore fs write error on ephemeral environment
+    }
+    return;
   }
-  // In-memory mock mode when MySQL is unconfigured (AI Studio ephemeral runtime)
-  fallbackLoaded = true;
+  const kv = getAuthKv(env);
+  if (kv) {
+    try {
+      await kv.put(CF_AUTH_KV_KEY, JSON.stringify(fallbackState));
+      lastKvLoadAt = Date.now();
+    } catch {
+      // ignore KV write error on ephemeral environment
+    }
+  }
 }
 
 export async function getDatabaseHealthSummary(env?: Env): Promise<{
-  engine: 'mysql';
+  engine: 'mysql' | 'local-fallback';
   configured: boolean;
   connected: boolean;
-  error?: string | null;
 }> {
   const cfg = resolveMysqlConfig(env);
   if (!cfg.configured) {
-    return {
-      engine: 'mysql',
-      configured: false,
-      connected: false,
-      error: 'MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD belum dikonfigurasi.',
-    };
+    return { engine: 'local-fallback', configured: false, connected: false };
   }
   const activePool = await getMysqlPool(env);
   if (activePool && mysqlAvailable) {
-    return { engine: 'mysql', configured: true, connected: true, error: null };
+    return { engine: 'mysql', configured: true, connected: true };
   }
-  return {
-    engine: 'mysql',
-    configured: true,
-    connected: false,
-    error: lastMysqlError || 'Gagal terhubung ke server MySQL MantaHost.',
-  };
+  return { engine: 'local-fallback', configured: true, connected: false };
 }
 
 async function fetchMysqlTableCounts(
@@ -1662,8 +1360,9 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
     }
   }
 
+  const state = await loadFallbackState(env);
   return {
-    engine: 'mysql',
+    engine: 'local-fallback',
     configured: cfg.configured,
     connected: false,
     hostMasked: cfg.host ? maskHost(cfg.host) : null,
@@ -1672,12 +1371,15 @@ export async function getDatabaseStatus(env?: Env): Promise<DatabaseStatusInfo> 
     sslMode: cfg.sslMode,
     serverVersion: null,
     latencyMs: null,
-    lastError:
-      lastMysqlError ||
-      (cfg.configured
-        ? 'Tidak dapat terhubung ke server MySQL MantaHost.'
-        : 'Variabel environment MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, dan MYSQL_PASSWORD belum dikonfigurasi.'),
+    lastError: lastMysqlError,
     lastCheckedAt: lastMysqlCheckedAt,
-    tables: CORE_TABLE_NAMES.map((name) => ({ name, rowCount: 0 })),
+    tables: [
+      { name: 'mfx_users', rowCount: state.users.length },
+      { name: 'mfx_sessions', rowCount: state.sessions.length },
+      { name: 'mfx_app_settings', rowCount: 1 },
+      { name: 'mfx_announcements', rowCount: state.announcements.length },
+      { name: 'mfx_audit_logs', rowCount: state.auditLogs.length },
+      { name: 'mfx_user_state', rowCount: Object.keys(state.userStates || {}).length },
+    ],
   };
 }

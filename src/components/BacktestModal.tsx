@@ -1,6 +1,4 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { appMemoryStore } from '../services/appMemoryStore';
-import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -301,35 +299,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
     formatCurrencyWithCode(val, accountCurrency, { signed: true });
 
   const [view, setView] = useState<ModalView>(initialView);
-  const [activeTab, setActiveTab] = useState<MainTab>(() => {
-    const saved = appMemoryStore.getItem('masterfx_account_subtab_v1');
-    return saved === 'open' || saved === 'pending' || saved === 'closed' || saved === 'stats'
-      ? saved
-      : 'open';
-  });
-
-  useEffect(() => {
-    try {
-      if (appMemoryStore.getItem('masterfx_account_subtab_v1') !== activeTab) {
-        appMemoryStore.setItem('masterfx_account_subtab_v1', activeTab);
-        flushCriticalUserState();
-      }
-    } catch {
-      // ignore
-    }
-  }, [activeTab]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onHydrated = () => {
-      const saved = appMemoryStore.getItem('masterfx_account_subtab_v1');
-      if (saved === 'open' || saved === 'pending' || saved === 'closed' || saved === 'stats') {
-        setActiveTab(saved);
-      }
-    };
-    window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
-    return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
-  }, []);
+  const [activeTab, setActiveTab] = useState<MainTab>('open');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [orderSheetTab, setOrderSheetTab] = useState<OrderSheetTab>('modify');
   const [closeConfirm, setCloseConfirm] = useState<{

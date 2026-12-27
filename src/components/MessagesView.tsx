@@ -437,8 +437,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     if (requestedTab.tab === 'announcements' && requestedTab.threadRootId) {
       const targetRoot = requestedTab.threadRootId;
       setOpenAnnouncementThreads((prev) => ({ ...prev, [targetRoot]: true }));
-      communityUnreadTracker.markChannelRead(ANNOUNCEMENTS_CHANNEL_ID);
-      void notificationService.markCommunityNotificationsRead(ANNOUNCEMENTS_CHANNEL_ID);
       setTimeout(() => {
         const el =
           document.getElementById(`chat_msg_${targetRoot}`) ||
@@ -483,16 +481,6 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
         setIsComposerFocused(false);
         onComposerFocusChange?.(false);
       }
-      const nextChannel =
-        tab === 'announcements' ? ANNOUNCEMENTS_CHANNEL_ID : DEFAULT_PUBLIC_CHANNEL_ID;
-      activeChannelRef.current = nextChannel;
-      activeCommunityTabRef.current = tab;
-      requestAnimationFrame(() => {
-        if (isActiveRef.current) {
-          communityUnreadTracker.markChannelRead(nextChannel);
-          void notificationService.markCommunityNotificationsRead(nextChannel);
-        }
-      });
     },
     [isAuthenticated, isStaff, onComposerFocusChange]
   );

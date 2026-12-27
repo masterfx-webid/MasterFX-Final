@@ -1,5 +1,3 @@
-import { appMemoryStore } from './appMemoryStore';
-import { flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from './userStateSync';
 import {
   evaluateSignal1mCandles,
   evaluateSignalLiveTick,
@@ -115,57 +113,11 @@ const STORAGE_LAST_READ_PREFIX = 'masterfx_community_last_read_v1_';
 const STORAGE_MSG_CACHE_PREFIX = 'masterfx_community_msgs_v2_';
 const STORAGE_DELETED_MSG_PREFIX = 'masterfx_community_deleted_v2_';
 const STORAGE_SIGNAL_STATES_KEY = 'masterfx_community_signal_states_v1';
-const STORAGE_DISMISSED_TOASTS_KEY = 'masterfx_community_dismissed_toasts_v1';
-const MAX_DISMISSED_TOASTS = 100;
-
-export function loadDismissedCommunityToasts(): Record<string, true> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = appMemoryStore.getItem(STORAGE_DISMISSED_TOASTS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      const out: Record<string, true> = {};
-      for (const item of parsed) {
-        if (typeof item === 'string' && item.trim()) out[item.trim()] = true;
-      }
-      return out;
-    }
-    if (parsed && typeof parsed === 'object') {
-      const out: Record<string, true> = {};
-      for (const [k, v] of Object.entries(parsed)) {
-        if (v && k.trim()) out[k.trim()] = true;
-      }
-      return out;
-    }
-  } catch {
-    // ignore
-  }
-  return {};
-}
-
-export function dismissCommunityToast(toastKey: string): Record<string, true> {
-  const clean = String(toastKey || '').trim();
-  const current = loadDismissedCommunityToasts();
-  if (!clean) return current;
-  current[clean] = true;
-  const keys = Object.keys(current);
-  const trimmedKeys = keys.length > MAX_DISMISSED_TOASTS ? keys.slice(-MAX_DISMISSED_TOASTS) : keys;
-  const next: Record<string, true> = {};
-  for (const k of trimmedKeys) next[k] = true;
-  try {
-    appMemoryStore.setItem(STORAGE_DISMISSED_TOASTS_KEY, JSON.stringify(trimmedKeys));
-    flushCriticalUserState();
-  } catch {
-    // ignore
-  }
-  return next;
-}
 
 export function getSavedCommunityTab(): CommunityTabMode {
   if (typeof window === 'undefined') return 'public';
   try {
-    return appMemoryStore.getItem(STORAGE_COMMUNITY_TAB_KEY) === 'announcements'
+    return localStorage.getItem(STORAGE_COMMUNITY_TAB_KEY) === 'announcements'
       ? 'announcements'
       : 'public';
   } catch {
@@ -176,11 +128,10 @@ export function getSavedCommunityTab(): CommunityTabMode {
 export function saveCommunityTab(tab: CommunityTabMode): void {
   if (typeof window === 'undefined') return;
   try {
-    appMemoryStore.setItem(
+    localStorage.setItem(
       STORAGE_COMMUNITY_TAB_KEY,
       tab === 'announcements' ? 'announcements' : 'public'
     );
-    flushCriticalUserState();
   } catch {
     // ignore
   }
@@ -189,7 +140,7 @@ export function saveCommunityTab(tab: CommunityTabMode): void {
 export function getCommunityLastReadAt(channelId: string): number {
   if (typeof window === 'undefined' || !channelId) return Date.now();
   try {
-    const raw = appMemoryStore.getItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`);
+    const raw = localStorage.getItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`);
     if (raw) {
       const parsed = Number(raw);
       if (Number.isFinite(parsed) && parsed > 0) return parsed;
@@ -206,10 +157,7 @@ export function setCommunityLastReadAt(channelId: string, timestampMs: number): 
   try {
     const prev = getCommunityLastReadAt(channelId);
     const next = Math.max(prev, safeTs);
-    if (next > prev) {
-      appMemoryStore.setItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`, String(next));
-      flushCriticalUserState();
-    }
+    localStorage.setItem(`${STORAGE_LAST_READ_PREFIX}${channelId}`, String(next));
     return next;
   } catch {
     return safeTs;
@@ -251,14 +199,6 @@ class CommunityUnreadTracker {
     totalUnreadCount: 0,
     latestUnread: null,
   };
-
-  constructor() {
-    if (typeof window !== 'undefined') {
-      window.addEventListener(USER_STATE_HYDRATED_EVENT, () => {
-        this.recompute();
-      });
-    }
-  }
 
   public setCurrentUserId(userId: string | null | undefined) {
     const next = userId && userId.trim() ? userId.trim() : null;
@@ -444,7 +384,7 @@ export function mergeSignalLifecycleMaps(
 export function loadSignalLifecycleMap(): Record<string, SignalLifecycleState> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = appMemoryStore.getItem(STORAGE_SIGNAL_STATES_KEY);
+    const raw = localStorage.getItem(STORAGE_SIGNAL_STATES_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
@@ -465,7 +405,7 @@ export function saveSignalLifecycleMap(map: Record<string, SignalLifecycleState>
   if (typeof window === 'undefined') return;
   try {
     const entries = Object.entries(map).slice(-200);
-    appMemoryStore.setItem(STORAGE_SIGNAL_STATES_KEY, JSON.stringify(Object.fromEntries(entries)));
+    localStorage.setItem(STORAGE_SIGNAL_STATES_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // ignore
   }
@@ -481,7 +421,7 @@ export function getMessageMatchKeys(msg: Pick<ChatMessageItem, 'id' | 'clientMsg
 export function loadDeletedMessageKeys(channelId: string): string[] {
   if (typeof window === 'undefined' || !channelId) return [];
   try {
-    const raw = appMemoryStore.getItem(`${STORAGE_DELETED_MSG_PREFIX}${channelId}`);
+    const raw = localStorage.getItem(`${STORAGE_DELETED_MSG_PREFIX}${channelId}`);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.map((k) => String(k).slice(0, 100)).filter(Boolean) : [];
@@ -500,7 +440,7 @@ export function addDeletedMessageKeys(channelId: string, keys: string[]): string
       if (clean) set.add(clean);
     }
     const trimmed = Array.from(set).slice(-250);
-    appMemoryStore.setItem(`${STORAGE_DELETED_MSG_PREFIX}${channelId}`, JSON.stringify(trimmed));
+    localStorage.setItem(`${STORAGE_DELETED_MSG_PREFIX}${channelId}`, JSON.stringify(trimmed));
     return trimmed;
   } catch {
     return [];
@@ -518,7 +458,7 @@ export function filterOutDeletedMessages(
 export function loadCachedMessages(channelId: string): ChatMessageItem[] {
   if (typeof window === 'undefined' || !channelId) return [];
   try {
-    const raw = appMemoryStore.getItem(`${STORAGE_MSG_CACHE_PREFIX}${channelId}`);
+    const raw = localStorage.getItem(`${STORAGE_MSG_CACHE_PREFIX}${channelId}`);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -612,7 +552,7 @@ export function saveCachedMessages(channelId: string, messages: ChatMessageItem[
   const key = `${STORAGE_MSG_CACHE_PREFIX}${channelId}`;
   const clean = messages.filter((m) => !m.pending && !m.sendFailed).slice(-140);
   try {
-    appMemoryStore.setItem(key, JSON.stringify(clean));
+    localStorage.setItem(key, JSON.stringify(clean));
   } catch {
     try {
       const compacted = clean.map((m, idx) =>
@@ -620,7 +560,7 @@ export function saveCachedMessages(channelId: string, messages: ChatMessageItem[
           ? { ...m, imageDataUrl: undefined, text: m.text || '[Gambar]' }
           : m
       );
-      appMemoryStore.setItem(key, JSON.stringify(compacted.slice(-40)));
+      localStorage.setItem(key, JSON.stringify(compacted.slice(-40)));
     } catch {
       // ignore
     }
@@ -928,40 +868,6 @@ function buildAuthHeaders(extra?: Record<string, string>): Record<string, string
   return headers;
 }
 
-const COMMUNITY_RETRY_DELAYS_MS = [160, 380];
-
-function isRetryableCommunityStatus(status: number): boolean {
-  return status === 502 || status === 503 || status === 504;
-}
-
-function delayCommunityMs(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function fetchCommunityWithRetry(
-  url: string,
-  init: RequestInit,
-  maxAttempts = 3
-): Promise<Response | null> {
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      const res = await fetch(url, init);
-      if (isRetryableCommunityStatus(res.status) && attempt < maxAttempts - 1) {
-        await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-        continue;
-      }
-      return res;
-    } catch {
-      if (attempt < maxAttempts - 1) {
-        await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-        continue;
-      }
-      return null;
-    }
-  }
-  return null;
-}
-
 export async function fetchCommunityRoomState(channelId: string): Promise<{
   messages: ChatMessageItem[];
   signalStates: Record<string, SignalLifecycleState>;
@@ -970,14 +876,12 @@ export async function fetchCommunityRoomState(channelId: string): Promise<{
 } | null> {
   if (typeof window === 'undefined' || !channelId) return null;
   try {
-    const res = await fetchCommunityWithRetry(
+    const res = await fetch(
       `/api/community/messages?room=${encodeURIComponent(channelId)}`,
-      { cache: 'no-store', credentials: 'include', headers: buildAuthHeaders() },
-      3
+      { cache: 'no-store', credentials: 'include', headers: buildAuthHeaders() }
     );
-    if (!res || !res.ok) return null;
-    const json = await res.json().catch(() => null);
-    if (!json) return null;
+    if (!res.ok) return null;
+    const json = await res.json();
     const serverTimeMs =
       typeof json?.serverTimeMs === 'number' && Number.isFinite(json.serverTimeMs)
         ? json.serverTimeMs
@@ -1031,62 +935,37 @@ export async function persistCommunityMessage(
       // ignore if VPS state unavailable
     }
 
-    const payload = JSON.stringify({
-      room: channelId,
-      message,
+    const res = await fetch('/api/community/messages', {
+      method: 'POST',
+      headers: buildAuthHeaders(extra),
+      credentials: 'include',
+      body: JSON.stringify({
+        room: channelId,
+        message,
+      }),
+      keepalive: true,
     });
-    const maxAttempts = 3;
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      const res = await fetchCommunityWithRetry(
-        '/api/community/messages',
-        {
-          method: 'POST',
-          headers: buildAuthHeaders(extra),
-          credentials: 'include',
-          body: payload,
-        },
-        1
-      );
-      if (!res) {
-        if (attempt < maxAttempts - 1) {
-          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-          continue;
-        }
-        return null;
-      }
-      if (isRetryableCommunityStatus(res.status) && attempt < maxAttempts - 1) {
-        await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-        continue;
-      }
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        return {
-          error:
-            typeof json?.message === 'string' && json.message.trim()
-              ? json.message
-              : typeof json?.error === 'string' && json.error.trim()
-              ? json.error
-              : `HTTP ${res.status}`,
-          statusCode: res.status,
-        };
-      }
-      if (!json) {
-        if (attempt < maxAttempts - 1) {
-          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-          continue;
-        }
-        return null;
-      }
-      const norm = json.message ? normalizeIncomingMessage(json.message, channelId) : undefined;
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
       return {
-        message: norm || undefined,
-        serverTimeMs:
-          typeof json.serverTimeMs === 'number' && Number.isFinite(json.serverTimeMs)
-            ? json.serverTimeMs
-            : undefined,
+        error:
+          typeof json?.message === 'string' && json.message.trim()
+            ? json.message
+            : typeof json?.error === 'string' && json.error.trim()
+            ? json.error
+            : `HTTP ${res.status}`,
+        statusCode: res.status,
       };
     }
-    return null;
+    if (!json) return null;
+    const norm = json.message ? normalizeIncomingMessage(json.message, channelId) : undefined;
+    return {
+      message: norm || undefined,
+      serverTimeMs:
+        typeof json.serverTimeMs === 'number' && Number.isFinite(json.serverTimeMs)
+          ? json.serverTimeMs
+          : undefined,
+    };
   } catch {
     return null;
   }
@@ -1107,51 +986,26 @@ export async function persistCommunitySignalState(
 ): Promise<PersistSignalStateResult | null> {
   if (typeof window === 'undefined' || !channelId || !signalKey) return null;
   try {
-    const payload = JSON.stringify({ room: channelId, signalKey, state });
-    const maxAttempts = 3;
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      const res = await fetchCommunityWithRetry(
-        '/api/community/signal-state',
-        {
-          method: 'POST',
-          headers: buildAuthHeaders(),
-          credentials: 'include',
-          body: payload,
-        },
-        1
-      );
-      if (!res) {
-        if (attempt < maxAttempts - 1) {
-          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-          continue;
-        }
-        return null;
-      }
-      if (isRetryableCommunityStatus(res.status) && attempt < maxAttempts - 1) {
-        await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-        continue;
-      }
-      if (!res.ok) return null;
-      const json = await res.json().catch(() => null);
-      if (!json || typeof json !== 'object') {
-        if (attempt < maxAttempts - 1) {
-          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-          continue;
-        }
-        return null;
-      }
-      return {
-        status: String(json.status || ''),
-        signalKey: typeof json.signalKey === 'string' ? json.signalKey : signalKey,
-        state: normalizeSignalLifecycleState(json.state),
-        serverTimeMs:
-          typeof json.serverTimeMs === 'number' && Number.isFinite(json.serverTimeMs)
-            ? json.serverTimeMs
-            : undefined,
-        reason: typeof json.reason === 'string' ? json.reason : undefined,
-      };
-    }
-    return null;
+    const res = await fetch('/api/community/signal-state', {
+      method: 'POST',
+      headers: buildAuthHeaders(),
+      credentials: 'include',
+      body: JSON.stringify({ room: channelId, signalKey, state }),
+      keepalive: true,
+    });
+    if (!res.ok) return null;
+    const json = await res.json().catch(() => null);
+    if (!json || typeof json !== 'object') return null;
+    return {
+      status: String(json.status || ''),
+      signalKey: typeof json.signalKey === 'string' ? json.signalKey : signalKey,
+      state: normalizeSignalLifecycleState(json.state),
+      serverTimeMs:
+        typeof json.serverTimeMs === 'number' && Number.isFinite(json.serverTimeMs)
+          ? json.serverTimeMs
+          : undefined,
+      reason: typeof json.reason === 'string' ? json.reason : undefined,
+    };
   } catch {
     return null;
   }
@@ -1166,61 +1020,35 @@ export async function persistCommunityDelete(
     return { ok: false };
   }
   try {
-    const payload = JSON.stringify({
-      room: channelId,
-      keys,
-      clearAll: Boolean(clearAll),
+    const res = await fetch('/api/community/messages', {
+      method: 'DELETE',
+      headers: buildAuthHeaders(),
+      credentials: 'include',
+      body: JSON.stringify({
+        room: channelId,
+        keys,
+        clearAll: Boolean(clearAll),
+      }),
+      keepalive: true,
     });
-    const maxAttempts = 3;
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      const res = await fetchCommunityWithRetry(
-        '/api/community/messages',
-        {
-          method: 'DELETE',
-          headers: buildAuthHeaders(),
-          credentials: 'include',
-          body: payload,
-        },
-        1
-      );
-      if (!res) {
-        if (attempt < maxAttempts - 1) {
-          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-          continue;
-        }
-        return { ok: false, error: 'Gagal terhubung ke server.' };
-      }
-      if (isRetryableCommunityStatus(res.status) && attempt < maxAttempts - 1) {
-        await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-        continue;
-      }
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        return {
-          ok: false,
-          error:
-            typeof json?.message === 'string' && json.message.trim()
-              ? json.message
-              : typeof json?.error === 'string' && json.error.trim()
-              ? json.error
-              : `HTTP ${res.status}`,
-        };
-      }
-      if (!json) {
-        if (attempt < maxAttempts - 1) {
-          await delayCommunityMs(COMMUNITY_RETRY_DELAYS_MS[attempt] ?? 380);
-          continue;
-        }
-        return { ok: false, error: 'Gagal terhubung ke server.' };
-      }
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
       return {
-        ok: true,
-        allDeletedKeys: Array.isArray(json?.allDeletedKeys)
-          ? json.allDeletedKeys.map((k: unknown) => String(k || '').trim()).filter(Boolean)
-          : undefined,
+        ok: false,
+        error:
+          typeof json?.message === 'string' && json.message.trim()
+            ? json.message
+            : typeof json?.error === 'string' && json.error.trim()
+            ? json.error
+            : `HTTP ${res.status}`,
       };
     }
-    return { ok: false, error: 'Gagal terhubung ke server.' };
+    return {
+      ok: true,
+      allDeletedKeys: Array.isArray(json?.allDeletedKeys)
+        ? json.allDeletedKeys.map((k: unknown) => String(k || '').trim()).filter(Boolean)
+        : undefined,
+    };
   } catch {
     return { ok: false, error: 'Gagal terhubung ke server.' };
   }

@@ -1,4 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -76,7 +75,7 @@ function dispatchFavoritesSyncEvent(): void {
 
 export function loadFavoriteToolIds(): string[] {
   try {
-    const raw = appMemoryStore.getItem(FAVORITE_TOOLS_STORAGE_KEY);
+    const raw = localStorage.getItem(FAVORITE_TOOLS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
@@ -87,14 +86,14 @@ export function loadFavoriteToolIds(): string[] {
 
 export function saveFavoriteToolIds(ids: string[]): void {
   try {
-    appMemoryStore.setItem(FAVORITE_TOOLS_STORAGE_KEY, JSON.stringify(ids));
+    localStorage.setItem(FAVORITE_TOOLS_STORAGE_KEY, JSON.stringify(ids));
   } catch {}
   dispatchFavoritesSyncEvent();
 }
 
 export function loadShowFavoritesOnChart(): boolean {
   try {
-    return appMemoryStore.getItem(SHOW_FAVORITES_ON_CHART_STORAGE_KEY) === '1';
+    return localStorage.getItem(SHOW_FAVORITES_ON_CHART_STORAGE_KEY) === '1';
   } catch {
     return false;
   }
@@ -102,14 +101,14 @@ export function loadShowFavoritesOnChart(): boolean {
 
 export function saveShowFavoritesOnChart(show: boolean): void {
   try {
-    appMemoryStore.setItem(SHOW_FAVORITES_ON_CHART_STORAGE_KEY, show ? '1' : '0');
+    localStorage.setItem(SHOW_FAVORITES_ON_CHART_STORAGE_KEY, show ? '1' : '0');
   } catch {}
   dispatchFavoritesSyncEvent();
 }
 
 export function loadFavoriteBarOrientation(): FavoriteToolbarOrientation {
   try {
-    return appMemoryStore.getItem(FAVORITE_BAR_ORIENTATION_STORAGE_KEY) === 'vertical'
+    return localStorage.getItem(FAVORITE_BAR_ORIENTATION_STORAGE_KEY) === 'vertical'
       ? 'vertical'
       : 'horizontal';
   } catch {
@@ -119,7 +118,7 @@ export function loadFavoriteBarOrientation(): FavoriteToolbarOrientation {
 
 export function saveFavoriteBarOrientation(orientation: FavoriteToolbarOrientation): void {
   try {
-    appMemoryStore.setItem(FAVORITE_BAR_ORIENTATION_STORAGE_KEY, orientation);
+    localStorage.setItem(FAVORITE_BAR_ORIENTATION_STORAGE_KEY, orientation);
   } catch {}
   dispatchFavoritesSyncEvent();
 }

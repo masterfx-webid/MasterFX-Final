@@ -85,10 +85,6 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [connectStepText, setConnectStepText] = useState<string>('');
   const [connectionError, setConnectionError] = useState<string | null>(null);
-  const [reconnectingAccountId, setReconnectingAccountId] = useState<string | null>(null);
-  const [passwordPromptAccountId, setPasswordPromptAccountId] = useState<string | null>(null);
-  const [passwordPromptValue, setPasswordPromptValue] = useState<string>('');
-  const [showPromptPassword, setShowPromptPassword] = useState<boolean>(false);
   const brokerSearchSeqRef = useRef<number>(0);
 
   useEffect(() => {
@@ -258,29 +254,8 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
     }
   };
 
-  const handleQuickReconnect = async (acc: SavedJournalAccount, passwordOverride?: string) => {
-    const finalPassword = String(passwordOverride ?? acc.password ?? '').trim();
-    if (!finalPassword) {
-      setConnectionError(null);
-      setPasswordPromptAccountId(acc.id);
-      setPasswordPromptValue('');
-      setShowPromptPassword(false);
-      // Pre-fill connection form fields with this saved account so user can also use the form below
-      setSelectedPlatform(acc.platform);
-      setSelectedBrokerName(acc.brokerName || '');
-      setSelectedServerName(acc.serverName || acc.host || '');
-      setSelectedServerHost(acc.host || acc.serverName || '');
-      setSelectedServerPort(acc.port || 443);
-      setSelectedAccessList(
-        acc.accessList && acc.accessList.length > 0 ? acc.accessList : acc.host ? [acc.host] : []
-      );
-      setAccountNumber(acc.accountNumber || '');
-      setIsManualServerMode(true);
-      return;
-    }
-
+  const handleQuickReconnect = async (acc: SavedJournalAccount) => {
     setIsConnecting(true);
-    setReconnectingAccountId(acc.id);
     setConnectionError(null);
     setConnectStepText(`Menghubungkan ulang ${acc.platform.toUpperCase()}...`);
 
@@ -288,7 +263,7 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
       const res = await journalService.connectAccount({
         platform: acc.platform,
         user: acc.accountNumber,
-        password: finalPassword,
+        password: acc.password,
         host: acc.host,
         port: acc.port,
         brokerName: acc.brokerName,
@@ -298,21 +273,16 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
 
       if (!res.success || !res.session) {
         setIsConnecting(false);
-        setReconnectingAccountId(null);
         setConnectionError(res.error || 'Gagal menghubungkan ulang akun tersimpan.');
         return;
       }
 
       setSavedAccounts(journalService.getSavedAccounts());
-      setPasswordPromptAccountId(null);
-      setPasswordPromptValue('');
       setIsConnecting(false);
-      setReconnectingAccountId(null);
       setShowAddForm(false);
       onConnected?.(res.session);
     } catch (err: any) {
       setIsConnecting(false);
-      setReconnectingAccountId(null);
       setConnectionError(err?.message || 'Terjadi kesalahan saat menghubungkan ulang akun.');
     }
   };
@@ -987,82 +957,24 @@ export const MetaTraderSettingsPage: React.FC<MetaTraderSettingsPageProps> = ({
                       <span>Hapus dari Daftar Tersimpan</span>
                     </button>
                   ) : (
-                    <div className="space-y-2">
-                      {passwordPromptAccountId === acc.id && (
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void handleQuickReconnect(acc, passwordPromptValue);
-                          }}
-                          className="flex flex-col gap-2 pt-1.5 border-t border-[#e5e5e5] dark:border-[#2a2e39]"
-                        >
-                          <div className="relative">
-                            <input
-                              type={showPromptPassword ? 'text' : 'password'}
-                              required
-                              autoFocus
-                              value={passwordPromptValue}
-                              onChange={(e) => setPasswordPromptValue(e.target.value)}
-                              placeholder="Password Trading / Investor"
-                              autoComplete="current-password"
-                              className="w-full fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] px-3 pr-9 py-2 rounded-lg text-xs text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowPromptPassword((prev) => !prev)}
-                              className="absolute right-2.5 top-2 text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer p-0.5"
-                              aria-label={showPromptPassword ? 'Sembunyikan password' : 'Tampilkan password'}
-                            >
-                              {showPromptPassword ? (
-                                <EyeOff className="w-3.5 h-3.5" />
-                              ) : (
-                                <Eye className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              type="submit"
-                              disabled={isConnecting || !passwordPromptValue.trim()}
-                              className={`h-8 px-3 ${BTN_PRIMARY_FINTECH} text-[10.5px] font-mono-num font-extrabold uppercase tracking-wide rounded-lg transition-all cursor-pointer flex items-center justify-center whitespace-nowrap disabled:opacity-60 ${reconnectingAccountId === acc.id ? 'mfx-btn-skeleton opacity-90' : ''}`}
-                            >
-                              {reconnectingAccountId === acc.id ? 'Menghubungkan...' : 'Hubungkan'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isConnecting}
-                              onClick={() => {
-                                setPasswordPromptAccountId(null);
-                                setPasswordPromptValue('');
-                              }}
-                              className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] flex items-center justify-center transition-colors cursor-pointer"
-                            >
-                              Batal
-                            </button>
-                          </div>
-                        </form>
-                      )}
-                      {passwordPromptAccountId !== acc.id && (
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            disabled={isConnecting}
-                            onClick={() => void handleQuickReconnect(acc)}
-                            className={`h-8 px-3 ${BTN_PRIMARY_FINTECH} text-[10.5px] font-mono-num font-extrabold uppercase tracking-wide rounded-lg transition-all cursor-pointer flex items-center justify-center whitespace-nowrap ${reconnectingAccountId === acc.id ? 'mfx-btn-skeleton opacity-90' : ''}`}
-                          >
-                            {reconnectingAccountId === acc.id ? 'Menghubungkan...' : 'Hubungkan'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isConnecting}
-                            onClick={() => handleRemoveSavedAccount(acc)}
-                            className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a] dark:hover:text-[#f87171] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
-                          </button>
-                        </div>
-                      )}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={isConnecting}
+                        onClick={() => handleQuickReconnect(acc)}
+                        className={`h-8 px-3 ${BTN_PRIMARY_FINTECH} text-[10.5px] font-mono-num font-extrabold uppercase tracking-wide rounded-lg transition-all cursor-pointer flex items-center justify-center whitespace-nowrap ${isConnecting ? 'mfx-btn-skeleton opacity-90' : ''}`}
+                      >
+                        {isConnecting ? 'Menghubungkan...' : 'Hubungkan'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isConnecting}
+                        onClick={() => handleRemoveSavedAccount(acc)}
+                        className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#737373] hover:text-[#dc2626] dark:text-[#8a8a8a] dark:hover:text-[#f87171] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Hapus</span>
+                      </button>
                     </div>
                   )}
                 </div>

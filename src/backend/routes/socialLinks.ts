@@ -1,433 +1,283 @@
-import type { Env } from '../types';
-import { jsonResponse, errorResponse } from '../utils';
-import {
-  isMysqlUnavailableError,
-  isTransientMysqlError,
-  MysqlUnavailableError,
-  resolveMysqlConfig,
-  runMysqlOperation,
-  runMysqlTransaction,
-} from '../db/mysqlClient';
-import { getAuthenticatedUserDetailed, isTrustedMutationRequest } from '../services/authService';
-import { isAdminRole } from '../../types/auth';
+import { jsonResponse, errorResponse, getNodeBuiltin, isNodeRuntime } from '../utils';
 import { SocialLinkItem, DEFAULT_SOCIAL_LINKS } from '../../types/social';
+import staticSocialLinks from '../../../data/social_links.json';
 
-let socialLinksCache: { items: SocialLinkItem[]; at: number } | null = null;
-let inMemorySocialLinks: SocialLinkItem[] = DEFAULT_SOCIAL_LINKS.map((item) => ({ ...item }));
-const CACHE_TTL_MS = 15_000;
+let socialLinksMemoryStore: SocialLinkItem[] | null = null;
 
-function mapRowToSocialLink(row: Record<string, any>): SocialLinkItem {
-  return {
-    id: String(row.id),
-    platform: (row.platform || 'other') as SocialLinkItem['platform'],
-    title: String(row.title || 'Media Sosial'),
-    description: String(row.description || ''),
-    url: String(row.url || ''),
-    isEnabled: Boolean(row.is_enabled),
-    order: Number(row.sort_order ?? 0),
-    badge: row.badge ? String(row.badge) : undefined,
-    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
-  };
+function getSeedSocialLinks(): SocialLinkItem[] {
+  return Array.isArray(staticSocialLinks) && staticSocialLinks.length > 0
+    ? (staticSocialLinks as SocialLinkItem[])
+    : DEFAULT_SOCIAL_LINKS;
 }
 
-async function ensureAdmin(req: Request, env?: Env): Promise<Response | null> {
-  const result = await getAuthenticatedUserDetailed(req, env);
-  if (!result.auth) {
-    if (result.transientError) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+async function loadSocialLinks(): Promise<SocialLinkItem[]> {
+  if (socialLinksMemoryStore && socialLinksMemoryStore.length > 0) {
+    return socialLinksMemoryStore.map((item) => ({ ...item }));
+  }
+
+  const fallbackLinks = getSeedSocialLinks();
+
+  if (isNodeRuntime()) {
+    try {
+      const fs = await getNodeBuiltin('fs');
+      const path = await getNodeBuiltin('path');
+      if (fs && path) {
+        const dataDir = path.join(process.cwd(), 'data');
+        const socialLinksFile = path.join(dataDir, 'social_links.json');
+
+        if (!fs.existsSync(dataDir)) {
+          try {
+            fs.mkdirSync(dataDir, { recursive: true });
+          } catch {}
+        }
+
+        if (!fs.existsSync(socialLinksFile)) {
+          try {
+            fs.writeFileSync(socialLinksFile, JSON.stringify(fallbackLinks, null, 2), 'utf-8');
+          } catch {}
+          socialLinksMemoryStore = fallbackLinks.map((item) => ({ ...item }));
+          return socialLinksMemoryStore.map((item) => ({ ...item }));
+        }
+
+        const raw = fs.readFileSync(socialLinksFile, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          socialLinksMemoryStore = parsed;
+          return parsed.map((item: SocialLinkItem) => ({ ...item }));
+        }
+      }
+    } catch (err) {
+      console.warn('[SocialLinks] Error reading social links file, fallback to defaults:', err);
     }
-    return errorResponse('Akses ditolak. Silakan masuk terlebih dahulu.', 401);
   }
-  if (!isTrustedMutationRequest(req, result.auth.source)) {
-    return errorResponse('Permintaan lintas origin tidak diizinkan.', 403);
-  }
-  if (!isAdminRole(result.auth.user.role)) {
-    return errorResponse('Hanya administrator yang dapat mengubah daftar media sosial.', 403);
-  }
-  return null;
+
+  socialLinksMemoryStore = fallbackLinks.map((item) => ({ ...item }));
+  return socialLinksMemoryStore.map((item) => ({ ...item }));
 }
 
-async function loadSocialLinks(env?: Env, skipCache = false): Promise<SocialLinkItem[]> {
-  if (!resolveMysqlConfig(env).configured) {
-    return inMemorySocialLinks.map((item) => ({ ...item }));
+async function saveSocialLinks(links: SocialLinkItem[]): Promise<boolean> {
+  socialLinksMemoryStore = links.map((item) => ({ ...item }));
+
+  if (!isNodeRuntime()) {
+    return true;
   }
-  if (!skipCache && socialLinksCache && Date.now() - socialLinksCache.at < CACHE_TTL_MS) {
-    return socialLinksCache.items.map((item) => ({ ...item }));
-  }
+
   try {
-    const op = await runMysqlOperation(
-      env,
-      (pool) =>
-        pool.query(
-          `SELECT id, platform, title, description, url, is_enabled, sort_order, badge, updated_at
-           FROM mfx_social_links
-           ORDER BY sort_order ASC, id ASC`
-        ),
-      { maxRetries: 2 }
-    );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
+    const fs = await getNodeBuiltin('fs');
+    const path = await getNodeBuiltin('path');
+    if (fs && path && typeof fs.writeFileSync === 'function') {
+      const dataDir = path.join(process.cwd(), 'data');
+      const socialLinksFile = path.join(dataDir, 'social_links.json');
+      if (typeof fs.existsSync === 'function' && !fs.existsSync(dataDir)) {
+        try {
+          fs.mkdirSync(dataDir, { recursive: true });
+        } catch {}
+      }
+      fs.writeFileSync(socialLinksFile, JSON.stringify(links, null, 2), 'utf-8');
     }
-    const [rows] = op.value as any;
-    const items = Array.isArray(rows) ? rows.map((r: any) => mapRowToSocialLink(r)) : [];
-    socialLinksCache = { items, at: Date.now() };
-    return items.map((item) => ({ ...item }));
+    return true;
   } catch (err) {
-    // Serve last cached snapshot seamlessly on brief DB blips instead of breaking the menu
-    if (socialLinksCache && (isMysqlUnavailableError(err) || isTransientMysqlError(err))) {
-      return socialLinksCache.items.map((item) => ({ ...item }));
-    }
-    throw err;
+    console.error('[SocialLinks] Error writing social links file:', err);
+    return false;
   }
-}
-
-async function replaceAllSocialLinks(env: Env | undefined, links: SocialLinkItem[]): Promise<void> {
-  if (!resolveMysqlConfig(env).configured) {
-    inMemorySocialLinks = links.map((item) => ({ ...item }));
-    socialLinksCache = { items: inMemorySocialLinks.map((item) => ({ ...item })), at: Date.now() };
-    return;
-  }
-  await runMysqlTransaction(env, async (conn) => {
-    await conn.query(`DELETE FROM mfx_social_links`);
-    for (let i = 0; i < links.length; i += 1) {
-      const item = links[i];
-      await conn.query(
-        `INSERT INTO mfx_social_links (id, platform, title, description, url, is_enabled, sort_order, badge, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
-        [
-          item.id.slice(0, 64),
-          String(item.platform || 'other').slice(0, 40),
-          item.title.slice(0, 120),
-          String(item.description || '').slice(0, 500),
-          item.url.slice(0, 500),
-          item.isEnabled ? 1 : 0,
-          typeof item.order === 'number' ? item.order : i + 1,
-          item.badge ? String(item.badge).slice(0, 40) : null,
-        ]
-      );
-    }
-  });
-  socialLinksCache = { items: links.map((item) => ({ ...item })), at: Date.now() };
 }
 
 // GET /api/social-links
-export async function handleGetSocialLinks(_req: Request, env?: Env): Promise<Response> {
-  try {
-    const links = await loadSocialLinks(env);
-    return jsonResponse({
-      status: 'success',
-      data: links,
-      timestamp: new Date().toISOString(),
-    }, 200, 'no-cache');
-  } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
-    }
-    return errorResponse(err?.message || 'Gagal memuat media sosial.', 500);
-  }
+export async function handleGetSocialLinks(_req: Request): Promise<Response> {
+  const links: SocialLinkItem[] = await loadSocialLinks();
+  const sorted = [...links].sort((a, b) => (a.order || 0) - (b.order || 0));
+
+  return jsonResponse({
+    status: 'success',
+    data: sorted,
+    timestamp: new Date().toISOString(),
+  }, 200, 'no-cache');
 }
 
 // PUT /api/social-links
-export async function handleUpdateSocialLinks(req: Request, env?: Env): Promise<Response> {
-  const denied = await ensureAdmin(req, env);
-  if (denied) return denied;
+export async function handleUpdateSocialLinks(req: Request): Promise<Response> {
   try {
     const body = await req.json();
     if (!Array.isArray(body)) {
       return errorResponse('Payload data harus berupa array link media sosial', 400);
     }
+
     const cleaned: SocialLinkItem[] = body.map((item: any, index: number) => ({
-      id: String(item.id || `soc_${Date.now()}_${index}`).slice(0, 64),
+      id: String(item.id || `soc_${Date.now()}_${index}`),
       platform: item.platform || 'other',
-      title: String(item.title || 'Media Sosial').trim().slice(0, 120),
-      description: String(item.description || '').trim().slice(0, 500),
-      url: String(item.url || '').trim().slice(0, 500),
+      title: String(item.title || 'Media Sosial').trim(),
+      description: String(item.description || '').trim(),
+      url: String(item.url || '').trim(),
       isEnabled: Boolean(item.isEnabled),
       order: typeof item.order === 'number' ? item.order : index + 1,
-      badge: item.badge ? String(item.badge).trim().toUpperCase().slice(0, 40) : undefined,
+      badge: item.badge ? String(item.badge).trim().toUpperCase() : undefined,
       updatedAt: new Date().toISOString(),
     }));
-    await replaceAllSocialLinks(env, cleaned);
+
+    const saved = await saveSocialLinks(cleaned);
+    if (!saved) {
+      return errorResponse('Gagal menyimpan perubahan ke file sistem', 500);
+    }
+
     return jsonResponse({
       status: 'success',
       message: 'Daftar media sosial berhasil disimpan',
       data: cleaned,
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
-    }
-    return errorResponse(err?.message || 'Gagal memproses permintaan', 400);
+    return errorResponse(err.message || 'Gagal memproses permintaan', 400);
   }
 }
 
 // POST /api/social-links
-export async function handleCreateSocialLink(req: Request, env?: Env): Promise<Response> {
-  const denied = await ensureAdmin(req, env);
-  if (denied) return denied;
+export async function handleCreateSocialLink(req: Request): Promise<Response> {
   try {
     const body = await req.json();
     const { platform, title, description, url, isEnabled, badge } = body;
+
     if (!title || !url) {
       return errorResponse('Judul dan URL link wajib diisi', 400);
     }
-    const currentLinks = await loadSocialLinks(env, true);
+
+    const currentLinks = await loadSocialLinks();
     const newLink: SocialLinkItem = {
       id: `soc_${Date.now()}`,
       platform: platform || 'website',
-      title: String(title).trim().slice(0, 120),
-      description: String(description || '').trim().slice(0, 500),
-      url: String(url).trim().slice(0, 500),
+      title: String(title).trim(),
+      description: String(description || '').trim(),
+      url: String(url).trim(),
       isEnabled: isEnabled !== undefined ? Boolean(isEnabled) : true,
       order: currentLinks.length + 1,
-      badge: badge ? String(badge).trim().toUpperCase().slice(0, 40) : undefined,
+      badge: badge ? String(badge).trim().toUpperCase() : undefined,
       updatedAt: new Date().toISOString(),
     };
-    if (!resolveMysqlConfig(env).configured) {
-      inMemorySocialLinks = [...inMemorySocialLinks, newLink];
-      socialLinksCache = { items: inMemorySocialLinks.map((item) => ({ ...item })), at: Date.now() };
-      return jsonResponse({
-        status: 'success',
-        message: 'Media sosial baru berhasil ditambahkan',
-        data: newLink,
-      }, 201, 'no-cache');
-    }
-    const op = await runMysqlOperation(
-      env,
-      (pool) =>
-        pool.query(
-          `INSERT INTO mfx_social_links (id, platform, title, description, url, is_enabled, sort_order, badge, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
-          [
-            newLink.id,
-            String(newLink.platform).slice(0, 40),
-            newLink.title,
-            newLink.description,
-            newLink.url,
-            newLink.isEnabled ? 1 : 0,
-            newLink.order,
-            newLink.badge || null,
-          ]
-        ),
-      { maxRetries: 2 }
-    );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
-    }
-    socialLinksCache = null;
+
+    currentLinks.push(newLink);
+    await saveSocialLinks(currentLinks);
+
     return jsonResponse({
       status: 'success',
       message: 'Media sosial baru berhasil ditambahkan',
       data: newLink,
     }, 201, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
-    }
-    return errorResponse(err?.message || 'Gagal menambahkan link', 400);
+    return errorResponse(err.message || 'Gagal menambahkan link', 400);
   }
 }
 
 // PATCH /api/social-links/:id
-export async function handlePatchSocialLink(req: Request, url: URL, env?: Env): Promise<Response> {
-  const denied = await ensureAdmin(req, env);
-  if (denied) return denied;
+export async function handlePatchSocialLink(req: Request, url: URL): Promise<Response> {
   const parts = url.pathname.split('/');
   const linkId = parts[parts.length - 1];
+
   if (!linkId) {
     return errorResponse('ID media sosial tidak ditemukan', 400);
   }
+
   try {
     const body = await req.json();
-    const currentLinks = await loadSocialLinks(env, true);
-    const current = currentLinks.find((l) => l.id === linkId);
-    if (!current) {
+    const currentLinks = await loadSocialLinks();
+    const index = currentLinks.findIndex((l) => l.id === linkId);
+
+    if (index === -1) {
       return errorResponse('Data media sosial tidak ditemukan', 404);
     }
+
+    const current = currentLinks[index];
     const updated: SocialLinkItem = {
       ...current,
       platform: body.platform !== undefined ? body.platform : current.platform,
-      title: body.title !== undefined ? String(body.title).trim().slice(0, 120) : current.title,
-      description: body.description !== undefined ? String(body.description).trim().slice(0, 500) : current.description,
-      url: body.url !== undefined ? String(body.url).trim().slice(0, 500) : current.url,
+      title: body.title !== undefined ? String(body.title).trim() : current.title,
+      description: body.description !== undefined ? String(body.description).trim() : current.description,
+      url: body.url !== undefined ? String(body.url).trim() : current.url,
       isEnabled: body.isEnabled !== undefined ? Boolean(body.isEnabled) : current.isEnabled,
       order: typeof body.order === 'number' ? body.order : current.order,
-      badge: body.badge !== undefined ? (body.badge ? String(body.badge).trim().toUpperCase().slice(0, 40) : undefined) : current.badge,
+      badge: body.badge !== undefined ? (body.badge ? String(body.badge).trim().toUpperCase() : undefined) : current.badge,
       updatedAt: new Date().toISOString(),
     };
-    if (!resolveMysqlConfig(env).configured) {
-      inMemorySocialLinks = inMemorySocialLinks.map((l) => (l.id === linkId ? updated : l));
-      socialLinksCache = { items: inMemorySocialLinks.map((item) => ({ ...item })), at: Date.now() };
-      return jsonResponse({
-        status: 'success',
-        message: `Link "${updated.title}" berhasil diperbarui`,
-        data: updated,
-      }, 200, 'no-cache');
-    }
-    const op = await runMysqlOperation(
-      env,
-      (pool) =>
-        pool.query(
-          `UPDATE mfx_social_links
-           SET platform = ?, title = ?, description = ?, url = ?, is_enabled = ?, sort_order = ?, badge = ?, updated_at = UTC_TIMESTAMP(3)
-           WHERE id = ?`,
-          [
-            String(updated.platform).slice(0, 40),
-            updated.title,
-            updated.description,
-            updated.url,
-            updated.isEnabled ? 1 : 0,
-            updated.order,
-            updated.badge || null,
-            linkId,
-          ]
-        ),
-      { maxRetries: 2 }
-    );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
-    }
-    socialLinksCache = null;
+
+    currentLinks[index] = updated;
+    await saveSocialLinks(currentLinks);
+
     return jsonResponse({
       status: 'success',
       message: `Link "${updated.title}" berhasil diperbarui`,
       data: updated,
     }, 200, 'no-cache');
   } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
-    }
-    return errorResponse(err?.message || 'Gagal memperbarui link', 400);
+    return errorResponse(err.message || 'Gagal memperbarui link', 400);
   }
 }
 
 // POST /api/social-links/:id/toggle
-export async function handleToggleSocialLink(req: Request, url: URL, env?: Env): Promise<Response> {
-  const denied = await ensureAdmin(req, env);
-  if (denied) return denied;
+export async function handleToggleSocialLink(req: Request, url: URL): Promise<Response> {
   const parts = url.pathname.split('/');
   const linkId = parts[parts.length - 2];
+
   if (!linkId) {
     return errorResponse('ID media sosial tidak valid', 400);
   }
-  try {
-    const currentLinks = await loadSocialLinks(env, true);
-    const current = currentLinks.find((l) => l.id === linkId);
-    if (!current) {
-      return errorResponse('Media sosial tidak ditemukan', 404);
-    }
-    let nextEnabledState = !current.isEnabled;
-    try {
-      const body = await req.json();
-      if (body && typeof body.isEnabled === 'boolean') {
-        nextEnabledState = body.isEnabled;
-      }
-    } catch {
-      // toggle default
-    }
-    const updated: SocialLinkItem = {
-      ...current,
-      isEnabled: nextEnabledState,
-      updatedAt: new Date().toISOString(),
-    };
-    if (!resolveMysqlConfig(env).configured) {
-      inMemorySocialLinks = inMemorySocialLinks.map((l) => (l.id === linkId ? updated : l));
-      socialLinksCache = { items: inMemorySocialLinks.map((item) => ({ ...item })), at: Date.now() };
-      return jsonResponse({
-        status: 'success',
-        message: `Status "${updated.title}" diubah menjadi ${nextEnabledState ? 'Aktif' : 'Nonaktif'}`,
-        data: updated,
-      }, 200, 'no-cache');
-    }
-    const op = await runMysqlOperation(
-      env,
-      (pool) =>
-        pool.query(
-          `UPDATE mfx_social_links SET is_enabled = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ?`,
-          [nextEnabledState ? 1 : 0, linkId]
-        ),
-      { maxRetries: 2 }
-    );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
-    }
-    socialLinksCache = null;
-    return jsonResponse({
-      status: 'success',
-      message: `Status "${updated.title}" diubah menjadi ${nextEnabledState ? 'Aktif' : 'Nonaktif'}`,
-      data: updated,
-    }, 200, 'no-cache');
-  } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
-    }
-    return errorResponse(err?.message || 'Gagal memperbarui status', 400);
+
+  const currentLinks = await loadSocialLinks();
+  const index = currentLinks.findIndex((l) => l.id === linkId);
+
+  if (index === -1) {
+    return errorResponse('Media sosial tidak ditemukan', 404);
   }
+
+  let nextEnabledState = !currentLinks[index].isEnabled;
+  try {
+    const body = await req.json();
+    if (body && typeof body.isEnabled === 'boolean') {
+      nextEnabledState = body.isEnabled;
+    }
+  } catch {
+    // toggle default
+  }
+
+  currentLinks[index].isEnabled = nextEnabledState;
+  currentLinks[index].updatedAt = new Date().toISOString();
+  await saveSocialLinks(currentLinks);
+
+  return jsonResponse({
+    status: 'success',
+    message: `Status "${currentLinks[index].title}" diubah menjadi ${nextEnabledState ? 'Aktif' : 'Nonaktif'}`,
+    data: currentLinks[index],
+  }, 200, 'no-cache');
 }
 
 // DELETE /api/social-links/:id
-export async function handleDeleteSocialLink(req: Request, url: URL, env?: Env): Promise<Response> {
-  const denied = await ensureAdmin(req, env);
-  if (denied) return denied;
+export async function handleDeleteSocialLink(_req: Request, url: URL): Promise<Response> {
   const parts = url.pathname.split('/');
   const linkId = parts[parts.length - 1];
+
   if (!linkId) {
     return errorResponse('ID media sosial tidak ditemukan', 400);
   }
-  try {
-    if (!resolveMysqlConfig(env).configured) {
-      const prevLen = inMemorySocialLinks.length;
-      inMemorySocialLinks = inMemorySocialLinks.filter((l) => l.id !== linkId);
-      if (inMemorySocialLinks.length === prevLen) {
-        return errorResponse('Media sosial tidak ditemukan', 404);
-      }
-      socialLinksCache = { items: inMemorySocialLinks.map((item) => ({ ...item })), at: Date.now() };
-      return jsonResponse({
-        status: 'success',
-        message: 'Media sosial berhasil dihapus',
-      }, 200, 'no-cache');
-    }
-    const op = await runMysqlOperation(
-      env,
-      (pool) => pool.query(`DELETE FROM mfx_social_links WHERE id = ?`, [linkId]),
-      { maxRetries: 2 }
-    );
-    if (!op.usedMysql) {
-      throw new MysqlUnavailableError(undefined, true);
-    }
-    const [result] = op.value as any;
-    const affected = Number((result as any)?.affectedRows || 0);
-    if (affected === 0) {
-      return errorResponse('Media sosial tidak ditemukan', 404);
-    }
-    socialLinksCache = null;
-    return jsonResponse({
-      status: 'success',
-      message: 'Media sosial berhasil dihapus',
-    }, 200, 'no-cache');
-  } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
-    }
-    return errorResponse(err?.message || 'Gagal menghapus link', 400);
+
+  const currentLinks = await loadSocialLinks();
+  const filtered = currentLinks.filter((l) => l.id !== linkId);
+
+  if (filtered.length === currentLinks.length) {
+    return errorResponse('Media sosial tidak ditemukan', 404);
   }
+
+  await saveSocialLinks(filtered);
+
+  return jsonResponse({
+    status: 'success',
+    message: 'Media sosial berhasil dihapus',
+  }, 200, 'no-cache');
 }
 
 // POST /api/social-links/reset
-export async function handleResetSocialLinks(req: Request, env?: Env): Promise<Response> {
-  const denied = await ensureAdmin(req, env);
-  if (denied) return denied;
-  try {
-    await replaceAllSocialLinks(env, DEFAULT_SOCIAL_LINKS);
-    return jsonResponse({
-      status: 'success',
-      message: 'Media sosial berhasil dikembalikan ke pengaturan awal',
-      data: DEFAULT_SOCIAL_LINKS,
-    }, 200, 'no-cache');
-  } catch (err: any) {
-    if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
-      return errorResponse('Permintaan belum dapat diproses. Silakan coba lagi.', 503);
-    }
-    return errorResponse(err?.message || 'Gagal mereset media sosial', 400);
-  }
+export async function handleResetSocialLinks(_req: Request): Promise<Response> {
+  await saveSocialLinks(DEFAULT_SOCIAL_LINKS);
+
+  return jsonResponse({
+    status: 'success',
+    message: 'Media sosial berhasil dikembalikan ke pengaturan awal',
+    data: DEFAULT_SOCIAL_LINKS,
+  }, 200, 'no-cache');
 }
+

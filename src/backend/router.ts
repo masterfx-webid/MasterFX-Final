@@ -5,7 +5,7 @@ import {
   jsonResponse,
   errorResponse,
 } from './utils';
-import { isMysqlUnavailableError, isTransientMysqlError, runWithMysqlRequestScope } from './db/mysqlClient';
+import { isTransientMysqlError, runWithMysqlRequestScope } from './db/mysqlClient';
 
 import {
   handleBiquoteOhlc,
@@ -158,22 +158,8 @@ import {
 } from './routes/auth';
 import {
   handleGetUserState,
-  handleMigrateUserState,
   handleSaveUserState,
 } from './routes/userState';
-import {
-  handleDeleteMtAccount,
-  handleListMtAccounts,
-  handleSyncMtAccounts,
-  handleUpsertMtAccount,
-} from './routes/journalAccounts';
-import {
-  handleDeleteVpsAccount,
-  handleListVpsAccounts,
-  handleSetActiveVpsAccount,
-  handleSyncVpsAccounts,
-  handleUpsertVpsAccount,
-} from './routes/vpsAccounts';
 import {
   handleAdminAuditLogs,
   handleAdminCreateAnnouncement,
@@ -201,19 +187,18 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     try {
       return await routeRequestInner(req, env, ctx);
     } catch (err) {
-      if (isMysqlUnavailableError(err) || isTransientMysqlError(err)) {
+      if (isTransientMysqlError(err)) {
         return new Response(
           JSON.stringify({
             status: 'error',
-            code: 'MYSQL_UNAVAILABLE',
-            message: 'Permintaan belum dapat diproses. Silakan coba lagi.',
+            message: 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.',
           }),
           {
             status: 503,
             headers: new Headers(
               corsHeadersForRequest(req, 'application/json; charset=utf-8', {
                 'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Retry-After': '1',
+                'Retry-After': '2',
               })
             ),
           }
@@ -306,27 +291,6 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   if (pathname === '/api/user/state' && method === 'GET') {
     return handleGetUserState(req, env);
   }
-  // Per-User Saved MetaTrader Accounts (Dedicated MySQL table mfx_metatrader_accounts)
-  if (pathname === '/api/journal/accounts' && method === 'GET') {
-    return handleListMtAccounts(req, env);
-  }
-  if (pathname === '/api/journal/accounts' && (method === 'PUT' || method === 'POST')) {
-    return handleUpsertMtAccount(req, env);
-  }
-  if (pathname === '/api/journal/accounts/sync' && method === 'POST') {
-    return handleSyncMtAccounts(req, env);
-  }
-  if (pathname.startsWith('/api/journal/accounts/') && method === 'DELETE') {
-    const rest = pathname.slice('/api/journal/accounts/'.length);
-    const parts = rest.split('/').map((s) => decodeURIComponent(s));
-    if (parts.length === 2 && parts[0] && parts[1]) {
-      return handleDeleteMtAccount(req, parts[0], parts[1], env);
-    }
-  }
-
-  if (pathname === '/api/user/state/migrate' && method === 'POST') {
-    return handleMigrateUserState(req, env);
-  }
   if (
     (pathname === '/api/user/state' && (method === 'PUT' || method === 'POST' || method === 'PATCH')) ||
     (pathname === '/api/user/state/flush' && method === 'POST')
@@ -407,27 +371,27 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
     return handleAdminUpdatePayqrisSupport(req, env, invoiceId);
   }
 
-  // MasterFX Official Social Links Management (MySQL MantaHost mfx_social_links)
+  // MasterFX Official Social Links Management
   if (pathname === '/api/social-links' && method === 'GET') {
-    return handleGetSocialLinks(req, env);
+    return handleGetSocialLinks(req);
   }
   if (pathname === '/api/social-links' && method === 'PUT') {
-    return handleUpdateSocialLinks(req, env);
+    return handleUpdateSocialLinks(req);
   }
   if (pathname === '/api/social-links' && method === 'POST') {
-    return handleCreateSocialLink(req, env);
+    return handleCreateSocialLink(req);
   }
   if (pathname === '/api/social-links/reset' && method === 'POST') {
-    return handleResetSocialLinks(req, env);
+    return handleResetSocialLinks(req);
   }
   if (pathname.startsWith('/api/social-links/') && pathname.endsWith('/toggle') && method === 'POST') {
-    return handleToggleSocialLink(req, url, env);
+    return handleToggleSocialLink(req, url);
   }
   if (pathname.startsWith('/api/social-links/') && (method === 'PATCH' || method === 'PUT')) {
-    return handlePatchSocialLink(req, url, env);
+    return handlePatchSocialLink(req, url);
   }
   if (pathname.startsWith('/api/social-links/') && method === 'DELETE') {
-    return handleDeleteSocialLink(req, url, env);
+    return handleDeleteSocialLink(req, url);
   }
 
   // MasterFX Chat Persistence & Permanent Deletion
@@ -501,24 +465,6 @@ async function routeRequestInner(req: Request, env?: Env, ctx?: ExecutionContext
   }
   if (pathname === '/api/journal/probe-access' && method === 'POST') {
     return handleJournalProbeAccess(req, url, env);
-  }
-
-  // MasterFX Connected VPS Accounts (MySQL Single Source of Truth)
-  if (pathname === '/api/vps/accounts' && method === 'GET') {
-    return handleListVpsAccounts(req, env);
-  }
-  if (pathname === '/api/vps/accounts' && (method === 'PUT' || method === 'POST')) {
-    return handleUpsertVpsAccount(req, env);
-  }
-  if (pathname === '/api/vps/accounts/sync' && method === 'POST') {
-    return handleSyncVpsAccounts(req, env);
-  }
-  if (pathname === '/api/vps/accounts/active' && method === 'POST') {
-    return handleSetActiveVpsAccount(req, env);
-  }
-  if (pathname.startsWith('/api/vps/accounts/') && method === 'DELETE') {
-    const profileId = decodeURIComponent(pathname.slice('/api/vps/accounts/'.length));
-    return handleDeleteVpsAccount(req, profileId, env);
   }
 
   // MasterFX 24/7 VPS Auto-Trade Provisioning & Remote Control

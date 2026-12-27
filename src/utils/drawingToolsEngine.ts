@@ -1,4 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
 import type { PenBaseDrawType, PenFibConfig } from '../components/DrawingToolsBottomModal';
 
 export type PenLineStyle = 'SOLID' | 'DASHED' | 'DOTTED';
@@ -3555,7 +3554,7 @@ export function applyStyleToStroke(
 
 function readAllLastToolStyles(): Record<string, DrawingTemplateStyle> {
   try {
-    const raw = appMemoryStore.getItem(DRAWING_LAST_STYLES_STORAGE_KEY);
+    const raw = localStorage.getItem(DRAWING_LAST_STYLES_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
@@ -3566,7 +3565,7 @@ function readAllLastToolStyles(): Record<string, DrawingTemplateStyle> {
 
 function writeAllLastToolStyles(map: Record<string, DrawingTemplateStyle>): void {
   try {
-    appMemoryStore.setItem(DRAWING_LAST_STYLES_STORAGE_KEY, JSON.stringify(map));
+    localStorage.setItem(DRAWING_LAST_STYLES_STORAGE_KEY, JSON.stringify(map));
   } catch {}
 }
 
@@ -3878,7 +3877,7 @@ export function applyLastToolStyleToStroke(
 
 function readAllDrawingTemplates(): DrawingTemplateItem[] {
   try {
-    const raw = appMemoryStore.getItem(DRAWING_TEMPLATES_STORAGE_KEY);
+    const raw = localStorage.getItem(DRAWING_TEMPLATES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -3889,7 +3888,7 @@ function readAllDrawingTemplates(): DrawingTemplateItem[] {
 
 function writeAllDrawingTemplates(items: DrawingTemplateItem[]): void {
   try {
-    appMemoryStore.setItem(DRAWING_TEMPLATES_STORAGE_KEY, JSON.stringify(items));
+    localStorage.setItem(DRAWING_TEMPLATES_STORAGE_KEY, JSON.stringify(items));
   } catch {}
 }
 

@@ -1,5 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
-import { flushCriticalUserState } from '../services/userStateSync';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -65,7 +63,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
   const [lang, setLang] = useState<'id' | 'us'>(() => {
     if (propLanguage) return propLanguage;
     if (typeof window !== 'undefined') {
-      const saved = appMemoryStore.getItem('market_news_lang_pref');
+      const saved = localStorage.getItem('market_news_lang_pref');
       if (saved === 'us' || saved === 'id') return saved;
     }
     return 'id'; // Default ID
@@ -86,8 +84,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
       onLanguageChange(newLang);
     }
     if (typeof window !== 'undefined') {
-      appMemoryStore.setItem('market_news_lang_pref', newLang);
-      flushCriticalUserState();
+      localStorage.setItem('market_news_lang_pref', newLang);
     }
   };
 

@@ -1,4 +1,3 @@
-import { appMemoryStore } from './appMemoryStore';
 import type {
   AutoSignalIndicatorSettings,
   AutoSignalItem,
@@ -23,7 +22,7 @@ const LS_CLIENT_CONFIG_SEQ_KEY = 'mfx_vps_client_config_seq_v1';
 function readPersistedClientConfigSeq(): number {
   if (typeof window === 'undefined') return 0;
   try {
-    const raw = appMemoryStore.getItem(LS_CLIENT_CONFIG_SEQ_KEY);
+    const raw = localStorage.getItem(LS_CLIENT_CONFIG_SEQ_KEY);
     const parsed = raw ? Number(raw) : 0;
     return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
   } catch {
@@ -34,7 +33,7 @@ function readPersistedClientConfigSeq(): number {
 function writePersistedClientConfigSeq(seq: number): void {
   if (typeof window === 'undefined' || !Number.isFinite(seq) || seq <= 0) return;
   try {
-    appMemoryStore.setItem(LS_CLIENT_CONFIG_SEQ_KEY, String(Math.round(seq)));
+    localStorage.setItem(LS_CLIENT_CONFIG_SEQ_KEY, String(Math.round(seq)));
   } catch {
     // ignore storage quota errors
   }
@@ -135,7 +134,7 @@ export type TerminalErrorListener = (evt: VpsTerminalErrorEvent) => void;
 export function getOrCreateVpsUserId(): string {
   if (typeof window === 'undefined') return 'default';
   try {
-    const existing = appMemoryStore.getItem(LS_USER_ID_KEY);
+    const existing = localStorage.getItem(LS_USER_ID_KEY);
     if (existing && /^[a-zA-Z0-9_-]{6,64}$/.test(existing)) {
       return existing;
     }
@@ -147,7 +146,7 @@ export function getOrCreateVpsUserId(): string {
     }
     const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
     const nextId = `u_${hex}`;
-    appMemoryStore.setItem(LS_USER_ID_KEY, nextId);
+    localStorage.setItem(LS_USER_ID_KEY, nextId);
     return nextId;
   } catch {
     return 'default';

@@ -23,9 +23,8 @@ interface AuthContextValue {
   isStateReady: boolean;
   needsAdminSetup: boolean;
   allowRegistration: boolean;
-  dbEngine: 'mysql';
+  dbEngine: 'mysql' | 'local-fallback';
   dbConnected: boolean;
-  dbError: string | null;
   isAdmin: boolean;
   appConfig: PublicAppConfig;
   refreshAuth: () => Promise<void>;
@@ -55,9 +54,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const lastVisibilityCheckMsRef = useRef<number>(0);
   const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
   const [allowRegistration, setAllowRegistration] = useState(true);
-  const [dbEngine, setDbEngine] = useState<'mysql'>('mysql');
+  const [dbEngine, setDbEngine] = useState<'mysql' | 'local-fallback'>('local-fallback');
   const [dbConnected, setDbConnected] = useState(false);
-  const [dbError, setDbError] = useState<string | null>(null);
   const [appConfig, setAppConfig] = useState<PublicAppConfig>(DEFAULT_PUBLIC_CONFIG);
 
   useEffect(() => {
@@ -97,22 +95,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshAuth = useCallback(async (opts?: { retryOnFailure?: boolean; confirmBeforeLogout?: boolean }) => {
     const attempt = async () => {
       const status = await authApi.getStatus();
-      setDbEngine(status.dbEngine);
-      setDbConnected(true);
-      setDbError(null);
-
-      // Never kick the user out or flip auth options on a transient backend/DB blip
-      if (status.sessionCheckError) {
-        if (!opts?.retryOnFailure) {
-          setTimeout(() => {
-            void refreshAuth({ retryOnFailure: true, confirmBeforeLogout: true });
-          }, 1500);
-        }
-        return;
-      }
-
       setNeedsAdminSetup(status.needsAdminSetup);
       setAllowRegistration(status.allowRegistration);
+      setDbEngine(status.dbEngine);
+      setDbConnected(status.dbConnected);
+
+      // Never kick the user out on a transient backend/DB session-check error
+      if (status.sessionCheckError && userRef.current) {
+        return;
+      }
 
       if (status.user) {
         await ensureUserStateHydrated(status.user);
@@ -123,7 +114,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // When a user is already logged in, double-check once before clearing session
       // to avoid false logouts from cold starts, isolate switches, or brief DB blips.
       if (opts?.confirmBeforeLogout && userRef.current) {
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        await new Promise((resolve) => setTimeout(resolve, 800));
         const confirmStatus = await authApi.getStatus();
         if (confirmStatus.sessionCheckError) {
           return;
@@ -143,7 +134,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await attempt();
     } catch {
       if (opts?.retryOnFailure) {
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await new Promise((resolve) => setTimeout(resolve, 600));
         try {
           await attempt();
         } catch {
@@ -253,7 +244,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     allowRegistration,
     dbEngine,
     dbConnected,
-    dbError,
     isAdmin: Boolean(user && isAdminRole(user.role)),
     appConfig,
     refreshAuth,

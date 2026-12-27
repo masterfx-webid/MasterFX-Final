@@ -3,6 +3,7 @@ import { corsHeadersForRequest } from '../utils';
 import {
   MYSQL_SCHEMA_SQL,
   getDatabaseStatus,
+  loadFallbackState,
   runMysqlOperation,
   syncMysqlSchemaNow,
   testMysqlConnection,
@@ -66,7 +67,7 @@ async function requireAdmin(
   const { auth, transientError } = await getAuthenticatedUserDetailed(req, env);
   if (!auth) {
     if (transientError) {
-      return adminError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+      return adminError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
     }
     return adminError(req, 'Akses ditolak. Silakan masuk terlebih dahulu.', 401);
   }
@@ -144,11 +145,17 @@ export async function handleAdminOverview(req: Request, env?: Env): Promise<Resp
         auditLogsCount = Number((audCntRows[0] as any).cnt || 0);
       }
     } else {
-      return adminError(
-        req,
-        'Permintaan belum dapat diproses. Silakan coba lagi.',
-        503
-      );
+      const state = await loadFallbackState(env);
+      const sevenDaysAgo = Date.now() - 7 * 86_400_000;
+      totalUsers = state.users.length;
+      auditLogsCount = state.auditLogs.length;
+      for (const u of state.users) {
+        if (u.status === 'active') activeUsers += 1;
+        else if (u.status === 'suspended') suspendedUsers += 1;
+        else if (u.status === 'banned') bannedUsers += 1;
+        if (new Date(u.created_at).getTime() >= sevenDaysAgo) newUsers7d += 1;
+        if (USER_ROLES.includes(u.role)) roleBreakdown[u.role] += 1;
+      }
     }
 
     const memRssMb =
@@ -178,7 +185,7 @@ export async function handleAdminOverview(req: Request, env?: Env): Promise<Resp
 
     return adminJson(req, { status: 'success', data: stats });
   } catch {
-    return adminError(req, 'Permintaan belum dapat diproses. Silakan coba lagi.', 503);
+    return adminError(req, 'Koneksi database sedang dipulihkan. Silakan coba lagi sebentar.', 503);
   }
 }
 

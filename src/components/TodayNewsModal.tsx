@@ -1,5 +1,3 @@
-import { appMemoryStore } from '../services/appMemoryStore';
-import { USER_STATE_HYDRATED_EVENT } from '../services/userStateSync';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SymbolInfo, NewsArticleSummary, EconomicEvent } from '../types';
@@ -50,26 +48,16 @@ export const TodayNewsModal: React.FC<TodayNewsModalProps> = React.memo(({
   // Language State: defaults to 'id'
   const [language, setLanguage] = useState<'id' | 'us'>(() => {
     if (typeof window !== 'undefined') {
-      const saved = appMemoryStore.getItem('market_news_lang_pref');
+      const saved = localStorage.getItem('market_news_lang_pref');
       if (saved === 'us' || saved === 'id') return saved;
     }
     return 'id';
   });
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onHydrated = () => {
-      const saved = appMemoryStore.getItem('market_news_lang_pref');
-      if (saved === 'us' || saved === 'id') setLanguage(saved);
-    };
-    window.addEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
-    return () => window.removeEventListener(USER_STATE_HYDRATED_EVENT, onHydrated);
-  }, []);
-
   const handleLanguageChange = useCallback((newLang: 'id' | 'us') => {
     setLanguage(newLang);
     if (typeof window !== 'undefined') {
-      appMemoryStore.setItem('market_news_lang_pref', newLang);
+      localStorage.setItem('market_news_lang_pref', newLang);
     }
   }, []);
 

@@ -1,4 +1,3 @@
-import { appMemoryStore, sessionMemoryStore } from './services/appMemoryStore';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -119,7 +118,7 @@ import { ChartCanvasSkeleton } from './components/SkeletonLoader';
 import { vpsAutoTradeService } from './services/vpsAutoTradeService';
 import { vpsStreamService } from './services/vpsStreamService';
 import { notificationService } from './services/notificationService';
-import { ACTIVE_NAV_TAB_STORAGE_KEY, flushCriticalUserState, USER_STATE_HYDRATED_EVENT } from './services/userStateSync';
+import { ACTIVE_NAV_TAB_STORAGE_KEY } from './services/userStateSync';
 import { speechService } from './services/speechService';
 import { idleScheduler, TaskPriority } from './utils/idleScheduler';
 import { MasterFxAiModal } from './components/MasterFxAiModal';
@@ -137,8 +136,6 @@ import {
   CommunityTabMode,
   CommunityUnreadSnapshot,
   communityUnreadTracker,
-  dismissCommunityToast,
-  loadDismissedCommunityToasts,
 } from './services/communityChatService';
 import {
   isChartMtfIndicatorActive,
@@ -209,9 +206,8 @@ const STORAGE_KEY_PWA_ONBOARDING_COMPLETED = 'masterfx_pwa_onboarding_completed'
 function persistLastSymbol(symbol: SymbolInfo): void {
   if (typeof window === 'undefined' || !symbol?.id) return;
   try {
-    appMemoryStore.setItem(STORAGE_KEY_SYMBOL, symbol.id);
-    appMemoryStore.setItem(STORAGE_KEY_SYMBOL_INFO, JSON.stringify(symbol));
-    flushCriticalUserState();
+    localStorage.setItem(STORAGE_KEY_SYMBOL, symbol.id);
+    localStorage.setItem(STORAGE_KEY_SYMBOL_INFO, JSON.stringify(symbol));
   } catch {
     // ignore storage errors
   }
@@ -222,12 +218,12 @@ function resolveInitialSavedSymbol(): SymbolInfo {
   if (typeof window === 'undefined') return fallback;
   try {
     const savedSymbolId =
-      appMemoryStore.getItem(STORAGE_KEY_SYMBOL) ||
-      appMemoryStore.getItem('master_scalping_symbol_id');
+      localStorage.getItem(STORAGE_KEY_SYMBOL) ||
+      localStorage.getItem('master_scalping_symbol_id');
 
     let savedSnapshot: SymbolInfo | null = null;
     try {
-      const rawInfo = appMemoryStore.getItem(STORAGE_KEY_SYMBOL_INFO);
+      const rawInfo = localStorage.getItem(STORAGE_KEY_SYMBOL_INFO);
       if (rawInfo) {
         const parsed = JSON.parse(rawInfo) as SymbolInfo;
         if (parsed && typeof parsed.id === 'string' && typeof parsed.code === 'string') {
@@ -358,7 +354,7 @@ export default function App() {
       const p = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
       if (p === '/' || p === '/chart' || p === '/index.html') {
         try {
-          const savedTab = appMemoryStore.getItem(ACTIVE_NAV_TAB_STORAGE_KEY);
+          const savedTab = localStorage.getItem(ACTIVE_NAV_TAB_STORAGE_KEY);
           const restorableTabs: NavigationTab[] = [
             'chart',
             'news',
@@ -414,8 +410,7 @@ export default function App() {
     });
     if (activeTab !== '404') {
       try {
-        appMemoryStore.setItem(ACTIVE_NAV_TAB_STORAGE_KEY, activeTab);
-        flushCriticalUserState();
+        localStorage.setItem(ACTIVE_NAV_TAB_STORAGE_KEY, activeTab);
       } catch {
         // ignore storage errors
       }
@@ -427,30 +422,15 @@ export default function App() {
       const p = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
       if (p.includes('/calendar') || p.includes('/kalender')) return 'calendar';
       if (p.includes('/tv') || p.includes('/live')) return 'tv';
-      const savedSubTab = appMemoryStore.getItem('masterfx_news_subtab_v1');
-      if (savedSubTab === 'news' || savedSubTab === 'calendar' || savedSubTab === 'tv') {
-        return savedSubTab;
-      }
     }
     return 'news';
   });
-
-  useEffect(() => {
-    try {
-      if (appMemoryStore.getItem('masterfx_news_subtab_v1') !== newsSubTab) {
-        appMemoryStore.setItem('masterfx_news_subtab_v1', newsSubTab);
-        flushCriticalUserState();
-      }
-    } catch {
-      // ignore
-    }
-  }, [newsSubTab]);
 
   const [currentSymbol, setCurrentSymbol] = useState<SymbolInfo>(() => resolveInitialSavedSymbol());
 
   const [granularity, setGranularity] = useState<number>(() => {
     try {
-      const savedGranularity = appMemoryStore.getItem(STORAGE_KEY_GRANULARITY) || appMemoryStore.getItem('master_scalping_granularity');
+      const savedGranularity = localStorage.getItem(STORAGE_KEY_GRANULARITY) || localStorage.getItem('master_scalping_granularity');
       if (savedGranularity) {
         const parsed = parseInt(savedGranularity, 10);
         if (!isNaN(parsed) && TIMEFRAMES.some((t) => t.value === parsed)) return parsed;
@@ -582,9 +562,7 @@ export default function App() {
   const [communityUnread, setCommunityUnread] = useState<CommunityUnreadSnapshot>(() =>
     communityUnreadTracker.getSnapshot()
   );
-  const [dismissedCommunityToasts, setDismissedCommunityToasts] = useState<Record<string, true>>(() =>
-    loadDismissedCommunityToasts()
-  );
+  const [dismissedCommunityToastKey, setDismissedCommunityToastKey] = useState<string | null>(null);
   const [focusedAutoSignal, setFocusedAutoSignal] = useState<AutoSignalItem | null>(null);
   const [signalJumpNonce, setSignalJumpNonce] = useState<number>(0);
 
@@ -594,14 +572,14 @@ export default function App() {
   const [activeDrawingToolId, setActiveDrawingToolId] = useState<string>('brush');
   const [magnetMode, setMagnetMode] = useState<MagnetMode>(() => {
     try {
-      const saved = appMemoryStore.getItem('masterfx_pen_magnet_mode');
+      const saved = localStorage.getItem('masterfx_pen_magnet_mode');
       if (saved === 'weak' || saved === 'strong' || saved === 'off') return saved;
     } catch {}
     return 'off';
   });
   const [stayInDrawingMode, setStayInDrawingMode] = useState<boolean>(() => {
     try {
-      return appMemoryStore.getItem('masterfx_stay_in_drawing_mode') === 'true';
+      return localStorage.getItem('masterfx_stay_in_drawing_mode') === 'true';
     } catch {
       return false;
     }
@@ -612,7 +590,7 @@ export default function App() {
   const handleSetMagnetMode = useCallback((next: MagnetMode) => {
     setMagnetMode(next);
     try {
-      appMemoryStore.setItem('masterfx_pen_magnet_mode', next);
+      localStorage.setItem('masterfx_pen_magnet_mode', next);
     } catch {}
   }, []);
 
@@ -620,7 +598,7 @@ export default function App() {
     setStayInDrawingMode((prev) => {
       const next = !prev;
       try {
-        appMemoryStore.setItem('masterfx_stay_in_drawing_mode', String(next));
+        localStorage.setItem('masterfx_stay_in_drawing_mode', String(next));
       } catch {}
       return next;
     });
@@ -782,14 +760,14 @@ export default function App() {
       }
       try {
         const key = `masterfx_pen_doodles_${symbolId}`;
-        const raw = appMemoryStore.getItem(key);
+        const raw = localStorage.getItem(key);
         const existing: PenStroke[] = raw ? JSON.parse(raw) : [];
         const preserved = Array.isArray(existing)
           ? existing.filter(
               (s) => !(typeof s.id === 'string' && s.id.startsWith(AI_PLAN_STROKE_ID_PREFIX))
             )
           : [];
-        appMemoryStore.setItem(key, JSON.stringify([...preserved, ...strokes]));
+        localStorage.setItem(key, JSON.stringify([...preserved, ...strokes]));
       } catch {}
     },
     []
@@ -802,7 +780,7 @@ export default function App() {
     }
     try {
       const key = `masterfx_pen_doodles_${symbolId}`;
-      const raw = appMemoryStore.getItem(key);
+      const raw = localStorage.getItem(key);
       if (!raw) return;
       const existing: PenStroke[] = JSON.parse(raw);
       if (!Array.isArray(existing)) return;
@@ -810,9 +788,9 @@ export default function App() {
         (s) => !(typeof s.id === 'string' && s.id.startsWith(AI_PLAN_STROKE_ID_PREFIX))
       );
       if (preserved.length === 0) {
-        appMemoryStore.removeItem(key);
+        localStorage.removeItem(key);
       } else {
-        appMemoryStore.setItem(key, JSON.stringify(preserved));
+        localStorage.setItem(key, JSON.stringify(preserved));
       }
     } catch {}
   }, []);
@@ -1127,13 +1105,13 @@ export default function App() {
     setIsOnboardingOpen(false);
     try {
       // Simpan flag khusus untuk aplikasi PWA sehingga tidak muncul lagi di PWA
-      appMemoryStore.setItem(STORAGE_KEY_PWA_ONBOARDING_COMPLETED, 'true');
-      appMemoryStore.setItem('masterfx_pwa_launched_once', 'true');
+      localStorage.setItem(STORAGE_KEY_PWA_ONBOARDING_COMPLETED, 'true');
+      localStorage.setItem('masterfx_pwa_launched_once', 'true');
     } catch {
       // ignore
     }
     // After completing onboarding in browser, slide up PWA install modal automatically
-    if (!checkIsPwaStandalone() && !sessionMemoryStore.getItem('masterfx_pwa_modal_dismissed')) {
+    if (!checkIsPwaStandalone() && !sessionStorage.getItem('masterfx_pwa_modal_dismissed')) {
       setTimeout(() => {
         pwa.openModal();
       }, 600);
@@ -1489,7 +1467,7 @@ export default function App() {
   const [isChartSettingsOpen, setIsChartSettingsOpen] = useState<boolean>(false);
   const [chartSettings, setChartSettings] = useState<ChartSettings>(() => {
     try {
-      const saved = appMemoryStore.getItem(STORAGE_KEY_SETTINGS) || appMemoryStore.getItem('master_scalping_settings');
+      const saved = localStorage.getItem(STORAGE_KEY_SETTINGS) || localStorage.getItem('master_scalping_settings');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (typeof parsed.bullBearOpacity !== 'number' || isNaN(parsed.bullBearOpacity)) {
@@ -1573,7 +1551,7 @@ export default function App() {
           merged.lastPriceLineColor = merged.bullishBodyColor || '#089981';
           merged._version = 7;
           try {
-            appMemoryStore.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(merged));
+            localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1589,9 +1567,9 @@ export default function App() {
   // Global App Theme (Terang / Gelap) — independent from Chart-only theme settings
   const [appTheme, setAppTheme] = useState<'light' | 'dark'>(() => {
     try {
-      const savedApp = appMemoryStore.getItem('masterfx_app_theme');
+      const savedApp = localStorage.getItem('masterfx_app_theme');
       if (savedApp === 'dark' || savedApp === 'light') return savedApp;
-      const savedChart = appMemoryStore.getItem(STORAGE_KEY_SETTINGS) || appMemoryStore.getItem('master_scalping_settings');
+      const savedChart = localStorage.getItem(STORAGE_KEY_SETTINGS) || localStorage.getItem('master_scalping_settings');
       if (savedChart) {
         const parsed = JSON.parse(savedChart);
         if (parsed?.theme === 'dark') return 'dark';
@@ -1606,8 +1584,7 @@ export default function App() {
     setAppTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
       try {
-        appMemoryStore.setItem('masterfx_app_theme', next);
-        flushCriticalUserState();
+        localStorage.setItem('masterfx_app_theme', next);
       } catch {
         // ignore
       }
@@ -1649,7 +1626,7 @@ export default function App() {
     setChartSettings((prev) => {
       const updated = { ...prev, ...newSettings };
       try {
-        appMemoryStore.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(updated));
+        localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(updated));
       } catch {
         // ignore
       }
@@ -1660,7 +1637,7 @@ export default function App() {
   const handleResetChartSettings = useCallback(() => {
     setChartSettings(DEFAULT_CHART_SETTINGS);
     try {
-      appMemoryStore.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(DEFAULT_CHART_SETTINGS));
+      localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(DEFAULT_CHART_SETTINGS));
     } catch {
       // ignore
     }
@@ -1669,7 +1646,7 @@ export default function App() {
   // Smart Money Concepts (SMC) Multi-Timeframe Indicator Settings State
   const [smcSettings, setSmcSettings] = useState<SmcMtfSettings>(() => {
     try {
-      const saved = appMemoryStore.getItem('smc_mtf_settings');
+      const saved = localStorage.getItem('smc_mtf_settings');
       if (saved) {
         const parsed = JSON.parse(saved);
         const merged = { ...DEFAULT_SMC_MTF_SETTINGS, ...parsed };
@@ -1777,7 +1754,7 @@ export default function App() {
           merged.combineFibonacci = parsed.combineFibonacci !== undefined ? parsed.combineFibonacci : false;
           merged._version = 15;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1786,7 +1763,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 16) {
           merged._version = 16;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1808,7 +1785,7 @@ export default function App() {
 
           merged._version = 17;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1827,7 +1804,7 @@ export default function App() {
 
           merged._version = 18;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1836,7 +1813,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 19) {
           merged._version = 19;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1845,7 +1822,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 24) {
           merged._version = 24;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1854,7 +1831,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 25) {
           merged._version = 25;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1869,7 +1846,7 @@ export default function App() {
           merged.showSessions = parsed.showSessions !== undefined ? parsed.showSessions : true;
           merged._version = 29;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1912,7 +1889,7 @@ export default function App() {
 
           merged._version = 30;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1921,7 +1898,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 31) {
           merged._version = 31;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1934,7 +1911,7 @@ export default function App() {
           merged.combineFibonacci = false;
           merged._version = 32;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1942,7 +1919,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 33) {
           merged._version = 33;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -1960,7 +1937,7 @@ export default function App() {
           merged.fibFontSizeTF2 = parsed.fibFontSizeTF2 ?? 8;
           merged._version = 34;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2016,7 +1993,7 @@ export default function App() {
           });
           merged._version = 35;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2029,7 +2006,7 @@ export default function App() {
           });
           merged._version = 36;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2040,7 +2017,7 @@ export default function App() {
           if (!merged.kz3_txt || merged.kz3_txt === 'NYAM') merged.kz3_txt = DEFAULT_SMC_MTF_SETTINGS.kz3_txt;
           merged._version = 37;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2068,7 +2045,7 @@ export default function App() {
           }
           merged._version = 38;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2085,7 +2062,7 @@ export default function App() {
           }
           merged._version = 39;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2102,7 +2079,7 @@ export default function App() {
           }
           merged._version = 40;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2130,7 +2107,7 @@ export default function App() {
           }
           merged._version = 41;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2162,7 +2139,7 @@ export default function App() {
           }
           merged._version = 42;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2192,7 +2169,7 @@ export default function App() {
           });
           merged._version = 45;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2212,7 +2189,7 @@ export default function App() {
           });
           merged._version = 46;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2221,7 +2198,7 @@ export default function App() {
           merged.kz_max_days = DEFAULT_SMC_MTF_SETTINGS.kz_max_days;
           merged._version = 47;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2229,7 +2206,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 48) {
           merged._version = 48;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2257,7 +2234,7 @@ export default function App() {
           merged.srCombineZones = parsed.srCombineZones !== undefined ? parsed.srCombineZones : DEFAULT_SMC_MTF_SETTINGS.srCombineZones;
           merged._version = 49;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2265,7 +2242,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 50) {
           merged._version = 50;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2286,7 +2263,7 @@ export default function App() {
           merged.showSessions = true;
           merged._version = 51;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2308,7 +2285,7 @@ export default function App() {
           merged.kramatBearColorTF2 = parsed.kramatBearColorTF2 || DEFAULT_SMC_MTF_SETTINGS.kramatBearColorTF2;
           merged._version = 52;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2321,7 +2298,7 @@ export default function App() {
           merged.kramatTF2 = '15';
           merged._version = 53;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2329,7 +2306,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 54) {
           merged._version = 54;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2354,7 +2331,7 @@ export default function App() {
           merged.showSessions = true;
           merged._version = 55;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2379,7 +2356,7 @@ export default function App() {
           merged.showSessions = true;
           merged._version = 56;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2398,7 +2375,7 @@ export default function App() {
           merged.kz_ext_which = 'Most Recent';
           merged._version = 57;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2411,7 +2388,7 @@ export default function App() {
           merged.srTF2 = '60';
           merged._version = 58;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2419,7 +2396,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 60) {
           merged._version = 60;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2427,7 +2404,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 61) {
           merged._version = 61;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2457,7 +2434,7 @@ export default function App() {
           merged.vpFontSizeTF2 = 9;
           merged._version = 62;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2466,7 +2443,7 @@ export default function App() {
           merged.vpShowPercent = true;
           merged._version = 63;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2475,7 +2452,7 @@ export default function App() {
           merged.vpSyncCandleTheme = true;
           merged._version = 64;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2483,7 +2460,7 @@ export default function App() {
         if (!parsed._version || parsed._version < 65) {
           merged._version = 65;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2492,7 +2469,7 @@ export default function App() {
           merged.kramatSyncCandleTheme = true;
           merged._version = 66;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2520,7 +2497,7 @@ export default function App() {
           merged.obOsFontSizeTF2 = 9;
           merged._version = 67;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2543,7 +2520,7 @@ export default function App() {
           merged.showSessions = false;
           merged._version = 68;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2552,7 +2529,7 @@ export default function App() {
           merged.butterflyPivotLength = 10;
           merged._version = 70;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2584,7 +2561,7 @@ export default function App() {
           }
           merged._version = 71;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2615,7 +2592,7 @@ export default function App() {
           merged.oclFontSizeTF2 = parsed.oclFontSizeTF2 ?? DEFAULT_SMC_MTF_SETTINGS.oclFontSizeTF2;
           merged._version = 72;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2699,7 +2676,7 @@ export default function App() {
           }
           merged._version = 74;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2730,7 +2707,7 @@ export default function App() {
           merged.dailyBiasFontSizeTF2 = parsed.dailyBiasFontSizeTF2 ?? DEFAULT_SMC_MTF_SETTINGS.dailyBiasFontSizeTF2;
           merged._version = 75;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2887,7 +2864,7 @@ export default function App() {
           }
           merged._version = 77;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2909,7 +2886,7 @@ export default function App() {
             parsed.dailyBiasManipColor || DEFAULT_SMC_MTF_SETTINGS.dailyBiasManipColor;
           merged._version = 78;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2930,7 +2907,7 @@ export default function App() {
 
           merged._version = 79;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2941,7 +2918,7 @@ export default function App() {
           }
           merged._version = 80;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2974,7 +2951,7 @@ export default function App() {
           }
           merged._version = 81;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -2985,7 +2962,7 @@ export default function App() {
           }
           merged._version = 82;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3014,7 +2991,7 @@ export default function App() {
           }
           merged._version = 83;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3030,7 +3007,7 @@ export default function App() {
           }
           merged._version = 84;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3053,7 +3030,7 @@ export default function App() {
           }
           merged._version = 85;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3064,7 +3041,7 @@ export default function App() {
           }
           merged._version = 86;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3087,7 +3064,7 @@ export default function App() {
           }
           merged._version = 87;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3098,7 +3075,7 @@ export default function App() {
           }
           merged._version = 88;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3117,7 +3094,7 @@ export default function App() {
           }
           merged._version = 89;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3151,7 +3128,7 @@ export default function App() {
           }
           merged._version = 90;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3179,7 +3156,7 @@ export default function App() {
           merged.msMaxLabels = DEFAULT_SMC_MTF_SETTINGS.msMaxLabels;
           merged._version = 91;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3212,7 +3189,7 @@ export default function App() {
           syncIfDefault('msEqColorTF2');
           merged._version = 92;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3245,7 +3222,7 @@ export default function App() {
           }
           merged._version = 93;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3263,7 +3240,7 @@ export default function App() {
           }
           merged._version = 94;
           try {
-            appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(merged));
+            localStorage.setItem('smc_mtf_settings', JSON.stringify(merged));
           } catch {
             // ignore
           }
@@ -3375,7 +3352,7 @@ export default function App() {
     smcSettingsRef.current = nextSettings;
     setSmcSettings(nextSettings);
     try {
-      appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(nextSettings));
+      localStorage.setItem('smc_mtf_settings', JSON.stringify(nextSettings));
     } catch {
       // ignore
     }
@@ -3414,8 +3391,7 @@ export default function App() {
     smcSettingsRef.current = updated;
     setSmcSettings(updated);
     try {
-      appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(updated));
-      flushCriticalUserState();
+      localStorage.setItem('smc_mtf_settings', JSON.stringify(updated));
     } catch {
       // ignore
     }
@@ -3436,8 +3412,7 @@ export default function App() {
     smcSettingsRef.current = DEFAULT_SMC_MTF_SETTINGS;
     setSmcSettings(DEFAULT_SMC_MTF_SETTINGS);
     try {
-      appMemoryStore.setItem('smc_mtf_settings', JSON.stringify(DEFAULT_SMC_MTF_SETTINGS));
-      flushCriticalUserState();
+      localStorage.setItem('smc_mtf_settings', JSON.stringify(DEFAULT_SMC_MTF_SETTINGS));
     } catch {
       // ignore
     }
@@ -3471,51 +3446,16 @@ export default function App() {
   // Apply live cross-server / cross-tab synced settings immediately without reloading
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const applyStateKeysFromMemory = (keys: string[]) => {
+    const onBridgeStorageUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ keys?: string[] }>).detail;
+      const keys = Array.isArray(detail?.keys) ? detail.keys : [];
       if (keys.length === 0) return;
 
       const keySet = new Set(keys);
 
-      if (keySet.has('masterfx_app_theme')) {
-        const savedApp = appMemoryStore.getItem('masterfx_app_theme');
-        if (savedApp === 'dark' || savedApp === 'light') {
-          setAppTheme((prev) => (prev === savedApp ? prev : savedApp));
-        }
-      }
-
-      if (keySet.has(ACTIVE_NAV_TAB_STORAGE_KEY)) {
-        const p = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-        if (p === '/' || p === '/chart' || p === '/index.html') {
-          const savedTab = appMemoryStore.getItem(ACTIVE_NAV_TAB_STORAGE_KEY);
-          const restorableTabs: NavigationTab[] = [
-            'chart',
-            'news',
-            'signals',
-            'journal',
-            'messages',
-            'account',
-            'donation',
-            'profile',
-            'admin',
-          ];
-          if (savedTab && restorableTabs.includes(savedTab as NavigationTab)) {
-            if (savedTab !== 'admin' || user?.role === 'admin') {
-              setActiveTab((prev) => (prev === savedTab ? prev : (savedTab as NavigationTab)));
-            }
-          }
-        }
-      }
-
-      if (keySet.has('masterfx_news_subtab_v1')) {
-        const savedSub = appMemoryStore.getItem('masterfx_news_subtab_v1');
-        if (savedSub === 'news' || savedSub === 'calendar' || savedSub === 'tv') {
-          setNewsSubTab((prev) => (prev === savedSub ? prev : savedSub));
-        }
-      }
-
       if (keySet.has(STORAGE_KEY_SETTINGS)) {
         try {
-          const raw = appMemoryStore.getItem(STORAGE_KEY_SETTINGS);
+          const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
           if (raw) {
             const parsed = JSON.parse(raw);
             if (parsed && typeof parsed === 'object') {
@@ -3532,7 +3472,7 @@ export default function App() {
 
       if (keySet.has('smc_mtf_settings')) {
         try {
-          const raw = appMemoryStore.getItem('smc_mtf_settings');
+          const raw = localStorage.getItem('smc_mtf_settings');
           if (raw) {
             const parsed = JSON.parse(raw);
             if (parsed && typeof parsed === 'object') {
@@ -3549,7 +3489,7 @@ export default function App() {
 
       if (keySet.has(STORAGE_KEY_GRANULARITY)) {
         try {
-          const raw = appMemoryStore.getItem(STORAGE_KEY_GRANULARITY);
+          const raw = localStorage.getItem(STORAGE_KEY_GRANULARITY);
           const parsed = raw ? parseInt(raw, 10) : NaN;
           if (Number.isFinite(parsed) && parsed > 0) {
             setGranularity((prev) => (prev === parsed ? prev : parsed));
@@ -3577,7 +3517,7 @@ export default function App() {
 
       if (keySet.has('masterfx_pen_magnet_mode')) {
         try {
-          const raw = appMemoryStore.getItem('masterfx_pen_magnet_mode');
+          const raw = localStorage.getItem('masterfx_pen_magnet_mode');
           if (raw === 'off' || raw === 'weak' || raw === 'strong') {
             setMagnetMode((prev) => (prev === raw ? prev : raw));
           }
@@ -3588,7 +3528,7 @@ export default function App() {
 
       if (keySet.has('masterfx_stay_in_drawing_mode')) {
         try {
-          const raw = appMemoryStore.getItem('masterfx_stay_in_drawing_mode');
+          const raw = localStorage.getItem('masterfx_stay_in_drawing_mode');
           if (raw === 'true' || raw === 'false') {
             const nextBool = raw === 'true';
             setStayInDrawingMode((prev) => (prev === nextBool ? prev : nextBool));
@@ -3609,10 +3549,6 @@ export default function App() {
         }
       }
 
-      if (keySet.has('masterfx_community_dismissed_toasts_v1')) {
-        setDismissedCommunityToasts(loadDismissedCommunityToasts());
-      }
-
       if (keySet.has('masterfx_trading_mode_v1')) {
         try {
           const nextMode = journalService.getTradingMode();
@@ -3623,38 +3559,9 @@ export default function App() {
       }
     };
 
-    const onBridgeStorageUpdated = (event: Event) => {
-      const detail = (event as CustomEvent<{ keys?: string[] }>).detail;
-      const keys = Array.isArray(detail?.keys) ? detail.keys : [];
-      applyStateKeysFromMemory(keys);
-    };
-
-    const onUserStateHydrated = () => {
-      applyStateKeysFromMemory([
-        STORAGE_KEY_SETTINGS,
-        'masterfx_app_theme',
-        'smc_mtf_settings',
-        STORAGE_KEY_GRANULARITY,
-        STORAGE_KEY_SYMBOL,
-        STORAGE_KEY_SYMBOL_INFO,
-        ACTIVE_NAV_TAB_STORAGE_KEY,
-        'masterfx_news_subtab_v1',
-        CALENDAR_IMPACT_STORAGE_KEY,
-        'masterfx_pen_magnet_mode',
-        'masterfx_stay_in_drawing_mode',
-        'masterfx_backtest_account_v1',
-        'masterfx_trading_mode_v1',
-        'masterfx_community_dismissed_toasts_v1',
-      ]);
-    };
-
     window.addEventListener(BRIDGE_STORAGE_UPDATED_EVENT, onBridgeStorageUpdated);
-    window.addEventListener(USER_STATE_HYDRATED_EVENT, onUserStateHydrated);
-    return () => {
-      window.removeEventListener(BRIDGE_STORAGE_UPDATED_EVENT, onBridgeStorageUpdated);
-      window.removeEventListener(USER_STATE_HYDRATED_EVENT, onUserStateHydrated);
-    };
-  }, [user?.role]);
+    return () => window.removeEventListener(BRIDGE_STORAGE_UPDATED_EVENT, onBridgeStorageUpdated);
+  }, []);
 
   const handleSelectChartEconomicEvents = useCallback(
     (events: EconomicEvent[], markerKey: string) => {
@@ -5470,8 +5377,7 @@ export default function App() {
     setIsPlaying(false);
     setIsCutMode(false);
     try {
-      appMemoryStore.setItem(STORAGE_KEY_GRANULARITY, newGranularity.toString());
-      flushCriticalUserState();
+      localStorage.setItem(STORAGE_KEY_GRANULARITY, newGranularity.toString());
     } catch {
       // ignore storage errors
     }
@@ -5523,8 +5429,7 @@ export default function App() {
         setGranularity(targetGranularity);
         granularityRef.current = targetGranularity;
         try {
-          appMemoryStore.setItem(STORAGE_KEY_GRANULARITY, targetGranularity.toString());
-          flushCriticalUserState();
+          localStorage.setItem(STORAGE_KEY_GRANULARITY, targetGranularity.toString());
         } catch {
           // ignore
         }
@@ -8544,7 +8449,7 @@ export default function App() {
           const unreadItem = communityUnread.latestUnread;
           if (!unreadItem || activeTab === 'messages' || isOnboardingOpen) return null;
           const toastKey = `${unreadItem.roomId}:${unreadItem.msgId}`;
-          if (dismissedCommunityToasts[toastKey]) return null;
+          if (dismissedCommunityToastKey === toastKey) return null;
           const isAnnouncement = unreadItem.tab === 'announcements';
           return (
             <motion.div
@@ -8569,8 +8474,6 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  communityUnreadTracker.markChannelRead(unreadItem.roomId, unreadItem.createdAtMs);
-                  setDismissedCommunityToasts(dismissCommunityToast(toastKey));
                   setCommunityTabRequest({
                     tab: unreadItem.tab,
                     ...(unreadItem.threadRootId ? { threadRootId: unreadItem.threadRootId } : {}),
@@ -8611,7 +8514,7 @@ export default function App() {
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setDismissedCommunityToasts(dismissCommunityToast(toastKey));
+                  setDismissedCommunityToastKey(toastKey);
                 }}
                 className="w-7 h-7 rounded-full flex items-center justify-center text-[#737373] hover:text-[#131722] dark:text-[#8a8a8a] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
                 title="Tutup notifikasi"
