@@ -3286,7 +3286,16 @@ function normalizeBrokerSymbolItem(raw: any, fallbackName?: string) {
   );
   const point = deriveBrokerPointSize(digits, rawPointVal > 0 ? rawPointVal : undefined);
   const tickSize = rawTickSizeVal > 0 ? rawTickSizeVal : point;
-  const pipSize = deriveBrokerPipSize(digits, point, tickSize);
+  const bid = toNum(raw?.bid ?? raw?.lastQuote?.bid ?? raw?.tick?.bid ?? info?.bid, 0);
+  const ask = toNum(raw?.ask ?? raw?.lastQuote?.ask ?? raw?.tick?.ask ?? info?.ask, 0);
+  const pipSize = deriveBrokerPipSize(
+    digits,
+    point,
+    tickSize,
+    sym,
+    undefined,
+    bid > 0 ? bid : ask > 0 ? ask : undefined
+  );
 
   const tickValue =
     toNum(
@@ -3344,8 +3353,6 @@ function normalizeBrokerSymbolItem(raw: any, fallbackName?: string) {
       ? Math.max(0, Math.round(Number(freezeLevelRaw)))
       : undefined;
 
-  const bid = toNum(raw?.bid ?? raw?.lastQuote?.bid ?? raw?.tick?.bid ?? info?.bid, 0);
-  const ask = toNum(raw?.ask ?? raw?.lastQuote?.ask ?? raw?.tick?.ask ?? info?.ask, 0);
   const tradeModeVal = String(raw?.tradeMode ?? raw?.trademode ?? info?.tradeMode ?? grp?.tradeMode ?? '').toUpperCase();
   const tradeDisabled =
     tradeModeVal.includes('DISABLED') ||

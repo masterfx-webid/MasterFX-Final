@@ -60,7 +60,7 @@ import {
   isSignalMatchingUserConfig,
   normalizeIndicatorSettings,
 } from '../services/autoSignalEngine';
-import { deriveBrokerPipSize } from '../utils/brokerUnitMath';
+import { deriveBrokerPipSize, rescalePipsBetweenUnits } from '../utils/brokerUnitMath';
 import {
   isBrokerTradeConsistentWithSignal,
   isRecordScopedToSignalAndAccount,
@@ -294,6 +294,12 @@ function getStatusPillDisplay(sig: AutoSignalItem): {
       return {
         label: isSingleTp ? `HIT · BE (${pipsText})` : `${sig.status} · BE (${pipsText})`,
         toneClass: 'fintech-badge-green',
+      };
+    }
+    if (sig.resultPips < 0 && !sig.beTriggered) {
+      return {
+        label: isSingleTp ? `SL (${pipsText})` : `${sig.status} · SL (${pipsText})`,
+        toneClass: 'fintech-badge-red',
       };
     }
     return {
@@ -1682,11 +1688,20 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         ? findAnySymbol(mtMatch?.brokerSymbol || sig.symbolCode, brokerAccountSymbols)
         : undefined;
     const decimals = matchedBrokerSym?.decimals ?? sig.decimals;
+    const refEntry =
+      mtMatch?.openPrice && mtMatch.openPrice > 0 ? mtMatch.openPrice : sig.entryPrice;
     const pipSize = matchedBrokerSym
-      ? deriveBrokerPipSize(decimals, matchedBrokerSym.point, matchedBrokerSym.tickSize)
-      : deriveBrokerPipSize(decimals);
+      ? deriveBrokerPipSize(
+          decimals,
+          matchedBrokerSym.point,
+          matchedBrokerSym.tickSize,
+          matchedBrokerSym.brokerSymbol || matchedBrokerSym.code || sig.symbolCode,
+          matchedBrokerSym.category,
+          refEntry
+        )
+      : deriveBrokerPipSize(decimals, undefined, undefined, sig.symbolCode, undefined, refEntry);
     const hasBrokerEntry = Boolean(mtMatch?.openPrice && mtMatch.openPrice > 0);
-    const entryPrice = hasBrokerEntry ? mtMatch!.openPrice! : sig.entryPrice;
+    const entryPrice = refEntry;
     const eps = Math.pow(10, -Math.max(0, Math.min(8, decimals))) * 0.5;
     const isBuy = sig.side === 'BUY';
 
@@ -2010,7 +2025,17 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         });
         for (let i = 0; i < chronological.length; i++) {
           const sig = chronological[i];
-          const delta = Number.isFinite(sig.resultPips) ? sig.resultPips : 0;
+          const currentPip = deriveBrokerPipSize(
+            sig.decimals,
+            undefined,
+            undefined,
+            sig.symbolCode,
+            undefined,
+            sig.entryPrice
+          );
+          const delta = Number.isFinite(sig.resultPips)
+            ? rescalePipsBetweenUnits(sig.resultPips, sig.pipSize, currentPip)
+            : 0;
           runningSum = Number((runningSum + delta).toFixed(2));
           if (runningSum > peak) peak = runningSum;
           const dd = peak - runningSum;
@@ -4122,7 +4147,9 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                 liveBrokerQ.ask - liveBrokerQ.bid,
                 stratSym.brokerSymbol || stratSym.code,
                 stratSym.decimals ?? 5,
-                deriveBrokerPipSize(stratSym.decimals ?? 5, stratSym.point, stratSym.tickSize)
+                undefined,
+                stratSym.category,
+                liveBrokerQ.bid
               ).toFixed(1)
             )
           )

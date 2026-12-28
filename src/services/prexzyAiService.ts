@@ -2071,7 +2071,8 @@ ${statsStr}`;
       {
         point: currentSymbol.point,
         tickSize: currentSymbol.tickSize,
-        pipSize: currentSymbol.pipSize,
+        category: currentSymbol.category,
+        referencePrice: effectiveLivePrice > 0 ? effectiveLivePrice : currentSymbol.defaultPrice,
       }
     );
     const pipUnit = pipInfo.pipLabel === 'pts' ? 'Pt' : 'Pip';

@@ -31,6 +31,7 @@ function normalizeClientBrokerSymbols(symbols: JournalBrokerSymbol[]): JournalBr
   return symbols
     .filter((s) => s && typeof s.symbol === 'string' && s.symbol.trim().length > 0)
     .map((s) => {
+      const matched = findAnySymbol(s.symbol);
       const digits =
         typeof s.digits === 'number' && Number.isFinite(s.digits)
           ? Math.max(0, Math.min(10, Math.round(s.digits)))
@@ -40,13 +41,27 @@ function normalizeClientBrokerSymbols(symbols: JournalBrokerSymbol[]): JournalBr
         typeof s.tickSize === 'number' && Number.isFinite(s.tickSize) && s.tickSize > 0
           ? s.tickSize
           : point;
-      const pipSize = deriveBrokerPipSize(digits, point, tickSize);
+      const refPrice =
+        typeof s.bid === 'number' && s.bid > 0
+          ? s.bid
+          : typeof s.ask === 'number' && s.ask > 0
+            ? s.ask
+            : matched?.defaultPrice;
+      const pipSize = deriveBrokerPipSize(
+        digits,
+        point,
+        tickSize,
+        s.symbol,
+        matched?.category,
+        refPrice
+      );
       return {
         ...s,
         digits,
         point,
         tickSize,
         pipSize,
+        specsVersion: BROKER_SPECS_VERSION,
       };
     });
 }

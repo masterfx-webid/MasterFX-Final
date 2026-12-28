@@ -6401,7 +6401,8 @@ export default function App() {
       {
         point: pointSize,
         tickSize: matchedRaw?.tickSize,
-        pipSize: matchedRaw?.pipSize,
+        category: currentSymbol.category,
+        referencePrice: bid,
       }
     );
     const spreadUnit: 'pips' | 'pts' = pipInfo.pipLabel === 'pts' ? 'pts' : 'pips';

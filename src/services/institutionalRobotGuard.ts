@@ -193,7 +193,8 @@ export function evaluateInstitutionalSpread(params: {
   const bid = typeof params.bid === 'number' && Number.isFinite(params.bid) && params.bid > 0 ? params.bid : 0;
   const ask = typeof params.ask === 'number' && Number.isFinite(params.ask) && params.ask > 0 ? params.ask : 0;
   const pipInfo = resolveBrokerPipUnitInfo(safeDigits, params.symbolCode, {
-    pipSize: params.pipSize,
+    category: params.category,
+    referencePrice: params.referencePrice ?? params.entryPrice ?? (bid > 0 ? bid : undefined),
   });
   let spreadPrice = 0;
   if (ask > 0 && bid > 0 && ask >= bid) {
@@ -209,7 +210,7 @@ export function evaluateInstitutionalSpread(params: {
     Number.isFinite(params.spreadPoints) &&
     params.spreadPoints > 0
   ) {
-    spreadPrice = params.spreadPoints * (pipInfo.pointSize > 0 ? pipInfo.pointSize : Math.pow(10, -safeDigits));
+    spreadPrice = params.spreadPoints * pipInfo.pointSize;
   }
 
   if (spreadPrice <= 0 || pipInfo.pipSize <= 0) {
@@ -543,23 +544,23 @@ export function evaluateInstitutionalEntryGuard(params: {
       : typeof params.spreadPrice === 'number' && params.spreadPrice > 0
         ? params.spreadPrice
         : 0;
-  const pointSize = Math.pow(10, -digits);
-  const spreadPoints =
-    typeof params.spreadPoints === 'number' && params.spreadPoints > 0
-      ? Math.round(params.spreadPoints)
-      : spreadPrice > 0
-        ? Math.round(spreadPrice * Math.pow(10, digits))
-        : 0;
   const pipInfo = resolveBrokerPipUnitInfo(
     digits,
     symbolInfo.brokerSymbol || symbolInfo.code || params.symbolCode,
     {
       point: symbolInfo.point,
       tickSize: symbolInfo.tickSize,
-      pipSize: params.pipSize ?? symbolInfo.pipSize,
+      category: symbolInfo.category,
+      referencePrice: params.entryPrice ?? (bid > 0 ? bid : symbolInfo.defaultPrice),
     }
   );
-  const effectivePointSize = pipInfo.pointSize > 0 ? pipInfo.pointSize : pointSize;
+  const effectivePointSize = pipInfo.pointSize;
+  const spreadPoints =
+    typeof params.spreadPoints === 'number' && params.spreadPoints > 0
+      ? Math.round(params.spreadPoints)
+      : spreadPrice > 0 && effectivePointSize > 0
+        ? Math.round(spreadPrice / effectivePointSize)
+        : 0;
   const spreadValue =
     spreadPrice > 0 && pipInfo.pipSize > 0 ? Number((spreadPrice / pipInfo.pipSize).toFixed(2)) : 0;
   const brokerSpread: BrokerSpreadInfo | null =
@@ -571,8 +572,8 @@ export function evaluateInstitutionalEntryGuard(params: {
           spreadPrice,
           spreadPoints,
           spreadValue,
-          spreadUnit: 'pips',
-          spreadFormatted: `${spreadValue.toFixed(1)} pips`,
+          spreadUnit: pipInfo.pipLabel,
+          spreadFormatted: `${spreadValue.toFixed(1)} ${pipInfo.pipLabel}`,
           digits,
           pointSize: effectivePointSize,
           updatedAtMs: nowSec * 1000,

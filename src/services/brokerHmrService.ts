@@ -737,12 +737,13 @@ export function evaluateBrokerHmrStatus(input: EvaluateBrokerHmrInput): BrokerHm
     const pipInfo = resolveBrokerPipUnitInfo(safeDigits, brokerSpread.brokerSymbol || symbolCode, {
       point: brokerSpread.pointSize,
       tickSize: currentSymbol.tickSize,
-      pipSize: currentSymbol.pipSize,
+      category: currentSymbol.category,
+      referencePrice: brokerSpread.bid > 0 ? brokerSpread.bid : currentSymbol.defaultPrice,
     });
     const spreadPrice =
       brokerSpread.spreadPrice > 0
         ? brokerSpread.spreadPrice
-        : brokerSpread.spreadPoints * (pipInfo.pointSize > 0 ? pipInfo.pointSize : Math.pow(10, -safeDigits));
+        : brokerSpread.spreadPoints * pipInfo.pointSize;
     const spreadPips = pipInfo.pipSize > 0 ? spreadPrice / pipInfo.pipSize : 0;
     const normalPips = resolveInstitutionalNormalSpreadPips(inst.kind, symbolCode);
     if (spreadPips >= normalPips * 2.5) {

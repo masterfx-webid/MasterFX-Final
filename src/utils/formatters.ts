@@ -230,14 +230,17 @@ export interface PipUnitInfo {
 export function resolveBrokerPipUnitInfo(
   decimals: number = 2,
   symbolCodeOrId?: string,
-  explicit?: { point?: number; tickSize?: number; pipSize?: number }
+  explicit?: { point?: number; tickSize?: number; pipSize?: number; category?: string; referencePrice?: number }
 ): PipUnitInfo {
   const brokerSpec = symbolCodeOrId ? getActiveBrokerSymbolSpec(symbolCodeOrId) : undefined;
   const info = getBrokerUnitInfo({
+    symbol: brokerSpec?.symbol || symbolCodeOrId,
+    brokerSymbol: brokerSpec?.symbol || symbolCodeOrId,
+    category: explicit?.category ?? brokerSpec?.category,
     digits: brokerSpec?.digits ?? decimals,
     point: explicit?.point ?? brokerSpec?.point,
     tickSize: explicit?.tickSize ?? brokerSpec?.tickSize,
-    pipSize: explicit?.pipSize ?? brokerSpec?.pipSize,
+    referencePrice: explicit?.referencePrice ?? brokerSpec?.referencePrice ?? brokerSpec?.bid ?? brokerSpec?.ask,
   });
   return {
     pipSize: info.pipSize,
@@ -258,7 +261,7 @@ export function formatPipDifference(
   priceDifference: number,
   decimals: number = 2,
   symbolCodeOrId?: string,
-  _category?: string,
+  category?: string,
   options?: {
     showSign?: boolean;
     showUnit?: boolean;
@@ -271,7 +274,8 @@ export function formatPipDifference(
   const pipInfo = resolveBrokerPipUnitInfo(decimals, symbolCodeOrId, {
     point: options?.point,
     tickSize: options?.tickSize,
-    pipSize: options?.pipSize,
+    category,
+    referencePrice: options?.referencePrice,
   });
   const pips = priceDifference * pipInfo.pipMultiplier;
   const roundedPips = Math.round(pips * 10) / 10;
@@ -291,11 +295,16 @@ export function calculatePipDistance(
   priceB: number,
   decimals: number = 2,
   symbolCodeOrId?: string,
-  _category?: string,
-  _referencePrice?: number,
-  explicit?: { point?: number; tickSize?: number; pipSize?: number }
+  category?: string,
+  referencePrice?: number,
+  explicit?: { point?: number; tickSize?: number; pipSize?: number; category?: string; referencePrice?: number }
 ): { pips: number; formatted: string; label: string } {
-  const pipInfo = resolveBrokerPipUnitInfo(decimals, symbolCodeOrId, explicit);
+  const pipInfo = resolveBrokerPipUnitInfo(decimals, symbolCodeOrId, {
+    point: explicit?.point,
+    tickSize: explicit?.tickSize,
+    category: explicit?.category ?? category,
+    referencePrice: explicit?.referencePrice ?? referencePrice ?? Math.max(priceA || 0, priceB || 0),
+  });
   const diff = Math.abs(priceA - priceB);
   const pips = Math.round(diff * pipInfo.pipMultiplier * 10) / 10;
   return {

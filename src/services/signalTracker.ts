@@ -126,7 +126,8 @@ export function getSignalPipMeta(
   const info = resolveBrokerPipUnitInfo(dec, symbolId || symbolCode || meta?.id || cleanCode, {
     point: meta?.point,
     tickSize: meta?.tickSize,
-    pipSize: meta?.pipSize,
+    category: meta?.category,
+    referencePrice: referencePrice ?? meta?.defaultPrice,
   });
   return {
     pipSize: info.pipSize > 0 ? info.pipSize : 0.0001,

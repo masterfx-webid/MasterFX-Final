@@ -41,6 +41,7 @@ import {
   deriveBrokerPointSize,
   getActiveBrokerSymbolSpec,
   getBrokerUnitInfo,
+  rescalePipsBetweenUnits,
 } from '../utils/brokerUnitMath';
 import { getTimeframeBucket } from '../utils/cache';
 import {
@@ -929,19 +930,31 @@ export function roundPriceToDecimals(price: number, decimals: number): number {
 export function getPipMultiplier(
   symbolCode: string,
   decimals: number,
-  explicitPipSize?: number,
-  _category?: string,
-  _referencePrice?: number
+  _explicitPipSize?: number,
+  category?: string,
+  referencePrice?: number
 ): number {
   const activeSpec = getActiveBrokerSymbolSpec(symbolCode);
   if (activeSpec) {
-    const unit = getBrokerUnitInfo(activeSpec);
+    const unit = getBrokerUnitInfo({
+      ...activeSpec,
+      symbol: activeSpec.symbol || symbolCode,
+      category: category ?? activeSpec.category,
+      referencePrice:
+        typeof referencePrice === 'number' && referencePrice > 0
+          ? referencePrice
+          : activeSpec.referencePrice ?? activeSpec.bid ?? activeSpec.ask,
+    });
     if (unit.pipSize > 0) return unit.pipSize;
   }
-  if (typeof explicitPipSize === 'number' && Number.isFinite(explicitPipSize) && explicitPipSize > 0) {
-    return explicitPipSize;
-  }
-  return deriveBrokerPipSize(decimals);
+  return deriveBrokerPipSize(
+    decimals,
+    undefined,
+    undefined,
+    symbolCode,
+    category,
+    referencePrice
+  );
 }
 
 export function computePricePips(
@@ -1566,8 +1579,15 @@ export function refreshSignalPipsIfStale(
   } else if (signal.status === 'RUNNING' && !(typeof livePrice === 'number' && livePrice > 0)) {
     return signal;
   }
+  const canonicalPipSize = getPipMultiplier(
+    signal.symbolCode,
+    signal.decimals,
+    undefined,
+    undefined,
+    signal.entryPrice
+  );
   const { resultPips, resultR } = computeSignalResultMetrics({
-    signal,
+    signal: { ...signal, pipSize: canonicalPipSize },
     status: signal.status,
     slHitAfterTp: Boolean(signal.slHitAfterTp),
     tp1HitAtSec: signal.tp1HitAtSec,
@@ -1577,8 +1597,17 @@ export function refreshSignalPipsIfStale(
     closedReason: signal.closedReason,
     closedPrice: signal.closedPrice,
   });
-  if (Math.abs((signal.resultPips ?? 0) - resultPips) > 0.05 || Math.abs((signal.resultR ?? 0) - resultR) > 0.01) {
-    return { ...signal, resultPips, resultR };
+  const pipSizeStale =
+    typeof signal.pipSize !== 'number' ||
+    !Number.isFinite(signal.pipSize) ||
+    signal.pipSize <= 0 ||
+    Math.abs(signal.pipSize - canonicalPipSize) > Math.min(signal.pipSize, canonicalPipSize) * 1e-4;
+  if (
+    pipSizeStale ||
+    Math.abs((signal.resultPips ?? 0) - resultPips) > 0.05 ||
+    Math.abs((signal.resultR ?? 0) - resultR) > 0.01
+  ) {
+    return { ...signal, pipSize: canonicalPipSize, resultPips, resultR };
   }
   return signal;
 }
@@ -3173,7 +3202,14 @@ export function computeAdaptiveBrokerSlippagePoints(
       ? Math.round(effectiveSpec.digits)
       : unit.digits;
   const point = deriveBrokerPointSize(digits, effectiveSpec?.point);
-  const pipSize = deriveBrokerPipSize(digits, point, effectiveSpec?.tickSize);
+  const pipSize = deriveBrokerPipSize(
+    digits,
+    point,
+    effectiveSpec?.tickSize,
+    rawSym,
+    undefined,
+    activeSpec?.referencePrice ?? activeSpec?.bid ?? activeSpec?.ask
+  );
   const pointsPerPip = point > 0 && pipSize > 0 ? Math.max(1, Math.round(pipSize / point)) : unit.pointsPerPip;
   const spreadPoints =
     typeof effectiveSpec?.spread === 'number' && Number.isFinite(effectiveSpec.spread) && effectiveSpec.spread > 0
@@ -4818,7 +4854,9 @@ export function computeAutoSignalStats(signals: AutoSignalItem[]): AutoSignalSta
       }
     }
 
-    netPips += s.resultPips || 0;
+    const currentPipSize = getPipMultiplier(s.symbolCode, s.decimals, undefined, undefined, s.entryPrice);
+    const normalizedPips = rescalePipsBetweenUnits(s.resultPips || 0, s.pipSize, currentPipSize);
+    netPips += normalizedPips;
     netR += s.resultR || 0;
     if ((s.resultR || 0) > 0) grossWinR += s.resultR;
     else if ((s.resultR || 0) < 0) grossLossR += Math.abs(s.resultR);

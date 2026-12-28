@@ -5842,7 +5842,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             {
               point: symbolInfoRef.current.point,
               tickSize: symbolInfoRef.current.tickSize,
-              pipSize: symbolInfoRef.current.pipSize,
+              category: symbolInfoRef.current.category,
+              referencePrice: pt0?.price ?? symbolInfoRef.current.defaultPrice,
             }
           );
           const pipsVal = diffPrice !== null ? Math.round(diffPrice * rulerPipInfo.pipMultiplier * 10) / 10 : null;

@@ -265,9 +265,31 @@ export function getSymbolSpec(symbolCode: string, referencePrice = 100): SymbolS
   const code = resolveCanonicalSymbolCode(rawUpper) || rawUpper;
   const symMeta = findSymbolById(`bq_${code}`) || findCanonicalSymbolForBroker(rawUpper);
   const unitInfo = brokerSpec
-    ? getBrokerUnitInfo(brokerSpec)
-    : getBrokerUnitInfo({ digits: symMeta?.decimals ?? 5 });
-  const unifiedPipSize = unitInfo.pipSize > 0 ? unitInfo.pipSize : deriveBrokerPipSize(symMeta?.decimals ?? 5);
+    ? getBrokerUnitInfo({
+        ...brokerSpec,
+        symbol: brokerSpec.symbol || code || rawUpper,
+        category: brokerSpec.category ?? symMeta?.category,
+        referencePrice: referencePrice > 0 ? referencePrice : brokerSpec.bid ?? brokerSpec.ask,
+      })
+    : getBrokerUnitInfo({
+        symbol: code || rawUpper,
+        category: symMeta?.category,
+        digits: symMeta?.decimals ?? 5,
+        point: symMeta?.point,
+        tickSize: symMeta?.tickSize,
+        referencePrice: referencePrice > 0 ? referencePrice : symMeta?.defaultPrice,
+      });
+  const unifiedPipSize =
+    unitInfo.pipSize > 0
+      ? unitInfo.pipSize
+      : deriveBrokerPipSize(
+          symMeta?.decimals ?? 5,
+          symMeta?.point,
+          symMeta?.tickSize,
+          code || rawUpper,
+          symMeta?.category,
+          referencePrice > 0 ? referencePrice : symMeta?.defaultPrice
+        );
 
   if (brokerSpec && typeof brokerSpec.contractSize === 'number' && brokerSpec.contractSize > 0) {
     const profitCurrency = (brokerSpec.currencyProfit || 'USD').toUpperCase();

@@ -25,6 +25,7 @@ import {
   isSignalMatchingUserConfig,
   isSignalQualifiedForAutoOrderWindow,
 } from '../../services/autoSignalEngine';
+import { deriveBrokerPipSize } from '../../utils/brokerUnitMath';
 import {
   buildBotOrderComment,
   isBotOrderComment,
@@ -1826,10 +1827,14 @@ export class VpsAutoTradeEngine extends EventEmitter {
       typeof brokerMeta?.digits === 'number' && Number.isFinite(brokerMeta.digits) && brokerMeta.digits >= 0 && brokerMeta.digits <= 8
         ? Math.round(brokerMeta.digits)
         : syncedSigBase.decimals;
-    const brokerPipSize =
-      typeof brokerMeta?.pipSize === 'number' && Number.isFinite(brokerMeta.pipSize) && brokerMeta.pipSize > 0
-        ? brokerMeta.pipSize
-        : syncedSigBase.pipSize;
+    const brokerPipSize = deriveBrokerPipSize(
+      brokerDecimals,
+      brokerMeta?.point,
+      brokerMeta?.tickSize,
+      brokerSym || syncedSigBase.symbolCode,
+      undefined,
+      livePx > 0 ? livePx : syncedSigBase.entryPrice
+    );
     const syncedSig =
       brokerDecimals !== syncedSigBase.decimals || brokerPipSize !== syncedSigBase.pipSize
         ? { ...syncedSigBase, decimals: brokerDecimals, pipSize: brokerPipSize }
@@ -2664,10 +2669,14 @@ export class VpsAutoTradeEngine extends EventEmitter {
         typeof brokerMeta?.digits === 'number' && Number.isFinite(brokerMeta.digits) && brokerMeta.digits >= 0 && brokerMeta.digits <= 8
           ? Math.round(brokerMeta.digits)
           : sig.decimals;
-      const brokerPipSize =
-        typeof brokerMeta?.pipSize === 'number' && Number.isFinite(brokerMeta.pipSize) && brokerMeta.pipSize > 0
-          ? brokerMeta.pipSize
-          : sig.pipSize;
+      const brokerPipSize = deriveBrokerPipSize(
+        brokerDecimals,
+        brokerMeta?.point,
+        brokerMeta?.tickSize,
+        sym || sig.symbolCode,
+        undefined,
+        openTrade.openPrice && openTrade.openPrice > 0 ? openTrade.openPrice : sig.entryPrice
+      );
       const pipUnit = getPipMultiplier(
         sig.symbolCode,
         brokerDecimals,

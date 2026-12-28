@@ -6,6 +6,7 @@ import {
   TIMEFRAMES,
   findAnySymbol,
 } from '../constants/symbols';
+import { deriveBrokerPipSize } from '../utils/brokerUnitMath';
 import {
   CACHE_PREFIX,
   aggregateCandlesToTimeframe,
@@ -88,7 +89,14 @@ function buildBrokerSymbolStub(symbolId: string): SymbolInfo {
     nameId: rawCode,
     category: canonical?.category || 'Forex',
     decimals: canonical?.decimals ?? 5,
-    pipSize: canonical?.pipSize ?? Math.pow(10, -Math.max(0, (canonical?.decimals ?? 5) === 4 ? 4 : (canonical?.decimals ?? 5) - 1)),
+    pipSize: deriveBrokerPipSize(
+      canonical?.decimals ?? 5,
+      canonical?.point,
+      canonical?.tickSize,
+      rawCode,
+      canonical?.category,
+      canonical?.defaultPrice
+    ),
     defaultPrice: canonical?.defaultPrice ?? 1,
     isBrokerLive: true,
   };

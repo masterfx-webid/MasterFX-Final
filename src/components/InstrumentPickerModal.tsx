@@ -453,7 +453,8 @@ export const InstrumentPickerModal: React.FC<InstrumentPickerModalProps> = ({
                   {
                     point: sym.point,
                     tickSize: sym.tickSize,
-                    pipSize: sym.pipSize,
+                    category: sym.category,
+                    referencePrice: sym.defaultPrice,
                   }
                 );
                 const pipSizeDisplay = formatBrokerStepSize(pip.pipSize);

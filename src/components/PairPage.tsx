@@ -493,7 +493,8 @@ export const PairPage: React.FC<PairPageProps> = ({
                                   {
                                     point: sym.point,
                                     tickSize: sym.tickSize,
-                                    pipSize: sym.pipSize,
+                                    category: sym.category,
+                                    referencePrice: sym.defaultPrice,
                                   }
                                 );
                                 const pipSizeDisplay = formatBrokerStepSize(pip.pipSize);

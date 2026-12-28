@@ -6054,7 +6054,6 @@ export function buildBrokerSymbolInfo(
     typeof brokerSym.tickSize === 'number' && Number.isFinite(brokerSym.tickSize) && brokerSym.tickSize > 0
       ? brokerSym.tickSize
       : point;
-  const pipSize = deriveBrokerPipSize(decimals, point, tickSize);
 
   const liveRefPrice =
     typeof brokerSym.bid === 'number' && brokerSym.bid > 0
@@ -6062,6 +6061,9 @@ export function buildBrokerSymbolInfo(
       : typeof brokerSym.ask === 'number' && brokerSym.ask > 0
         ? brokerSym.ask
         : canonical?.defaultPrice ?? 1;
+
+  const resolvedCategory = canonical?.category || inferred.category;
+  const pipSize = deriveBrokerPipSize(decimals, point, tickSize, rawSym, resolvedCategory, liveRefPrice);
 
   const cleanDesc = brokerSym.description?.trim();
   const displayDesc =
