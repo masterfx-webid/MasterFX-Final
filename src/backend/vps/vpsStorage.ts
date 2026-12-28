@@ -2287,6 +2287,13 @@ export class VpsStorage {
   private isPermanentOrderFailureReason(msg?: string | null): boolean {
     const low = String(msg || '').toLowerCase();
     if (!low) return false;
+    // Pre-send stale quote cancellations never reached MT; allow automatic retry once live quotes resume.
+    if (
+      low.includes('data harga pasar stale') ||
+      low.includes('tidak valid — eksekusi order dibatalkan')
+    ) {
+      return false;
+    }
     return (
       low.includes('melewati sl') ||
       low.includes('melewati target tp') ||

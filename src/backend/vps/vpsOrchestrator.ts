@@ -764,6 +764,12 @@ export class VpsOrchestrator {
               if (prevEnabled !== nextEnabled) {
                 wsAutoTradeTransition = nextEnabled;
               }
+              const prevArmedAt =
+                typeof cur.autoTradeConfig.armedAtSec === 'number' &&
+                Number.isFinite(cur.autoTradeConfig.armedAtSec) &&
+                cur.autoTradeConfig.armedAtSec > 0
+                  ? cur.autoTradeConfig.armedAtSec
+                  : null;
               nextAutoTrade = {
                 ...cur.autoTradeConfig,
                 ...msg.autoTradeConfig,
@@ -772,9 +778,12 @@ export class VpsOrchestrator {
                     ? Math.floor(Date.now() / 1000)
                     : !nextEnabled
                       ? null
-                      : msg.autoTradeConfig.armedAtSec ??
-                        cur.autoTradeConfig.armedAtSec ??
-                        Math.floor(Date.now() / 1000),
+                      : prevArmedAt ??
+                        (typeof msg.autoTradeConfig.armedAtSec === 'number' &&
+                        Number.isFinite(msg.autoTradeConfig.armedAtSec) &&
+                        msg.autoTradeConfig.armedAtSec > 0
+                          ? msg.autoTradeConfig.armedAtSec
+                          : Math.floor(Date.now() / 1000)),
               };
             }
             const nextSlTp =
@@ -1455,6 +1464,12 @@ export class VpsOrchestrator {
           if (prevEnabled !== nextEnabled) {
             autoTradeTransition = nextEnabled;
           }
+          const prevArmedAt =
+            typeof cur.autoTradeConfig.armedAtSec === 'number' &&
+            Number.isFinite(cur.autoTradeConfig.armedAtSec) &&
+            cur.autoTradeConfig.armedAtSec > 0
+              ? cur.autoTradeConfig.armedAtSec
+              : null;
           next.autoTradeConfig = {
             ...cur.autoTradeConfig,
             ...body.autoTradeConfig,
@@ -1463,9 +1478,12 @@ export class VpsOrchestrator {
                 ? Math.floor(Date.now() / 1000)
                 : !nextEnabled
                   ? null
-                  : body.autoTradeConfig.armedAtSec ??
-                    cur.autoTradeConfig.armedAtSec ??
-                    Math.floor(Date.now() / 1000),
+                  : prevArmedAt ??
+                    (typeof body.autoTradeConfig.armedAtSec === 'number' &&
+                    Number.isFinite(body.autoTradeConfig.armedAtSec) &&
+                    body.autoTradeConfig.armedAtSec > 0
+                      ? body.autoTradeConfig.armedAtSec
+                      : Math.floor(Date.now() / 1000)),
           };
         }
 

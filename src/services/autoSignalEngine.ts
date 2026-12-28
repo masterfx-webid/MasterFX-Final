@@ -1891,22 +1891,68 @@ export function mergePreservedSignalActivation(
   return next;
 }
 
+export type AutoOrderWindowRejectReason =
+  | 'closed'
+  | 'not_running'
+  | 'missing_activation'
+  | 'created_before_armed'
+  | 'before_armed'
+  | 'window_expired';
+
+export interface AutoOrderWindowStatus {
+  qualified: boolean;
+  reasonCode: AutoOrderWindowRejectReason | null;
+  activationConfirmSec: number | null;
+  preArmPendingGraceSec: number;
+  preArmActivationGraceSec: number;
+  maxAgeSec: number;
+}
+
 /**
  * Evaluates whether a confirmed RUNNING signal qualifies for auto-order execution
  * relative to when Auto-Trade was armed, accounting for bar-open timestamps on candle evaluations.
  */
-export function isSignalQualifiedForAutoOrderWindow(
+export function getAutoOrderWindowStatus(
   sig: AutoSignalItem,
   armedAtSec: number,
   nowSec: number
-): boolean {
-  if (!sig || sig.isClosed) return false;
-  // Strictly require confirmed entry activation (RUNNING). Never open market orders on unfilled PENDING signals.
-  if (sig.status !== 'RUNNING') return false;
-  if (!sig.activatedAtSec || !Number.isFinite(sig.activatedAtSec)) return false;
+): AutoOrderWindowStatus {
+  const tfSec = Math.max(60, sig?.timeframeSec || 60);
+  const preArmPendingGraceSec = Math.max(900, tfSec * 3);
+  const preArmActivationGraceSec = Math.min(60, Math.max(30, Math.round(tfSec * 0.25)));
+  const maxAgeSec = Math.max(900, tfSec * 2);
 
-  const preArmPendingGraceSec = Math.max(900, sig.timeframeSec * 3);
-  if (sig.createdAtSec < armedAtSec - preArmPendingGraceSec) return false;
+  if (!sig || sig.isClosed) {
+    return {
+      qualified: false,
+      reasonCode: 'closed',
+      activationConfirmSec: null,
+      preArmPendingGraceSec,
+      preArmActivationGraceSec,
+      maxAgeSec,
+    };
+  }
+  // Strictly require confirmed entry activation (RUNNING). Never open market orders on unfilled PENDING signals.
+  if (sig.status !== 'RUNNING') {
+    return {
+      qualified: false,
+      reasonCode: 'not_running',
+      activationConfirmSec: null,
+      preArmPendingGraceSec,
+      preArmActivationGraceSec,
+      maxAgeSec,
+    };
+  }
+  if (!sig.activatedAtSec || !Number.isFinite(sig.activatedAtSec)) {
+    return {
+      qualified: false,
+      reasonCode: 'missing_activation',
+      activationConfirmSec: null,
+      preArmPendingGraceSec,
+      preArmActivationGraceSec,
+      maxAgeSec,
+    };
+  }
 
   // Candle-based evaluators store bar-open time in activatedAtSec; causal confirmation completes at bar close.
   const evalUnitSec =
@@ -1917,10 +1963,55 @@ export function isSignalQualifiedForAutoOrderWindow(
         : Math.max(60, sig.timeframeSec);
   const activationConfirmSec = sig.activatedAtSec + evalUnitSec;
 
-  if (activationConfirmSec < armedAtSec - 15) return false;
-  const maxAge = Math.max(900, sig.timeframeSec * 2);
-  if (nowSec - activationConfirmSec > maxAge) return false;
-  return true;
+  if (sig.createdAtSec < armedAtSec - preArmPendingGraceSec) {
+    return {
+      qualified: false,
+      reasonCode: 'created_before_armed',
+      activationConfirmSec,
+      preArmPendingGraceSec,
+      preArmActivationGraceSec,
+      maxAgeSec,
+    };
+  }
+
+  if (activationConfirmSec < armedAtSec - preArmActivationGraceSec) {
+    return {
+      qualified: false,
+      reasonCode: 'before_armed',
+      activationConfirmSec,
+      preArmPendingGraceSec,
+      preArmActivationGraceSec,
+      maxAgeSec,
+    };
+  }
+
+  if (nowSec - activationConfirmSec > maxAgeSec) {
+    return {
+      qualified: false,
+      reasonCode: 'window_expired',
+      activationConfirmSec,
+      preArmPendingGraceSec,
+      preArmActivationGraceSec,
+      maxAgeSec,
+    };
+  }
+
+  return {
+    qualified: true,
+    reasonCode: null,
+    activationConfirmSec,
+    preArmPendingGraceSec,
+    preArmActivationGraceSec,
+    maxAgeSec,
+  };
+}
+
+export function isSignalQualifiedForAutoOrderWindow(
+  sig: AutoSignalItem,
+  armedAtSec: number,
+  nowSec: number
+): boolean {
+  return getAutoOrderWindowStatus(sig, armedAtSec, nowSec).qualified;
 }
 
 /**

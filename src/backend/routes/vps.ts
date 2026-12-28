@@ -1934,14 +1934,34 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
       _provisionedSyncAtMs: Date.now(),
       hasUserConfig: true,
       lastClientConfigSeq: Math.max(existingProvisionSeq, incomingProvisionSeq),
-      autoTradeConfig: syncPayload.autoTradeConfig ?? existingState.autoTradeConfig ?? {
-        enabled: true,
-        armedAtSec: Math.floor(Date.now() / 1000),
-        lotSize: 0.01,
-        slEnabled: true,
-        autoCloseOnSignalEnd: true,
-        autoCloseOnOppositeSignal: true,
-      },
+      autoTradeConfig: (() => {
+        const incomingAt = syncPayload.autoTradeConfig;
+        const existingAt = existingState.autoTradeConfig;
+        if (!incomingAt && !existingAt) {
+          return {
+            enabled: true,
+            armedAtSec: Math.floor(Date.now() / 1000),
+            lotSize: 0.01,
+            slEnabled: true,
+            autoCloseOnSignalEnd: true,
+            autoCloseOnOppositeSignal: true,
+          };
+        }
+        if (!incomingAt) return existingAt;
+        const existingArmedAt =
+          typeof existingAt?.armedAtSec === 'number' &&
+          Number.isFinite(existingAt.armedAtSec) &&
+          existingAt.armedAtSec > 0
+            ? existingAt.armedAtSec
+            : null;
+        if (existingAt?.enabled && incomingAt.enabled && existingArmedAt) {
+          return {
+            ...incomingAt,
+            armedAtSec: existingArmedAt,
+          };
+        }
+        return incomingAt;
+      })(),
       signalScope: syncPayload.signalScope ?? existingState.signalScope ?? {
         symbolIds: ['bq_XAUUSD'],
       },

@@ -19,6 +19,7 @@ import {
   applySignalSlTpConfig,
   computeAdaptiveBrokerSlippagePoints,
   computeOpenOrderSlTpSyncPatch,
+  getAutoOrderWindowStatus,
   getPipMultiplier,
   getStrategyBotRules,
   getStrategySlTpConfig,
@@ -2149,6 +2150,11 @@ export class VpsAutoTradeEngine extends EventEmitter {
         note: reason,
         createdAtMs: Date.now(),
       });
+      this.storage.addLog(
+        'warn',
+        `[Lewati Order] ${sig.side} ${brokerSym} ${sig.timeframeLabel}: ${reason}`,
+        uid
+      );
       this.emit('userUpdated', uid);
       return;
     }
@@ -3605,10 +3611,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
           const isLegacyHoldSkip =
             rec?.status === 'skipped' &&
             String(rec.note || '').startsWith('[Filter Institusi]');
+          const isStaleQuoteFail =
+            rec?.status === 'failed' &&
+            String(rec.note || '').toLowerCase().includes('data stale');
           if (rec && rec.status !== 'failed' && !isLegacyHoldSkip) return false;
           const holdEntry = this.guardHoldMap.get(`${uid}::${sig.id}`);
           const lastHoldAt = Math.max(
-            isLegacyHoldSkip && rec ? rec.createdAtMs || 0 : 0,
+            (isLegacyHoldSkip || isStaleQuoteFail) && rec ? rec.createdAtMs || 0 : 0,
             holdEntry?.lastEvalAtMs || 0
           );
           if (lastHoldAt > 0 && nowMs - lastHoldAt < 15_000) return false;
@@ -3616,26 +3625,47 @@ export class VpsAutoTradeEngine extends EventEmitter {
           if (intent && !this.storage.canRetryOrderIntent(uid, sig.id, setupKey, nowMs)) {
             return false;
           }
-          if (rec?.status === 'failed' && !intent) {
+          if (rec?.status === 'failed' && !intent && !isStaleQuoteFail) {
             // Allow bounded retry for failed records when cooldown elapsed
             if (nowMs - rec.createdAtMs < 20_000) return false;
           }
-          const qualified = this.isSignalQualifiedForAutoOrder(currentUserState, sig, armedAtSec, nowSec);
-          if (
-            !qualified &&
-            !sig.isClosed &&
-            sig.status === 'RUNNING' &&
-            this.matchesUserSignalScope(currentUserState, sig)
-          ) {
+          const windowStatus = getAutoOrderWindowStatus(sig, armedAtSec, nowSec);
+          const inScope = this.matchesUserSignalScope(currentUserState, sig);
+          const qualified = windowStatus.qualified && inScope;
+          if (!qualified && !sig.isClosed && sig.status === 'RUNNING' && inScope) {
+            const reasonCode = windowStatus.reasonCode || 'window_expired';
             const skipKey = `${uid}::skip::${sig.id}`;
             const prevSkip = this.guardHoldMap.get(skipKey);
-            if (!prevSkip || nowMs - prevSkip.lastLogAtMs >= 180_000) {
-              const effTime = sig.activatedAtSec ?? sig.createdAtSec;
-              const reasonCode = effTime < armedAtSec ? 'before_armed' : 'window_expired';
-              const reasonText =
-                reasonCode === 'before_armed'
-                  ? `sinyal aktif sebelum bot diaktifkan (${effTime} < ${armedAtSec})`
-                  : 'melewati batas waktu eksekusi sinyal';
+            if (!prevSkip || prevSkip.lastCode !== reasonCode) {
+              const fmtWib = (sec: number): string => {
+                try {
+                  return new Intl.DateTimeFormat('id-ID', {
+                    timeZone: 'Asia/Jakarta',
+                    day: '2-digit',
+                    month: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  })
+                    .format(new Date(sec * 1000))
+                    .replace(/\./g, ':');
+                } catch {
+                  return new Date(sec * 1000).toISOString().slice(5, 16).replace('T', ' ');
+                }
+              };
+              const sigTimeSec =
+                windowStatus.activationConfirmSec ?? sig.activatedAtSec ?? sig.createdAtSec;
+              let reasonText: string;
+              if (reasonCode === 'created_before_armed') {
+                const ageMin = Math.max(1, Math.round((armedAtSec - sig.createdAtSec) / 60));
+                reasonText = `sinyal dibuat terlalu lama sebelum bot aktif (${fmtWib(sig.createdAtSec)} WIB vs aktif ${fmtWib(armedAtSec)} WIB, -${ageMin} mnt)`;
+              } else if (reasonCode === 'before_armed') {
+                const ageMin = Math.max(1, Math.round((armedAtSec - sigTimeSec) / 60));
+                reasonText = `sinyal aktif sebelum bot diaktifkan (${fmtWib(sigTimeSec)} WIB vs bot ${fmtWib(armedAtSec)} WIB, -${ageMin} mnt)`;
+              } else {
+                const ageMin = Math.max(1, Math.round((nowSec - sigTimeSec) / 60));
+                reasonText = `melewati batas waktu eksekusi (umur ${ageMin} mnt, batas ${Math.round(windowStatus.maxAgeSec / 60)} mnt)`;
+              }
               this.guardHoldMap.set(skipKey, {
                 lastEvalAtMs: nowMs,
                 lastLogAtMs: nowMs,
@@ -3646,6 +3676,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
                 `[Lewati Order] ${sig.side} ${sig.symbolCode} ${sig.timeframeLabel}: ${reasonText}`,
                 uid
               );
+              this.emit('userUpdated', uid);
             }
           }
           return qualified;
@@ -3747,66 +3778,27 @@ export class VpsAutoTradeEngine extends EventEmitter {
         }
 
         if (!execLivePx || !Number.isFinite(execLivePx) || execLivePx <= 0) {
+          // Do NOT acquire/fail an order intent lock when no order was ever sent to MT.
+          // Hold on a short retry cooldown so execution proceeds automatically once quotes recover.
           const blockReason =
             verifiedLive.reason ||
-            'Data harga pasar stale atau tidak valid — eksekusi order dibatalkan demi keamanan';
-          const comment = buildBotOrderComment(sig, 'vps');
-          const staleBotRules = getStrategyBotRules(
-            latestState.indicatorConfig,
-            sig.primaryIndicator,
-            latestState.autoTradeConfig
-          );
-          const lock = this.storage.acquireOrderIntentLock({
-            userId: uid,
-            signalId: sig.id,
-            setupKey,
-            comment,
-            brokerSymbol: brokerSym,
-            side: sig.side,
-            lots: staleBotRules.lotSize,
+            'Harga pasar live belum tersedia — akan dicoba ulang otomatis saat quote pulih';
+          const holdKey = `${uid}::${sig.id}`;
+          const prevHold = this.guardHoldMap.get(holdKey);
+          const staleNowMs = Date.now();
+          const shouldLog = !prevHold || staleNowMs - prevHold.lastLogAtMs >= 120_000;
+          this.guardHoldMap.set(holdKey, {
+            lastEvalAtMs: staleNowMs,
+            lastLogAtMs: shouldLog ? staleNowMs : prevHold?.lastLogAtMs || 0,
+            lastCode: 'stale_quote_wait',
           });
-          if (lock.acquired) {
-            this.storage.resolveOrderIntent(uid, sig.id, { status: 'failed', errorMessage: blockReason });
-            this.storage.setUserExecutionMeta(uid, { lastExecutionError: blockReason });
-            this.storage.upsertTradeRecord(uid, {
-              signalId: sig.id,
-              accountNumber: latestState.mtCredentials?.accountNumber,
-              platform: latestState.mtCredentials?.platform,
-              primaryIndicator: sig.primaryIndicator,
-              indicators: sig.indicators,
-              comment,
-              symbolCode: sig.symbolCode,
-              brokerSymbol: brokerSym,
-              side: sig.side,
-              timeframeLabel: sig.timeframeLabel,
-              lots: staleBotRules.lotSize,
-              entryPrice: verifiedLive.price || 0,
-              stopLoss: null,
-              takeProfit: null,
-              status: 'failed',
-              note: `Dibatalkan (Data Stale): ${blockReason}`,
-              createdAtMs: Date.now(),
-            });
+          activeCanonSetupKeys.delete(setupKey);
+          if (shouldLog) {
             this.storage.addLog(
               'warn',
-              `Eksekusi ${sig.side} ${brokerSym} dibatalkan (data stale): ${blockReason}`,
+              `[Tunggu Harga] ${sig.side} ${brokerSym} ${sig.timeframeLabel}: ${blockReason}`,
               uid
             );
-            this.emitTradeEvent({
-              type: 'order_failed',
-              eventId: `ord_stale_${uid}_${sig.id}`,
-              userId: uid,
-              symbol: sig.symbolCode,
-              brokerSymbol: brokerSym,
-              side: sig.side,
-              lots: staleBotRules.lotSize,
-              entryPrice: verifiedLive.price || 0,
-              accountNumber: latestState.mtCredentials?.accountNumber,
-              platform: latestState.mtCredentials?.platform,
-              currency: rt.mtLastSummary?.currency || 'USD',
-              reason: blockReason,
-              timestampMs: Date.now(),
-            });
             this.emit('userUpdated', uid);
           }
           continue;
