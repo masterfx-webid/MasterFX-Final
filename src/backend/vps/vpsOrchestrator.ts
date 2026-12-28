@@ -78,6 +78,7 @@ export class VpsOrchestrator {
   private unregisterCommunityListener: (() => void) | null = null;
   private started = false;
   private signalConfigHashCache = new Map<string, { versionKey: string; hash: string }>();
+  private lastSyncLogByUser = new Map<string, { label: string; atMs: number }>();
 
   constructor(options?: {
     mode?: 'remote-vps' | 'cloud-vps';
@@ -255,7 +256,11 @@ export class VpsOrchestrator {
 
     this.autoTrade.on('reconnected', (uid: string) => {
       this.marketData.syncPersistentBrokerSubscriptions();
-      void this.signals.scanUserNow(uid);
+      void this.signals.scanUserNow(uid).then(() => {
+        if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
+          void this.autoTrade.tickAllArmedUsers();
+        }
+      });
       this.broadcastToUser(uid, {
         type: 'vps:status',
         userId: uid,
@@ -1661,6 +1666,24 @@ export class VpsOrchestrator {
         )
     );
 
+    const stripVolatileAutoFields = (cfg: typeof prevSnapshotForSync.autoTradeConfig) => {
+      const { armedAtSec: _ignoredArmedAt, ...rest } = cfg || ({} as any);
+      return rest;
+    };
+    const configActuallyChanged =
+      credentialsChanged ||
+      autoTradeTransition !== null ||
+      didSyncSlTpChange ||
+      didSyncBotRulesChange ||
+      JSON.stringify(stripVolatileAutoFields(prevSnapshotForSync.autoTradeConfig)) !==
+        JSON.stringify(stripVolatileAutoFields(updated.autoTradeConfig)) ||
+      JSON.stringify(prevSnapshotForSync.signalScope) !== JSON.stringify(updated.signalScope) ||
+      JSON.stringify(prevSnapshotForSync.indicatorConfig) !==
+        JSON.stringify(updated.indicatorConfig) ||
+      JSON.stringify(prevSnapshotForSync.smcSettings) !== JSON.stringify(updated.smcSettings) ||
+      (prevSnapshotForSync.expiresAtMs ?? null) !== (updated.expiresAtMs ?? null) ||
+      (prevSnapshotForSync.billingCycleDays ?? null) !== (updated.billingCycleDays ?? null);
+
     if (!isStaleStrategySync && (body.signalScope || body.indicatorConfig || body.slTpConfig)) {
       const pruned = this.storage.pruneStaleAndOutOfScopeOpenSignals(
         uid,
@@ -1686,18 +1709,33 @@ export class VpsOrchestrator {
       if (didSyncSlTpChange) {
         void this.recomputeUserSignalsWithLoadedSeries(uid);
       }
-      if ((didSyncSlTpChange || didSyncBotRulesChange || body.autoTradeConfig) && updated.autoTradeConfig.enabled) {
+      if (
+        (didSyncSlTpChange || didSyncBotRulesChange || configActuallyChanged || forceSync) &&
+        updated.autoTradeConfig.enabled
+      ) {
         void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
       }
-    } else if (!isStaleStrategySync && body.autoTradeConfig && updated.autoTradeConfig.enabled) {
+    } else if (
+      !isStaleStrategySync &&
+      (autoTradeTransition === true || configActuallyChanged || forceSync) &&
+      updated.autoTradeConfig.enabled
+    ) {
       void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
     }
 
-    this.storage.addLog(
-      'info',
-      `Sinkronisasi konfigurasi (${updated.autoTradeConfig.enabled ? 'Auto Aktif' : 'Analisis 24/7'})`,
-      uid
-    );
+    const syncLogLabel = updated.autoTradeConfig.enabled ? 'Auto Aktif' : 'Analisis 24/7';
+    const prevSyncLog = this.lastSyncLogByUser.get(uid);
+    const nowSyncLogMs = Date.now();
+    const shouldLogSync =
+      configActuallyChanged ||
+      forceSync ||
+      !prevSyncLog ||
+      prevSyncLog.label !== syncLogLabel ||
+      nowSyncLogMs - prevSyncLog.atMs >= 10 * 60_000;
+    if (shouldLogSync) {
+      this.lastSyncLogByUser.set(uid, { label: syncLogLabel, atMs: nowSyncLogMs });
+      this.storage.addLog('info', `Sinkronisasi konfigurasi (${syncLogLabel})`, uid);
+    }
 
     if (autoTradeTransition !== null) {
       this.notifications.notifyAutoTradeStateChange(
@@ -1707,11 +1745,16 @@ export class VpsOrchestrator {
       );
     }
 
-    const hasSignalConfigSync = Boolean(body.signalScope || body.indicatorConfig || body.slTpConfig);
-    if (updated.autoTradeConfig.enabled && (autoTradeTransition === true || credentialsChanged || syncedSessionId)) {
+    const needsMtConnect =
+      updated.autoTradeConfig.enabled &&
+      (autoTradeTransition === true ||
+        credentialsChanged ||
+        Boolean(syncedSessionId) ||
+        !this.autoTrade.getRuntime(uid).mtSessionId);
+    if (needsMtConnect) {
       void this.autoTrade
         .ensureMtSessionConnected(uid, {
-          bypassBackoff: true,
+          bypassBackoff: autoTradeTransition === true || credentialsChanged || forceSync,
           forceVerify: autoTradeTransition === true,
         })
         .then(() => {
@@ -1719,11 +1762,25 @@ export class VpsOrchestrator {
           void this.autoTrade.tickAllArmedUsers();
         });
     }
-    void this.signals.scanUserNow(uid, { notifyAlways: hasSignalConfigSync }).then(() => {
-      if (updated.autoTradeConfig.enabled) {
-        void this.autoTrade.tickAllArmedUsers();
-      }
-    });
+    const shouldRescan =
+      configActuallyChanged ||
+      forceSync ||
+      credentialsChanged ||
+      autoTradeTransition !== null ||
+      this.storage.getUserSignals(uid).length === 0;
+    if (shouldRescan) {
+      const hasSignalConfigSync = Boolean(body.signalScope || body.indicatorConfig || body.slTpConfig);
+      void this.signals
+        .scanUserNow(uid, {
+          notifyAlways: hasSignalConfigSync && (configActuallyChanged || forceSync),
+          configChanged: configActuallyChanged || forceSync || credentialsChanged,
+        })
+        .then(() => {
+          if (updated.autoTradeConfig.enabled) {
+            void this.autoTrade.tickAllArmedUsers();
+          }
+        });
+    }
 
     // Push updated indicator snapshot to connected clients of this user if SMC changed
     if (body.smcSettings) {

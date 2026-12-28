@@ -86,6 +86,9 @@ class VpsAutoTradeService {
   private lastLocalMutationAtMs = 0;
   private lastSyncSignature = '';
   private lastAutoEnabledState: boolean | null = null;
+  private lastPushedSessionId = '';
+  private syncRetryFailures = 0;
+  private nextSyncRetryAtMs = 0;
   private error: string | null = null;
 
   private listeners: Set<VpsListener> = new Set();
@@ -304,15 +307,16 @@ class VpsAutoTradeService {
   }
 
   private computePayloadSignature(payload: VpsSyncPayload): string {
+    const { armedAtSec: _ignoredArmedAt, ...stableAutoCfg } =
+      payload.autoTradeConfig || ({} as VpsSyncPayload['autoTradeConfig']);
     return JSON.stringify({
-      a: payload.autoTradeConfig,
+      a: stableAutoCfg,
       s: payload.signalScope,
       sl: payload.slTpConfig,
       ind: payload.indicatorConfig,
       acc: payload.mtCredentials?.accountNumber,
       srv: payload.mtCredentials?.serverName,
       pw: Boolean(payload.mtCredentials?.password),
-      sess: payload.mtSessionId ?? payload.mtCredentials?.sessionId ?? null,
       exp: payload.expiresAtMs ?? null,
       cyc: payload.billingCycleDays ?? null,
     });
@@ -633,8 +637,12 @@ class VpsAutoTradeService {
           this.hydrateClientFromVpsStatus(baseReconciled, {
             allowDisableActiveIndicators: remoteIsStrictlyNewerSeq,
           });
-          const activeSid = journalService.getSession()?.sessionId;
-          if (!baseReconciled.mtConnected && (activeSid || journalService.getSavedCredentials()?.password)) {
+          const activeSid = journalService.getSession()?.sessionId || '';
+          const shouldPushInitialSession =
+            !baseReconciled.mtConnected &&
+            ((activeSid && activeSid !== this.lastPushedSessionId) ||
+              Boolean(journalService.getSavedCredentials()?.password && !this.lastPushedSessionId));
+          if (shouldPushInitialSession) {
             this.pendingUserConfigDirty = true;
             this.syncConfirmed = false;
             this.scheduleSyncToVps(80);
@@ -1355,6 +1363,8 @@ class VpsAutoTradeService {
         this.lastAutoEnabledState !== Boolean(payload.autoTradeConfig.enabled);
       this.lastAutoEnabledState = Boolean(payload.autoTradeConfig.enabled);
       this.lastSyncSignature = sig;
+      this.syncRetryFailures = 0;
+      this.nextSyncRetryAtMs = 0;
       this.localMutationSeq += 1;
       this.lastLocalMutationAtMs = Date.now();
       const nextSeq = vpsStreamService.bumpClientConfigSeq();
@@ -1510,7 +1520,12 @@ class VpsAutoTradeService {
     }
     this.pollTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (this.pendingUserConfigDirty && !this.isSyncing && !this.inflightSyncPromise) {
+      if (
+        this.pendingUserConfigDirty &&
+        !this.isSyncing &&
+        !this.inflightSyncPromise &&
+        Date.now() >= this.nextSyncRetryAtMs
+      ) {
         void this.syncToVps();
       }
       void this.refreshStatus(true);
@@ -1901,12 +1916,21 @@ class VpsAutoTradeService {
         const sentSignature = this.computePayloadSignature(payload);
         const verifyRemoteSyncAccepted = (syncedStatus: VpsWorkerStatus): boolean => {
           const strategyAccepted = this.doesRemoteStrategyMatchLocal(syncedStatus);
-          if (strategyAccepted) return true;
+          if (strategyAccepted) {
+            this.syncRetryFailures = 0;
+            this.nextSyncRetryAtMs = 0;
+            return true;
+          }
           const workerOutdated =
             !syncedStatus.workerBuildVersion ||
             syncedStatus.workerBuildVersion < EXPECTED_VPS_WORKER_BUILD_VERSION;
+          this.syncRetryFailures = Math.min(this.syncRetryFailures + 1, 6);
+          const backoffMs = workerOutdated
+            ? 5 * 60_000
+            : Math.min(120_000, 30_000 * Math.pow(2, Math.max(0, this.syncRetryFailures - 1)));
+          this.nextSyncRetryAtMs = Date.now() + backoffMs;
           this.syncConfirmed = false;
-          this.pendingUserConfigDirty = true;
+          this.pendingUserConfigDirty = !workerOutdated;
           this.error = workerOutdated
             ? 'Worker VPS perlu diperbarui agar sinkronisasi strategi aktif penuh. Buka Kelola Server lalu hubungkan ulang SSH.'
             : 'Strategi VPS belum cocok dengan pengaturan lokal. Coba tekan Sinkron sekali lagi.';
@@ -1931,7 +1955,7 @@ class VpsAutoTradeService {
             if (accepted && currentSignature === sentSignature && this.localMutationSeq === startMutationSeq) {
               this.pendingUserConfigDirty = false;
               this.confirmedMutationSeq = startMutationSeq;
-            } else {
+            } else if (accepted) {
               this.pendingUserConfigDirty = true;
               resyncNeeded = true;
             }
@@ -1939,6 +1963,9 @@ class VpsAutoTradeService {
             this.lastSyncedAtMs = Date.now();
             this.lastKnownVpsConfigUpdatedAtMs = Number(syncedStatus.configUpdatedAtMs || Date.now());
             this.lastSyncSignature = sentSignature;
+            if (payload.mtSessionId) {
+              this.lastPushedSessionId = payload.mtSessionId;
+            }
             vpsStreamService.clearPendingSyncPush();
             this.applyIncomingStatus(syncedStatus);
             if (accepted) {
@@ -1981,7 +2008,7 @@ class VpsAutoTradeService {
             if (accepted && currentSignature === sentSignature && this.localMutationSeq === startMutationSeq) {
               this.pendingUserConfigDirty = false;
               this.confirmedMutationSeq = startMutationSeq;
-            } else {
+            } else if (accepted) {
               this.pendingUserConfigDirty = true;
               resyncNeeded = true;
             }
@@ -1989,6 +2016,9 @@ class VpsAutoTradeService {
             this.lastSyncedAtMs = Date.now();
             this.lastKnownVpsConfigUpdatedAtMs = Number(syncedStatus.configUpdatedAtMs || Date.now());
             this.lastSyncSignature = sentSignature;
+            if (payload.mtSessionId) {
+              this.lastPushedSessionId = payload.mtSessionId;
+            }
             vpsStreamService.clearPendingSyncPush();
             this.applyIncomingStatus(syncedStatus);
             this.reachableExternally = true;
@@ -2050,8 +2080,8 @@ class VpsAutoTradeService {
 
     this.inflightSyncPromise = run;
     const ok = await run;
-    if (ok && this.pendingUserConfigDirty) {
-      return this.syncToVps();
+    if (ok && this.pendingUserConfigDirty && Date.now() >= this.nextSyncRetryAtMs) {
+      this.scheduleSyncToVps(450);
     }
     return ok;
   }

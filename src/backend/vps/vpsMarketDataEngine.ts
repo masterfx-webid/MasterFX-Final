@@ -344,6 +344,7 @@ export class VpsMarketDataEngine extends EventEmitter {
 
     for (const uid of this.storage.getUserIds()) {
       const userState = this.storage.getUserState(uid);
+      const hasAccount = Boolean(userState.mtCredentials?.accountNumber);
       const hasCreds = Boolean(userState.mtCredentials?.accountNumber && userState.mtCredentials?.password);
 
       const watchedIds = collectStrategySymbolIds(userState.indicatorConfig, {
@@ -353,7 +354,7 @@ export class VpsMarketDataEngine extends EventEmitter {
       for (const rawId of Array.from(new Set([...watchedIds, ...userState.signalScope.symbolIds]))) {
         if (typeof rawId !== 'string' || !rawId.trim()) continue;
         if (rawId.startsWith('bq_broker_')) {
-          if (hasCreds) {
+          if (hasAccount) {
             const sym = normalizeSymbolCodeForSource('broker', rawId, rawId);
             if (sym) {
               nextBroker.set(`${uid}::${sym}`, { userId: uid, brokerSymbol: sym });
@@ -366,7 +367,7 @@ export class VpsMarketDataEngine extends EventEmitter {
 
       if (userState.activeChart?.symbolId) {
         if (userState.activeChart.source === 'broker' || userState.activeChart.symbolId.startsWith('bq_broker_')) {
-          if (hasCreds) {
+          if (hasAccount) {
             const sym = normalizeSymbolCodeForSource(
               'broker',
               userState.activeChart.symbolCode || userState.activeChart.symbolId,
@@ -381,7 +382,7 @@ export class VpsMarketDataEngine extends EventEmitter {
         }
       }
 
-      if (hasCreds) {
+      if (hasAccount || hasCreds) {
         for (const rec of userState.records) {
           if (rec.status === 'ordered' && rec.brokerSymbol) {
             const sym = normalizeSymbolCodeForSource('broker', rec.brokerSymbol, rec.brokerSymbol);

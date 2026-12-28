@@ -2551,7 +2551,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
     for (const uid of this.storage.getUserIds()) {
       const userState = this.storage.getUserState(uid);
       const hasCreds = Boolean(userState.mtCredentials?.accountNumber && userState.mtCredentials?.password);
-      if (!hasCreds) continue;
+      const hasActiveSession = Boolean(
+        userState.mtCredentials?.accountNumber && this.runtimes.get(uid)?.mtSessionId
+      );
+      if (!hasCreds && !hasActiveSession) continue;
 
       if (!userState.autoTradeConfig.enabled) {
         // Keep broker MT4/MT5 session alive & self-healing while Auto-Trade is stopped, without sending automated orders/modifies

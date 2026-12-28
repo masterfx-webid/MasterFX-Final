@@ -69,7 +69,7 @@ export class VpsSignalEngine extends EventEmitter {
   private lastError: string | null = null;
   private scanUsersInFlight = new Set<string>();
   private scanInFlightPromises = new Map<string, Promise<AutoSignalItem[]>>();
-  private queuedScanUsers = new Map<string, { notifyAlways: boolean }>();
+  private queuedScanUsers = new Map<string, { notifyAlways: boolean; configChanged: boolean }>();
   private lastScanMeta = new Map<string, VpsScanSignature>();
   private symbolConfigKeyCache = new Map<string, { versionKey: string; key: string }>();
   private pendingNewCandleScanTimers = new Map<string, NodeJS.Timeout>();
@@ -457,16 +457,22 @@ export class VpsSignalEngine extends EventEmitter {
     }
   }
 
+  private shouldAbortInFlightScan(uid: string): boolean {
+    return Boolean(this.queuedScanUsers.get(uid)?.configChanged);
+  }
+
   public async scanUserNow(
     rawUserId: string,
-    options?: { notifyAlways?: boolean }
+    options?: { notifyAlways?: boolean; configChanged?: boolean }
   ): Promise<AutoSignalItem[]> {
     const uid = sanitizeVpsUserId(rawUserId);
     const requestNotifyAlways = Boolean(options?.notifyAlways);
+    const requestConfigChanged = Boolean(options?.configChanged);
     if (this.scanUsersInFlight.has(uid)) {
       const prevQueued = this.queuedScanUsers.get(uid);
       this.queuedScanUsers.set(uid, {
         notifyAlways: Boolean(prevQueued?.notifyAlways || requestNotifyAlways),
+        configChanged: Boolean(prevQueued?.configChanged || requestConfigChanged),
       });
       const existingPromise = this.scanInFlightPromises.get(uid);
       if (existingPromise) {
@@ -515,8 +521,8 @@ export class VpsSignalEngine extends EventEmitter {
               pruneMismatchedClosed: true,
             });
             latestResult = pruned.all;
-            const hasMoreQueued = this.queuedScanUsers.has(uid);
-            if (!hasMoreQueued && (pruned.removedIds.length > 0 || notifyAlways)) {
+            const abortPending = this.shouldAbortInFlightScan(uid);
+            if (!abortPending && (pruned.removedIds.length > 0 || notifyAlways)) {
               const scanTs = Date.now();
               this.emit('signalsChanged', {
                 userId: uid,
@@ -706,7 +712,7 @@ export class VpsSignalEngine extends EventEmitter {
       await Promise.all(
         Array.from({ length: CONCURRENCY }, async () => {
           while (nextTaskIdx < taskEntries.length) {
-            if (this.queuedScanUsers.has(uid)) return;
+            if (this.shouldAbortInFlightScan(uid)) return;
             const [taskKey, task] = taskEntries[nextTaskIdx++];
             try {
               const s = await this.marketData.ensureSeriesLoaded(task);
@@ -721,12 +727,12 @@ export class VpsSignalEngine extends EventEmitter {
       );
 
       for (const item of targetSymbols) {
-        if (this.queuedScanUsers.has(uid)) break;
+        if (this.shouldAbortInFlightScan(uid)) break;
         const uidKey = item.source === 'broker' ? uid : 'tv';
         const symActiveTfs = symbolActiveTfsMap.get(item.sym.id) || [];
         const userConfigKey = getSymbolConfigKey(item.sym);
         for (const tfSec of symActiveTfs) {
-          if (this.queuedScanUsers.has(uid)) break;
+          if (this.shouldAbortInFlightScan(uid)) break;
           try {
             const tfTaskKey = `${item.source}::${uidKey}::${item.code}::${tfSec}`;
             let tfCandles = resolvedCandlesMap.get(tfTaskKey);
@@ -744,7 +750,7 @@ export class VpsSignalEngine extends EventEmitter {
                 resolvedCandlesMap.set(tfTaskKey, tfCandles);
               }
             }
-            if (this.queuedScanUsers.has(uid)) break;
+            if (this.shouldAbortInFlightScan(uid)) break;
             if (tfCandles.length < 30) continue;
 
             const ltfSec = getPreferredLowerTimeframe(tfSec);
@@ -765,7 +771,7 @@ export class VpsSignalEngine extends EventEmitter {
                 }
               }
             }
-            if (this.queuedScanUsers.has(uid)) break;
+            if (this.shouldAbortInFlightScan(uid)) break;
 
             const htfCandlesByTf: Record<number, Candle[]> = {};
             const mtfTipParts: string[] = [];
@@ -1018,8 +1024,8 @@ export class VpsSignalEngine extends EventEmitter {
             const all = this.storage.getUserSignals(uid);
             latestResult = all;
 
-            const hasMoreQueued = this.queuedScanUsers.has(uid);
-            if (!hasMoreQueued && (allChanged.length > 0 || totalRemoved > 0 || notifyAlways)) {
+            const abortPending = this.shouldAbortInFlightScan(uid);
+            if (!abortPending && (allChanged.length > 0 || totalRemoved > 0 || notifyAlways)) {
               this.emit('signalsChanged', {
                 userId: uid,
                 signals: all,
