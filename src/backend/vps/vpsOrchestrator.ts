@@ -20,6 +20,7 @@ import {
   getPreferredLowerTimeframe,
   getStrategyBotRules,
   getStrategySlTpConfig,
+  isIndicatorActiveOnSymbolAndTimeframe,
   isSignalMatchingUserConfig,
   isSignalTrulyActive,
   normalizeIndicatorSettings,
@@ -203,6 +204,27 @@ export class VpsOrchestrator {
         if (!client.seriesKey || client.seriesKey !== evt.seriesKey) continue;
         if (evt.source === 'broker' && evt.userId !== client.userId) continue;
         this.queueTickForClient(client, evt);
+      }
+    });
+
+    this.marketData.on('seriesLoaded', (evt: { source: string; userId?: string; symbolCode: string; granularity: number; forceRefresh?: boolean }) => {
+      if (!evt.forceRefresh) return;
+      const targetUsers =
+        evt.source === 'broker' && evt.userId ? [evt.userId] : this.storage.getUserIds();
+      for (const uid of targetUsers) {
+        const u = this.storage.getUserState(uid);
+        const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) =>
+          isIndicatorActiveOnSymbolAndTimeframe(
+            u.indicatorConfig,
+            key,
+            evt.symbolCode,
+            evt.granularity,
+            evt.symbolCode
+          )
+        );
+        if (matchesStrategyTf) {
+          void this.signals.scanUserNow(uid);
+        }
       }
     });
 
@@ -1347,7 +1369,7 @@ export class VpsOrchestrator {
       billingCycleDays: userState.billingCycleDays ?? null,
       workerFirstStartedAtMs: this.storage.getFirstStartedAtMs(),
       systemTelemetry: collectVpsSystemTelemetry(this.storage),
-      records: userState.records.slice(0, 80),
+      records: userState.records.slice(0, 200),
       logs: this.storage.getLogsForUser(uid, 30),
       dataSource: userState.activeChart?.source || 'tradingview',
       vpsProcessRunning: true,

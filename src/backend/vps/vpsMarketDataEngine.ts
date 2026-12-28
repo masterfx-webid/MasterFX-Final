@@ -865,6 +865,16 @@ export class VpsMarketDataEngine extends EventEmitter {
           });
           this.lastActivityAtMs = savedAt;
           this.lastError = null;
+          this.emit('seriesLoaded', {
+            seriesKey,
+            source,
+            userId,
+            symbolCode: cleanCode,
+            granularity: gran,
+            candleCount: merged.length,
+            lastBarTime: merged[merged.length - 1]?.time ?? 0,
+            forceRefresh: Boolean(params.forceRefresh),
+          });
         }
         return nextState;
       } catch (err: any) {
@@ -1539,15 +1549,6 @@ export class VpsMarketDataEngine extends EventEmitter {
         resolvedSeriesSym === sym ||
         resolvedSeriesSym.toUpperCase() === symUpper
       ) {
-        if (!options?.fromStream) {
-          const lastBar = series.candles[series.candles.length - 1];
-          const isExpiredBar = Boolean(
-            lastBar && nowSec >= lastBar.time + Math.max(60, series.granularity) + 15
-          );
-          if (!priceChanged && isExpiredBar) {
-            continue;
-          }
-        }
         this.applyTickToSeries(series, price, tickEpoch);
       }
     }

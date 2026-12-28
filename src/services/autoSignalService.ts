@@ -1798,7 +1798,7 @@ class AutoSignalService {
         ...(typeof ask === 'number' && ask > 0 ? { ask } : {}),
       });
       if (this.liveTickFlushTimer === null && typeof window !== 'undefined') {
-        this.liveTickFlushTimer = window.setTimeout(flushLiveTicks, 200);
+        this.liveTickFlushTimer = window.setTimeout(flushLiveTicks, 16);
       }
     };
 
@@ -2213,14 +2213,8 @@ class AutoSignalService {
     if (!this.isVpsAuthoritativeForSymbol(symbol)) {
       return true;
     }
-    // Always allow local Web Worker scan over downloaded candle history when VPS has not
-    // returned any matching signals OR only sent open/live signals with zero closed history.
-    if (!this.hasMatchingSignalsForSymbol(symbol.id, indCfg, symbol.code)) {
-      return true;
-    }
-    if (!this.hasMatchingClosedHistoryForSymbol(symbol.id, indCfg, symbol.code)) {
-      return true;
-    }
+    // Single Source of Truth: when VPS is active & authoritative for this symbol,
+    // never run competing browser scans or mix browser-computed history into Robot.
     return false;
   }
 
@@ -2264,15 +2258,22 @@ class AutoSignalService {
       }
     }
 
-    // Never wipe valid local signals on an empty pre-scan snapshot or when VPS returned 0 signals before VPS broker authority is synced
+    // Strict single source of truth: when VPS pushes an authoritative post-scan list,
+    // remove any local browser signals/history not present on VPS (for broker symbols only when VPS broker authority is active).
     const shouldPruneRemovals = isPostScanUpdate || vpsSignals.length > 0;
     if (shouldPruneRemovals) {
-      const activeIndCfg = this.getIndicatorConfig();
       const toRemove: string[] = [];
+      const strictVpsReplace = this.vpsAuthorityActive && isPostScanUpdate;
+      const activeIndCfg = strictVpsReplace ? null : this.getIndicatorConfig();
       this.signalsMap.forEach((val, id) => {
         if (nextIds.has(id)) return;
         const isBrokerSig = val.symbolId.startsWith('bq_broker_');
         if (isBrokerSig && !this.vpsBrokerAuthorityActive && !hasBrokerSignalsFromVps) {
+          return;
+        }
+        if (strictVpsReplace) {
+          // Only preserve non-VPS-broker signals if broker isn't authoritative yet (checked above).
+          toRemove.push(id);
           return;
         }
         const matchesLocalCfg = isSignalMatchingUserConfig(val, undefined, activeIndCfg, {
@@ -2282,8 +2283,6 @@ class AutoSignalService {
           return;
         }
         const vpsReturnedSymbol = vpsSymbolIdsPresent.has(val.symbolId);
-        // Never wipe valid closed historical signals matching the user's active strategy
-        // just because the VPS snapshot omitted older history or only pushed live open signals.
         if (val.isClosed && matchesLocalCfg) {
           return;
         }
@@ -2333,7 +2332,7 @@ class AutoSignalService {
       this.persistSignals();
     }
     if (anyUpdated || isPostScanUpdate || wasScanning !== this.isScanning) {
-      this.emitSnapshotThrottled();
+      this.emitSnapshot();
     }
   }
 

@@ -38,7 +38,7 @@ import { normalizeSymbolCodeForSource, normalizeVpsSource, sanitizeVpsUserId } f
 import { PersistedUserState, VpsStorage } from './vpsStorage';
 
 const ALL_TF_SECONDS = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
-const SCAN_INTERVAL_MS = 30_000;
+const SCAN_INTERVAL_MS = 5_000;
 
 export interface SignalsChangedEvent {
   userId: string;
@@ -49,6 +49,7 @@ export interface SignalsChangedEvent {
 
 interface VpsScanSignature {
   closedTipSec: number;
+  closedTipOhlc: string;
   candleLen: number;
   configKey: string;
   mtfTipKey: string;
@@ -72,7 +73,8 @@ export class VpsSignalEngine extends EventEmitter {
   private queuedScanUsers = new Map<string, { notifyAlways: boolean }>();
   private lastScanMeta = new Map<string, VpsScanSignature>();
   private symbolConfigKeyCache = new Map<string, { versionKey: string; key: string }>();
-  private pendingNewCandleScanTimers = new Map<string, NodeJS.Timeout>();
+  private pendingNewCandleScanTimers = new Map<string, NodeJS.Immediate>();
+  private dirtyNewCandleSeries = new Map<string, Set<string>>();
   private brokerSymbolMetaResolver: ((uid: string, brokerSymbol: string) => any | null) | null = null;
   private institutionalEventsResolver: (() => Promise<EconomicEvent[]>) | null = null;
   private institutionalLiveGuardResolver:
@@ -194,10 +196,10 @@ export class VpsSignalEngine extends EventEmitter {
   public start() {
     if (this.started) return;
     this.started = true;
-    // Run initial scan shortly after boot regardless of autoTradeConfig.enabled or connected browsers
+    // Run initial scan immediately after boot regardless of autoTradeConfig.enabled or connected browsers
     setTimeout(() => {
       if (this.started) void this.scanAllUsers();
-    }, 1200);
+    }, 300);
 
     this.scanTimer = setInterval(() => {
       void this.scanAllUsers();
@@ -211,29 +213,39 @@ export class VpsSignalEngine extends EventEmitter {
       this.scanTimer = null;
     }
     for (const timer of this.pendingNewCandleScanTimers.values()) {
-      clearTimeout(timer);
+      clearImmediate(timer);
     }
     this.pendingNewCandleScanTimers.clear();
+    this.dirtyNewCandleSeries.clear();
   }
 
   private scheduleNewCandleScan(uid: string) {
     if (!this.started || this.pendingNewCandleScanTimers.has(uid)) return;
-    const timer = setTimeout(() => {
+    const timer = setImmediate(() => {
       this.pendingNewCandleScanTimers.delete(uid);
       if (this.started) {
         void this.scanUserNow(uid);
       }
-    }, 1200);
+    });
     this.pendingNewCandleScanTimers.set(uid, timer);
   }
 
-  private getClosedTipTimestamp(candles: Candle[], tfSec: number, nowSec: number): number {
-    if (!candles || candles.length < 2) return 0;
+  private getClosedTipInfo(
+    candles: Candle[],
+    tfSec: number,
+    nowSec: number
+  ): { time: number; ohlc: string } {
+    if (!candles || candles.length < 2) return { time: 0, ohlc: '' };
     let idx = candles.length - 1;
     while (idx > 0 && candles[idx].time + tfSec > nowSec) {
       idx--;
     }
-    return candles[Math.max(0, idx)].time;
+    const tip = candles[Math.max(0, idx)];
+    if (!tip) return { time: 0, ohlc: '' };
+    return {
+      time: tip.time,
+      ohlc: `${tip.open}|${tip.high}|${tip.low}|${tip.close}`,
+    };
   }
 
   private setScanMeta(key: string, sig: VpsScanSignature) {
@@ -408,7 +420,7 @@ export class VpsSignalEngine extends EventEmitter {
       }
     }
 
-    // If a new bar just opened for a watched timeframe, coalesce immediate scans across multi-pair ticks
+    // If a new bar just opened for a watched timeframe, mark it dirty for fresh broker/TV OHLC and scan immediately (0ms debounce)
     if (evt.isNewCandle) {
       for (const uid of userIds) {
         const u = this.storage.getUserState(uid);
@@ -422,6 +434,13 @@ export class VpsSignalEngine extends EventEmitter {
           )
         );
         if (matchesStrategyTf) {
+          let dirtySet = this.dirtyNewCandleSeries.get(uid);
+          if (!dirtySet) {
+            dirtySet = new Set();
+            this.dirtyNewCandleSeries.set(uid, dirtySet);
+          }
+          const uidKey = evt.source === 'broker' ? uid : 'tv';
+          dirtySet.add(`${evt.source}::${uidKey}::${evt.symbolCode}::${evt.granularity}`);
           this.scheduleNewCandleScan(uid);
         }
       }
@@ -515,8 +534,7 @@ export class VpsSignalEngine extends EventEmitter {
               pruneMismatchedClosed: true,
             });
             latestResult = pruned.all;
-            const hasMoreQueued = this.queuedScanUsers.has(uid);
-            if (!hasMoreQueued && (pruned.removedIds.length > 0 || notifyAlways)) {
+            if (pruned.removedIds.length > 0 || notifyAlways) {
               const scanTs = Date.now();
               this.emit('signalsChanged', {
                 userId: uid,
@@ -699,6 +717,11 @@ export class VpsSignalEngine extends EventEmitter {
         }
       }
 
+      const dirtyTasksForUid = this.dirtyNewCandleSeries.get(uid);
+      if (dirtyTasksForUid) {
+        this.dirtyNewCandleSeries.delete(uid);
+      }
+
       const resolvedCandlesMap = new Map<string, Candle[]>();
       const taskEntries = Array.from(preloadTasks.entries());
       const CONCURRENCY = Math.min(4, Math.max(1, taskEntries.length));
@@ -706,10 +729,12 @@ export class VpsSignalEngine extends EventEmitter {
       await Promise.all(
         Array.from({ length: CONCURRENCY }, async () => {
           while (nextTaskIdx < taskEntries.length) {
-            if (this.queuedScanUsers.has(uid)) return;
             const [taskKey, task] = taskEntries[nextTaskIdx++];
             try {
-              const s = await this.marketData.ensureSeriesLoaded(task);
+              const forceRefreshTask = Boolean(dirtyTasksForUid?.has(taskKey));
+              const s = await this.marketData.ensureSeriesLoaded(
+                forceRefreshTask ? { ...task, forceRefresh: true } : task
+              );
               if (s && s.candles.length > 0) {
                 resolvedCandlesMap.set(taskKey, s.candles);
               }
@@ -721,12 +746,10 @@ export class VpsSignalEngine extends EventEmitter {
       );
 
       for (const item of targetSymbols) {
-        if (this.queuedScanUsers.has(uid)) break;
         const uidKey = item.source === 'broker' ? uid : 'tv';
         const symActiveTfs = symbolActiveTfsMap.get(item.sym.id) || [];
         const userConfigKey = getSymbolConfigKey(item.sym);
         for (const tfSec of symActiveTfs) {
-          if (this.queuedScanUsers.has(uid)) break;
           try {
             const tfTaskKey = `${item.source}::${uidKey}::${item.code}::${tfSec}`;
             let tfCandles = resolvedCandlesMap.get(tfTaskKey);
@@ -744,7 +767,6 @@ export class VpsSignalEngine extends EventEmitter {
                 resolvedCandlesMap.set(tfTaskKey, tfCandles);
               }
             }
-            if (this.queuedScanUsers.has(uid)) break;
             if (tfCandles.length < 30) continue;
 
             const ltfSec = getPreferredLowerTimeframe(tfSec);
@@ -765,7 +787,6 @@ export class VpsSignalEngine extends EventEmitter {
                 }
               }
             }
-            if (this.queuedScanUsers.has(uid)) break;
 
             const htfCandlesByTf: Record<number, Candle[]> = {};
             const mtfTipParts: string[] = [];
@@ -782,14 +803,17 @@ export class VpsSignalEngine extends EventEmitter {
               item.source === 'broker' ? this.marketData.getBrokerBidAsk(uid, item.code, 35_000) : null;
 
             const scanMetaKey = `${uid}::${item.sym.id}::${tfSec}`;
-            const closedTipSec = this.getClosedTipTimestamp(tfCandles, tfSec, nowSec);
+            const closedTipInfo = this.getClosedTipInfo(tfCandles, tfSec, nowSec);
+            const closedTipSec = closedTipInfo.time;
+            const closedTipOhlc = closedTipInfo.ohlc;
             const mtfTipKey = mtfTipParts.join(',');
             const prevScanMeta = this.lastScanMeta.get(scanMetaKey);
 
-            // Fast path: skip heavy causal full-history re-scan if closed candle, MTF tips & config are unchanged
+            // Fast path: skip heavy causal full-history re-scan if closed candle (incl. OHLC), MTF tips & config are unchanged
             if (
               prevScanMeta &&
               prevScanMeta.closedTipSec === closedTipSec &&
+              prevScanMeta.closedTipOhlc === closedTipOhlc &&
               prevScanMeta.candleLen === tfCandles.length &&
               prevScanMeta.configKey === userConfigKey &&
               prevScanMeta.mtfTipKey === mtfTipKey
@@ -990,6 +1014,7 @@ export class VpsSignalEngine extends EventEmitter {
             );
             this.setScanMeta(scanMetaKey, {
               closedTipSec,
+              closedTipOhlc,
               candleLen: tfCandles.length,
               configKey: userConfigKey,
               mtfTipKey,
@@ -1018,8 +1043,7 @@ export class VpsSignalEngine extends EventEmitter {
             const all = this.storage.getUserSignals(uid);
             latestResult = all;
 
-            const hasMoreQueued = this.queuedScanUsers.has(uid);
-            if (!hasMoreQueued && (allChanged.length > 0 || totalRemoved > 0 || notifyAlways)) {
+            if (allChanged.length > 0 || totalRemoved > 0 || notifyAlways) {
               this.emit('signalsChanged', {
                 userId: uid,
                 signals: all,

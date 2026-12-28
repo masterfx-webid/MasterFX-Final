@@ -252,10 +252,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
     this.started = true;
     this.reconcileTimer = setInterval(() => {
       void this.tickAllArmedUsers();
-    }, 25_000);
+    }, 5_000);
     setTimeout(() => {
       if (this.started) void this.tickAllArmedUsers();
-    }, 2500);
+    }, 800);
   }
 
   public stop() {
@@ -1888,7 +1888,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
 
       const economicEvents =
         stratBotRules.newsFilterEnabled || stratBotRules.hmrFilterEnabled
-          ? await this.getInstitutionalEconomicEvents()
+          ? await this.getInstitutionalEconomicEventsForGuard()
           : [];
 
       const sessionObj: JournalAccountSession = {
@@ -1958,11 +1958,24 @@ export class VpsAutoTradeEngine extends EventEmitter {
       if (!guardResult.allowed) {
         const nowGuardMs = Date.now();
         const holdKey = `${uid}::${sig.id}`;
+        const prevHold = this.guardHoldMap.get(holdKey);
+        const shouldLogHold =
+          !prevHold ||
+          prevHold.lastCode !== guardResult.reasonCode ||
+          nowGuardMs - prevHold.lastLogAtMs >= 60_000;
         this.guardHoldMap.set(holdKey, {
           lastEvalAtMs: nowGuardMs,
-          lastLogAtMs: nowGuardMs,
+          lastLogAtMs: shouldLogHold ? nowGuardMs : prevHold.lastLogAtMs,
           lastCode: guardResult.reasonCode,
         });
+        if (shouldLogHold) {
+          this.storage.addLog(
+            'warn',
+            `Order ${sig.side} ${brokerSym} (${sig.timeframeLabel}) ditahan proteksi: ${guardResult.reason || guardResult.reasonCode}`,
+            uid
+          );
+          this.emit('userUpdated', uid);
+        }
         const existingRec = userState.records.find((r) => r.signalId === sig.id);
         if (
           existingRec &&
@@ -3283,44 +3296,50 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const rt = this.getRuntime(uid);
       if (!connected || rt.mtIsInvestor) return;
 
-      await this.reconcilePendingOrderIntents(uid, userState, rt);
-      await this.reconcileClosedTradesFromBroker(uid, this.storage.getUserState(uid), rt);
-
-      const currentUserState = this.storage.getUserState(uid);
-      const refreshedState = currentUserState;
       const byId = new Map<string, AutoSignalItem>(signals.map((s) => [s.id, s]));
 
-      // 1. Auto-Close open tracked positions when signal hits TP/SL or ends (excluding opposite-signal closure which is governed by autoCloseOnOppositeSignal)
-      for (const rec of [...refreshedState.records]) {
-        if (rec.status !== 'ordered' || rec.ticket === undefined) continue;
-        const sig = byId.get(rec.signalId);
-        if (!sig || !sig.isClosed || sig.closedReason === 'opposite_signal') continue;
-        const stratBotRules = getStrategyBotRules(
-          refreshedState.indicatorConfig,
-          sig.primaryIndicator || rec.primaryIndicator,
-          refreshedState.autoTradeConfig
-        );
-        if (!stratBotRules.autoCloseOnSignalEnd) continue;
-        await this.closeMtTicket(
-          uid,
-          refreshedState,
-          rt,
-          rec.ticket,
-          `Auto-close saat sinyal berstatus ${sig.status}`
-        );
-      }
+      // Fast path (0ms overhead): dispatch newly qualified RUNNING signals FIRST before slow broker housekeeping!
+      const runHousekeeping = async () => {
+        const hkState = this.storage.getUserState(uid);
+        await this.reconcilePendingOrderIntents(uid, hkState, rt);
+        await this.reconcileClosedTradesFromBroker(uid, this.storage.getUserState(uid), rt);
 
-      // 1a. Auto-Close open positions whose signal ended due to opposite_signal or that conflict opposite-side within the same strategy
-      await this.reconcileOppositeOpenTrades(uid, this.storage.getUserState(uid), rt, byId);
+        const refreshedState = this.storage.getUserState(uid);
 
-      // 1a-ii. Auto Basket Take Profit: close all BUY & SELL robot orders once accumulated profit reaches target
-      await this.autoCloseOpenTradesOnBasketTp(uid, this.storage.getUserState(uid), rt, byId);
+        // 1. Auto-Close open tracked positions when signal hits TP/SL or ends (excluding opposite-signal closure which is governed by autoCloseOnOppositeSignal)
+        for (const rec of [...refreshedState.records]) {
+          if (rec.status !== 'ordered' || rec.ticket === undefined) continue;
+          const sig = byId.get(rec.signalId);
+          if (!sig || !sig.isClosed || sig.closedReason === 'opposite_signal') continue;
+          const stratBotRules = getStrategyBotRules(
+            refreshedState.indicatorConfig,
+            sig.primaryIndicator || rec.primaryIndicator,
+            refreshedState.autoTradeConfig
+          );
+          if (!stratBotRules.autoCloseOnSignalEnd) continue;
+          await this.closeMtTicket(
+            uid,
+            refreshedState,
+            rt,
+            rec.ticket,
+            `Auto-close saat sinyal berstatus ${sig.status}`
+          );
+        }
 
-      // 1b. Auto-Close running bot orders when strategy News Filter enters an active news window
-      await this.autoCloseOpenTradesOnNews(uid, this.storage.getUserState(uid), rt, byId);
+        // 1a. Auto-Close open positions whose signal ended due to opposite_signal or that conflict opposite-side within the same strategy
+        await this.reconcileOppositeOpenTrades(uid, this.storage.getUserState(uid), rt, byId);
 
-      // 1c. Synchronize open MT positions SL/TP when signal SL/TP pips or enable/disable toggles change
-      await this.reconcileOpenTradesSlTp(uid, this.storage.getUserState(uid), rt, byId);
+        // 1a-ii. Auto Basket Take Profit: close all BUY & SELL robot orders once accumulated profit reaches target
+        await this.autoCloseOpenTradesOnBasketTp(uid, this.storage.getUserState(uid), rt, byId);
+
+        // 1b. Auto-Close running bot orders when strategy News Filter enters an active news window
+        await this.autoCloseOpenTradesOnNews(uid, this.storage.getUserState(uid), rt, byId);
+
+        // 1c. Synchronize open MT positions SL/TP when signal SL/TP pips or enable/disable toggles change
+        await this.reconcileOpenTradesSlTp(uid, this.storage.getUserState(uid), rt, byId);
+      };
+
+      const currentUserState = this.storage.getUserState(uid);
 
       // 2. Auto-Order fresh live signals activated after VPS Auto-Trade was armed
       const nowMs = Date.now();
@@ -3550,6 +3569,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
 
         await this.executeSignalForUser(uid, freshExecState, rt, latestSig, execLivePx, setupKey);
       }
+
+      // Run housekeeping (reconcile pending/closed, opposite-close, basket TP, news close, SL/TP sync) right after urgent orders
+      await runHousekeeping();
+
       rt.lastError = null;
     } catch (err: any) {
       const rt = this.getRuntime(uid);

@@ -831,7 +831,7 @@ class VpsAutoTradeService {
     if (this.inflightFallbackSignalsPromise) {
       return this.inflightFallbackSignalsPromise;
     }
-    const minIntervalMs = force ? 1500 : 6000;
+    const minIntervalMs = force ? 1000 : 2500;
     if (Date.now() - this.lastFallbackSignalsFetchAtMs < minIntervalMs) return;
 
     this.fallbackSignalsFetchInFlight = true;

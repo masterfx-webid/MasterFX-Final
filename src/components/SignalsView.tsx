@@ -45,6 +45,7 @@ import {
 import { journalService, JournalLoadingState } from '../services/journalService';
 import { mtAutoTradeService, MtAutoTradeSnapshot } from '../services/mtAutoTradeService';
 import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTradeService';
+import { vpsStreamService } from '../services/vpsStreamService';
 import {
   areIndicatorSubConfigsEqual,
   collectStrategySymbolIds,
@@ -1309,29 +1310,35 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     enabledStrategyKey,
     slTpKey,
     isVpsConnected,
+    vpsSnapshot.reachableExternally,
+    vpsSnapshot.status?.ok,
     vpsSnapshot.status?.mtConnected,
     vpsSnapshot.syncConfirmed,
   ]);
+  const isVpsAuthorityLive = Boolean(
+    (vpsSnapshot.profile && vpsSnapshot.reachableExternally && vpsSnapshot.status?.ok) ||
+      (vpsSnapshot.status?.ok &&
+        (vpsStreamService.isConnected() || vpsAutoTradeService.isHttpSignalsAuthorityLive()))
+  );
   const combinedAutoRecords = useMemo(() => {
-    const merged = new Map<string, MtAutoTradeRecord>();
     const isLegacyGuardSkip = (r: MtAutoTradeRecord) =>
       r.status === 'skipped' && String(r.note || '').startsWith('[Filter Institusi]');
+    const sourceRecords = isVpsAuthorityLive
+      ? vpsSnapshot.status?.records || []
+      : mtSnapshot.records;
+    const deduped = new Map<string, MtAutoTradeRecord>();
     const makeKey = (r: MtAutoTradeRecord) =>
       `${r.signalId}__${r.primaryIndicator || ''}__${String(r.accountNumber || '').trim()}`;
-    for (const r of mtSnapshot.records) {
-      if (isLegacyGuardSkip(r)) continue;
-      merged.set(makeKey(r), r);
-    }
-    for (const r of vpsSnapshot.status?.records || []) {
+    for (const r of sourceRecords) {
       if (isLegacyGuardSkip(r)) continue;
       const k = makeKey(r);
-      const existing = merged.get(k);
+      const existing = deduped.get(k);
       if (!existing || r.createdAtMs >= existing.createdAtMs) {
-        merged.set(k, r);
+        deduped.set(k, r);
       }
     }
-    return Array.from(merged.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
-  }, [mtSnapshot.records, vpsSnapshot.status?.records]);
+    return Array.from(deduped.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }, [isVpsAuthorityLive, mtSnapshot.records, vpsSnapshot.status?.records]);
 
   const autoRecordsBySignalId = useMemo(() => {
     const map = new Map<string, MtAutoTradeRecord[]>();
