@@ -552,9 +552,6 @@ export async function connectAndBridgeCfWebSocket(params: {
         enqueueTcpWrite(encodeMaskedClientFrame(0xA, frame.payload));
         return;
       }
-      if (frame.kind === 'pong') {
-        return;
-      }
       if (frame.kind === 'close') {
         void closeBridge(frame.code, frame.reason);
       }

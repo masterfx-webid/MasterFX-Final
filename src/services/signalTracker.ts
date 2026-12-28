@@ -1,5 +1,5 @@
 import { ALL_SYMBOLS, resolveCanonicalSymbolCode } from '../constants/symbols';
-import { resolveBrokerPipUnitInfo } from '../utils/formatters';
+import { getSymbolPipInfo } from '../utils/formatters';
 
 export type TrackedSignalSide = 'BUY' | 'SELL';
 export type TrackedSignalStatus = 'pending' | 'running' | 'tp' | 'sl';
@@ -122,13 +122,13 @@ export function getSignalPipMeta(
   const meta = ALL_SYMBOLS.find(
     (s) => (symbolId && s.id === symbolId) || s.code.toUpperCase() === cleanCode
   );
-  const dec = meta?.decimals ?? 5;
-  const info = resolveBrokerPipUnitInfo(dec, symbolId || symbolCode || meta?.id || cleanCode, {
-    point: meta?.point,
-    tickSize: meta?.tickSize,
-    category: meta?.category,
-    referencePrice: referencePrice ?? meta?.defaultPrice,
-  });
+  const dec = meta?.decimals ?? 2;
+  const cat = meta?.category;
+  const refPx =
+    typeof referencePrice === 'number' && Number.isFinite(referencePrice) && referencePrice > 0
+      ? referencePrice
+      : meta?.defaultPrice;
+  const info = getSymbolPipInfo(dec, meta?.id || cleanCode, cat, refPx);
   return {
     pipSize: info.pipSize > 0 ? info.pipSize : 0.0001,
     pipLabel: info.pipLabel || 'pips',

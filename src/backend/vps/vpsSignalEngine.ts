@@ -69,7 +69,7 @@ export class VpsSignalEngine extends EventEmitter {
   private lastError: string | null = null;
   private scanUsersInFlight = new Set<string>();
   private scanInFlightPromises = new Map<string, Promise<AutoSignalItem[]>>();
-  private queuedScanUsers = new Map<string, { notifyAlways: boolean; configChanged: boolean }>();
+  private queuedScanUsers = new Map<string, { notifyAlways: boolean }>();
   private lastScanMeta = new Map<string, VpsScanSignature>();
   private symbolConfigKeyCache = new Map<string, { versionKey: string; key: string }>();
   private pendingNewCandleScanTimers = new Map<string, NodeJS.Timeout>();
@@ -80,7 +80,6 @@ export class VpsSignalEngine extends EventEmitter {
     | null = null;
   private blockedSignalIdsByUser = new Map<string, { configKey: string; ids: Set<string> }>();
   private cachedEconomicEvents: EconomicEvent[] = [];
-  private lastScanWarnLogAt = new Map<string, number>();
 
   constructor(storage: VpsStorage, marketData: VpsMarketDataEngine) {
     super();
@@ -128,35 +127,6 @@ export class VpsSignalEngine extends EventEmitter {
     bucket.ids.add(signalId);
   }
 
-  public invalidateUserScanCaches(
-    rawUserId: string,
-    options?: { clearBlockedIds?: boolean }
-  ) {
-    const uid = sanitizeVpsUserId(rawUserId);
-    const prefix = `${uid}::`;
-    for (const key of Array.from(this.lastScanMeta.keys())) {
-      if (key.startsWith(prefix)) {
-        this.lastScanMeta.delete(key);
-      }
-    }
-    for (const key of Array.from(this.symbolConfigKeyCache.keys())) {
-      if (key.startsWith(prefix)) {
-        this.symbolConfigKeyCache.delete(key);
-      }
-    }
-    if (options?.clearBlockedIds !== false) {
-      this.blockedSignalIdsByUser.delete(uid);
-    }
-  }
-
-  private logThrottledScanWarn(uid: string, throttleKey: string, message: string) {
-    const nowMs = Date.now();
-    const lastAt = this.lastScanWarnLogAt.get(throttleKey) || 0;
-    if (nowMs - lastAt < 5 * 60_000) return;
-    this.lastScanWarnLogAt.set(throttleKey, nowMs);
-    this.storage.addLog('warn', message, uid);
-  }
-
   private isActivationBlockedByProtection(params: {
     uid: string;
     sig: AutoSignalItem;
@@ -166,8 +136,8 @@ export class VpsSignalEngine extends EventEmitter {
     livePrice?: number | null;
     economicEvents: EconomicEvent[];
     nowSec: number;
-  }): { blocked: boolean; permanent: boolean } {
-    const { uid, sig, symCode, userState, livePrice, economicEvents, nowSec } = params;
+  }): boolean {
+    const { uid, sig, symCode, userState, candles, livePrice, economicEvents, nowSec } = params;
     const rules = getStrategyBotRules(
       userState.indicatorConfig,
       sig.primaryIndicator,
@@ -176,7 +146,7 @@ export class VpsSignalEngine extends EventEmitter {
     if (
       !(rules.newsFilterEnabled || rules.hmrFilterEnabled || rules.spreadFilterEnabled)
     ) {
-      return { blocked: false, permanent: false };
+      return false;
     }
 
     const liveGuard = this.institutionalLiveGuardResolver?.(uid, symCode);
@@ -202,11 +172,7 @@ export class VpsSignalEngine extends EventEmitter {
       rules,
       nowSec,
     });
-    const permanent =
-      guardRes.reasonCode === 'news_window' ||
-      guardRes.reasonCode === 'hmr_active' ||
-      guardRes.reasonCode === 'hmr_imminent';
-    return { blocked: !guardRes.allowed, permanent };
+    return !guardRes.allowed;
   }
 
   private resolveDirectionalTickPrice(
@@ -370,20 +336,19 @@ export class VpsSignalEngine extends EventEmitter {
               sig.timeframeSec,
               sigSource === 'broker' ? uid : undefined
             )?.candles;
-          const protCheck = this.isActivationBlockedByProtection({
-            uid,
-            sig,
-            symCode: sigCode,
-            userState,
-            candles: seriesForGuard,
-            livePrice: tickPx,
-            economicEvents: this.cachedEconomicEvents,
-            nowSec,
-          });
-          if (protCheck.blocked) {
-            if (protCheck.permanent) {
-              this.recordBlockedSignalId(blockedBucket, sig.id);
-            }
+          if (
+            this.isActivationBlockedByProtection({
+              uid,
+              sig,
+              symCode: sigCode,
+              userState,
+              candles: seriesForGuard,
+              livePrice: tickPx,
+              economicEvents: this.cachedEconomicEvents,
+              nowSec,
+            })
+          ) {
+            this.recordBlockedSignalId(blockedBucket, sig.id);
             if (this.storage.deleteUserSignal(uid, sig.id)) {
               removedAny = true;
             }
@@ -445,26 +410,16 @@ export class VpsSignalEngine extends EventEmitter {
 
     // If a new bar just opened for a watched timeframe, coalesce immediate scans across multi-pair ticks
     if (evt.isNewCandle) {
-      const candidateSymbolId =
-        evt.source === 'broker' ? `bq_broker_${evt.symbolCode}` : `bq_${evt.symbolCode}`;
       for (const uid of userIds) {
         const u = this.storage.getUserState(uid);
-        const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some(
-          (key) =>
-            isIndicatorActiveOnSymbolAndTimeframe(
-              u.indicatorConfig,
-              key,
-              candidateSymbolId,
-              evt.granularity,
-              evt.symbolCode
-            ) ||
-            isIndicatorActiveOnSymbolAndTimeframe(
-              u.indicatorConfig,
-              key,
-              evt.symbolCode,
-              evt.granularity,
-              evt.symbolCode
-            )
+        const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) =>
+          isIndicatorActiveOnSymbolAndTimeframe(
+            u.indicatorConfig,
+            key,
+            evt.symbolCode,
+            evt.granularity,
+            evt.symbolCode
+          )
         );
         if (matchesStrategyTf) {
           this.scheduleNewCandleScan(uid);
@@ -502,22 +457,16 @@ export class VpsSignalEngine extends EventEmitter {
     }
   }
 
-  private shouldAbortInFlightScan(uid: string): boolean {
-    return Boolean(this.queuedScanUsers.get(uid)?.configChanged);
-  }
-
   public async scanUserNow(
     rawUserId: string,
-    options?: { notifyAlways?: boolean; configChanged?: boolean }
+    options?: { notifyAlways?: boolean }
   ): Promise<AutoSignalItem[]> {
     const uid = sanitizeVpsUserId(rawUserId);
     const requestNotifyAlways = Boolean(options?.notifyAlways);
-    const requestConfigChanged = Boolean(options?.configChanged);
     if (this.scanUsersInFlight.has(uid)) {
       const prevQueued = this.queuedScanUsers.get(uid);
       this.queuedScanUsers.set(uid, {
         notifyAlways: Boolean(prevQueued?.notifyAlways || requestNotifyAlways),
-        configChanged: Boolean(prevQueued?.configChanged || requestConfigChanged),
       });
       const existingPromise = this.scanInFlightPromises.get(uid);
       if (existingPromise) {
@@ -529,14 +478,9 @@ export class VpsSignalEngine extends EventEmitter {
     this.scanUsersInFlight.add(uid);
     const scanPromise = (async (): Promise<AutoSignalItem[]> => {
       let notifyAlways = requestNotifyAlways;
-      let configChanged = requestConfigChanged;
       let latestResult: AutoSignalItem[] = this.storage.getUserSignals(uid);
       try {
         while (true) {
-          if (configChanged) {
-            this.invalidateUserScanCaches(uid, { clearBlockedIds: true });
-            configChanged = false;
-          }
           const userState = this.storage.getUserState(uid);
       const resolveLiveMeta = (sig: AutoSignalItem) => {
         const sigSource = normalizeVpsSource(undefined, sig.symbolId);
@@ -571,8 +515,8 @@ export class VpsSignalEngine extends EventEmitter {
               pruneMismatchedClosed: true,
             });
             latestResult = pruned.all;
-            const abortPending = this.shouldAbortInFlightScan(uid);
-            if (!abortPending && (pruned.removedIds.length > 0 || notifyAlways)) {
+            const hasMoreQueued = this.queuedScanUsers.has(uid);
+            if (!hasMoreQueued && (pruned.removedIds.length > 0 || notifyAlways)) {
               const scanTs = Date.now();
               this.emit('signalsChanged', {
                 userId: uid,
@@ -762,7 +706,7 @@ export class VpsSignalEngine extends EventEmitter {
       await Promise.all(
         Array.from({ length: CONCURRENCY }, async () => {
           while (nextTaskIdx < taskEntries.length) {
-            if (this.shouldAbortInFlightScan(uid)) return;
+            if (this.queuedScanUsers.has(uid)) return;
             const [taskKey, task] = taskEntries[nextTaskIdx++];
             try {
               const s = await this.marketData.ensureSeriesLoaded(task);
@@ -777,12 +721,12 @@ export class VpsSignalEngine extends EventEmitter {
       );
 
       for (const item of targetSymbols) {
-        if (this.shouldAbortInFlightScan(uid)) break;
+        if (this.queuedScanUsers.has(uid)) break;
         const uidKey = item.source === 'broker' ? uid : 'tv';
         const symActiveTfs = symbolActiveTfsMap.get(item.sym.id) || [];
         const userConfigKey = getSymbolConfigKey(item.sym);
         for (const tfSec of symActiveTfs) {
-          if (this.shouldAbortInFlightScan(uid)) break;
+          if (this.queuedScanUsers.has(uid)) break;
           try {
             const tfTaskKey = `${item.source}::${uidKey}::${item.code}::${tfSec}`;
             let tfCandles = resolvedCandlesMap.get(tfTaskKey);
@@ -800,15 +744,8 @@ export class VpsSignalEngine extends EventEmitter {
                 resolvedCandlesMap.set(tfTaskKey, tfCandles);
               }
             }
-            if (this.shouldAbortInFlightScan(uid)) break;
-            if (tfCandles.length < 30) {
-              this.logThrottledScanWarn(
-                uid,
-                `${uid}::low_bars::${item.sym.id}::${tfSec}`,
-                `[Scanner] Data candle ${item.code} (${formatSignalTimeframeLabel(tfSec)}) belum mencukupi (${tfCandles.length}/30 bar) — menunggu feed broker/market.`
-              );
-              continue;
-            }
+            if (this.queuedScanUsers.has(uid)) break;
+            if (tfCandles.length < 30) continue;
 
             const ltfSec = getPreferredLowerTimeframe(tfSec);
             let lowerTfCandles: Candle[] | undefined;
@@ -828,7 +765,7 @@ export class VpsSignalEngine extends EventEmitter {
                 }
               }
             }
-            if (this.shouldAbortInFlightScan(uid)) break;
+            if (this.queuedScanUsers.has(uid)) break;
 
             const htfCandlesByTf: Record<number, Candle[]> = {};
             const mtfTipParts: string[] = [];
@@ -888,9 +825,8 @@ export class VpsSignalEngine extends EventEmitter {
                   sig.status === 'PENDING' &&
                   nextSig.status !== 'PENDING' &&
                   !nextSig.isClosed &&
-                  !protectedSignalIds.has(sig.id)
-                ) {
-                  const protCheck = this.isActivationBlockedByProtection({
+                  !protectedSignalIds.has(sig.id) &&
+                  this.isActivationBlockedByProtection({
                     uid,
                     sig,
                     symCode: item.code,
@@ -899,16 +835,13 @@ export class VpsSignalEngine extends EventEmitter {
                     livePrice: sigLivePx,
                     economicEvents: userEconomicEvents,
                     nowSec,
-                  });
-                  if (protCheck.blocked) {
-                    if (protCheck.permanent) {
-                      this.recordBlockedSignalId(blockedBucket, sig.id);
-                    }
-                    if (this.storage.deleteUserSignal(uid, sig.id)) {
-                      totalRemoved += 1;
-                    }
-                    continue;
+                  })
+                ) {
+                  this.recordBlockedSignalId(blockedBucket, sig.id);
+                  if (this.storage.deleteUserSignal(uid, sig.id)) {
+                    totalRemoved += 1;
                   }
+                  continue;
                 }
                 if (
                   nextSig !== sig &&
@@ -1018,9 +951,8 @@ export class VpsSignalEngine extends EventEmitter {
                   sig.status === 'PENDING' &&
                   evaluated.status !== 'PENDING' &&
                   !evaluated.isClosed &&
-                  !protectedSignalIds.has(evaluated.id)
-                ) {
-                  const protCheck = this.isActivationBlockedByProtection({
+                  !protectedSignalIds.has(evaluated.id) &&
+                  this.isActivationBlockedByProtection({
                     uid,
                     sig: evaluated,
                     symCode: item.code,
@@ -1029,13 +961,10 @@ export class VpsSignalEngine extends EventEmitter {
                     livePrice: sigLivePx,
                     economicEvents: userEconomicEvents,
                     nowSec,
-                  });
-                  if (protCheck.blocked) {
-                    if (protCheck.permanent) {
-                      this.recordBlockedSignalId(blockedBucket, evaluated.id);
-                    }
-                    return false;
-                  }
+                  })
+                ) {
+                  this.recordBlockedSignalId(blockedBucket, evaluated.id);
+                  return false;
                 }
                 return true;
               })
@@ -1070,14 +999,8 @@ export class VpsSignalEngine extends EventEmitter {
             }
             totalRemoved += removedIds.length;
             await yieldNodeEventLoop();
-          } catch (scanErr: any) {
-            const msg = scanErr?.message || 'Gagal memindai timeframe';
-            this.lastError = msg;
-            this.logThrottledScanWarn(
-              uid,
-              `${uid}::scan_err::${item.sym.id}::${tfSec}`,
-              `[Scanner] Error memindai ${item.code} (${formatSignalTimeframeLabel(tfSec)}): ${msg}`
-            );
+          } catch {
+            // continue remaining timeframes
           }
         }
       }
@@ -1095,8 +1018,8 @@ export class VpsSignalEngine extends EventEmitter {
             const all = this.storage.getUserSignals(uid);
             latestResult = all;
 
-            const abortPending = this.shouldAbortInFlightScan(uid);
-            if (!abortPending && (allChanged.length > 0 || totalRemoved > 0 || notifyAlways)) {
+            const hasMoreQueued = this.queuedScanUsers.has(uid);
+            if (!hasMoreQueued && (allChanged.length > 0 || totalRemoved > 0 || notifyAlways)) {
               this.emit('signalsChanged', {
                 userId: uid,
                 signals: all,
@@ -1112,7 +1035,6 @@ export class VpsSignalEngine extends EventEmitter {
           }
           this.queuedScanUsers.delete(uid);
           notifyAlways = notifyAlways || queuedNext.notifyAlways;
-          configChanged = configChanged || queuedNext.configChanged;
         }
         return latestResult;
       } finally {

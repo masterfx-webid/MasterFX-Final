@@ -36,14 +36,8 @@ import {
   parseTimeframeToSeconds,
   registerHtfCacheForMap,
 } from './smcMtfEngine';
-import {
-  deriveBrokerPipSize,
-  deriveBrokerPointSize,
-  getActiveBrokerSymbolSpec,
-  getBrokerUnitInfo,
-  rescalePipsBetweenUnits,
-} from '../utils/brokerUnitMath';
-import { getTimeframeBucket, isWeekendClosedTimestamp } from '../utils/cache';
+import { getSymbolPipInfo } from '../utils/formatters';
+import { getTimeframeBucket } from '../utils/cache';
 import {
   evaluateInstitutionalEntryGuard,
   evaluateInstitutionalHmrGuard,
@@ -930,31 +924,12 @@ export function roundPriceToDecimals(price: number, decimals: number): number {
 export function getPipMultiplier(
   symbolCode: string,
   decimals: number,
-  _explicitPipSize?: number,
+  explicitPipSize?: number,
   category?: string,
   referencePrice?: number
 ): number {
-  const activeSpec = getActiveBrokerSymbolSpec(symbolCode);
-  if (activeSpec) {
-    const unit = getBrokerUnitInfo({
-      ...activeSpec,
-      symbol: activeSpec.symbol || symbolCode,
-      category: category ?? activeSpec.category,
-      referencePrice:
-        typeof referencePrice === 'number' && referencePrice > 0
-          ? referencePrice
-          : activeSpec.referencePrice ?? activeSpec.bid ?? activeSpec.ask,
-    });
-    if (unit.pipSize > 0) return unit.pipSize;
-  }
-  return deriveBrokerPipSize(
-    decimals,
-    undefined,
-    undefined,
-    symbolCode,
-    category,
-    referencePrice
-  );
+  if (explicitPipSize && explicitPipSize > 0) return explicitPipSize;
+  return getSymbolPipInfo(decimals, symbolCode, category, referencePrice).pipSize;
 }
 
 export function computePricePips(
@@ -1443,7 +1418,7 @@ function computeSignalResultMetrics(params: {
   }
 
   const hasValidClosedPrice =
-    isExternalCloseReason(closedReason) &&
+    closedReason === 'opposite_signal' &&
     typeof closedPrice === 'number' &&
     Number.isFinite(closedPrice) &&
     closedPrice > 0;
@@ -1579,15 +1554,8 @@ export function refreshSignalPipsIfStale(
   } else if (signal.status === 'RUNNING' && !(typeof livePrice === 'number' && livePrice > 0)) {
     return signal;
   }
-  const canonicalPipSize = getPipMultiplier(
-    signal.symbolCode,
-    signal.decimals,
-    undefined,
-    undefined,
-    signal.entryPrice
-  );
   const { resultPips, resultR } = computeSignalResultMetrics({
-    signal: { ...signal, pipSize: canonicalPipSize },
+    signal,
     status: signal.status,
     slHitAfterTp: Boolean(signal.slHitAfterTp),
     tp1HitAtSec: signal.tp1HitAtSec,
@@ -1597,17 +1565,8 @@ export function refreshSignalPipsIfStale(
     closedReason: signal.closedReason,
     closedPrice: signal.closedPrice,
   });
-  const pipSizeStale =
-    typeof signal.pipSize !== 'number' ||
-    !Number.isFinite(signal.pipSize) ||
-    signal.pipSize <= 0 ||
-    Math.abs(signal.pipSize - canonicalPipSize) > Math.min(signal.pipSize, canonicalPipSize) * 1e-4;
-  if (
-    pipSizeStale ||
-    Math.abs((signal.resultPips ?? 0) - resultPips) > 0.05 ||
-    Math.abs((signal.resultR ?? 0) - resultR) > 0.01
-  ) {
-    return { ...signal, pipSize: canonicalPipSize, resultPips, resultR };
+  if (Math.abs((signal.resultPips ?? 0) - resultPips) > 0.05 || Math.abs((signal.resultR ?? 0) - resultR) > 0.01) {
+    return { ...signal, resultPips, resultR };
   }
   return signal;
 }
@@ -1891,68 +1850,22 @@ export function mergePreservedSignalActivation(
   return next;
 }
 
-export type AutoOrderWindowRejectReason =
-  | 'closed'
-  | 'not_running'
-  | 'missing_activation'
-  | 'created_before_armed'
-  | 'before_armed'
-  | 'window_expired';
-
-export interface AutoOrderWindowStatus {
-  qualified: boolean;
-  reasonCode: AutoOrderWindowRejectReason | null;
-  activationConfirmSec: number | null;
-  preArmPendingGraceSec: number;
-  preArmActivationGraceSec: number;
-  maxAgeSec: number;
-}
-
 /**
  * Evaluates whether a confirmed RUNNING signal qualifies for auto-order execution
  * relative to when Auto-Trade was armed, accounting for bar-open timestamps on candle evaluations.
  */
-export function getAutoOrderWindowStatus(
+export function isSignalQualifiedForAutoOrderWindow(
   sig: AutoSignalItem,
   armedAtSec: number,
   nowSec: number
-): AutoOrderWindowStatus {
-  const tfSec = Math.max(60, sig?.timeframeSec || 60);
-  const preArmPendingGraceSec = Math.max(900, tfSec * 3);
-  const preArmActivationGraceSec = Math.min(60, Math.max(30, Math.round(tfSec * 0.25)));
-  const maxAgeSec = Math.max(900, tfSec * 2);
-
-  if (!sig || sig.isClosed) {
-    return {
-      qualified: false,
-      reasonCode: 'closed',
-      activationConfirmSec: null,
-      preArmPendingGraceSec,
-      preArmActivationGraceSec,
-      maxAgeSec,
-    };
-  }
+): boolean {
+  if (!sig || sig.isClosed) return false;
   // Strictly require confirmed entry activation (RUNNING). Never open market orders on unfilled PENDING signals.
-  if (sig.status !== 'RUNNING') {
-    return {
-      qualified: false,
-      reasonCode: 'not_running',
-      activationConfirmSec: null,
-      preArmPendingGraceSec,
-      preArmActivationGraceSec,
-      maxAgeSec,
-    };
-  }
-  if (!sig.activatedAtSec || !Number.isFinite(sig.activatedAtSec)) {
-    return {
-      qualified: false,
-      reasonCode: 'missing_activation',
-      activationConfirmSec: null,
-      preArmPendingGraceSec,
-      preArmActivationGraceSec,
-      maxAgeSec,
-    };
-  }
+  if (sig.status !== 'RUNNING') return false;
+  if (!sig.activatedAtSec || !Number.isFinite(sig.activatedAtSec)) return false;
+
+  const preArmPendingGraceSec = Math.max(900, sig.timeframeSec * 3);
+  if (sig.createdAtSec < armedAtSec - preArmPendingGraceSec) return false;
 
   // Candle-based evaluators store bar-open time in activatedAtSec; causal confirmation completes at bar close.
   const evalUnitSec =
@@ -1963,55 +1876,10 @@ export function getAutoOrderWindowStatus(
         : Math.max(60, sig.timeframeSec);
   const activationConfirmSec = sig.activatedAtSec + evalUnitSec;
 
-  if (sig.createdAtSec < armedAtSec - preArmPendingGraceSec) {
-    return {
-      qualified: false,
-      reasonCode: 'created_before_armed',
-      activationConfirmSec,
-      preArmPendingGraceSec,
-      preArmActivationGraceSec,
-      maxAgeSec,
-    };
-  }
-
-  if (activationConfirmSec < armedAtSec - preArmActivationGraceSec) {
-    return {
-      qualified: false,
-      reasonCode: 'before_armed',
-      activationConfirmSec,
-      preArmPendingGraceSec,
-      preArmActivationGraceSec,
-      maxAgeSec,
-    };
-  }
-
-  if (nowSec - activationConfirmSec > maxAgeSec) {
-    return {
-      qualified: false,
-      reasonCode: 'window_expired',
-      activationConfirmSec,
-      preArmPendingGraceSec,
-      preArmActivationGraceSec,
-      maxAgeSec,
-    };
-  }
-
-  return {
-    qualified: true,
-    reasonCode: null,
-    activationConfirmSec,
-    preArmPendingGraceSec,
-    preArmActivationGraceSec,
-    maxAgeSec,
-  };
-}
-
-export function isSignalQualifiedForAutoOrderWindow(
-  sig: AutoSignalItem,
-  armedAtSec: number,
-  nowSec: number
-): boolean {
-  return getAutoOrderWindowStatus(sig, armedAtSec, nowSec).qualified;
+  if (activationConfirmSec < armedAtSec - 15) return false;
+  const maxAge = Math.max(900, sig.timeframeSec * 2);
+  if (nowSec - activationConfirmSec > maxAge) return false;
+  return true;
 }
 
 /**
@@ -2791,88 +2659,6 @@ export function evaluateSignalLiveTickFast(
   };
 }
 
-export function isExternalCloseReason(reason?: AutoSignalItem['closedReason']): boolean {
-  return (
-    reason === 'opposite_signal' ||
-    reason === 'basket_tp' ||
-    reason === 'news_filter' ||
-    reason === 'broker_close' ||
-    reason === 'manual_close'
-  );
-}
-
-/**
- * Synchronously closes an open robot signal when its linked MT4/MT5 order closes
- * due to a protection filter (Basket TP, News Filter, Opposite Signal), broker close,
- * or manual robot order close. Preserves signals that are already closed.
- */
-export function closeSignalByExternalReason(
-  signal: AutoSignalItem,
-  opts: {
-    closedReason: NonNullable<AutoSignalItem['closedReason']>;
-    closedAtSec: number;
-    closedPrice?: number | null;
-    closedBySignalId?: string;
-  }
-): AutoSignalItem {
-  if (signal.isClosed) return signal;
-  const closeTime = Math.max(signal.createdAtSec, Math.round(opts.closedAtSec));
-  const beLockExit =
-    typeof signal.beLockPrice === 'number' &&
-    Number.isFinite(signal.beLockPrice) &&
-    signal.beLockPrice > 0
-      ? signal.beLockPrice
-      : signal.entryPrice;
-  const rawClosePx =
-    typeof opts.closedPrice === 'number' && Number.isFinite(opts.closedPrice) && opts.closedPrice > 0
-      ? opts.closedPrice
-      : opts.closedReason === 'be'
-        ? beLockExit
-        : signal.entryPrice;
-  const validClosePx = roundPriceToDecimals(rawClosePx, signal.decimals);
-
-  if (signal.status === 'PENDING') {
-    return {
-      ...signal,
-      isClosed: true,
-      closedAtSec: closeTime,
-      closedPrice: validClosePx,
-      closedReason: opts.closedReason,
-      closedBySignalId: opts.closedBySignalId ?? signal.closedBySignalId,
-      resultPips: 0,
-      resultR: 0,
-      lastEvaluatedAtSec: Math.max(signal.lastEvaluatedAtSec, closeTime),
-    };
-  }
-
-  const isBeClose = opts.closedReason === 'be';
-  const { resultR, resultPips } = computeSignalResultMetrics({
-    signal,
-    status: signal.status,
-    slHitAfterTp: Boolean(signal.slHitAfterTp),
-    tp1HitAtSec: signal.tp1HitAtSec,
-    tp2HitAtSec: signal.tp2HitAtSec,
-    tp3HitAtSec: signal.tp3HitAtSec,
-    livePrice: null,
-    closedReason: opts.closedReason,
-    closedPrice: validClosePx,
-  });
-
-  return {
-    ...signal,
-    isClosed: true,
-    closedAtSec: closeTime,
-    closedPrice: validClosePx,
-    closedReason: opts.closedReason,
-    closedBySignalId: opts.closedBySignalId ?? signal.closedBySignalId,
-    beTriggered: isBeClose ? true : signal.beTriggered,
-    beHitAtSec: isBeClose ? closeTime : signal.beHitAtSec,
-    resultPips,
-    resultR,
-    lastEvaluatedAtSec: Math.max(signal.lastEvaluatedAtSec, closeTime),
-  };
-}
-
 /**
  * Closes an open signal early when an opposite-direction signal confirms/activates
  * on the same symbol & timeframe, locking its realized result at the closing price.
@@ -2885,12 +2671,50 @@ export function closeSignalByOppositeSignal(
     closedBySignalId?: string;
   }
 ): AutoSignalItem {
-  return closeSignalByExternalReason(signal, {
+  if (signal.isClosed) return signal;
+  const closeTime = Math.max(signal.createdAtSec, Math.round(opts.closedAtSec));
+  const validClosePx =
+    typeof opts.closedPrice === 'number' && Number.isFinite(opts.closedPrice) && opts.closedPrice > 0
+      ? roundPriceToDecimals(opts.closedPrice, signal.decimals)
+      : signal.entryPrice;
+
+  if (signal.status === 'PENDING') {
+    return {
+      ...signal,
+      isClosed: true,
+      closedAtSec: closeTime,
+      closedPrice: validClosePx,
+      closedReason: 'opposite_signal',
+      closedBySignalId: opts.closedBySignalId,
+      resultPips: 0,
+      resultR: 0,
+      lastEvaluatedAtSec: Math.max(signal.lastEvaluatedAtSec, closeTime),
+    };
+  }
+
+  const { resultR, resultPips } = computeSignalResultMetrics({
+    signal,
+    status: signal.status,
+    slHitAfterTp: Boolean(signal.slHitAfterTp),
+    tp1HitAtSec: signal.tp1HitAtSec,
+    tp2HitAtSec: signal.tp2HitAtSec,
+    tp3HitAtSec: signal.tp3HitAtSec,
+    livePrice: null,
     closedReason: 'opposite_signal',
-    closedAtSec: opts.closedAtSec,
-    closedPrice: opts.closedPrice,
-    closedBySignalId: opts.closedBySignalId,
+    closedPrice: validClosePx,
   });
+
+  return {
+    ...signal,
+    isClosed: true,
+    closedAtSec: closeTime,
+    closedPrice: validClosePx,
+    closedReason: 'opposite_signal',
+    closedBySignalId: opts.closedBySignalId,
+    resultPips,
+    resultR,
+    lastEvaluatedAtSec: Math.max(signal.lastEvaluatedAtSec, closeTime),
+  };
 }
 
 function sliceCandlesClosedBeforeCutoff(
@@ -3023,7 +2847,7 @@ export function applyCausalOppositeSignalAutoClose(
 
 /**
  * Reconciles persisted/live signals so any open signal whose opposite-side signal on the
- * same symbol+timeframe+strategy has already confirmed/activated is closed cleanly.
+ * same symbol+strategy (across all configured timeframes) has already confirmed/activated is closed cleanly.
  */
 export function reconcileOppositeSignalsList(
   signals: AutoSignalItem[],
@@ -3051,7 +2875,7 @@ export function reconcileOppositeSignalsList(
     if (!isOppositeAutoCloseEnabledForIndicator(indKey, options?.indicatorConfig)) {
       continue;
     }
-    const key = `${s.symbolId}_${s.timeframeSec}_${indKey}`;
+    const key = `${s.symbolId}_${indKey}`;
     let group = byGroup.get(key);
     if (!group) {
       group = [];
@@ -3071,38 +2895,32 @@ export function reconcileOppositeSignalsList(
         nextSignals[ia].confirmCandleTime - nextSignals[ib].confirmCandleTime
     );
 
-    // O(N) reverse pass: track the earliest later-activated opposite signal for each side.
-    let latestOppBuy: AutoSignalItem | null = null;
-    let latestOppSell: AutoSignalItem | null = null;
+    for (let p = 0; p < indices.length; p++) {
+      const currIdx = indices[p];
+      const curr = nextSignals[currIdx];
+      if (curr.status === 'PENDING' && (!curr.activatedAtSec || curr.isClosed)) continue;
 
-    for (let p = indices.length - 1; p >= 0; p--) {
-      const prevIdx = indices[p];
-      const prev = nextSignals[prevIdx];
-      const activeOpp = prev.side === 'BUY' ? latestOppSell : latestOppBuy;
+      const closeTime = curr.activatedAtSec ?? curr.createdAtSec;
+      const closePrice = curr.entryPrice;
 
-      if (!prev.isClosed && activeOpp && isSignalChronologicallyEarlier(prev, activeOpp)) {
-        const closeTime = activeOpp.activatedAtSec ?? activeOpp.createdAtSec;
+      for (let q = 0; q < indices.length; q++) {
+        if (p === q) continue;
+        const prevIdx = indices[q];
+        const prev = nextSignals[prevIdx];
+        if (prev.side === curr.side || prev.isClosed) {
+          continue;
+        }
+        if (!isSignalChronologicallyEarlier(prev, curr)) {
+          continue;
+        }
         const closedPrev = closeSignalByOppositeSignal(prev, {
           closedAtSec: closeTime,
-          closedPrice: activeOpp.entryPrice,
-          closedBySignalId: activeOpp.id,
+          closedPrice: closePrice,
+          closedBySignalId: curr.id,
         });
         if (closedPrev !== prev) {
           nextSignals[prevIdx] = closedPrev;
           changed.push(closedPrev);
-        }
-      }
-
-      // Only confirmed/activated (non-PENDING or already-activated/open) signals can close earlier opposite signals.
-      const curr = nextSignals[prevIdx];
-      if (curr.status === 'PENDING' && (!curr.activatedAtSec || curr.isClosed)) continue;
-      if (curr.side === 'BUY') {
-        if (!latestOppBuy || isSignalChronologicallyEarlier(curr, latestOppBuy)) {
-          latestOppBuy = curr;
-        }
-      } else {
-        if (!latestOppSell || isSignalChronologicallyEarlier(curr, latestOppSell)) {
-          latestOppSell = curr;
         }
       }
     }
@@ -3138,7 +2956,7 @@ export function reconcileOppositeSignalsWithCandles(
     if (!isOppositeAutoCloseEnabledForIndicator(indKey, options?.indicatorConfig)) {
       continue;
     }
-    const key = `${s.symbolId}_${s.timeframeSec}_${indKey}`;
+    const key = `${s.symbolId}_${indKey}`;
     let group = byGroup.get(key);
     if (!group) {
       group = [];
@@ -3324,37 +3142,28 @@ export function computeAdaptiveBrokerSlippagePoints(
   brokerSym?: {
     symbol?: string;
     digits?: number;
-    point?: number;
-    tickSize?: number;
     pipSize?: number;
     spread?: number;
   } | null,
   fallbackSymbolCode?: string
 ): number {
   const rawSym = String(brokerSym?.symbol || fallbackSymbolCode || '').trim();
-  const activeSpec = getActiveBrokerSymbolSpec(rawSym);
-  const effectiveSpec = brokerSym || activeSpec;
-  const unit = getBrokerUnitInfo(effectiveSpec);
-  const digits =
-    typeof effectiveSpec?.digits === 'number' &&
-    Number.isFinite(effectiveSpec.digits) &&
-    effectiveSpec.digits >= 0 &&
-    effectiveSpec.digits <= 10
-      ? Math.round(effectiveSpec.digits)
-      : unit.digits;
-  const point = deriveBrokerPointSize(digits, effectiveSpec?.point);
-  const pipSize = deriveBrokerPipSize(
-    digits,
-    point,
-    effectiveSpec?.tickSize,
-    rawSym,
-    undefined,
-    activeSpec?.referencePrice ?? activeSpec?.bid ?? activeSpec?.ask
-  );
-  const pointsPerPip = point > 0 && pipSize > 0 ? Math.max(1, Math.round(pipSize / point)) : unit.pointsPerPip;
+  const hasDigits =
+    typeof brokerSym?.digits === 'number' &&
+    Number.isFinite(brokerSym.digits) &&
+    brokerSym.digits >= 0 &&
+    brokerSym.digits <= 8;
+  const digits = hasDigits ? Math.round(brokerSym!.digits!) : /jpy/i.test(rawSym) ? 3 : 5;
+  const point = Math.pow(10, -digits);
+  const pipSize =
+    typeof brokerSym?.pipSize === 'number' && Number.isFinite(brokerSym.pipSize) && brokerSym.pipSize > 0
+      ? brokerSym.pipSize
+      : getPipMultiplier(rawSym, digits, undefined, undefined, undefined);
+  const pointsPerPip =
+    point > 0 && pipSize > 0 ? Math.max(1, Math.round(pipSize / point)) : digits === 5 || digits === 3 ? 10 : 1;
   const spreadPoints =
-    typeof effectiveSpec?.spread === 'number' && Number.isFinite(effectiveSpec.spread) && effectiveSpec.spread > 0
-      ? Math.round(effectiveSpec.spread)
+    typeof brokerSym?.spread === 'number' && Number.isFinite(brokerSym.spread) && brokerSym.spread > 0
+      ? Math.round(brokerSym.spread)
       : 0;
   const baseTolerance = Math.max(pointsPerPip * 3, Math.round(spreadPoints * 1.5), 15);
   return Math.max(10, Math.min(500, baseTolerance));
@@ -3591,9 +3400,8 @@ export function recomputeSignalForRiskReward(
   slTpConfig?: Partial<AutoSignalSlTpConfig> | null,
   options?: { includeClosed?: boolean }
 ): AutoSignalItem {
-  // Keep closed signals immutable when closed externally (protection filter, opposite, broker, manual)
-  // or unless caller explicitly opts in with OHLC candles.
-  if (signal.isClosed && (!options?.includeClosed || isExternalCloseReason(signal.closedReason))) {
+  // Keep closed historical signals immutable unless caller explicitly opts in with OHLC candles
+  if (signal.isClosed && !options?.includeClosed) {
     return signal;
   }
   if (signal.isClosed && options?.includeClosed) {
@@ -3959,11 +3767,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         nowSec: effectiveEvalSec,
       });
       if (!guardRes.allowed) {
-        const isPermanentWindowBlock =
-          guardRes.reasonCode === 'news_window' ||
-          guardRes.reasonCode === 'hmr_active' ||
-          guardRes.reasonCode === 'hmr_imminent';
-        if (isPermanentWindowBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
+        if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
         return true;
       }
     }
@@ -4364,16 +4168,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         });
 
         const candCreatedAtSec = bar.time + tfSec;
-        if (isWeekendClosedTimestamp(bar.time, symbol.code)) {
-          return;
-        }
-        const resolvedSignalPipSize = getPipMultiplier(
-          symbol.code,
-          symbol.decimals,
-          symbol.pipSize,
-          undefined,
-          entryPrice
-        );
         const candId = `autosig_${symbol.code}_${tfSec}_${indKey}_${bar.time}_${side}`;
         if (
           isProtectionBlockingSignal({
@@ -4399,7 +4193,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           symbolCode: symbol.code,
           symbolName: symbol.name,
           decimals: symbol.decimals,
-          pipSize: resolvedSignalPipSize,
+          pipSize: symbol.pipSize,
           timeframeSec: tfSec,
           timeframeLabel,
           side,
@@ -4512,11 +4306,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
               nowSec: effectiveEvalSec,
             });
             if (!actGuardRes.allowed) {
-              const isPermanentWindowBlock =
-                actGuardRes.reasonCode === 'news_window' ||
-                actGuardRes.reasonCode === 'hmr_active' ||
-                actGuardRes.reasonCode === 'hmr_imminent';
-              if (isPermanentWindowBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
+              if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
               return;
             }
           }
@@ -4652,16 +4442,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       }
 
       const candCreatedAtSec = bar.time + tfSec;
-      if (isWeekendClosedTimestamp(bar.time, symbol.code)) {
-        return false;
-      }
-      const resolvedGridPipSize = getPipMultiplier(
-        symbol.code,
-        symbol.decimals,
-        symbol.pipSize,
-        undefined,
-        entryPrice
-      );
       const candId = `autosig_${symbol.code}_${tfSec}_grid_${bar.time}_${side}`;
       const {
         slPrice,
@@ -4754,7 +4534,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         symbolCode: symbol.code,
         symbolName: symbol.name,
         decimals: symbol.decimals,
-        pipSize: resolvedGridPipSize,
+        pipSize: symbol.pipSize,
         timeframeSec: tfSec,
         timeframeLabel,
         side,
@@ -4881,11 +4661,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
             nowSec: effectiveEvalSec,
           });
           if (!actGuardRes.allowed) {
-            const isPermanentWindowBlock =
-              actGuardRes.reasonCode === 'news_window' ||
-              actGuardRes.reasonCode === 'hmr_active' ||
-              actGuardRes.reasonCode === 'hmr_imminent';
-            if (isPermanentWindowBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
+            if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
             return false;
           }
         }
@@ -5028,9 +4804,7 @@ export function computeAutoSignalStats(signals: AutoSignalItem[]): AutoSignalSta
       }
     }
 
-    const currentPipSize = getPipMultiplier(s.symbolCode, s.decimals, undefined, undefined, s.entryPrice);
-    const normalizedPips = rescalePipsBetweenUnits(s.resultPips || 0, s.pipSize, currentPipSize);
-    netPips += normalizedPips;
+    netPips += s.resultPips || 0;
     netR += s.resultR || 0;
     if ((s.resultR || 0) > 0) grossWinR += s.resultR;
     else if ((s.resultR || 0) < 0) grossLossR += Math.abs(s.resultR);

@@ -1,9 +1,4 @@
 import { SymbolInfo, TimeframeOption, MarketDataSource, DataSourceInfo } from '../types';
-import {
-  deriveBrokerPipSize,
-  deriveBrokerPointSize,
-  inferDigitsFromPoint,
-} from '../utils/brokerUnitMath';
 
 export const DATA_SOURCES: Record<MarketDataSource, DataSourceInfo> = {
   biquote: {
@@ -6018,27 +6013,17 @@ export function buildBrokerSymbolInfo(
     symbol: string;
     description?: string;
     digits?: number;
-    point?: number;
-    tickSize?: number;
-    tickValue?: number;
-    tickValueProfit?: number;
-    tickValueLoss?: number;
-    stopsLevel?: number;
-    freezeLevel?: number;
     pipSize?: number;
     contractSize?: number;
     minVolume?: number;
     maxVolume?: number;
     volumeStep?: number;
     tradeAllowed?: boolean;
-    currencyBase?: string;
     currencyProfit?: string;
-    currencyMargin?: string;
     spread?: number;
     groupName?: string;
     bid?: number;
     ask?: number;
-    specsVersion?: number;
   },
   fallbackCanonical?: SymbolInfo
 ): SymbolInfo {
@@ -6046,14 +6031,9 @@ export function buildBrokerSymbolInfo(
   const canonical = fallbackCanonical || findCanonicalSymbolForBroker(rawSym);
   const inferred = inferBrokerCategory(rawSym, brokerSym.description, brokerSym.groupName);
   const decimals =
-    typeof brokerSym.digits === 'number' && Number.isFinite(brokerSym.digits) && brokerSym.digits >= 0 && brokerSym.digits <= 10
+    typeof brokerSym.digits === 'number' && Number.isFinite(brokerSym.digits) && brokerSym.digits >= 0 && brokerSym.digits <= 8
       ? brokerSym.digits
-      : inferDigitsFromPoint(brokerSym.point ?? brokerSym.tickSize, canonical?.decimals ?? 5);
-  const point = deriveBrokerPointSize(decimals, brokerSym.point);
-  const tickSize =
-    typeof brokerSym.tickSize === 'number' && Number.isFinite(brokerSym.tickSize) && brokerSym.tickSize > 0
-      ? brokerSym.tickSize
-      : point;
+      : canonical?.decimals ?? (/JPY/i.test(rawSym) ? 3 : 5);
 
   const liveRefPrice =
     typeof brokerSym.bid === 'number' && brokerSym.bid > 0
@@ -6061,9 +6041,6 @@ export function buildBrokerSymbolInfo(
       : typeof brokerSym.ask === 'number' && brokerSym.ask > 0
         ? brokerSym.ask
         : canonical?.defaultPrice ?? 1;
-
-  const resolvedCategory = canonical?.category || inferred.category;
-  const pipSize = deriveBrokerPipSize(decimals, point, tickSize, rawSym, resolvedCategory, liveRefPrice);
 
   const cleanDesc = brokerSym.description?.trim();
   const displayDesc =
@@ -6080,24 +6057,14 @@ export function buildBrokerSymbolInfo(
     nameId: displayDesc,
     category: canonical?.category || inferred.category,
     decimals,
-    point,
-    tickSize,
-    tickValue: brokerSym.tickValue,
-    tickValueProfit: brokerSym.tickValueProfit,
-    tickValueLoss: brokerSym.tickValueLoss,
-    stopsLevel: brokerSym.stopsLevel,
-    freezeLevel: brokerSym.freezeLevel,
-    pipSize,
-    specsVersion: brokerSym.specsVersion,
+    pipSize: brokerSym.pipSize,
     groupName: brokerSym.groupName,
     contractSize: brokerSym.contractSize,
     minVolume: brokerSym.minVolume,
     maxVolume: brokerSym.maxVolume,
     volumeStep: brokerSym.volumeStep,
     spread: brokerSym.spread,
-    currencyBase: brokerSym.currencyBase,
     currencyProfit: brokerSym.currencyProfit,
-    currencyMargin: brokerSym.currencyMargin,
     tradeAllowed: brokerSym.tradeAllowed,
     badge: 'Broker MT',
     description: cleanDesc || canonical?.description || `${rawSym} (MetaTrader)`,

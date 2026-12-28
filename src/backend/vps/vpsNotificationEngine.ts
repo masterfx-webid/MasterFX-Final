@@ -16,7 +16,6 @@ import type { VpsWsServerMessage } from './vpsProtocol';
 import { sanitizeVpsUserId } from './vpsProtocol';
 import { handleNews } from '../routes/news';
 import { handleEvents } from '../routes/events';
-import { getBrokerUnitInfo } from '../../utils/brokerUnitMath';
 
 const RETRY_BACKOFF_MS = [15_000, 60_000, 300_000, 900_000];
 const QUEUE_POLL_INTERVAL_MS = 4_000;
@@ -1039,20 +1038,7 @@ export class VpsNotificationEngine {
 
     for (const sig of evt.signals) {
       const prev = prevMap.get(sig.id);
-      const unitInfo = getBrokerUnitInfo({
-        symbol: sig.symbolCode,
-        decimals: sig.decimals,
-        referencePrice: sig.entryPrice,
-      });
-      const dec =
-        typeof sig.decimals === 'number' && Number.isFinite(sig.decimals)
-          ? sig.decimals
-          : sig.symbolCode.includes('JPY')
-            ? 3
-            : /XAU|BTC|ETH|SOL|BNB|XAG|OIL|US30|NAS|USTEC|US500|DE40/i.test(sig.symbolCode)
-              ? 2
-              : 5;
-      const unitLabel = unitInfo.pipLabel;
+      const dec = sig.symbolCode.includes('JPY') ? 3 : sig.symbolCode.includes('XAU') ? 2 : 5;
       const rrText = sig.rrRatio || '1:2';
       const indText = String(sig.primaryIndicator || sig.indicators?.[0] || 'SIGNAL').toUpperCase();
       const reasons = sig.reasons?.slice(0, 2).join(', ') || indText;
@@ -1119,7 +1105,7 @@ export class VpsNotificationEngine {
           category: 'signal',
           subType: 'signal_win_tp1',
           title: 'MASTERFX — SIGNAL TP1 WIN',
-          body: `${sig.symbolCode} | ${sig.timeframeLabel} (${sig.side})\nTP1 tersentuh @ ${formatPriceValue(sig.tp1Price, dec)} • WIN (+${sig.resultPips ?? 0} ${unitLabel}).`,
+          body: `${sig.symbolCode} | ${sig.timeframeLabel} (${sig.side})\nTP1 tersentuh @ ${formatPriceValue(sig.tp1Price, dec)} • WIN (+${sig.resultPips ?? 0} pips).`,
           deepLink,
           data: { ...baseData, hit: 'TP1' },
           tag: `mfx-signal-${sig.id}-tp`,
@@ -1132,7 +1118,7 @@ export class VpsNotificationEngine {
           category: 'signal',
           subType: 'signal_win_tp2',
           title: 'MASTERFX — SIGNAL TP2 WIN',
-          body: `${sig.symbolCode} | ${sig.timeframeLabel} (${sig.side})\nTP2 tersentuh @ ${formatPriceValue(sig.tp2Price, dec)} • WIN (+${sig.resultPips ?? 0} ${unitLabel}).`,
+          body: `${sig.symbolCode} | ${sig.timeframeLabel} (${sig.side})\nTP2 tersentuh @ ${formatPriceValue(sig.tp2Price, dec)} • WIN (+${sig.resultPips ?? 0} pips).`,
           deepLink,
           data: { ...baseData, hit: 'TP2' },
           tag: `mfx-signal-${sig.id}-tp`,
@@ -1145,7 +1131,7 @@ export class VpsNotificationEngine {
           category: 'signal',
           subType: 'signal_win_tp3',
           title: 'MASTERFX — SIGNAL TP3 MAX WIN',
-          body: `${sig.symbolCode} | ${sig.timeframeLabel} (${sig.side})\nTP3 tersentuh @ ${formatPriceValue(sig.tp3Price, dec)} • Full WIN (+${sig.resultPips ?? 0} ${unitLabel}).`,
+          body: `${sig.symbolCode} | ${sig.timeframeLabel} (${sig.side})\nTP3 tersentuh @ ${formatPriceValue(sig.tp3Price, dec)} • Full WIN (+${sig.resultPips ?? 0} pips).`,
           deepLink,
           data: { ...baseData, hit: 'TP3' },
           tag: `mfx-signal-${sig.id}-tp`,
@@ -1172,7 +1158,7 @@ export class VpsNotificationEngine {
       if (!prev.beHitAtSec && sig.beHitAtSec && sig.closedReason === 'be') {
         const lockPx = sig.beLockPrice ?? sig.entryPrice;
         const pips = sig.resultPips ?? 0;
-        const pipsTxt = pips > 0 ? `+${pips} ${unitLabel}` : `${pips} ${unitLabel}`;
+        const pipsTxt = pips > 0 ? `+${pips} pips` : `${pips} pips`;
         this.dispatchNotification({
           userId: uid,
           eventId: `sig_be_hit_${sig.id}`,
@@ -1194,7 +1180,7 @@ export class VpsNotificationEngine {
           category: 'signal',
           subType: 'signal_loss',
           title: 'MASTERFX — SIGNAL LOSS (SL)',
-          body: `${sig.symbolCode} | ${sig.timeframeLabel} (${sig.side})\nStop Loss tersentuh @ ${formatPriceValue(sig.slPrice, dec)} (${sig.resultPips ?? 0} ${unitLabel}).`,
+          body: `${sig.symbolCode} | ${sig.timeframeLabel} (${sig.side})\nStop Loss tersentuh @ ${formatPriceValue(sig.slPrice, dec)} (${sig.resultPips ?? 0} pips).`,
           deepLink,
           data: { ...baseData, hit: 'SL' },
           tag: `mfx-signal-${sig.id}-sl`,
@@ -1206,15 +1192,7 @@ export class VpsNotificationEngine {
         const closedLabel =
           sig.closedReason === 'opposite_signal'
             ? 'DIBATALKAN (Sinyal Berlawanan)'
-            : sig.closedReason === 'basket_tp'
-              ? 'DITUTUP (Auto Basket TP)'
-              : sig.closedReason === 'news_filter'
-                ? 'DITUTUP (Filter News)'
-                : sig.closedReason === 'broker_close'
-                  ? 'DITUTUP (Broker)'
-                  : sig.closedReason === 'manual_close'
-                    ? 'DITUTUP (Manual Robot)'
-                    : 'EXPIRED';
+            : 'EXPIRED';
         this.dispatchNotification({
           userId: uid,
           eventId: `sig_exp_${sig.id}_${sig.closedReason || 'end'}`,

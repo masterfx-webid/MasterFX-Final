@@ -5,14 +5,11 @@ import type { Candle, VpsMarketSource, VpsSubsystemHealth } from '../../types';
 import {
   aggregateCandlesToTimeframe,
   deduplicateCollidingBarsClient,
-  getMedianClosePrice,
   getTimeframeBucket,
   hasRecentIntraSessionGap,
   isCandlesMatchingGranularity,
-  isPriceRatioOutlier,
   isScheduledMarketClosure,
   mergeCandleArrays,
-  sanitizeCrossSymbolOutlierCandles,
 } from '../../utils/cache';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
 import { handleJournalBars, handleJournalQuotes } from '../routes/journal';
@@ -344,7 +341,6 @@ export class VpsMarketDataEngine extends EventEmitter {
 
     for (const uid of this.storage.getUserIds()) {
       const userState = this.storage.getUserState(uid);
-      const hasAccount = Boolean(userState.mtCredentials?.accountNumber);
       const hasCreds = Boolean(userState.mtCredentials?.accountNumber && userState.mtCredentials?.password);
 
       const watchedIds = collectStrategySymbolIds(userState.indicatorConfig, {
@@ -354,7 +350,7 @@ export class VpsMarketDataEngine extends EventEmitter {
       for (const rawId of Array.from(new Set([...watchedIds, ...userState.signalScope.symbolIds]))) {
         if (typeof rawId !== 'string' || !rawId.trim()) continue;
         if (rawId.startsWith('bq_broker_')) {
-          if (hasAccount) {
+          if (hasCreds) {
             const sym = normalizeSymbolCodeForSource('broker', rawId, rawId);
             if (sym) {
               nextBroker.set(`${uid}::${sym}`, { userId: uid, brokerSymbol: sym });
@@ -367,7 +363,7 @@ export class VpsMarketDataEngine extends EventEmitter {
 
       if (userState.activeChart?.symbolId) {
         if (userState.activeChart.source === 'broker' || userState.activeChart.symbolId.startsWith('bq_broker_')) {
-          if (hasAccount) {
+          if (hasCreds) {
             const sym = normalizeSymbolCodeForSource(
               'broker',
               userState.activeChart.symbolCode || userState.activeChart.symbolId,
@@ -382,7 +378,7 @@ export class VpsMarketDataEngine extends EventEmitter {
         }
       }
 
-      if (hasAccount || hasCreds) {
+      if (hasCreds) {
         for (const rec of userState.records) {
           if (rec.status === 'ordered' && rec.brokerSymbol) {
             const sym = normalizeSymbolCodeForSource('broker', rec.brokerSymbol, rec.brokerSymbol);
@@ -749,43 +745,25 @@ export class VpsMarketDataEngine extends EventEmitter {
     const loadPromise = (async () => {
       const fetchStartMs = Date.now();
       try {
-        let resolvedBrokerCode =
+        const resolvedBrokerCode =
           source === 'broker' && userId && this.brokerSymbolResolver
             ? this.brokerSymbolResolver(userId, cleanCode) || cleanCode
             : cleanCode;
-        let fetchedCandles =
+        const fetchedCandles =
           source === 'broker'
             ? await this.fetchBrokerBarsInternal(userId!, resolvedBrokerCode, gran, params.limit || 900)
             : await this.fetchTvBarsInternal(cleanCode, gran, params.limit || 2000);
-        if (source === 'broker' && userId && fetchedCandles.length === 0 && this.brokerSymbolResolver) {
-          const postRecoverBrokerCode = this.brokerSymbolResolver(userId, cleanCode) || cleanCode;
-          if (postRecoverBrokerCode && postRecoverBrokerCode !== resolvedBrokerCode) {
-            resolvedBrokerCode = postRecoverBrokerCode;
-            fetchedCandles = await this.fetchBrokerBarsInternal(
-              userId,
-              resolvedBrokerCode,
-              gran,
-              params.limit || 900
-            );
-          }
-        }
 
-        const cleanFetched = sanitizeCrossSymbolOutlierCandles(fetchedCandles, null, gran);
         const prev = this.seriesMap.get(seriesKey);
-        let merged = cleanFetched;
-        if (prev && prev.candles.length > 0 && cleanFetched.length > 0) {
-          const freshAnchor = getMedianClosePrice(cleanFetched.slice(-Math.min(cleanFetched.length, 60)));
-          // Keep only strictly older, price-consistent cached bars before cleanFetched[0]
-          const olderPrev = sanitizeCrossSymbolOutlierCandles(
-            prev.candles.filter((c) => c.time < cleanFetched[0].time),
-            freshAnchor,
-            gran
-          );
-          if (olderPrev.length > 0 && !hasRecentIntraSessionGap(olderPrev, gran)) {
-            merged = mergeCandleArrays(olderPrev, cleanFetched, gran);
+        let merged = fetchedCandles;
+        if (prev && prev.candles.length > 0 && fetchedCandles.length > 0) {
+          // Keep only strictly older cached bars before fetchedCandles[0] so stale bars never override fresh broker/TV OHLC
+          const olderPrev = prev.candles.filter((c) => c.time < fetchedCandles[0].time);
+          if (olderPrev.length > 0 && !hasRecentIntraSessionGap(prev.candles, gran)) {
+            merged = mergeCandleArrays(olderPrev, fetchedCandles, gran);
           }
-        } else if (cleanFetched.length === 0 && prev && prev.candles.length > 0) {
-          merged = sanitizeCrossSymbolOutlierCandles(prev.candles, null, gran);
+        } else if (fetchedCandles.length === 0 && prev && prev.candles.length > 0) {
+          merged = prev.candles;
         }
 
         const maxBars = getMaxBarsForTimeframe(gran);
@@ -988,21 +966,12 @@ export class VpsMarketDataEngine extends EventEmitter {
       }
 
       try {
-        const resolvedBrokerCode =
-          source === 'broker' && userId && this.brokerSymbolResolver
-            ? this.brokerSymbolResolver(userId, cleanCode) || cleanCode
-            : cleanCode;
         const olderBarsFetched =
           source === 'broker'
-            ? await this.fetchBrokerBarsInternal(userId!, resolvedBrokerCode, gran, 1000, upstreamBeforeEpoch)
+            ? await this.fetchBrokerBarsInternal(userId!, cleanCode, gran, 1000, upstreamBeforeEpoch)
             : await this.fetchTvBarsInternal(cleanCode, gran, 3000, upstreamBeforeEpoch);
 
-        const existingAnchor = getMedianClosePrice(existing.candles.slice(0, Math.min(existing.candles.length, 60)));
-        const strictlyOlder = sanitizeCrossSymbolOutlierCandles(
-          olderBarsFetched.filter((c) => c.time < upstreamBeforeEpoch),
-          existingAnchor,
-          gran
-        );
+        const strictlyOlder = olderBarsFetched.filter((c) => c.time < upstreamBeforeEpoch);
         if (strictlyOlder.length === 0) {
           this.exhaustedBeforeEpochMap.set(seriesKey, upstreamBeforeEpoch);
           const cachedOlder = existing.candles.filter((c) => c.time < beforeEpoch);
@@ -1096,51 +1065,20 @@ export class VpsMarketDataEngine extends EventEmitter {
     beforeEpoch?: number
   ): Promise<Candle[]> {
     if (!this.brokerSessionResolver) return [];
-    let sessionId = await this.brokerSessionResolver(userId);
-    if (!sessionId && this.brokerSessionRecoverer) {
-      sessionId = await this.brokerSessionRecoverer(userId).catch(() => null);
-    }
-    if (!sessionId) {
-      this.lastError = `Sesi MT belum tersedia untuk memuat candle ${brokerSymbol}`;
-      return [];
-    }
+    const sessionId = await this.brokerSessionResolver(userId);
+    if (!sessionId) return [];
 
-    const requestBars = async (sid: string, sym: string) => {
-      const resolvedSym = this.brokerSymbolResolver ? this.brokerSymbolResolver(userId, sym) || sym : sym;
-      const endQuery =
-        beforeEpoch && beforeEpoch > 0 ? `&end=${encodeURIComponent(String(Math.floor(beforeEpoch)))}` : '';
-      const urlStr = `http://127.0.0.1/api/journal/bars?sessionId=${encodeURIComponent(
-        sid
-      )}&symbol=${encodeURIComponent(resolvedSym)}&timeframe=${encodeURIComponent(
-        String(gran)
-      )}&count=${encodeURIComponent(String(count))}${endQuery}`;
-      const res = await handleJournalBars(new Request(urlStr, { method: 'GET' }), new URL(urlStr));
-      const json = (await res.json().catch(() => null)) as {
-        success?: boolean;
-        candles?: any[];
-        error?: string;
-      } | null;
-      return { res, json };
-    };
+    const endQuery =
+      beforeEpoch && beforeEpoch > 0 ? `&end=${encodeURIComponent(String(Math.floor(beforeEpoch)))}` : '';
+    const urlStr = `http://127.0.0.1/api/journal/bars?sessionId=${encodeURIComponent(
+      sessionId
+    )}&symbol=${encodeURIComponent(brokerSymbol)}&timeframe=${encodeURIComponent(
+      String(gran)
+    )}&count=${encodeURIComponent(String(count))}${endQuery}`;
 
-    let { res, json } = await requestBars(sessionId, brokerSymbol);
-    if (
-      (res.status === 401 || (!json?.success && /session|expired|not found|sesi/i.test(String(json?.error || '')))) &&
-      this.brokerSessionRecoverer
-    ) {
-      const recoveredId = await this.brokerSessionRecoverer(userId).catch(() => null);
-      if (recoveredId) {
-        sessionId = recoveredId;
-        ({ res, json } = await requestBars(sessionId, brokerSymbol));
-      }
-    }
-
-    if (!json?.success || !Array.isArray(json.candles)) {
-      if (json?.error) {
-        this.lastError = `Candle broker ${brokerSymbol}: ${json.error}`;
-      }
-      return [];
-    }
+    const res = await handleJournalBars(new Request(urlStr, { method: 'GET' }), new URL(urlStr));
+    const json = (await res.json().catch(() => null)) as { success?: boolean; candles?: any[] } | null;
+    if (!json?.success || !Array.isArray(json.candles)) return [];
 
     let cleaned: Candle[] = json.candles
       .map((c) => ({
@@ -1184,79 +1122,6 @@ export class VpsMarketDataEngine extends EventEmitter {
         this.hubConnection = null;
       }
 
-      const createNativeFetchHttpClient = () => {
-        class NativeFetchSignalRHttpClient extends signalR.HttpClient {
-          async send(request: signalR.HttpRequest): Promise<signalR.HttpResponse> {
-            if (request.abortSignal && request.abortSignal.aborted) {
-              throw new signalR.AbortError();
-            }
-            if (!request.method) throw new Error('No method defined.');
-            if (!request.url) throw new Error('No url defined.');
-
-            const controller = new AbortController();
-            let timeoutId: ReturnType<typeof setTimeout> | null = null;
-            let abortReason: Error | null = null;
-
-            const onExternalAbort = () => {
-              abortReason = new signalR.AbortError();
-              controller.abort();
-            };
-            if (request.abortSignal) {
-              request.abortSignal.onabort = onExternalAbort;
-            }
-            if (request.timeout) {
-              timeoutId = setTimeout(() => {
-                abortReason = new signalR.TimeoutError();
-                controller.abort();
-              }, request.timeout);
-            }
-
-            const headers: Record<string, string> = {
-              'X-Requested-With': 'XMLHttpRequest',
-              ...(request.headers || {}),
-            };
-            const body = request.content === '' ? undefined : request.content;
-            if (body) {
-              headers['Content-Type'] =
-                body instanceof ArrayBuffer
-                  ? 'application/octet-stream'
-                  : 'text/plain;charset=UTF-8';
-            }
-
-            try {
-              const res = await fetch(request.url, {
-                method: request.method,
-                headers,
-                body: body as BodyInit | undefined,
-                redirect: 'follow',
-                signal: controller.signal,
-              });
-              if (!res.ok) {
-                const errText = await res.text().catch(() => '');
-                throw new signalR.HttpError(errText || res.statusText, res.status);
-              }
-              const payload =
-                request.responseType === 'arraybuffer'
-                  ? await res.arrayBuffer()
-                  : await res.text();
-              return new signalR.HttpResponse(res.status, res.statusText, payload);
-            } catch (err) {
-              if (abortReason) throw abortReason;
-              throw err;
-            } finally {
-              if (timeoutId) clearTimeout(timeoutId);
-              if (request.abortSignal && request.abortSignal.onabort === onExternalAbort) {
-                request.abortSignal.onabort = null;
-              }
-            }
-          }
-          getCookieString(): string {
-            return '';
-          }
-        }
-        return new NativeFetchSignalRHttpClient();
-      };
-
       const connectWithSkipNeg = async (skipNegotiation: boolean) => {
         const conn = new signalR.HubConnectionBuilder()
           .withUrl('https://biquote.io/hubs/tick', {
@@ -1264,9 +1129,7 @@ export class VpsMarketDataEngine extends EventEmitter {
             transport: skipNegotiation
               ? signalR.HttpTransportType.WebSockets
               : signalR.HttpTransportType.WebSockets | signalR.HttpTransportType.LongPolling,
-            WebSocket: WsWebSocket,
-            httpClient: createNativeFetchHttpClient(),
-          } as signalR.IHttpConnectionOptions)
+          })
           .withAutomaticReconnect([0, 1000, 2500, 5000, 10000])
           .configureLogging(signalR.LogLevel.None)
           .build();
@@ -1281,7 +1144,6 @@ export class VpsMarketDataEngine extends EventEmitter {
 
         conn.onreconnected(async () => {
           this.signalRConnected = true;
-          this.lastError = null;
           this.signalRReconnectAttempt = 0;
           try {
             await conn.invoke('Subscribe', Array.from(this.watchedTvSymbols));
@@ -1290,18 +1152,14 @@ export class VpsMarketDataEngine extends EventEmitter {
           }
         });
 
-        conn.onclose((err?: Error) => {
+        conn.onclose(() => {
           this.signalRConnected = false;
-          if (err?.message) {
-            this.lastError = err.message;
-          }
           this.scheduleSignalRReconnect();
         });
 
         await conn.start();
         this.hubConnection = conn;
         this.signalRConnected = true;
-        this.lastError = null;
         this.signalRReconnectAttempt = 0;
         if (this.signalRReconnectTimer) {
           clearTimeout(this.signalRReconnectTimer);
@@ -1312,12 +1170,12 @@ export class VpsMarketDataEngine extends EventEmitter {
 
       try {
         await connectWithSkipNeg(true);
-      } catch (firstErr: any) {
+      } catch {
         try {
           await connectWithSkipNeg(false);
         } catch (err: any) {
           this.signalRConnected = false;
-          this.lastError = err?.message || firstErr?.message || 'Live feed fallback ke HTTP polling';
+          this.lastError = err?.message || 'Live feed fallback ke HTTP polling';
           this.scheduleSignalRReconnect();
         }
       }
@@ -1376,13 +1234,6 @@ export class VpsMarketDataEngine extends EventEmitter {
   }
 
   private applyTickToSeries(series: MarketSeriesState, price: number, tickEpoch: number) {
-    if (!Number.isFinite(price) || price <= 0) return;
-    if (series.candles.length > 0) {
-      const anchorClose = series.candles[series.candles.length - 1].close;
-      if (anchorClose > 0 && isPriceRatioOutlier(price, anchorClose, 2.5)) {
-        return;
-      }
-    }
     const now = Date.now();
     series.prevPrice = series.livePrice ?? price;
     series.livePrice = price;

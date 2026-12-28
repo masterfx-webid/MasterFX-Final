@@ -13,7 +13,7 @@ import {
 } from '../types';
 import { getPairCountryMapping } from './economicCalendarService';
 import { calculateOrderRequiredMargin, normalizeBacktestCurrency } from '../utils/marginMath';
-import { resolveBrokerPipUnitInfo } from '../utils/formatters';
+import { getSymbolPipInfo } from '../utils/formatters';
 
 /**
  * Institutional Broker HMR (Higher Margin Requirements) Rule Profiles.
@@ -734,16 +734,17 @@ export function evaluateBrokerHmrStatus(input: EvaluateBrokerHmrInput): BrokerHm
       typeof brokerSpread.digits === 'number' && Number.isFinite(brokerSpread.digits)
         ? Math.max(0, Math.min(8, Math.round(brokerSpread.digits)))
         : currentSymbol.decimals ?? 5;
-    const pipInfo = resolveBrokerPipUnitInfo(safeDigits, brokerSpread.brokerSymbol || symbolCode, {
-      point: brokerSpread.pointSize,
-      tickSize: currentSymbol.tickSize,
-      category: currentSymbol.category,
-      referencePrice: brokerSpread.bid > 0 ? brokerSpread.bid : currentSymbol.defaultPrice,
-    });
+    const refPx =
+      brokerSpread.bid > 0
+        ? brokerSpread.bid
+        : brokerSpread.ask > 0
+          ? brokerSpread.ask
+          : currentSymbol.defaultPrice;
+    const pipInfo = getSymbolPipInfo(safeDigits, symbolCode, currentSymbol.category, refPx);
     const spreadPrice =
       brokerSpread.spreadPrice > 0
         ? brokerSpread.spreadPrice
-        : brokerSpread.spreadPoints * pipInfo.pointSize;
+        : brokerSpread.spreadPoints * Math.pow(10, -safeDigits);
     const spreadPips = pipInfo.pipSize > 0 ? spreadPrice / pipInfo.pipSize : 0;
     const normalPips = resolveInstitutionalNormalSpreadPips(inst.kind, symbolCode);
     if (spreadPips >= normalPips * 2.5) {

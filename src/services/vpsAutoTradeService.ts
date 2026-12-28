@@ -3,16 +3,11 @@ import {
   AutoSignalItem,
   DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS,
   DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG,
-  ExecutionAuthorityState,
   EXPECTED_VPS_WORKER_BUILD_VERSION,
-  ReconciledPosition,
   SavedVpsProfile,
-  TicketMappingRecord,
-  VpsConnectionDiagnostics,
   VpsConnectionProfile,
   VpsHostNetworkInfo,
   VpsMtCredentialsPayload,
-  VpsSubsystemStatuses,
   VpsSyncPayload,
   VpsWorkerStatus,
 } from '../types';
@@ -46,10 +41,7 @@ async function fetchWithTimeout(
     });
   } catch (err: any) {
     if (err?.name === 'AbortError') {
-      const timeoutErr: any = new Error('Koneksi ke agen VPS timeout. Silakan coba lagi.');
-      timeoutErr.isTimeout = true;
-      timeoutErr.httpStatus = 408;
-      throw timeoutErr;
+      throw new Error('Koneksi ke agen VPS timeout. Silakan coba lagi.');
     }
     throw err;
   } finally {
@@ -94,9 +86,6 @@ class VpsAutoTradeService {
   private lastLocalMutationAtMs = 0;
   private lastSyncSignature = '';
   private lastAutoEnabledState: boolean | null = null;
-  private lastPushedSessionId = '';
-  private syncRetryFailures = 0;
-  private nextSyncRetryAtMs = 0;
   private error: string | null = null;
 
   private listeners: Set<VpsListener> = new Set();
@@ -109,16 +98,6 @@ class VpsAutoTradeService {
   private lastFallbackSignalsFetchAtMs = 0;
   private lastHttpSignalsAppliedAtMs = 0;
   private hasAttemptedTelemetryFetch = false;
-  private wsEmitTimer: number | null = null;
-  private lastWsEmitAtMs = 0;
-  private browserFailoverConsent = false;
-  private browserFailoverExpiresAtMs = 0;
-  private wasVpsConfiguredOrActive = false;
-  private awaitingPostReconnectReconcile = false;
-  private inflightRefreshPromise: Promise<void> | null = null;
-  private inflightReconcilePromise: Promise<boolean> | null = null;
-  private lastWsStatusAtMs = 0;
-  private lastHttpPollAtMs = 0;
 
   constructor() {
     this.loadSavedProfiles();
@@ -142,34 +121,15 @@ class VpsAutoTradeService {
       };
     });
     vpsStreamService.onVpsStatus((nextStatus) => {
-      this.lastWsStatusAtMs = Date.now();
-      this.reachableExternally = true;
       this.applyIncomingStatus(nextStatus, { fromWs: true });
       this.hasLoadedStatusOnce = true;
       this.isLoadingStatus = false;
-      this.scheduleWsEmit();
+      this.emit();
     });
     vpsStreamService.onConnectionChange((connected) => {
       if (connected) {
-        this.reachableExternally = true;
-        this.browserFailoverConsent = false;
-        this.browserFailoverExpiresAtMs = 0;
-        const needsMtReconcile = Boolean(
-          this.status?.mtConnected && !this.status?.executionAuthority?.reconciledAfterReconnect
-        );
-        if (needsMtReconcile || !this.hasLoadedStatusOnce) {
-          this.awaitingPostReconnectReconcile = needsMtReconcile;
-          void this.triggerUnifiedReconciliationNow().finally(() => {
-            this.awaitingPostReconnectReconcile = false;
-            this.emit();
-          });
-        } else {
-          this.awaitingPostReconnectReconcile = false;
-          void this.refreshStatus(true);
-        }
-        void journalService.fetchLiveState(true).catch(() => {});
-      } else if (this.profile || this.wasVpsConfiguredOrActive) {
-        this.emit();
+        // Hydrate from authoritative VPS state on WS connect/reconnect; never push stale browser state
+        void this.refreshStatus(true);
       }
     });
     vpsStreamService.onSignalsUpdate((evt) => {
@@ -182,7 +142,7 @@ class VpsAutoTradeService {
         );
         if (nextStatus.activeSignalCount !== this.status.activeSignalCount) {
           this.status = nextStatus;
-          this.scheduleWsEmit();
+          this.emit();
         }
       }
     });
@@ -308,10 +268,19 @@ class VpsAutoTradeService {
           (r) => !(r.status === 'skipped' && String(r.note || '').startsWith('[Filter Institusi]'))
         )
       : raw.records;
+    const cleanLogs = Array.isArray(raw.logs)
+      ? raw.logs.filter(
+          (l) =>
+            !(
+              String(l.message || '').includes('[Filter Institusi]') &&
+              String(l.message || '').includes('ditahan')
+            )
+        )
+      : raw.logs;
     return {
       ...raw,
       records: cleanRecords,
-      logs: raw.logs,
+      logs: cleanLogs,
       vpsProcessRunning: raw.vpsProcessRunning ?? Boolean(raw.ok),
       brokerConnectionStatus: raw.brokerConnectionStatus ?? mtStatus,
       mtSessionStatus: mtStatus,
@@ -342,16 +311,15 @@ class VpsAutoTradeService {
   }
 
   private computePayloadSignature(payload: VpsSyncPayload): string {
-    const { armedAtSec: _ignoredArmedAt, ...stableAutoCfg } =
-      payload.autoTradeConfig || ({} as VpsSyncPayload['autoTradeConfig']);
     return JSON.stringify({
-      a: stableAutoCfg,
+      a: payload.autoTradeConfig,
       s: payload.signalScope,
       sl: payload.slTpConfig,
       ind: payload.indicatorConfig,
       acc: payload.mtCredentials?.accountNumber,
       srv: payload.mtCredentials?.serverName,
       pw: Boolean(payload.mtCredentials?.password),
+      sess: payload.mtSessionId ?? payload.mtCredentials?.sessionId ?? null,
       exp: payload.expiresAtMs ?? null,
       cyc: payload.billingCycleDays ?? null,
     });
@@ -568,9 +536,6 @@ class VpsAutoTradeService {
     };
 
     this.status = reconciled;
-    if (reconciled.ok && (this.profile || reconciled.autoTradeEnabled)) {
-      this.wasVpsConfiguredOrActive = true;
-    }
 
     if (typeof window !== 'undefined' && this.profile) {
       const nextOsInstalled =
@@ -675,12 +640,8 @@ class VpsAutoTradeService {
           this.hydrateClientFromVpsStatus(baseReconciled, {
             allowDisableActiveIndicators: remoteIsStrictlyNewerSeq,
           });
-          const activeSid = journalService.getSession()?.sessionId || '';
-          const shouldPushInitialSession =
-            !baseReconciled.mtConnected &&
-            ((activeSid && activeSid !== this.lastPushedSessionId) ||
-              Boolean(journalService.getSavedCredentials()?.password && !this.lastPushedSessionId));
-          if (shouldPushInitialSession) {
+          const activeSid = journalService.getSession()?.sessionId;
+          if (!baseReconciled.mtConnected && (activeSid || journalService.getSavedCredentials()?.password)) {
             this.pendingUserConfigDirty = true;
             this.syncConfirmed = false;
             this.scheduleSyncToVps(80);
@@ -1173,286 +1134,9 @@ class VpsAutoTradeService {
     this.emit();
   }
 
-  public isVpsConfigured(): boolean {
-    return Boolean(this.profile) || this.wasVpsConfiguredOrActive;
-  }
-
-  public isVpsReachableAndLive(): boolean {
-    const wsConnected = vpsStreamService.isConnected();
-    const wsState = vpsStreamService.getConnectionState();
-    const diag = vpsStreamService.getDiagnosticsSnapshot();
-    const transientReconnecting = wsState === 'RECONNECTING' && diag.httpFailureCount < 3;
-    if (this.profile) {
-      return Boolean(this.status?.ok && (wsConnected || this.reachableExternally || transientReconnecting));
-    }
-    return Boolean(
-      this.status?.ok &&
-        this.status?.vpsProcessRunning &&
-        (wsConnected || this.reachableExternally || transientReconnecting)
-    );
-  }
-
-  public isBrowserFailoverActive(): boolean {
-    return (
-      this.browserFailoverConsent &&
-      this.browserFailoverExpiresAtMs > Date.now()
-    );
-  }
-
-  public isExecutionPausedByDisconnectedVps(): boolean {
-    if (!mtAutoTradeService.getSnapshot().config.enabled) {
-      return false;
-    }
-    const vpsConfigured = this.isVpsConfigured();
-    if (!vpsConfigured) {
-      return false;
-    }
-    if (this.isVpsReachableAndLive()) {
-      // VPS is live -> VPS is sole executor; browser auto-execution must stay paused
-      return false;
-    }
-    // VPS is configured but currently disconnected: NEVER auto-activate browser without explicit failover consent + lock
-    return !this.isBrowserFailoverActive();
-  }
-
-  public getExecutionAuthorityState(): ExecutionAuthorityState {
-    const session = journalService.getSession();
-    const accId =
-      String(session?.accountNumber || this.status?.mtAccountNumber || 'default').trim();
-    const plat =
-      session?.platform || (this.status?.mtPlatform === 'mt4' ? 'mt4' : 'mt5');
-    const lockKey = `${accId}:${plat}:auto_protection`;
-    const vpsConfigured = this.isVpsConfigured();
-    const vpsReachable = this.isVpsReachableAndLive();
-    const vpsConnectedToMt = Boolean(this.status?.mtConnected);
-    const failoverActive = !vpsReachable && this.isBrowserFailoverActive();
-
-    if (!vpsConfigured) {
-      return {
-        activeExecutor: 'browser',
-        executorSubState: 'browser',
-        vpsConfigured: false,
-        vpsConnected: false,
-        browserReadOnly: false,
-        failoverActive: false,
-        reconciledAfterReconnect: true,
-        lockKey,
-        lockOwnerId: `browser:${getOrCreateVpsUserId()}`,
-        fencingToken: 1,
-        heartbeatAtMs: Date.now(),
-        expiresAtMs: null,
-        reason: 'Mode Browser Langsung (tanpa VPS)',
-      };
-    }
-
-    if (vpsReachable && vpsConnectedToMt) {
-      const serverAuth = this.status?.executionAuthority;
-      const reconciled =
-        !this.awaitingPostReconnectReconcile &&
-        (serverAuth?.reconciledAfterReconnect ?? true);
-      return {
-        activeExecutor: 'vps',
-        executorSubState: reconciled ? 'live' : 'reconciling',
-        vpsConfigured: true,
-        vpsConnected: true,
-        browserReadOnly: true,
-        failoverActive: false,
-        reconciledAfterReconnect: reconciled,
-        lockKey: serverAuth?.lockKey || lockKey,
-        lockOwnerId: serverAuth?.lockOwnerId || `vps:${getOrCreateVpsUserId()}`,
-        fencingToken: serverAuth?.fencingToken || 1,
-        heartbeatAtMs: serverAuth?.heartbeatAtMs || Date.now(),
-        expiresAtMs: serverAuth?.expiresAtMs ?? null,
-        reason: reconciled
-          ? 'VPS 24/7 aktif sebagai eksekutor tunggal (browser mode baca)'
-          : 'Rekonsiliasi posisi pasca-reconnect sedang berjalan di VPS',
-      };
-    }
-
-    if (failoverActive) {
-      return {
-        activeExecutor: 'browser',
-        executorSubState: 'browser',
-        vpsConfigured: true,
-        vpsConnected: false,
-        browserReadOnly: false,
-        failoverActive: true,
-        reconciledAfterReconnect: true,
-        lockKey,
-        lockOwnerId: `browser_failover:${getOrCreateVpsUserId()}`,
-        fencingToken: Date.now(),
-        heartbeatAtMs: Date.now(),
-        expiresAtMs: this.browserFailoverExpiresAtMs,
-        reason: 'Failover Browser Manual aktif sementara VPS terputus',
-      };
-    }
-
-    const wsState = vpsStreamService.getConnectionState();
-    return {
-      activeExecutor: 'paused_disconnected',
-      executorSubState: wsState === 'RECONNECTING' ? 'reconnecting' : 'paused_disconnected',
-      vpsConfigured: true,
-      vpsConnected: false,
-      browserReadOnly: true,
-      failoverActive: false,
-      reconciledAfterReconnect: false,
-      lockKey,
-      lockOwnerId: this.status?.executionAuthority?.lockOwnerId || `vps:${getOrCreateVpsUserId()}`,
-      fencingToken: this.status?.executionAuthority?.fencingToken || 0,
-      heartbeatAtMs: this.status?.executionAuthority?.heartbeatAtMs || null,
-      expiresAtMs: null,
-      reason: !vpsReachable
-        ? 'VPS terputus — eksekusi otomatis dijeda agar tidak terjadi duplikasi'
-        : 'VPS terhubung namun sesi MT5 belum tersambung — menunggu rekonsiliasi',
-    };
-  }
-
-  public getConnectionDiagnostics(): VpsConnectionDiagnostics {
-    return vpsStreamService.getDiagnosticsSnapshot();
-  }
-
-  public getSubsystemsSnapshot(): VpsSubsystemStatuses {
-    const base = vpsStreamService.getSubsystemsSnapshot();
-    return {
-      ...base,
-      vpsServerAlive: Boolean(base.vpsServerAlive || this.isVpsReachableAndLive()),
-      vpsAgentActive: Boolean(base.vpsAgentActive || (this.status?.ok && this.status?.vpsProcessRunning !== false)),
-      mtConnected: Boolean(this.status?.mtConnected ?? base.mtConnected),
-      robotActive: Boolean(this.status?.autoTradeEnabled ?? base.robotActive),
-    };
-  }
-
-  public getReconciliationHints(): {
-    persistedPositions: ReconciledPosition[];
-    ticketAliases: TicketMappingRecord[];
-  } {
-    return {
-      persistedPositions: this.status?.reconciliation?.positions || [],
-      ticketAliases: this.status?.reconciliation?.ticketAliases || [],
-    };
-  }
-
-  public async triggerUnifiedReconciliationNow(): Promise<boolean> {
-    if (typeof window === 'undefined') return false;
-    if (this.inflightReconcilePromise) {
-      return this.inflightReconcilePromise;
-    }
-    const uid = getOrCreateVpsUserId();
-    const task = (async () => {
-      try {
-        const endpoint = this.profile
-          ? '/api/vps/execution-authority'
-          : '/api/vps/cloud/execution-authority';
-        const bodyPayload = this.profile
-          ? {
-              host: this.profile.host,
-              agentPort: this.profile.agentPort,
-              agentToken: this.profile.agentToken,
-              userId: uid,
-              action: 'reconcile',
-            }
-          : { userId: uid, action: 'reconcile' };
-        const res = await fetchWithTimeout(
-          endpoint,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(bodyPayload),
-          },
-          12_000
-        );
-        vpsStreamService.recordHttpResult({ httpStatus: res.status, ok: res.ok });
-        if (res.ok) {
-          await this.refreshStatus(true);
-          await journalService.fetchLiveState(true).catch(() => {});
-          return true;
-        }
-        return false;
-      } catch (err: any) {
-        vpsStreamService.recordHttpResult({
-          httpStatus: typeof err?.httpStatus === 'number' ? err.httpStatus : err?.isTimeout ? 408 : 0,
-          ok: false,
-          isTimeout: Boolean(err?.isTimeout),
-          reason: err?.message,
-        });
-        return false;
-      } finally {
-        if (this.inflightReconcilePromise === task) {
-          this.inflightReconcilePromise = null;
-        }
-      }
-    })();
-    this.inflightReconcilePromise = task;
-    return task;
-  }
-
-  public async requestManualBrowserFailover(): Promise<{ success: boolean; error?: string }> {
-    if (!journalService.getSession()) {
-      return {
-        success: false,
-        error: 'Hubungkan akun MT5 di browser terlebih dahulu sebelum mengaktifkan failover.',
-      };
-    }
-    this.browserFailoverConsent = true;
-    this.browserFailoverExpiresAtMs = Date.now() + 15 * 60_000;
-    this.emit();
-    this.emitNotice(
-      'Failover Browser Manual diaktifkan sementara (lock 15 menit)',
-      'neutral'
-    );
-    return { success: true };
-  }
-
-  public async releaseManualBrowserFailover(): Promise<void> {
-    this.browserFailoverConsent = false;
-    this.browserFailoverExpiresAtMs = 0;
-    this.emit();
-    const uid = getOrCreateVpsUserId();
-    try {
-      const endpoint = this.profile
-        ? '/api/vps/execution-authority'
-        : '/api/vps/cloud/execution-authority';
-      await fetchWithTimeout(
-        endpoint,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(
-            this.profile
-              ? {
-                  host: this.profile.host,
-                  agentPort: this.profile.agentPort,
-                  agentToken: this.profile.agentToken,
-                  userId: uid,
-                  action: 'release_failover',
-                  ownerId: `browser:${uid}`,
-                }
-              : {
-                  userId: uid,
-                  action: 'release_failover',
-                  ownerId: `browser:${uid}`,
-                }
-          ),
-        },
-        8000
-      ).catch(() => {});
-    } catch {
-      // ignore
-    }
-  }
-
   public isVpsActivelyHandlingAutoTrade(): boolean {
     if (!mtAutoTradeService.getSnapshot().config.enabled) {
       return false;
-    }
-    // If browser failover was explicitly activated by the user while VPS is offline, allow browser execution
-    if (this.isBrowserFailoverActive() && !this.isVpsReachableAndLive()) {
-      return false;
-    }
-    // Whenever VPS is configured (personal VPS or active Cloud VPS), VPS retains sole authority.
-    // When VPS disconnects, externalPauseGuard blocks silent browser activation instead of failing over automatically.
-    if (this.isVpsConfigured()) {
-      return true;
     }
     const wsConnected = vpsStreamService.isConnected();
     const recentlySynced =
@@ -1467,6 +1151,8 @@ class VpsAutoTradeService {
         this.status?.ok &&
         this.status?.mtConnected
     );
+    // Keep client strictly paused during brief WebSocket reconnects or config sync flaps
+    // whenever VPS is already armed or was confirmed active moments ago.
     if (this.isProvisioning || this.isSyncing || this.pendingUserConfigDirty) {
       if (this.reachableExternally || wsConnected || recentlySynced) {
         return true;
@@ -1476,12 +1162,24 @@ class VpsAutoTradeService {
       return true;
     }
     if (!vpsHealthy) {
+      // Grace window for transient MT reconnect on an armed VPS so browser never fires duplicate MFX_ orders
       if (this.status?.autoTradeEnabled && recentlySynced) {
         return true;
       }
       return false;
     }
     if (this.status?.autoTradeEnabled) {
+      const localHasEnabled = this.hasAnyEnabledIndicator(autoSignalService.getIndicatorConfig());
+      const remoteHasEnabled = this.hasAnyEnabledIndicator(this.status?.indicatorConfig);
+      // Only fall back to browser if remote has confirmed zero enabled strategies well after sync settled
+      if (
+        localHasEnabled &&
+        !remoteHasEnabled &&
+        this.hasHydratedFromVps &&
+        !recentlySynced
+      ) {
+        return false;
+      }
       return true;
     }
     const hasSavedMtCreds = Boolean(journalService.getSavedCredentials()?.password);
@@ -1493,38 +1191,6 @@ class VpsAutoTradeService {
       return true;
     }
     return false;
-  }
-
-  /**
-   * When VPS is configured and reachable (and worker >= EXPECTED_VPS_WORKER_BUILD_VERSION),
-   * VPS is the SOLE executor for protections; browser remains read-only.
-   * When VPS disconnects, browser remains paused (no silent failover without explicit lock).
-   */
-  public isVpsActivelyHandlingProtections(): boolean {
-    if (!mtAutoTradeService.getSnapshot().config.enabled) {
-      return false;
-    }
-    if (this.isBrowserFailoverActive() && !this.isVpsReachableAndLive()) {
-      return false;
-    }
-    if (this.isVpsConfigured()) {
-      if (!this.isVpsReachableAndLive()) {
-        // Blocked by externalPauseGuard anyway, report true so browser stays read-only
-        return true;
-      }
-      const workerVer = Number(this.status?.workerBuildVersion || 0);
-      if (Number.isFinite(workerVer) && workerVer >= EXPECTED_VPS_WORKER_BUILD_VERSION) {
-        return true;
-      }
-    }
-    if (!this.isVpsActivelyHandlingAutoTrade()) {
-      return false;
-    }
-    const workerVer = Number(this.status?.workerBuildVersion || 0);
-    if (!Number.isFinite(workerVer) || workerVer < EXPECTED_VPS_WORKER_BUILD_VERSION) {
-      return false;
-    }
-    return this.isStrategySyncedWithVps();
   }
 
   public isHttpSignalsAuthorityLive(): boolean {
@@ -1554,21 +1220,6 @@ class VpsAutoTradeService {
         // ignore
       }
     }
-  }
-
-  private scheduleWsEmit(minIntervalMs = 220) {
-    if (typeof window === 'undefined') {
-      this.emit();
-      return;
-    }
-    if (this.wsEmitTimer !== null) return;
-    const elapsed = Date.now() - this.lastWsEmitAtMs;
-    const delay = Math.max(40, minIntervalMs - elapsed);
-    this.wsEmitTimer = window.setTimeout(() => {
-      this.wsEmitTimer = null;
-      this.lastWsEmitAtMs = Date.now();
-      this.emit();
-    }, delay);
   }
 
   private emitNotice(message: string, tone: 'profit' | 'loss' | 'neutral') {
@@ -1603,9 +1254,8 @@ class VpsAutoTradeService {
   private buildSyncPayload(): VpsSyncPayload {
     const mtSnap = mtAutoTradeService.getSnapshot();
     const scope = mtAutoTradeService.getSignalScope();
-    const indicatorConfig = autoSignalService.getIndicatorConfig();
-    const slTpConfig = autoSignalService.getSlTpConfig();
-    const effectiveSymbolIds = collectStrategySymbolIds(indicatorConfig, {
+    const signalSnap = autoSignalService.getSnapshot();
+    const effectiveSymbolIds = collectStrategySymbolIds(signalSnap.indicatorConfig, {
       enabledOnly: true,
       fallbackSymbolIds: scope.symbolIds,
     });
@@ -1640,8 +1290,8 @@ class VpsAutoTradeService {
       userId: getOrCreateVpsUserId(),
       autoTradeConfig: mtSnap.config,
       signalScope: { symbolIds: effectiveSymbolIds },
-      slTpConfig,
-      indicatorConfig,
+      slTpConfig: signalSnap.slTpConfig,
+      indicatorConfig: signalSnap.indicatorConfig,
       mtCredentials,
       ...(session?.sessionId ? { mtSessionId: session.sessionId } : {}),
       expiresAtMs: this.profile?.expiresAtMs ?? null,
@@ -1654,15 +1304,6 @@ class VpsAutoTradeService {
   private attachReactiveSync() {
     mtAutoTradeService.setExternalAutoExecutorGuard(() =>
       this.isVpsActivelyHandlingAutoTrade()
-    );
-    mtAutoTradeService.setExternalProtectionExecutorGuard(() =>
-      this.isVpsActivelyHandlingProtections()
-    );
-    mtAutoTradeService.setExternalPauseGuard(() =>
-      this.isExecutionPausedByDisconnectedVps()
-    );
-    mtAutoTradeService.setExternalReconciliationHintsProvider(() =>
-      this.getReconciliationHints()
     );
 
     const initialPayload = this.buildSyncPayload();
@@ -1685,8 +1326,6 @@ class VpsAutoTradeService {
         this.lastAutoEnabledState !== Boolean(payload.autoTradeConfig.enabled);
       this.lastAutoEnabledState = Boolean(payload.autoTradeConfig.enabled);
       this.lastSyncSignature = sig;
-      this.syncRetryFailures = 0;
-      this.nextSyncRetryAtMs = 0;
       this.localMutationSeq += 1;
       this.lastLocalMutationAtMs = Date.now();
       const nextSeq = vpsStreamService.bumpClientConfigSeq();
@@ -1739,21 +1378,6 @@ class VpsAutoTradeService {
       }
     };
 
-    let reactiveCheckTimer: number | null = null;
-    const scheduleReactiveCheck = () => {
-      if (typeof window === 'undefined') {
-        reconcileLocalCount();
-        scheduleIfChanged(false);
-        return;
-      }
-      if (reactiveCheckTimer !== null) return;
-      reactiveCheckTimer = window.setTimeout(() => {
-        reactiveCheckTimer = null;
-        reconcileLocalCount();
-        scheduleIfChanged(false);
-      }, 300);
-    };
-
     mtAutoTradeService.subscribe(() => {
       reconcileLocalCount();
       scheduleIfChanged(false);
@@ -1763,10 +1387,11 @@ class VpsAutoTradeService {
       scheduleIfChanged(true);
     });
     autoSignalService.subscribe(() => {
-      scheduleReactiveCheck();
+      reconcileLocalCount();
+      scheduleIfChanged(false);
     });
     journalService.subscribeState(() => {
-      scheduleReactiveCheck();
+      scheduleIfChanged(false);
     });
     attaching = false;
   }
@@ -1842,25 +1467,9 @@ class VpsAutoTradeService {
     }
     this.pollTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      if (
-        this.pendingUserConfigDirty &&
-        !this.isSyncing &&
-        !this.inflightSyncPromise &&
-        Date.now() >= this.nextSyncRetryAtMs
-      ) {
+      if (this.pendingUserConfigDirty && !this.isSyncing && !this.inflightSyncPromise) {
         void this.syncToVps();
       }
-      const nowMs = Date.now();
-      const wsHealthyAndFresh =
-        vpsStreamService.getConnectionState() === 'CONNECTED' &&
-        nowMs - this.lastWsStatusAtMs < 30_000 &&
-        this.hasLoadedStatusOnce;
-      // Avoid polling storms while healthy WebSocket is actively pushing status; backup HTTP poll every 30s
-      if (wsHealthyAndFresh && nowMs - this.lastHttpPollAtMs < 30_000) {
-        return;
-      }
-      this.lastHttpPollAtMs = nowMs;
       void this.refreshStatus(true);
     }, 12_000);
   }
@@ -2249,21 +1858,12 @@ class VpsAutoTradeService {
         const sentSignature = this.computePayloadSignature(payload);
         const verifyRemoteSyncAccepted = (syncedStatus: VpsWorkerStatus): boolean => {
           const strategyAccepted = this.doesRemoteStrategyMatchLocal(syncedStatus);
-          if (strategyAccepted) {
-            this.syncRetryFailures = 0;
-            this.nextSyncRetryAtMs = 0;
-            return true;
-          }
+          if (strategyAccepted) return true;
           const workerOutdated =
             !syncedStatus.workerBuildVersion ||
             syncedStatus.workerBuildVersion < EXPECTED_VPS_WORKER_BUILD_VERSION;
-          this.syncRetryFailures = Math.min(this.syncRetryFailures + 1, 6);
-          const backoffMs = workerOutdated
-            ? 5 * 60_000
-            : Math.min(120_000, 30_000 * Math.pow(2, Math.max(0, this.syncRetryFailures - 1)));
-          this.nextSyncRetryAtMs = Date.now() + backoffMs;
           this.syncConfirmed = false;
-          this.pendingUserConfigDirty = !workerOutdated;
+          this.pendingUserConfigDirty = true;
           this.error = workerOutdated
             ? 'Worker VPS perlu diperbarui agar sinkronisasi strategi aktif penuh. Buka Kelola Server lalu hubungkan ulang SSH.'
             : 'Strategi VPS belum cocok dengan pengaturan lokal. Coba tekan Sinkron sekali lagi.';
@@ -2288,7 +1888,7 @@ class VpsAutoTradeService {
             if (accepted && currentSignature === sentSignature && this.localMutationSeq === startMutationSeq) {
               this.pendingUserConfigDirty = false;
               this.confirmedMutationSeq = startMutationSeq;
-            } else if (accepted) {
+            } else {
               this.pendingUserConfigDirty = true;
               resyncNeeded = true;
             }
@@ -2296,9 +1896,6 @@ class VpsAutoTradeService {
             this.lastSyncedAtMs = Date.now();
             this.lastKnownVpsConfigUpdatedAtMs = Number(syncedStatus.configUpdatedAtMs || Date.now());
             this.lastSyncSignature = sentSignature;
-            if (payload.mtSessionId) {
-              this.lastPushedSessionId = payload.mtSessionId;
-            }
             vpsStreamService.clearPendingSyncPush();
             this.applyIncomingStatus(syncedStatus);
             if (accepted) {
@@ -2341,7 +1938,7 @@ class VpsAutoTradeService {
             if (accepted && currentSignature === sentSignature && this.localMutationSeq === startMutationSeq) {
               this.pendingUserConfigDirty = false;
               this.confirmedMutationSeq = startMutationSeq;
-            } else if (accepted) {
+            } else {
               this.pendingUserConfigDirty = true;
               resyncNeeded = true;
             }
@@ -2349,9 +1946,6 @@ class VpsAutoTradeService {
             this.lastSyncedAtMs = Date.now();
             this.lastKnownVpsConfigUpdatedAtMs = Number(syncedStatus.configUpdatedAtMs || Date.now());
             this.lastSyncSignature = sentSignature;
-            if (payload.mtSessionId) {
-              this.lastPushedSessionId = payload.mtSessionId;
-            }
             vpsStreamService.clearPendingSyncPush();
             this.applyIncomingStatus(syncedStatus);
             this.reachableExternally = true;
@@ -2413,8 +2007,8 @@ class VpsAutoTradeService {
 
     this.inflightSyncPromise = run;
     const ok = await run;
-    if (ok && this.pendingUserConfigDirty && Date.now() >= this.nextSyncRetryAtMs) {
-      this.scheduleSyncToVps(450);
+    if (ok && this.pendingUserConfigDirty) {
+      return this.syncToVps();
     }
     return ok;
   }
@@ -2457,129 +2051,87 @@ class VpsAutoTradeService {
   }
 
   public async refreshStatus(silent = false): Promise<void> {
-    if (this.inflightRefreshPromise) {
-      return this.inflightRefreshPromise;
+    const needsInitialStatus = !this.hasLoadedStatusOnce || !this.status;
+    const needsInitialTelemetry = Boolean(
+      this.profile && !this.status?.systemTelemetry && !this.hasAttemptedTelemetryFetch
+    );
+    if (!silent || needsInitialStatus || needsInitialTelemetry) {
+      this.isLoadingStatus = true;
+      this.emit();
     }
-
-    const task = (async () => {
-      const needsInitialStatus = !this.hasLoadedStatusOnce || !this.status;
-      const needsInitialTelemetry = Boolean(
-        this.profile && !this.status?.systemTelemetry && !this.hasAttemptedTelemetryFetch
-      );
-      if (!silent || needsInitialStatus || needsInitialTelemetry) {
-        this.isLoadingStatus = true;
-        this.emit();
-      }
-      try {
-        if (!this.profile) {
-          const res = await fetchWithTimeout(
-            `/api/vps/cloud/status?userId=${encodeURIComponent(getOrCreateVpsUserId())}`,
-            { method: 'GET' },
-            VPS_HTTP_TIMEOUT_MS
-          );
-          const data = await res.json().catch(() => ({}));
-          const httpOutcome = vpsStreamService.recordHttpResult({
-            httpStatus: res.status,
-            ok: res.ok && Boolean(data?.success),
-            reason: data?.error,
-          });
-          if (res.ok && data?.success && data?.status) {
-            this.applyIncomingStatus(data.status as VpsWorkerStatus);
-            this.reachableExternally = true;
-            this.error = null;
-          } else if (httpOutcome.shouldMarkUnreachable) {
-            this.reachableExternally = false;
-          }
-          return;
-        }
-
-        this.hasAttemptedTelemetryFetch = true;
+    try {
+      if (!this.profile) {
         const res = await fetchWithTimeout(
-          '/api/vps/status',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              host: this.profile.host,
-              agentPort: this.profile.agentPort,
-              agentToken: this.profile.agentToken,
-              userId: getOrCreateVpsUserId(),
-            }),
-          },
+          `/api/vps/cloud/status?userId=${encodeURIComponent(getOrCreateVpsUserId())}`,
+          { method: 'GET' },
           VPS_HTTP_TIMEOUT_MS
         );
         const data = await res.json().catch(() => ({}));
-        const httpOutcome = vpsStreamService.recordHttpResult({
-          httpStatus: res.status,
-          ok: res.ok && Boolean(data?.success),
-          reason: data?.error,
-        });
         if (res.ok && data?.success && data?.status) {
-          const remoteStatus = data.status as VpsWorkerStatus;
-          this.applyIncomingStatus(remoteStatus);
-          this.reachableExternally = true;
+          this.applyIncomingStatus(data.status as VpsWorkerStatus);
           this.error = null;
-          if (
-            this.profile &&
-            this.profile.expiresAtMs == null &&
-            typeof remoteStatus.expiresAtMs === 'number' &&
-            Number.isFinite(remoteStatus.expiresAtMs) &&
-            remoteStatus.expiresAtMs > 0
-          ) {
-            this.profile = {
-              ...this.profile,
-              expiresAtMs: Math.round(remoteStatus.expiresAtMs),
-            };
-            this.saveProfile();
-          }
-          if (this.profile) {
-            this.upsertSavedProfile(this.profile, {
-              mtAccountNumber: remoteStatus.mtAccountNumber,
-              reachableExternally: true,
-            });
-          }
-        } else {
-          if (httpOutcome.shouldMarkUnreachable) {
-            this.reachableExternally = false;
-          }
-          if (
-            !silent &&
-            httpOutcome.shouldMarkUnreachable &&
-            !(vpsStreamService.isConnected() && vpsStreamService.getMode() === 'remote-vps' && this.status?.ok)
-          ) {
-            this.error = data?.error || 'Gagal memuat status VPS.';
-          }
         }
-      } catch (err: any) {
-        const httpOutcome = vpsStreamService.recordHttpResult({
-          httpStatus: typeof err?.httpStatus === 'number' ? err.httpStatus : err?.isTimeout ? 408 : 0,
-          ok: false,
-          isTimeout: Boolean(err?.isTimeout),
-          reason: err?.message,
-        });
-        if (httpOutcome.shouldMarkUnreachable) {
-          this.reachableExternally = false;
-        }
-        // Never set DISCONNECTED / show alarming error on a single transient HTTP timeout
-        if (
-          !silent &&
-          httpOutcome.shouldMarkUnreachable &&
-          !(vpsStreamService.isConnected() && vpsStreamService.getMode() === 'remote-vps' && this.status?.ok)
-        ) {
-          this.error = err?.message || 'Gagal menghubungi VPS.';
-        }
-      } finally {
-        this.hasLoadedStatusOnce = true;
-        this.isLoadingStatus = false;
-        if (this.inflightRefreshPromise === task) {
-          this.inflightRefreshPromise = null;
-        }
-        this.emit();
+        return;
       }
-    })();
 
-    this.inflightRefreshPromise = task;
-    return task;
+      this.hasAttemptedTelemetryFetch = true;
+      const res = await fetchWithTimeout(
+        '/api/vps/status',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            host: this.profile.host,
+            agentPort: this.profile.agentPort,
+            agentToken: this.profile.agentToken,
+            userId: getOrCreateVpsUserId(),
+          }),
+        },
+        VPS_HTTP_TIMEOUT_MS
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && data?.status) {
+        const remoteStatus = data.status as VpsWorkerStatus;
+        this.applyIncomingStatus(remoteStatus);
+        this.reachableExternally = true;
+        this.error = null;
+        if (
+          this.profile &&
+          this.profile.expiresAtMs == null &&
+          typeof remoteStatus.expiresAtMs === 'number' &&
+          Number.isFinite(remoteStatus.expiresAtMs) &&
+          remoteStatus.expiresAtMs > 0
+        ) {
+          this.profile = {
+            ...this.profile,
+            expiresAtMs: Math.round(remoteStatus.expiresAtMs),
+          };
+          this.saveProfile();
+        }
+        if (this.profile) {
+          this.upsertSavedProfile(this.profile, {
+            mtAccountNumber: remoteStatus.mtAccountNumber,
+            reachableExternally: true,
+          });
+        }
+      } else if (
+        !silent &&
+        !(vpsStreamService.isConnected() && vpsStreamService.getMode() === 'remote-vps' && this.status?.ok)
+      ) {
+        this.error = data?.error || 'Gagal memuat status VPS.';
+      }
+    } catch (err: any) {
+      if (
+        !silent &&
+        !(vpsStreamService.isConnected() && vpsStreamService.getMode() === 'remote-vps' && this.status?.ok)
+      ) {
+        this.error = err?.message || 'Gagal menghubungi VPS.';
+      }
+    } finally {
+      this.hasLoadedStatusOnce = true;
+      this.isLoadingStatus = false;
+      this.emit();
+    }
   }
 
   public async setVpsSchedule(params: {
@@ -2736,9 +2288,6 @@ class VpsAutoTradeService {
     this.syncConfirmed = false;
     this.pendingUserConfigDirty = false;
     this.lastKnownVpsConfigUpdatedAtMs = 0;
-    this.wasVpsConfiguredOrActive = false;
-    this.browserFailoverConsent = false;
-    this.browserFailoverExpiresAtMs = 0;
     this.saveProfile();
     vpsStreamService.notifyRemoteProfileChanged(null);
     this.emit();

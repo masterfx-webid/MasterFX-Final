@@ -2,12 +2,6 @@ import React, { useId, useMemo, useRef, useState } from 'react';
 import { AutoSignalItem, AutoSignalStats } from '../types';
 import { BarChart2, RotateCcw, TrendingDown, TrendingUp } from 'lucide-react';
 import { SignalGrowthChartSkeleton, SkeletonLine } from './SkeletonLoader';
-import {
-  deriveBrokerPipSize,
-  getBrokerUnitInfo,
-  getUnitDisplayLabels,
-  rescalePipsBetweenUnits,
-} from '../utils/brokerUnitMath';
 
 export type HistoryOutcomeFilter = 'all' | 'profit' | 'loss';
 
@@ -20,7 +14,6 @@ export interface SignalGrowthChartCardProps {
   outcomeFilter: HistoryOutcomeFilter;
   onChangeOutcomeFilter: (next: HistoryOutcomeFilter) => void;
   onOpenSignalOnChart?: (signal: AutoSignalItem) => void;
-  unitLabel?: 'pips' | 'pts';
 }
 
 interface GrowthPoint {
@@ -161,34 +154,12 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
     outcomeFilter,
     onChangeOutcomeFilter,
     onOpenSignalOnChart,
-    unitLabel,
   }) => {
     const uid = useId().replace(/:/g, '');
     const chartBoxRef = useRef<HTMLDivElement | null>(null);
     const isTouchingRef = useRef<boolean>(false);
     const lastScrubIdxRef = useRef<number | null>(null);
     const [scrubIndex, setScrubIndex] = useState<number | null>(null);
-
-    const unitLabels = useMemo(() => {
-      if (unitLabel) return getUnitDisplayLabels(unitLabel);
-      const uniqueCodes = Array.from(
-        new Set<string>((signals || []).map((s) => s.symbolCode).filter((c): c is string => Boolean(c)))
-      );
-      if (uniqueCodes.length === 1) {
-        const sample = signals[0];
-        return getUnitDisplayLabels(
-          getBrokerUnitInfo({
-            symbol: sample.symbolCode,
-            decimals: sample.decimals,
-            referencePrice: sample.entryPrice,
-          }).pipLabel
-        );
-      }
-      const allPts =
-        uniqueCodes.length > 0 &&
-        uniqueCodes.every((code) => getBrokerUnitInfo({ symbol: code }).pipLabel === 'pts');
-      return getUnitDisplayLabels(allPts ? 'pts' : 'pips');
-    }, [unitLabel, signals]);
 
     const growthModel = useMemo(() => {
       if (!signals || signals.length === 0) {
@@ -234,16 +205,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
 
       for (let i = 0; i < chronological.length; i++) {
         const sig = chronological[i];
-        const currentPipSize = deriveBrokerPipSize(
-          sig.decimals,
-          undefined,
-          undefined,
-          sig.symbolCode,
-          undefined,
-          sig.entryPrice
-        );
-        const rawDelta = Number.isFinite(sig.resultPips) ? sig.resultPips : 0;
-        const delta = rescalePipsBetweenUnits(rawDelta, sig.pipSize, currentPipSize);
+        const delta = Number.isFinite(sig.resultPips) ? sig.resultPips : 0;
         runningSum = Number((runningSum + delta).toFixed(2));
         if (runningSum > peak) peak = runningSum;
         const dd = peak - runningSum;
@@ -454,7 +416,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                 ) : (
                   <TrendingDown className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>{formatSignedPips(displayPips, 1)} {unitLabels.lower}</span>
+                <span>{formatSignedPips(displayPips, 1)} pips</span>
               </div>
             )}
             <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums whitespace-nowrap shrink-0 text-right">
@@ -503,7 +465,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
                   </>
                 ) : (
                   <span className="font-semibold text-[#737373] dark:text-[#8a8a8a] truncate">
-                    Titik Awal Periode · 0,0 {unitLabels.lower}
+                    Titik Awal Periode · 0,0 pips
                   </span>
                 )}
               </div>
@@ -536,7 +498,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
           ) : (
             <>
               <span className="text-[10px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] truncate">
-                Grafik Pertumbuhan {unitLabels.title}
+                Grafik Pertumbuhan Pips
               </span>
               <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] shrink-0">
                 Sentuh &amp; geser kurva
@@ -562,7 +524,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
               preserveAspectRatio="none"
               className="w-full h-full overflow-visible block"
               role="img"
-              aria-label={`Grafik pertumbuhan ${formatSignedPips(stats.netPips, 1)} ${unitLabels.lower}`}
+              aria-label={`Grafik pertumbuhan ${formatSignedPips(stats.netPips, 1)} pips`}
             >
               <defs>
                 <linearGradient
@@ -751,12 +713,12 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
           )}
         </div>
 
-        {/* Symmetrical 4-Column Compact Metrics Strip (PIPS/PTS · TP · SL · WIN RATE) */}
+        {/* Symmetrical 4-Column Compact Metrics Strip (PIPS · TP · SL · WIN RATE) */}
         <div
-          aria-label={`Ringkasan ${unitLabels.title}, TP, SL, dan Win Rate`}
+          aria-label="Ringkasan Pips, TP, SL, dan Win Rate"
           className="grid grid-cols-4 divide-x divide-[#f0f0f0] dark:divide-[#2a2e39] border-t border-[#f0f0f0] dark:border-[#2a2e39]"
         >
-          {/* Col 1: Net Pips/Pts */}
+          {/* Col 1: Net Pips */}
           <button
             type="button"
             id="btn_recap_metric_all"
@@ -768,7 +730,7 @@ export const SignalGrowthChartCard: React.FC<SignalGrowthChartCardProps> = React
             }`}
           >
             <span className="text-[9px] font-mono-num font-bold tracking-[0.08em] uppercase text-[#737373] dark:text-[#8a8a8a] leading-none whitespace-nowrap">
-              {unitLabels.upper}
+              PIPS
             </span>
             <span
               className={`mt-1 text-[13px] sm:text-[14px] font-mono-num font-black tabular-nums leading-none whitespace-nowrap ${

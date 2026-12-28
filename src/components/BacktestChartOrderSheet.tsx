@@ -16,7 +16,6 @@ import { formatPrice } from '../utils/formatters';
 import { PairIcon } from './PairIcon';
 import { ChartOrderDraft } from './BacktestChartOrderOverlay';
 import { BacktestOffsetUnitSelect } from './BacktestOffsetUnitSelect';
-import { getBrokerUnitInfo } from '../utils/brokerUnitMath';
 import { BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 
 interface BacktestChartOrderSheetProps {
@@ -813,15 +812,13 @@ export const BacktestChartOrderSheet: React.FC<BacktestChartOrderSheetProps> = (
                         onChange={(unit) => handleUnitChange(unit, true)}
                         isDarkTheme={isDarkTheme}
                         ariaLabel="Satuan batas untung"
-                        pipUnitLabel={getBrokerUnitInfo({ symbol: order.symbolCode, decimals: order.decimals, category: symbolInfo?.category, referencePrice: order.entryPrice }).pipLabel}
                       />
                     </div>
                   </div>
                   {draft.takeProfit !== null && tpPnl !== null && (
                     <div className={`text-[11px] font-mono-num tabular-nums ${textMuted}`}>
                       {formatCurrencyWithCode(tpPnl, currency, { signed: true })} |{' '}
-                      {(tpBalancePct ?? 0).toFixed(2)} % | {tpPips}{' '}
-                      {getBrokerUnitInfo({ symbol: order.symbolCode, decimals: order.decimals, category: symbolInfo?.category, referencePrice: order.entryPrice }).pipLabel}
+                      {(tpBalancePct ?? 0).toFixed(2)} % | {tpPips} pip
                       {tpUnit !== 'price' && (
                         <span className="ml-1.5 text-[#089981]">
                           ({formatPrice(draft.takeProfit, order.decimals)})
@@ -880,15 +877,13 @@ export const BacktestChartOrderSheet: React.FC<BacktestChartOrderSheetProps> = (
                         onChange={(unit) => handleUnitChange(unit, false)}
                         isDarkTheme={isDarkTheme}
                         ariaLabel="Satuan batas rugi"
-                        pipUnitLabel={getBrokerUnitInfo({ symbol: order.symbolCode, decimals: order.decimals, category: symbolInfo?.category, referencePrice: order.entryPrice }).pipLabel}
                       />
                     </div>
                   </div>
                   {draft.stopLoss !== null && slPnl !== null && (
                     <div className={`text-[11px] font-mono-num tabular-nums ${textMuted}`}>
                       {formatCurrencyWithCode(slPnl, currency, { signed: true })} |{' '}
-                      {(slBalancePct ?? 0).toFixed(2)} % | {slPips}{' '}
-                      {getBrokerUnitInfo({ symbol: order.symbolCode, decimals: order.decimals, category: symbolInfo?.category, referencePrice: order.entryPrice }).pipLabel}
+                      {(slBalancePct ?? 0).toFixed(2)} % | {slPips} pip
                       {slUnit !== 'price' && (
                         <span className="ml-1.5 text-[#f23645]">
                           ({formatPrice(draft.stopLoss, order.decimals)})

@@ -61,12 +61,6 @@ import {
   normalizeIndicatorSettings,
 } from '../services/autoSignalEngine';
 import {
-  deriveBrokerPipSize,
-  getBrokerUnitInfo,
-  getUnitDisplayLabels,
-  rescalePipsBetweenUnits,
-} from '../utils/brokerUnitMath';
-import {
   isBrokerTradeConsistentWithSignal,
   isRecordScopedToSignalAndAccount,
   matchesBotOrderComment,
@@ -74,7 +68,7 @@ import {
 } from '../services/botOrderMatcher';
 import { getInstitutionalSpreadBaseline } from '../services/institutionalRobotGuard';
 import {
-  buildBasketInputsFromReconciledPositions,
+  BasketTradeInput,
   evaluateBasketTakeProfit,
   formatBasketTargetLabel,
   formatBasketValue,
@@ -82,11 +76,6 @@ import {
   getBasketPresetsForMode,
   getDefaultBasketTarget,
 } from '../services/basketTakeProfit';
-import { useUnifiedTradingState } from '../services/unifiedReconciliationClient';
-import {
-  SyncDiagnosticsPanel,
-  UnifiedPositionCategoriesBar,
-} from './SyncDiagnosticsCard';
 import { marketPriceService, MarketTicker } from '../services/marketPriceService';
 import { idleScheduler } from '../utils/idleScheduler';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
@@ -305,28 +294,6 @@ function getStatusPillDisplay(sig: AutoSignalItem): {
         toneClass: 'fintech-badge-green',
       };
     }
-    if (sig.closedReason === 'basket_tp' || sig.closedReason === 'news_filter' || sig.closedReason === 'opposite_signal' || sig.closedReason === 'broker_close' || sig.closedReason === 'manual_close') {
-      const reasonShort =
-        sig.closedReason === 'basket_tp'
-          ? 'BASKET'
-          : sig.closedReason === 'news_filter'
-            ? 'NEWS'
-            : sig.closedReason === 'opposite_signal'
-              ? 'OPP'
-              : sig.closedReason === 'broker_close'
-                ? 'BRK'
-                : 'CLS';
-      return {
-        label: isSingleTp ? `${reasonShort} (${pipsText})` : `${sig.status} · ${reasonShort} (${pipsText})`,
-        toneClass: sig.resultPips >= 0 ? 'fintech-badge-green' : 'fintech-badge-red',
-      };
-    }
-    if ((sig.isClosed || sig.slHitAfterTp) && sig.resultPips < 0 && !sig.beTriggered) {
-      return {
-        label: isSingleTp ? `SL (${pipsText})` : `${sig.status} · SL (${pipsText})`,
-        toneClass: 'fintech-badge-red',
-      };
-    }
     return {
       label: isSingleTp ? `HIT (${pipsText})` : `${sig.status} HIT (${pipsText})`,
       toneClass:
@@ -354,18 +321,8 @@ function getStatusPillDisplay(sig: AutoSignalItem): {
     }
     if (sig.isClosed) {
       const pipsText = formatSignedPips(sig.resultPips, 1);
-      const reasonTag =
-        sig.closedReason === 'basket_tp'
-          ? 'BASKET TP'
-          : sig.closedReason === 'news_filter'
-            ? 'NEWS CLOSE'
-            : sig.closedReason === 'opposite_signal'
-              ? 'OPP CLOSE'
-              : sig.closedReason === 'broker_close'
-                ? 'BROKER CLOSE'
-                : 'CLOSED';
       return {
-        label: `${reasonTag} (${pipsText})`,
+        label: `CLOSED (${pipsText})`,
         toneClass: sig.resultPips >= 0 ? 'fintech-badge-green' : 'fintech-badge-red',
       };
     }
@@ -401,7 +358,7 @@ function formatReasonDescription(reason: string): string {
     .trim();
 }
 
-const TAPERED_ORBITAL_SEGMENTS = 18;
+const TAPERED_ORBITAL_SEGMENTS = 26;
 const TAPERED_ORBITAL_ARC_RAD = Math.PI * 1.55; // ~279deg graceful comet tail
 
 function buildTaperedOrbitalSlices(
@@ -605,7 +562,7 @@ const HeroSignalWatermark: React.FC<{ side: 'BUY' | 'SELL' }> = React.memo(({ si
   );
 });
 
-export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
+export const SignalsView: React.FC<SignalsViewProps> = ({
   isActive,
   currentSymbol,
   availableSymbols,
@@ -653,7 +610,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   const [vpsSnapshot, setVpsSnapshot] = useState<VpsServiceSnapshot>(() =>
     vpsAutoTradeService.getSnapshot()
   );
-  const unifiedState = useUnifiedTradingState();
   const [mtManualBusyId, setMtManualBusyId] = useState<string | null>(null);
   const [heroTickerPrice, setHeroTickerPrice] = useState<number | null>(null);
   const [mtQuoteTickSeq, setMtQuoteTickSeq] = useState(0);
@@ -868,9 +824,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     if (!isActive) return;
     setSnapshot(autoSignalService.getSnapshot());
     const unsubSignals = autoSignalService.subscribe((next) => {
-      React.startTransition(() => {
-        setSnapshot(next);
-      });
+      setSnapshot(next);
     });
     return () => {
       unsubSignals();
@@ -882,15 +836,9 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   const screenRef = useRef<SignalPageScreen>(screen);
   screenRef.current = screen;
 
-  const hiddenDirtyStoresRef = useRef<{ mt: boolean; auto: boolean; vps: boolean }>({
-    mt: false,
-    auto: false,
-    vps: false,
-  });
-
-  const syncMtNow = React.useCallback(() => {
-    const nextSession = journalService.getSession();
-    React.startTransition(() => {
+  useEffect(() => {
+    const syncMt = () => {
+      const nextSession = journalService.getSession();
       setMtSession(nextSession);
       setMtSummary(journalService.getLatestSummary());
       setMtOpenTrades(journalService.getLatestOpenTrades());
@@ -905,39 +853,8 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       setBrokerRawSymbols(journalService.getBrokerSymbols());
       setMtLoadingState(journalService.getLoadingState(nextSession?.accountNumber));
       setJournalTradingMode(journalService.getTradingMode());
-    });
-  }, []);
-
-  // Flush any store updates that occurred while Robot tab was hidden
-  useEffect(() => {
-    if (!isActive) return;
-    if (hiddenDirtyStoresRef.current.mt) {
-      hiddenDirtyStoresRef.current.mt = false;
-      syncMtNow();
-    }
-    if (hiddenDirtyStoresRef.current.auto) {
-      hiddenDirtyStoresRef.current.auto = false;
-      React.startTransition(() => {
-        setMtSnapshot(mtAutoTradeService.getSnapshot());
-      });
-    }
-    if (hiddenDirtyStoresRef.current.vps) {
-      hiddenDirtyStoresRef.current.vps = false;
-      React.startTransition(() => {
-        setVpsSnapshot(vpsAutoTradeService.getSnapshot());
-      });
-    }
-  }, [isActive, syncMtNow]);
-
-  useEffect(() => {
-    const syncMt = () => {
-      if (!isActiveRef.current) {
-        hiddenDirtyStoresRef.current.mt = true;
-        return;
-      }
-      syncMtNow();
     };
-    syncMtNow();
+    syncMt();
     const unsubJournal = journalService.subscribeState(syncMt);
     let quoteFlushTimer: number | null = null;
     let lastQuoteFlushMs = 0;
@@ -980,22 +897,10 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       }
     });
     const unsubAuto = mtAutoTradeService.subscribe((next) => {
-      if (!isActiveRef.current) {
-        hiddenDirtyStoresRef.current.auto = true;
-        return;
-      }
-      React.startTransition(() => {
-        setMtSnapshot(next);
-      });
+      setMtSnapshot(next);
     });
     const unsubVps = vpsAutoTradeService.subscribe((next) => {
-      if (!isActiveRef.current) {
-        hiddenDirtyStoresRef.current.vps = true;
-        return;
-      }
-      React.startTransition(() => {
-        setVpsSnapshot(next);
-      });
+      setVpsSnapshot(next);
     });
     return () => {
       unsubJournal();
@@ -1004,7 +909,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       unsubAuto();
       unsubVps();
     };
-  }, [syncMtNow]);
+  }, []);
 
   // Actively verify real MetaTrader open positions, pending orders, and closed history
   useEffect(() => {
@@ -1303,17 +1208,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
 
   // Poll fresh broker quotes for watched signal instruments ONLY in MetaTrader mode
   useEffect(() => {
-    if (
-      !isActive ||
-      effectiveTradingMode !== 'metatrader' ||
-      !mtSession ||
-      activePicker === 'symbol' ||
-      screen === 'bot_settings' ||
-      screen === 'vps_settings' ||
-      screen === 'mt_settings'
-    ) {
-      return;
-    }
+    if (!isActive || effectiveTradingMode !== 'metatrader' || !mtSession || activePicker === 'symbol') return;
     const watchedPool = [...selectedTargetSymbols, editingStrategySymbol];
     const brokerCodes = Array.from(
       new Set(
@@ -1354,7 +1249,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [isActive, screen, effectiveTradingMode, mtSession, activePicker, selectedTargetSymbols, editingStrategySymbol, accountSymbols]);
+  }, [isActive, effectiveTradingMode, mtSession, activePicker, selectedTargetSymbols, editingStrategySymbol, accountSymbols]);
 
   const isMtConnected = Boolean(mtSession);
   const isMtInvestor = Boolean(
@@ -1365,7 +1260,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   const isVpsRunningAuto = Boolean(
     vpsSnapshot.profile &&
       mtAutoEnabled &&
-      unifiedState.authority.activeExecutor === 'vps' &&
       (vpsSnapshot.status?.autoTradeEnabled ?? true) &&
       (vpsSnapshot.status?.mtConnected ?? (isMtConnected && !isMtInvestor))
   );
@@ -1380,15 +1274,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   );
 
   useEffect(() => {
-    if (
-      !isActive ||
-      activePicker === 'symbol' ||
-      screen === 'bot_settings' ||
-      screen === 'vps_settings' ||
-      screen === 'mt_settings'
-    ) {
-      return;
-    }
+    if (!isActive || activePicker === 'symbol') return;
     if (selectedTargetSymbols.length === 0) return;
     if (effectiveTradingMode === 'metatrader' && !isBrokerSymbolsActive) return;
     const runScan = (isPeriodic = false) => {
@@ -1417,7 +1303,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     return () => clearInterval(timer);
   }, [
     isActive,
-    screen,
     activePicker,
     selectedTargetSymbols,
     mtSession?.sessionId,
@@ -1464,25 +1349,10 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   const mtOpenTradesByTicket = useMemo(() => {
     const map = new Map<string, JournalTrade>();
     for (const trade of mtOpenTrades) {
-      for (const rawTicket of [trade.ticket, trade.positionTicket, trade.orderTicket, trade.dealTicket]) {
-        const key = String(rawTicket ?? '').trim();
-        if (key && key !== '0') {
-          map.set(key, trade);
-        }
-      }
-    }
-    for (const alias of unifiedState.reconciliation.ticketAliases || []) {
-      const posTrade = map.get(String(alias.positionTicket || '').trim());
-      if (!posTrade) continue;
-      for (const rawAlias of [alias.orderTicket, alias.dealTicket]) {
-        const key = String(rawAlias ?? '').trim();
-        if (key && key !== '0' && !map.has(key)) {
-          map.set(key, posTrade);
-        }
-      }
+      map.set(String(trade.ticket), trade);
     }
     return map;
-  }, [mtOpenTrades, unifiedState.reconciliation.ticketAliases]);
+  }, [mtOpenTrades]);
 
   const mtPendingOrdersByTicket = useMemo(() => {
     const map = new Map<string, JournalPendingOrder>();
@@ -1499,83 +1369,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     }
     return map;
   }, [mtClosedTrades]);
-
-  // Pre-index MT trades & auto-trade records by parsed bot comment for O(1) lookup per signal card
-  // (avoids scanning 1,692+ closed trades linearly for every signal on every quote tick).
-  const buildTradeCommentIndex = <T extends { comment?: string | null }>(list: T[]) => {
-    const byV2 = new Map<string, T[]>();
-    const byLegacy = new Map<string, T[]>();
-    for (const item of list) {
-      const parsed = parseBotOrderComment(item.comment);
-      if (!parsed) continue;
-      if (parsed.isStructuredV2 && parsed.confirmTimeSec && parsed.side) {
-        const key = `${parsed.timeframeLabel}|${parsed.confirmTimeSec}|${parsed.side}`;
-        const bucket = byV2.get(key);
-        if (bucket) bucket.push(item);
-        else byV2.set(key, [item]);
-      } else if (parsed.legacyTail) {
-        const key = `${parsed.timeframeLabel}|${parsed.legacyTail}`;
-        const bucket = byLegacy.get(key);
-        if (bucket) bucket.push(item);
-        else byLegacy.set(key, [item]);
-      }
-    }
-    return { byV2, byLegacy };
-  };
-
-  const findCommentIndexedTrade = <T extends { comment?: string | null }>(
-    index: { byV2: Map<string, T[]>; byLegacy: Map<string, T[]> },
-    sig: AutoSignalItem,
-    predicate: (item: T) => boolean
-  ): T | undefined => {
-    const tf = String(sig.timeframeLabel || '').trim().toUpperCase();
-    if (!tf) return undefined;
-    const confirmSec = Math.floor(sig.confirmCandleTime || 0);
-    const createdSec = Math.floor(sig.createdAtSec || 0);
-    if (confirmSec > 0) {
-      const bucket = index.byV2.get(`${tf}|${confirmSec}|${sig.side}`);
-      if (bucket) {
-        for (const item of bucket) {
-          if (predicate(item)) return item;
-        }
-      }
-    }
-    if (createdSec > 0 && createdSec !== confirmSec) {
-      const bucket = index.byV2.get(`${tf}|${createdSec}|${sig.side}`);
-      if (bucket) {
-        for (const item of bucket) {
-          if (predicate(item)) return item;
-        }
-      }
-    }
-    if (index.byLegacy.size > 0) {
-      for (const bucket of index.byLegacy.values()) {
-        for (const item of bucket) {
-          if (matchesBotOrderComment(item.comment, sig) && predicate(item)) {
-            return item;
-          }
-        }
-      }
-    }
-    return undefined;
-  };
-
-  const mtOpenTradesCommentIndex = useMemo(
-    () => buildTradeCommentIndex<JournalTrade>(mtOpenTrades),
-    [mtOpenTrades]
-  );
-  const mtPendingOrdersCommentIndex = useMemo(
-    () => buildTradeCommentIndex<JournalPendingOrder>(mtPendingOrders),
-    [mtPendingOrders]
-  );
-  const mtClosedTradesCommentIndex = useMemo(
-    () => buildTradeCommentIndex<JournalTrade>(mtClosedTrades),
-    [mtClosedTrades]
-  );
-  const autoRecordsCommentIndex = useMemo(
-    () => buildTradeCommentIndex<MtAutoTradeRecord>(combinedAutoRecords),
-    [combinedAutoRecords]
-  );
 
   const resolveActiveMtAccountRef = () => {
     if (mtSession?.accountNumber) {
@@ -1610,13 +1403,11 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     );
     if (directMatch) return directMatch;
 
-    // Fallback: O(1) lookup via indexed bot order comment
-    const commentMatch = findCommentIndexedTrade<MtAutoTradeRecord>(
-      autoRecordsCommentIndex,
-      sig,
-      (r) => isRecordScopedToSignalAndAccount(r, sig, activeAccount, activePlatform)
+    // Fallback: match records whose built-in bot comment / scope matches this signal even if signalId was regenerated
+    const commentOrScopeMatch = combinedAutoRecords.find((r) =>
+      isRecordScopedToSignalAndAccount(r, sig, activeAccount, activePlatform)
     );
-    if (commentMatch) return commentMatch;
+    if (commentOrScopeMatch) return commentOrScopeMatch;
 
     const fallbackRec = mtAutoTradeService.getRecordForSignal(sig.id);
     if (
@@ -1663,31 +1454,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     const matchOptions = { requireExactSymbolMatchWhenNoRec: true };
     let rejectedByBrokerVerification = false;
 
-    // 1. Check unified reconciled open positions first, then live MT5 open positions
-    const reconciledRobotPos = unifiedState.reconciliation.positions.find(
-      (p) =>
-        p.positionStatus === 'open' &&
-        p.ownership === 'robot' &&
-        ((p.signalId && p.signalId === sig.id) ||
-          (trustedTicket !== undefined &&
-            [p.positionTicket, p.orderTicket, p.dealTicket].some(
-              (t) => t && String(t).trim() === trustedTicket
-            )))
-    );
-    if (reconciledRobotPos) {
-      return {
-        state: 'active',
-        ticket: reconciledRobotPos.positionTicket,
-        lots: reconciledRobotPos.lot,
-        brokerSymbol: reconciledRobotPos.symbol || rec?.brokerSymbol,
-        netProfit: reconciledRobotPos.netProfit,
-        openPrice: reconciledRobotPos.entryPrice > 0 ? reconciledRobotPos.entryPrice : undefined,
-        stopLoss: reconciledRobotPos.sl ?? rec?.stopLoss ?? undefined,
-        takeProfit: reconciledRobotPos.tp ?? rec?.takeProfit ?? undefined,
-        title: `Order Aktif ${activePlatformLabel} #${activeAccount} · Ticket #${reconciledRobotPos.positionTicket} (${reconciledRobotPos.lot.toFixed(2)} lot)`,
-      };
-    }
-
+    // 1. Check open positions on the connected MetaTrader account (verified or optimistic)
     const canVerifyOpenTrades =
       isMtOpenTradesVerified ||
       mtOpenTrades.some((t) => String(t.ticket).startsWith('opt_'));
@@ -1703,9 +1470,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           : undefined;
       const openTrade =
         validOpenByTicket ||
-        findCommentIndexedTrade<JournalTrade>(
-          mtOpenTradesCommentIndex,
-          sig,
+        mtOpenTrades.find(
           (t) =>
             matchesBotOrderComment(t.comment, sig) &&
             isBrokerTradeConsistentWithSignal(t, sig, rec, matchOptions)
@@ -1749,9 +1514,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           : undefined;
       const pendingOrder =
         validPendingByTicket ||
-        findCommentIndexedTrade<JournalPendingOrder>(
-          mtPendingOrdersCommentIndex,
-          sig,
+        mtPendingOrders.find(
           (p) =>
             matchesBotOrderComment(p.comment, sig) &&
             isBrokerTradeConsistentWithSignal(p, sig, rec, matchOptions)
@@ -1778,7 +1541,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       }
     }
 
-    // 3. Check closed trade history (already account- & platform-scoped via journalService) by ticket or indexed bot comment
+    // 3. Check closed trade history (already account- & platform-scoped via journalService) by ticket or built-in order comment
     if (mtClosedTrades.length > 0 && (isMtOrdersVerified || isMtConnected)) {
       const closedByTicket =
         trustedTicket !== undefined ? mtClosedTradesByTicket.get(trustedTicket) : undefined;
@@ -1794,9 +1557,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           : undefined;
       const closedTrade =
         validClosedByTicket ||
-        findCommentIndexedTrade<JournalTrade>(
-          mtClosedTradesCommentIndex,
-          sig,
+        mtClosedTrades.find(
           (t) =>
             matchesBotOrderComment(t.comment, sig) &&
             isBrokerTradeConsistentWithSignal(t, sig, rec, matchOptions)
@@ -1880,20 +1641,9 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         ? findAnySymbol(mtMatch?.brokerSymbol || sig.symbolCode, brokerAccountSymbols)
         : undefined;
     const decimals = matchedBrokerSym?.decimals ?? sig.decimals;
-    const refEntry =
-      mtMatch?.openPrice && mtMatch.openPrice > 0 ? mtMatch.openPrice : sig.entryPrice;
-    const pipSize = matchedBrokerSym
-      ? deriveBrokerPipSize(
-          decimals,
-          matchedBrokerSym.point,
-          matchedBrokerSym.tickSize,
-          matchedBrokerSym.brokerSymbol || matchedBrokerSym.code || sig.symbolCode,
-          matchedBrokerSym.category,
-          refEntry
-        )
-      : deriveBrokerPipSize(decimals, undefined, undefined, sig.symbolCode, undefined, refEntry);
+    const pipSize = matchedBrokerSym?.pipSize ?? sig.pipSize;
     const hasBrokerEntry = Boolean(mtMatch?.openPrice && mtMatch.openPrice > 0);
-    const entryPrice = refEntry;
+    const entryPrice = hasBrokerEntry ? mtMatch!.openPrice! : sig.entryPrice;
     const eps = Math.pow(10, -Math.max(0, Math.min(8, decimals))) * 0.5;
     const isBuy = sig.side === 'BUY';
 
@@ -1971,19 +1721,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           )
         : null;
 
-    const rescaledResultPips =
-      realizedClosedPips !== null
-        ? realizedClosedPips
-        : sig.isClosed &&
-            typeof sig.resultPips === 'number' &&
-            Number.isFinite(sig.resultPips) &&
-            typeof sig.pipSize === 'number' &&
-            sig.pipSize > 0 &&
-            pipSize > 0 &&
-            Math.abs(sig.pipSize - pipSize) > Math.min(sig.pipSize, pipSize) * 1e-4
-          ? Number(((sig.resultPips * sig.pipSize) / pipSize).toFixed(1))
-          : null;
-
     return {
       brokerSymbol: matchedBrokerSym?.brokerSymbol || mtMatch?.brokerSymbol || sig.symbolCode,
       decimals,
@@ -1998,7 +1735,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       tp1Price,
       tp2Price,
       tp3Price,
-      realizedClosedPips: rescaledResultPips,
+      realizedClosedPips,
     };
   };
 
@@ -2217,17 +1954,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         });
         for (let i = 0; i < chronological.length; i++) {
           const sig = chronological[i];
-          const currentPip = deriveBrokerPipSize(
-            sig.decimals,
-            undefined,
-            undefined,
-            sig.symbolCode,
-            undefined,
-            sig.entryPrice
-          );
-          const delta = Number.isFinite(sig.resultPips)
-            ? rescalePipsBetweenUnits(sig.resultPips, sig.pipSize, currentPip)
-            : 0;
+          const delta = Number.isFinite(sig.resultPips) ? sig.resultPips : 0;
           runningSum = Number((runningSum + delta).toFixed(2));
           if (runningSum > peak) peak = runningSum;
           const dd = peak - runningSum;
@@ -2292,24 +2019,24 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     [snapshot.indicatorConfig]
   );
 
-  const formatSlTpSummaryText = React.useCallback((slTp: AutoSignalSlTpConfig, unitShort: 'p' | 'pt' = 'p'): string => {
+  const formatSlTpSummaryText = React.useCallback((slTp: AutoSignalSlTpConfig): string => {
     const slText = !slTp.slEnabled
       ? 'SL Off'
       : slTp.slPips && slTp.slPips > 0
-        ? `SL ${slTp.slPips}${unitShort}`
+        ? `SL ${slTp.slPips}p`
         : 'SL Auto';
     const tpParts: string[] = [];
     const activeTpNames: string[] = [];
     if (slTp.tp1Enabled) {
-      tpParts.push(slTp.tp1Pips && slTp.tp1Pips > 0 ? `TP1 ${slTp.tp1Pips}${unitShort}` : 'TP1 1:1');
+      tpParts.push(slTp.tp1Pips && slTp.tp1Pips > 0 ? `TP1 ${slTp.tp1Pips}p` : 'TP1 1:1');
       activeTpNames.push('TP1');
     }
     if (slTp.tp2Enabled) {
-      tpParts.push(slTp.tp2Pips && slTp.tp2Pips > 0 ? `TP2 ${slTp.tp2Pips}${unitShort}` : 'TP2 1:2');
+      tpParts.push(slTp.tp2Pips && slTp.tp2Pips > 0 ? `TP2 ${slTp.tp2Pips}p` : 'TP2 1:2');
       activeTpNames.push('TP2');
     }
     if (slTp.tp3Enabled) {
-      tpParts.push(slTp.tp3Pips && slTp.tp3Pips > 0 ? `TP3 ${slTp.tp3Pips}${unitShort}` : 'TP3 1:3');
+      tpParts.push(slTp.tp3Pips && slTp.tp3Pips > 0 ? `TP3 ${slTp.tp3Pips}p` : 'TP3 1:3');
       activeTpNames.push('TP3');
     }
 
@@ -2320,7 +2047,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       if (mode === 'tp_pct') {
         beText = `BE ${slTp.beTriggerPct ?? (DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG.beTriggerPct ?? 20)}% ${firstTpName}`;
       } else if (mode === 'pips') {
-        beText = `BE +${slTp.beTriggerPips && slTp.beTriggerPips > 0 ? slTp.beTriggerPips : 25}${unitShort}`;
+        beText = `BE +${slTp.beTriggerPips && slTp.beTriggerPips > 0 ? slTp.beTriggerPips : 25}p`;
       } else if (activeTpNames.length === 1) {
         beText = `BE 50% ${firstTpName}`;
       } else if (activeTpNames.length >= 2) {
@@ -2329,7 +2056,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         beText = 'BE 1:1';
       }
       if ((slTp.beOffsetPips ?? 0) > 0) {
-        beText += ` (+${slTp.beOffsetPips}${unitShort})`;
+        beText += ` (+${slTp.beOffsetPips}p)`;
       }
     }
 
@@ -2353,7 +2080,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       shortTag: string;
       title: string;
       symbolCode: string;
-      unitShort: 'p' | 'pt';
       tfText: string;
       slTpSummary: string;
       botRules: AutoSignalBotExecutionRules;
@@ -2363,13 +2089,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       if (!entry || !entry.enabled) continue;
       enabledIndicatorCount += 1;
       const stratSym = resolveStrategySymbol(key, snapshot.indicatorConfig);
-      const stratUnit = getUnitDisplayLabels(
-        getBrokerUnitInfo({
-          symbol: stratSym.code,
-          decimals: stratSym.decimals,
-          category: stratSym.category,
-        }).pipLabel
-      );
       const stratSlTp = getStrategySlTpConfig(
         snapshot.indicatorConfig,
         key,
@@ -2381,7 +2100,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         key,
         mtSnapshot.config
       );
-      const slTpSummary = formatSlTpSummaryText(stratSlTp, stratUnit.short);
+      const slTpSummary = formatSlTpSummaryText(stratSlTp);
       enabledPerStrategySlTp.push({
         shortTag: INDICATOR_SHORT_BADGES[key],
         summary: slTpSummary,
@@ -2402,7 +2121,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         shortTag: INDICATOR_SHORT_BADGES[key],
         title: SIGNAL_INDICATOR_META[key].shortTitle,
         symbolCode: stratSym.code,
-        unitShort: stratUnit.short,
         tfText:
           tfs.length === 0
             ? 'Semua TF'
@@ -2625,27 +2343,16 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       )
     );
 
-    const heroUnitLabels = getUnitDisplayLabels(
-      getBrokerUnitInfo({
-        symbol: brokerMetrics.brokerSymbol || heroSignal.symbolCode,
-        decimals: brokerMetrics.decimals,
-        referencePrice: brokerMetrics.entryPrice,
-      }).pipLabel
-    );
-    const isHeroMtActive = heroMtMatch?.state === 'active';
-    const displayPips = isHeroMtActive
-      ? floatingPips
-      : heroSignal.isClosed || heroSignal.slHitAfterTp
-        ? brokerMetrics.realizedClosedPips ?? heroSignal.resultPips
-        : heroSignal.status === 'PENDING'
-          ? 0
-          : floatingPips;
+    const displayPips = heroSignal.isClosed
+      ? brokerMetrics.realizedClosedPips ?? heroSignal.resultPips
+      : heroSignal.status === 'PENDING'
+        ? 0
+        : floatingPips;
     return {
       livePrice,
       chartLivePrice,
       isVerifiedLive: Boolean(verified?.price || mtQuotePrice),
       displayPips,
-      unitLabels: heroUnitLabels,
       primaryTpLabel,
       primaryTpPrice,
       primaryTpActive,
@@ -3047,19 +2754,12 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       }
       return historyFilteredSignals;
     }
-    const isSigActive = (s: AutoSignalItem) =>
-      !s.isClosed || getSignalBotOrderMatch(s)?.state === 'active';
-    const activeOnes = mainTodayFiltered.filter(isSigActive);
-    const closedOnes = mainTodayFiltered.filter((s) => !isSigActive(s));
+    const activeOnes = mainTodayFiltered.filter((s) => !s.isClosed);
+    const closedOnes = mainTodayFiltered.filter((s) => s.isClosed);
     return [...activeOnes, ...closedOnes];
-  }, [isActive, screen, historyFilteredSignals, historyOutcomeFilter, mainTodayFiltered, mtOpenTrades, combinedAutoRecords]);
+  }, [isActive, screen, historyFilteredSignals, historyOutcomeFilter, mainTodayFiltered]);
 
-  const selectedTargetSymbolsKey = useMemo(
-    () => selectedTargetSymbols.map((s) => s.id).join(','),
-    [selectedTargetSymbols]
-  );
-
-  // Reset rendered cards strictly to 5 whenever view/filters/pair change
+  // Reset rendered cards strictly to 5 whenever view/filters change
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_CARDS);
     hasScrolledRef.current = false;
@@ -3070,7 +2770,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     historyCustomStartDate,
     historyCustomEndDate,
     snapshot.indicatorConfig,
-    selectedTargetSymbolsKey,
   ]);
 
   // Restore scroll & carousel position when navigating back from nested pages
@@ -3609,22 +3308,17 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     flushSlTpPipsDrafts();
     const latestIndCfg = autoSignalService.getIndicatorConfig();
     const prevSym = resolveStrategySymbol(key, latestIndCfg);
-    const isSwitchingPair = prevSym.id !== sym.id;
     const prevSlTp = getStrategySlTpConfig(
       latestIndCfg,
       key,
       autoSignalService.getSlTpConfig(),
       prevSym.code
     );
-    const nextSlTp = isSwitchingPair
+    const prevDefaults = getDefaultSlTpConfigForSymbol(prevSym);
+    const isUsingPrevDefaults = JSON.stringify(prevSlTp) === JSON.stringify(prevDefaults);
+    const nextSlTp = isUsingPrevDefaults
       ? { ...getDefaultSlTpConfigForSymbol(sym) }
       : { ...prevSlTp };
-
-    if (isSwitchingPair) {
-      setActionChoiceSignalId(null);
-      setExpandedSignalId(null);
-      setHeroActionMode('idle');
-    }
 
     autoSignalService.setIndicatorConfig(
       {
@@ -3866,13 +3560,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   const renderStrategyInstrumentSlTpCard = (indicatorKey: AutoSignalIndicatorKey) => {
     const stratMeta = SIGNAL_INDICATOR_META[indicatorKey];
     const stratSymbol = editingStrategySymbol;
-    const stratUnit = getUnitDisplayLabels(
-      getBrokerUnitInfo({
-        symbol: stratSymbol.code,
-        decimals: stratSymbol.decimals,
-        category: stratSymbol.category,
-      }).pipLabel
-    );
     const stratSlTp = editingStrategySlTp;
     const beEnabled = stratSlTp.beEnabled !== false;
     const beMode: AutoSignalBeTriggerMode = stratSlTp.beTriggerMode || 'auto';
@@ -3901,7 +3588,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             : 'Auto · 1:1 Risk'
         : beMode === 'tp_pct'
           ? `${bePct}% ${firstActiveTp || '1:1'}`
-          : `+${beFixedPips} ${stratUnit.lower}`;
+          : `+${beFixedPips} pips`;
 
     return (
       <section
@@ -3939,7 +3626,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5]">
-                SL &amp; TP ({stratUnit.title})
+                SL &amp; TP (Pips)
               </span>
               <span className="text-[10px] font-mono-num font-medium text-[#737373] dark:text-[#8a8a8a]">
                 Kosong = Auto
@@ -4060,7 +3747,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       </button>
                     ) : (
                       <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                        {stratUnit.lower}
+                        pips
                       </span>
                     )}
                   </div>
@@ -4125,7 +3812,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                     [
                       { id: 'auto' as const, label: 'Auto' },
                       { id: 'tp_pct' as const, label: '% Target' },
-                      { id: 'pips' as const, label: stratUnit.title },
+                      { id: 'pips' as const, label: 'Pips' },
                     ] as const
                   ).map((modeOpt) => {
                     const active = beMode === modeOpt.id;
@@ -4152,7 +3839,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                     ? 'Mode Auto: pemicu menyesuaikan otomatis (50% TP atau saat TP1 tersentuh).'
                     : beMode === 'tp_pct'
                       ? 'Mode % Target: BE aktif saat profit mencapai persentase jarak menuju TP1.'
-                      : `Mode ${stratUnit.title}: BE aktif setelah harga bergerak profit sesuai jumlah ${stratUnit.lower}.`}
+                      : 'Mode Pips: BE aktif setelah harga bergerak profit sesuai jumlah pips.'}
                 </p>
               </div>
 
@@ -4172,7 +3859,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                             : '1:1'
                         : beMode === 'tp_pct'
                           ? '% TP1'
-                          : `Min ${stratUnit.title}`}
+                          : 'Min Pips'}
                     </span>
                   </div>
 
@@ -4270,7 +3957,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       {beTrigPipsDraft.trim() !== '' ? (
                         <button
                           type="button"
-                          aria-label={`Reset Pemicu BE ${stratUnit.title}`}
+                          aria-label="Reset Pemicu BE Pips"
                           onClick={() => clearSinglePipField('beTrigPips')}
                           className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#e5e5e5]/70 dark:hover:bg-[#2a2e39] flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] cursor-pointer"
                         >
@@ -4278,7 +3965,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         </button>
                       ) : (
                         <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                          {stratUnit.lower}
+                          pips
                         </span>
                       )}
                     </div>
@@ -4288,7 +3975,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       ? 'Titik mulai aktifnya BE'
                       : beMode === 'tp_pct'
                         ? 'Aktif saat % TP1 tercapai'
-                        : `Aktif saat profit capai ${stratUnit.lower}`}
+                        : 'Aktif saat profit capai pips'}
                   </span>
                 </div>
 
@@ -4298,7 +3985,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       Kunci Profit
                     </span>
                     <span className="text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap tabular-nums">
-                      {beOffset > 0 ? `+${beOffset}${stratUnit.short}` : 'Entry'}
+                      {beOffset > 0 ? `+${beOffset}p` : 'Entry'}
                     </span>
                   </div>
 
@@ -4344,12 +4031,12 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       </button>
                     ) : (
                       <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                        {stratUnit.lower}
+                        pips
                       </span>
                     )}
                   </div>
                   <span className="text-[9.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
-                    {`SL digeser +${stratUnit.lower} dari entry (0 = impas)`}
+                    SL digeser +pips dari entry (0 = impas)
                   </span>
                 </div>
               </div>
@@ -4365,13 +4052,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     const stratSym = resolveStrategySymbol(indicatorKey, snapshot.indicatorConfig);
     const stratBotRules = editingStrategyBotRules;
     const defRules = DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES;
-    const stratBotUnit = getUnitDisplayLabels(
-      getBrokerUnitInfo({
-        symbol: stratSym.brokerSymbol || stratSym.code,
-        decimals: stratSym.decimals,
-        category: stratSym.category,
-      }).pipLabel
-    );
     const spreadBaseline = getInstitutionalSpreadBaseline(stratSym.code, stratSym.category);
     const liveMtQuotes = mtSession ? journalService.getLiveQuotes() : {};
     const liveBrokerQ =
@@ -4384,9 +4064,9 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             Number(
               computePricePips(
                 liveBrokerQ.ask - liveBrokerQ.bid,
-                stratSym.brokerSymbol || stratSym.code,
+                stratSym.code,
                 stratSym.decimals ?? 5,
-                undefined,
+                stratSym.pipSize,
                 stratSym.category,
                 liveBrokerQ.bid
               ).toFixed(1)
@@ -4424,32 +4104,49 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     const brokerCurrency = getBasketCurrencyLabel(mtSummary?.currency || 'USD');
     const brokerBalance = Number(mtSummary?.balance || 0);
     const basketMode: BasketTakeProfitMode = stratBotRules.basketTpMode || 'currency';
-    const basketPresets = getBasketPresetsForMode(basketMode, brokerCurrency, stratBotUnit.short);
+    const basketPresets = getBasketPresetsForMode(basketMode, brokerCurrency);
     const activeBasketTarget =
       stratBotRules.basketTpTarget && stratBotRules.basketTpTarget > 0
         ? stratBotRules.basketTpTarget
         : getDefaultBasketTarget(basketMode, brokerCurrency);
-    const basketTradeInputs = buildBasketInputsFromReconciledPositions(
-      unifiedState.reconciliation.positions,
-      {
-        indicatorKey,
-        resolveSymbolSpec: (symbol) => {
-          const symMeta =
-            mtSession && brokerAccountSymbols.length > 0
-              ? findAnySymbol(symbol, brokerAccountSymbols)
-              : undefined;
-          return symMeta
-            ? { decimals: symMeta.decimals, pipSize: symMeta.pipSize }
+    const basketTradeInputs: BasketTradeInput[] = mtOpenTrades
+      .filter((t) => {
+        const sideRaw = String(t.type || '').trim().toUpperCase();
+        if (sideRaw !== 'BUY' && sideRaw !== 'SELL') return false;
+        const parsed = parseBotOrderComment(t.comment);
+        if (parsed?.indicatorKey) return parsed.indicatorKey === indicatorKey;
+        const matchedRec = combinedAutoRecords.find(
+          (r) =>
+            r.ticket !== undefined &&
+            String(r.ticket) === String(t.ticket) &&
+            !r.manual
+        );
+        return matchedRec?.primaryIndicator === indicatorKey;
+      })
+      .map((t) => {
+        const sideRaw = String(t.type || '').trim().toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+        const q = liveMtQuotes[t.symbol];
+        const symMeta =
+          mtSession && brokerAccountSymbols.length > 0
+            ? findAnySymbol(t.symbol, brokerAccountSymbols)
             : undefined;
-        },
-        resolveLiveClosePrice: (symbol, side) => {
-          const q = liveMtQuotes[symbol];
-          if (!q) return undefined;
-          const px = side === 'BUY' ? q.bid || q.ask || 0 : q.ask || q.bid || 0;
-          return px > 0 ? px : undefined;
-        },
-      }
-    );
+        const closePx = sideRaw === 'BUY' ? q?.bid || q?.ask || 0 : q?.ask || q?.bid || 0;
+        return {
+          ticket: t.ticket,
+          symbol: t.symbol,
+          side: sideRaw,
+          openPrice: t.openPrice,
+          currentClosePrice: closePx > 0 ? closePx : undefined,
+          decimals: symMeta?.decimals,
+          pipSize: symMeta?.pipSize,
+          netProfit:
+            typeof t.netProfit === 'number' && Number.isFinite(t.netProfit)
+              ? t.netProfit
+              : typeof t.profit === 'number' && Number.isFinite(t.profit)
+                ? t.profit
+                : undefined,
+        };
+      });
     const basketEval = evaluateBasketTakeProfit({
       mode: basketMode,
       target: activeBasketTarget,
@@ -4742,8 +4439,8 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                 description: 'Tahan sinyal & entry jika selisih harga Bid/Ask broker terlalu lebar.',
                 badge: stratBotRules.spreadFilterEnabled
                   ? liveSpreadPips !== null
-                    ? `Live ${liveSpreadPips.toFixed(1)}${stratBotUnit.short}`
-                    : `Max ${activeMaxSpreadPips.toFixed(1)}${stratBotUnit.short}`
+                    ? `Live ${liveSpreadPips.toFixed(1)}p`
+                    : `Max ${activeMaxSpreadPips.toFixed(1)}p`
                   : undefined,
                 badgeTone:
                   liveSpreadPips !== null
@@ -4787,7 +4484,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                               : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                           }`}
                         >
-                          {presetSpread.toFixed(1)}{stratBotUnit.short}
+                          {presetSpread.toFixed(1)}p
                         </button>
                       );
                     })}
@@ -4851,7 +4548,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         </button>
                       ) : (
                         <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                          {stratBotUnit.lower}
+                          pips
                         </span>
                       )}
                     </div>
@@ -4868,7 +4565,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                 description:
                   'Tutup semua posisi BUY & SELL robot sekaligus saat akumulasi profit mencapai target.',
                 badge: stratBotRules.basketTpEnabled
-                  ? `Target ${formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency, stratBotUnit.short)}`
+                  ? `Target ${formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency)}`
                   : undefined,
                 badgeTone: stratBotRules.basketTpEnabled
                   ? basketEval.orderCount > 0 && basketEval.currentValue >= 0
@@ -4892,7 +4589,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                     {(
                       [
                         { id: 'currency' as BasketTakeProfitMode, label: brokerCurrency },
-                        { id: 'pips' as BasketTakeProfitMode, label: stratBotUnit.title },
+                        { id: 'pips' as BasketTakeProfitMode, label: 'Pips' },
                         { id: 'percent' as BasketTakeProfitMode, label: '% Saldo' },
                       ]
                     ).map((m) => (
@@ -4955,7 +4652,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         {basketMode === 'currency'
                           ? `Sesuai mata uang akun broker (${brokerCurrency}).`
                           : basketMode === 'pips'
-                            ? `Total akumulasi ${stratBotUnit.lower} semua pair terbuka.`
+                            ? 'Total akumulasi pips semua pair terbuka.'
                             : brokerBalance > 0
                               ? `Setara ${formatBasketValue('currency', (brokerBalance * activeBasketTarget) / 100, brokerCurrency)} dari saldo.`
                               : 'Dihitung dari persentase saldo broker.'}
@@ -4996,7 +4693,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         className="w-full h-9 pl-2.5 pr-11 rounded-lg fintech-input text-[11px] font-mono-num font-bold tabular-nums outline-none text-[#1e222d] dark:text-[#e5e5e5] placeholder:text-[#737373] focus:border-[#ea580c] select-text"
                       />
                       <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                        {basketMode === 'pips' ? stratBotUnit.lower : basketMode === 'percent' ? '%' : brokerCurrency}
+                        {basketMode === 'pips' ? 'pips' : basketMode === 'percent' ? '%' : brokerCurrency}
                       </span>
                     </div>
                   </div>
@@ -5005,7 +4702,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                   <div className="rounded-lg border border-[#f0f0f0] dark:border-[#2a2e39] bg-white/75 dark:bg-[#131722]/75 px-2.5 py-2 space-y-1.5">
                     <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num tabular-nums">
                       <span className="text-[#737373] dark:text-[#8a8a8a] font-semibold">
-                        Robot: {basketEval.orderCount} ({basketEval.buyCount}B / {basketEval.sellCount}S)
+                        Aktif: {basketEval.orderCount} ({basketEval.buyCount}B / {basketEval.sellCount}S)
                       </span>
                       <span
                         className={`font-black ${
@@ -5016,8 +4713,8 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                               : 'text-[#525252] dark:text-[#e5e5e5]'
                         }`}
                       >
-                        {formatBasketValue(basketMode, basketEval.currentValue, brokerCurrency, true, stratBotUnit.short)} /{' '}
-                        {formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency, stratBotUnit.short)}
+                        {formatBasketValue(basketMode, basketEval.currentValue, brokerCurrency, true)} /{' '}
+                        {formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency)}
                       </span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
@@ -5025,14 +4722,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         className="h-full rounded-full bg-[#ea580c] transition-all duration-300"
                         style={{ width: `${basketEval.progressPct}%` }}
                       />
-                    </div>
-                    <div className="flex items-center justify-between gap-2 text-[9px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
-                      <span>
-                        MT5: {unifiedState.reconciliation.categories.brokerTotalCount} · Robot: {unifiedState.reconciliation.categories.robotCount} · Manual: {unifiedState.reconciliation.categories.manualCount}
-                      </span>
-                      <span>
-                        {basketEval.totalLots.toFixed(2)} lot{basketEval.hasMixedLots ? ' (bobot vol)' : ''}
-                      </span>
                     </div>
                   </div>
                 </div>
@@ -5057,7 +4746,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
               INDIKATOR &amp; STRATEGI
             </span>
             <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] block leading-snug mt-0.5">
-              Urutan perolehan tertinggi · Ketuk kartu untuk Pair, SL/TP &amp; TF
+              Urutan pips tertinggi · Ketuk kartu untuk Pair, SL/TP &amp; TF
             </span>
           </div>
 
@@ -5076,13 +4765,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             const isEnabled = cfg[key].enabled;
             const cardStats = indicatorCardStatsMap[key];
             const stratSym = resolveStrategySymbol(key, cfg);
-            const stratCardUnit = getUnitDisplayLabels(
-              getBrokerUnitInfo({
-                symbol: stratSym.code,
-                decimals: stratSym.decimals,
-                category: stratSym.category,
-              }).pipLabel
-            );
             const stratSlTp = getStrategySlTpConfig(
               cfg,
               key,
@@ -5092,13 +4774,13 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             const slShort = !stratSlTp.slEnabled
               ? 'SL Off'
               : stratSlTp.slPips && stratSlTp.slPips > 0
-                ? `SL ${stratSlTp.slPips}${stratCardUnit.short}`
+                ? `SL ${stratSlTp.slPips}p`
                 : 'SL Auto';
             const beShort =
               stratSlTp.beEnabled === false
                 ? 'BE Off'
                 : stratSlTp.beTriggerMode === 'pips'
-                  ? `BE +${stratSlTp.beTriggerPips ?? 25}${stratCardUnit.short}`
+                  ? `BE +${stratSlTp.beTriggerPips ?? 25}p`
                   : stratSlTp.beTriggerMode === 'tp_pct'
                     ? `BE ${stratSlTp.beTriggerPct ?? 20}%`
                     : 'BE Auto';
@@ -5123,15 +4805,14 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
               stratBotRules.hmrFilterEnabled ? 'HMR' : null,
               stratBotRules.spreadFilterEnabled
                 ? stratBotRules.maxSpreadPips
-                  ? `Spread ≤${stratBotRules.maxSpreadPips}${stratCardUnit.short}`
+                  ? `Spread ≤${stratBotRules.maxSpreadPips}p`
                   : 'Spread'
                 : null,
               stratBotRules.basketTpEnabled
                 ? `Basket ${formatBasketTargetLabel(
                     stratBotRules.basketTpMode,
                     stratBotRules.basketTpTarget,
-                    mtSummary?.currency || 'USD',
-                    stratCardUnit.short
+                    mtSummary?.currency || 'USD'
                   )}`
                 : null,
             ].filter(Boolean);
@@ -5215,11 +4896,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       className="flex items-center gap-2 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {(unifiedState.reconciliation.perStrategyCounts[key]?.total ?? 0) > 0 && (
-                        <span className="text-[9px] font-mono-num font-bold uppercase px-1.5 py-0.5 rounded-md border fintech-badge-green whitespace-nowrap leading-none">
-                          {unifiedState.reconciliation.perStrategyCounts[key]?.total} Aktif MT5
-                        </span>
-                      )}
                       <span
                         className={`text-[9px] font-mono-num font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border whitespace-nowrap leading-none ${
                           isEnabled
@@ -5269,11 +4945,11 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                             : 'text-[#525252] dark:text-[#e5e5e5]'
                         }`}
                       >
-                        {hasStats ? `${formatSignedPips(netPips, 1)}${stratCardUnit.short}` : `0${stratCardUnit.short}`}
+                        {hasStats ? `${formatSignedPips(netPips, 1)}p` : '0p'}
                       </span>
                       {hasStats && (
                         <span className="text-[10px] font-mono-num font-bold tabular-nums text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
-                          Exp {formatSignedPips(expectancyPips, 1)}{stratCardUnit.short}
+                          Exp {formatSignedPips(expectancyPips, 1)}p
                         </span>
                       )}
                     </div>
@@ -5345,7 +5021,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       Max DD
                     </span>
                     <span className="text-[11.5px] font-mono-num font-extrabold tabular-nums text-[#e11d48] dark:text-[#fb7185] block mt-1.5 leading-none whitespace-nowrap">
-                      {hasStats ? `-${formatIndoNumber(maxDrawdownPips, 0)}${stratCardUnit.short}` : '--'}
+                      {hasStats ? `-${formatIndoNumber(maxDrawdownPips, 0)}p` : '--'}
                     </span>
                   </div>
                 </div>
@@ -5400,44 +5076,26 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           </span>
           <span
             className={`px-2 py-0.5 rounded-lg border text-[9.5px] font-mono-num font-bold uppercase tracking-wide ${
-              unifiedState.authority.activeExecutor === 'paused_disconnected'
-                ? unifiedState.authority.executorSubState === 'reconnecting' ||
-                  unifiedState.vpsConnectionState === 'RECONNECTING' ||
-                  unifiedState.vpsConnectionState === 'CONNECTING'
-                  ? 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
-                  : 'fintech-badge-red'
-                : isVpsRunningAuto
-                  ? unifiedState.authority.executorSubState === 'reconciling'
-                    ? 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
-                    : 'fintech-badge-green'
-                  : isMtConnected
-                    ? isMtInvestor
-                      ? 'fintech-badge-red'
-                      : mtAutoEnabled
-                        ? 'fintech-badge-green'
-                        : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
-                    : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
-            }`}
-          >
-            {unifiedState.authority.activeExecutor === 'paused_disconnected'
-              ? unifiedState.authority.executorSubState === 'reconnecting' ||
-                unifiedState.vpsConnectionState === 'RECONNECTING' ||
-                unifiedState.vpsConnectionState === 'CONNECTING'
-                ? 'Menyambung Ulang'
-                : 'VPS Terputus'
-              : isVpsRunningAuto
-                ? unifiedState.authority.executorSubState === 'reconciling'
-                  ? 'Rekonsiliasi MT5'
-                  : 'VPS 24/7 Aktif'
+              isVpsRunningAuto
+                ? 'fintech-badge-green'
                 : isMtConnected
                   ? isMtInvestor
-                    ? 'Read-Only'
+                    ? 'fintech-badge-red'
                     : mtAutoEnabled
-                      ? unifiedState.authority.failoverActive
-                        ? 'Failover Browser'
-                        : 'Bot Aktif'
-                      : 'Nonaktif'
-                  : 'Belum Terhubung'}
+                      ? 'fintech-badge-green'
+                      : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
+                  : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
+            }`}
+          >
+            {isVpsRunningAuto
+              ? 'VPS 24/7 Aktif'
+              : isMtConnected
+                ? isMtInvestor
+                  ? 'Read-Only'
+                  : mtAutoEnabled
+                    ? 'Bot Aktif'
+                    : 'Nonaktif'
+                : 'Belum Terhubung'}
           </span>
         </div>
 
@@ -5654,7 +5312,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                           {!vpsSnapshot.reachableExternally
                             ? `Worker terpasang · Buka port ${vpsSnapshot.profile.agentPort}/tcp`
                             : isVpsRunningAuto
-                              ? `Auto-Trade Enabled · ${Object.values(snapshot.indicatorConfig || {}).filter((cfg) => Boolean((cfg as { enabled?: boolean } | null)?.enabled)).length} strategi · ${vpsSnapshot.status?.activeSignalCount ?? 0} sinyal aktif`
+                              ? `Auto-Trade Enabled · ${vpsSnapshot.status?.activeSignalCount ?? 0} robot aktif`
                               : vpsSnapshot.status?.vpsProcessRunning
                                 ? 'VPS Process Running · Auto-Trade Disabled'
                                 : 'Worker terpasang · Siap sinkronisasi'}
@@ -5715,9 +5373,9 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         )}
                       </>
                     )}
-                    {(vpsSnapshot.status?.lastExecutionError || vpsSnapshot.status?.lastError) && (
+                    {vpsSnapshot.status?.lastExecutionError && (
                       <div className="mt-1 text-[9.5px] font-mono-num text-[#dc2626] dark:text-[#f87171] break-words">
-                        Error Eksekusi: {vpsSnapshot.status.lastExecutionError || vpsSnapshot.status.lastError}
+                        Error Eksekusi: {vpsSnapshot.status.lastExecutionError}
                       </div>
                     )}
                     {typeof vpsSnapshot.profile.expiresAtMs === 'number' &&
@@ -5879,29 +5537,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         </div>
       </section>
 
-      {/* Unified Trade Reconciliation & Execution Authority */}
-      <UnifiedPositionCategoriesBar
-        reconciliation={unifiedState.reconciliation}
-        isSyncing={vpsSnapshot.isSyncing}
-        onSyncNow={() => {
-          void journalService.fetchLiveState(true);
-          void vpsAutoTradeService.refreshStatus(true);
-        }}
-      />
-
-      <SyncDiagnosticsPanel
-        reconciliation={unifiedState.reconciliation}
-        protectionHistory={vpsSnapshot.status?.protectionHistory}
-        quoteStreamStatus={unifiedState.quoteStreamStatus}
-        vpsWsConnected={unifiedState.vpsWsConnected}
-        subsystems={unifiedState.subsystems}
-        connectionDiagnostics={unifiedState.connectionDiagnostics}
-        onSyncNow={() => {
-          void journalService.fetchLiveState(true);
-          void vpsAutoTradeService.refreshStatus(true);
-        }}
-      />
-
       {/* Card 3: Ringkasan Aturan Per Strategi (Diatur di Setting tiap strategi) */}
       <section
         aria-label="Aturan Eksekusi Per Strategi"
@@ -5968,7 +5603,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                     · {item.botRules.hmrFilterEnabled ? 'HMR Guard' : 'HMR Off'} ·{' '}
                     {item.botRules.spreadFilterEnabled
                       ? item.botRules.maxSpreadPips
-                        ? `Spread ≤${item.botRules.maxSpreadPips}${item.unitShort}`
+                        ? `Spread ≤${item.botRules.maxSpreadPips}p`
                         : 'Spread Auto'
                       : 'Spread Off'}
                   </div>
@@ -6734,13 +6369,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     const detailMtMatch = getSignalBotOrderMatch(sig);
     const detailMetrics = resolveBrokerSignalDisplayMetrics(sig, detailMtMatch);
     const dDec = detailMetrics.decimals;
-    const dUnit = getUnitDisplayLabels(
-      getBrokerUnitInfo({
-        symbol: detailMetrics.brokerSymbol || sig.symbolCode,
-        decimals: dDec,
-        referencePrice: detailMetrics.entryPrice,
-      }).pipLabel
-    );
 
     return (
       <div
@@ -6765,12 +6393,12 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                 <span className="text-[8.5px] opacity-80">
                   ({detailMetrics.beTriggered && typeof detailMetrics.beLockPrice === 'number'
                     ? (detailMetrics.beOffsetPips ?? 0) > 0
-                      ? `+${formatIndoNumber(detailMetrics.beOffsetPips ?? 0, 1)}${dUnit.short}`
+                      ? `+${formatIndoNumber(detailMetrics.beOffsetPips ?? 0, 1)}p`
                       : 'Entry'
                     : !detailMetrics.slEnabled
                       ? 'OFF'
                       : sig.customSlPips
-                        ? `${formatIndoNumber(sig.customSlPips, 1)}${dUnit.short}`
+                        ? `${formatIndoNumber(sig.customSlPips, 1)}p`
                         : 'Auto'})
                 </span>
               </div>
@@ -6797,7 +6425,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
               <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 <span>TP1</span>
                 <span className="text-[8.5px] opacity-80">
-                  {sig.tp1Enabled === false ? 'OFF' : sig.customTp1Pips ? `${formatIndoNumber(sig.customTp1Pips, 1)}${dUnit.short}` : '1:1'}
+                  {sig.tp1Enabled === false ? 'OFF' : sig.customTp1Pips ? `${formatIndoNumber(sig.customTp1Pips, 1)}p` : '1:1'}
                 </span>
               </div>
               <div
@@ -6815,7 +6443,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
               <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 <span>TP2</span>
                 <span className="text-[8.5px] opacity-80">
-                  {sig.tp2Enabled === false ? 'OFF' : sig.customTp2Pips ? `${formatIndoNumber(sig.customTp2Pips, 1)}${dUnit.short}` : '1:2'}
+                  {sig.tp2Enabled === false ? 'OFF' : sig.customTp2Pips ? `${formatIndoNumber(sig.customTp2Pips, 1)}p` : '1:2'}
                 </span>
               </div>
               <div
@@ -6833,7 +6461,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
               <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 <span>TP3</span>
                 <span className="text-[8.5px] opacity-80">
-                  {sig.tp3Enabled === false ? 'OFF' : sig.customTp3Pips ? `${formatIndoNumber(sig.customTp3Pips, 1)}${dUnit.short}` : '1:3'}
+                  {sig.tp3Enabled === false ? 'OFF' : sig.customTp3Pips ? `${formatIndoNumber(sig.customTp3Pips, 1)}p` : '1:3'}
                 </span>
               </div>
               <div
@@ -7041,24 +6669,15 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     const isChoiceOpen = actionChoiceSignalId === sig.id && !isExpanded;
     const indicatorBadges = getSignalIndicatorBadges(sig);
     const mtMatch = getSignalBotOrderMatch(sig);
-    const isMtActive = mtMatch?.state === 'active';
-    const isCardLive = !sig.isClosed || isMtActive;
     const cardMetrics = resolveBrokerSignalDisplayMetrics(sig, mtMatch);
     const effectiveCardSig =
-      isMtActive && (sig.isClosed || sig.status === 'PENDING')
+      cardMetrics.realizedClosedPips !== null || cardMetrics.beTriggered !== Boolean(sig.beTriggered)
         ? {
             ...sig,
-            isClosed: false,
-            status: 'RUNNING' as const,
+            ...(cardMetrics.realizedClosedPips !== null ? { resultPips: cardMetrics.realizedClosedPips } : {}),
             beTriggered: cardMetrics.beTriggered,
           }
-        : cardMetrics.realizedClosedPips !== null || cardMetrics.beTriggered !== Boolean(sig.beTriggered)
-          ? {
-              ...sig,
-              ...(cardMetrics.realizedClosedPips !== null ? { resultPips: cardMetrics.realizedClosedPips } : {}),
-              beTriggered: cardMetrics.beTriggered,
-            }
-          : sig;
+        : sig;
     const statusPill = getStatusPillDisplay(effectiveCardSig);
 
     return (
@@ -7080,7 +6699,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             mtMatch ? 'fintech-card-mt-notch' : ''
           }`}
         >
-          {isCardLive && renderActiveBorderOverlay(sig.side)}
+          {!sig.isClosed && renderActiveBorderOverlay(sig.side)}
           {isChoiceOpen ? (
             <div className="relative z-10 flex flex-col gap-2.5">
               <div className={`flex items-center justify-between gap-2 ${mtMatch ? 'pl-5' : ''}`}>
@@ -7176,7 +6795,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       {INDICATOR_SHORT_BADGES[indKey]}
                     </span>
                   ))}
-                  {isCardLive && cardMetrics.beTriggered && (
+                  {!sig.isClosed && cardMetrics.beTriggered && (
                     <span
                       title={sig.beTriggerRuleLabel ? `Break Even Aktif (${sig.beTriggerRuleLabel})` : 'Break Even Aktif'}
                       className="px-1.5 py-[1px] rounded-[5px] bg-[#059669]/12 border border-[#059669]/30 text-[#059669] dark:text-[#34d399] text-[8.5px] font-mono-num font-extrabold uppercase tracking-wider leading-tight shrink-0"
@@ -7754,20 +7373,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             </>
           ) : screen === 'main' ? (
             <>
-              {(isMtConnected || isVpsConnected) &&
-                (unifiedState.reconciliation.categories.brokerTotalCount > 0 ||
-                  unifiedState.authority.activeExecutor === 'paused_disconnected') && (
-                  <UnifiedPositionCategoriesBar
-                    compact
-                    reconciliation={unifiedState.reconciliation}
-                    isSyncing={vpsSnapshot.isSyncing}
-                    onSyncNow={() => {
-                      void journalService.fetchLiveState(true);
-                      void vpsAutoTradeService.refreshStatus(true);
-                    }}
-                  />
-                )}
-
               {/* Hero Live Signal Card */}
               {heroSignal && heroLiveData ? (() => {
                 const heroMtMatch = getSignalBotOrderMatch(heroSignal);
@@ -7799,45 +7404,32 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                     {/* Row 1: SINYAL LIVE (never truncated) + BUY/SELL + Live Pips */}
                     <div className={`flex items-center justify-between gap-2 ${heroMtMatch ? 'pl-5' : ''}`}>
                       <div className="flex items-center gap-2 min-w-0">
-                        {(() => {
-                          const isHeroTrulyLive =
-                            heroMtMatch?.state === 'active' ||
-                            (!heroSignal.isClosed &&
-                              (heroSignal.status === 'RUNNING' ||
-                                heroSignal.status === 'TP1' ||
-                                heroSignal.status === 'TP2'));
-                          const isHeroPending = !isHeroTrulyLive && !heroSignal.isClosed && heroSignal.status === 'PENDING';
-                          return (
-                            <>
-                              <span
-                                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                                  isHeroTrulyLive
-                                    ? 'bg-[#e11d48]'
-                                    : isHeroPending
-                                      ? 'bg-[#ea580c]'
-                                      : heroSignal.status === 'SL'
-                                        ? 'bg-[#e11d48]'
-                                        : 'bg-[#089981]'
-                                }`}
-                              />
-                              <span
-                                className={`text-[11px] font-mono-num font-extrabold tracking-[0.08em] uppercase whitespace-nowrap ${
-                                  isHeroTrulyLive
-                                    ? 'text-[#be123c] dark:text-[#fb7185]'
-                                    : isHeroPending
-                                      ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                      : 'text-[#525252] dark:text-[#8a8a8a]'
-                                }`}
-                              >
-                                {isHeroTrulyLive
-                                  ? 'ROBOT LIVE'
-                                  : isHeroPending
-                                    ? 'MENUNGGU ENTRY'
-                                    : `TERBARU · ${heroSignal.status}`}
-                              </span>
-                            </>
-                          );
-                        })()}
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                            heroSignal.status === 'RUNNING'
+                              ? 'bg-[#e11d48]'
+                              : heroSignal.status === 'PENDING'
+                                ? 'bg-[#ea580c]'
+                                : heroSignal.status === 'SL'
+                                  ? 'bg-[#e11d48]'
+                                  : 'bg-[#089981]'
+                          }`}
+                        />
+                        <span
+                          className={`text-[11px] font-mono-num font-extrabold tracking-[0.08em] uppercase whitespace-nowrap ${
+                            heroSignal.status === 'RUNNING'
+                              ? 'text-[#be123c] dark:text-[#fb7185]'
+                              : heroSignal.status === 'PENDING'
+                                ? 'text-[#ea580c] dark:text-[#fb923c]'
+                                : 'text-[#525252] dark:text-[#8a8a8a]'
+                          }`}
+                        >
+                          {heroSignal.status === 'RUNNING'
+                            ? 'ROBOT LIVE'
+                            : heroSignal.status === 'PENDING'
+                              ? 'MENUNGGU ENTRY'
+                              : `TERBARU · ${heroSignal.status}`}
+                        </span>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -7858,7 +7450,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                               : 'fintech-badge-red'
                           }`}
                         >
-                          {formatSignedPips(heroLiveData.displayPips, 1)} {heroLiveData.unitLabels.upper}
+                          {formatSignedPips(heroLiveData.displayPips, 1)} PIPS
                         </span>
                       </div>
                     </div>
@@ -7935,7 +7527,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                           }`}
                         >
                           {heroLiveData.primaryTpActive
-                            ? `+${formatIndoNumber(heroLiveData.tp1Pips, 1)} ${heroLiveData.unitLabels.lower}`
+                            ? `+${formatIndoNumber(heroLiveData.tp1Pips, 1)} pips`
                             : 'Nonaktif'}
                         </div>
                       </div>
@@ -7972,10 +7564,10 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         >
                           {heroLiveData.effectiveBeTriggered && typeof heroLiveData.effectiveBeLockPrice === 'number'
                             ? (heroLiveData.effectiveBeOffsetPips ?? 0) > 0
-                              ? `+${formatIndoNumber(heroLiveData.effectiveBeOffsetPips ?? 0, 1)}${heroLiveData.unitLabels.short} Lock`
+                              ? `+${formatIndoNumber(heroLiveData.effectiveBeOffsetPips ?? 0, 1)}p Lock`
                               : 'BE Entry'
                             : heroLiveData.slEnabled
-                              ? `-${formatIndoNumber(heroLiveData.slPips, 1)} ${heroLiveData.unitLabels.lower}`
+                              ? `-${formatIndoNumber(heroLiveData.slPips, 1)} pips`
                               : 'Nonaktif'}
                         </div>
                       </div>
@@ -8303,19 +7895,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                             : 'text-[#e11d48] dark:text-[#fb7185]'
                         }`}
                       >
-                        {todayStats.total} ({formatSignedPips(todayStats.netPips, 0)}{' '}
-                        {selectedTargetSymbols.length > 0 &&
-                        selectedTargetSymbols.every(
-                          (s) =>
-                            getBrokerUnitInfo({
-                              symbol: s.code,
-                              decimals: s.decimals,
-                              category: s.category,
-                            }).pipLabel === 'pts'
-                        )
-                          ? 'pts'
-                          : 'pips'}
-                        )
+                        {todayStats.total} ({formatSignedPips(todayStats.netPips, 0)} pips)
                       </span>
                     )}
 
@@ -8410,19 +7990,6 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                 outcomeFilter={historyOutcomeFilter}
                 onChangeOutcomeFilter={setHistoryOutcomeFilter}
                 onOpenSignalOnChart={onOpenSignalOnChart}
-                unitLabel={
-                  selectedTargetSymbols.length > 0 &&
-                  selectedTargetSymbols.every(
-                    (s) =>
-                      getBrokerUnitInfo({
-                        symbol: s.code,
-                        decimals: s.decimals,
-                        category: s.category,
-                      }).pipLabel === 'pts'
-                  )
-                    ? 'pts'
-                    : undefined
-                }
               />
 
               {/* RIWAYAT ROBOT List */}
@@ -8576,4 +8143,4 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       />
     </div>
   );
-});
+};

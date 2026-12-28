@@ -35,7 +35,6 @@ const pendingSaveTimers = new Map<string, any>();
 // Track keys whose full history has been hydrated from IndexedDB (distinguishes 200-bar localStorage cold-boot slices from full IDB history)
 const idbHydratedKeys = new Set<string>();
 const lastLocalStorageStamp = new Map<string, string>();
-const lastLocalStorageSaveAtMs = new Map<string, number>();
 // Track arrays already validated & deduplicated for their target granularity to prevent O(N) re-cloning on reads
 const verifiedCleanArrays = new WeakMap<Candle[], number>();
 
@@ -203,12 +202,9 @@ export async function warmMemoryCacheFromDb(prioritySymbolId?: string): Promise<
       });
     }
 
-    const BATCH_SIZE = 4;
+    const BATCH_SIZE = 10;
     for (let i = 0; i < allKeys.length; i += BATCH_SIZE) {
       if (memCache.size >= MAX_MEM_CACHE_ENTRIES) break;
-      if (idleScheduler.getIsInteracting()) {
-        await waitUntilIdle(8);
-      }
       const slice = allKeys.slice(i, i + BATCH_SIZE).filter((k) => !idbHydratedKeys.has(k));
       if (slice.length === 0) continue;
 
@@ -237,7 +233,7 @@ export async function warmMemoryCacheFromDb(prioritySymbolId?: string): Promise<
       }
 
       // Yield briefly to keep UI responsive without stalling background hydration
-      await new Promise((r) => setTimeout(r, 16));
+      await new Promise((r) => setTimeout(r, 0));
     }
   };
 
@@ -420,55 +416,6 @@ export function isWeekendMarketBreak(prevEpochSec: number, nextEpochSec: number)
   return (pDay === 5 || pDay === 6) && (nDay === 0 || nDay === 1);
 }
 
-const WEEKEND_24_7_CRYPTO_RE =
-  /^(BTC|XBT|ETH|SOL|XRP|ADA|DOGE|BNB|LTC|BCH|AVAX|DOT|LINK|MATIC|POL|SHIB|PEPE|UNI|ATOM|NEAR|APT|ARB|OP|SUI|TON|FIL|ETC|ICP|RNDR|RENDER|INJ|TRX|XLM|HBAR|VET|EOS|ALGO|AAVE|MKR|CRV|LDO|FTM|KAVA|SNX|ZRX|BAT|MANA|SAND|AXS|GALA|CHZ|WIF|FLOKI|BONK|SEI|TIA|JUP|PYTH|FET|GRT|PAXG)/;
-
-/**
- * Checks whether an instrument trades 24/7 (cryptocurrencies).
- */
-export function is24x7CryptoMarket(symbolCode?: string | null, category?: string | null): boolean {
-  const cat = String(category || '').toLowerCase().trim();
-  if (cat === 'crypto' || cat === 'kripto') return true;
-  const clean = String(symbolCode || '')
-    .toUpperCase()
-    .trim()
-    .replace(/^BQ_BROKER_/i, '')
-    .replace(/^BQ_/i, '')
-    .replace(/^BROKER_/i, '')
-    .replace(/^(FX_IDC|OANDA|BINANCE|FOREX|TVC|FX|CAPITALCOM|PEPPERSTONE|EXNESS|ICMARKETS):/i, '')
-    .replace(/[^A-Z0-9]/g, '');
-  if (!clean) return false;
-  if (clean.startsWith('XAU') || clean.startsWith('XAG') || clean.startsWith('XPT') || clean.startsWith('XPD')) {
-    return false;
-  }
-  return (
-    WEEKEND_24_7_CRYPTO_RE.test(clean) ||
-    (clean.length >= 6 && (clean.endsWith('USDT') || clean.endsWith('USDC') || clean.endsWith('BUSD')))
-  );
-}
-
-/**
- * Checks whether an epoch timestamp falls inside the standard global weekend market closure
- * for non-24/7 markets (Forex, Metals like XAUUSD/XAGUSD, Oil, Indices, Stocks):
- * Friday 22:00 UTC -> Sunday 21:00 UTC (Saturday all day, Sunday before 21:00 UTC / Monday 04:00 WIB).
- * Crypto (24/7) always returns false.
- */
-export function isWeekendClosedTimestamp(
-  epochSec: number,
-  symbolCode?: string | null,
-  category?: string | null
-): boolean {
-  if (!Number.isFinite(epochSec) || epochSec <= 0) return false;
-  if (is24x7CryptoMarket(symbolCode, category)) return false;
-  const d = new Date(epochSec * 1000);
-  const utcDay = d.getUTCDay(); // 0=Sun, 5=Fri, 6=Sat
-  const utcHour = d.getUTCHours();
-  if (utcDay === 6) return true; // All Saturday UTC
-  if (utcDay === 5 && utcHour >= 22) return true; // Late Friday after NY close
-  if (utcDay === 0 && utcHour < 21) return true; // Sunday before Sydney/global reopen (21:00 UTC summer / 22:00-23:00 UTC winter)
-  return false;
-}
-
 /**
  * Checks whether the time gap corresponds to a normal scheduled market closure:
  * - Weekend closure (Fri/Sat -> Sun/Mon, >= 36h)
@@ -510,111 +457,6 @@ export function hasRecentIntraSessionGap(candles: Candle[], granularity: number)
     }
   }
   return false;
-}
-
-/**
- * Returns true if price deviates wildly from anchorPrice (> maxFactor or < 1/maxFactor),
- * indicating cross-symbol data contamination rather than legitimate market movement.
- */
-export function isPriceRatioOutlier(
-  price: number,
-  anchorPrice: number | null | undefined,
-  maxFactor = 2.5
-): boolean {
-  if (
-    !Number.isFinite(price) ||
-    price <= 0 ||
-    typeof anchorPrice !== 'number' ||
-    !Number.isFinite(anchorPrice) ||
-    anchorPrice <= 0
-  ) {
-    return false;
-  }
-  const factor = Math.max(1.2, maxFactor);
-  const ratio = price / anchorPrice;
-  return ratio > factor || ratio < 1 / factor;
-}
-
-/**
- * Alias for checking whether a signal's entry price belongs to a different symbol's price regime.
- */
-export function isSignalPriceContaminated(
-  entryPrice: number,
-  anchorPrice: number | null | undefined,
-  maxFactor = 2.5
-): boolean {
-  return isPriceRatioOutlier(entryPrice, anchorPrice, maxFactor);
-}
-
-export function getMedianClosePrice(candles: Candle[]): number | null {
-  if (!Array.isArray(candles) || candles.length === 0) return null;
-  const vals: number[] = [];
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i]?.close;
-    if (typeof c === 'number' && Number.isFinite(c) && c > 0) {
-      vals.push(c);
-    }
-  }
-  if (vals.length === 0) return null;
-  vals.sort((a, b) => a - b);
-  return vals[Math.floor(vals.length / 2)];
-}
-
-/**
- * Removes cross-symbol contaminated candle bars (e.g. BTCUSD ~49,500 leaked into XAUUSD ~3,600)
- * while preserving legitimate long-term growth on higher timeframes (D1/W1).
- */
-export function sanitizeCrossSymbolOutlierCandles(
-  candles: Candle[],
-  referencePrice?: number | null,
-  granularity?: number,
-  maxFactor = 2.5
-): Candle[] {
-  if (!Array.isArray(candles) || candles.length === 0) return [];
-  const isIntraday = typeof granularity !== 'number' || granularity <= 3600;
-  const hasRef =
-    typeof referencePrice === 'number' &&
-    Number.isFinite(referencePrice) &&
-    referencePrice > 0;
-
-  let anchor = hasRef ? (referencePrice as number) : null;
-  if (!anchor) {
-    const allMedian = getMedianClosePrice(candles);
-    const tailSlice = candles.slice(-Math.min(candles.length, 60));
-    const tailMedian = getMedianClosePrice(tailSlice);
-    // If tail disagrees massively with the bulk of the series (e.g. contaminated tail injected),
-    // anchor on the bulk median rather than the contaminated tail.
-    if (allMedian && tailMedian && isPriceRatioOutlier(tailMedian, allMedian, maxFactor)) {
-      anchor = allMedian;
-    } else {
-      anchor = tailMedian ?? allMedian;
-    }
-  }
-  if (!anchor) return candles;
-
-  if (isIntraday) {
-    const filtered = candles.filter((c) => {
-      if (!c || !Number.isFinite(c.close) || c.close <= 0) return false;
-      if (isPriceRatioOutlier(c.close, anchor, maxFactor)) return false;
-      if (Number.isFinite(c.open) && c.open > 0 && isPriceRatioOutlier(c.open, anchor, maxFactor)) {
-        return false;
-      }
-      return true;
-    });
-    // Never wipe an entire valid series if referencePrice itself was stale/wrong without majority consensus
-    if (filtered.length === 0 && hasRef && candles.length >= 20) {
-      return sanitizeCrossSymbolOutlierCandles(candles, null, granularity, maxFactor);
-    }
-    return filtered;
-  }
-
-  // Higher timeframes (H4/D1/W1): use a wider global bound so legitimate multi-year crypto rallies stay intact
-  const wideFactor = Math.max(maxFactor * 4, 12);
-  const filtered = candles.filter((c) => {
-    if (!c || !Number.isFinite(c.close) || c.close <= 0) return false;
-    return !isPriceRatioOutlier(c.close, anchor, wideFactor);
-  });
-  return filtered.length > 0 ? filtered : candles;
 }
 
 /**
@@ -821,10 +663,8 @@ export function saveCandlesCache(
   if (!candles || candles.length === 0 || granularity <= 0) return;
 
   // Ensure candles strictly match target granularity; auto-aggregate ONLY if finer dataset is passed
-  let candlesToStore = sanitizeCrossSymbolOutlierCandles(candles, null, granularity);
-  if (candlesToStore.length === 0) return;
-  const alreadyVerified =
-    candlesToStore === candles && verifiedCleanArrays.get(candlesToStore) === granularity;
+  let candlesToStore = candles;
+  const alreadyVerified = verifiedCleanArrays.get(candlesToStore) === granularity;
 
   if (!alreadyVerified) {
     if (!isCandlesMatchingGranularity(candlesToStore, granularity)) {
@@ -846,7 +686,6 @@ export function saveCandlesCache(
 
   const cacheKey = `${CACHE_PREFIX}${symbolId}_${granularity}`;
   const existing = memCache.get(cacheKey);
-  const freshAnchor = getMedianClosePrice(candlesToStore.slice(-Math.min(candlesToStore.length, 60)));
 
   // ALWAYS preserve strictly older bars already loaded in memory (regardless of batch size!)
   if (
@@ -857,12 +696,9 @@ export function saveCandlesCache(
       (existing.length > candlesToStore.length && candlesToStore.length < 100))
   ) {
     if (verifiedCleanArrays.get(existing) === granularity || isCandlesMatchingGranularity(existing, granularity)) {
-      const cleanExisting = sanitizeCrossSymbolOutlierCandles(existing, freshAnchor, granularity);
-      if (cleanExisting.length > 0) {
-        candlesToStore = mergeCandleArrays(cleanExisting, candlesToStore, granularity);
-        if (granularity > 60) {
-          candlesToStore = deduplicateCollidingBarsClient(candlesToStore, granularity);
-        }
+      candlesToStore = mergeCandleArrays(existing, candlesToStore, granularity);
+      if (granularity > 60) {
+        candlesToStore = deduplicateCollidingBarsClient(candlesToStore, granularity);
       }
     }
   }
@@ -880,28 +716,7 @@ export function saveCandlesCache(
     notifyCandlesCacheUpdated(symbolId, granularity, candlesToStore);
   }
 
-  const nowMs = Date.now();
-  const prevTimer = pendingSaveTimers.get(cacheKey);
-  if (prevTimer) {
-    // Keep existing debounce for non-immediate live ticks so bursts coalesce into a single write
-    if (!options?.immediate) {
-      return;
-    }
-    clearTimeout(prevTimer);
-    pendingSaveTimers.delete(cacheKey);
-  }
-
   const flushPersist = async () => {
-    // Wait until user stops tapping/scrolling before touching disk or IndexedDB
-    if (idleScheduler.getIsInteracting()) {
-      const retryTimer = setTimeout(() => {
-        pendingSaveTimers.delete(cacheKey);
-        void flushPersist();
-      }, 600);
-      pendingSaveTimers.set(cacheKey, retryTimer);
-      return;
-    }
-
     let dataToPersist = memCache.get(cacheKey) || candlesToStore;
     // If IndexedDB hasn't been hydrated yet for this key, merge with any deeper stored history
     // so a short/recent batch NEVER overwrites older history saved locally in IndexedDB!
@@ -916,37 +731,26 @@ export function saveCandlesCache(
           idbExisting[0].time < dataToPersist[0].time &&
           isCandlesMatchingGranularity(idbExisting, granularity)
         ) {
-          const persistAnchor = getMedianClosePrice(dataToPersist.slice(-Math.min(dataToPersist.length, 60)));
-          const cleanIdbExisting = sanitizeCrossSymbolOutlierCandles(idbExisting, persistAnchor, granularity);
-          if (cleanIdbExisting.length > 0) {
-            dataToPersist = mergeCandleArrays(cleanIdbExisting, dataToPersist, granularity);
-            if (granularity > 60) {
-              dataToPersist = deduplicateCollidingBarsClient(dataToPersist, granularity);
-            }
-            verifiedCleanArrays.set(dataToPersist, granularity);
-            setMemCacheEntry(cacheKey, dataToPersist);
+          dataToPersist = mergeCandleArrays(idbExisting, dataToPersist, granularity);
+          if (granularity > 60) {
+            dataToPersist = deduplicateCollidingBarsClient(dataToPersist, granularity);
           }
+          verifiedCleanArrays.set(dataToPersist, granularity);
+          setMemCacheEntry(cacheKey, dataToPersist);
         }
       } catch {
         // ignore
       }
     }
-    // 1. Asynchronously save full deep dataset to IndexedDB
+    // 1. Asynchronously save full deep dataset (NO truncation cap) to IndexedDB
     saveToIndexedDb(cacheKey, symbolId, granularity, dataToPersist).catch(() => {});
 
-    // 2. Throttle synchronous localStorage slice writes (max once per 10s per key unless immediate)
+    // 2. Save light compact slice (latest 200 bars) to localStorage whenever tail changed
     try {
       const lastBar = dataToPersist[dataToPersist.length - 1];
-      const sliceLen = dataToPersist.length >= 200 ? 200 : dataToPersist.length;
-      const stamp = `${lastBar?.time || 0}:${lastBar?.close || 0}:${sliceLen}`;
-      const lastWriteAt = lastLocalStorageSaveAtMs.get(cacheKey) || 0;
-      const minIntervalMs = options?.immediate ? 1500 : 10_000;
-      if (
-        lastLocalStorageStamp.get(cacheKey) !== stamp &&
-        Date.now() - lastWriteAt >= minIntervalMs
-      ) {
+      const stamp = `${lastBar?.time || 0}:${lastBar?.close || 0}:${dataToPersist.length >= 200 ? 200 : dataToPersist.length}`;
+      if (lastLocalStorageStamp.get(cacheKey) !== stamp) {
         lastLocalStorageStamp.set(cacheKey, stamp);
-        lastLocalStorageSaveAtMs.set(cacheKey, Date.now());
         const lightSlice = dataToPersist.slice(-200);
         localStorage.setItem(cacheKey, JSON.stringify(lightSlice));
       }
@@ -955,24 +759,23 @@ export function saveCandlesCache(
     }
   };
 
-  const scheduleIdleFlush = () => {
+  if (pendingSaveTimers.has(cacheKey)) {
+    clearTimeout(pendingSaveTimers.get(cacheKey));
     pendingSaveTimers.delete(cacheKey);
-    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      (window as any).requestIdleCallback(() => {
-        void flushPersist();
-      }, { timeout: options?.immediate ? 1200 : 3500 });
-    } else {
-      setTimeout(() => {
-        void flushPersist();
-      }, 0);
-    }
-  };
+  }
 
-  // Coalesce rapid live ticks (~2s) and stagger immediate preloader saves (250ms) off the active frame
-  const delayMs = options?.immediate
-    ? (nowMs % 3) * 120 + 250
-    : 2000;
-  const timer = setTimeout(scheduleIdleFlush, delayMs);
+  if (options?.immediate) {
+    // Persist directly on next microtask/async turn — no 3s idle stall!
+    void flushPersist();
+    return;
+  }
+
+  // Fast 120ms debounce for live tick updates (IndexedDB writes run asynchronously off main thread)
+  const timer = setTimeout(() => {
+    pendingSaveTimers.delete(cacheKey);
+    void flushPersist();
+  }, 120);
+
   pendingSaveTimers.set(cacheKey, timer);
 }
 
@@ -1008,12 +811,7 @@ export function loadCandlesCache(
         memCache.delete(cacheKey);
         return null;
       }
-      const cleanMemBase = granularity > 60 ? deduplicateCollidingBarsClient(memData, granularity) : memData;
-      const cleanMem = sanitizeCrossSymbolOutlierCandles(cleanMemBase, null, granularity);
-      if (cleanMem.length === 0) {
-        memCache.delete(cacheKey);
-        return null;
-      }
+      const cleanMem = granularity > 60 ? deduplicateCollidingBarsClient(memData, granularity) : memData;
       verifiedCleanArrays.set(cleanMem, granularity);
       setMemCacheEntry(cacheKey, cleanMem);
       return cleanMem;
@@ -1051,12 +849,7 @@ export function loadCandlesCache(
             return null;
           }
         }
-        const cleanBase = granularity > 60 ? deduplicateCollidingBarsClient(parsed, granularity) : parsed;
-        const clean = sanitizeCrossSymbolOutlierCandles(cleanBase, null, granularity);
-        if (clean.length < 10) {
-          localStorage.removeItem(cacheKey);
-          return null;
-        }
+        const clean = granularity > 60 ? deduplicateCollidingBarsClient(parsed, granularity) : parsed;
         verifiedCleanArrays.set(clean, granularity);
         setMemCacheEntry(cacheKey, clean);
         return clean;
@@ -1083,10 +876,7 @@ export async function loadCandlesCacheAsync(
   const idbData = await getFromIndexedDb(cacheKey);
   idbHydratedKeys.add(cacheKey);
   if (idbData && idbData.length >= 10) {
-    let finalData = sanitizeCrossSymbolOutlierCandles(idbData, null, granularity);
-    if (finalData.length < 10) {
-      return sync && sync.length >= 10 ? sync : null;
-    }
+    let finalData = idbData;
     if (!isCandlesMatchingGranularity(finalData, granularity)) {
       if (granularity > 60) {
         finalData = aggregateCandlesToTimeframe(finalData, granularity);
@@ -1099,10 +889,7 @@ export async function loadCandlesCacheAsync(
     }
     const curMem = memCache.get(cacheKey);
     if (curMem && curMem.length > 0 && isCandlesMatchingGranularity(curMem, granularity)) {
-      const memAnchor = getMedianClosePrice(curMem.slice(-Math.min(curMem.length, 60)));
-      const cleanIdb = sanitizeCrossSymbolOutlierCandles(finalData, memAnchor, granularity);
-      const cleanMem = sanitizeCrossSymbolOutlierCandles(curMem, memAnchor, granularity);
-      finalData = mergeCandleArrays(cleanIdb, cleanMem, granularity);
+      finalData = mergeCandleArrays(finalData, curMem, granularity);
     }
     if (granularity > 60) {
       finalData = deduplicateCollidingBarsClient(finalData, granularity);

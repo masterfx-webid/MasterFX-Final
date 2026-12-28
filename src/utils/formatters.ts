@@ -1,8 +1,3 @@
-import {
-  getActiveBrokerSymbolSpec,
-  getBrokerUnitInfo,
-} from './brokerUnitMath';
-
 export function formatPrice(price: number | null | undefined, decimals: number = 2): string {
   if (price === undefined || price === null) return '0,00';
   const num = typeof price === 'number' ? price : Number(price);
@@ -223,60 +218,508 @@ export interface PipUnitInfo {
   pipDecimals: number;
 }
 
+const CRYPTO_BASE_TYPICAL_PRICES: Record<string, number> = {
+  '1INCH': 0.25,
+  AAVE: 173,
+  ADA: 0.45,
+  ALGO: 0.2,
+  ANKR: 0.015,
+  API3: 1.2,
+  APT: 6.0,
+  ARB: 0.5,
+  AR: 15.0,
+  ATOM: 5.0,
+  AVAX: 18.0,
+  AXS: 4.5,
+  BAT: 0.18,
+  BCH: 450,
+  BNB: 600,
+  BONK: 0.000018,
+  CAKE: 2.0,
+  CELO: 0.5,
+  CHZ: 0.06,
+  COMP: 42,
+  CRV: 0.45,
+  DASH: 25,
+  DOGE: 0.16,
+  DOT: 4.5,
+  DYDX: 1.2,
+  ENJ: 0.12,
+  ENS: 6.3,
+  ETC: 8.3,
+  FIL: 3.0,
+  GALA: 0.02,
+  GMX: 8.5,
+  HBAR: 0.14,
+  HT: 0.5,
+  HYPE: 37,
+  IOST: 0.005,
+  JASMY: 0.02,
+  KSM: 5.0,
+  LINK: 14.0,
+  LTC: 80,
+  MANA: 0.28,
+  MATIC: 0.35,
+  NEAR: 3.5,
+  ONE: 0.015,
+  PEPE: 0.000009,
+  QNT: 85,
+  ROSE: 0.05,
+  SHIB: 0.000014,
+  SNX: 1.5,
+  SOL: 130,
+  SUI: 2.5,
+  TAO: 350,
+  THETA: 1.0,
+  UNI: 7.5,
+  VET: 0.025,
+  XLM: 0.25,
+  XRP: 1.4,
+  XTZ: 0.7,
+  YFI: 6000,
+  ZEC: 1200,
+  ZIL: 0.015,
+};
+
+function extractCryptoBase(code: string): string | null {
+  for (const suffix of ['USDT', 'USDC', 'USD', 'BTC', 'KRW', 'THB', 'XAG', 'XAU']) {
+    if (code.length > suffix.length && code.endsWith(suffix)) {
+      const candidate = code.slice(0, -suffix.length);
+      if (candidate === 'BTC' || candidate === 'ETH' || candidate in CRYPTO_BASE_TYPICAL_PRICES) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
 /**
- * Resolve pip/point unit strictly from the connected broker symbol specification
- * (digits, point, tickSize) via mrpc.pro, with zero hardcoded symbol-name tables.
+ * Standardized institutional / BiQuote.io pip & point calculation unit per pair
  */
-export function resolveBrokerPipUnitInfo(
+export function getSymbolPipInfo(
   decimals: number = 2,
   symbolCodeOrId?: string,
-  explicit?: { point?: number; tickSize?: number; pipSize?: number; category?: string; referencePrice?: number }
+  category?: string,
+  referencePrice?: number
 ): PipUnitInfo {
-  const brokerSpec = symbolCodeOrId ? getActiveBrokerSymbolSpec(symbolCodeOrId) : undefined;
-  const info = getBrokerUnitInfo({
-    symbol: brokerSpec?.symbol || symbolCodeOrId,
-    brokerSymbol: brokerSpec?.symbol || symbolCodeOrId,
-    category: explicit?.category ?? brokerSpec?.category,
-    digits: brokerSpec?.digits ?? decimals,
-    point: explicit?.point ?? brokerSpec?.point,
-    tickSize: explicit?.tickSize ?? brokerSpec?.tickSize,
-    referencePrice: explicit?.referencePrice ?? brokerSpec?.referencePrice ?? brokerSpec?.bid ?? brokerSpec?.ask,
-  });
+  const rawClean = (symbolCodeOrId || '')
+    .replace(/^bq_broker_/i, '')
+    .replace(/^bq_/i, '')
+    .replace(/^broker_/i, '')
+    .toUpperCase()
+    .trim();
+  const code = rawClean
+    .replace(/[._#+-](PRO|RAW|ECN|STD|CENT|MINI|MICRO|FX|CASH|SPOT|CFD|PR|PM|VIP|STD2|M|C|I|R|E|S|Z|B|A|P|K|X|H)$/i, '')
+    .replace(/^([A-Z]{6})(?:M|C|I|R|E|S|Z|B|K|P|X|H|PRO|ECN|RAW|CENT|STD|MINI|MICRO)$/, '$1')
+    .replace(/^([A-Z0-9]{4,9})(M|C|I|R|E|P)$/, '$1');
+  const cat = (category || '').toLowerCase();
+  const refPx =
+    typeof referencePrice === 'number' && Number.isFinite(referencePrice) && referencePrice > 0
+      ? referencePrice
+      : undefined;
+
+  // 1. Precious Metals (XAU, XAUT, PAXG, XAG, XPT, XPD) & Industrial Metals (XCU, XNI, XAL, XPB, XZN)
+  if (
+    code.startsWith('XAU') ||
+    code.startsWith('XAUT') ||
+    code.startsWith('PAXG') ||
+    code.includes('GOLD')
+  ) {
+    if (code === 'XAUJPY') {
+      return {
+        pipSize: 1.0,
+        pipMultiplier: 1,
+        pointSize: 0.1,
+        pointMultiplier: 10,
+        pipLabel: 'pips',
+        pointLabel: 'pts',
+        pipDecimals: 1,
+      };
+    }
+    return {
+      pipSize: 0.1,
+      pipMultiplier: 10,
+      pointSize: 0.01,
+      pointMultiplier: 100,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  if (code.startsWith('XAG') || code.includes('SILVER')) {
+    if (code === 'XAGJPY') {
+      return {
+        pipSize: 1.0,
+        pipMultiplier: 1,
+        pointSize: 0.1,
+        pointMultiplier: 10,
+        pipLabel: 'pips',
+        pointLabel: 'pts',
+        pipDecimals: 1,
+      };
+    }
+    return {
+      pipSize: 0.01,
+      pipMultiplier: 100,
+      pointSize: 0.001,
+      pointMultiplier: 1000,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  if (
+    code.startsWith('XPT') ||
+    code.startsWith('XPD') ||
+    code === 'XCUUSD' ||
+    code === 'XNIUSD' ||
+    code === 'XALUSD' ||
+    code === 'XPBUSD' ||
+    code === 'XZNUSD'
+  ) {
+    return {
+      pipSize: 0.1,
+      pipMultiplier: 10,
+      pointSize: 0.01,
+      pointMultiplier: 100,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  // 2. Energies (Oil: 0.01; Natural Gas & Copper Futures: 0.001)
+  if (code.includes('OIL') || code === 'CLUSDT' || code === 'BZUSDT') {
+    return {
+      pipSize: 0.01,
+      pipMultiplier: 100,
+      pointSize: 0.001,
+      pointMultiplier: 1000,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  if (
+    code.includes('GAS') ||
+    code === 'XNGUSD' ||
+    code === 'NGAS' ||
+    code === 'COPPERUSDT'
+  ) {
+    return {
+      pipSize: 0.001,
+      pipMultiplier: 1000,
+      pointSize: 0.0001,
+      pointMultiplier: 10000,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  // 3. Dollar Index & Volatility Indices (DXY, USDINDEX, VIX) -> 0.01
+  if (code === 'DXY' || code === 'USDINDEX' || code === 'VIX') {
+    return {
+      pipSize: 0.01,
+      pipMultiplier: 100,
+      pointSize: 0.001,
+      pointMultiplier: 1000,
+      pipLabel: 'pts',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  // 4. Stock Indices (USTEC, US30, US500, DE30, GER40, UK100, JP225, HK50, AUS200, etc.) -> 1.0 pt
+  if (
+    cat === 'indices' ||
+    code.startsWith('USTEC') ||
+    code.startsWith('US30') ||
+    code.startsWith('US500') ||
+    code === 'US2000' ||
+    code === 'NAS100' ||
+    code === 'SPX500' ||
+    code === 'DE30' ||
+    code === 'GER40' ||
+    code === 'UK100' ||
+    code === 'JP225' ||
+    code === 'JPN225' ||
+    code === 'AUS200' ||
+    code === 'FR40' ||
+    code === 'FRA40' ||
+    code === 'HK50' ||
+    code === 'HSTECH' ||
+    code === 'STOXX50' ||
+    code === 'ESTX50' ||
+    code === 'NETH25' ||
+    code === 'SWI20' ||
+    code === 'TAIEX' ||
+    code === 'CHINA50' ||
+    code === 'CHINA_H' ||
+    code.includes('NDX') ||
+    code.includes('SPX') ||
+    code.includes('DOW') ||
+    code.includes('DAX')
+  ) {
+    return {
+      pipSize: 1.0,
+      pipMultiplier: 1,
+      pointSize: 0.1,
+      pointMultiplier: 10,
+      pipLabel: 'pts',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  // 5. Crypto Pairs (BiQuote MT5 24/7 across 0..8 decimals, including mislabeled tokens)
+  const detectedCryptoBase = extractCryptoBase(code);
+  if (
+    cat === 'crypto' ||
+    detectedCryptoBase !== null ||
+    code.endsWith('USDT') ||
+    code.endsWith('USDC') ||
+    code.startsWith('BTC') ||
+    code.startsWith('ETH')
+  ) {
+    if (code === 'BTCXAU') {
+      return {
+        pipSize: 0.01,
+        pipMultiplier: 100,
+        pointSize: 0.001,
+        pointMultiplier: 1000,
+        pipLabel: 'pts',
+        pointLabel: 'pts',
+        pipDecimals: 1,
+      };
+    }
+    if (code === 'ETHBTC') {
+      return {
+        pipSize: 0.0001,
+        pipMultiplier: 10000,
+        pointSize: 0.00001,
+        pointMultiplier: 100000,
+        pipLabel: 'pts',
+        pointLabel: 'pts',
+        pipDecimals: 1,
+      };
+    }
+    if (code.startsWith('BTC') || code.startsWith('ETH') || decimals === 0) {
+      return {
+        pipSize: 1.0,
+        pipMultiplier: 1,
+        pointSize: 0.1,
+        pointMultiplier: 10,
+        pipLabel: 'pts',
+        pointLabel: 'pts',
+        pipDecimals: 1,
+      };
+    }
+
+    const effectivePx =
+      refPx !== undefined && !(decimals === 5 && refPx === 100)
+        ? refPx
+        : detectedCryptoBase
+          ? CRYPTO_BASE_TYPICAL_PRICES[detectedCryptoBase]
+          : undefined;
+
+    let cryptoPip = 0.01;
+    if (decimals >= 8) {
+      cryptoPip = 0.0000001;
+    } else if (decimals === 7) {
+      cryptoPip = 0.000001;
+    } else if (decimals === 6) {
+      cryptoPip = 0.00001;
+    } else if (decimals === 5) {
+      if (effectivePx !== undefined) {
+        cryptoPip =
+          effectivePx >= 1000
+            ? 1.0
+            : effectivePx >= 100
+              ? 0.1
+              : effectivePx >= 10
+                ? 0.01
+                : effectivePx >= 1
+                  ? 0.001
+                  : effectivePx >= 0.05
+                    ? 0.0001
+                    : 0.00001;
+      } else {
+        cryptoPip = 0.0001;
+      }
+    } else if (decimals === 4) {
+      if (effectivePx !== undefined) {
+        cryptoPip =
+          effectivePx >= 100
+            ? 0.1
+            : effectivePx >= 10
+              ? 0.01
+              : effectivePx >= 1
+                ? 0.001
+                : 0.0001;
+      } else {
+        cryptoPip = 0.0001;
+      }
+    } else if (decimals === 3) {
+      if (effectivePx !== undefined) {
+        cryptoPip = effectivePx >= 100 ? 0.1 : effectivePx >= 10 ? 0.01 : 0.001;
+      } else {
+        cryptoPip = 0.001;
+      }
+    } else if (decimals === 2) {
+      if (effectivePx !== undefined) {
+        cryptoPip = effectivePx >= 1000 ? 1.0 : effectivePx >= 100 ? 0.1 : 0.01;
+      } else {
+        cryptoPip = 0.01;
+      }
+    } else if (decimals === 1) {
+      cryptoPip = 0.1;
+    }
+
+    return {
+      pipSize: cryptoPip,
+      pipMultiplier: Math.round(1 / cryptoPip),
+      pointSize: Number((cryptoPip / 10).toPrecision(10)),
+      pointMultiplier: Math.round(10 / cryptoPip),
+      pipLabel: 'pts',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  // 6. Forex JPY Pairs (USDJPY, EURJPY, GBPJPY, AUDJPY, CADJPY, NZDJPY, CHFJPY, etc.)
+  if (code.includes('JPY')) {
+    return {
+      pipSize: 0.01,
+      pipMultiplier: 100,
+      pointSize: 0.001,
+      pointMultiplier: 1000,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  // 7. Forex High-Unit Exotic Quotes (>=1,000 per USD -> 1.0; 30..999 per USD -> 0.01)
+  if (
+    code.endsWith('IDR') ||
+    code.endsWith('VND') ||
+    code.endsWith('KRW') ||
+    code.endsWith('COP') ||
+    code.endsWith('ARS') ||
+    code.endsWith('NGN') ||
+    code.endsWith('IQD') ||
+    code.endsWith('UZS') ||
+    code.endsWith('LBP')
+  ) {
+    return {
+      pipSize: 1.0,
+      pipMultiplier: 1,
+      pointSize: 0.1,
+      pointMultiplier: 10,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  if (
+    code.endsWith('HUF') ||
+    code.endsWith('CLP') ||
+    code.endsWith('ISK') ||
+    code.endsWith('THB') ||
+    code.endsWith('TWD') ||
+    code.endsWith('AMD') ||
+    code.endsWith('AOA') ||
+    code.endsWith('BDT') ||
+    code.endsWith('DZD') ||
+    code.endsWith('INR') ||
+    code.endsWith('KES') ||
+    code.endsWith('KZT') ||
+    code.endsWith('LKR') ||
+    code.endsWith('NPR') ||
+    code.endsWith('PKR') ||
+    code.endsWith('SYP') ||
+    code.endsWith('VUV') ||
+    code.endsWith('XOF') ||
+    code.endsWith('KGS') ||
+    code.endsWith('RUB') ||
+    code.endsWith('RUR')
+  ) {
+    return {
+      pipSize: 0.01,
+      pipMultiplier: 100,
+      pointSize: 0.001,
+      pointMultiplier: 1000,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  // 8. Standard Forex Major / Minor / Cross pairs (EURUSD, GBPUSD, AUDUSD, NZDUSD, USDCAD, USDCHF, EURGBP, etc.)
+  if (decimals >= 4 || cat === 'forex') {
+    return {
+      pipSize: 0.0001,
+      pipMultiplier: 10000,
+      pointSize: 0.00001,
+      pointMultiplier: 100000,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  if (decimals === 3) {
+    return {
+      pipSize: 0.01,
+      pipMultiplier: 100,
+      pointSize: 0.001,
+      pointMultiplier: 1000,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
+  if (decimals === 2) {
+    return {
+      pipSize: 0.1,
+      pipMultiplier: 10,
+      pointSize: 0.01,
+      pointMultiplier: 100,
+      pipLabel: 'pips',
+      pointLabel: 'pts',
+      pipDecimals: 1,
+    };
+  }
+
   return {
-    pipSize: info.pipSize,
-    pipMultiplier: info.pipMultiplier,
-    pointSize: info.pointSize,
-    pointMultiplier: info.pointMultiplier,
-    pipLabel: info.pipLabel,
-    pointLabel: info.pointLabel,
-    pipDecimals: info.pipDecimals,
+    pipSize: 1.0,
+    pipMultiplier: 1,
+    pointSize: 0.1,
+    pointMultiplier: 10,
+    pipLabel: 'pts',
+    pointLabel: 'pts',
+    pipDecimals: 1,
   };
 }
 
 /**
- * Format pip difference with sign and appropriate precision using broker symbol specs.
- * e.g. formatPipDifference(0.00245, 5, 'EURUSDm') -> "+24,5 pips"
+ * Format pip difference with sign and appropriate precision
+ * e.g. formatPipDifference(0.00245, 5, 'EURUSD') -> "+24,5 pips"
  */
 export function formatPipDifference(
   priceDifference: number,
   decimals: number = 2,
   symbolCodeOrId?: string,
   category?: string,
-  options?: {
-    showSign?: boolean;
-    showUnit?: boolean;
-    referencePrice?: number;
-    point?: number;
-    tickSize?: number;
-    pipSize?: number;
-  }
+  options?: { showSign?: boolean; showUnit?: boolean; referencePrice?: number }
 ): string {
-  const pipInfo = resolveBrokerPipUnitInfo(decimals, symbolCodeOrId, {
-    point: options?.point,
-    tickSize: options?.tickSize,
-    category,
-    referencePrice: options?.referencePrice,
-  });
+  const pipInfo = getSymbolPipInfo(decimals, symbolCodeOrId, category, options?.referencePrice);
   const pips = priceDifference * pipInfo.pipMultiplier;
   const roundedPips = Math.round(pips * 10) / 10;
 
@@ -288,7 +731,7 @@ export function formatPipDifference(
 }
 
 /**
- * Calculate precise numerical pips between two prices using broker symbol specs.
+ * Calculate precise numerical pips between two prices
  */
 export function calculatePipDistance(
   priceA: number,
@@ -296,15 +739,17 @@ export function calculatePipDistance(
   decimals: number = 2,
   symbolCodeOrId?: string,
   category?: string,
-  referencePrice?: number,
-  explicit?: { point?: number; tickSize?: number; pipSize?: number; category?: string; referencePrice?: number }
+  referencePrice?: number
 ): { pips: number; formatted: string; label: string } {
-  const pipInfo = resolveBrokerPipUnitInfo(decimals, symbolCodeOrId, {
-    point: explicit?.point,
-    tickSize: explicit?.tickSize,
-    category: explicit?.category ?? category,
-    referencePrice: explicit?.referencePrice ?? referencePrice ?? Math.max(priceA || 0, priceB || 0),
-  });
+  const refPx =
+    typeof referencePrice === 'number' && Number.isFinite(referencePrice) && referencePrice > 0
+      ? referencePrice
+      : priceA > 0
+        ? priceA
+        : priceB > 0
+          ? priceB
+          : undefined;
+  const pipInfo = getSymbolPipInfo(decimals, symbolCodeOrId, category, refPx);
   const diff = Math.abs(priceA - priceB);
   const pips = Math.round(diff * pipInfo.pipMultiplier * 10) / 10;
   return {

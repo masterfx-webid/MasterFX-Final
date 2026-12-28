@@ -18,53 +18,6 @@ import {
   SymbolInfo,
 } from '../types';
 import { findAnySymbol } from '../constants/symbols';
-import {
-  BROKER_SPECS_VERSION,
-  clearActiveBrokerSymbolSpecs,
-  deriveBrokerPipSize,
-  deriveBrokerPointSize,
-  inferDigitsFromPoint,
-  setActiveBrokerSymbolSpecs,
-} from '../utils/brokerUnitMath';
-
-function normalizeClientBrokerSymbols(symbols: JournalBrokerSymbol[]): JournalBrokerSymbol[] {
-  return symbols
-    .filter((s) => s && typeof s.symbol === 'string' && s.symbol.trim().length > 0)
-    .map((s) => {
-      const matched = findAnySymbol(s.symbol);
-      const digits =
-        typeof s.digits === 'number' && Number.isFinite(s.digits)
-          ? Math.max(0, Math.min(10, Math.round(s.digits)))
-          : inferDigitsFromPoint(s.point ?? s.tickSize, 5);
-      const point = deriveBrokerPointSize(digits, s.point);
-      const tickSize =
-        typeof s.tickSize === 'number' && Number.isFinite(s.tickSize) && s.tickSize > 0
-          ? s.tickSize
-          : point;
-      const refPrice =
-        typeof s.bid === 'number' && s.bid > 0
-          ? s.bid
-          : typeof s.ask === 'number' && s.ask > 0
-            ? s.ask
-            : matched?.defaultPrice;
-      const pipSize = deriveBrokerPipSize(
-        digits,
-        point,
-        tickSize,
-        s.symbol,
-        matched?.category,
-        refPrice
-      );
-      return {
-        ...s,
-        digits,
-        point,
-        tickSize,
-        pipSize,
-        specsVersion: BROKER_SPECS_VERSION,
-      };
-    });
-}
 
 const STORAGE_KEY_SESSION = 'masterfx_journal_session';
 const STORAGE_KEY_AUTH = 'masterfx_journal_auth_v1';
@@ -220,14 +173,9 @@ class JournalService {
   private tempToRealTicketMap: Map<string, string> = new Map();
   private lastSummaryCacheSavedAt: number = 0;
   private lastSummaryCacheKey: string = '';
-  private hasDisconnectedQuoteWs: boolean = false;
 
   public isOrderInFlight(): boolean {
     return this.inFlightOrderCount > 0;
-  }
-
-  public getQuoteStreamStatus(): JournalQuoteStreamStatus {
-    return this.quoteStreamStatus;
   }
 
   private notifyLiveListeners(isTradeCountChanged: boolean): void {
@@ -308,18 +256,8 @@ class JournalService {
         if (symRaw) {
           const parsedSyms = JSON.parse(symRaw);
           if (Array.isArray(parsedSyms) && parsedSyms.length > 0) {
-            const normalized = normalizeClientBrokerSymbols(parsedSyms);
-            this.brokerSymbols = normalized;
+            this.brokerSymbols = parsedSyms;
             this.brokerSymbolsAccount = String(this.activeSession.accountNumber).trim();
-            setActiveBrokerSymbolSpecs(normalized);
-            const hasStaleSpecs = normalized.some((s) => s.specsVersion !== BROKER_SPECS_VERSION);
-            if (hasStaleSpecs) {
-              setTimeout(() => {
-                if (this.activeSession) {
-                  void this.fetchBrokerSymbols(true);
-                }
-              }, 1200);
-            }
           }
         }
       }
@@ -769,13 +707,10 @@ class JournalService {
         } catch {}
         return;
       }
-      const wasDisconnected = this.hasDisconnectedQuoteWs;
-      this.hasDisconnectedQuoteWs = false;
       this.quoteStreamOpenedAtMs = Date.now();
       this.quoteWsReconnectAttempt = 0;
       this.quoteWsConsecutiveFailures = 0;
       this.quoteStreamStatus = 'connected';
-      this.emitStreamStatus('connected', this.streamLatencyMs);
 
       const auth = this.getEncodedAuthPayload();
       try {
@@ -787,10 +722,6 @@ class JournalService {
           })
         );
       } catch {}
-
-      if (wasDisconnected && this.activeSession) {
-        this.fetchLiveState(true).catch(() => {});
-      }
 
       if (this.quoteWsPingTimer) clearInterval(this.quoteWsPingTimer);
       this.quoteWsPingTimer = setInterval(() => {
@@ -822,8 +753,6 @@ class JournalService {
         clearInterval(this.quoteWsPingTimer);
         this.quoteWsPingTimer = null;
       }
-      this.hasDisconnectedQuoteWs = true;
-      this.emitStreamStatus('disconnected');
       if (this.activeSession?.sessionId && this.quoteSubscribedSymbols.length > 0) {
         this.quoteWsConsecutiveFailures += 1;
         this.scheduleQuoteReconnect();
@@ -1519,7 +1448,6 @@ class JournalService {
     this.latestClosedTradesPlatform = '';
     this.brokerSymbols = [];
     this.brokerSymbolsAccount = '';
-    clearActiveBrokerSymbolSpecs();
     this.liveQuotes = {};
     this.verifiedSummaryAccount = '';
     this.verifiedOrdersAccount = '';
@@ -1552,7 +1480,6 @@ class JournalService {
     this.latestClosedTradesPlatform = '';
     this.brokerSymbols = [];
     this.brokerSymbolsAccount = '';
-    clearActiveBrokerSymbolSpecs();
     this.liveQuotes = {};
     this.verifiedSummaryAccount = '';
     this.verifiedOrdersAccount = '';
@@ -1593,14 +1520,10 @@ class JournalService {
       const y = b[i];
       if (
         x.ticket !== y.ticket ||
-        x.positionTicket !== y.positionTicket ||
-        x.orderTicket !== y.orderTicket ||
         x.symbol !== y.symbol ||
         x.type !== y.type ||
         x.lots !== y.lots ||
         x.openPrice !== y.openPrice ||
-        x.currentPrice !== y.currentPrice ||
-        x.closePrice !== y.closePrice ||
         x.stopLoss !== y.stopLoss ||
         x.takeProfit !== y.takeProfit ||
         x.netProfit !== y.netProfit ||
@@ -1672,24 +1595,15 @@ class JournalService {
       summary,
       timestamp: now,
     };
-    const runSummaryWrite = () => {
-      try {
-        const raw = JSON.stringify(envelope);
-        sessionStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
-        localStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
-        sessionStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
-        localStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
-        this.updateSavedAccountSnapshot(plat, acc, summary);
-      } catch {}
-    };
-    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      (window as any).requestIdleCallback(runSummaryWrite, { timeout: 1500 });
-    } else {
-      setTimeout(runSummaryWrite, 0);
-    }
+    try {
+      const raw = JSON.stringify(envelope);
+      sessionStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
+      localStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
+      sessionStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
+      localStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
+      this.updateSavedAccountSnapshot(plat, acc, summary);
+    } catch {}
   }
-
-  private saveTradesCacheTimer: number | null = null;
 
   private saveTradesToCache(
     trades: JournalTrade[],
@@ -1708,47 +1622,32 @@ class JournalService {
     this.latestOpenTradesPlatform = plat;
 
     if (typeof window === 'undefined') return;
-    if (this.saveTradesCacheTimer !== null) {
-      clearTimeout(this.saveTradesCacheTimer);
-    }
-    this.saveTradesCacheTimer = window.setTimeout(() => {
-      this.saveTradesCacheTimer = null;
-      const runFlush = () => {
-        const curTrades = this.latestClosedTrades;
-        const curOpen = this.latestOpenTrades;
-        const envelope: CachedTradesEnvelope = {
-          accountNumber: acc,
-          platform: plat,
-          trades: curTrades,
-          openTrades: curOpen,
-          timestamp: Date.now(),
-        };
-        try {
-          // Remove redundant legacy general copies first to maximize available quota for large histories
-          localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
-          sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
-          sessionStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`);
+    const envelope: CachedTradesEnvelope = {
+      accountNumber: acc,
+      platform: plat,
+      trades,
+      openTrades,
+      timestamp: Date.now(),
+    };
+    try {
+      // Remove redundant legacy general copies first to maximize available quota for large histories
+      localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+      sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+      sessionStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`);
 
-          const raw = JSON.stringify(envelope);
-          localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, raw);
-        } catch {
-          // Fallback: if full history exceeds browser storage quota (~5MB), cache openTrades + latest 1000 closed trades
-          // while preserving 100% of trades in memory (`this.latestClosedTrades`)
-          try {
-            const trimmedRaw = JSON.stringify({
-              ...envelope,
-              trades: curTrades.slice(0, 1000),
-            });
-            localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, trimmedRaw);
-          } catch {}
-        }
-      };
-      if ('requestIdleCallback' in window) {
-        (window as any).requestIdleCallback(runFlush, { timeout: 2500 });
-      } else {
-        setTimeout(runFlush, 0);
-      }
-    }, 350);
+      const raw = JSON.stringify(envelope);
+      localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, raw);
+    } catch {
+      // Fallback: if full history exceeds browser storage quota (~5MB), cache openTrades + latest 1000 closed trades
+      // while preserving 100% of trades in memory (`this.latestClosedTrades`)
+      try {
+        const trimmedRaw = JSON.stringify({
+          ...envelope,
+          trades: trades.slice(0, 1000),
+        });
+        localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, trimmedRaw);
+      } catch {}
+    }
   }
 
   public getCachedTrades(
@@ -2287,7 +2186,6 @@ class JournalService {
         this.latestClosedTradesPlatform = '';
         this.brokerSymbols = [];
         this.brokerSymbolsAccount = '';
-        clearActiveBrokerSymbolSpecs();
       } else if (!this.latestSummary && cachedSummary) {
         this.latestSummary = cachedSummary;
       }
@@ -3000,16 +2898,14 @@ class JournalService {
         this.syncMtapiIdFromResponse(res);
         const data = await res.json().catch(() => null);
         if (data && data.success && Array.isArray(data.symbols) && data.symbols.length > 0) {
-          const normalized = normalizeClientBrokerSymbols(data.symbols);
-          this.brokerSymbols = normalized;
+          this.brokerSymbols = data.symbols;
           this.brokerSymbolsAccount = this.activeSession?.accountNumber || sessionAtStart.accountNumber;
           this.verifiedSymbolsAccount = this.brokerSymbolsAccount;
-          setActiveBrokerSymbolSpecs(normalized);
           if (typeof window !== 'undefined') {
             try {
               localStorage.setItem(
                 `${STORAGE_KEY_CACHE_SYMBOLS}_${String(this.brokerSymbolsAccount).trim()}`,
-                JSON.stringify(normalized)
+                JSON.stringify(data.symbols)
               );
             } catch {}
           }
@@ -3273,7 +3169,7 @@ class JournalService {
         typeof data.price === 'number' && data.price > 0
           ? data.price
           : optimisticPx;
-      const realTicket = data.positionTicket ?? data.ticket ?? data.orderTicket ?? tempKey;
+      const realTicket = data.ticket ?? tempKey;
       const realKey = String(realTicket);
 
       if (realKey !== tempKey) {
@@ -3296,9 +3192,6 @@ class JournalService {
           reconciledTrade = {
             ...t,
             ticket: realTicket,
-            ...(data.positionTicket !== undefined ? { positionTicket: data.positionTicket } : {}),
-            ...(data.orderTicket !== undefined ? { orderTicket: data.orderTicket } : {}),
-            ...(data.dealTicket !== undefined ? { dealTicket: data.dealTicket } : {}),
             symbol: execSym,
             openPrice: execPx > 0 ? execPx : t.openPrice,
             closePrice: execPx > 0 ? execPx : t.closePrice,
@@ -3335,9 +3228,6 @@ class JournalService {
       return {
         success: true,
         ticket: data.ticket !== undefined && data.ticket !== null ? data.ticket : undefined,
-        ...(data.positionTicket !== undefined ? { positionTicket: data.positionTicket } : {}),
-        ...(data.orderTicket !== undefined ? { orderTicket: data.orderTicket } : {}),
-        ...(data.dealTicket !== undefined ? { dealTicket: data.dealTicket } : {}),
         price: execPx > 0 ? execPx : data.price,
         symbol: execSym,
       };

@@ -630,71 +630,23 @@ Sitemap: ${baseUrl}/sitemap.xml
                 }
               });
 
-              const sanitizeCloseCode = (code?: number): number => {
-                if (
-                  typeof code !== 'number' ||
-                  !Number.isInteger(code) ||
-                  code < 1000 ||
-                  code > 4999 ||
-                  code === 1004 ||
-                  code === 1005 ||
-                  code === 1006 ||
-                  code === 1015
-                ) {
-                  return 1000;
-                }
-                return code;
-              };
-
-              let proxyClosed = false;
-              const closeBoth = (rawCode?: number, rawReason?: Buffer | string) => {
-                if (proxyClosed) return;
-                proxyClosed = true;
-                const safeCode = sanitizeCloseCode(rawCode);
-                const reasonText =
-                  typeof rawReason === 'string'
-                    ? rawReason
-                    : Buffer.isBuffer(rawReason)
-                      ? rawReason.toString('utf8')
-                      : '';
-                const safeReason = reasonText.slice(0, 120);
+              const closeBoth = () => {
                 try {
                   if (upstreamWs.readyState === WsClient.OPEN || upstreamWs.readyState === WsClient.CONNECTING) {
-                    upstreamWs.close(safeCode, safeReason);
+                    upstreamWs.close();
                   }
                 } catch {}
                 try {
                   if (clientWs.readyState === WsClient.OPEN) {
-                    clientWs.close(safeCode, safeReason);
+                    clientWs.close();
                   }
                 } catch {}
               };
 
-              upstreamWs.on('ping', (data) => {
-                try {
-                  if (clientWs.readyState === WsClient.OPEN) clientWs.ping(data);
-                } catch {}
-              });
-              upstreamWs.on('pong', (data) => {
-                try {
-                  if (clientWs.readyState === WsClient.OPEN) clientWs.pong(data);
-                } catch {}
-              });
-              clientWs.on('ping', (data) => {
-                try {
-                  if (upstreamWs.readyState === WsClient.OPEN) upstreamWs.ping(data);
-                } catch {}
-              });
-              clientWs.on('pong', (data) => {
-                try {
-                  if (upstreamWs.readyState === WsClient.OPEN) upstreamWs.pong(data);
-                } catch {}
-              });
-
-              upstreamWs.on('close', (code, reason) => closeBoth(code, reason));
-              upstreamWs.on('error', () => closeBoth(1011, 'Upstream proxy error'));
-              clientWs.on('close', (code, reason) => closeBoth(code, reason));
-              clientWs.on('error', () => closeBoth(1011, 'Client proxy error'));
+              upstreamWs.on('close', closeBoth);
+              upstreamWs.on('error', closeBoth);
+              clientWs.on('close', closeBoth);
+              clientWs.on('error', closeBoth);
             });
           })
           .catch(() => {

@@ -8,13 +8,7 @@ import {
   SymbolInfo,
 } from '../types';
 import { findSymbolById, findCanonicalSymbolForBroker, resolveCanonicalSymbolCode } from '../constants/symbols';
-import {
-  BrokerSymbolSpecLike,
-  calculateBrokerPnlFromTicks,
-  deriveBrokerPipSize,
-  getActiveBrokerSymbolSpec,
-  getBrokerUnitInfo,
-} from '../utils/brokerUnitMath';
+import { getSymbolPipInfo } from '../utils/formatters';
 import { marketPriceService } from './marketPriceService';
 
 const BACKTEST_STORAGE_KEY = 'masterfx_backtest_account_v1';
@@ -175,12 +169,6 @@ export interface BacktestExecutionEvent {
 export interface SymbolSpec {
   contractSize: number;
   pipSize: number;
-  pointSize?: number;
-  tickSize?: number;
-  tickValue?: number;
-  tickValueProfit?: number;
-  tickValueLoss?: number;
-  brokerSpec?: BrokerSymbolSpecLike;
   quoteConversion: (price: number) => number;
 }
 
@@ -260,51 +248,15 @@ function getCurrencyUsdRate(currency: string): number {
 }
 
 export function getSymbolSpec(symbolCode: string, referencePrice = 100): SymbolSpec {
-  const rawUpper = (symbolCode || 'XAUUSD').replace(/^bq_broker_/i, '').replace(/^bq_/i, '').toUpperCase();
-  const brokerSpec = getActiveBrokerSymbolSpec(symbolCode) || getActiveBrokerSymbolSpec(rawUpper);
+  const rawUpper = (symbolCode || 'XAUUSD').replace(/^bq_/i, '').toUpperCase();
   const code = resolveCanonicalSymbolCode(rawUpper) || rawUpper;
   const symMeta = findSymbolById(`bq_${code}`) || findCanonicalSymbolForBroker(rawUpper);
-  const unitInfo = brokerSpec
-    ? getBrokerUnitInfo({
-        ...brokerSpec,
-        symbol: brokerSpec.symbol || code || rawUpper,
-        category: brokerSpec.category ?? symMeta?.category,
-        referencePrice: referencePrice > 0 ? referencePrice : brokerSpec.bid ?? brokerSpec.ask,
-      })
-    : getBrokerUnitInfo({
-        symbol: code || rawUpper,
-        category: symMeta?.category,
-        digits: symMeta?.decimals ?? 5,
-        point: symMeta?.point,
-        tickSize: symMeta?.tickSize,
-        referencePrice: referencePrice > 0 ? referencePrice : symMeta?.defaultPrice,
-      });
-  const unifiedPipSize =
-    unitInfo.pipSize > 0
-      ? unitInfo.pipSize
-      : deriveBrokerPipSize(
-          symMeta?.decimals ?? 5,
-          symMeta?.point,
-          symMeta?.tickSize,
-          code || rawUpper,
-          symMeta?.category,
-          referencePrice > 0 ? referencePrice : symMeta?.defaultPrice
-        );
-
-  if (brokerSpec && typeof brokerSpec.contractSize === 'number' && brokerSpec.contractSize > 0) {
-    const profitCurrency = (brokerSpec.currencyProfit || 'USD').toUpperCase();
-    return {
-      contractSize: brokerSpec.contractSize,
-      pipSize: unifiedPipSize,
-      pointSize: unitInfo.pointSize,
-      tickSize: unitInfo.tickSize,
-      tickValue: brokerSpec.tickValue,
-      tickValueProfit: brokerSpec.tickValueProfit,
-      tickValueLoss: brokerSpec.tickValueLoss,
-      brokerSpec,
-      quoteConversion: () => getCurrencyUsdRate(profitCurrency),
-    };
-  }
+  const unifiedPipSize = getSymbolPipInfo(
+    symMeta?.decimals ?? 2,
+    code,
+    symMeta?.category,
+    referencePrice
+  ).pipSize;
 
   // Precious Metals (Exness standard: XAU 100 oz, XAG 5,000 oz, XPT/XPD 100 oz)
   if (code.startsWith('XAU') || code.startsWith('XAUT') || code.startsWith('PAXG')) {
@@ -525,15 +477,8 @@ export function calculatePositionPnl(
   const spec = getSymbolSpec(pos.symbolCode, pos.entryPrice);
   const dir = pos.side === 'BUY' ? 1 : -1;
   const priceDiff = (exitPrice - pos.entryPrice) * dir;
-  const tickPnl = calculateBrokerPnlFromTicks({
-    priceDiff,
-    lots: pos.lots,
-    spec: spec.brokerSpec,
-  });
-  const usdStdPnl =
-    tickPnl !== null
-      ? tickPnl
-      : priceDiff * pos.lots * spec.contractSize * spec.quoteConversion(exitPrice);
+  const rawQuotePnl = priceDiff * pos.lots * spec.contractSize;
+  const usdStdPnl = rawQuotePnl * spec.quoteConversion(exitPrice);
   const converted = usdStdPnl * getPositionPnlMultiplier(currency);
   return roundCurrencyAmount(converted, currency);
 }

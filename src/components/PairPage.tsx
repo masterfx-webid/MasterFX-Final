@@ -4,8 +4,7 @@ import { SymbolInfo, AssetCategory } from '../types';
 import { ALL_SYMBOLS } from '../constants/symbols';
 import { PairIcon } from './PairIcon';
 import { ArrowLeft, Search, X, TrendingUp, RefreshCw } from 'lucide-react';
-import { formatPrice, resolveBrokerPipUnitInfo } from '../utils/formatters';
-import { formatBrokerStepSize } from '../utils/brokerUnitMath';
+import { formatPrice, getSymbolPipInfo } from '../utils/formatters';
 import { marketPriceService, MarketTicker } from '../services/marketPriceService';
 import { idleScheduler } from '../utils/idleScheduler';
 import { BTN_ACTIVE_FINTECH } from '../utils/buttonStyles';
@@ -487,17 +486,15 @@ export const PairPage: React.FC<PairPageProps> = ({
                               </span>
 
                               {(() => {
-                                const pip = resolveBrokerPipUnitInfo(
-                                  sym.decimals,
-                                  sym.brokerSymbol || sym.code || sym.id,
-                                  {
-                                    point: sym.point,
-                                    tickSize: sym.tickSize,
-                                    category: sym.category,
-                                    referencePrice: sym.defaultPrice,
-                                  }
-                                );
-                                const pipSizeDisplay = formatBrokerStepSize(pip.pipSize);
+                                const refPx = price > 0 ? price : sym.defaultPrice;
+                                const pip = getSymbolPipInfo(sym.decimals, sym.id || sym.code, sym.category, refPx);
+                                const effPipSize = sym.isBrokerLive && sym.pipSize && sym.pipSize > 0 ? sym.pipSize : pip.pipSize;
+                                const pipSizeDisplay =
+                                  effPipSize >= 1
+                                    ? effPipSize.toFixed(1)
+                                    : effPipSize.toFixed(
+                                        Math.min(8, Math.max(1, Math.round(-Math.log10(effPipSize))))
+                                      );
                                 const pipStr =
                                   pip.pipLabel === 'pts'
                                     ? `1 Pt = ${pipSizeDisplay}`

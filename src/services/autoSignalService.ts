@@ -27,17 +27,12 @@ import {
 import {
   aggregateCandlesToTimeframe,
   deduplicateCollidingBarsClient,
-  getMedianClosePrice,
   isCandlesMatchingGranularity,
-  isPriceRatioOutlier,
-  isSignalPriceContaminated,
-  isWeekendClosedTimestamp,
   isWeekendMarketBreak,
   loadCandlesCache,
   loadCandlesCacheAsync,
   markCandlesVerifiedClean,
   mergeCandleArrays,
-  sanitizeCrossSymbolOutlierCandles,
   saveCandlesCache,
 } from '../utils/cache';
 import { idleScheduler, waitUntilIdle, yieldToMainThread } from '../utils/idleScheduler';
@@ -50,7 +45,6 @@ import { vpsStreamService } from './vpsStreamService';
 import {
   applySignalSlTpConfig,
   AUTO_SIGNAL_INDICATOR_KEYS,
-  closeSignalByExternalReason,
   collectStrategySymbolIds,
   computeAutoSignalConfigSnapshot,
   computeAutoSignalStats,
@@ -62,7 +56,6 @@ import {
   getStrategyBotRules,
   getStrategySlTpConfig,
   getStrategySymbolId,
-  isExternalCloseReason,
   isIndicatorActiveOnSymbolAndTimeframe,
   isSignalMatchingUserConfig,
   isStaleUnfilledPendingSignal,
@@ -252,7 +245,6 @@ class AutoSignalService {
   private idbPromise: Promise<IDBDatabase | null> | null = null;
   private backgroundTimer: number | null = null;
   private persistTimer: number | null = null;
-  private lastSignalsLsWriteAtMs = 0;
   private pendingMarkAllDirty = false;
   private notifyRafId: number | null = null;
   private notifyThrottleTimer: number | null = null;
@@ -428,9 +420,6 @@ class AutoSignalService {
     this.signalsMap.forEach((sig) => {
       if (symbolId !== undefined && sig.symbolId !== symbolId) return;
       if (tfSec !== undefined && sig.timeframeSec !== tfSec) return;
-      if (this.hasReceivedVpsSignalsSnapshot && this.isVpsAuthoritativeForSymbol(sig.symbolId)) {
-        return;
-      }
       scopeList.push(sig);
     });
     if (scopeList.length <= 1) return false;
@@ -675,33 +664,10 @@ class AutoSignalService {
     }).configHash;
     const scannedMinTimeSec = options?.scannedMinTimeSec;
 
-    const activeLiveAnchor =
-      marketPriceService.getVerifiedLiveQuote(symbolId)?.price ??
-      (nextSignals[0]?.symbolCode
-        ? marketPriceService.getVerifiedLiveQuote(nextSignals[0].symbolCode)?.price
-        : null) ??
-      null;
-    const validNextPrices = nextSignals
-      .map((s) => s?.entryPrice)
-      .filter((p): p is number => typeof p === 'number' && Number.isFinite(p) && p > 0)
-      .sort((a, b) => a - b);
-    const nextAnchor =
-      activeLiveAnchor && activeLiveAnchor > 0
-        ? activeLiveAnchor
-        : validNextPrices.length > 0
-          ? validNextPrices[Math.floor(validNextPrices.length / 2)]
-          : null;
-    const cleanNextSignals = nextAnchor
-      ? nextSignals.filter((s) => !isSignalPriceContaminated(s.entryPrice, nextAnchor, 2.5))
-      : nextSignals;
-    const nextIds = new Set(cleanNextSignals.map((s) => s.id));
+    const nextIds = new Set(nextSignals.map((s) => s.id));
     const toRemove: string[] = [];
     this.signalsMap.forEach((sig, id) => {
       if (sig.symbolId !== symbolId || sig.timeframeSec !== tfSec || nextIds.has(id)) {
-        return;
-      }
-      if (nextAnchor && isSignalPriceContaminated(sig.entryPrice, nextAnchor, 2.5)) {
-        toRemove.push(id);
         return;
       }
       // When enriching history alongside an authoritative VPS feed, never touch open/live VPS signals
@@ -714,10 +680,7 @@ class AutoSignalService {
         sig.isClosed &&
         !isSignalMatchingUserConfig(sig, undefined, activeIndCfg, { checkClosedConfig: true });
       const isReplacedInScannedWindow =
-        sig.isClosed &&
-        !isExternalCloseReason(sig.closedReason) &&
-        scannedMinTimeSec !== undefined &&
-        sig.createdAtSec >= scannedMinTimeSec;
+        sig.isClosed && scannedMinTimeSec !== undefined && sig.createdAtSec >= scannedMinTimeSec;
 
       if (isStaleOpen || isDeactivated || isMismatchedClosedConfig || isReplacedInScannedWindow) {
         toRemove.push(id);
@@ -726,7 +689,7 @@ class AutoSignalService {
     for (const id of toRemove) {
       this.removeSignalById(id);
     }
-    for (const rawSig of cleanNextSignals) {
+    for (const rawSig of nextSignals) {
       if (historyOnlyMerge && !rawSig.isClosed) {
         continue;
       }
@@ -735,12 +698,6 @@ class AutoSignalService {
         continue;
       }
       const sig = mergePreservedSignalActivation(existing, rawSig);
-      if (existing && existing.isClosed && isExternalCloseReason(existing.closedReason)) {
-        // Keep robot signals closed by protection filters, opposite signals, or broker closes immutable
-        if (!sig.isClosed || !isExternalCloseReason(sig.closedReason)) {
-          continue;
-        }
-      }
       if (existing && existing.isClosed && !sig.isClosed) {
         const incomingHash = sig.configSnapshot?.configHash ?? activeConfigHash;
         const sameSlTpAndConfig =
@@ -1058,31 +1015,11 @@ class AutoSignalService {
       const list = JSON.parse(raw);
       if (Array.isArray(list)) {
         const nowSec = Math.floor(Date.now() / 1000);
-        const anchorBySymbol = new Map<string, number>();
-        const pricesBySymbol = new Map<string, number[]>();
-        for (let i = 0; i < list.length; i++) {
-          const item = list[i];
-          if (item?.symbolId && typeof item.entryPrice === 'number' && Number.isFinite(item.entryPrice) && item.entryPrice > 0) {
-            const arr = pricesBySymbol.get(item.symbolId);
-            if (arr) arr.push(item.entryPrice);
-            else pricesBySymbol.set(item.symbolId, [item.entryPrice]);
-          }
-        }
-        pricesBySymbol.forEach((arr, symId) => {
-          arr.sort((a, b) => a - b);
-          anchorBySymbol.set(symId, arr[Math.floor(arr.length / 2)]);
-        });
         for (let i = 0; i < list.length; i++) {
           const item = list[i];
           if (item && item.id && item.symbolId && item.timeframeSec >= 60) {
             const cleaned = sanitizeSignalIndicators(item as AutoSignalItem);
             if (!cleaned) continue;
-            const liveAnchor =
-              marketPriceService.getVerifiedLiveQuote(cleaned.symbolId)?.price ??
-              marketPriceService.getVerifiedLiveQuote(cleaned.symbolCode)?.price ??
-              anchorBySymbol.get(cleaned.symbolId) ??
-              null;
-            if (isSignalPriceContaminated(cleaned.entryPrice, liveAnchor, 2.5)) continue;
             if (isStaleUnfilledPendingSignal(cleaned, null, nowSec)) continue;
             this.upsertSignal(cleaned, false);
           }
@@ -1142,20 +1079,6 @@ class AutoSignalService {
       let changed = false;
       const staleIds: string[] = [];
       const nowSec = Math.floor(Date.now() / 1000);
-      const idbAnchorBySymbol = new Map<string, number>();
-      const idbPricesBySymbol = new Map<string, number[]>();
-      for (let i = 0; i < loaded.length; i++) {
-        const s = loaded[i];
-        if (s?.symbolId && typeof s.entryPrice === 'number' && Number.isFinite(s.entryPrice) && s.entryPrice > 0) {
-          const arr = idbPricesBySymbol.get(s.symbolId);
-          if (arr) arr.push(s.entryPrice);
-          else idbPricesBySymbol.set(s.symbolId, [s.entryPrice]);
-        }
-      }
-      idbPricesBySymbol.forEach((arr, symId) => {
-        arr.sort((a, b) => a - b);
-        idbAnchorBySymbol.set(symId, arr[Math.floor(arr.length / 2)]);
-      });
       for (let i = 0; i < loaded.length; i++) {
         const rawSig = loaded[i];
         if (!rawSig || !rawSig.id) continue;
@@ -1166,16 +1089,6 @@ class AutoSignalService {
         }
         const cleaned = sanitizeSignalIndicators(rawSig);
         if (!cleaned) {
-          staleIds.push(rawSig.id);
-          if (this.removeSignalById(rawSig.id)) changed = true;
-          continue;
-        }
-        const sigAnchor =
-          marketPriceService.getVerifiedLiveQuote(cleaned.symbolId)?.price ??
-          marketPriceService.getVerifiedLiveQuote(cleaned.symbolCode)?.price ??
-          idbAnchorBySymbol.get(cleaned.symbolId) ??
-          null;
-        if (isSignalPriceContaminated(cleaned.entryPrice, sigAnchor, 2.5)) {
           staleIds.push(rawSig.id);
           if (this.removeSignalById(rawSig.id)) changed = true;
           continue;
@@ -1299,11 +1212,7 @@ class AutoSignalService {
           this.pendingMarkAllDirty = false;
           const all = this.getSortedSignals();
 
-          if (
-            !idleScheduler.getIsInteracting() &&
-            (flushAll || Date.now() - this.lastSignalsLsWriteAtMs >= 5000)
-          ) {
-            this.lastSignalsLsWriteAtMs = Date.now();
+          if (!idleScheduler.getIsInteracting()) {
             try {
               localStorage.setItem(LS_SIGNALS_KEY, JSON.stringify(trimSignalsBalanced(all, 120)));
             } catch {
@@ -2106,20 +2015,6 @@ class AutoSignalService {
           this.lastSymbolScanMeta.clear();
           this.completedScanSymbolIds.clear();
           this.syncScanningSnapshots();
-          const staleOpenIds: string[] = [];
-          this.signalsMap.forEach((sig, id) => {
-            if (!sig.isClosed && !isSignalMatchingUserConfig(sig, undefined, nextInd)) {
-              staleOpenIds.push(id);
-            }
-          });
-          if (staleOpenIds.length > 0) {
-            for (const id of staleOpenIds) {
-              this.removeSignalById(id);
-            }
-            this.pendingMarkAllDirty = true;
-            this.persistSignals();
-          }
-          this.sortedSignalsCache = null;
         }
         if (slTpChangedKeys.length > 0) {
           const slTpKeySet = new Set(slTpChangedKeys);
@@ -2329,32 +2224,6 @@ class AutoSignalService {
     return false;
   }
 
-  public closeSignalByExternalEvent(
-    signalId: string,
-    opts: {
-      closedReason: NonNullable<AutoSignalItem['closedReason']>;
-      closedAtSec?: number;
-      closedPrice?: number | null;
-      closedBySignalId?: string;
-    }
-  ): AutoSignalItem | null {
-    const existing = this.signalsMap.get(signalId);
-    if (!existing || existing.isClosed) {
-      return null;
-    }
-    const nextSig = closeSignalByExternalReason(existing, {
-      closedReason: opts.closedReason,
-      closedAtSec: opts.closedAtSec ?? Math.floor(Date.now() / 1000),
-      closedPrice: opts.closedPrice,
-      closedBySignalId: opts.closedBySignalId,
-    });
-    if (nextSig === existing) return null;
-    this.upsertSignal(nextSig, true);
-    this.persistSignals();
-    this.emitSnapshot();
-    return nextSig;
-  }
-
   public applyVpsSignals(
     vpsSignals: AutoSignalItem[],
     lastScanAtMs?: number | null,
@@ -2376,20 +2245,6 @@ class AutoSignalService {
     const vpsSymbolIdsPresent = new Set<string>();
     const hasBrokerSignalsFromVps = vpsSignals.some((s) => s?.symbolId?.startsWith('bq_broker_'));
 
-    const vpsAnchorBySymbol = new Map<string, number>();
-    const vpsPricesBySymbol = new Map<string, number[]>();
-    for (const raw of vpsSignals) {
-      if (raw?.symbolId && typeof raw.entryPrice === 'number' && Number.isFinite(raw.entryPrice) && raw.entryPrice > 0) {
-        const arr = vpsPricesBySymbol.get(raw.symbolId);
-        if (arr) arr.push(raw.entryPrice);
-        else vpsPricesBySymbol.set(raw.symbolId, [raw.entryPrice]);
-      }
-    }
-    vpsPricesBySymbol.forEach((arr, symId) => {
-      arr.sort((a, b) => a - b);
-      vpsAnchorBySymbol.set(symId, arr[Math.floor(arr.length / 2)]);
-    });
-
     let anyUpdated = false;
     for (const raw of vpsSignals) {
       const cleaned = sanitizeSignalIndicators(raw);
@@ -2398,25 +2253,11 @@ class AutoSignalService {
         marketPriceService.getVerifiedLiveQuote(cleaned.symbolId)?.price ??
         marketPriceService.getVerifiedLiveQuote(cleaned.symbolCode)?.price ??
         null;
-      const sigAnchor = livePx ?? vpsAnchorBySymbol.get(cleaned.symbolId) ?? null;
-      if (isSignalPriceContaminated(cleaned.entryPrice, sigAnchor, 2.5)) continue;
       if (isStaleUnfilledPendingSignal(cleaned, livePx, nowSec)) continue;
       nextIds.add(cleaned.id);
       vpsSymbolIdsPresent.add(cleaned.symbolId);
       this.completedScanSymbolIds.add(cleaned.symbolId);
       const prev = this.signalsMap.get(cleaned.id);
-      // Respect authoritative VPS live signal state over stale local opposite/filter closes;
-      // only guard a short 30s window against in-flight pre-close packets after manual/broker close.
-      if (
-        prev &&
-        prev.isClosed &&
-        (prev.closedReason === 'manual_close' || prev.closedReason === 'broker_close') &&
-        typeof prev.closedAtSec === 'number' &&
-        nowSec - prev.closedAtSec < 30 &&
-        (!cleaned.isClosed || !isExternalCloseReason(cleaned.closedReason))
-      ) {
-        continue;
-      }
       if (!prev || this.hasSignalChanged(prev, cleaned)) {
         this.upsertSignal(cleaned, true);
         anyUpdated = true;
@@ -2430,15 +2271,6 @@ class AutoSignalService {
       const toRemove: string[] = [];
       this.signalsMap.forEach((val, id) => {
         if (nextIds.has(id)) return;
-        const valAnchor =
-          marketPriceService.getVerifiedLiveQuote(val.symbolId)?.price ??
-          marketPriceService.getVerifiedLiveQuote(val.symbolCode)?.price ??
-          vpsAnchorBySymbol.get(val.symbolId) ??
-          null;
-        if (isSignalPriceContaminated(val.entryPrice, valAnchor, 2.5)) {
-          toRemove.push(id);
-          return;
-        }
         const isBrokerSig = val.symbolId.startsWith('bq_broker_');
         if (isBrokerSig && !this.vpsBrokerAuthorityActive && !hasBrokerSignalsFromVps) {
           return;
@@ -2467,7 +2299,7 @@ class AutoSignalService {
       }
     }
 
-    if (!(isPostScanUpdate || vpsSignals.length > 0) && this.reconcileOpenOppositeSignals()) {
+    if (this.reconcileOpenOppositeSignals()) {
       anyUpdated = true;
     }
 
@@ -3548,15 +3380,10 @@ class AutoSignalService {
               brokerCandles = deduplicateCollidingBarsClient(brokerCandles, timeframeSec);
             }
 
-            brokerCandles = sanitizeCrossSymbolOutlierCandles(brokerCandles, null, timeframeSec);
             if (brokerCandles.length > 0) {
-              const freshAnchor = getMedianClosePrice(brokerCandles.slice(-Math.min(brokerCandles.length, 60)));
-              const cleanCached = cached && cached.length > 0
-                ? sanitizeCrossSymbolOutlierCandles(cached, freshAnchor, timeframeSec)
-                : [];
               const mergedBroker =
-                cleanCached.length > 0
-                  ? mergeCandleArrays(cleanCached, brokerCandles, timeframeSec)
+                cached && cached.length > 0
+                  ? mergeCandleArrays(cached, brokerCandles, timeframeSec)
                   : brokerCandles;
 
               const verifiedBrokerLive =
@@ -3567,11 +3394,7 @@ class AutoSignalService {
                 const gran = Math.max(60, timeframeSec);
                 const quoteSec = Math.floor((verifiedBrokerLive.quoteTs ?? verifiedBrokerLive.updatedAt) / 1000);
                 const quoteBucket = Math.floor(quoteSec / gran) * gran;
-                if (
-                  lastBar &&
-                  lastBar.time === quoteBucket &&
-                  !isPriceRatioOutlier(verifiedBrokerLive.price, lastBar.close, 2.5)
-                ) {
+                if (lastBar && lastBar.time === quoteBucket) {
                   mergedBroker[mergedBroker.length - 1] = {
                     ...lastBar,
                     close: verifiedBrokerLive.price,
@@ -3976,11 +3799,8 @@ class AutoSignalService {
           );
 
           if ((!forceRefresh || (historyOnlyMerge && cached && cached.length >= minDeepThreshold)) && isFreshOrReusable && cached) {
-            const cleanCached = sanitizeCrossSymbolOutlierCandles(cached, livePrice, tfSec);
-            if (cleanCached.length >= minDeepThreshold) {
-              tfCandles = cleanCached;
-              this.setCandleMemEntry(pKey, cleanCached);
-            }
+            tfCandles = cached;
+            this.setCandleMemEntry(pKey, cached);
           } else if (!isBrokerSym && this.getWorker() && !this.inflightFetches.has(pKey)) {
             // 2. Offload BOTH network JSON parsing AND SMC causal scan to Web Worker!
             const validCached = cached && isCandlesMatchingGranularity(cached, tfSec) ? cached : null;
@@ -4522,29 +4342,21 @@ class AutoSignalService {
     }, 60_000);
   }
 
-  private static readonly WIB_OFFSET_SEC = 7 * 3600;
-
-  private getWibDayStartEndSec(epochSec: number): { startSec: number; endSec: number; y: number; m: number; d: number } {
-    const shiftedMs = (epochSec + AutoSignalService.WIB_OFFSET_SEC) * 1000;
-    const wib = new Date(shiftedMs);
-    const y = wib.getUTCFullYear();
-    const m = wib.getUTCMonth();
-    const d = wib.getUTCDate();
-    const startSec = Math.floor(Date.UTC(y, m, d, 0, 0, 0, 0) / 1000) - AutoSignalService.WIB_OFFSET_SEC;
-    const endSec = Math.floor(Date.UTC(y, m, d, 23, 59, 59, 999) / 1000) - AutoSignalService.WIB_OFFSET_SEC;
-    return { startSec, endSec, y, m, d };
-  }
-
   public filterTodaySignals(
     signals: AutoSignalItem[],
     nowSec: number = Math.floor(Date.now() / 1000)
   ): AutoSignalItem[] {
-    const { startSec } = this.getWibDayStartEndSec(nowSec);
-    return signals.filter(
-      (s) =>
-        s.createdAtSec >= startSec &&
-        !isWeekendClosedTimestamp(s.confirmCandleTime || s.createdAtSec, s.symbolCode)
+    const nowDate = new Date(nowSec * 1000);
+    const startOfDay = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate(),
+      0,
+      0,
+      0
     );
+    const cutoffSec = Math.floor(startOfDay.getTime() / 1000);
+    return signals.filter((s) => s.createdAtSec >= cutoffSec);
   }
 
   public getPeriodBoundsSec(
@@ -4553,78 +4365,64 @@ class AutoSignalService {
     customEndDate?: string,
     nowSec: number = Math.floor(Date.now() / 1000)
   ): { startSec: number; endSec: number } {
-    const today = this.getWibDayStartEndSec(nowSec);
+    const nowDate = new Date(nowSec * 1000);
+    const startOfToday = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate(),
+      0,
+      0,
+      0,
+      0
+    );
+    const endOfToday = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate(),
+      23,
+      59,
+      59,
+      999
+    );
 
     if (mode === 'weekly') {
-      const startSec =
-        Math.floor(Date.UTC(today.y, today.m, today.d - 6, 0, 0, 0, 0) / 1000) -
-        AutoSignalService.WIB_OFFSET_SEC;
+      const startOfWeek = new Date(startOfToday);
+      startOfWeek.setDate(startOfWeek.getDate() - 6);
       return {
-        startSec,
-        endSec: today.endSec,
+        startSec: Math.floor(startOfWeek.getTime() / 1000),
+        endSec: Math.floor(endOfToday.getTime() / 1000),
       };
     }
 
     if (mode === 'custom' && (customStartDate || customEndDate)) {
-      const parseWibDate = (
-        raw: string | undefined,
-        endOfDay: boolean
-      ): { sec: number; y: number; m: number; d: number } | null => {
+      const parseLocalDate = (raw: string | undefined, endOfDay: boolean): Date | null => {
         if (!raw) return null;
-        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
-        if (!match) return null;
-        const y = Number(match[1]);
-        const m = Number(match[2]) - 1;
-        const d = Number(match[3]);
-        const sec =
-          Math.floor(
-            (endOfDay
-              ? Date.UTC(y, m, d, 23, 59, 59, 999)
-              : Date.UTC(y, m, d, 0, 0, 0, 0)) / 1000
-          ) - AutoSignalService.WIB_OFFSET_SEC;
-        return { sec, y, m, d };
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+        if (!m) return null;
+        const y = Number(m[1]);
+        const mo = Number(m[2]) - 1;
+        const d = Number(m[3]);
+        return endOfDay
+          ? new Date(y, mo, d, 23, 59, 59, 999)
+          : new Date(y, mo, d, 0, 0, 0, 0);
       };
-      let startObj = parseWibDate(customStartDate, false) || {
-        sec: today.startSec,
-        y: today.y,
-        m: today.m,
-        d: today.d,
-      };
-      let endObj = parseWibDate(customEndDate, true) || {
-        sec: today.endSec,
-        y: today.y,
-        m: today.m,
-        d: today.d,
-      };
-      if (startObj.sec > endObj.sec) {
-        const tmpStart = {
-          y: endObj.y,
-          m: endObj.m,
-          d: endObj.d,
-          sec:
-            Math.floor(Date.UTC(endObj.y, endObj.m, endObj.d, 0, 0, 0, 0) / 1000) -
-            AutoSignalService.WIB_OFFSET_SEC,
-        };
-        const tmpEnd = {
-          y: startObj.y,
-          m: startObj.m,
-          d: startObj.d,
-          sec:
-            Math.floor(Date.UTC(startObj.y, startObj.m, startObj.d, 23, 59, 59, 999) / 1000) -
-            AutoSignalService.WIB_OFFSET_SEC,
-        };
-        startObj = tmpStart;
-        endObj = tmpEnd;
+      let startD = parseLocalDate(customStartDate, false) || new Date(startOfToday);
+      let endD = parseLocalDate(customEndDate, true) || new Date(endOfToday);
+      if (startD.getTime() > endD.getTime()) {
+        const tmpStart = new Date(endD.getFullYear(), endD.getMonth(), endD.getDate(), 0, 0, 0, 0);
+        const tmpEnd = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate(), 23, 59, 59, 999);
+        startD = tmpStart;
+        endD = tmpEnd;
       }
       return {
-        startSec: startObj.sec,
-        endSec: endObj.sec,
+        startSec: Math.floor(startD.getTime() / 1000),
+        endSec: Math.floor(endD.getTime() / 1000),
       };
     }
 
     return {
-      startSec: today.startSec,
-      endSec: today.endSec,
+      startSec: Math.floor(startOfToday.getTime() / 1000),
+      endSec: Math.floor(endOfToday.getTime() / 1000),
     };
   }
 
@@ -4641,12 +4439,7 @@ class AutoSignalService {
       customEndDate,
       nowSec
     );
-    return signals.filter(
-      (s) =>
-        s.createdAtSec >= startSec &&
-        s.createdAtSec <= endSec &&
-        !isWeekendClosedTimestamp(s.confirmCandleTime || s.createdAtSec, s.symbolCode)
-    );
+    return signals.filter((s) => s.createdAtSec >= startSec && s.createdAtSec <= endSec);
   }
 
   public getCandleCoverageForSymbols(symbolIds: string[]): CandleCoverageEntry[] {

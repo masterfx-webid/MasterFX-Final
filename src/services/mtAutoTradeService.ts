@@ -25,15 +25,12 @@ import {
 } from './autoSignalEngine';
 import {
   buildBotOrderComment,
-  buildManualOrderComment,
   isBotOrderComment,
   isBrokerTradeConsistentWithSignal,
-  isManualOrderComment,
   isRecordScopedToSignalAndAccount,
   matchesBotOrderComment,
   parseBotOrderComment,
   parseTradeTimeSec,
-  resolveBotOpenTradeOwnership,
 } from './botOrderMatcher';
 import { autoSignalService, AutoSignalServiceSnapshot } from './autoSignalService';
 import { fetchEconomicEvents, getInitialEconomicEvents } from './economicCalendarService';
@@ -43,15 +40,11 @@ import {
   resolveSymbolInfoForGuard,
 } from './institutionalRobotGuard';
 import {
-  buildBasketInputsFromReconciledPositions,
+  BasketTradeInput,
   evaluateBasketTakeProfit,
   formatBasketTargetLabel,
   formatBasketValue,
-  getBasketCurrencyLabel,
 } from './basketTakeProfit';
-import { reconcileBrokerPositions } from './unifiedTradeReconciliation';
-import { ReconciledPosition, TicketMappingRecord } from '../types';
-import { getBrokerUnitInfo } from '../utils/brokerUnitMath';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
 
@@ -111,12 +104,6 @@ class MtAutoTradeService {
   private quoteTickThrottleTimer: number | null = null;
   private lastSubscribedOpenSymbolsKey = '';
   private externalAutoExecutorGuard: (() => boolean) | null = null;
-  private externalProtectionExecutorGuard: (() => boolean) | null = null;
-  private externalPauseGuard: (() => boolean) | null = null;
-  private externalReconciliationHintsProvider:
-    | (() => { persistedPositions: ReconciledPosition[]; ticketAliases: TicketMappingRecord[] })
-    | null = null;
-  private executedBasketIdempotencyKeys = new Map<string, number>();
   private retryAttemptCounts: Map<string, number> = new Map();
   private guardHoldCooldown: Map<string, number> = new Map();
   private guardNoticeCooldown: Map<string, number> = new Map();
@@ -298,34 +285,6 @@ class MtAutoTradeService {
 
   public setExternalAutoExecutorGuard(guard: (() => boolean) | null) {
     this.externalAutoExecutorGuard = guard;
-  }
-
-  public setExternalProtectionExecutorGuard(guard: (() => boolean) | null) {
-    this.externalProtectionExecutorGuard = guard;
-  }
-
-  public setExternalPauseGuard(guard: (() => boolean) | null) {
-    this.externalPauseGuard = guard;
-  }
-
-  public setExternalReconciliationHintsProvider(
-    provider:
-      | (() => { persistedPositions: ReconciledPosition[]; ticketAliases: TicketMappingRecord[] })
-      | null
-  ) {
-    this.externalReconciliationHintsProvider = provider;
-  }
-
-  private isExecutionPausedExternally(): boolean {
-    return Boolean(this.externalPauseGuard?.());
-  }
-
-  private isProtectionDelegatedToExternal(): boolean {
-    if (this.isExecutionPausedExternally()) return true;
-    if (this.externalProtectionExecutorGuard) {
-      return Boolean(this.externalProtectionExecutorGuard());
-    }
-    return Boolean(this.externalAutoExecutorGuard?.());
   }
 
   public hydrateFromVps(params: {
@@ -534,7 +493,7 @@ class MtAutoTradeService {
   private syncOpenTradeQuoteSubscriptions() {
     if (typeof window === 'undefined') return;
     const session = journalService.getSession();
-    if (!session || !this.config.enabled || this.isProtectionDelegatedToExternal()) {
+    if (!session || !this.config.enabled || this.externalAutoExecutorGuard?.()) {
       if (this.lastSubscribedOpenSymbolsKey !== '') {
         this.lastSubscribedOpenSymbolsKey = '';
         journalService.removeQuoteSubscription('mt_autotrade_be');
@@ -545,20 +504,13 @@ class MtAutoTradeService {
     const syms = new Set<string>();
     const openTrades = journalService.getLatestOpenTrades();
     const openTickets = new Set(openTrades.map((t) => String(t.ticket)));
-    const manualTickets = new Set<string>();
     for (const rec of this.recordsMap.values()) {
-      if (rec.ticket === undefined) continue;
-      if (rec.manual === true || isManualOrderComment(rec.comment)) {
-        manualTickets.add(String(rec.ticket));
-        continue;
-      }
-      if (rec.status !== 'ordered') continue;
+      if (rec.status !== 'ordered' || rec.ticket === undefined) continue;
       if (!openTickets.has(String(rec.ticket))) continue;
       const sym = (rec.brokerSymbol || this.resolveBrokerOrderSymbol(rec.symbolCode)).trim();
       if (sym) syms.add(sym);
     }
     for (const t of openTrades) {
-      if (manualTickets.has(String(t.ticket))) continue;
       const c = String(t.comment || '');
       if (isBotOrderComment(c) && t.symbol) {
         syms.add(String(t.symbol).trim());
@@ -580,12 +532,7 @@ class MtAutoTradeService {
     const session = journalService.getSession();
     const activeAcc = String(session?.accountNumber || '').trim();
     const activePlat = session?.platform;
-    const manualTickets = new Set<string>();
     for (const rec of this.recordsMap.values()) {
-      if (rec.ticket !== undefined && (rec.manual === true || isManualOrderComment(rec.comment))) {
-        manualTickets.add(String(rec.ticket));
-        continue;
-      }
       if (
         rec.status === 'ordered' &&
         rec.ticket !== undefined &&
@@ -598,7 +545,7 @@ class MtAutoTradeService {
     }
     return journalService
       .getLatestOpenTrades()
-      .some((t) => !manualTickets.has(String(t.ticket)) && isBotOrderComment(t.comment));
+      .some((t) => isBotOrderComment(t.comment));
   }
 
   private hasActiveGuardHoldSignals(): boolean {
@@ -706,7 +653,7 @@ class MtAutoTradeService {
       this.newsGuardIntervalTimer = window.setInterval(() => {
         if (
           this.config.enabled &&
-          !this.isProtectionDelegatedToExternal() &&
+          !this.externalAutoExecutorGuard?.() &&
           (this.hasActiveTrackedOpenOrders() || this.hasActiveGuardHoldSignals())
         ) {
           void this.evaluateCycle();
@@ -721,25 +668,9 @@ class MtAutoTradeService {
       return;
     }
     const openTrades = journalService.getLatestOpenTrades();
-    const openTicketSet = new Set<string>();
-    for (const t of openTrades) {
-      if (t.ticket !== undefined && t.ticket !== null) openTicketSet.add(String(t.ticket));
-      if (t.positionTicket !== undefined && t.positionTicket !== null) {
-        openTicketSet.add(String(t.positionTicket));
-      }
-      if (t.orderTicket !== undefined && t.orderTicket !== null) {
-        openTicketSet.add(String(t.orderTicket));
-      }
-    }
-    const hints = this.externalReconciliationHintsProvider?.();
-    for (const alias of hints?.ticketAliases || []) {
-      if (openTicketSet.has(String(alias.positionTicket))) {
-        if (alias.orderTicket) openTicketSet.add(String(alias.orderTicket));
-        if (alias.dealTicket) openTicketSet.add(String(alias.dealTicket));
-      }
-    }
-
+    const openTicketSet = new Set(openTrades.map((t) => String(t.ticket)));
     let changed = false;
+
     const activeAcc = String(session.accountNumber || '').trim();
     const activePlat = session.platform;
     for (const [sigId, rec] of this.recordsMap.entries()) {
@@ -749,34 +680,16 @@ class MtAutoTradeService {
         String(rec.accountNumber || '').trim() === activeAcc &&
         (!rec.platform || rec.platform === activePlat)
       ) {
-        const recKeys = [rec.ticket, rec.positionTicket, rec.orderTicket]
-          .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
-          .map((v) => String(v));
+        const ticketKey = String(rec.ticket);
         // Grace period 8s right after order creation to avoid premature closed marking before broker live poll settles
-        if (!recKeys.some((k) => openTicketSet.has(k)) && Date.now() - rec.createdAtMs > 8000) {
-          const closedAtMs = Date.now();
+        if (!openTicketSet.has(ticketKey) && Date.now() - rec.createdAtMs > 8000) {
           this.recordsMap.set(sigId, {
             ...rec,
             status: 'closed',
-            closedAtMs,
+            closedAtMs: Date.now(),
             note: 'Posisi sudah tertutup di MetaTrader',
           });
           changed = true;
-          if (rec.signalId && rec.manual !== true && !isManualOrderComment(rec.comment)) {
-            const sig = autoSignalService.getSnapshot().signals.find((s) => s.id === rec.signalId);
-            if (sig && !sig.isClosed) {
-              const liveQuote =
-                marketPriceService.getVerifiedLiveQuote(sig.symbolId)?.price ??
-                marketPriceService.getVerifiedLiveQuote(sig.symbolCode)?.price ??
-                marketPriceService.getVerifiedLiveQuote(rec.brokerSymbol || '')?.price ??
-                null;
-              autoSignalService.closeSignalByExternalEvent(rec.signalId, {
-                closedReason: sig.beTriggered ? 'be' : 'broker_close',
-                closedAtSec: Math.floor(closedAtMs / 1000),
-                closedPrice: liveQuote && liveQuote > 0 ? liveQuote : undefined,
-              });
-            }
-          }
         }
       }
     }
@@ -988,13 +901,7 @@ class MtAutoTradeService {
 
   private async closeTicketSafely(
     ticket: string | number,
-    reasonNote: string,
-    closeMeta?: {
-      closedReason?: NonNullable<AutoSignalItem['closedReason']>;
-      signalId?: string;
-      closedPrice?: number;
-      closedBySignalId?: string;
-    }
+    reasonNote: string
   ): Promise<boolean> {
     const ticketKey = String(ticket);
     if (this.closingTicketKeys.has(ticketKey)) return false;
@@ -1002,55 +909,17 @@ class MtAutoTradeService {
     this.emitSnapshot();
 
     try {
-      const openTradeBeforeClose = journalService
-        .getLatestOpenTrades()
-        .find((t) => String(t.ticket) === ticketKey);
       const res = await journalService.closeOrder({ ticket });
       if (res.success) {
-        const closedAtMs = Date.now();
-        let matchedRec: MtAutoTradeRecord | undefined;
-        for (const [, rec] of this.recordsMap.entries()) {
+        for (const [sigId, rec] of this.recordsMap.entries()) {
           if (String(rec.ticket) === ticketKey && rec.status === 'ordered') {
-            matchedRec = rec;
             this.recordOutcome({
               ...rec,
               status: 'closed',
-              closedAtMs,
+              closedAtMs: Date.now(),
               note: reasonNote,
             });
           }
-        }
-        const isManualOrder =
-          matchedRec?.manual === true ||
-          isManualOrderComment(matchedRec?.comment) ||
-          isManualOrderComment(openTradeBeforeClose?.comment);
-        const targetSignalId = closeMeta?.signalId || matchedRec?.signalId;
-        if (!isManualOrder && targetSignalId && closeMeta?.closedReason) {
-          const targetSig = autoSignalService.getSnapshot().signals.find((s) => s.id === targetSignalId);
-          const liveFallbackPx = targetSig
-            ? (marketPriceService.getVerifiedLiveQuote(targetSig.symbolId)?.price ??
-               marketPriceService.getVerifiedLiveQuote(targetSig.symbolCode)?.price ??
-               undefined)
-            : undefined;
-          const exitPxCandidate =
-            closeMeta.closedPrice ??
-            (typeof (res as { closePrice?: number }).closePrice === 'number'
-              ? (res as { closePrice?: number }).closePrice
-              : typeof (res as { price?: number }).price === 'number'
-                ? (res as { price?: number }).price
-                : undefined) ??
-            openTradeBeforeClose?.closePrice ??
-            liveFallbackPx;
-          const resolvedPx =
-            typeof exitPxCandidate === 'number' && Number.isFinite(exitPxCandidate) && exitPxCandidate > 0
-              ? exitPxCandidate
-              : undefined;
-          autoSignalService.closeSignalByExternalEvent(targetSignalId, {
-            closedReason: closeMeta.closedReason,
-            closedAtSec: Math.floor(closedAtMs / 1000),
-            closedPrice: resolvedPx,
-            closedBySignalId: closeMeta.closedBySignalId,
-          });
         }
         return true;
       }
@@ -1316,7 +1185,6 @@ class MtAutoTradeService {
         );
         const allRecords = this.getRecordsList();
         const openOnSymbol = this.findOpenBrokerTradesForSymbol(sig.symbolCode);
-        const targetTfLabel = String(sig.timeframeLabel || '').trim().toUpperCase();
         const oppositeTrades = openOnSymbol.filter((t) => {
           if (t.type.toUpperCase() === sig.side) return false;
           const ownership = this.resolveOpenTradeOwnership(
@@ -1326,37 +1194,15 @@ class MtAutoTradeService {
             session.accountNumber,
             session.platform
           );
-          if (!ownership || ownership.indicatorKey !== sig.primaryIndicator) return false;
-          const parsedComment = parseBotOrderComment(t.comment || '');
-          const tradeTfLabel = String(
-            ownership.signal?.timeframeLabel || parsedComment?.timeframeLabel || ''
-          )
-            .trim()
-            .toUpperCase();
-          if (targetTfLabel && tradeTfLabel && tradeTfLabel !== targetTfLabel) {
-            return false;
-          }
-          return true;
+          return Boolean(ownership && ownership.indicatorKey === sig.primaryIndicator);
         });
         for (const opp of oppositeTrades) {
           if (!this.config.enabled || this.externalAutoExecutorGuard?.()) {
             return { success: false, error: 'Robot Auto-Trade dinonaktifkan sebelum order dikirim.' };
           }
-          const oppOwnership = this.resolveOpenTradeOwnership(
-            opp,
-            allRecords,
-            signalsById,
-            session.accountNumber,
-            session.platform
-          );
           const closedOk = await this.closeTicketSafely(
             opp.ticket,
-            `Auto-close posisi berlawanan (${sig.side} ${sig.timeframeLabel})`,
-            {
-              closedReason: 'opposite_signal',
-              signalId: oppOwnership?.signal?.id || oppOwnership?.record?.signalId,
-              closedBySignalId: sig.id,
-            }
+            `Auto-close posisi berlawanan (${sig.side} ${sig.timeframeLabel})`
           );
           if (closedOk) {
             this.emitNotification(
@@ -1385,11 +1231,7 @@ class MtAutoTradeService {
           ) {
             return true;
           }
-          if (
-            sig.primaryIndicator !== 'grid' &&
-            tComment &&
-            isBotOrderComment(tComment)
-          ) {
+          if (tComment && isBotOrderComment(tComment)) {
             const parsed = parseBotOrderComment(tComment);
             const tradeCanon = resolveCanonicalSymbolCode(t.symbol || '');
             const sameCanon = Boolean(sigCanon && tradeCanon && sigCanon === tradeCanon);
@@ -1425,9 +1267,7 @@ class MtAutoTradeService {
         }
       }
 
-      const cleanComment = isManual
-        ? buildManualOrderComment(sig)
-        : buildBotOrderComment(sig, 'client');
+      const cleanComment = buildBotOrderComment(sig, 'client');
       let appliedSl = stopLoss;
       let appliedTp = takeProfit;
       let needsProtectionRetry = false;
@@ -1605,33 +1445,15 @@ class MtAutoTradeService {
       return { success: false, error: 'Tiket order MetaTrader tidak ditemukan.' };
     }
     if (!this.isTicketCurrentlyOpen(rec.ticket)) {
-      const closedAtMs = Date.now();
       this.recordOutcome({
         ...rec,
         status: 'closed',
-        closedAtMs,
+        closedAtMs: Date.now(),
         note: 'Posisi sudah tertutup di MetaTrader',
       });
-      if (rec.signalId && rec.manual !== true && !isManualOrderComment(rec.comment)) {
-        const sig = autoSignalService.getSnapshot().signals.find((s) => s.id === rec.signalId);
-        if (sig && !sig.isClosed) {
-          const liveQuote =
-            marketPriceService.getVerifiedLiveQuote(sig.symbolId)?.price ??
-            marketPriceService.getVerifiedLiveQuote(sig.symbolCode)?.price ??
-            null;
-          autoSignalService.closeSignalByExternalEvent(rec.signalId, {
-            closedReason: 'broker_close',
-            closedAtSec: Math.floor(closedAtMs / 1000),
-            closedPrice: liveQuote && liveQuote > 0 ? liveQuote : undefined,
-          });
-        }
-      }
       return { success: true };
     }
-    const ok = await this.closeTicketSafely(rec.ticket, 'Ditutup manual dari Robot Trading', {
-      closedReason: 'manual_close',
-      signalId: rec.signalId,
-    });
+    const ok = await this.closeTicketSafely(rec.ticket, 'Ditutup manual dari Robot Trading');
     if (ok) {
       this.emitNotification(`Order MT ${rec.symbolCode} (#${rec.ticket}) ditutup`, 'profit');
       return { success: true };
@@ -1801,28 +1623,11 @@ class MtAutoTradeService {
       }
     };
 
-    const activeAcc = String(session.accountNumber || '').trim();
-    const activePlat = session.platform;
-    const manualTickets = new Set<string>();
     for (const rec of this.getRecordsList()) {
-      if (rec.ticket === undefined) continue;
-      const recAcc = String(rec.accountNumber || '').trim();
-      if (recAcc && recAcc !== activeAcc) continue;
-      if (rec.platform && activePlat && rec.platform !== activePlat) continue;
+      if (rec.status !== 'ordered' || rec.ticket === undefined) continue;
       const ticketKey = String(rec.ticket);
-      if (rec.manual === true || isManualOrderComment(rec.comment)) {
-        manualTickets.add(ticketKey);
-        handledTickets.add(ticketKey);
-        continue;
-      }
-      if (rec.status !== 'ordered') continue;
       const openTrade = openByTicket.get(ticketKey);
       if (!openTrade) continue;
-      if (isManualOrderComment(openTrade.comment)) {
-        manualTickets.add(ticketKey);
-        handledTickets.add(ticketKey);
-        continue;
-      }
       const sig = signalsById.get(rec.signalId);
       if (!sig) continue;
       if (
@@ -1837,9 +1642,9 @@ class MtAutoTradeService {
     // Fallback: match open trades tagged with structured bot comment even if browser recordsMap missed them
     for (const openTrade of openTrades) {
       const ticketKey = String(openTrade.ticket);
-      if (handledTickets.has(ticketKey) || manualTickets.has(ticketKey)) continue;
+      if (handledTickets.has(ticketKey)) continue;
       const comment = String(openTrade.comment || '');
-      if (isManualOrderComment(comment) || !isBotOrderComment(comment)) continue;
+      if (!isBotOrderComment(comment)) continue;
       const matchedSig = snap.signals.find(
         (s) =>
           !s.isClosed &&
@@ -1863,20 +1668,56 @@ class MtAutoTradeService {
     record: MtAutoTradeRecord | null;
     signal?: AutoSignalItem;
   } | null {
-    return resolveBotOpenTradeOwnership({
-      openTrade,
-      records,
-      signalsById,
-      accountNumber,
-      platform,
-    });
+    const ticketKey = String(openTrade.ticket);
+    const activeAcc = String(accountNumber || '').trim();
+    let matchedRec: MtAutoTradeRecord | null = null;
+    for (const rec of records) {
+      if (rec.ticket === undefined || String(rec.ticket) !== ticketKey) continue;
+      if (rec.accountNumber && String(rec.accountNumber).trim() !== activeAcc) continue;
+      if (platform && rec.platform && rec.platform !== platform) continue;
+      if (rec.manual) return null;
+      if (rec.status === 'ordered' || !matchedRec) {
+        matchedRec = rec;
+      }
+    }
+
+    const comment = String(openTrade.comment || matchedRec?.comment || '');
+    const parsedComment = parseBotOrderComment(comment);
+    if (!matchedRec && !isBotOrderComment(comment)) {
+      return null;
+    }
+
+    let matchedSig = matchedRec ? signalsById.get(matchedRec.signalId) : undefined;
+    if (!matchedSig && isBotOrderComment(comment)) {
+      for (const s of signalsById.values()) {
+        if (
+          matchesBotOrderComment(comment, s) &&
+          isBrokerTradeConsistentWithSignal(openTrade, s, matchedRec ?? undefined)
+        ) {
+          matchedSig = s;
+          break;
+        }
+      }
+    }
+
+    const indicatorKey =
+      matchedSig?.primaryIndicator ||
+      matchedRec?.primaryIndicator ||
+      parsedComment?.indicatorKey;
+    if (!indicatorKey) return null;
+
+    return {
+      indicatorKey,
+      record: matchedRec,
+      signal: matchedSig,
+    };
   }
 
   private async reconcileOppositeOpenOrders(
     snap: AutoSignalServiceSnapshot,
     signalsById: Map<string, AutoSignalItem>
   ): Promise<void> {
-    if (!this.config.enabled || this.isProtectionDelegatedToExternal()) return;
+    if (!this.config.enabled || this.externalAutoExecutorGuard?.()) return;
     const session = journalService.getSession();
     if (!session || !journalService.hasVerifiedOpenTrades(session.accountNumber)) return;
 
@@ -1923,11 +1764,7 @@ class MtAutoTradeService {
         this.oppositeCloseCooldown.set(ticketKey, nowMs);
         const closedOk = await this.closeTicketSafely(
           openTrade.ticket,
-          `Auto-close lawan sinyal (${ownership.signal.timeframeLabel})`,
-          {
-            closedReason: 'opposite_signal',
-            signalId: ownership.signal.id,
-          }
+          `Auto-close lawan sinyal (${ownership.signal.timeframeLabel})`
         );
         if (closedOk) {
           closedTickets.add(ticketKey);
@@ -1953,12 +1790,7 @@ class MtAutoTradeService {
     const bySymStrat = new Map<string, typeof openCandidates>();
     for (const cand of openCandidates) {
       if (closedTickets.has(cand.ticketKey) || !cand.canonSym) continue;
-      const parsedComment = parseBotOrderComment(cand.trade.comment || '');
-      const tfLabel =
-        String(cand.signal?.timeframeLabel || parsedComment?.timeframeLabel || '')
-          .trim()
-          .toUpperCase() || 'ANY';
-      const gKey = `${cand.canonSym}::${tfLabel}::${cand.indicatorKey}`;
+      const gKey = `${cand.canonSym}::${cand.indicatorKey}`;
       let arr = bySymStrat.get(gKey);
       if (!arr) {
         arr = [];
@@ -1992,18 +1824,13 @@ class MtAutoTradeService {
 
       for (const older of sorted.slice(1)) {
         if (older.trade.type.toUpperCase() === newestSide) continue;
-        if (!this.config.enabled || this.isProtectionDelegatedToExternal()) break;
+        if (!this.config.enabled || this.externalAutoExecutorGuard?.()) break;
         const lastTry = this.oppositeCloseCooldown.get(older.ticketKey) ?? 0;
         if (nowMs - lastTry < 10_000) continue;
         this.oppositeCloseCooldown.set(older.ticketKey, nowMs);
         const closedOk = await this.closeTicketSafely(
           older.trade.ticket,
-          `Auto-close posisi berlawanan (${newestSide} lebih baru aktif)`,
-          {
-            closedReason: 'opposite_signal',
-            signalId: older.signal?.id || older.record?.signalId,
-            closedBySignalId: newest.signal?.id,
-          }
+          `Auto-close posisi berlawanan (${newestSide} lebih baru aktif)`
         );
         if (closedOk) {
           this.oppositeCloseCooldown.delete(older.ticketKey);
@@ -2020,7 +1847,7 @@ class MtAutoTradeService {
     snap: AutoSignalServiceSnapshot,
     signalsById: Map<string, AutoSignalItem>
   ): Promise<void> {
-    if (!this.config.enabled || this.isProtectionDelegatedToExternal()) return;
+    if (!this.config.enabled || this.externalAutoExecutorGuard?.()) return;
     const session = journalService.getSession();
     if (!session) return;
 
@@ -2040,7 +1867,6 @@ class MtAutoTradeService {
       ticketKey: string;
       symbolCode: string;
       stratBotRules: ReturnType<typeof getStrategyBotRules>;
-      signalId?: string;
     }> = [];
 
     for (const rec of this.getRecordsList()) {
@@ -2048,7 +1874,7 @@ class MtAutoTradeService {
       const ticketKey = String(rec.ticket);
       if (String(rec.accountNumber || '').trim() !== activeAcc) continue;
       if (rec.platform && rec.platform !== activePlat) continue;
-      if (rec.manual === true || isManualOrderComment(rec.comment)) {
+      if (rec.manual) {
         manualTickets.add(ticketKey);
         handledTickets.add(ticketKey);
         continue;
@@ -2057,11 +1883,6 @@ class MtAutoTradeService {
 
       const openTrade = openByTicket.get(ticketKey);
       if (!openTrade) continue;
-      if (isManualOrderComment(openTrade.comment)) {
-        manualTickets.add(ticketKey);
-        handledTickets.add(ticketKey);
-        continue;
-      }
       handledTickets.add(ticketKey);
 
       const sig = signalsById.get(rec.signalId);
@@ -2085,7 +1906,6 @@ class MtAutoTradeService {
         ticketKey,
         symbolCode,
         stratBotRules,
-        signalId: rec.signalId,
       });
     }
 
@@ -2093,7 +1913,7 @@ class MtAutoTradeService {
       const ticketKey = String(openTrade.ticket);
       if (handledTickets.has(ticketKey) || manualTickets.has(ticketKey)) continue;
       const comment = String(openTrade.comment || '');
-      if (isManualOrderComment(comment) || !isBotOrderComment(comment)) continue;
+      if (!isBotOrderComment(comment)) continue;
 
       const parsedComment = parseBotOrderComment(comment);
       const matchedSig = snap.signals.find(
@@ -2119,7 +1939,6 @@ class MtAutoTradeService {
         ticketKey,
         symbolCode,
         stratBotRules,
-        signalId: matchedSig?.id,
       });
     }
 
@@ -2131,7 +1950,7 @@ class MtAutoTradeService {
     const nowMs = Date.now();
     const nowSec = Math.floor(nowMs / 1000);
     for (const cand of candidates) {
-      if (!this.config.enabled || this.isProtectionDelegatedToExternal()) break;
+      if (!this.config.enabled || this.externalAutoExecutorGuard?.()) break;
       const lastAttemptAt = this.newsCloseCooldown.get(cand.ticketKey) ?? 0;
       if (nowMs - lastAttemptAt < 15_000) continue;
 
@@ -2148,10 +1967,7 @@ class MtAutoTradeService {
         ? `${newsCheck.matchedEvent.currency || newsCheck.matchedEvent.country} ${newsCheck.matchedEvent.title}`
         : cand.symbolCode;
       const closeNote = `Auto-close Filter News: ${evLabel}`;
-      const closedOk = await this.closeTicketSafely(cand.ticket, closeNote, {
-        closedReason: 'news_filter',
-        signalId: cand.signalId,
-      });
+      const closedOk = await this.closeTicketSafely(cand.ticket, closeNote);
       if (closedOk) {
         this.emitNotification(
           `MT Auto-Close ${cand.symbolCode} (#${cand.ticket}) — Filter News (${evLabel})`,
@@ -2162,183 +1978,125 @@ class MtAutoTradeService {
   }
 
   private basketCloseCooldown = new Map<string, number>();
-  private lastBasketTargetSigByKey = new Map<string, string>();
-  private pendingBasketCloseTickets = new Map<string, { tickets: Set<string>; reasonNote: string; curLabel: string }>();
 
   private async autoCloseOpenOrdersOnBasketTp(
     snap: AutoSignalServiceSnapshot,
-    _signalsById: Map<string, AutoSignalItem>
+    signalsById: Map<string, AutoSignalItem>
   ) {
-    if (!this.config.enabled || this.isProtectionDelegatedToExternal()) return;
+    if (!this.config.enabled) return;
     const session = journalService.getSession();
     const summary = journalService.getLatestSummary();
-    if (!session || !journalService.hasVerifiedOpenTrades(session.accountNumber)) return;
+    if (!session) return;
     const openTrades = journalService.getLatestOpenTrades();
     if (openTrades.length === 0) return;
 
     const strategyKeys: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
-    const activeStrategies = strategyKeys.filter(
+    const anyEnabled = strategyKeys.some(
       (k) => getStrategyBotRules(snap.indicatorConfig, k, this.config).basketTpEnabled
     );
-    if (activeStrategies.length === 0) return;
+    if (!anyEnabled) return;
 
+    const allRecords = this.getRecordsList();
     const quotes = journalService.getLiveQuotes();
-    const liveQuotes: Record<string, { bid?: number; ask?: number; last?: number }> = {};
-    for (const [sym, q] of Object.entries(quotes)) {
-      if (q) liveQuotes[sym] = { bid: q.bid, ask: q.ask, last: q.last };
-    }
-    const hints = this.externalReconciliationHintsProvider?.();
-    const recon = reconcileBrokerPositions({
-      openTrades,
-      records: this.getRecordsList(),
-      persistedPositions: hints?.persistedPositions,
-      ticketMappings: hints?.ticketAliases,
-      signals: snap.signals,
-      liveQuotes,
-      accountId: session.accountNumber,
-      broker: session.brokerName || session.companyName || '',
-      platform: session.platform,
-      mtConnected: true,
-      vpsConnected: false,
-    });
+    const groups = new Map<
+      AutoSignalIndicatorKey,
+      {
+        trades: JournalTrade[];
+        inputs: BasketTradeInput[];
+      }
+    >();
 
-    const openByTicket = new Map<string, JournalTrade>();
-    for (const t of openTrades) {
-      openByTicket.set(String(t.positionTicket ?? t.ticket), t);
-      openByTicket.set(String(t.ticket), t);
+    for (const openTrade of openTrades) {
+      if (openTrade.ticket === undefined) continue;
+      const sideRaw = String(openTrade.type || '').trim().toUpperCase();
+      if (sideRaw !== 'BUY' && sideRaw !== 'SELL') continue;
+      const ownership = this.resolveOpenTradeOwnership(
+        openTrade,
+        allRecords,
+        signalsById,
+        session.accountNumber,
+        session.platform
+      );
+      if (!ownership) continue;
+      const key = ownership.indicatorKey;
+      const stratBotRules = getStrategyBotRules(snap.indicatorConfig, key, this.config);
+      if (!stratBotRules.basketTpEnabled) continue;
+
+      const sym = String(openTrade.symbol || ownership.record?.brokerSymbol || '').trim();
+      const brokerMeta = this.getBrokerSymbolMeta(sym, ownership.signal?.symbolCode);
+      const q = quotes[sym] || (ownership.signal ? quotes[ownership.signal.symbolCode] : undefined);
+      const bid = q?.bid || brokerMeta?.bid || 0;
+      const ask = q?.ask || brokerMeta?.ask || 0;
+      const closePx = sideRaw === 'BUY' ? bid || ask : ask || bid;
+      const netProfit =
+        typeof openTrade.netProfit === 'number' && Number.isFinite(openTrade.netProfit)
+          ? openTrade.netProfit
+          : typeof openTrade.profit === 'number' && Number.isFinite(openTrade.profit)
+            ? openTrade.profit
+            : undefined;
+
+      let bucket = groups.get(key);
+      if (!bucket) {
+        bucket = { trades: [], inputs: [] };
+        groups.set(key, bucket);
+      }
+      bucket.trades.push(openTrade);
+      bucket.inputs.push({
+        ticket: openTrade.ticket,
+        symbol: sym || ownership.signal?.symbolCode || '',
+        side: sideRaw,
+        openPrice: openTrade.openPrice,
+        currentClosePrice: closePx > 0 ? closePx : undefined,
+        decimals:
+          typeof brokerMeta?.digits === 'number' && Number.isFinite(brokerMeta.digits)
+            ? brokerMeta.digits
+            : ownership.signal?.decimals,
+        pipSize:
+          typeof brokerMeta?.pipSize === 'number' && Number.isFinite(brokerMeta.pipSize) && brokerMeta.pipSize > 0
+            ? brokerMeta.pipSize
+            : ownership.signal?.pipSize,
+        netProfit,
+      });
     }
 
-    const currency = getBasketCurrencyLabel(summary?.currency || 'USD');
+    const currency = summary?.currency || 'USD';
     const balance = Number(summary?.balance || 0);
     const nowMs = Date.now();
 
-    for (const indKey of activeStrategies) {
-      const cdKey = `${session.accountNumber}::${indKey}`;
-      if (!this.config.enabled || this.isProtectionDelegatedToExternal()) break;
+    for (const [indKey, bucket] of groups.entries()) {
+      if (bucket.trades.length === 0 || !this.config.enabled || this.externalAutoExecutorGuard?.()) {
+        break;
+      }
       const stratBotRules = getStrategyBotRules(snap.indicatorConfig, indKey, this.config);
-      if (!stratBotRules.basketTpEnabled) {
-        this.pendingBasketCloseTickets.delete(cdKey);
-        continue;
-      }
+      if (!stratBotRules.basketTpEnabled) continue;
 
-      const basketInputs = buildBasketInputsFromReconciledPositions(recon.positions, {
-        indicatorKey: indKey,
-        resolveSymbolSpec: (sym) => {
-          const meta = this.getBrokerSymbolMeta(sym);
-          if (!meta) return undefined;
-          return {
-            decimals: typeof meta.digits === 'number' ? meta.digits : undefined,
-            pipSize: typeof meta.pipSize === 'number' && meta.pipSize > 0 ? meta.pipSize : undefined,
-          };
-        },
-        resolveLiveClosePrice: (sym, side) => {
-          const q = quotes[sym];
-          const meta = this.getBrokerSymbolMeta(sym);
-          const bid = q?.bid || meta?.bid || 0;
-          const ask = q?.ask || meta?.ask || 0;
-          const px = side === 'BUY' ? bid || ask : ask || bid;
-          return px > 0 ? px : undefined;
-        },
-      });
-
-      if (basketInputs.length === 0) {
-        this.pendingBasketCloseTickets.delete(cdKey);
-        continue;
-      }
-
-      const unitShort = basketInputs.some(
-        (inp) => getBrokerUnitInfo({ symbol: inp.symbol }).pipLabel === 'pts'
-      )
-        ? 'pt'
-        : 'p';
       const evalRes = evaluateBasketTakeProfit({
         mode: stratBotRules.basketTpMode,
         target: stratBotRules.basketTpTarget,
-        trades: basketInputs,
+        trades: bucket.inputs,
         accountBalance: balance,
         currency,
       });
-      const targetSig = `${evalRes.mode}:${evalRes.targetValue}:${currency}`;
-      if (this.lastBasketTargetSigByKey.get(cdKey) !== targetSig) {
-        this.lastBasketTargetSigByKey.set(cdKey, targetSig);
-        this.basketCloseCooldown.delete(cdKey);
-        this.pendingBasketCloseTickets.delete(cdKey);
-      }
+      if (!evalRes.reached) continue;
 
-      const bucketPositions = recon.positions.filter(
-        (p) => p.positionStatus === 'open' && p.ownership === 'robot' && p.indicatorKey === indKey
-      );
-      const pendingLatch = this.pendingBasketCloseTickets.get(cdKey);
-      let ticketsToClose: string[] = [];
-      let reasonNote = '';
-      let curLabel = '';
-
-      if (pendingLatch && pendingLatch.tickets.size > 0) {
-        ticketsToClose = bucketPositions
-          .map((p) => p.positionTicket)
-          .filter((tk) => pendingLatch.tickets.has(tk));
-        if (ticketsToClose.length === 0) {
-          this.pendingBasketCloseTickets.delete(cdKey);
-          this.basketCloseCooldown.delete(cdKey);
-          continue;
-        }
-        reasonNote = pendingLatch.reasonNote;
-        curLabel = pendingLatch.curLabel;
-      } else {
-        if (!evalRes.reached) continue;
-        ticketsToClose = bucketPositions.map((p) => p.positionTicket);
-        curLabel = formatBasketValue(evalRes.mode, evalRes.currentValue, currency, true, unitShort);
-        const tgtLabel = formatBasketTargetLabel(evalRes.mode, evalRes.targetValue, currency, unitShort);
-        reasonNote = `Auto Basket TP ${indKey.toUpperCase()} tercapai (${curLabel} / ${tgtLabel}, ${evalRes.orderCount} posisi robot)`;
-        this.pendingBasketCloseTickets.set(cdKey, {
-          tickets: new Set(ticketsToClose),
-          reasonNote,
-          curLabel,
-        });
-      }
-
-      const idempotencyKey = `basket_tp::${session.accountNumber}::${session.platform}::${indKey}::${[...ticketsToClose].sort().join(',')}`;
-      const lastExecutedAt = this.executedBasketIdempotencyKeys.get(idempotencyKey) ?? 0;
-      if (!pendingLatch && nowMs - lastExecutedAt < 20_000) {
-        continue;
-      }
-
+      const cdKey = `${session.accountNumber}::${indKey}`;
       const lastTry = this.basketCloseCooldown.get(cdKey) ?? 0;
-      if (nowMs - lastTry < 3_000) continue;
+      if (nowMs - lastTry < 5_000) continue;
       this.basketCloseCooldown.set(cdKey, nowMs);
-      this.executedBasketIdempotencyKeys.set(idempotencyKey, nowMs);
+
+      const curLabel = formatBasketValue(evalRes.mode, evalRes.currentValue, currency, true);
+      const tgtLabel = formatBasketTargetLabel(evalRes.mode, evalRes.targetValue, currency);
+      const reasonNote = `Auto Basket TP ${indKey.toUpperCase()} tercapai (${curLabel} / ${tgtLabel}, ${evalRes.orderCount} posisi)`;
 
       let closedCount = 0;
-      for (const tk of ticketsToClose) {
-        if (!this.config.enabled || this.isProtectionDelegatedToExternal()) break;
-        const trade = openByTicket.get(tk);
-        if (!trade) continue;
-        const posMeta = bucketPositions.find((p) => p.positionTicket === tk);
-        const ok = await this.closeTicketSafely(trade.ticket, reasonNote, {
-          closedReason: 'basket_tp',
-          signalId: posMeta?.signalId,
-        });
+      for (const trade of [...bucket.trades]) {
+        if (!this.config.enabled || this.externalAutoExecutorGuard?.()) break;
+        const ok = await this.closeTicketSafely(trade.ticket, reasonNote);
         if (ok) closedCount += 1;
       }
-
-      // Verify closure directly against MT5 live positions before clearing latch
-      await journalService.fetchLiveState(true).catch(() => {});
-      const postOpenSet = new Set<string>();
-      for (const t of journalService.getLatestOpenTrades()) {
-        postOpenSet.add(String(t.positionTicket ?? t.ticket));
-        postOpenSet.add(String(t.ticket));
-      }
-      const stillOpen = new Set(ticketsToClose.filter((tk) => postOpenSet.has(tk)));
-
-      if (stillOpen.size === 0) {
-        this.pendingBasketCloseTickets.delete(cdKey);
-        this.basketCloseCooldown.delete(cdKey);
-      } else {
-        this.pendingBasketCloseTickets.set(cdKey, { tickets: stillOpen, reasonNote, curLabel });
-      }
-      if (closedCount > 0 && stillOpen.size === 0) {
+      if (closedCount > 0) {
         this.emitNotification(
-          `Basket TP ${indKey.toUpperCase()} tercapai (${curLabel}) — ${closedCount} posisi robot ditutup & terverifikasi MT5`,
+          `Basket TP ${indKey.toUpperCase()} tercapai (${curLabel}) — ${closedCount} posisi ditutup`,
           'profit'
         );
       }
@@ -2353,9 +2111,6 @@ class MtAutoTradeService {
     this.isEvaluating = true;
 
     try {
-      if (this.isExecutionPausedExternally()) {
-        return;
-      }
       const snap = this.latestSignalsSnapshot || autoSignalService.getSnapshot();
       const session = journalService.getSession();
       const summary = journalService.getLatestSummary();
@@ -2364,11 +2119,8 @@ class MtAutoTradeService {
         ? session.isInvestor === true
         : (session.isInvestor ?? summary?.isInvestor) === true;
       if (isConfirmedInvestor) return;
-
-      const vpsHandlesEntries = Boolean(this.externalAutoExecutorGuard?.());
-      const vpsHandlesProtections = this.isProtectionDelegatedToExternal();
-      // Skip completely only when the external 24/7 VPS worker is updated & synced for both entries and protections
-      if (vpsHandlesEntries && vpsHandlesProtections) return;
+      // Avoid duplicate auto-orders / conflicting modifies when 24/7 VPS worker is actively handling execution
+      if (this.externalAutoExecutorGuard?.()) return;
 
       if (!this.config.enabled) return;
 
@@ -2382,11 +2134,10 @@ class MtAutoTradeService {
       const activeAcc = String(session.accountNumber || '').trim();
       const activePlat = session.platform;
 
-      // 1. Auto-Close tracked ROBOT orders if signal reached target milestone or ended (never touch manual orders)
-      if (this.config.enabled && !vpsHandlesProtections) {
+      // 1. Auto-Close tracked orders if signal reached target milestone or ended
+      if (this.config.enabled) {
         for (const rec of this.getRecordsList()) {
           if (rec.status !== 'ordered' || rec.ticket === undefined) continue;
-          if (rec.manual === true || isManualOrderComment(rec.comment)) continue;
           if (String(rec.accountNumber || '').trim() !== activeAcc) continue;
           if (rec.platform && rec.platform !== activePlat) continue;
           const sig = signalsById.get(rec.signalId);
@@ -2420,22 +2171,17 @@ class MtAutoTradeService {
         }
       }
 
-      if (!vpsHandlesProtections) {
-        // 1a. Auto-Close open ROBOT positions whose signal closed due to opposite_signal or conflicting opposite-side positions
-        await this.reconcileOppositeOpenOrders(snap, signalsById);
+      // 1a. Auto-Close open positions whose signal closed due to opposite_signal or conflicting opposite-side positions
+      await this.reconcileOppositeOpenOrders(snap, signalsById);
 
-        // 1a-ii. Auto Basket Take Profit: close all BUY & SELL ROBOT orders once accumulated profit reaches target
-        await this.autoCloseOpenOrdersOnBasketTp(snap, signalsById);
+      // 1a-ii. Auto Basket Take Profit: close all BUY & SELL robot orders once accumulated profit reaches target
+      await this.autoCloseOpenOrdersOnBasketTp(snap, signalsById);
 
-        // 1b. Auto-Close running ROBOT orders when strategy News Filter enters an active news window
-        await this.autoCloseOpenOrdersOnNews(snap, signalsById);
+      // 1b. Auto-Close running bot orders when strategy News Filter enters an active news window
+      await this.autoCloseOpenOrdersOnNews(snap, signalsById);
 
-        // 1c. Synchronize open ROBOT MT positions SL/TP (including automatic Break Even SL moves)
-        await this.reconcileOpenOrdersSlTp(snap, signalsById);
-      }
-
-      // Avoid duplicate auto-order entries when external 24/7 VPS worker is handling execution
-      if (vpsHandlesEntries) return;
+      // 1c. Synchronize open MT positions SL/TP (including automatic Break Even SL moves)
+      await this.reconcileOpenOrdersSlTp(snap, signalsById);
 
       // 2. Auto-Order fresh confirmed RUNNING signals formed & activated after Auto-Trade was armed
       if (!this.config.enabled) return;

@@ -11,8 +11,6 @@ import { journalService } from '../services/journalService';
 import { evaluateBrokerHmrStatus } from '../services/brokerHmrService';
 import { getInitialEconomicEvents } from '../services/economicCalendarService';
 import { DEFAULT_SYMBOL, findSymbolById } from '../constants/symbols';
-import { useUnifiedTradingState } from '../services/unifiedReconciliationClient';
-import { UnifiedPositionCategoriesBar } from './SyncDiagnosticsCard';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_BADGE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import {
   BookOpen,
@@ -127,22 +125,16 @@ function extractTradeDateKey(rawTime?: string): string {
 }
 
 interface JournalTradingViewProps {
-  isActive?: boolean;
   onOpenConnectSheet?: () => void;
   brokerHmr?: BrokerHmrStatus | null;
   onOpenHmrModal?: () => void;
 }
 
-export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(({
-  isActive = true,
+export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
   onOpenConnectSheet,
   brokerHmr: propBrokerHmr,
   onOpenHmrModal,
 }) => {
-  const unifiedState = useUnifiedTradingState();
-  const isActiveRef = useRef<boolean>(isActive);
-  isActiveRef.current = isActive;
-  const hiddenSyncDirtyRef = useRef<boolean>(false);
   // Session & Connection State
   const [session, setSession] = useState<JournalAccountSession | null>(() => journalService.getSession());
   const [accountSummary, setAccountSummary] = useState<JournalAccountSummary | null>(() => {
@@ -360,9 +352,9 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
       }
     });
 
-    // 4. Background safety sync for trade history (every 30s while active & visible)
+    // 4. Background safety sync for trade history (every 30s)
     const historyIntervalId = setInterval(() => {
-      if (isActiveRef.current && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         loadAccountData();
       }
     }, 30000);
@@ -434,46 +426,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
         setIsOrdersLoading(!loadingState.hasVerifiedOrders);
       }
     };
-    const wrappedSync = () => {
-      if (!isActiveRef.current) {
-        hiddenSyncDirtyRef.current = true;
-        return;
-      }
-      syncSessionFromService();
-    };
-    const unsub = journalService.subscribeState(wrappedSync);
+    const unsub = journalService.subscribeState(syncSessionFromService);
     return unsub;
   }, []);
 
-  // Flush deferred journal updates when returning to the Journal tab
+  // Automatic retry loop while any section still hasn't successfully loaded data
   useEffect(() => {
-    if (!isActive || !hiddenSyncDirtyRef.current) return;
-    hiddenSyncDirtyRef.current = false;
-    const nextSess = journalService.getSession();
-    setSession(nextSess);
-    if (nextSess) {
-      const loadingState = journalService.getLoadingState(nextSess.accountNumber);
-      if (loadingState.hasVerifiedSummary) {
-        const verifiedSum =
-          journalService.getCachedSummary(nextSess.accountNumber) ||
-          journalService.getLatestSummary();
-        if (verifiedSum) setAccountSummary(verifiedSum);
-      }
-      if (loadingState.hasVerifiedOpenTrades) {
-        setOpenTrades(journalService.getCachedOpenTrades(nextSess.accountNumber));
-      }
-      if (loadingState.hasVerifiedOrders) {
-        setClosedTrades(journalService.getCachedTrades(nextSess.accountNumber));
-      }
-      setIsSummaryLoading(!loadingState.hasVerifiedSummary);
-      setIsOpenTradesLoading(!loadingState.hasVerifiedOpenTrades);
-      setIsOrdersLoading(!loadingState.hasVerifiedOrders);
-    }
-  }, [isActive]);
-
-  // Automatic retry loop while any section still hasn't successfully loaded data (only while tab is active)
-  useEffect(() => {
-    if (!isActive || !session) return;
+    if (!session) return;
     if (!isSummaryLoading && !isOrdersLoading && !isOpenTradesLoading) return;
 
     const retryId = setTimeout(() => {
@@ -483,7 +442,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
     }, 3000);
 
     return () => clearTimeout(retryId);
-  }, [isActive, session, isSummaryLoading, isOrdersLoading, isOpenTradesLoading, loadAccountData]);
+  }, [session, isSummaryLoading, isOrdersLoading, isOpenTradesLoading, loadAccountData]);
 
   // Disconnect handler
   const handleDisconnect = async () => {
@@ -501,17 +460,15 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
 
   // Extract distinct symbols from closed trades for filter dropdown
   const availableSymbols = useMemo(() => {
-    if (!isActive) return [];
     const set = new Set<string>();
     closedTrades.forEach((t) => {
       if (t.symbol) set.add(t.symbol);
     });
     return Array.from(set).sort();
-  }, [isActive, closedTrades]);
+  }, [closedTrades]);
 
   // Count trades per symbol for badge indicators
   const symbolCounts = useMemo(() => {
-    if (!isActive) return {} as Record<string, number>;
     const counts: Record<string, number> = {};
     closedTrades.forEach((t) => {
       if (t.symbol) {
@@ -519,7 +476,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
       }
     });
     return counts;
-  }, [isActive, closedTrades]);
+  }, [closedTrades]);
 
   // Filtered symbols based on in-dropdown search
   const filteredSymbolsList = useMemo(() => {
@@ -530,7 +487,6 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
 
   // Filter closed trades based on Period, Symbol, and Result
   const filteredClosedTrades = useMemo(() => {
-    if (!isActive) return [];
     let list = [...closedTrades];
     const now = new Date();
 
@@ -590,7 +546,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
     }
 
     return list;
-  }, [isActive, closedTrades, periodFilter, symbolFilter, resultFilter]);
+  }, [closedTrades, periodFilter, symbolFilter, resultFilter]);
 
   // Progressive trades display limit (starts with 5 to eliminate menu lag when hundreds of trades exist)
   const [visibleTradesLimit, setVisibleTradesLimit] = useState<number>(5);
@@ -663,7 +619,6 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
   // Group trades by date (YYYY-MM-DD) for monthly calendar
   const tradesByDate = useMemo(() => {
     const map = new Map<string, { trades: JournalTrade[]; netPnl: number; winCount: number; lossCount: number }>();
-    if (!isActive) return map;
     closedTrades.forEach((trade) => {
       const dateStr = extractTradeDateKey(trade.closeTime || trade.openTime);
       if (!dateStr) return;
@@ -675,7 +630,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
       map.set(dateStr, existing);
     });
     return map;
-  }, [isActive, closedTrades]);
+  }, [closedTrades]);
 
   // Calendar month days calculation
   const calendarDays = useMemo(() => {
@@ -2294,13 +2249,6 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
                   </div>
                 </div>
 
-                <UnifiedPositionCategoriesBar
-                  compact
-                  reconciliation={unifiedState.reconciliation}
-                  isSyncing={isOpenTradesLoading}
-                  onSyncNow={() => void journalService.fetchLiveState(true)}
-                />
-
                 {isOpenTradesLoading ? (
                   <div className="py-2">
                     <JournalTableSkeleton rows={4} />
@@ -2312,7 +2260,6 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
                         <tr className="border-b border-[#e5e5e5] dark:border-[#2a2e39] text-[10px] font-black uppercase text-[#737373] dark:text-[#8a8a8a] font-mono-num whitespace-nowrap">
                           <th className="py-2 px-2">Tiket</th>
                           <th className="py-2 px-2">Simbol</th>
-                          <th className="py-2 px-2">Sumber</th>
                           <th className="py-2 px-2">Aksi</th>
                           <th className="py-2 px-2 text-right">Lot</th>
                           <th className="py-2 px-2 text-right">Harga Open</th>
@@ -2322,37 +2269,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#e5e5e5]/60 dark:divide-[#2a2e39]/60">
-                        {openTrades.map((t, idx) => {
-                          const ticketKey = String(t.positionTicket ?? t.ticket ?? '').trim();
-                          const recon = unifiedState.reconciliation.positions.find((rp) =>
-                            [rp.positionTicket, rp.orderTicket, rp.dealTicket].some(
-                              (id) => id && String(id).trim() === ticketKey
-                            )
-                          );
-                          return (
+                        {openTrades.map((t, idx) => (
                           <tr key={`${t.ticket}-${idx}`} className="hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors">
                             <td className="py-2.5 px-2 font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                               #{t.ticket}
                             </td>
                             <td className="py-2.5 px-2 font-mono-num font-black uppercase text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                               {t.symbol}
-                            </td>
-                            <td className="py-2.5 px-2 whitespace-nowrap">
-                              <span
-                                className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-bold uppercase font-mono-num ${
-                                  recon?.ownership === 'robot'
-                                    ? 'border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
-                                    : recon?.ownership === 'unidentified'
-                                      ? 'fintech-badge-amber'
-                                      : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
-                                }`}
-                              >
-                                {recon?.ownership === 'robot'
-                                  ? `Robot${recon.strategyId ? ` (${recon.strategyId.toUpperCase()})` : ''}`
-                                  : recon?.ownership === 'unidentified'
-                                    ? 'Blm Dikenal'
-                                    : 'Manual'}
-                              </span>
                             </td>
                             <td className="py-2.5 px-2 whitespace-nowrap">
                               <span
@@ -2385,8 +2308,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
                               {fmtMoney(t.profit)}
                             </td>
                           </tr>
-                          );
-                        })}
+                        ))}
                       </tbody>
                     </table>
                   </div>
@@ -2446,4 +2368,4 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
       </AnimatePresence>
     </div>
   );
-});
+};

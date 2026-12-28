@@ -1,13 +1,6 @@
 import { Env } from '../types';
 import { jsonResponse, errorResponse } from '../utils';
 import { mrpcStreamManager, NormalizedBrokerTick } from '../services/mrpcStreamManager';
-import {
-  BROKER_SPECS_VERSION,
-  deriveBrokerPipSize,
-  deriveBrokerPointSize,
-  getBrokerUnitInfo,
-  inferDigitsFromPoint,
-} from '../../utils/brokerUnitMath';
 
 export type MrpcRegion = 'de' | 'sg';
 
@@ -1706,25 +1699,10 @@ function resolveTradeComment(item: any): string {
   return firstNonEmpty;
 }
 
-function pickTicketField(...candidates: unknown[]): string | number | undefined {
-  for (const cand of candidates) {
-    if (cand === undefined || cand === null) continue;
-    const str = String(cand).trim();
-    if (!str || str === '0') continue;
-    return typeof cand === 'number' ? cand : str;
-  }
-  return undefined;
-}
-
-function normalizeTradeItem(
-  item: any,
-  state: 'closed' | 'open',
-  provider: JournalProvider,
-  session?: Pick<JournalSession, 'accountNumber' | 'platform' | 'brokerName' | 'serverName'>
-) {
-  const profit = toNum(item.profit ?? item.positionProfit);
+function normalizeTradeItem(item: any, state: 'closed' | 'open', provider: JournalProvider) {
+  const profit = toNum(item.profit);
   const commission = toNum(item.positionCommission ?? item.commission ?? item.commision) + toNum(item.fee);
-  const swap = toNum(item.positionSwap ?? item.swap);
+  const swap = toNum(item.swap);
   const netProfit = profit + commission + swap;
 
   const rawTypeValue = item.type ?? item.positionType ?? item.dealType ?? item.orderType ?? item.cmd ?? '';
@@ -1763,7 +1741,6 @@ function normalizeTradeItem(
   if (!symbol) return null;
 
   const openPrice = toNum(item.priceOpen ?? item.openPrice ?? item.positionPriceOpen ?? item.price);
-  const currentPrice = toNum(item.priceCurrent ?? item.currentPrice ?? item.closePrice ?? item.price, 0);
   const closePrice = toNum(item.closePrice ?? item.priceCurrent ?? item.currentPrice ?? item.price);
 
   const openTimeRaw = resolveTradeTimestamp(
@@ -1778,45 +1755,8 @@ function normalizeTradeItem(
     resolveTradeTimestamp(item.closeTimeUtc, item.closeTime) ||
     (state === 'closed' ? resolveTradeTimestamp(item.timeUtc, item.time) || openTimeRaw : '');
 
-  const firstDealTicket = Array.isArray(item.deals) && item.deals.length > 0
-    ? pickTicketField(item.deals[0]?.ticket, item.deals[0]?.deal, item.deals[0]?.dealTicket)
-    : undefined;
-  const firstOrderTicket = Array.isArray(item.orders) && item.orders.length > 0
-    ? pickTicketField(item.orders[0]?.ticket, item.orders[0]?.order, item.orders[0]?.orderTicket)
-    : undefined;
-
-  const positionTicket = pickTicketField(
-    item.positionTicket,
-    item.positionId,
-    item.ticket,
-    item.id
-  );
-  const orderTicket = pickTicketField(
-    item.orderTicket,
-    item.orderId,
-    item.order,
-    firstOrderTicket,
-    item.ticket
-  );
-  const dealTicket = pickTicketField(
-    item.dealTicket,
-    item.deal,
-    item.dealId,
-    firstDealTicket
-  );
-  const primaryTicket = positionTicket ?? orderTicket ?? dealTicket ?? Math.random().toString();
-  const magicVal = Number(item.magic ?? item.magicNumber);
-
   return {
-    ticket: primaryTicket,
-    ...(positionTicket !== undefined ? { positionTicket } : {}),
-    ...(orderTicket !== undefined ? { orderTicket } : {}),
-    ...(dealTicket !== undefined ? { dealTicket } : {}),
-    ...(Number.isFinite(magicVal) && magicVal > 0 ? { magic: magicVal } : {}),
-    ...(currentPrice > 0 ? { currentPrice } : {}),
-    ...(session?.brokerName || session?.serverName ? { broker: session.brokerName || session.serverName } : {}),
-    ...(session?.platform ? { platform: session.platform } : {}),
-    ...(session?.accountNumber ? { accountNumber: session.accountNumber } : {}),
+    ticket: item.positionTicket ?? item.ticket ?? item.positionId ?? item.id ?? item.orderId ?? Math.random().toString(),
     symbol,
     type: typeStr,
     lots: Math.abs(lots),
@@ -2292,7 +2232,7 @@ async function fetchLiveStateForSession(
   if (openTradesOk && openedRes?.data) {
     const rawList = extractOpenedList(openedRes.data, session.platform, session.provider);
     openTrades = rawList
-      .map((item) => normalizeTradeItem(item, 'open', session.provider, session))
+      .map((item) => normalizeTradeItem(item, 'open', session.provider))
       .filter((t): t is NonNullable<typeof t> => t !== null);
 
     const rawPending = extractPendingList(openedRes.data, session.platform, session.provider);
@@ -2639,7 +2579,7 @@ export async function handleJournalOrders(req: Request, url: URL, env?: Env): Pr
       : [];
 
     const validClosedTrades = historyBundle.rawItems
-      .map((t) => normalizeTradeItem(t, 'closed', session.provider, session))
+      .map((t) => normalizeTradeItem(t, 'closed', session.provider))
       .filter((t): t is NonNullable<typeof t> => t !== null)
       .sort((a, b) => {
         const tA = new Date(a.closeTime || a.openTime || 0).getTime() || 0;
@@ -2648,7 +2588,7 @@ export async function handleJournalOrders(req: Request, url: URL, env?: Env): Pr
       });
 
     const openTrades = rawOpened
-      .map((t) => normalizeTradeItem(t, 'open', session.provider, session))
+      .map((t) => normalizeTradeItem(t, 'open', session.provider))
       .filter((t): t is NonNullable<typeof t> => t !== null);
 
     const pendingOrders = rawPending
@@ -3279,6 +3219,48 @@ function getSymbolSortPriority(sym: string, tradeAllowed?: boolean): number {
   return disabledPenalty + baseRank * 10 + Math.min(9, sym.length - canon.length);
 }
 
+function inferDefaultDigitsForSymbol(sym: string): number {
+  const upper = sym.toUpperCase();
+  if (upper.includes('JPY')) return 3;
+  if (
+    /XAU|GOLD|XAG|SILVER|OIL|XTI|XBR|WTI|BRENT|BTC|ETH|US30|US500|USTEC|NAS100|GER40|DE30|DE40|UK100|JP225|HK50|AUS200|FR40/.test(
+      upper
+    )
+  ) {
+    return 2;
+  }
+  return 5;
+}
+
+function computeBrokerPipSize(sym: string, digits: number, point: number): number {
+  const upper = sym.toUpperCase();
+  if (upper.includes('XAU') || upper.includes('GOLD')) {
+    return upper.includes('JPY') ? 1.0 : 0.1;
+  }
+  if (upper.includes('XAG') || upper.includes('SILVER')) {
+    return upper.includes('JPY') ? 1.0 : 0.01;
+  }
+  if (upper.includes('OIL') || upper.includes('XTI') || upper.includes('XBR') || upper.includes('WTI') || upper.includes('BRENT')) {
+    return 0.01;
+  }
+  if (upper.includes('GAS') || upper.includes('XNG') || upper.includes('COPPER')) {
+    return 0.001;
+  }
+  if (/US30|US500|USTEC|NAS100|SPX|GER40|DE30|DE40|UK100|JP225|HK50|AUS200|FR40/.test(upper)) {
+    return 1.0;
+  }
+  if (upper.startsWith('BTC') || upper.startsWith('ETH')) {
+    return 1.0;
+  }
+  if (upper.includes('JPY')) {
+    return 0.01;
+  }
+  if (digits >= 4) {
+    return 0.0001;
+  }
+  return point > 0 ? Math.max(point * 10, Math.pow(10, -Math.max(0, digits - 1))) : Math.pow(10, -Math.max(0, digits - 1));
+}
+
 function normalizeBrokerSymbolItem(raw: any, fallbackName?: string) {
   const info =
     raw?.symbolInfo && typeof raw.symbolInfo === 'object'
@@ -3312,100 +3294,18 @@ function normalizeBrokerSymbolItem(raw: any, fallbackName?: string) {
   ).trim();
   if (!sym) return null;
 
-  const rawPointVal = toNum(raw?.point ?? raw?.points ?? info?.point ?? info?.points, 0);
-  const rawTickSizeVal = toNum(
-    raw?.tradeTickSize ??
-      raw?.tradeticksize ??
-      raw?.tickSize ??
-      raw?.ticksize ??
-      info?.tradeTickSize ??
-      info?.tradeticksize ??
-      info?.tickSize ??
-      info?.ticksize,
-    0
-  );
   const rawDigits = raw?.digits ?? info?.digits ?? raw?.precision ?? info?.precision;
   const hasExplicitDigits = rawDigits !== undefined && rawDigits !== null && Number.isFinite(Number(rawDigits));
   const digits = Math.max(
     0,
-    Math.min(
-      10,
-      Math.round(
-        hasExplicitDigits
-          ? Number(rawDigits)
-          : inferDigitsFromPoint(rawPointVal > 0 ? rawPointVal : rawTickSizeVal > 0 ? rawTickSizeVal : undefined, 5)
-      )
-    )
+    Math.min(8, Math.round(hasExplicitDigits ? Number(rawDigits) : inferDefaultDigitsForSymbol(sym)))
   );
-  const point = deriveBrokerPointSize(digits, rawPointVal > 0 ? rawPointVal : undefined);
-  const tickSize = rawTickSizeVal > 0 ? rawTickSizeVal : point;
+  const rawPoint = raw?.point ?? raw?.points ?? info?.point ?? info?.points ?? info?.tickSize;
+  const point = toNum(rawPoint, Math.pow(10, -digits));
+  const pipSize = computeBrokerPipSize(sym, digits, point);
+
   const bid = toNum(raw?.bid ?? raw?.lastQuote?.bid ?? raw?.tick?.bid ?? info?.bid, 0);
   const ask = toNum(raw?.ask ?? raw?.lastQuote?.ask ?? raw?.tick?.ask ?? info?.ask, 0);
-  const pipSize = deriveBrokerPipSize(
-    digits,
-    point,
-    tickSize,
-    sym,
-    undefined,
-    bid > 0 ? bid : ask > 0 ? ask : undefined
-  );
-
-  const tickValue =
-    toNum(
-      raw?.tradeTickValue ??
-        raw?.tradetickvalue ??
-        raw?.tickValue ??
-        raw?.tickvalue ??
-        info?.tradeTickValue ??
-        info?.tradetickvalue ??
-        info?.tickValue ??
-        info?.tickvalue,
-      0
-    ) || undefined;
-  const tickValueProfit =
-    toNum(
-      raw?.tradeTickValueProfit ??
-        raw?.tradetickvalueprofit ??
-        raw?.tickValueProfit ??
-        raw?.tickvalueprofit ??
-        info?.tradeTickValueProfit ??
-        info?.tickValueProfit,
-      0
-    ) || undefined;
-  const tickValueLoss =
-    toNum(
-      raw?.tradeTickValueLoss ??
-        raw?.tradetickvalueloss ??
-        raw?.tickValueLoss ??
-        raw?.tickvalueloss ??
-        info?.tradeTickValueLoss ??
-        info?.tickValueLoss,
-      0
-    ) || undefined;
-
-  const stopsLevelRaw =
-    raw?.tradeStopsLevel ??
-    raw?.tradestopslevel ??
-    raw?.stopsLevel ??
-    raw?.stopslevel ??
-    info?.tradeStopsLevel ??
-    info?.stopsLevel;
-  const freezeLevelRaw =
-    raw?.tradeFreezeLevel ??
-    raw?.tradefreezelevel ??
-    raw?.freezeLevel ??
-    raw?.freezelevel ??
-    info?.tradeFreezeLevel ??
-    info?.freezeLevel;
-  const stopsLevel =
-    stopsLevelRaw !== undefined && stopsLevelRaw !== null && Number.isFinite(Number(stopsLevelRaw))
-      ? Math.max(0, Math.round(Number(stopsLevelRaw)))
-      : undefined;
-  const freezeLevel =
-    freezeLevelRaw !== undefined && freezeLevelRaw !== null && Number.isFinite(Number(freezeLevelRaw))
-      ? Math.max(0, Math.round(Number(freezeLevelRaw)))
-      : undefined;
-
   const tradeModeVal = String(raw?.tradeMode ?? raw?.trademode ?? info?.tradeMode ?? grp?.tradeMode ?? '').toUpperCase();
   const tradeDisabled =
     tradeModeVal.includes('DISABLED') ||
@@ -3457,43 +3357,11 @@ function normalizeBrokerSymbolItem(raw: any, fallbackName?: string) {
     raw?.symDescription ?? raw?.symdescription ?? raw?.description ?? info?.symDescription ?? info?.description ?? ''
   ).trim();
 
-  const currencyBase =
-    String(
-      raw?.currencyBase ??
-        raw?.currencybase ??
-        raw?.baseCurrency ??
-        info?.currencyBase ??
-        info?.baseCurrency ??
-        ''
-    ).trim() || undefined;
-  const currencyProfit =
-    String(
-      raw?.currencyProfit ??
-        raw?.currencyprofit ??
-        raw?.profitCurrency ??
-        info?.currencyProfit ??
-        info?.profitCurrency ??
-        ''
-    ).trim() || undefined;
-  const currencyMargin =
-    String(
-      raw?.currencyMargin ??
-        raw?.currencymargin ??
-        raw?.marginCurrency ??
-        info?.currencyMargin ??
-        info?.marginCurrency ??
-        ''
-    ).trim() || undefined;
-
   return {
     symbol: sym,
     description: description || undefined,
     digits,
     point,
-    tickSize,
-    ...(tickValue !== undefined ? { tickValue } : {}),
-    ...(tickValueProfit !== undefined ? { tickValueProfit } : {}),
-    ...(tickValueLoss !== undefined ? { tickValueLoss } : {}),
     pipSize,
     contractSize:
       toNum(
@@ -3504,17 +3372,20 @@ function normalizeBrokerSymbolItem(raw: any, fallbackName?: string) {
           info?.tradeContractSize,
         0
       ) || undefined,
-    ...(stopsLevel !== undefined ? { stopsLevel } : {}),
-    ...(freezeLevel !== undefined ? { freezeLevel } : {}),
     minVolume,
     maxVolume,
     volumeStep,
     tradeAllowed: !tradeDisabled,
-    currencyBase,
-    currencyProfit,
-    currencyMargin,
+    currencyProfit:
+      String(
+        raw?.currencyProfit ??
+          raw?.currencyprofit ??
+          raw?.profitCurrency ??
+          info?.currencyProfit ??
+          info?.profitCurrency ??
+          ''
+      ).trim() || undefined,
     spread: toNum(raw?.spread ?? info?.spread, 0) || undefined,
-    specsVersion: BROKER_SPECS_VERSION,
     ...(groupName ? { groupName } : {}),
     ...(bid > 0 ? { bid } : {}),
     ...(ask > 0 ? { ask } : {}),
@@ -3578,16 +3449,13 @@ async function fetchAndCacheBrokerSymbols(
   env?: Env,
   force: boolean = false
 ): Promise<{ symbols: any[]; cached: boolean }> {
-  const cacheIsCurrent =
-    session.symbolCache &&
-    session.symbolCache.symbols.length > 0 &&
-    session.symbolCache.symbols.every((s: any) => s?.specsVersion === BROKER_SPECS_VERSION);
   if (
     !force &&
-    cacheIsCurrent &&
-    Date.now() - session.symbolCache!.fetchedAt < 600_000
+    session.symbolCache &&
+    session.symbolCache.symbols.length > 0 &&
+    Date.now() - session.symbolCache.fetchedAt < 600_000
   ) {
-    return { symbols: session.symbolCache!.symbols, cached: true };
+    return { symbols: session.symbolCache.symbols, cached: true };
   }
 
   const bySymbol = new Map<string, any>();
@@ -3596,14 +3464,7 @@ async function fetchAndCacheBrokerSymbols(
       const norm = normalizeBrokerSymbolItem(entry.raw, entry.fallbackName);
       if (!norm) continue;
       const existing = bySymbol.get(norm.symbol);
-      if (
-        !existing ||
-        (!existing.description && norm.description) ||
-        (!existing.contractSize && norm.contractSize) ||
-        (!existing.tickSize && norm.tickSize) ||
-        (!existing.tickValue && norm.tickValue) ||
-        existing.specsVersion !== BROKER_SPECS_VERSION
-      ) {
+      if (!existing || (!existing.description && norm.description) || (!existing.contractSize && norm.contractSize)) {
         bySymbol.set(norm.symbol, { ...existing, ...norm });
       }
     }
@@ -5081,12 +4942,22 @@ export async function handleJournalOrderSend(req: Request, env?: Env): Promise<R
         volume = Number(Math.max(minVol, Math.min(maxVol, steps * stepVol)).toFixed(2));
       }
 
-      const unitInfo = getBrokerUnitInfo(symInfo);
+      const candDigits = toNum(symInfo?.digits, /jpy/i.test(symName) ? 3 : /xau|gold|xag|btc|us30|us100/i.test(symName) ? 2 : 5);
+      const candPoint = candDigits >= 0 && candDigits <= 8 ? Math.pow(10, -candDigits) : 0.00001;
+      const candPipSize = toNum(symInfo?.pipSize, 0);
       const candSpreadPts = toNum(symInfo?.spread, 0);
+      const pointsPerPip =
+        candPoint > 0 && candPipSize > 0
+          ? Math.max(1, Math.round(candPipSize / candPoint))
+          : candDigits === 5 || candDigits === 3
+            ? 10
+            : /xau|gold/i.test(symName) && candDigits === 2
+              ? 10
+              : 1;
       const effectiveSlippage =
         requestedSlippage !== null
           ? requestedSlippage
-          : Math.max(15, Math.min(500, Math.max(unitInfo.pointsPerPip * 3, Math.round(candSpreadPts * 1.5))));
+          : Math.max(15, Math.min(500, Math.max(pointsPerPip * 3, Math.round(candSpreadPts * 1.5))));
 
       const mrpcParams: Array<[string, string]> =
         session.platform === 'mt5'
@@ -5262,18 +5133,12 @@ export async function handleJournalOrderSend(req: Request, env?: Env): Promise<R
     markSessionTradingConfirmed(session, env);
 
     const d = lastRes.data?.data ?? lastRes.data ?? {};
-    const positionTicket = pickTicketField(d?.positionTicket, d?.positionId, d?.position, d?.result?.positionTicket);
-    const orderTicket = pickTicketField(d?.orderTicket, d?.order, d?.orderId, d?.resultOrder, d?.result?.order, d?.ticket);
-    const dealTicket = pickTicketField(d?.dealTicket, d?.deal, d?.dealId, d?.result?.deal);
-    const ticket = positionTicket ?? orderTicket ?? dealTicket ?? d?.ticket ?? d?.id;
+    const ticket = d?.ticket ?? d?.order ?? d?.positionTicket ?? d?.orderTicket ?? d?.resultOrder ?? d?.deal ?? d?.id ?? d?.result?.order;
     const execPrice = toNum(d?.openPrice ?? d?.price ?? d?.priceOpen ?? d?.resultPrice ?? initialPrice ?? marketPriceHint, 0);
 
     return jsonResponse({
       success: true,
       ticket,
-      ...(positionTicket !== undefined ? { positionTicket } : {}),
-      ...(orderTicket !== undefined ? { orderTicket } : {}),
-      ...(dealTicket !== undefined ? { dealTicket } : {}),
       symbol: usedSymbol,
       price: execPrice > 0 ? execPrice : undefined,
     });
@@ -5870,6 +5735,7 @@ async function probeAccountTradingPermission(
         for (const fallbackSym of fallbackList) {
           candidates.push({
             symbol: fallbackSym,
+            digits: fallbackSym.includes('XAU') || fallbackSym.includes('BTC') ? 2 : 5,
             minVolume: 0.01,
           });
         }
@@ -5977,9 +5843,15 @@ async function probeAccountTradingPermission(
 
         testedLiveSymbols++;
 
-        const candUnit = getBrokerUnitInfo(cand);
-        const digits = typeof cand.digits === 'number' && Number.isFinite(cand.digits) ? cand.digits : candUnit.digits;
-        const point = deriveBrokerPointSize(digits, cand.point);
+        const digits =
+          typeof cand.digits === 'number'
+            ? cand.digits
+            : symName.toUpperCase().includes('JPY')
+            ? 3
+            : symName.toUpperCase().includes('XAU') || symName.toUpperCase().includes('BTC')
+            ? 2
+            : 5;
+        const point = cand.point && cand.point > 0 ? cand.point : Math.pow(10, -digits);
         const minVol = Math.max(0.01, Math.min(1, toNum(cand.minVolume, 0.01)));
         const minStepDist = point * 250;
 
@@ -6183,9 +6055,9 @@ export async function handleJournalOrderCloseAll(req: Request, env?: Env): Promi
 
         const rawList = extractOpenedList(openedRes.data, session.platform, session.provider);
         ticketList = rawList
-          .map((item) => normalizeTradeItem(item, 'open', session.provider, session))
+          .map((item) => normalizeTradeItem(item, 'open', session.provider))
           .filter((t): t is NonNullable<typeof t> => t !== null)
-          .map((t) => String(t.positionTicket ?? t.ticket).trim());
+          .map((t) => String(t.ticket).trim());
       }
 
       if (ticketList.length === 0) {

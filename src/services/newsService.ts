@@ -568,7 +568,7 @@ export function purgeOldNewsFromClient(): void {
       if (!k) continue;
 
       if (k.startsWith('market_news_cache_')) {
-        if (isNewDay || !k.startsWith('market_news_cache_v23_') || !k.includes(`_${todayKey}`)) {
+        if (isNewDay || !k.startsWith('market_news_cache_v22_') || !k.includes(`_${todayKey}`)) {
           keysToRemove.push(k);
         } else {
           try {

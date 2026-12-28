@@ -7,7 +7,6 @@ import {
   type AutoSignalItem,
   type Candle,
   type DEFAULT_SMC_MTF_SETTINGS,
-  type ExecutionAuthorityState,
   type SmcMtfSettings,
   type VpsActiveChartConfig,
   type VpsMtCredentialsPayload,
@@ -50,7 +49,6 @@ interface WsClientSession {
   ws: WsClient;
   userId: string;
   initialUserId: string;
-  clientId: string;
   remoteIp: string;
   chart: VpsActiveChartConfig | null;
   seriesKey: string | null;
@@ -61,16 +59,9 @@ interface WsClientSession {
   tickFlushTimer: NodeJS.Timeout | null;
   lastTickFlushAtMs: number;
   isAlive: boolean;
-  missedHeartbeats: number;
-  lastHeartbeatAtMs: number;
-  lastPongAtMs: number;
-  disposed: boolean;
 }
 
 export class VpsOrchestrator {
-  public static readonly HEARTBEAT_INTERVAL_MS = 20_000;
-  public static readonly MAX_MISSED_HEARTBEATS = 3;
-
   public readonly mode: 'remote-vps' | 'cloud-vps';
   public readonly storage: VpsStorage;
   public readonly marketData: VpsMarketDataEngine;
@@ -83,12 +74,10 @@ export class VpsOrchestrator {
   private readonly startedAtMs = Date.now();
   private wss: WebSocketServer;
   private clients = new Set<WsClientSession>();
-  private activeClientByUser = new Map<string, WsClientSession>();
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private unregisterCommunityListener: (() => void) | null = null;
   private started = false;
   private signalConfigHashCache = new Map<string, { versionKey: string; hash: string }>();
-  private lastSyncLogByUser = new Map<string, { label: string; atMs: number }>();
 
   constructor(options?: {
     mode?: 'remote-vps' | 'cloud-vps';
@@ -145,35 +134,24 @@ export class VpsOrchestrator {
     }
 
     this.heartbeatTimer = setInterval(() => {
-      const nowMs = Date.now();
-      for (const client of Array.from(this.clients)) {
+      for (const client of this.clients) {
         if (!client.isAlive) {
-          client.missedHeartbeats += 1;
-          if (client.missedHeartbeats >= VpsOrchestrator.MAX_MISSED_HEARTBEATS) {
-            this.cleanupClient(client);
-            try {
-              client.ws.close(4001, 'Heartbeat timeout after 3 missed pings');
-            } catch {
-              try {
-                client.ws.terminate();
-              } catch {
-                // ignore
-              }
-            }
-            continue;
+          this.cleanupClient(client);
+          try {
+            client.ws.terminate();
+          } catch {
+            // ignore
           }
+          continue;
         }
         client.isAlive = false;
-        client.lastHeartbeatAtMs = nowMs;
         try {
-          if (client.ws.readyState === WsClient.OPEN) {
-            client.ws.ping();
-          }
+          client.ws.ping();
         } catch {
           // ignore
         }
       }
-    }, VpsOrchestrator.HEARTBEAT_INTERVAL_MS);
+    }, 25_000);
   }
 
   public stop() {
@@ -259,99 +237,31 @@ export class VpsOrchestrator {
       });
     });
 
-    this.autoTrade.on('signalsUpdated', (uid: string) => {
-      const signals = this.storage.getUserSignals(uid);
-      this.broadcastToUser(uid, {
-        type: 'signals:update',
-        userId: uid,
-        signals,
-        activeCount: this.countActiveSignalsForUser(uid, signals),
-        lastScanAtMs: Date.now(),
-      });
-      this.broadcastToUser(uid, {
-        type: 'vps:status',
-        userId: uid,
-        status: this.buildPublicStatus(uid),
-      });
-    });
-
     this.autoTrade.on('reconnected', (uid: string) => {
       this.marketData.syncPersistentBrokerSubscriptions();
-      void this.autoTrade
-        .ensureMtSessionConnected(uid, { bypassBackoff: true, forceVerify: true })
-        .then(() => this.signals.scanUserNow(uid, { notifyAlways: true, configChanged: true }))
-        .then((scannedSignals) => {
-          if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
-            void this.autoTrade
-              .processSignalsForUser(uid, scannedSignals)
-              .then(() => this.autoTrade.tickAllArmedUsers());
-          }
-        })
-        .catch(() => {});
+      void this.signals.scanUserNow(uid);
       this.broadcastToUser(uid, {
         type: 'vps:status',
         userId: uid,
         status: this.buildPublicStatus(uid),
       });
     });
-  }
-
-  private attachSessionToUser(rawUserId: string, session: WsClientSession) {
-    const uid = sanitizeVpsUserId(rawUserId);
-    if (session.disposed) return;
-
-    const prevUid = session.userId;
-    if (prevUid && prevUid !== uid && this.activeClientByUser.get(prevUid) === session) {
-      this.activeClientByUser.delete(prevUid);
-    }
-
-    session.userId = uid;
-    const existing = this.activeClientByUser.get(uid);
-    if (existing && existing !== session) {
-      this.activeClientByUser.set(uid, session);
-      this.cleanupClient(existing);
-      try {
-        existing.ws.close(4000, 'Replaced by newer connection for user');
-      } catch {
-        try {
-          existing.ws.terminate();
-        } catch {
-          // ignore
-        }
-      }
-      return;
-    }
-
-    this.activeClientByUser.set(uid, session);
-  }
-
-  public getConnectedClientCountForUser(rawUserId: string): number {
-    const uid = sanitizeVpsUserId(rawUserId);
-    let count = 0;
-    for (const c of this.clients) {
-      if (!c.disposed && c.userId === uid) count += 1;
-    }
-    return count;
   }
 
   private bindWsServer() {
     this.wss.on('connection', (ws: WsClient, req: http.IncomingMessage) => {
       const reqUrl = new URL(req.url || '/ws', 'http://127.0.0.1');
       const initialUserId = sanitizeVpsUserId(reqUrl.searchParams.get('userId'));
-      const rawClientId = String(reqUrl.searchParams.get('clientId') || '').trim().slice(0, 64);
-      const clientId = rawClientId || `ws_${crypto.randomBytes(6).toString('hex')}`;
       const fwdFor = req.headers['x-forwarded-for'];
       const remoteIp =
         (typeof fwdFor === 'string' ? fwdFor.split(',')[0].trim() : '') ||
         req.socket?.remoteAddress ||
         'unknown';
-      const nowMs = Date.now();
 
       const session: WsClientSession = {
         ws,
         userId: initialUserId,
         initialUserId,
-        clientId,
         remoteIp,
         chart: null,
         seriesKey: null,
@@ -362,13 +272,8 @@ export class VpsOrchestrator {
         tickFlushTimer: null,
         lastTickFlushAtMs: 0,
         isAlive: true,
-        missedHeartbeats: 0,
-        lastHeartbeatAtMs: nowMs,
-        lastPongAtMs: nowMs,
-        disposed: false,
       };
       this.clients.add(session);
-      this.attachSessionToUser(initialUserId, session);
 
       this.sendWs(ws, {
         type: 'hello',
@@ -377,15 +282,10 @@ export class VpsOrchestrator {
         uptimeSec: Math.floor((Date.now() - this.startedAtMs) / 1000),
         dbEngine: this.storage.dbEngine,
         serverTimeMs: Date.now(),
-        connectionId: clientId,
       });
 
       ws.on('pong', () => {
-        const pongNow = Date.now();
         session.isAlive = true;
-        session.missedHeartbeats = 0;
-        session.lastPongAtMs = pongNow;
-        session.lastHeartbeatAtMs = pongNow;
       });
 
       ws.on('message', (raw) => {
@@ -409,8 +309,6 @@ export class VpsOrchestrator {
   }
 
   private cleanupClient(session: WsClientSession) {
-    if (session.disposed) return;
-    session.disposed = true;
     this.terminal.closeClientSessions(session, 'ws_disconnected');
     if (session.releaseBrokerWatch) {
       session.releaseBrokerWatch();
@@ -425,9 +323,6 @@ export class VpsOrchestrator {
       session.tickFlushTimer = null;
     }
     this.clients.delete(session);
-    if (session.userId && this.activeClientByUser.get(session.userId) === session) {
-      this.activeClientByUser.delete(session.userId);
-    }
   }
 
   private sendWs(ws: WsClient, msg: VpsWsServerMessage) {
@@ -562,20 +457,11 @@ export class VpsOrchestrator {
   private async handleWsClientMessage(client: WsClientSession, msg: VpsWsClientMessage) {
     if (!msg || typeof msg.type !== 'string') return;
 
-    const msgNow = Date.now();
-    client.isAlive = true;
-    client.missedHeartbeats = 0;
-    client.lastPongAtMs = msgNow;
-    client.lastHeartbeatAtMs = msgNow;
-
     if (msg.type === 'ping') {
-      if (msg.clientId) {
-        client.clientId = String(msg.clientId).slice(0, 64);
-      }
       this.sendWs(client.ws, {
         type: 'pong',
         ts: msg.ts,
-        serverTimeMs: msgNow,
+        serverTimeMs: Date.now(),
       });
       return;
     }
@@ -696,9 +582,7 @@ export class VpsOrchestrator {
     }
 
     const uid = sanitizeVpsUserId((msg as any).userId || client.userId);
-    if (uid !== client.userId || this.activeClientByUser.get(uid) !== client) {
-      this.attachSessionToUser(uid, client);
-    }
+    client.userId = uid;
 
     if (msg.type === 'mark_notifications_read') {
       this.notifications.markReadAndBroadcast(uid, msg.ids, Boolean(msg.all));
@@ -824,7 +708,6 @@ export class VpsOrchestrator {
         hasBotConfigChanges && (msg.indicatorConfig || msg.slTpConfig || msg.signalScope)
       );
       let shouldRecomputeIndicators = Boolean(msg.smcSettings);
-      let mtSessionChanged = false;
 
       let didSlTpChange = false;
       let didWsBotRulesChange = false;
@@ -865,12 +748,6 @@ export class VpsOrchestrator {
               if (prevEnabled !== nextEnabled) {
                 wsAutoTradeTransition = nextEnabled;
               }
-              const prevArmedAt =
-                typeof cur.autoTradeConfig.armedAtSec === 'number' &&
-                Number.isFinite(cur.autoTradeConfig.armedAtSec) &&
-                cur.autoTradeConfig.armedAtSec > 0
-                  ? cur.autoTradeConfig.armedAtSec
-                  : null;
               nextAutoTrade = {
                 ...cur.autoTradeConfig,
                 ...msg.autoTradeConfig,
@@ -879,12 +756,9 @@ export class VpsOrchestrator {
                     ? Math.floor(Date.now() / 1000)
                     : !nextEnabled
                       ? null
-                      : prevArmedAt ??
-                        (typeof msg.autoTradeConfig.armedAtSec === 'number' &&
-                        Number.isFinite(msg.autoTradeConfig.armedAtSec) &&
-                        msg.autoTradeConfig.armedAtSec > 0
-                          ? msg.autoTradeConfig.armedAtSec
-                          : Math.floor(Date.now() / 1000)),
+                      : msg.autoTradeConfig.armedAtSec ??
+                        cur.autoTradeConfig.armedAtSec ??
+                        Math.floor(Date.now() / 1000),
               };
             }
             const nextSlTp =
@@ -1058,16 +932,6 @@ export class VpsOrchestrator {
         }
       }
 
-      if (
-        hasBotConfigChanges ||
-        didSlTpChange ||
-        didWsBotRulesChange ||
-        wsCredentialsChanged ||
-        forceSync
-      ) {
-        this.autoTrade.invalidateCachesForConfigChange(uid, { clearFailedIntents: true });
-      }
-
       if (msg.type === 'update_config') {
         this.broadcastToUser(uid, {
           type: 'vps:status',
@@ -1108,7 +972,7 @@ export class VpsOrchestrator {
         const gran = Math.max(60, Math.round(Number(targetChart.granularity) || 300));
         const nextSeriesKey = buildMarketSeriesKey(source, code, gran, uid);
         const chartChanged = client.seriesKey !== nextSeriesKey;
-        mtSessionChanged = Boolean(
+        const mtSessionChanged = Boolean(
           targetChart.mtSessionId && client.chart?.mtSessionId !== targetChart.mtSessionId
         );
         if (mtSessionChanged) {
@@ -1192,26 +1056,11 @@ export class VpsOrchestrator {
         await this.pushIndicatorsToClient(client, true);
       }
       if (shouldRescanSignals) {
-        const wsConfigChanged = Boolean(
-          hasBotConfigChanges ||
-            didSlTpChange ||
-            didWsBotRulesChange ||
-            wsCredentialsChanged ||
-            forceSync ||
-            mtSessionChanged
-        );
         void this.signals
-          .scanUserNow(uid, {
-            notifyAlways: msg.type === 'update_config' || msg.type === 'subscribe',
-            configChanged: wsConfigChanged,
-          })
-          .then(async (scannedSignals) => {
+          .scanUserNow(uid, { notifyAlways: msg.type === 'update_config' || msg.type === 'subscribe' })
+          .then(() => {
             if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
-              await this.autoTrade.ensureMtSessionConnected(uid, {
-                bypassBackoff: wsConfigChanged,
-              });
-              await this.autoTrade.processSignalsForUser(uid, scannedSignals);
-              await this.autoTrade.tickAllArmedUsers();
+              void this.autoTrade.tickAllArmedUsers();
             }
           });
       }
@@ -1469,53 +1318,6 @@ export class VpsOrchestrator {
       this.signalConfigHashCache.set(uid, hashEntry);
     }
 
-    const reconciliation = this.autoTrade.getLatestReconciliation(uid);
-    const accId = String(userState.mtCredentials?.accountNumber || '').trim() || uid;
-    const plat: 'mt4' | 'mt5' = userState.mtCredentials?.platform === 'mt4' ? 'mt4' : 'mt5';
-    const lock = this.storage.getExecutionLock(accId, plat, 'auto_protection');
-    const activeBrowserLock = Boolean(
-      lock && lock.ownerKind === 'browser' && lock.expiresAtMs > Date.now()
-    );
-    const activeExecutor: ExecutionAuthorityState['activeExecutor'] = !rt.mtSessionId
-      ? 'paused_disconnected'
-      : activeBrowserLock
-        ? 'browser'
-        : 'vps';
-    const executorSubState: ExecutionAuthorityState['executorSubState'] = !rt.mtSessionId
-      ? 'paused_disconnected'
-      : activeBrowserLock
-        ? 'browser'
-        : !rt.reconciledAfterReconnect
-          ? 'reconciling'
-          : 'live';
-    const executionAuthority: ExecutionAuthorityState = {
-      activeExecutor,
-      executorSubState,
-      vpsConfigured: true,
-      vpsConnected: Boolean(rt.mtSessionId),
-      browserReadOnly: activeExecutor !== 'browser',
-      failoverActive: activeBrowserLock,
-      reconciledAfterReconnect: rt.reconciledAfterReconnect,
-      lockKey: lock?.lockKey || `${accId}:${plat}:auto_protection`,
-      lockOwnerId: lock?.ownerId || `vps:${uid}`,
-      fencingToken: lock?.fencingToken || 0,
-      heartbeatAtMs: Date.now(),
-      expiresAtMs: lock?.expiresAtMs ?? null,
-      reason: !userState.autoTradeConfig.enabled
-        ? 'Auto-Trade nonaktif (mode baca)'
-        : !rt.mtSessionId
-          ? 'VPS menunggu koneksi MT5 pulih'
-          : !rt.reconciledAfterReconnect
-            ? 'Menjalankan rekonsiliasi posisi pasca-reconnect'
-            : activeBrowserLock
-              ? 'Failover browser manual aktif'
-              : 'VPS 24/7 aktif sebagai eksekutor tunggal',
-    };
-    const protectionExecutions = this.storage.getProtectionExecutions(
-      userState.mtCredentials?.accountNumber || uid,
-      25
-    );
-
     return {
       ok: true,
       service: 'masterfx-autotrade-vps',
@@ -1534,7 +1336,7 @@ export class VpsOrchestrator {
       mtBalance: rt.mtLastSummary?.balance,
       mtEquity: rt.mtLastSummary?.equity,
       mtCurrency: rt.mtLastSummary?.currency,
-      mtOpenTradesCount: reconciliation.categories.brokerTotalCount,
+      mtOpenTradesCount: rt.mtOpenTrades.length,
       scopedSymbolIds: userState.signalScope.symbolIds,
       slTpConfig: userState.slTpConfig,
       indicatorConfig: userState.indicatorConfig,
@@ -1547,10 +1349,6 @@ export class VpsOrchestrator {
       systemTelemetry: collectVpsSystemTelemetry(this.storage),
       records: userState.records.slice(0, 80),
       logs: this.storage.getLogsForUser(uid, 30),
-      reconciliation,
-      executionAuthority,
-      syncDiagnostics: reconciliation.diagnostics,
-      protectionExecutions,
       dataSource: userState.activeChart?.source || 'tradingview',
       vpsProcessRunning: true,
       brokerConnectionStatus: activeMtStatus,
@@ -1641,12 +1439,6 @@ export class VpsOrchestrator {
           if (prevEnabled !== nextEnabled) {
             autoTradeTransition = nextEnabled;
           }
-          const prevArmedAt =
-            typeof cur.autoTradeConfig.armedAtSec === 'number' &&
-            Number.isFinite(cur.autoTradeConfig.armedAtSec) &&
-            cur.autoTradeConfig.armedAtSec > 0
-              ? cur.autoTradeConfig.armedAtSec
-              : null;
           next.autoTradeConfig = {
             ...cur.autoTradeConfig,
             ...body.autoTradeConfig,
@@ -1655,12 +1447,9 @@ export class VpsOrchestrator {
                 ? Math.floor(Date.now() / 1000)
                 : !nextEnabled
                   ? null
-                  : prevArmedAt ??
-                    (typeof body.autoTradeConfig.armedAtSec === 'number' &&
-                    Number.isFinite(body.autoTradeConfig.armedAtSec) &&
-                    body.autoTradeConfig.armedAtSec > 0
-                      ? body.autoTradeConfig.armedAtSec
-                      : Math.floor(Date.now() / 1000)),
+                  : body.autoTradeConfig.armedAtSec ??
+                    cur.autoTradeConfig.armedAtSec ??
+                    Math.floor(Date.now() / 1000),
           };
         }
 
@@ -1838,24 +1627,6 @@ export class VpsOrchestrator {
         )
     );
 
-    const stripVolatileAutoFields = (cfg: typeof prevSnapshotForSync.autoTradeConfig) => {
-      const { armedAtSec: _ignoredArmedAt, ...rest } = cfg || ({} as any);
-      return rest;
-    };
-    const configActuallyChanged =
-      credentialsChanged ||
-      autoTradeTransition !== null ||
-      didSyncSlTpChange ||
-      didSyncBotRulesChange ||
-      JSON.stringify(stripVolatileAutoFields(prevSnapshotForSync.autoTradeConfig)) !==
-        JSON.stringify(stripVolatileAutoFields(updated.autoTradeConfig)) ||
-      JSON.stringify(prevSnapshotForSync.signalScope) !== JSON.stringify(updated.signalScope) ||
-      JSON.stringify(prevSnapshotForSync.indicatorConfig) !==
-        JSON.stringify(updated.indicatorConfig) ||
-      JSON.stringify(prevSnapshotForSync.smcSettings) !== JSON.stringify(updated.smcSettings) ||
-      (prevSnapshotForSync.expiresAtMs ?? null) !== (updated.expiresAtMs ?? null) ||
-      (prevSnapshotForSync.billingCycleDays ?? null) !== (updated.billingCycleDays ?? null);
-
     if (!isStaleStrategySync && (body.signalScope || body.indicatorConfig || body.slTpConfig)) {
       const pruned = this.storage.pruneStaleAndOutOfScopeOpenSignals(
         uid,
@@ -1881,37 +1652,18 @@ export class VpsOrchestrator {
       if (didSyncSlTpChange) {
         void this.recomputeUserSignalsWithLoadedSeries(uid);
       }
-      if (didSyncSlTpChange || didSyncBotRulesChange || configActuallyChanged || forceSync) {
-        this.autoTrade.invalidateCachesForConfigChange(uid, { clearFailedIntents: true });
-      }
-      if (
-        (didSyncSlTpChange || didSyncBotRulesChange || configActuallyChanged || forceSync) &&
-        updated.autoTradeConfig.enabled
-      ) {
+      if ((didSyncSlTpChange || didSyncBotRulesChange || body.autoTradeConfig) && updated.autoTradeConfig.enabled) {
         void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
       }
-    } else if (
-      !isStaleStrategySync &&
-      (autoTradeTransition === true || configActuallyChanged || forceSync) &&
-      updated.autoTradeConfig.enabled
-    ) {
-      this.autoTrade.invalidateCachesForConfigChange(uid, { clearFailedIntents: true });
+    } else if (!isStaleStrategySync && body.autoTradeConfig && updated.autoTradeConfig.enabled) {
       void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
     }
 
-    const syncLogLabel = updated.autoTradeConfig.enabled ? 'Auto Aktif' : 'Analisis 24/7';
-    const prevSyncLog = this.lastSyncLogByUser.get(uid);
-    const nowSyncLogMs = Date.now();
-    const shouldLogSync =
-      configActuallyChanged ||
-      forceSync ||
-      !prevSyncLog ||
-      prevSyncLog.label !== syncLogLabel ||
-      nowSyncLogMs - prevSyncLog.atMs >= 10 * 60_000;
-    if (shouldLogSync) {
-      this.lastSyncLogByUser.set(uid, { label: syncLogLabel, atMs: nowSyncLogMs });
-      this.storage.addLog('info', `Sinkronisasi konfigurasi (${syncLogLabel})`, uid);
-    }
+    this.storage.addLog(
+      'info',
+      `Sinkronisasi konfigurasi (${updated.autoTradeConfig.enabled ? 'Auto Aktif' : 'Analisis 24/7'})`,
+      uid
+    );
 
     if (autoTradeTransition !== null) {
       this.notifications.notifyAutoTradeStateChange(
@@ -1921,16 +1673,11 @@ export class VpsOrchestrator {
       );
     }
 
-    const needsMtConnect =
-      updated.autoTradeConfig.enabled &&
-      (autoTradeTransition === true ||
-        credentialsChanged ||
-        Boolean(syncedSessionId) ||
-        !this.autoTrade.getRuntime(uid).mtSessionId);
-    if (needsMtConnect) {
+    const hasSignalConfigSync = Boolean(body.signalScope || body.indicatorConfig || body.slTpConfig);
+    if (updated.autoTradeConfig.enabled && (autoTradeTransition === true || credentialsChanged || syncedSessionId)) {
       void this.autoTrade
         .ensureMtSessionConnected(uid, {
-          bypassBackoff: autoTradeTransition === true || credentialsChanged || forceSync,
+          bypassBackoff: true,
           forceVerify: autoTradeTransition === true,
         })
         .then(() => {
@@ -1938,30 +1685,11 @@ export class VpsOrchestrator {
           void this.autoTrade.tickAllArmedUsers();
         });
     }
-    const shouldRescan =
-      configActuallyChanged ||
-      forceSync ||
-      credentialsChanged ||
-      autoTradeTransition !== null ||
-      this.storage.getUserSignals(uid).length === 0;
-    if (shouldRescan) {
-      const hasSignalConfigSync = Boolean(body.signalScope || body.indicatorConfig || body.slTpConfig);
-      const syncConfigChanged = Boolean(configActuallyChanged || forceSync || credentialsChanged);
-      void this.signals
-        .scanUserNow(uid, {
-          notifyAlways: hasSignalConfigSync && (configActuallyChanged || forceSync),
-          configChanged: syncConfigChanged,
-        })
-        .then(async (scannedSignals) => {
-          if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
-            await this.autoTrade.ensureMtSessionConnected(uid, {
-              bypassBackoff: syncConfigChanged,
-            });
-            await this.autoTrade.processSignalsForUser(uid, scannedSignals);
-            await this.autoTrade.tickAllArmedUsers();
-          }
-        });
-    }
+    void this.signals.scanUserNow(uid, { notifyAlways: hasSignalConfigSync }).then(() => {
+      if (updated.autoTradeConfig.enabled) {
+        void this.autoTrade.tickAllArmedUsers();
+      }
+    });
 
     // Push updated indicator snapshot to connected clients of this user if SMC changed
     if (body.smcSettings) {
@@ -2223,83 +1951,6 @@ export class VpsOrchestrator {
       const uid = sanitizeVpsUserId(body?.userId || queryUserId);
       this.storage.clearUserRecordsAndLogs(uid);
       return sendJson(200, this.buildPublicStatus(uid));
-    }
-
-    if (urlPath === '/api/vps/execution-authority' && method === 'GET') {
-      const status = this.buildPublicStatus(queryUserId);
-      const userState = this.storage.getUserState(queryUserId);
-      const accId = String(userState.mtCredentials?.accountNumber || '').trim() || queryUserId;
-      const plat: 'mt4' | 'mt5' = userState.mtCredentials?.platform === 'mt4' ? 'mt4' : 'mt5';
-      const lock = this.storage.getExecutionLock(accId, plat, 'auto_protection');
-      return sendJson(200, {
-        ok: true,
-        userId: queryUserId,
-        executionAuthority: status.executionAuthority,
-        lock,
-        reconciliation: status.reconciliation,
-        syncDiagnostics: status.syncDiagnostics,
-        protectionExecutions: status.protectionExecutions || [],
-      });
-    }
-
-    if (urlPath === '/api/vps/execution-authority' && method === 'POST') {
-      const body = await readBody().catch(() => ({}));
-      const uid = sanitizeVpsUserId(body?.userId || queryUserId);
-      const userState = this.storage.getUserState(uid);
-      const accId = String(userState.mtCredentials?.accountNumber || '').trim() || uid;
-      const plat: 'mt4' | 'mt5' = userState.mtCredentials?.platform === 'mt4' ? 'mt4' : 'mt5';
-      const action = String(body?.action || '').trim();
-      const ownerId = String(body?.ownerId || `browser:${uid}`).trim();
-
-      if (action === 'reconcile') {
-        const verified = await this.autoTrade.ensureMtSessionConnected(uid, {
-          bypassBackoff: true,
-          forceVerify: true,
-        });
-        const reconciliation = this.autoTrade.runUnifiedReconciliation(uid, { persist: true });
-        const status = this.buildPublicStatus(uid);
-        this.broadcastToUser(uid, { type: 'vps:status', userId: uid, status });
-        return sendJson(200, {
-          ok: true,
-          verified,
-          reconciliation,
-          executionAuthority: status.executionAuthority,
-        });
-      }
-
-      if (action === 'acquire_failover') {
-        const rt = this.autoTrade.getRuntime(uid);
-        const resLock = this.storage.acquireExecutionLock({
-          accountId: accId,
-          platform: plat,
-          scope: 'auto_protection',
-          ownerKind: 'browser',
-          ownerId,
-          ttlMs: 30_000,
-          reconciledAfterReconnect: rt.reconciledAfterReconnect || true,
-          forceTakeover: true,
-        });
-        const status = this.buildPublicStatus(uid);
-        this.broadcastToUser(uid, { type: 'vps:status', userId: uid, status });
-        return sendJson(200, {
-          ok: resLock.acquired,
-          lock: resLock.lock,
-          executionAuthority: status.executionAuthority,
-        });
-      }
-
-      if (action === 'release_failover') {
-        const released = this.storage.releaseExecutionLock(accId, plat, 'auto_protection', ownerId);
-        const status = this.buildPublicStatus(uid);
-        this.broadcastToUser(uid, { type: 'vps:status', userId: uid, status });
-        return sendJson(200, {
-          ok: true,
-          released,
-          executionAuthority: status.executionAuthority,
-        });
-      }
-
-      return sendJson(400, { ok: false, error: 'Aksi execution-authority tidak dikenal.' });
     }
 
     if (urlPath === '/api/push/vapid-public-key' && method === 'GET') {

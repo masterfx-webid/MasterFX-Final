@@ -9,7 +9,7 @@ import {
   SymbolInfo,
 } from '../types';
 import { findAnySymbol } from '../constants/symbols';
-import { resolveBrokerPipUnitInfo } from '../utils/formatters';
+import { getSymbolPipInfo } from '../utils/formatters';
 import { getPairCountryMapping } from './economicCalendarService';
 import { evaluateBrokerHmrStatus, formatHmrCountdown } from './brokerHmrService';
 import { calculateOrderRequiredMargin, normalizeBacktestCurrency } from '../utils/marginMath';
@@ -192,10 +192,18 @@ export function evaluateInstitutionalSpread(params: {
       : 5;
   const bid = typeof params.bid === 'number' && Number.isFinite(params.bid) && params.bid > 0 ? params.bid : 0;
   const ask = typeof params.ask === 'number' && Number.isFinite(params.ask) && params.ask > 0 ? params.ask : 0;
-  const pipInfo = resolveBrokerPipUnitInfo(safeDigits, params.symbolCode, {
-    category: params.category,
-    referencePrice: params.referencePrice ?? params.entryPrice ?? (bid > 0 ? bid : undefined),
-  });
+  const refPx =
+    bid > 0
+      ? bid
+      : ask > 0
+        ? ask
+        : typeof params.referencePrice === 'number' && params.referencePrice > 0
+          ? params.referencePrice
+          : typeof params.entryPrice === 'number' && params.entryPrice > 0
+            ? params.entryPrice
+            : undefined;
+
+  const pipInfo = getSymbolPipInfo(safeDigits, params.symbolCode, params.category, refPx);
   let spreadPrice = 0;
   if (ask > 0 && bid > 0 && ask >= bid) {
     spreadPrice = ask - bid;
@@ -210,7 +218,7 @@ export function evaluateInstitutionalSpread(params: {
     Number.isFinite(params.spreadPoints) &&
     params.spreadPoints > 0
   ) {
-    spreadPrice = params.spreadPoints * pipInfo.pointSize;
+    spreadPrice = params.spreadPoints * Math.pow(10, -safeDigits);
   }
 
   if (spreadPrice <= 0 || pipInfo.pipSize <= 0) {
@@ -237,7 +245,6 @@ export function evaluateInstitutionalSpread(params: {
       : 0;
   const slRatioPct = slDist > 0 ? Math.round((spreadPrice / slDist) * 1000) / 10 : null;
 
-  const unitLabel = pipInfo.pipLabel;
   // 1. Absolute max spread guard (respecting custom cap or institutional auto cap)
   if (spreadPips > maxAllowedSpreadPips || (params.rules.maxSpreadPips === null && params.wideSpreadFromHmr)) {
     const labelMode = params.rules.maxSpreadPips !== null ? 'batas' : 'batas institusi';
@@ -245,7 +252,7 @@ export function evaluateInstitutionalSpread(params: {
       checked: true,
       blocked: true,
       reasonCode: 'wide_spread',
-      reason: `[Filter Institusi] Spread lebar ${spreadPips.toFixed(1)} ${unitLabel} pada ${params.symbolCode} melebihi ${labelMode} ${maxAllowedSpreadPips.toFixed(1)} ${unitLabel}`,
+      reason: `[Filter Institusi] Spread lebar ${spreadPips.toFixed(1)} pips pada ${params.symbolCode} melebihi ${labelMode} ${maxAllowedSpreadPips.toFixed(1)} pips`,
       spreadPips,
       spreadPrice,
       normalSpreadPips: normalPips,
@@ -261,7 +268,7 @@ export function evaluateInstitutionalSpread(params: {
       checked: true,
       blocked: true,
       reasonCode: 'spread_sl_ratio',
-      reason: `[Filter Institusi] Spread ${spreadPips.toFixed(1)} ${unitLabel} terlalu besar terhadap jarak SL (${slPips.toFixed(1)} ${unitLabel} · ${slRatioPct?.toFixed(0)}%)`,
+      reason: `[Filter Institusi] Spread ${spreadPips.toFixed(1)} pips terlalu besar terhadap jarak SL (${slPips.toFixed(1)} pips · ${slRatioPct?.toFixed(0)}%)`,
       spreadPips,
       spreadPrice,
       normalSpreadPips: normalPips,
@@ -545,23 +552,19 @@ export function evaluateInstitutionalEntryGuard(params: {
       : typeof params.spreadPrice === 'number' && params.spreadPrice > 0
         ? params.spreadPrice
         : 0;
-  const pipInfo = resolveBrokerPipUnitInfo(
-    digits,
-    symbolInfo.brokerSymbol || symbolInfo.code || params.symbolCode,
-    {
-      point: symbolInfo.point,
-      tickSize: symbolInfo.tickSize,
-      category: symbolInfo.category,
-      referencePrice: params.entryPrice ?? (bid > 0 ? bid : symbolInfo.defaultPrice),
-    }
-  );
-  const effectivePointSize = pipInfo.pointSize;
+  const pointSize = Math.pow(10, -digits);
   const spreadPoints =
     typeof params.spreadPoints === 'number' && params.spreadPoints > 0
       ? Math.round(params.spreadPoints)
-      : spreadPrice > 0 && effectivePointSize > 0
-        ? Math.round(spreadPrice / effectivePointSize)
+      : spreadPrice > 0
+        ? Math.round(spreadPrice * Math.pow(10, digits))
         : 0;
+  const pipInfo = getSymbolPipInfo(
+    digits,
+    symbolInfo.code || params.symbolCode,
+    symbolInfo.category,
+    bid > 0 ? bid : ask > 0 ? ask : params.entryPrice ?? undefined
+  );
   const spreadValue =
     spreadPrice > 0 && pipInfo.pipSize > 0 ? Number((spreadPrice / pipInfo.pipSize).toFixed(2)) : 0;
   const brokerSpread: BrokerSpreadInfo | null =
@@ -573,10 +576,10 @@ export function evaluateInstitutionalEntryGuard(params: {
           spreadPrice,
           spreadPoints,
           spreadValue,
-          spreadUnit: pipInfo.pipLabel,
-          spreadFormatted: `${spreadValue.toFixed(1)} ${pipInfo.pipLabel}`,
+          spreadUnit: 'pips',
+          spreadFormatted: `${spreadValue.toFixed(1)} pips`,
           digits,
-          pointSize: effectivePointSize,
+          pointSize,
           updatedAtMs: nowSec * 1000,
         }
       : null;
