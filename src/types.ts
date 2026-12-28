@@ -3058,9 +3058,17 @@ export interface AutoSignalItem {
   closedAtSec?: number;
   /** True if TP1/TP2/TP3 was achieved prior to a later SL touch */
   slHitAfterTp?: boolean;
-  /** Reason this signal closed (TP completion, SL touch, BE lock touch, or opposite signal) */
-  closedReason?: 'tp' | 'sl' | 'be' | 'opposite_signal';
-  /** Execution/market price at which the signal was closed (used when closed early by opposite signal) */
+  /** Reason this signal closed (TP/SL/BE hit, opposite signal, robot protection filter, or broker/manual close) */
+  closedReason?:
+    | 'tp'
+    | 'sl'
+    | 'be'
+    | 'opposite_signal'
+    | 'basket_tp'
+    | 'news_filter'
+    | 'broker_close'
+    | 'manual_close';
+  /** Execution/market price at which the signal was closed early */
   closedPrice?: number;
   /** ID of the opposite signal that triggered auto-close */
   closedBySignalId?: string;

@@ -237,6 +237,22 @@ export class VpsOrchestrator {
       });
     });
 
+    this.autoTrade.on('signalsUpdated', (uid: string) => {
+      const signals = this.storage.getUserSignals(uid);
+      this.broadcastToUser(uid, {
+        type: 'signals:update',
+        userId: uid,
+        signals,
+        activeCount: this.countActiveSignalsForUser(uid, signals),
+        lastScanAtMs: Date.now(),
+      });
+      this.broadcastToUser(uid, {
+        type: 'vps:status',
+        userId: uid,
+        status: this.buildPublicStatus(uid),
+      });
+    });
+
     this.autoTrade.on('reconnected', (uid: string) => {
       this.marketData.syncPersistentBrokerSubscriptions();
       void this.signals.scanUserNow(uid);

@@ -302,6 +302,22 @@ function getStatusPillDisplay(sig: AutoSignalItem): {
         toneClass: 'fintech-badge-green',
       };
     }
+    if (sig.closedReason === 'basket_tp' || sig.closedReason === 'news_filter' || sig.closedReason === 'opposite_signal' || sig.closedReason === 'broker_close' || sig.closedReason === 'manual_close') {
+      const reasonShort =
+        sig.closedReason === 'basket_tp'
+          ? 'BASKET'
+          : sig.closedReason === 'news_filter'
+            ? 'NEWS'
+            : sig.closedReason === 'opposite_signal'
+              ? 'OPP'
+              : sig.closedReason === 'broker_close'
+                ? 'BRK'
+                : 'CLS';
+      return {
+        label: isSingleTp ? `${reasonShort} (${pipsText})` : `${sig.status} · ${reasonShort} (${pipsText})`,
+        toneClass: sig.resultPips >= 0 ? 'fintech-badge-green' : 'fintech-badge-red',
+      };
+    }
     if ((sig.isClosed || sig.slHitAfterTp) && sig.resultPips < 0 && !sig.beTriggered) {
       return {
         label: isSingleTp ? `SL (${pipsText})` : `${sig.status} · SL (${pipsText})`,
@@ -335,8 +351,18 @@ function getStatusPillDisplay(sig: AutoSignalItem): {
     }
     if (sig.isClosed) {
       const pipsText = formatSignedPips(sig.resultPips, 1);
+      const reasonTag =
+        sig.closedReason === 'basket_tp'
+          ? 'BASKET TP'
+          : sig.closedReason === 'news_filter'
+            ? 'NEWS CLOSE'
+            : sig.closedReason === 'opposite_signal'
+              ? 'OPP CLOSE'
+              : sig.closedReason === 'broker_close'
+                ? 'BROKER CLOSE'
+                : 'CLOSED';
       return {
-        label: `CLOSED (${pipsText})`,
+        label: `${reasonTag} (${pipsText})`,
         toneClass: sig.resultPips >= 0 ? 'fintech-badge-green' : 'fintech-badge-red',
       };
     }

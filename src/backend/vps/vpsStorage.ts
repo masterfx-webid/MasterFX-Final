@@ -31,9 +31,11 @@ import {
   VpsOrderIntent,
 } from '../../types';
 import {
+  closeSignalByExternalReason,
   collectStrategySymbolIds,
   getDefaultSlTpConfigForSymbols,
   getStrategySlTpConfig,
+  isExternalCloseReason,
   isSignalMatchingUserConfig,
   isSignalTrulyActive,
   isStaleUnfilledPendingSignal,
@@ -2645,6 +2647,39 @@ export class VpsStorage {
     return true;
   }
 
+  public closeUserSignalExternally(
+    rawUserId: string,
+    signalId: string,
+    opts: {
+      closedReason: NonNullable<AutoSignalItem['closedReason']>;
+      closedAtSec?: number;
+      closedPrice?: number | null;
+      closedBySignalId?: string;
+    }
+  ): AutoSignalItem | null {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const map = this.userSignals.get(uid);
+    const existing = map?.get(signalId);
+    if (!map || !existing || existing.isClosed) {
+      return null;
+    }
+    const nextSig = closeSignalByExternalReason(existing, {
+      closedReason: opts.closedReason,
+      closedAtSec: opts.closedAtSec ?? Math.floor(Date.now() / 1000),
+      closedPrice: opts.closedPrice,
+      closedBySignalId: opts.closedBySignalId,
+    });
+    if (nextSig === existing) return null;
+    map.set(signalId, nextSig);
+    this.userSignalsSortedCache.delete(uid);
+    const src = normalizeVpsSource(undefined, nextSig.symbolId);
+    this.persistSignalRow(uid, src, nextSig);
+    if (!this.db) {
+      this.flushJsonFallbackSignals();
+    }
+    return nextSig;
+  }
+
   public pruneStaleAndOutOfScopeOpenSignals(
     rawUserId: string,
     resolveLiveMeta?: (sig: AutoSignalItem) => {
@@ -2914,6 +2949,12 @@ export class VpsStorage {
     for (const rawSig of cleanIncoming) {
       const prev = map.get(rawSig.id);
       const sig = mergePreservedSignalActivation(prev, rawSig);
+      if (prev && prev.isClosed && isExternalCloseReason(prev.closedReason)) {
+        // Never reopen or overwrite a signal closed by a robot protection filter, opposite signal, or broker close
+        if (!sig.isClosed || !isExternalCloseReason(sig.closedReason)) {
+          continue;
+        }
+      }
       if (prev && prev.isClosed && !sig.isClosed) {
         const sameSlTpAndConfig =
           (!prev.configSnapshot?.configHash ||
@@ -3004,6 +3045,7 @@ export class VpsStorage {
       const isReplacedClosedInWindow =
         !incomingIds.has(id) &&
         existing.isClosed &&
+        !isExternalCloseReason(existing.closedReason) &&
         !protectedIds?.has(id) &&
         scannedMinTimeSec !== undefined &&
         existing.createdAtSec >= scannedMinTimeSec;

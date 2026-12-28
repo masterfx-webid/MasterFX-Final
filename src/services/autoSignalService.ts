@@ -50,6 +50,7 @@ import { vpsStreamService } from './vpsStreamService';
 import {
   applySignalSlTpConfig,
   AUTO_SIGNAL_INDICATOR_KEYS,
+  closeSignalByExternalReason,
   collectStrategySymbolIds,
   computeAutoSignalConfigSnapshot,
   computeAutoSignalStats,
@@ -61,6 +62,7 @@ import {
   getStrategyBotRules,
   getStrategySlTpConfig,
   getStrategySymbolId,
+  isExternalCloseReason,
   isIndicatorActiveOnSymbolAndTimeframe,
   isSignalMatchingUserConfig,
   isStaleUnfilledPendingSignal,
@@ -709,7 +711,10 @@ class AutoSignalService {
         sig.isClosed &&
         !isSignalMatchingUserConfig(sig, undefined, activeIndCfg, { checkClosedConfig: true });
       const isReplacedInScannedWindow =
-        sig.isClosed && scannedMinTimeSec !== undefined && sig.createdAtSec >= scannedMinTimeSec;
+        sig.isClosed &&
+        !isExternalCloseReason(sig.closedReason) &&
+        scannedMinTimeSec !== undefined &&
+        sig.createdAtSec >= scannedMinTimeSec;
 
       if (isStaleOpen || isDeactivated || isMismatchedClosedConfig || isReplacedInScannedWindow) {
         toRemove.push(id);
@@ -727,6 +732,12 @@ class AutoSignalService {
         continue;
       }
       const sig = mergePreservedSignalActivation(existing, rawSig);
+      if (existing && existing.isClosed && isExternalCloseReason(existing.closedReason)) {
+        // Keep robot signals closed by protection filters, opposite signals, or broker closes immutable
+        if (!sig.isClosed || !isExternalCloseReason(sig.closedReason)) {
+          continue;
+        }
+      }
       if (existing && existing.isClosed && !sig.isClosed) {
         const incomingHash = sig.configSnapshot?.configHash ?? activeConfigHash;
         const sameSlTpAndConfig =
@@ -2301,6 +2312,32 @@ class AutoSignalService {
     return false;
   }
 
+  public closeSignalByExternalEvent(
+    signalId: string,
+    opts: {
+      closedReason: NonNullable<AutoSignalItem['closedReason']>;
+      closedAtSec?: number;
+      closedPrice?: number | null;
+      closedBySignalId?: string;
+    }
+  ): AutoSignalItem | null {
+    const existing = this.signalsMap.get(signalId);
+    if (!existing || existing.isClosed) {
+      return null;
+    }
+    const nextSig = closeSignalByExternalReason(existing, {
+      closedReason: opts.closedReason,
+      closedAtSec: opts.closedAtSec ?? Math.floor(Date.now() / 1000),
+      closedPrice: opts.closedPrice,
+      closedBySignalId: opts.closedBySignalId,
+    });
+    if (nextSig === existing) return null;
+    this.upsertSignal(nextSig, true);
+    this.persistSignals();
+    this.emitSnapshot();
+    return nextSig;
+  }
+
   public applyVpsSignals(
     vpsSignals: AutoSignalItem[],
     lastScanAtMs?: number | null,
@@ -2351,6 +2388,14 @@ class AutoSignalService {
       vpsSymbolIdsPresent.add(cleaned.symbolId);
       this.completedScanSymbolIds.add(cleaned.symbolId);
       const prev = this.signalsMap.get(cleaned.id);
+      if (
+        prev &&
+        prev.isClosed &&
+        isExternalCloseReason(prev.closedReason) &&
+        (!cleaned.isClosed || !isExternalCloseReason(cleaned.closedReason))
+      ) {
+        continue;
+      }
       if (!prev || this.hasSignalChanged(prev, cleaned)) {
         this.upsertSignal(cleaned, true);
         anyUpdated = true;

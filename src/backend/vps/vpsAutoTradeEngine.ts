@@ -1562,6 +1562,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     }
 
     let changed = false;
+    let signalsChanged = false;
     for (const rec of closedRecords) {
       const tKey = String(rec.ticket);
       const brokerTrade = byTicket.get(tKey);
@@ -1601,13 +1602,36 @@ export class VpsAutoTradeEngine extends EventEmitter {
         note = `Stop Loss tersentuh di broker (${fmtHitPx(exitPx || rec.stopLoss)})`;
       }
 
+      const closedAtMs = Date.now();
       this.storage.upsertTradeRecord(uid, {
         ...rec,
         status: 'closed',
-        closedAtMs: Date.now(),
+        closedAtMs,
         note,
       });
       changed = true;
+
+      // Sync linked ROBOT signal history to closed (never touch manual orders)
+      if (
+        rec.signalId &&
+        rec.manual !== true &&
+        !isManualOrderComment(rec.comment) &&
+        !isManualOrderComment(brokerTrade?.comment)
+      ) {
+        const existingSig = this.storage.getUserSignalById(uid, rec.signalId);
+        if (existingSig && !existingSig.isClosed) {
+          const sigCloseReason: NonNullable<AutoSignalItem['closedReason']> =
+            eventType === 'order_sl_hit' && existingSig.beTriggered ? 'be' : 'broker_close';
+          const closedSig = this.storage.closeUserSignalExternally(uid, rec.signalId, {
+            closedReason: sigCloseReason,
+            closedAtSec: Math.floor(closedAtMs / 1000),
+            closedPrice: exitPx > 0 ? exitPx : undefined,
+          });
+          if (closedSig) {
+            signalsChanged = true;
+          }
+        }
+      }
 
       this.emitTradeEvent({
         type: eventType,
@@ -1627,12 +1651,15 @@ export class VpsAutoTradeEngine extends EventEmitter {
         platform: userState.mtCredentials?.platform,
         currency: rt.mtLastSummary?.currency || 'USD',
         reason: note,
-        timestampMs: Date.now(),
+        timestampMs: closedAtMs,
       });
     }
 
     if (changed) {
       this.emit('userUpdated', uid);
+    }
+    if (signalsChanged) {
+      this.emit('signalsUpdated', uid);
     }
   }
 
@@ -1641,7 +1668,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
     userState: PersistedUserState,
     rt: MtUserRuntime,
     ticket: string | number,
-    reasonNote: string
+    reasonNote: string,
+    closeMeta?: {
+      closedReason?: NonNullable<AutoSignalItem['closedReason']>;
+      signalId?: string;
+      closedPrice?: number;
+      closedBySignalId?: string;
+    }
   ): Promise<boolean> {
     if (!rt.mtSessionId) return false;
     const res = await this.journalCall('/api/journal/order/close', 'POST', {
@@ -1655,6 +1688,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const brokerClosed = await this.fetchBrokerClosedTradeByTicket(rt, ticket);
       const snapshotPrev = rt.prevOpenTradesMap.get(key);
       let matchedRec: MtAutoTradeRecord | undefined;
+      const closedAtMs = Date.now();
 
       for (const rec of userState.records) {
         if (String(rec.ticket) === key && rec.status === 'ordered') {
@@ -1662,7 +1696,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
           this.storage.upsertTradeRecord(uid, {
             ...rec,
             status: 'closed',
-            closedAtMs: Date.now(),
+            closedAtMs,
             note: reasonNote,
           });
         }
@@ -1672,7 +1706,9 @@ export class VpsAutoTradeEngine extends EventEmitter {
       this.storage.addLog('info', `Auto-Close tiket #${key}: ${reasonNote}`, uid);
 
       const entryPrice = Number(brokerClosed?.openPrice || matchedRec?.entryPrice || snapshotPrev?.openPrice || 0);
-      const exitPrice = Number(brokerClosed?.closePrice || res.closePrice || res.price || 0);
+      const exitPrice = Number(
+        brokerClosed?.closePrice || res.closePrice || res.price || closeMeta?.closedPrice || 0
+      );
       const profit =
         typeof brokerClosed?.netProfit === 'number'
           ? brokerClosed.netProfit
@@ -1681,6 +1717,25 @@ export class VpsAutoTradeEngine extends EventEmitter {
             : typeof res.profit === 'number'
               ? res.profit
               : snapshotPrev?.profit;
+
+      const isManualOrder =
+        matchedRec?.manual === true ||
+        isManualOrderComment(matchedRec?.comment) ||
+        isManualOrderComment(brokerClosed?.comment) ||
+        isManualOrderComment(snapshotPrev?.comment);
+      const targetSignalId = closeMeta?.signalId || matchedRec?.signalId;
+      let closedLinkedSignal = false;
+      if (!isManualOrder && targetSignalId && closeMeta?.closedReason) {
+        const closedSig = this.storage.closeUserSignalExternally(uid, targetSignalId, {
+          closedReason: closeMeta.closedReason,
+          closedAtSec: Math.floor(closedAtMs / 1000),
+          closedPrice: exitPrice > 0 ? exitPrice : undefined,
+          closedBySignalId: closeMeta.closedBySignalId,
+        });
+        if (closedSig) {
+          closedLinkedSignal = true;
+        }
+      }
 
       this.emitTradeEvent({
         type: 'order_closed_auto',
@@ -1700,10 +1755,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
         platform: userState.mtCredentials?.platform,
         currency: rt.mtLastSummary?.currency || 'USD',
         reason: reasonNote,
-        timestampMs: Date.now(),
+        timestampMs: closedAtMs,
       });
 
       this.emit('userUpdated', uid);
+      if (closedLinkedSignal) {
+        this.emit('signalsUpdated', uid);
+      }
       return true;
     }
     return false;
@@ -2113,12 +2171,18 @@ export class VpsAutoTradeEngine extends EventEmitter {
           });
           return;
         }
+        const oppOwnership = this.resolveOpenTradeOwnership(opp, userState.records, signalsById);
         await this.closeMtTicket(
           uid,
           this.storage.getUserState(uid),
           rt,
           opp.ticket,
-          `Auto-close lawan sinyal ${sig.side} ${sig.timeframeLabel}`
+          `Auto-close lawan sinyal ${sig.side} ${sig.timeframeLabel}`,
+          {
+            closedReason: 'opposite_signal',
+            signalId: oppOwnership?.signal?.id || oppOwnership?.record?.signalId,
+            closedBySignalId: sig.id,
+          }
         );
       }
     }
@@ -2991,7 +3055,11 @@ export class VpsAutoTradeEngine extends EventEmitter {
           this.storage.getUserState(uid),
           rt,
           openTrade.ticket,
-          `Auto-close lawan sinyal (${ownership.signal.timeframeLabel})`
+          `Auto-close lawan sinyal (${ownership.signal.timeframeLabel})`,
+          {
+            closedReason: 'opposite_signal',
+            signalId: ownership.signal.id,
+          }
         );
         if (closedOk) {
           closedTickets.add(ticketKey);
@@ -3057,7 +3125,12 @@ export class VpsAutoTradeEngine extends EventEmitter {
           this.storage.getUserState(uid),
           rt,
           older.trade.ticket,
-          `Auto-close posisi berlawanan (${newestSide} lebih baru aktif)`
+          `Auto-close posisi berlawanan (${newestSide} lebih baru aktif)`,
+          {
+            closedReason: 'opposite_signal',
+            signalId: older.signal?.id || older.record?.signalId,
+            closedBySignalId: newest.signal?.id,
+          }
         );
         if (closedOk) {
           this.oppositeCloseCooldown.delete(cdKey);
@@ -3086,6 +3159,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       ticketKey: string;
       symbolCode: string;
       stratBotRules: ReturnType<typeof getStrategyBotRules>;
+      signalId?: string;
     }> = [];
 
     for (const rec of userState.records) {
@@ -3128,6 +3202,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
         ticketKey,
         symbolCode,
         stratBotRules,
+        signalId: rec.signalId,
       });
     }
 
@@ -3166,6 +3241,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
         ticketKey,
         symbolCode,
         stratBotRules,
+        signalId: matchedSig?.id,
       });
     }
 
@@ -3199,7 +3275,11 @@ export class VpsAutoTradeEngine extends EventEmitter {
         this.storage.getUserState(uid),
         rt,
         cand.ticket,
-        `Auto-close Filter News: ${evLabel}`
+        `Auto-close Filter News: ${evLabel}`,
+        {
+          closedReason: 'news_filter',
+          signalId: cand.signalId,
+        }
       );
     }
   }
@@ -3385,12 +3465,24 @@ export class VpsAutoTradeEngine extends EventEmitter {
       let failedCount = 0;
       for (const trade of tradesToClose) {
         if (!this.storage.getUserState(uid).autoTradeConfig.enabled) break;
+        const freshState = this.storage.getUserState(uid);
+        const owner = this.resolveOpenTradeOwnership(
+          trade,
+          freshState.records,
+          signalsById,
+          freshState.mtCredentials?.accountNumber,
+          freshState.mtCredentials?.platform
+        );
         const ok = await this.closeMtTicket(
           uid,
-          this.storage.getUserState(uid),
+          freshState,
           rt,
           trade.ticket,
-          reasonNote
+          reasonNote,
+          {
+            closedReason: 'basket_tp',
+            signalId: owner?.signal?.id || owner?.record?.signalId,
+          }
         );
         if (ok) {
           remaining.delete(String(trade.ticket));

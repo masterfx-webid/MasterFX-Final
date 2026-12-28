@@ -1443,7 +1443,7 @@ function computeSignalResultMetrics(params: {
   }
 
   const hasValidClosedPrice =
-    closedReason === 'opposite_signal' &&
+    isExternalCloseReason(closedReason) &&
     typeof closedPrice === 'number' &&
     Number.isFinite(closedPrice) &&
     closedPrice > 0;
@@ -2700,6 +2700,88 @@ export function evaluateSignalLiveTickFast(
   };
 }
 
+export function isExternalCloseReason(reason?: AutoSignalItem['closedReason']): boolean {
+  return (
+    reason === 'opposite_signal' ||
+    reason === 'basket_tp' ||
+    reason === 'news_filter' ||
+    reason === 'broker_close' ||
+    reason === 'manual_close'
+  );
+}
+
+/**
+ * Synchronously closes an open robot signal when its linked MT4/MT5 order closes
+ * due to a protection filter (Basket TP, News Filter, Opposite Signal), broker close,
+ * or manual robot order close. Preserves signals that are already closed.
+ */
+export function closeSignalByExternalReason(
+  signal: AutoSignalItem,
+  opts: {
+    closedReason: NonNullable<AutoSignalItem['closedReason']>;
+    closedAtSec: number;
+    closedPrice?: number | null;
+    closedBySignalId?: string;
+  }
+): AutoSignalItem {
+  if (signal.isClosed) return signal;
+  const closeTime = Math.max(signal.createdAtSec, Math.round(opts.closedAtSec));
+  const beLockExit =
+    typeof signal.beLockPrice === 'number' &&
+    Number.isFinite(signal.beLockPrice) &&
+    signal.beLockPrice > 0
+      ? signal.beLockPrice
+      : signal.entryPrice;
+  const rawClosePx =
+    typeof opts.closedPrice === 'number' && Number.isFinite(opts.closedPrice) && opts.closedPrice > 0
+      ? opts.closedPrice
+      : opts.closedReason === 'be'
+        ? beLockExit
+        : signal.entryPrice;
+  const validClosePx = roundPriceToDecimals(rawClosePx, signal.decimals);
+
+  if (signal.status === 'PENDING') {
+    return {
+      ...signal,
+      isClosed: true,
+      closedAtSec: closeTime,
+      closedPrice: validClosePx,
+      closedReason: opts.closedReason,
+      closedBySignalId: opts.closedBySignalId ?? signal.closedBySignalId,
+      resultPips: 0,
+      resultR: 0,
+      lastEvaluatedAtSec: Math.max(signal.lastEvaluatedAtSec, closeTime),
+    };
+  }
+
+  const isBeClose = opts.closedReason === 'be';
+  const { resultR, resultPips } = computeSignalResultMetrics({
+    signal,
+    status: signal.status,
+    slHitAfterTp: Boolean(signal.slHitAfterTp),
+    tp1HitAtSec: signal.tp1HitAtSec,
+    tp2HitAtSec: signal.tp2HitAtSec,
+    tp3HitAtSec: signal.tp3HitAtSec,
+    livePrice: null,
+    closedReason: opts.closedReason,
+    closedPrice: validClosePx,
+  });
+
+  return {
+    ...signal,
+    isClosed: true,
+    closedAtSec: closeTime,
+    closedPrice: validClosePx,
+    closedReason: opts.closedReason,
+    closedBySignalId: opts.closedBySignalId ?? signal.closedBySignalId,
+    beTriggered: isBeClose ? true : signal.beTriggered,
+    beHitAtSec: isBeClose ? closeTime : signal.beHitAtSec,
+    resultPips,
+    resultR,
+    lastEvaluatedAtSec: Math.max(signal.lastEvaluatedAtSec, closeTime),
+  };
+}
+
 /**
  * Closes an open signal early when an opposite-direction signal confirms/activates
  * on the same symbol & timeframe, locking its realized result at the closing price.
@@ -2712,50 +2794,12 @@ export function closeSignalByOppositeSignal(
     closedBySignalId?: string;
   }
 ): AutoSignalItem {
-  if (signal.isClosed) return signal;
-  const closeTime = Math.max(signal.createdAtSec, Math.round(opts.closedAtSec));
-  const validClosePx =
-    typeof opts.closedPrice === 'number' && Number.isFinite(opts.closedPrice) && opts.closedPrice > 0
-      ? roundPriceToDecimals(opts.closedPrice, signal.decimals)
-      : signal.entryPrice;
-
-  if (signal.status === 'PENDING') {
-    return {
-      ...signal,
-      isClosed: true,
-      closedAtSec: closeTime,
-      closedPrice: validClosePx,
-      closedReason: 'opposite_signal',
-      closedBySignalId: opts.closedBySignalId,
-      resultPips: 0,
-      resultR: 0,
-      lastEvaluatedAtSec: Math.max(signal.lastEvaluatedAtSec, closeTime),
-    };
-  }
-
-  const { resultR, resultPips } = computeSignalResultMetrics({
-    signal,
-    status: signal.status,
-    slHitAfterTp: Boolean(signal.slHitAfterTp),
-    tp1HitAtSec: signal.tp1HitAtSec,
-    tp2HitAtSec: signal.tp2HitAtSec,
-    tp3HitAtSec: signal.tp3HitAtSec,
-    livePrice: null,
+  return closeSignalByExternalReason(signal, {
     closedReason: 'opposite_signal',
-    closedPrice: validClosePx,
-  });
-
-  return {
-    ...signal,
-    isClosed: true,
-    closedAtSec: closeTime,
-    closedPrice: validClosePx,
-    closedReason: 'opposite_signal',
+    closedAtSec: opts.closedAtSec,
+    closedPrice: opts.closedPrice,
     closedBySignalId: opts.closedBySignalId,
-    resultPips,
-    resultR,
-    lastEvaluatedAtSec: Math.max(signal.lastEvaluatedAtSec, closeTime),
-  };
+  });
 }
 
 function sliceCandlesClosedBeforeCutoff(
@@ -3450,8 +3494,9 @@ export function recomputeSignalForRiskReward(
   slTpConfig?: Partial<AutoSignalSlTpConfig> | null,
   options?: { includeClosed?: boolean }
 ): AutoSignalItem {
-  // Keep closed historical signals immutable unless caller explicitly opts in with OHLC candles
-  if (signal.isClosed && !options?.includeClosed) {
+  // Keep closed signals immutable when closed externally (protection filter, opposite, broker, manual)
+  // or unless caller explicitly opts in with OHLC candles.
+  if (signal.isClosed && (!options?.includeClosed || isExternalCloseReason(signal.closedReason))) {
     return signal;
   }
   if (signal.isClosed && options?.includeClosed) {

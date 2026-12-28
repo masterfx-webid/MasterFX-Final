@@ -1206,7 +1206,15 @@ export class VpsNotificationEngine {
         const closedLabel =
           sig.closedReason === 'opposite_signal'
             ? 'DIBATALKAN (Sinyal Berlawanan)'
-            : 'EXPIRED';
+            : sig.closedReason === 'basket_tp'
+              ? 'DITUTUP (Auto Basket TP)'
+              : sig.closedReason === 'news_filter'
+                ? 'DITUTUP (Filter News)'
+                : sig.closedReason === 'broker_close'
+                  ? 'DITUTUP (Broker)'
+                  : sig.closedReason === 'manual_close'
+                    ? 'DITUTUP (Manual Robot)'
+                    : 'EXPIRED';
         this.dispatchNotification({
           userId: uid,
           eventId: `sig_exp_${sig.id}_${sig.closedReason || 'end'}`,
