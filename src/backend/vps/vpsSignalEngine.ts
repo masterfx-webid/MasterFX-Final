@@ -80,6 +80,7 @@ export class VpsSignalEngine extends EventEmitter {
     | null = null;
   private blockedSignalIdsByUser = new Map<string, { configKey: string; ids: Set<string> }>();
   private cachedEconomicEvents: EconomicEvent[] = [];
+  private lastScanWarnLogAt = new Map<string, number>();
 
   constructor(storage: VpsStorage, marketData: VpsMarketDataEngine) {
     super();
@@ -127,6 +128,35 @@ export class VpsSignalEngine extends EventEmitter {
     bucket.ids.add(signalId);
   }
 
+  public invalidateUserScanCaches(
+    rawUserId: string,
+    options?: { clearBlockedIds?: boolean }
+  ) {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const prefix = `${uid}::`;
+    for (const key of Array.from(this.lastScanMeta.keys())) {
+      if (key.startsWith(prefix)) {
+        this.lastScanMeta.delete(key);
+      }
+    }
+    for (const key of Array.from(this.symbolConfigKeyCache.keys())) {
+      if (key.startsWith(prefix)) {
+        this.symbolConfigKeyCache.delete(key);
+      }
+    }
+    if (options?.clearBlockedIds !== false) {
+      this.blockedSignalIdsByUser.delete(uid);
+    }
+  }
+
+  private logThrottledScanWarn(uid: string, throttleKey: string, message: string) {
+    const nowMs = Date.now();
+    const lastAt = this.lastScanWarnLogAt.get(throttleKey) || 0;
+    if (nowMs - lastAt < 5 * 60_000) return;
+    this.lastScanWarnLogAt.set(throttleKey, nowMs);
+    this.storage.addLog('warn', message, uid);
+  }
+
   private isActivationBlockedByProtection(params: {
     uid: string;
     sig: AutoSignalItem;
@@ -136,8 +166,8 @@ export class VpsSignalEngine extends EventEmitter {
     livePrice?: number | null;
     economicEvents: EconomicEvent[];
     nowSec: number;
-  }): boolean {
-    const { uid, sig, symCode, userState, candles, livePrice, economicEvents, nowSec } = params;
+  }): { blocked: boolean; permanent: boolean } {
+    const { uid, sig, symCode, userState, livePrice, economicEvents, nowSec } = params;
     const rules = getStrategyBotRules(
       userState.indicatorConfig,
       sig.primaryIndicator,
@@ -146,7 +176,7 @@ export class VpsSignalEngine extends EventEmitter {
     if (
       !(rules.newsFilterEnabled || rules.hmrFilterEnabled || rules.spreadFilterEnabled)
     ) {
-      return false;
+      return { blocked: false, permanent: false };
     }
 
     const liveGuard = this.institutionalLiveGuardResolver?.(uid, symCode);
@@ -172,7 +202,11 @@ export class VpsSignalEngine extends EventEmitter {
       rules,
       nowSec,
     });
-    return !guardRes.allowed;
+    const permanent =
+      guardRes.reasonCode === 'news_window' ||
+      guardRes.reasonCode === 'hmr_active' ||
+      guardRes.reasonCode === 'hmr_imminent';
+    return { blocked: !guardRes.allowed, permanent };
   }
 
   private resolveDirectionalTickPrice(
@@ -336,19 +370,20 @@ export class VpsSignalEngine extends EventEmitter {
               sig.timeframeSec,
               sigSource === 'broker' ? uid : undefined
             )?.candles;
-          if (
-            this.isActivationBlockedByProtection({
-              uid,
-              sig,
-              symCode: sigCode,
-              userState,
-              candles: seriesForGuard,
-              livePrice: tickPx,
-              economicEvents: this.cachedEconomicEvents,
-              nowSec,
-            })
-          ) {
-            this.recordBlockedSignalId(blockedBucket, sig.id);
+          const protCheck = this.isActivationBlockedByProtection({
+            uid,
+            sig,
+            symCode: sigCode,
+            userState,
+            candles: seriesForGuard,
+            livePrice: tickPx,
+            economicEvents: this.cachedEconomicEvents,
+            nowSec,
+          });
+          if (protCheck.blocked) {
+            if (protCheck.permanent) {
+              this.recordBlockedSignalId(blockedBucket, sig.id);
+            }
             if (this.storage.deleteUserSignal(uid, sig.id)) {
               removedAny = true;
             }
@@ -410,16 +445,26 @@ export class VpsSignalEngine extends EventEmitter {
 
     // If a new bar just opened for a watched timeframe, coalesce immediate scans across multi-pair ticks
     if (evt.isNewCandle) {
+      const candidateSymbolId =
+        evt.source === 'broker' ? `bq_broker_${evt.symbolCode}` : `bq_${evt.symbolCode}`;
       for (const uid of userIds) {
         const u = this.storage.getUserState(uid);
-        const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) =>
-          isIndicatorActiveOnSymbolAndTimeframe(
-            u.indicatorConfig,
-            key,
-            evt.symbolCode,
-            evt.granularity,
-            evt.symbolCode
-          )
+        const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some(
+          (key) =>
+            isIndicatorActiveOnSymbolAndTimeframe(
+              u.indicatorConfig,
+              key,
+              candidateSymbolId,
+              evt.granularity,
+              evt.symbolCode
+            ) ||
+            isIndicatorActiveOnSymbolAndTimeframe(
+              u.indicatorConfig,
+              key,
+              evt.symbolCode,
+              evt.granularity,
+              evt.symbolCode
+            )
         );
         if (matchesStrategyTf) {
           this.scheduleNewCandleScan(uid);
@@ -484,9 +529,14 @@ export class VpsSignalEngine extends EventEmitter {
     this.scanUsersInFlight.add(uid);
     const scanPromise = (async (): Promise<AutoSignalItem[]> => {
       let notifyAlways = requestNotifyAlways;
+      let configChanged = requestConfigChanged;
       let latestResult: AutoSignalItem[] = this.storage.getUserSignals(uid);
       try {
         while (true) {
+          if (configChanged) {
+            this.invalidateUserScanCaches(uid, { clearBlockedIds: true });
+            configChanged = false;
+          }
           const userState = this.storage.getUserState(uid);
       const resolveLiveMeta = (sig: AutoSignalItem) => {
         const sigSource = normalizeVpsSource(undefined, sig.symbolId);
@@ -751,7 +801,14 @@ export class VpsSignalEngine extends EventEmitter {
               }
             }
             if (this.shouldAbortInFlightScan(uid)) break;
-            if (tfCandles.length < 30) continue;
+            if (tfCandles.length < 30) {
+              this.logThrottledScanWarn(
+                uid,
+                `${uid}::low_bars::${item.sym.id}::${tfSec}`,
+                `[Scanner] Data candle ${item.code} (${formatSignalTimeframeLabel(tfSec)}) belum mencukupi (${tfCandles.length}/30 bar) — menunggu feed broker/market.`
+              );
+              continue;
+            }
 
             const ltfSec = getPreferredLowerTimeframe(tfSec);
             let lowerTfCandles: Candle[] | undefined;
@@ -831,8 +888,9 @@ export class VpsSignalEngine extends EventEmitter {
                   sig.status === 'PENDING' &&
                   nextSig.status !== 'PENDING' &&
                   !nextSig.isClosed &&
-                  !protectedSignalIds.has(sig.id) &&
-                  this.isActivationBlockedByProtection({
+                  !protectedSignalIds.has(sig.id)
+                ) {
+                  const protCheck = this.isActivationBlockedByProtection({
                     uid,
                     sig,
                     symCode: item.code,
@@ -841,13 +899,16 @@ export class VpsSignalEngine extends EventEmitter {
                     livePrice: sigLivePx,
                     economicEvents: userEconomicEvents,
                     nowSec,
-                  })
-                ) {
-                  this.recordBlockedSignalId(blockedBucket, sig.id);
-                  if (this.storage.deleteUserSignal(uid, sig.id)) {
-                    totalRemoved += 1;
+                  });
+                  if (protCheck.blocked) {
+                    if (protCheck.permanent) {
+                      this.recordBlockedSignalId(blockedBucket, sig.id);
+                    }
+                    if (this.storage.deleteUserSignal(uid, sig.id)) {
+                      totalRemoved += 1;
+                    }
+                    continue;
                   }
-                  continue;
                 }
                 if (
                   nextSig !== sig &&
@@ -957,8 +1018,9 @@ export class VpsSignalEngine extends EventEmitter {
                   sig.status === 'PENDING' &&
                   evaluated.status !== 'PENDING' &&
                   !evaluated.isClosed &&
-                  !protectedSignalIds.has(evaluated.id) &&
-                  this.isActivationBlockedByProtection({
+                  !protectedSignalIds.has(evaluated.id)
+                ) {
+                  const protCheck = this.isActivationBlockedByProtection({
                     uid,
                     sig: evaluated,
                     symCode: item.code,
@@ -967,10 +1029,13 @@ export class VpsSignalEngine extends EventEmitter {
                     livePrice: sigLivePx,
                     economicEvents: userEconomicEvents,
                     nowSec,
-                  })
-                ) {
-                  this.recordBlockedSignalId(blockedBucket, evaluated.id);
-                  return false;
+                  });
+                  if (protCheck.blocked) {
+                    if (protCheck.permanent) {
+                      this.recordBlockedSignalId(blockedBucket, evaluated.id);
+                    }
+                    return false;
+                  }
                 }
                 return true;
               })
@@ -1005,8 +1070,14 @@ export class VpsSignalEngine extends EventEmitter {
             }
             totalRemoved += removedIds.length;
             await yieldNodeEventLoop();
-          } catch {
-            // continue remaining timeframes
+          } catch (scanErr: any) {
+            const msg = scanErr?.message || 'Gagal memindai timeframe';
+            this.lastError = msg;
+            this.logThrottledScanWarn(
+              uid,
+              `${uid}::scan_err::${item.sym.id}::${tfSec}`,
+              `[Scanner] Error memindai ${item.code} (${formatSignalTimeframeLabel(tfSec)}): ${msg}`
+            );
           }
         }
       }
@@ -1041,6 +1112,7 @@ export class VpsSignalEngine extends EventEmitter {
           }
           this.queuedScanUsers.delete(uid);
           notifyAlways = notifyAlways || queuedNext.notifyAlways;
+          configChanged = configChanged || queuedNext.configChanged;
         }
         return latestResult;
       } finally {

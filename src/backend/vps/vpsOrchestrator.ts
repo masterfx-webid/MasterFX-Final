@@ -256,11 +256,15 @@ export class VpsOrchestrator {
 
     this.autoTrade.on('reconnected', (uid: string) => {
       this.marketData.syncPersistentBrokerSubscriptions();
-      void this.signals.scanUserNow(uid).then(() => {
-        if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
-          void this.autoTrade.tickAllArmedUsers();
-        }
-      });
+      void this.signals
+        .scanUserNow(uid, { notifyAlways: true, configChanged: true })
+        .then((scannedSignals) => {
+          if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
+            void this.autoTrade
+              .processSignalsForUser(uid, scannedSignals)
+              .then(() => this.autoTrade.tickAllArmedUsers());
+          }
+        });
       this.broadcastToUser(uid, {
         type: 'vps:status',
         userId: uid,
@@ -729,6 +733,7 @@ export class VpsOrchestrator {
         hasBotConfigChanges && (msg.indicatorConfig || msg.slTpConfig || msg.signalScope)
       );
       let shouldRecomputeIndicators = Boolean(msg.smcSettings);
+      let mtSessionChanged = false;
 
       let didSlTpChange = false;
       let didWsBotRulesChange = false;
@@ -962,6 +967,16 @@ export class VpsOrchestrator {
         }
       }
 
+      if (
+        hasBotConfigChanges ||
+        didSlTpChange ||
+        didWsBotRulesChange ||
+        wsCredentialsChanged ||
+        forceSync
+      ) {
+        this.autoTrade.invalidateCachesForConfigChange(uid, { clearFailedIntents: true });
+      }
+
       if (msg.type === 'update_config') {
         this.broadcastToUser(uid, {
           type: 'vps:status',
@@ -1002,7 +1017,7 @@ export class VpsOrchestrator {
         const gran = Math.max(60, Math.round(Number(targetChart.granularity) || 300));
         const nextSeriesKey = buildMarketSeriesKey(source, code, gran, uid);
         const chartChanged = client.seriesKey !== nextSeriesKey;
-        const mtSessionChanged = Boolean(
+        mtSessionChanged = Boolean(
           targetChart.mtSessionId && client.chart?.mtSessionId !== targetChart.mtSessionId
         );
         if (mtSessionChanged) {
@@ -1086,11 +1101,26 @@ export class VpsOrchestrator {
         await this.pushIndicatorsToClient(client, true);
       }
       if (shouldRescanSignals) {
+        const wsConfigChanged = Boolean(
+          hasBotConfigChanges ||
+            didSlTpChange ||
+            didWsBotRulesChange ||
+            wsCredentialsChanged ||
+            forceSync ||
+            mtSessionChanged
+        );
         void this.signals
-          .scanUserNow(uid, { notifyAlways: msg.type === 'update_config' || msg.type === 'subscribe' })
-          .then(() => {
+          .scanUserNow(uid, {
+            notifyAlways: msg.type === 'update_config' || msg.type === 'subscribe',
+            configChanged: wsConfigChanged,
+          })
+          .then(async (scannedSignals) => {
             if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
-              void this.autoTrade.tickAllArmedUsers();
+              await this.autoTrade.ensureMtSessionConnected(uid, {
+                bypassBackoff: wsConfigChanged,
+              });
+              await this.autoTrade.processSignalsForUser(uid, scannedSignals);
+              await this.autoTrade.tickAllArmedUsers();
             }
           });
       }
@@ -1709,6 +1739,9 @@ export class VpsOrchestrator {
       if (didSyncSlTpChange) {
         void this.recomputeUserSignalsWithLoadedSeries(uid);
       }
+      if (didSyncSlTpChange || didSyncBotRulesChange || configActuallyChanged || forceSync) {
+        this.autoTrade.invalidateCachesForConfigChange(uid, { clearFailedIntents: true });
+      }
       if (
         (didSyncSlTpChange || didSyncBotRulesChange || configActuallyChanged || forceSync) &&
         updated.autoTradeConfig.enabled
@@ -1720,6 +1753,7 @@ export class VpsOrchestrator {
       (autoTradeTransition === true || configActuallyChanged || forceSync) &&
       updated.autoTradeConfig.enabled
     ) {
+      this.autoTrade.invalidateCachesForConfigChange(uid, { clearFailedIntents: true });
       void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
     }
 
@@ -1770,14 +1804,19 @@ export class VpsOrchestrator {
       this.storage.getUserSignals(uid).length === 0;
     if (shouldRescan) {
       const hasSignalConfigSync = Boolean(body.signalScope || body.indicatorConfig || body.slTpConfig);
+      const syncConfigChanged = Boolean(configActuallyChanged || forceSync || credentialsChanged);
       void this.signals
         .scanUserNow(uid, {
           notifyAlways: hasSignalConfigSync && (configActuallyChanged || forceSync),
-          configChanged: configActuallyChanged || forceSync || credentialsChanged,
+          configChanged: syncConfigChanged,
         })
-        .then(() => {
-          if (updated.autoTradeConfig.enabled) {
-            void this.autoTrade.tickAllArmedUsers();
+        .then(async (scannedSignals) => {
+          if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
+            await this.autoTrade.ensureMtSessionConnected(uid, {
+              bypassBackoff: syncConfigChanged,
+            });
+            await this.autoTrade.processSignalsForUser(uid, scannedSignals);
+            await this.autoTrade.tickAllArmedUsers();
           }
         });
     }

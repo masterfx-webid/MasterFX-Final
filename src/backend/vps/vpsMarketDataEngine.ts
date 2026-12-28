@@ -749,14 +749,26 @@ export class VpsMarketDataEngine extends EventEmitter {
     const loadPromise = (async () => {
       const fetchStartMs = Date.now();
       try {
-        const resolvedBrokerCode =
+        let resolvedBrokerCode =
           source === 'broker' && userId && this.brokerSymbolResolver
             ? this.brokerSymbolResolver(userId, cleanCode) || cleanCode
             : cleanCode;
-        const fetchedCandles =
+        let fetchedCandles =
           source === 'broker'
             ? await this.fetchBrokerBarsInternal(userId!, resolvedBrokerCode, gran, params.limit || 900)
             : await this.fetchTvBarsInternal(cleanCode, gran, params.limit || 2000);
+        if (source === 'broker' && userId && fetchedCandles.length === 0 && this.brokerSymbolResolver) {
+          const postRecoverBrokerCode = this.brokerSymbolResolver(userId, cleanCode) || cleanCode;
+          if (postRecoverBrokerCode && postRecoverBrokerCode !== resolvedBrokerCode) {
+            resolvedBrokerCode = postRecoverBrokerCode;
+            fetchedCandles = await this.fetchBrokerBarsInternal(
+              userId,
+              resolvedBrokerCode,
+              gran,
+              params.limit || 900
+            );
+          }
+        }
 
         const cleanFetched = sanitizeCrossSymbolOutlierCandles(fetchedCandles, null, gran);
         const prev = this.seriesMap.get(seriesKey);
@@ -1084,20 +1096,51 @@ export class VpsMarketDataEngine extends EventEmitter {
     beforeEpoch?: number
   ): Promise<Candle[]> {
     if (!this.brokerSessionResolver) return [];
-    const sessionId = await this.brokerSessionResolver(userId);
-    if (!sessionId) return [];
+    let sessionId = await this.brokerSessionResolver(userId);
+    if (!sessionId && this.brokerSessionRecoverer) {
+      sessionId = await this.brokerSessionRecoverer(userId).catch(() => null);
+    }
+    if (!sessionId) {
+      this.lastError = `Sesi MT belum tersedia untuk memuat candle ${brokerSymbol}`;
+      return [];
+    }
 
-    const endQuery =
-      beforeEpoch && beforeEpoch > 0 ? `&end=${encodeURIComponent(String(Math.floor(beforeEpoch)))}` : '';
-    const urlStr = `http://127.0.0.1/api/journal/bars?sessionId=${encodeURIComponent(
-      sessionId
-    )}&symbol=${encodeURIComponent(brokerSymbol)}&timeframe=${encodeURIComponent(
-      String(gran)
-    )}&count=${encodeURIComponent(String(count))}${endQuery}`;
+    const requestBars = async (sid: string, sym: string) => {
+      const resolvedSym = this.brokerSymbolResolver ? this.brokerSymbolResolver(userId, sym) || sym : sym;
+      const endQuery =
+        beforeEpoch && beforeEpoch > 0 ? `&end=${encodeURIComponent(String(Math.floor(beforeEpoch)))}` : '';
+      const urlStr = `http://127.0.0.1/api/journal/bars?sessionId=${encodeURIComponent(
+        sid
+      )}&symbol=${encodeURIComponent(resolvedSym)}&timeframe=${encodeURIComponent(
+        String(gran)
+      )}&count=${encodeURIComponent(String(count))}${endQuery}`;
+      const res = await handleJournalBars(new Request(urlStr, { method: 'GET' }), new URL(urlStr));
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        candles?: any[];
+        error?: string;
+      } | null;
+      return { res, json };
+    };
 
-    const res = await handleJournalBars(new Request(urlStr, { method: 'GET' }), new URL(urlStr));
-    const json = (await res.json().catch(() => null)) as { success?: boolean; candles?: any[] } | null;
-    if (!json?.success || !Array.isArray(json.candles)) return [];
+    let { res, json } = await requestBars(sessionId, brokerSymbol);
+    if (
+      (res.status === 401 || (!json?.success && /session|expired|not found|sesi/i.test(String(json?.error || '')))) &&
+      this.brokerSessionRecoverer
+    ) {
+      const recoveredId = await this.brokerSessionRecoverer(userId).catch(() => null);
+      if (recoveredId) {
+        sessionId = recoveredId;
+        ({ res, json } = await requestBars(sessionId, brokerSymbol));
+      }
+    }
+
+    if (!json?.success || !Array.isArray(json.candles)) {
+      if (json?.error) {
+        this.lastError = `Candle broker ${brokerSymbol}: ${json.error}`;
+      }
+      return [];
+    }
 
     let cleaned: Candle[] = json.candles
       .map((c) => ({

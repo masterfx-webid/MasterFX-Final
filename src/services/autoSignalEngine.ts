@@ -3959,7 +3959,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         nowSec: effectiveEvalSec,
       });
       if (!guardRes.allowed) {
-        if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+        const isPermanentWindowBlock =
+          guardRes.reasonCode === 'news_window' ||
+          guardRes.reasonCode === 'hmr_active' ||
+          guardRes.reasonCode === 'hmr_imminent';
+        if (isPermanentWindowBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
         return true;
       }
     }
@@ -4508,7 +4512,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
               nowSec: effectiveEvalSec,
             });
             if (!actGuardRes.allowed) {
-              if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+              const isPermanentWindowBlock =
+                actGuardRes.reasonCode === 'news_window' ||
+                actGuardRes.reasonCode === 'hmr_active' ||
+                actGuardRes.reasonCode === 'hmr_imminent';
+              if (isPermanentWindowBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
               return;
             }
           }
@@ -4873,7 +4881,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
             nowSec: effectiveEvalSec,
           });
           if (!actGuardRes.allowed) {
-            if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+            const isPermanentWindowBlock =
+              actGuardRes.reasonCode === 'news_window' ||
+              actGuardRes.reasonCode === 'hmr_active' ||
+              actGuardRes.reasonCode === 'hmr_imminent';
+            if (isPermanentWindowBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
             return false;
           }
         }

@@ -2527,6 +2527,46 @@ export class VpsStorage {
     return intent;
   }
 
+  public clearTransientFailedOrderIntents(rawUserId: string): number {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const map = this.orderIntents.get(uid);
+    let cleared = 0;
+    const removedSignalIds: string[] = [];
+    if (map && map.size > 0) {
+      for (const [sigId, intent] of Array.from(map.entries())) {
+        if (intent.status === 'failed' && !this.isPermanentOrderFailureReason(intent.errorMessage)) {
+          map.delete(sigId);
+          this.orderIntentAttempts.delete(`${uid}::${sigId}`);
+          removedSignalIds.push(sigId);
+          cleared += 1;
+        }
+      }
+    }
+    for (const attemptKey of Array.from(this.orderIntentAttempts.keys())) {
+      if (attemptKey.startsWith(`${uid}::`)) {
+        const sigId = attemptKey.slice(`${uid}::`.length);
+        const existing = map?.get(sigId);
+        if (!existing || existing.status === 'failed') {
+          this.orderIntentAttempts.delete(attemptKey);
+        }
+      }
+    }
+    if (removedSignalIds.length > 0) {
+      this.runSqliteWrite('clearTransientFailedOrderIntents', (db) => {
+        const stmt = db.prepare(
+          "DELETE FROM order_intents WHERE user_id = ? AND signal_id = ? AND status = 'failed'"
+        );
+        for (const sigId of removedSignalIds) {
+          stmt.run(uid, sigId);
+        }
+      });
+      if (!this.db) {
+        this.flushJsonFallbackOrderIntentsSync();
+      }
+    }
+    return cleared;
+  }
+
   private flushJsonFallbackOrderIntentsSync() {
     try {
       const f = path.join(this.dataDir, 'order_intents.json');

@@ -998,6 +998,60 @@ export class VpsAutoTradeEngine extends EventEmitter {
     if (userState.lastExecutionError) {
       this.storage.setUserExecutionMeta(uid, { lastExecutionError: null });
     }
+    this.invalidateCachesForConfigChange(uid, { clearFailedIntents: true });
+  }
+
+  public invalidateCachesForConfigChange(
+    rawUserId: string,
+    options?: { clearFailedIntents?: boolean }
+  ): void {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const colonPrefix = `${uid}:`;
+    const doubleColonPrefix = `${uid}::`;
+
+    for (const key of Array.from(this.guardHoldMap.keys())) {
+      if (key.startsWith(doubleColonPrefix)) this.guardHoldMap.delete(key);
+    }
+    for (const key of Array.from(this.modifyAttemptCooldown.keys())) {
+      if (key.startsWith(colonPrefix)) this.modifyAttemptCooldown.delete(key);
+    }
+    for (const key of Array.from(this.adaptiveStopDistByTicket.keys())) {
+      if (key.startsWith(colonPrefix)) this.adaptiveStopDistByTicket.delete(key);
+    }
+    for (const key of Array.from(this.newsCloseCooldown.keys())) {
+      if (key.startsWith(doubleColonPrefix)) this.newsCloseCooldown.delete(key);
+    }
+    for (const key of Array.from(this.oppositeCloseCooldown.keys())) {
+      if (key.startsWith(doubleColonPrefix)) this.oppositeCloseCooldown.delete(key);
+    }
+    for (const key of Array.from(this.basketCloseCooldown.keys())) {
+      if (key.startsWith(doubleColonPrefix)) this.basketCloseCooldown.delete(key);
+    }
+    for (const key of Array.from(this.lastBasketTargetSigByKey.keys())) {
+      if (key.startsWith(doubleColonPrefix)) this.lastBasketTargetSigByKey.delete(key);
+    }
+    this.lastTickSyncAtByUser.delete(uid);
+    this.lastQuoteFetchAtByUser.delete(uid);
+
+    const rt = this.runtimes.get(uid);
+    if (rt) {
+      rt.mtResolvedSymbolCache?.clear();
+      rt.lastError = null;
+    }
+
+    if (options?.clearFailedIntents) {
+      this.storage.clearTransientFailedOrderIntents(uid);
+      const curState = this.storage.getUserState(uid);
+      for (const rec of [...curState.records]) {
+        if (
+          rec.status === 'failed' ||
+          (rec.status === 'skipped' &&
+            String(rec.note || '').startsWith('[Filter Institusi]'))
+        ) {
+          this.storage.deleteTradeRecord(uid, rec.signalId);
+        }
+      }
+    }
   }
 
   public async ensureMtSessionConnected(
@@ -1812,9 +1866,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
       ) {
         return t;
       }
-      // Also prevent duplicate same-direction bot order on the exact same canonical symbol + TF + strategy
-      // (protects against confirmCandleTime shifts on rescan or MFX_ vs MFXVPS_ races).
-      if (comment && isBotOrderComment(comment)) {
+      // Also prevent duplicate same-direction bot order on the exact same canonical symbol + TF + non-grid strategy
+      // (protects against confirmCandleTime shifts on rescan or MFX_ vs MFXVPS_ races, while permitting multi-rung GRID ladders).
+      if (
+        sig.primaryIndicator !== 'grid' &&
+        comment &&
+        isBotOrderComment(comment)
+      ) {
         const parsed = parseBotOrderComment(comment);
         const tradeCanon = resolveCanonicalSymbolCode(t.symbol || '');
         const sameCanon = Boolean(sigCanon && tradeCanon && sigCanon === tradeCanon);
@@ -3583,8 +3641,14 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const nowMs = Date.now();
       const nowSec = Math.floor(nowMs / 1000);
       const armedAtSec = currentUserState.autoTradeConfig.armedAtSec ?? nowSec;
-      const buildSetupKey = (s: AutoSignalItem) =>
-        `${resolveCanonicalSymbolCode(s.symbolCode)}_${s.timeframeSec}_${s.primaryIndicator || 'unknown'}_${s.side}_${s.confirmCandleTime}`;
+      const buildSetupKey = (s: AutoSignalItem) => {
+        const gridLevelTag =
+          s.primaryIndicator === 'grid' &&
+          typeof s.gridSnapshot?.filledLevelIndex === 'number'
+            ? `_L${s.gridSnapshot.filledLevelIndex}`
+            : '';
+        return `${resolveCanonicalSymbolCode(s.symbolCode)}_${s.timeframeSec}_${s.primaryIndicator || 'unknown'}_${s.side}_${s.confirmCandleTime}${gridLevelTag}`;
+      };
 
       const recordBySignalId = new Map(currentUserState.records.map((r) => [r.signalId, r]));
       const intentsForUser = this.storage.getOrderIntentsForUser(uid);

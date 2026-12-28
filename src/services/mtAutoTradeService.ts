@@ -1332,7 +1332,11 @@ class MtAutoTradeService {
           ) {
             return true;
           }
-          if (tComment && isBotOrderComment(tComment)) {
+          if (
+            sig.primaryIndicator !== 'grid' &&
+            tComment &&
+            isBotOrderComment(tComment)
+          ) {
             const parsed = parseBotOrderComment(tComment);
             const tradeCanon = resolveCanonicalSymbolCode(t.symbol || '');
             const sameCanon = Boolean(sigCanon && tradeCanon && sigCanon === tradeCanon);
