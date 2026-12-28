@@ -9,6 +9,7 @@ interface BacktestOffsetUnitSelectProps {
   onChange: (unit: BacktestOffsetUnit) => void;
   isDarkTheme?: boolean;
   ariaLabel?: string;
+  pipUnitLabel?: 'pips' | 'pts';
 }
 
 export const BacktestOffsetUnitSelect: React.FC<BacktestOffsetUnitSelectProps> = ({
@@ -17,6 +18,7 @@ export const BacktestOffsetUnitSelect: React.FC<BacktestOffsetUnitSelectProps> =
   onChange,
   isDarkTheme = false,
   ariaLabel = 'Pilih satuan target',
+  pipUnitLabel = 'pips',
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -30,7 +32,7 @@ export const BacktestOffsetUnitSelect: React.FC<BacktestOffsetUnitSelectProps> =
 
   const options: { value: BacktestOffsetUnit; label: string }[] = [
     { value: 'price', label: 'Harga' },
-    { value: 'pips', label: 'Pips' },
+    { value: 'pips', label: pipUnitLabel === 'pts' ? 'Point' : 'Pips' },
     { value: 'usd', label: currency },
     { value: 'percent', label: '%' },
   ];

@@ -60,7 +60,12 @@ import {
   isSignalMatchingUserConfig,
   normalizeIndicatorSettings,
 } from '../services/autoSignalEngine';
-import { deriveBrokerPipSize, rescalePipsBetweenUnits } from '../utils/brokerUnitMath';
+import {
+  deriveBrokerPipSize,
+  getBrokerUnitInfo,
+  getUnitDisplayLabels,
+  rescalePipsBetweenUnits,
+} from '../utils/brokerUnitMath';
 import {
   isBrokerTradeConsistentWithSignal,
   isRecordScopedToSignalAndAccount,
@@ -296,7 +301,7 @@ function getStatusPillDisplay(sig: AutoSignalItem): {
         toneClass: 'fintech-badge-green',
       };
     }
-    if (sig.resultPips < 0 && !sig.beTriggered) {
+    if ((sig.isClosed || sig.slHitAfterTp) && sig.resultPips < 0 && !sig.beTriggered) {
       return {
         label: isSingleTp ? `SL (${pipsText})` : `${sig.status} · SL (${pipsText})`,
         toneClass: 'fintech-badge-red',
@@ -2100,24 +2105,24 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     [snapshot.indicatorConfig]
   );
 
-  const formatSlTpSummaryText = React.useCallback((slTp: AutoSignalSlTpConfig): string => {
+  const formatSlTpSummaryText = React.useCallback((slTp: AutoSignalSlTpConfig, unitShort: 'p' | 'pt' = 'p'): string => {
     const slText = !slTp.slEnabled
       ? 'SL Off'
       : slTp.slPips && slTp.slPips > 0
-        ? `SL ${slTp.slPips}p`
+        ? `SL ${slTp.slPips}${unitShort}`
         : 'SL Auto';
     const tpParts: string[] = [];
     const activeTpNames: string[] = [];
     if (slTp.tp1Enabled) {
-      tpParts.push(slTp.tp1Pips && slTp.tp1Pips > 0 ? `TP1 ${slTp.tp1Pips}p` : 'TP1 1:1');
+      tpParts.push(slTp.tp1Pips && slTp.tp1Pips > 0 ? `TP1 ${slTp.tp1Pips}${unitShort}` : 'TP1 1:1');
       activeTpNames.push('TP1');
     }
     if (slTp.tp2Enabled) {
-      tpParts.push(slTp.tp2Pips && slTp.tp2Pips > 0 ? `TP2 ${slTp.tp2Pips}p` : 'TP2 1:2');
+      tpParts.push(slTp.tp2Pips && slTp.tp2Pips > 0 ? `TP2 ${slTp.tp2Pips}${unitShort}` : 'TP2 1:2');
       activeTpNames.push('TP2');
     }
     if (slTp.tp3Enabled) {
-      tpParts.push(slTp.tp3Pips && slTp.tp3Pips > 0 ? `TP3 ${slTp.tp3Pips}p` : 'TP3 1:3');
+      tpParts.push(slTp.tp3Pips && slTp.tp3Pips > 0 ? `TP3 ${slTp.tp3Pips}${unitShort}` : 'TP3 1:3');
       activeTpNames.push('TP3');
     }
 
@@ -2128,7 +2133,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       if (mode === 'tp_pct') {
         beText = `BE ${slTp.beTriggerPct ?? (DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG.beTriggerPct ?? 20)}% ${firstTpName}`;
       } else if (mode === 'pips') {
-        beText = `BE +${slTp.beTriggerPips && slTp.beTriggerPips > 0 ? slTp.beTriggerPips : 25}p`;
+        beText = `BE +${slTp.beTriggerPips && slTp.beTriggerPips > 0 ? slTp.beTriggerPips : 25}${unitShort}`;
       } else if (activeTpNames.length === 1) {
         beText = `BE 50% ${firstTpName}`;
       } else if (activeTpNames.length >= 2) {
@@ -2137,7 +2142,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         beText = 'BE 1:1';
       }
       if ((slTp.beOffsetPips ?? 0) > 0) {
-        beText += ` (+${slTp.beOffsetPips}p)`;
+        beText += ` (+${slTp.beOffsetPips}${unitShort})`;
       }
     }
 
@@ -2161,6 +2166,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       shortTag: string;
       title: string;
       symbolCode: string;
+      unitShort: 'p' | 'pt';
       tfText: string;
       slTpSummary: string;
       botRules: AutoSignalBotExecutionRules;
@@ -2170,6 +2176,13 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       if (!entry || !entry.enabled) continue;
       enabledIndicatorCount += 1;
       const stratSym = resolveStrategySymbol(key, snapshot.indicatorConfig);
+      const stratUnit = getUnitDisplayLabels(
+        getBrokerUnitInfo({
+          symbol: stratSym.code,
+          decimals: stratSym.decimals,
+          category: stratSym.category,
+        }).pipLabel
+      );
       const stratSlTp = getStrategySlTpConfig(
         snapshot.indicatorConfig,
         key,
@@ -2181,7 +2194,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         key,
         mtSnapshot.config
       );
-      const slTpSummary = formatSlTpSummaryText(stratSlTp);
+      const slTpSummary = formatSlTpSummaryText(stratSlTp, stratUnit.short);
       enabledPerStrategySlTp.push({
         shortTag: INDICATOR_SHORT_BADGES[key],
         summary: slTpSummary,
@@ -2202,6 +2215,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         shortTag: INDICATOR_SHORT_BADGES[key],
         title: SIGNAL_INDICATOR_META[key].shortTitle,
         symbolCode: stratSym.code,
+        unitShort: stratUnit.short,
         tfText:
           tfs.length === 0
             ? 'Semua TF'
@@ -2424,16 +2438,25 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       )
     );
 
-    const displayPips = heroSignal.isClosed
-      ? brokerMetrics.realizedClosedPips ?? heroSignal.resultPips
-      : heroSignal.status === 'PENDING'
-        ? 0
-        : floatingPips;
+    const heroUnitLabels = getUnitDisplayLabels(
+      getBrokerUnitInfo({
+        symbol: brokerMetrics.brokerSymbol || heroSignal.symbolCode,
+        decimals: brokerMetrics.decimals,
+        referencePrice: brokerMetrics.entryPrice,
+      }).pipLabel
+    );
+    const displayPips =
+      heroSignal.isClosed || heroSignal.slHitAfterTp
+        ? brokerMetrics.realizedClosedPips ?? heroSignal.resultPips
+        : heroSignal.status === 'PENDING'
+          ? 0
+          : floatingPips;
     return {
       livePrice,
       chartLivePrice,
       isVerifiedLive: Boolean(verified?.price || mtQuotePrice),
       displayPips,
+      unitLabels: heroUnitLabels,
       primaryTpLabel,
       primaryTpPrice,
       primaryTpActive,
@@ -2840,7 +2863,12 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     return [...activeOnes, ...closedOnes];
   }, [isActive, screen, historyFilteredSignals, historyOutcomeFilter, mainTodayFiltered]);
 
-  // Reset rendered cards strictly to 5 whenever view/filters change
+  const selectedTargetSymbolsKey = useMemo(
+    () => selectedTargetSymbols.map((s) => s.id).join(','),
+    [selectedTargetSymbols]
+  );
+
+  // Reset rendered cards strictly to 5 whenever view/filters/pair change
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_CARDS);
     hasScrolledRef.current = false;
@@ -2851,6 +2879,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     historyCustomStartDate,
     historyCustomEndDate,
     snapshot.indicatorConfig,
+    selectedTargetSymbolsKey,
   ]);
 
   // Restore scroll & carousel position when navigating back from nested pages
@@ -3389,17 +3418,22 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     flushSlTpPipsDrafts();
     const latestIndCfg = autoSignalService.getIndicatorConfig();
     const prevSym = resolveStrategySymbol(key, latestIndCfg);
+    const isSwitchingPair = prevSym.id !== sym.id;
     const prevSlTp = getStrategySlTpConfig(
       latestIndCfg,
       key,
       autoSignalService.getSlTpConfig(),
       prevSym.code
     );
-    const prevDefaults = getDefaultSlTpConfigForSymbol(prevSym);
-    const isUsingPrevDefaults = JSON.stringify(prevSlTp) === JSON.stringify(prevDefaults);
-    const nextSlTp = isUsingPrevDefaults
+    const nextSlTp = isSwitchingPair
       ? { ...getDefaultSlTpConfigForSymbol(sym) }
       : { ...prevSlTp };
+
+    if (isSwitchingPair) {
+      setActionChoiceSignalId(null);
+      setExpandedSignalId(null);
+      setHeroActionMode('idle');
+    }
 
     autoSignalService.setIndicatorConfig(
       {
@@ -3641,6 +3675,13 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   const renderStrategyInstrumentSlTpCard = (indicatorKey: AutoSignalIndicatorKey) => {
     const stratMeta = SIGNAL_INDICATOR_META[indicatorKey];
     const stratSymbol = editingStrategySymbol;
+    const stratUnit = getUnitDisplayLabels(
+      getBrokerUnitInfo({
+        symbol: stratSymbol.code,
+        decimals: stratSymbol.decimals,
+        category: stratSymbol.category,
+      }).pipLabel
+    );
     const stratSlTp = editingStrategySlTp;
     const beEnabled = stratSlTp.beEnabled !== false;
     const beMode: AutoSignalBeTriggerMode = stratSlTp.beTriggerMode || 'auto';
@@ -3669,7 +3710,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             : 'Auto · 1:1 Risk'
         : beMode === 'tp_pct'
           ? `${bePct}% ${firstActiveTp || '1:1'}`
-          : `+${beFixedPips} pips`;
+          : `+${beFixedPips} ${stratUnit.lower}`;
 
     return (
       <section
@@ -3707,7 +3748,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5]">
-                SL &amp; TP (Pips)
+                SL &amp; TP ({stratUnit.title})
               </span>
               <span className="text-[10px] font-mono-num font-medium text-[#737373] dark:text-[#8a8a8a]">
                 Kosong = Auto
@@ -3828,7 +3869,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       </button>
                     ) : (
                       <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                        pips
+                        {stratUnit.lower}
                       </span>
                     )}
                   </div>
@@ -3893,7 +3934,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                     [
                       { id: 'auto' as const, label: 'Auto' },
                       { id: 'tp_pct' as const, label: '% Target' },
-                      { id: 'pips' as const, label: 'Pips' },
+                      { id: 'pips' as const, label: stratUnit.title },
                     ] as const
                   ).map((modeOpt) => {
                     const active = beMode === modeOpt.id;
@@ -3920,7 +3961,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                     ? 'Mode Auto: pemicu menyesuaikan otomatis (50% TP atau saat TP1 tersentuh).'
                     : beMode === 'tp_pct'
                       ? 'Mode % Target: BE aktif saat profit mencapai persentase jarak menuju TP1.'
-                      : 'Mode Pips: BE aktif setelah harga bergerak profit sesuai jumlah pips.'}
+                      : `Mode ${stratUnit.title}: BE aktif setelah harga bergerak profit sesuai jumlah ${stratUnit.lower}.`}
                 </p>
               </div>
 
@@ -3940,7 +3981,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                             : '1:1'
                         : beMode === 'tp_pct'
                           ? '% TP1'
-                          : 'Min Pips'}
+                          : `Min ${stratUnit.title}`}
                     </span>
                   </div>
 
@@ -4038,7 +4079,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       {beTrigPipsDraft.trim() !== '' ? (
                         <button
                           type="button"
-                          aria-label="Reset Pemicu BE Pips"
+                          aria-label={`Reset Pemicu BE ${stratUnit.title}`}
                           onClick={() => clearSinglePipField('beTrigPips')}
                           className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-[#e5e5e5]/70 dark:hover:bg-[#2a2e39] flex items-center justify-center text-[#737373] dark:text-[#8a8a8a] cursor-pointer"
                         >
@@ -4046,7 +4087,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         </button>
                       ) : (
                         <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                          pips
+                          {stratUnit.lower}
                         </span>
                       )}
                     </div>
@@ -4056,7 +4097,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       ? 'Titik mulai aktifnya BE'
                       : beMode === 'tp_pct'
                         ? 'Aktif saat % TP1 tercapai'
-                        : 'Aktif saat profit capai pips'}
+                        : `Aktif saat profit capai ${stratUnit.lower}`}
                   </span>
                 </div>
 
@@ -4066,7 +4107,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       Kunci Profit
                     </span>
                     <span className="text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap tabular-nums">
-                      {beOffset > 0 ? `+${beOffset}p` : 'Entry'}
+                      {beOffset > 0 ? `+${beOffset}${stratUnit.short}` : 'Entry'}
                     </span>
                   </div>
 
@@ -4112,12 +4153,12 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       </button>
                     ) : (
                       <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                        pips
+                        {stratUnit.lower}
                       </span>
                     )}
                   </div>
                   <span className="text-[9.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
-                    SL digeser +pips dari entry (0 = impas)
+                    {`SL digeser +${stratUnit.lower} dari entry (0 = impas)`}
                   </span>
                 </div>
               </div>
@@ -4133,6 +4174,13 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     const stratSym = resolveStrategySymbol(indicatorKey, snapshot.indicatorConfig);
     const stratBotRules = editingStrategyBotRules;
     const defRules = DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES;
+    const stratBotUnit = getUnitDisplayLabels(
+      getBrokerUnitInfo({
+        symbol: stratSym.brokerSymbol || stratSym.code,
+        decimals: stratSym.decimals,
+        category: stratSym.category,
+      }).pipLabel
+    );
     const spreadBaseline = getInstitutionalSpreadBaseline(stratSym.code, stratSym.category);
     const liveMtQuotes = mtSession ? journalService.getLiveQuotes() : {};
     const liveBrokerQ =
@@ -4185,7 +4233,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     const brokerCurrency = getBasketCurrencyLabel(mtSummary?.currency || 'USD');
     const brokerBalance = Number(mtSummary?.balance || 0);
     const basketMode: BasketTakeProfitMode = stratBotRules.basketTpMode || 'currency';
-    const basketPresets = getBasketPresetsForMode(basketMode, brokerCurrency);
+    const basketPresets = getBasketPresetsForMode(basketMode, brokerCurrency, stratBotUnit.short);
     const activeBasketTarget =
       stratBotRules.basketTpTarget && stratBotRules.basketTpTarget > 0
         ? stratBotRules.basketTpTarget
@@ -4523,8 +4571,8 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                 description: 'Tahan sinyal & entry jika selisih harga Bid/Ask broker terlalu lebar.',
                 badge: stratBotRules.spreadFilterEnabled
                   ? liveSpreadPips !== null
-                    ? `Live ${liveSpreadPips.toFixed(1)}p`
-                    : `Max ${activeMaxSpreadPips.toFixed(1)}p`
+                    ? `Live ${liveSpreadPips.toFixed(1)}${stratBotUnit.short}`
+                    : `Max ${activeMaxSpreadPips.toFixed(1)}${stratBotUnit.short}`
                   : undefined,
                 badgeTone:
                   liveSpreadPips !== null
@@ -4568,7 +4616,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                               : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
                           }`}
                         >
-                          {presetSpread.toFixed(1)}p
+                          {presetSpread.toFixed(1)}{stratBotUnit.short}
                         </button>
                       );
                     })}
@@ -4632,7 +4680,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         </button>
                       ) : (
                         <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                          pips
+                          {stratBotUnit.lower}
                         </span>
                       )}
                     </div>
@@ -4649,7 +4697,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                 description:
                   'Tutup semua posisi BUY & SELL robot sekaligus saat akumulasi profit mencapai target.',
                 badge: stratBotRules.basketTpEnabled
-                  ? `Target ${formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency)}`
+                  ? `Target ${formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency, stratBotUnit.short)}`
                   : undefined,
                 badgeTone: stratBotRules.basketTpEnabled
                   ? basketEval.orderCount > 0 && basketEval.currentValue >= 0
@@ -4673,7 +4721,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                     {(
                       [
                         { id: 'currency' as BasketTakeProfitMode, label: brokerCurrency },
-                        { id: 'pips' as BasketTakeProfitMode, label: 'Pips' },
+                        { id: 'pips' as BasketTakeProfitMode, label: stratBotUnit.title },
                         { id: 'percent' as BasketTakeProfitMode, label: '% Saldo' },
                       ]
                     ).map((m) => (
@@ -4736,7 +4784,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         {basketMode === 'currency'
                           ? `Sesuai mata uang akun broker (${brokerCurrency}).`
                           : basketMode === 'pips'
-                            ? 'Total akumulasi pips semua pair terbuka.'
+                            ? `Total akumulasi ${stratBotUnit.lower} semua pair terbuka.`
                             : brokerBalance > 0
                               ? `Setara ${formatBasketValue('currency', (brokerBalance * activeBasketTarget) / 100, brokerCurrency)} dari saldo.`
                               : 'Dihitung dari persentase saldo broker.'}
@@ -4777,7 +4825,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         className="w-full h-9 pl-2.5 pr-11 rounded-lg fintech-input text-[11px] font-mono-num font-bold tabular-nums outline-none text-[#1e222d] dark:text-[#e5e5e5] placeholder:text-[#737373] focus:border-[#ea580c] select-text"
                       />
                       <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                        {basketMode === 'pips' ? 'pips' : basketMode === 'percent' ? '%' : brokerCurrency}
+                        {basketMode === 'pips' ? stratBotUnit.lower : basketMode === 'percent' ? '%' : brokerCurrency}
                       </span>
                     </div>
                   </div>
@@ -4830,7 +4878,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
               INDIKATOR &amp; STRATEGI
             </span>
             <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] block leading-snug mt-0.5">
-              Urutan pips tertinggi · Ketuk kartu untuk Pair, SL/TP &amp; TF
+              Urutan perolehan tertinggi · Ketuk kartu untuk Pair, SL/TP &amp; TF
             </span>
           </div>
 
@@ -4849,6 +4897,13 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             const isEnabled = cfg[key].enabled;
             const cardStats = indicatorCardStatsMap[key];
             const stratSym = resolveStrategySymbol(key, cfg);
+            const stratCardUnit = getUnitDisplayLabels(
+              getBrokerUnitInfo({
+                symbol: stratSym.code,
+                decimals: stratSym.decimals,
+                category: stratSym.category,
+              }).pipLabel
+            );
             const stratSlTp = getStrategySlTpConfig(
               cfg,
               key,
@@ -4858,13 +4913,13 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             const slShort = !stratSlTp.slEnabled
               ? 'SL Off'
               : stratSlTp.slPips && stratSlTp.slPips > 0
-                ? `SL ${stratSlTp.slPips}p`
+                ? `SL ${stratSlTp.slPips}${stratCardUnit.short}`
                 : 'SL Auto';
             const beShort =
               stratSlTp.beEnabled === false
                 ? 'BE Off'
                 : stratSlTp.beTriggerMode === 'pips'
-                  ? `BE +${stratSlTp.beTriggerPips ?? 25}p`
+                  ? `BE +${stratSlTp.beTriggerPips ?? 25}${stratCardUnit.short}`
                   : stratSlTp.beTriggerMode === 'tp_pct'
                     ? `BE ${stratSlTp.beTriggerPct ?? 20}%`
                     : 'BE Auto';
@@ -4889,14 +4944,15 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
               stratBotRules.hmrFilterEnabled ? 'HMR' : null,
               stratBotRules.spreadFilterEnabled
                 ? stratBotRules.maxSpreadPips
-                  ? `Spread ≤${stratBotRules.maxSpreadPips}p`
+                  ? `Spread ≤${stratBotRules.maxSpreadPips}${stratCardUnit.short}`
                   : 'Spread'
                 : null,
               stratBotRules.basketTpEnabled
                 ? `Basket ${formatBasketTargetLabel(
                     stratBotRules.basketTpMode,
                     stratBotRules.basketTpTarget,
-                    mtSummary?.currency || 'USD'
+                    mtSummary?.currency || 'USD',
+                    stratCardUnit.short
                   )}`
                 : null,
             ].filter(Boolean);
@@ -5029,11 +5085,11 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                             : 'text-[#525252] dark:text-[#e5e5e5]'
                         }`}
                       >
-                        {hasStats ? `${formatSignedPips(netPips, 1)}p` : '0p'}
+                        {hasStats ? `${formatSignedPips(netPips, 1)}${stratCardUnit.short}` : `0${stratCardUnit.short}`}
                       </span>
                       {hasStats && (
                         <span className="text-[10px] font-mono-num font-bold tabular-nums text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
-                          Exp {formatSignedPips(expectancyPips, 1)}p
+                          Exp {formatSignedPips(expectancyPips, 1)}{stratCardUnit.short}
                         </span>
                       )}
                     </div>
@@ -5105,7 +5161,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       Max DD
                     </span>
                     <span className="text-[11.5px] font-mono-num font-extrabold tabular-nums text-[#e11d48] dark:text-[#fb7185] block mt-1.5 leading-none whitespace-nowrap">
-                      {hasStats ? `-${formatIndoNumber(maxDrawdownPips, 0)}p` : '--'}
+                      {hasStats ? `-${formatIndoNumber(maxDrawdownPips, 0)}${stratCardUnit.short}` : '--'}
                     </span>
                   </div>
                 </div>
@@ -5687,7 +5743,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                     · {item.botRules.hmrFilterEnabled ? 'HMR Guard' : 'HMR Off'} ·{' '}
                     {item.botRules.spreadFilterEnabled
                       ? item.botRules.maxSpreadPips
-                        ? `Spread ≤${item.botRules.maxSpreadPips}p`
+                        ? `Spread ≤${item.botRules.maxSpreadPips}${item.unitShort}`
                         : 'Spread Auto'
                       : 'Spread Off'}
                   </div>
@@ -6453,6 +6509,13 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     const detailMtMatch = getSignalBotOrderMatch(sig);
     const detailMetrics = resolveBrokerSignalDisplayMetrics(sig, detailMtMatch);
     const dDec = detailMetrics.decimals;
+    const dUnit = getUnitDisplayLabels(
+      getBrokerUnitInfo({
+        symbol: detailMetrics.brokerSymbol || sig.symbolCode,
+        decimals: dDec,
+        referencePrice: detailMetrics.entryPrice,
+      }).pipLabel
+    );
 
     return (
       <div
@@ -6477,12 +6540,12 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                 <span className="text-[8.5px] opacity-80">
                   ({detailMetrics.beTriggered && typeof detailMetrics.beLockPrice === 'number'
                     ? (detailMetrics.beOffsetPips ?? 0) > 0
-                      ? `+${formatIndoNumber(detailMetrics.beOffsetPips ?? 0, 1)}p`
+                      ? `+${formatIndoNumber(detailMetrics.beOffsetPips ?? 0, 1)}${dUnit.short}`
                       : 'Entry'
                     : !detailMetrics.slEnabled
                       ? 'OFF'
                       : sig.customSlPips
-                        ? `${formatIndoNumber(sig.customSlPips, 1)}p`
+                        ? `${formatIndoNumber(sig.customSlPips, 1)}${dUnit.short}`
                         : 'Auto'})
                 </span>
               </div>
@@ -6509,7 +6572,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
               <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 <span>TP1</span>
                 <span className="text-[8.5px] opacity-80">
-                  {sig.tp1Enabled === false ? 'OFF' : sig.customTp1Pips ? `${formatIndoNumber(sig.customTp1Pips, 1)}p` : '1:1'}
+                  {sig.tp1Enabled === false ? 'OFF' : sig.customTp1Pips ? `${formatIndoNumber(sig.customTp1Pips, 1)}${dUnit.short}` : '1:1'}
                 </span>
               </div>
               <div
@@ -6527,7 +6590,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
               <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 <span>TP2</span>
                 <span className="text-[8.5px] opacity-80">
-                  {sig.tp2Enabled === false ? 'OFF' : sig.customTp2Pips ? `${formatIndoNumber(sig.customTp2Pips, 1)}p` : '1:2'}
+                  {sig.tp2Enabled === false ? 'OFF' : sig.customTp2Pips ? `${formatIndoNumber(sig.customTp2Pips, 1)}${dUnit.short}` : '1:2'}
                 </span>
               </div>
               <div
@@ -6545,7 +6608,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
               <div className="h-3.5 flex items-center justify-center gap-1 text-[9.5px] leading-none text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wide">
                 <span>TP3</span>
                 <span className="text-[8.5px] opacity-80">
-                  {sig.tp3Enabled === false ? 'OFF' : sig.customTp3Pips ? `${formatIndoNumber(sig.customTp3Pips, 1)}p` : '1:3'}
+                  {sig.tp3Enabled === false ? 'OFF' : sig.customTp3Pips ? `${formatIndoNumber(sig.customTp3Pips, 1)}${dUnit.short}` : '1:3'}
                 </span>
               </div>
               <div
@@ -7534,7 +7597,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                               : 'fintech-badge-red'
                           }`}
                         >
-                          {formatSignedPips(heroLiveData.displayPips, 1)} PIPS
+                          {formatSignedPips(heroLiveData.displayPips, 1)} {heroLiveData.unitLabels.upper}
                         </span>
                       </div>
                     </div>
@@ -7611,7 +7674,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                           }`}
                         >
                           {heroLiveData.primaryTpActive
-                            ? `+${formatIndoNumber(heroLiveData.tp1Pips, 1)} pips`
+                            ? `+${formatIndoNumber(heroLiveData.tp1Pips, 1)} ${heroLiveData.unitLabels.lower}`
                             : 'Nonaktif'}
                         </div>
                       </div>
@@ -7648,10 +7711,10 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         >
                           {heroLiveData.effectiveBeTriggered && typeof heroLiveData.effectiveBeLockPrice === 'number'
                             ? (heroLiveData.effectiveBeOffsetPips ?? 0) > 0
-                              ? `+${formatIndoNumber(heroLiveData.effectiveBeOffsetPips ?? 0, 1)}p Lock`
+                              ? `+${formatIndoNumber(heroLiveData.effectiveBeOffsetPips ?? 0, 1)}${heroLiveData.unitLabels.short} Lock`
                               : 'BE Entry'
                             : heroLiveData.slEnabled
-                              ? `-${formatIndoNumber(heroLiveData.slPips, 1)} pips`
+                              ? `-${formatIndoNumber(heroLiveData.slPips, 1)} ${heroLiveData.unitLabels.lower}`
                               : 'Nonaktif'}
                         </div>
                       </div>
@@ -7979,7 +8042,19 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                             : 'text-[#e11d48] dark:text-[#fb7185]'
                         }`}
                       >
-                        {todayStats.total} ({formatSignedPips(todayStats.netPips, 0)} pips)
+                        {todayStats.total} ({formatSignedPips(todayStats.netPips, 0)}{' '}
+                        {selectedTargetSymbols.length > 0 &&
+                        selectedTargetSymbols.every(
+                          (s) =>
+                            getBrokerUnitInfo({
+                              symbol: s.code,
+                              decimals: s.decimals,
+                              category: s.category,
+                            }).pipLabel === 'pts'
+                        )
+                          ? 'pts'
+                          : 'pips'}
+                        )
                       </span>
                     )}
 
@@ -8074,6 +8149,19 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                 outcomeFilter={historyOutcomeFilter}
                 onChangeOutcomeFilter={setHistoryOutcomeFilter}
                 onOpenSignalOnChart={onOpenSignalOnChart}
+                unitLabel={
+                  selectedTargetSymbols.length > 0 &&
+                  selectedTargetSymbols.every(
+                    (s) =>
+                      getBrokerUnitInfo({
+                        symbol: s.code,
+                        decimals: s.decimals,
+                        category: s.category,
+                      }).pipLabel === 'pts'
+                  )
+                    ? 'pts'
+                    : undefined
+                }
               />
 
               {/* RIWAYAT ROBOT List */}

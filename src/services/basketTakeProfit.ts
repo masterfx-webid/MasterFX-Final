@@ -36,14 +36,15 @@ export function getBasketCurrencyLabel(currency?: string | null): string {
 
 export function getBasketPresetsForMode(
   mode: BasketTakeProfitMode,
-  currency?: string | null
+  currency?: string | null,
+  unitShort: 'p' | 'pt' = 'p'
 ): Array<{ label: string; value: number }> {
   if (mode === 'pips') {
     return [
-      { label: '10p', value: 10 },
-      { label: '20p', value: 20 },
-      { label: '30p', value: 30 },
-      { label: '50p', value: 50 },
+      { label: `10${unitShort}`, value: 10 },
+      { label: `20${unitShort}`, value: 20 },
+      { label: `30${unitShort}`, value: 30 },
+      { label: `50${unitShort}`, value: 50 },
     ];
   }
   if (mode === 'percent') {
@@ -103,14 +104,15 @@ export function getDefaultBasketTarget(
 export function formatBasketTargetLabel(
   mode: BasketTakeProfitMode,
   target: number | null | undefined,
-  currency?: string | null
+  currency?: string | null,
+  unitShort: 'p' | 'pt' = 'p'
 ): string {
   const val =
     typeof target === 'number' && Number.isFinite(target) && target > 0
       ? target
       : getDefaultBasketTarget(mode, currency);
   if (mode === 'pips') {
-    return `${Number(val.toFixed(1))}p`;
+    return `${Number(val.toFixed(1))}${unitShort}`;
   }
   if (mode === 'percent') {
     return `${Number(val.toFixed(2))}%`;
@@ -129,13 +131,14 @@ export function formatBasketValue(
   mode: BasketTakeProfitMode,
   value: number,
   currency?: string | null,
-  signed = false
+  signed = false,
+  unitShort: 'p' | 'pt' = 'p'
 ): string {
   const num = Number.isFinite(value) ? value : 0;
   const sign = signed ? (num > 0 ? '+' : num < 0 ? '-' : '') : num < 0 ? '-' : '';
   const abs = Math.abs(num);
   if (mode === 'pips') {
-    return `${sign}${abs.toFixed(1)}p`;
+    return `${sign}${abs.toFixed(1)}${unitShort}`;
   }
   if (mode === 'percent') {
     return `${sign}${abs.toFixed(2)}%`;

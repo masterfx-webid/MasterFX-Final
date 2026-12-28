@@ -38,6 +38,7 @@ import { formatPrice } from '../utils/formatters';
 import { PairIcon } from './PairIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 import { BacktestOffsetUnitSelect } from './BacktestOffsetUnitSelect';
+import { getBrokerUnitInfo } from '../utils/brokerUnitMath';
 import { BTN_ACTIVE_FINTECH, BTN_BADGE_FINTECH, BTN_PRIMARY_FINTECH, BTN_TAB_ACTIVE_FINTECH } from '../utils/buttonStyles';
 import { MetaTraderIcon } from './MetaTraderIcon';
 import {
@@ -3193,6 +3194,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                               onChange={(unit) => handleUnitChange(unit, true)}
                               isDarkTheme={isDarkTheme}
                               ariaLabel="Satuan batas untung"
+                              pipUnitLabel={getBrokerUnitInfo({ symbol: selectedOrder.symbolCode, decimals: selectedOrder.decimals, referencePrice: selectedOrder.entryPrice }).pipLabel}
                             />
                           </div>
                         </div>
@@ -3207,7 +3209,12 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                                 resolvedModTp,
                                 selectedOrder.side
                               );
-                              return `${formatMoneySigned(money)} | ${pct.toFixed(2)} % | ${pips} pip`;
+                              const unitLbl = getBrokerUnitInfo({
+                                symbol: selectedOrder.symbolCode,
+                                decimals: selectedOrder.decimals,
+                                referencePrice: selectedOrder.entryPrice,
+                              }).pipLabel;
+                              return `${formatMoneySigned(money)} | ${pct.toFixed(2)} % | ${pips} ${unitLbl}`;
                             })()}
                           </div>
                         )}
@@ -3263,6 +3270,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                               onChange={(unit) => handleUnitChange(unit, false)}
                               isDarkTheme={isDarkTheme}
                               ariaLabel="Satuan batas rugi"
+                              pipUnitLabel={getBrokerUnitInfo({ symbol: selectedOrder.symbolCode, decimals: selectedOrder.decimals, referencePrice: selectedOrder.entryPrice }).pipLabel}
                             />
                           </div>
                         </div>
@@ -3277,7 +3285,12 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                                 resolvedModSl,
                                 selectedOrder.side
                               );
-                              return `${formatMoneySigned(money)} | ${pct.toFixed(2)} % | ${pips} pip`;
+                              const unitLbl = getBrokerUnitInfo({
+                                symbol: selectedOrder.symbolCode,
+                                decimals: selectedOrder.decimals,
+                                referencePrice: selectedOrder.entryPrice,
+                              }).pipLabel;
+                              return `${formatMoneySigned(money)} | ${pct.toFixed(2)} % | ${pips} ${unitLbl}`;
                             })()}
                           </div>
                         )}

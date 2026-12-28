@@ -28,6 +28,7 @@ import {
   aggregateCandlesToTimeframe,
   deduplicateCollidingBarsClient,
   isCandlesMatchingGranularity,
+  isWeekendClosedTimestamp,
   isWeekendMarketBreak,
   loadCandlesCache,
   loadCandlesCacheAsync,
@@ -4347,21 +4348,29 @@ class AutoSignalService {
     }, 60_000);
   }
 
+  private static readonly WIB_OFFSET_SEC = 7 * 3600;
+
+  private getWibDayStartEndSec(epochSec: number): { startSec: number; endSec: number; y: number; m: number; d: number } {
+    const shiftedMs = (epochSec + AutoSignalService.WIB_OFFSET_SEC) * 1000;
+    const wib = new Date(shiftedMs);
+    const y = wib.getUTCFullYear();
+    const m = wib.getUTCMonth();
+    const d = wib.getUTCDate();
+    const startSec = Math.floor(Date.UTC(y, m, d, 0, 0, 0, 0) / 1000) - AutoSignalService.WIB_OFFSET_SEC;
+    const endSec = Math.floor(Date.UTC(y, m, d, 23, 59, 59, 999) / 1000) - AutoSignalService.WIB_OFFSET_SEC;
+    return { startSec, endSec, y, m, d };
+  }
+
   public filterTodaySignals(
     signals: AutoSignalItem[],
     nowSec: number = Math.floor(Date.now() / 1000)
   ): AutoSignalItem[] {
-    const nowDate = new Date(nowSec * 1000);
-    const startOfDay = new Date(
-      nowDate.getFullYear(),
-      nowDate.getMonth(),
-      nowDate.getDate(),
-      0,
-      0,
-      0
+    const { startSec } = this.getWibDayStartEndSec(nowSec);
+    return signals.filter(
+      (s) =>
+        s.createdAtSec >= startSec &&
+        !isWeekendClosedTimestamp(s.confirmCandleTime || s.createdAtSec, s.symbolCode)
     );
-    const cutoffSec = Math.floor(startOfDay.getTime() / 1000);
-    return signals.filter((s) => s.createdAtSec >= cutoffSec);
   }
 
   public getPeriodBoundsSec(
@@ -4370,64 +4379,78 @@ class AutoSignalService {
     customEndDate?: string,
     nowSec: number = Math.floor(Date.now() / 1000)
   ): { startSec: number; endSec: number } {
-    const nowDate = new Date(nowSec * 1000);
-    const startOfToday = new Date(
-      nowDate.getFullYear(),
-      nowDate.getMonth(),
-      nowDate.getDate(),
-      0,
-      0,
-      0,
-      0
-    );
-    const endOfToday = new Date(
-      nowDate.getFullYear(),
-      nowDate.getMonth(),
-      nowDate.getDate(),
-      23,
-      59,
-      59,
-      999
-    );
+    const today = this.getWibDayStartEndSec(nowSec);
 
     if (mode === 'weekly') {
-      const startOfWeek = new Date(startOfToday);
-      startOfWeek.setDate(startOfWeek.getDate() - 6);
+      const startSec =
+        Math.floor(Date.UTC(today.y, today.m, today.d - 6, 0, 0, 0, 0) / 1000) -
+        AutoSignalService.WIB_OFFSET_SEC;
       return {
-        startSec: Math.floor(startOfWeek.getTime() / 1000),
-        endSec: Math.floor(endOfToday.getTime() / 1000),
+        startSec,
+        endSec: today.endSec,
       };
     }
 
     if (mode === 'custom' && (customStartDate || customEndDate)) {
-      const parseLocalDate = (raw: string | undefined, endOfDay: boolean): Date | null => {
+      const parseWibDate = (
+        raw: string | undefined,
+        endOfDay: boolean
+      ): { sec: number; y: number; m: number; d: number } | null => {
         if (!raw) return null;
-        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
-        if (!m) return null;
-        const y = Number(m[1]);
-        const mo = Number(m[2]) - 1;
-        const d = Number(m[3]);
-        return endOfDay
-          ? new Date(y, mo, d, 23, 59, 59, 999)
-          : new Date(y, mo, d, 0, 0, 0, 0);
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+        if (!match) return null;
+        const y = Number(match[1]);
+        const m = Number(match[2]) - 1;
+        const d = Number(match[3]);
+        const sec =
+          Math.floor(
+            (endOfDay
+              ? Date.UTC(y, m, d, 23, 59, 59, 999)
+              : Date.UTC(y, m, d, 0, 0, 0, 0)) / 1000
+          ) - AutoSignalService.WIB_OFFSET_SEC;
+        return { sec, y, m, d };
       };
-      let startD = parseLocalDate(customStartDate, false) || new Date(startOfToday);
-      let endD = parseLocalDate(customEndDate, true) || new Date(endOfToday);
-      if (startD.getTime() > endD.getTime()) {
-        const tmpStart = new Date(endD.getFullYear(), endD.getMonth(), endD.getDate(), 0, 0, 0, 0);
-        const tmpEnd = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate(), 23, 59, 59, 999);
-        startD = tmpStart;
-        endD = tmpEnd;
+      let startObj = parseWibDate(customStartDate, false) || {
+        sec: today.startSec,
+        y: today.y,
+        m: today.m,
+        d: today.d,
+      };
+      let endObj = parseWibDate(customEndDate, true) || {
+        sec: today.endSec,
+        y: today.y,
+        m: today.m,
+        d: today.d,
+      };
+      if (startObj.sec > endObj.sec) {
+        const tmpStart = {
+          y: endObj.y,
+          m: endObj.m,
+          d: endObj.d,
+          sec:
+            Math.floor(Date.UTC(endObj.y, endObj.m, endObj.d, 0, 0, 0, 0) / 1000) -
+            AutoSignalService.WIB_OFFSET_SEC,
+        };
+        const tmpEnd = {
+          y: startObj.y,
+          m: startObj.m,
+          d: startObj.d,
+          sec:
+            Math.floor(Date.UTC(startObj.y, startObj.m, startObj.d, 23, 59, 59, 999) / 1000) -
+            AutoSignalService.WIB_OFFSET_SEC,
+        };
+        startObj = tmpStart;
+        endObj = tmpEnd;
       }
       return {
-        startSec: Math.floor(startD.getTime() / 1000),
-        endSec: Math.floor(endD.getTime() / 1000),
+        startSec: startObj.sec,
+        endSec: endObj.sec,
       };
     }
 
     return {
-      startSec: Math.floor(startOfToday.getTime() / 1000),
-      endSec: Math.floor(endOfToday.getTime() / 1000),
+      startSec: today.startSec,
+      endSec: today.endSec,
     };
   }
 
@@ -4444,7 +4467,12 @@ class AutoSignalService {
       customEndDate,
       nowSec
     );
-    return signals.filter((s) => s.createdAtSec >= startSec && s.createdAtSec <= endSec);
+    return signals.filter(
+      (s) =>
+        s.createdAtSec >= startSec &&
+        s.createdAtSec <= endSec &&
+        !isWeekendClosedTimestamp(s.confirmCandleTime || s.createdAtSec, s.symbolCode)
+    );
   }
 
   public getCandleCoverageForSymbols(symbolIds: string[]): CandleCoverageEntry[] {

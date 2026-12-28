@@ -237,6 +237,7 @@ export function evaluateInstitutionalSpread(params: {
       : 0;
   const slRatioPct = slDist > 0 ? Math.round((spreadPrice / slDist) * 1000) / 10 : null;
 
+  const unitLabel = pipInfo.pipLabel;
   // 1. Absolute max spread guard (respecting custom cap or institutional auto cap)
   if (spreadPips > maxAllowedSpreadPips || (params.rules.maxSpreadPips === null && params.wideSpreadFromHmr)) {
     const labelMode = params.rules.maxSpreadPips !== null ? 'batas' : 'batas institusi';
@@ -244,7 +245,7 @@ export function evaluateInstitutionalSpread(params: {
       checked: true,
       blocked: true,
       reasonCode: 'wide_spread',
-      reason: `[Filter Institusi] Spread lebar ${spreadPips.toFixed(1)} pips pada ${params.symbolCode} melebihi ${labelMode} ${maxAllowedSpreadPips.toFixed(1)} pips`,
+      reason: `[Filter Institusi] Spread lebar ${spreadPips.toFixed(1)} ${unitLabel} pada ${params.symbolCode} melebihi ${labelMode} ${maxAllowedSpreadPips.toFixed(1)} ${unitLabel}`,
       spreadPips,
       spreadPrice,
       normalSpreadPips: normalPips,
@@ -260,7 +261,7 @@ export function evaluateInstitutionalSpread(params: {
       checked: true,
       blocked: true,
       reasonCode: 'spread_sl_ratio',
-      reason: `[Filter Institusi] Spread ${spreadPips.toFixed(1)} pips terlalu besar terhadap jarak SL (${slPips.toFixed(1)} pips · ${slRatioPct?.toFixed(0)}%)`,
+      reason: `[Filter Institusi] Spread ${spreadPips.toFixed(1)} ${unitLabel} terlalu besar terhadap jarak SL (${slPips.toFixed(1)} ${unitLabel} · ${slRatioPct?.toFixed(0)}%)`,
       spreadPips,
       spreadPrice,
       normalSpreadPips: normalPips,

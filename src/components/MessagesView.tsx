@@ -3906,7 +3906,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                     ? BTN_ACTIVE_FINTECH
                                     : 'fintech-pill-inactive'
                                 }`}
-                                title="Ubah satuan SL antara Harga dan Pips"
+                                title={`Ubah satuan SL antara Harga dan ${selectedSignalUnitLabel === 'pts' ? 'Point' : 'Pips'}`}
                               >
                                 <span className="normal-case opacity-75 font-semibold mr-0.5">Ganti:</span>
                                 <span className="uppercase">
@@ -3922,7 +3922,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                               placeholder={
                                 signalSlUnit === 'pips'
                                   ? selectedSignalUnitLabel === 'pts'
-                                    ? 'Pts'
+                                    ? 'Point'
                                     : 'Pips'
                                   : 'SL'
                               }
@@ -3946,7 +3946,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                                     ? BTN_ACTIVE_FINTECH
                                     : 'fintech-pill-inactive'
                                 }`}
-                                title="Ubah satuan TP antara Harga dan Pips"
+                                title={`Ubah satuan TP antara Harga dan ${selectedSignalUnitLabel === 'pts' ? 'Point' : 'Pips'}`}
                               >
                                 <span className="normal-case opacity-75 font-semibold mr-0.5">Ganti:</span>
                                 <span className="uppercase">
@@ -3962,7 +3962,7 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
                               placeholder={
                                 signalTpUnit === 'pips'
                                   ? selectedSignalUnitLabel === 'pts'
-                                    ? 'Pts'
+                                    ? 'Point'
                                     : 'Pips'
                                   : 'TP'
                               }

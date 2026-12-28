@@ -12,7 +12,39 @@
  * - Monetary PnL always uses broker `tickSize` & `tickValue` directly.
  */
 
-export const BROKER_SPECS_VERSION = 3;
+export const BROKER_SPECS_VERSION = 4;
+
+export interface UnitDisplayLabels {
+  key: 'pips' | 'pts';
+  lower: 'pips' | 'pts';
+  upper: 'PIPS' | 'PTS';
+  title: 'Pips' | 'Point';
+  short: 'p' | 'pt';
+}
+
+/**
+ * Standardized Indonesian/international display labels for a symbol's distance unit.
+ * - Forex & Metals (XAUUSD, XAGUSD, XPTUSD, XPDUSD): pips
+ * - Crypto, Indices, Stocks, Energies (Oil/Gas): pts (Point)
+ */
+export function getUnitDisplayLabels(pipLabel?: 'pips' | 'pts' | null): UnitDisplayLabels {
+  if (pipLabel === 'pts') {
+    return {
+      key: 'pts',
+      lower: 'pts',
+      upper: 'PTS',
+      title: 'Point',
+      short: 'pt',
+    };
+  }
+  return {
+    key: 'pips',
+    lower: 'pips',
+    upper: 'PIPS',
+    title: 'Pips',
+    short: 'p',
+  };
+}
 
 export interface BrokerSymbolSpecLike {
   symbol?: string;
@@ -208,7 +240,16 @@ export function classifyBrokerUnitAssetClass(
       return 'crypto';
     }
     // Stocks / Equities
-    if (cat === 'stocks' || cat === 'stock' || cat === 'saham' || cat === 'equity' || cat === 'equities') {
+    if (
+      cat === 'stocks' ||
+      cat === 'stock' ||
+      cat === 'saham' ||
+      cat === 'equity' ||
+      cat === 'equities' ||
+      /^(AAPL|TSLA|NVDA|MSFT|GOOG|GOOGL|AMZN|META|NFLX|AMD|INTC|AVGO|ORCL|CRM|ADBE|PYPL|SQ|COIN|PLTR|UBER|SHOP|SNAP|SPOT|ZM|ABNB|DIS|JPM|BAC|WFC|GS|MS|C|V|MA|KO|PEP|MCD|SBUX|NKE|WMT|COST|HD|PG|JNJ|PFE|MRNA|UNH|XOM|CVX|BA|CAT|GE|IBM|BABA|JD|NIO|TSM|ASML|SONY|SAP)$/.test(
+        clean
+      )
+    ) {
       return 'stock';
     }
     // JPY Forex pairs
@@ -272,7 +313,7 @@ function clampPipToBrokerStep(pipSize: number, pointSize: number, tickSize?: num
  * - USOIL / UKOIL (3d / 2d)           -> 0.01
  * - XNGUSD / NGAS (3d / 2d)           -> 0.01
  * - US30 / USTEC / US500 / DE40 (0-2d)-> 1.0    (pts)
- * - BTCUSD / ETHUSD / BNBUSD (2d)     -> 1.0    ($1.00 move = 1 pip)
+ * - BTCUSD / ETHUSD / BNBUSD (2d)     -> 1.0    ($1.00 move = 1 pt)
  * - SOLUSD / LTCUSD / AVAXUSD (2d)    -> 0.1
  * - XRPUSD / ADAUSD / DOGEUSD (4-5d)  -> 0.0001
  * - Stocks (AAPL, TSLA, NVDA, 2d)     -> 0.01   (pts)
@@ -422,7 +463,12 @@ export function getBrokerUnitInfo(spec?: BrokerSymbolSpecLike | null): BrokerUni
   const pointsPerPip = pointSize > 0 ? Math.max(1, Math.round(pipSize / pointSize)) : 1;
   const assetClass = classifyBrokerUnitAssetClass(symbolCode, spec?.category);
   const pipLabel: 'pips' | 'pts' =
-    assetClass === 'index' || assetClass === 'stock' || (pointsPerPip === 1 && digits === 0)
+    assetClass === 'index' ||
+    assetClass === 'stock' ||
+    assetClass === 'crypto' ||
+    assetClass === 'crude_oil' ||
+    assetClass === 'natural_gas' ||
+    (pointsPerPip === 1 && digits === 0)
       ? 'pts'
       : 'pips';
 

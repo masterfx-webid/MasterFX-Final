@@ -420,6 +420,55 @@ export function isWeekendMarketBreak(prevEpochSec: number, nextEpochSec: number)
   return (pDay === 5 || pDay === 6) && (nDay === 0 || nDay === 1);
 }
 
+const WEEKEND_24_7_CRYPTO_RE =
+  /^(BTC|XBT|ETH|SOL|XRP|ADA|DOGE|BNB|LTC|BCH|AVAX|DOT|LINK|MATIC|POL|SHIB|PEPE|UNI|ATOM|NEAR|APT|ARB|OP|SUI|TON|FIL|ETC|ICP|RNDR|RENDER|INJ|TRX|XLM|HBAR|VET|EOS|ALGO|AAVE|MKR|CRV|LDO|FTM|KAVA|SNX|ZRX|BAT|MANA|SAND|AXS|GALA|CHZ|WIF|FLOKI|BONK|SEI|TIA|JUP|PYTH|FET|GRT|PAXG)/;
+
+/**
+ * Checks whether an instrument trades 24/7 (cryptocurrencies).
+ */
+export function is24x7CryptoMarket(symbolCode?: string | null, category?: string | null): boolean {
+  const cat = String(category || '').toLowerCase().trim();
+  if (cat === 'crypto' || cat === 'kripto') return true;
+  const clean = String(symbolCode || '')
+    .toUpperCase()
+    .trim()
+    .replace(/^BQ_BROKER_/i, '')
+    .replace(/^BQ_/i, '')
+    .replace(/^BROKER_/i, '')
+    .replace(/^(FX_IDC|OANDA|BINANCE|FOREX|TVC|FX|CAPITALCOM|PEPPERSTONE|EXNESS|ICMARKETS):/i, '')
+    .replace(/[^A-Z0-9]/g, '');
+  if (!clean) return false;
+  if (clean.startsWith('XAU') || clean.startsWith('XAG') || clean.startsWith('XPT') || clean.startsWith('XPD')) {
+    return false;
+  }
+  return (
+    WEEKEND_24_7_CRYPTO_RE.test(clean) ||
+    (clean.length >= 6 && (clean.endsWith('USDT') || clean.endsWith('USDC') || clean.endsWith('BUSD')))
+  );
+}
+
+/**
+ * Checks whether an epoch timestamp falls inside the standard global weekend market closure
+ * for non-24/7 markets (Forex, Metals like XAUUSD/XAGUSD, Oil, Indices, Stocks):
+ * Friday 22:00 UTC -> Sunday 21:00 UTC (Saturday all day, Sunday before 21:00 UTC / Monday 04:00 WIB).
+ * Crypto (24/7) always returns false.
+ */
+export function isWeekendClosedTimestamp(
+  epochSec: number,
+  symbolCode?: string | null,
+  category?: string | null
+): boolean {
+  if (!Number.isFinite(epochSec) || epochSec <= 0) return false;
+  if (is24x7CryptoMarket(symbolCode, category)) return false;
+  const d = new Date(epochSec * 1000);
+  const utcDay = d.getUTCDay(); // 0=Sun, 5=Fri, 6=Sat
+  const utcHour = d.getUTCHours();
+  if (utcDay === 6) return true; // All Saturday UTC
+  if (utcDay === 5 && utcHour >= 22) return true; // Late Friday after NY close
+  if (utcDay === 0 && utcHour < 21) return true; // Sunday before Sydney/global reopen (21:00 UTC summer / 22:00-23:00 UTC winter)
+  return false;
+}
+
 /**
  * Checks whether the time gap corresponds to a normal scheduled market closure:
  * - Weekend closure (Fri/Sat -> Sun/Mon, >= 36h)

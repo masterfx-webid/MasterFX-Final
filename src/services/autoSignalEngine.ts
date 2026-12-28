@@ -43,7 +43,7 @@ import {
   getBrokerUnitInfo,
   rescalePipsBetweenUnits,
 } from '../utils/brokerUnitMath';
-import { getTimeframeBucket } from '../utils/cache';
+import { getTimeframeBucket, isWeekendClosedTimestamp } from '../utils/cache';
 import {
   evaluateInstitutionalEntryGuard,
   evaluateInstitutionalHmrGuard,
@@ -4218,6 +4218,16 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         });
 
         const candCreatedAtSec = bar.time + tfSec;
+        if (isWeekendClosedTimestamp(bar.time, symbol.code)) {
+          return;
+        }
+        const resolvedSignalPipSize = getPipMultiplier(
+          symbol.code,
+          symbol.decimals,
+          symbol.pipSize,
+          undefined,
+          entryPrice
+        );
         const candId = `autosig_${symbol.code}_${tfSec}_${indKey}_${bar.time}_${side}`;
         if (
           isProtectionBlockingSignal({
@@ -4243,7 +4253,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           symbolCode: symbol.code,
           symbolName: symbol.name,
           decimals: symbol.decimals,
-          pipSize: symbol.pipSize,
+          pipSize: resolvedSignalPipSize,
           timeframeSec: tfSec,
           timeframeLabel,
           side,
@@ -4492,6 +4502,16 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       }
 
       const candCreatedAtSec = bar.time + tfSec;
+      if (isWeekendClosedTimestamp(bar.time, symbol.code)) {
+        return false;
+      }
+      const resolvedGridPipSize = getPipMultiplier(
+        symbol.code,
+        symbol.decimals,
+        symbol.pipSize,
+        undefined,
+        entryPrice
+      );
       const candId = `autosig_${symbol.code}_${tfSec}_grid_${bar.time}_${side}`;
       const {
         slPrice,
@@ -4584,7 +4604,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         symbolCode: symbol.code,
         symbolName: symbol.name,
         decimals: symbol.decimals,
-        pipSize: symbol.pipSize,
+        pipSize: resolvedGridPipSize,
         timeframeSec: tfSec,
         timeframeLabel,
         side,
