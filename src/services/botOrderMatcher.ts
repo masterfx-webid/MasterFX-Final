@@ -500,6 +500,9 @@ export interface BotOpenTradeOwnership {
 export function resolveBotOpenTradeOwnership(params: {
   openTrade: {
     ticket: string | number;
+    positionTicket?: string | number;
+    orderTicket?: string | number;
+    dealTicket?: string | number;
     symbol?: string;
     type?: string;
     side?: string;
@@ -508,15 +511,38 @@ export function resolveBotOpenTradeOwnership(params: {
   };
   records: MtAutoTradeRecord[];
   signalsById?: Map<string, AutoSignalItem>;
+  ticketMappings?: Array<{
+    orderTicket: string;
+    positionTicket: string;
+    signalId?: string;
+    indicatorKey?: AutoSignalIndicatorKey;
+    comment?: string;
+  }>;
   accountNumber?: string | null;
   platform?: MetaTraderPlatform | string | null;
 }): BotOpenTradeOwnership | null {
-  const { openTrade, records, signalsById, accountNumber, platform } = params;
-  const ticketKey = String(openTrade.ticket ?? '').trim();
-  if (!ticketKey) return null;
+  const { openTrade, records, signalsById, ticketMappings, accountNumber, platform } = params;
+  const candidateTickets = new Set<string>(
+    [openTrade.positionTicket, openTrade.ticket, openTrade.orderTicket, openTrade.dealTicket]
+      .map((t) => String(t ?? '').trim())
+      .filter((t) => Boolean(t) && t !== '0')
+  );
+  if (candidateTickets.size === 0) return null;
 
   if (isManualOrderComment(openTrade.comment)) {
     return null;
+  }
+
+  // Expand candidate tickets using persisted orderTicket <-> positionTicket mappings
+  if (Array.isArray(ticketMappings) && ticketMappings.length > 0) {
+    for (const m of ticketMappings) {
+      const pT = String(m.positionTicket || '').trim();
+      const oT = String(m.orderTicket || '').trim();
+      if ((pT && candidateTickets.has(pT)) || (oT && candidateTickets.has(oT))) {
+        if (pT) candidateTickets.add(pT);
+        if (oT) candidateTickets.add(oT);
+      }
+    }
   }
 
   const activeAcc = String(accountNumber || '').trim();
@@ -524,8 +550,11 @@ export function resolveBotOpenTradeOwnership(params: {
 
   let matchedRec: MtAutoTradeRecord | null = null;
   for (const rec of records) {
-    if (rec.ticket === undefined || rec.ticket === null) continue;
-    if (String(rec.ticket).trim() !== ticketKey) continue;
+    const recTickets = [rec.positionTicket, rec.orderTicket, rec.ticket, rec.dealTicket]
+      .map((t) => String(t ?? '').trim())
+      .filter((t) => Boolean(t) && t !== '0');
+    if (recTickets.length === 0 || !recTickets.some((rt) => candidateTickets.has(rt))) continue;
+
     const recAcc = String(rec.accountNumber || '').trim();
     if (activeAcc && recAcc && recAcc !== activeAcc) continue;
     const recPlat = String(rec.platform || '').trim().toLowerCase();
@@ -541,16 +570,32 @@ export function resolveBotOpenTradeOwnership(params: {
     }
   }
 
-  const comment = String(openTrade.comment || matchedRec?.comment || '').trim();
+  let mappedSignalId: string | undefined;
+  let mappedIndicator: AutoSignalIndicatorKey | undefined;
+  let mappedComment: string | undefined;
+  if (Array.isArray(ticketMappings) && ticketMappings.length > 0) {
+    for (const m of ticketMappings) {
+      const pT = String(m.positionTicket || '').trim();
+      const oT = String(m.orderTicket || '').trim();
+      if ((pT && candidateTickets.has(pT)) || (oT && candidateTickets.has(oT))) {
+        mappedSignalId = mappedSignalId || m.signalId;
+        mappedIndicator = mappedIndicator || m.indicatorKey;
+        mappedComment = mappedComment || m.comment;
+      }
+    }
+  }
+
+  const comment = String(openTrade.comment || matchedRec?.comment || mappedComment || '').trim();
   if (isManualOrderComment(comment)) {
     return null;
   }
   const parsedComment = parseBotOrderComment(comment);
-  if (!matchedRec && !parsedComment) {
+  if (!matchedRec && !parsedComment && !mappedIndicator) {
     return null;
   }
 
-  let matchedSig = matchedRec && signalsById ? signalsById.get(matchedRec.signalId) : undefined;
+  const sigLookupId = matchedRec?.signalId || mappedSignalId;
+  let matchedSig = sigLookupId && signalsById ? signalsById.get(sigLookupId) : undefined;
   if (!matchedSig && parsedComment && signalsById) {
     for (const s of signalsById.values()) {
       if (
@@ -566,6 +611,7 @@ export function resolveBotOpenTradeOwnership(params: {
   const indicatorKey =
     matchedSig?.primaryIndicator ||
     matchedRec?.primaryIndicator ||
+    mappedIndicator ||
     parsedComment?.indicatorKey;
   if (!indicatorKey) return null;
 

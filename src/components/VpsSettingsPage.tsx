@@ -34,6 +34,11 @@ import { MetaTraderIcon } from './MetaTraderIcon';
 import { journalService } from '../services/journalService';
 import { vpsAutoTradeService, VpsServiceSnapshot } from '../services/vpsAutoTradeService';
 import { vpsStreamService, VpsStreamMode } from '../services/vpsStreamService';
+import { useUnifiedTradingState } from '../services/unifiedReconciliationClient';
+import {
+  SyncDiagnosticsPanel,
+  UnifiedPositionCategoriesBar,
+} from './SyncDiagnosticsCard';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { VpsTerminalPanel } from './VpsTerminalPanel';
 import { SkeletonBox, SkeletonLine, VpsStatusGridSkeleton, VpsTelemetrySkeleton } from './SkeletonLoader';
@@ -318,6 +323,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
   onOpenMetaTraderConnect,
 }) => {
   const [vpsSnap, setVpsSnap] = useState<VpsServiceSnapshot>(() => vpsAutoTradeService.getSnapshot());
+  const unifiedState = useUnifiedTradingState();
   const [tab, setTab] = useState<VpsTabMode>('ssh');
   const [showTerminal, setShowTerminal] = useState<boolean>(false);
 
@@ -1965,7 +1971,7 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       </span>
                       <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 tabular-nums break-words">
                         {st?.mtBalance !== undefined
-                          ? `Saldo ${st.mtBalance.toLocaleString('id-ID', { maximumFractionDigits: 2 })} ${st.mtCurrency || 'USD'} · Ekuiti ${(st.mtEquity ?? st.mtBalance).toLocaleString('id-ID', { maximumFractionDigits: 2 })} ${st.mtCurrency || 'USD'} · ${st.mtOpenTradesCount} posisi`
+                          ? `Saldo ${st.mtBalance.toLocaleString('id-ID', { maximumFractionDigits: 2 })} ${st.mtCurrency || 'USD'} · Ekuiti ${(st.mtEquity ?? st.mtBalance).toLocaleString('id-ID', { maximumFractionDigits: 2 })} ${st.mtCurrency || 'USD'} · ${unifiedState.reconciliation.categories.brokerTotalCount} posisi (${unifiedState.reconciliation.categories.robotCount} robot · ${unifiedState.reconciliation.categories.manualCount} manual)`
                           : ''}
                         {st?.mtBalance !== undefined && hostInfo?.reverseDns ? ' · ' : ''}
                         {hostInfo?.reverseDns ? `PTR ${hostInfo.reverseDns}` : ''}
@@ -2115,6 +2121,22 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
               </section>
             );
           })()}
+
+          {/* Unified Trade Reconciliation & Sync Diagnostics */}
+          <UnifiedPositionCategoriesBar
+            reconciliation={unifiedState.reconciliation}
+            isSyncing={vpsSnap.isLoadingStatus || vpsSnap.isSyncing}
+            onSyncNow={() => void vpsAutoTradeService.refreshStatus(true)}
+          />
+
+          <SyncDiagnosticsPanel
+            reconciliation={unifiedState.reconciliation}
+            protectionHistory={vpsSnap.status?.protectionHistory}
+            quoteStreamStatus={unifiedState.quoteStreamStatus}
+            vpsWsConnected={unifiedState.vpsWsConnected}
+            defaultExpanded
+            onSyncNow={() => void vpsAutoTradeService.refreshStatus(true)}
+          />
 
           {/* Saved VPS 1-Tap Reconnect */}
           {renderSavedVpsCard()}

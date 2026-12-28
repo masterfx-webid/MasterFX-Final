@@ -1706,7 +1706,22 @@ function resolveTradeComment(item: any): string {
   return firstNonEmpty;
 }
 
-function normalizeTradeItem(item: any, state: 'closed' | 'open', provider: JournalProvider) {
+function pickTicketField(...candidates: unknown[]): string | number | undefined {
+  for (const cand of candidates) {
+    if (cand === undefined || cand === null) continue;
+    const str = String(cand).trim();
+    if (!str || str === '0') continue;
+    return typeof cand === 'number' ? cand : str;
+  }
+  return undefined;
+}
+
+function normalizeTradeItem(
+  item: any,
+  state: 'closed' | 'open',
+  provider: JournalProvider,
+  session?: Pick<JournalSession, 'accountNumber' | 'platform' | 'brokerName' | 'serverName'>
+) {
   const profit = toNum(item.profit ?? item.positionProfit);
   const commission = toNum(item.positionCommission ?? item.commission ?? item.commision) + toNum(item.fee);
   const swap = toNum(item.positionSwap ?? item.swap);
@@ -1748,6 +1763,7 @@ function normalizeTradeItem(item: any, state: 'closed' | 'open', provider: Journ
   if (!symbol) return null;
 
   const openPrice = toNum(item.priceOpen ?? item.openPrice ?? item.positionPriceOpen ?? item.price);
+  const currentPrice = toNum(item.priceCurrent ?? item.currentPrice ?? item.closePrice ?? item.price, 0);
   const closePrice = toNum(item.closePrice ?? item.priceCurrent ?? item.currentPrice ?? item.price);
 
   const openTimeRaw = resolveTradeTimestamp(
@@ -1762,8 +1778,45 @@ function normalizeTradeItem(item: any, state: 'closed' | 'open', provider: Journ
     resolveTradeTimestamp(item.closeTimeUtc, item.closeTime) ||
     (state === 'closed' ? resolveTradeTimestamp(item.timeUtc, item.time) || openTimeRaw : '');
 
+  const firstDealTicket = Array.isArray(item.deals) && item.deals.length > 0
+    ? pickTicketField(item.deals[0]?.ticket, item.deals[0]?.deal, item.deals[0]?.dealTicket)
+    : undefined;
+  const firstOrderTicket = Array.isArray(item.orders) && item.orders.length > 0
+    ? pickTicketField(item.orders[0]?.ticket, item.orders[0]?.order, item.orders[0]?.orderTicket)
+    : undefined;
+
+  const positionTicket = pickTicketField(
+    item.positionTicket,
+    item.positionId,
+    item.ticket,
+    item.id
+  );
+  const orderTicket = pickTicketField(
+    item.orderTicket,
+    item.orderId,
+    item.order,
+    firstOrderTicket,
+    item.ticket
+  );
+  const dealTicket = pickTicketField(
+    item.dealTicket,
+    item.deal,
+    item.dealId,
+    firstDealTicket
+  );
+  const primaryTicket = positionTicket ?? orderTicket ?? dealTicket ?? Math.random().toString();
+  const magicVal = Number(item.magic ?? item.magicNumber);
+
   return {
-    ticket: item.positionTicket ?? item.ticket ?? item.positionId ?? item.id ?? item.orderId ?? Math.random().toString(),
+    ticket: primaryTicket,
+    ...(positionTicket !== undefined ? { positionTicket } : {}),
+    ...(orderTicket !== undefined ? { orderTicket } : {}),
+    ...(dealTicket !== undefined ? { dealTicket } : {}),
+    ...(Number.isFinite(magicVal) && magicVal > 0 ? { magic: magicVal } : {}),
+    ...(currentPrice > 0 ? { currentPrice } : {}),
+    ...(session?.brokerName || session?.serverName ? { broker: session.brokerName || session.serverName } : {}),
+    ...(session?.platform ? { platform: session.platform } : {}),
+    ...(session?.accountNumber ? { accountNumber: session.accountNumber } : {}),
     symbol,
     type: typeStr,
     lots: Math.abs(lots),
@@ -2239,7 +2292,7 @@ async function fetchLiveStateForSession(
   if (openTradesOk && openedRes?.data) {
     const rawList = extractOpenedList(openedRes.data, session.platform, session.provider);
     openTrades = rawList
-      .map((item) => normalizeTradeItem(item, 'open', session.provider))
+      .map((item) => normalizeTradeItem(item, 'open', session.provider, session))
       .filter((t): t is NonNullable<typeof t> => t !== null);
 
     const rawPending = extractPendingList(openedRes.data, session.platform, session.provider);
@@ -2586,7 +2639,7 @@ export async function handleJournalOrders(req: Request, url: URL, env?: Env): Pr
       : [];
 
     const validClosedTrades = historyBundle.rawItems
-      .map((t) => normalizeTradeItem(t, 'closed', session.provider))
+      .map((t) => normalizeTradeItem(t, 'closed', session.provider, session))
       .filter((t): t is NonNullable<typeof t> => t !== null)
       .sort((a, b) => {
         const tA = new Date(a.closeTime || a.openTime || 0).getTime() || 0;
@@ -2595,7 +2648,7 @@ export async function handleJournalOrders(req: Request, url: URL, env?: Env): Pr
       });
 
     const openTrades = rawOpened
-      .map((t) => normalizeTradeItem(t, 'open', session.provider))
+      .map((t) => normalizeTradeItem(t, 'open', session.provider, session))
       .filter((t): t is NonNullable<typeof t> => t !== null);
 
     const pendingOrders = rawPending
@@ -5209,12 +5262,18 @@ export async function handleJournalOrderSend(req: Request, env?: Env): Promise<R
     markSessionTradingConfirmed(session, env);
 
     const d = lastRes.data?.data ?? lastRes.data ?? {};
-    const ticket = d?.ticket ?? d?.order ?? d?.positionTicket ?? d?.orderTicket ?? d?.resultOrder ?? d?.deal ?? d?.id ?? d?.result?.order;
+    const positionTicket = pickTicketField(d?.positionTicket, d?.positionId, d?.position, d?.result?.positionTicket);
+    const orderTicket = pickTicketField(d?.orderTicket, d?.order, d?.orderId, d?.resultOrder, d?.result?.order, d?.ticket);
+    const dealTicket = pickTicketField(d?.dealTicket, d?.deal, d?.dealId, d?.result?.deal);
+    const ticket = positionTicket ?? orderTicket ?? dealTicket ?? d?.ticket ?? d?.id;
     const execPrice = toNum(d?.openPrice ?? d?.price ?? d?.priceOpen ?? d?.resultPrice ?? initialPrice ?? marketPriceHint, 0);
 
     return jsonResponse({
       success: true,
       ticket,
+      ...(positionTicket !== undefined ? { positionTicket } : {}),
+      ...(orderTicket !== undefined ? { orderTicket } : {}),
+      ...(dealTicket !== undefined ? { dealTicket } : {}),
       symbol: usedSymbol,
       price: execPrice > 0 ? execPrice : undefined,
     });
@@ -6124,9 +6183,9 @@ export async function handleJournalOrderCloseAll(req: Request, env?: Env): Promi
 
         const rawList = extractOpenedList(openedRes.data, session.platform, session.provider);
         ticketList = rawList
-          .map((item) => normalizeTradeItem(item, 'open', session.provider))
+          .map((item) => normalizeTradeItem(item, 'open', session.provider, session))
           .filter((t): t is NonNullable<typeof t> => t !== null)
-          .map((t) => String(t.ticket).trim());
+          .map((t) => String(t.positionTicket ?? t.ticket).trim());
       }
 
       if (ticketList.length === 0) {

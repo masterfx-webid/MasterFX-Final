@@ -43,13 +43,15 @@ import {
   resolveSymbolInfoForGuard,
 } from './institutionalRobotGuard';
 import {
-  BasketTradeInput,
+  buildBasketInputsFromReconciledPositions,
   evaluateBasketTakeProfit,
   formatBasketTargetLabel,
   formatBasketValue,
   getBasketCurrencyLabel,
 } from './basketTakeProfit';
-import { calculateBrokerPnlFromTicks, getBrokerUnitInfo } from '../utils/brokerUnitMath';
+import { reconcileBrokerPositions } from './unifiedTradeReconciliation';
+import { ReconciledPosition, TicketMappingRecord } from '../types';
+import { getBrokerUnitInfo } from '../utils/brokerUnitMath';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
 
@@ -110,6 +112,11 @@ class MtAutoTradeService {
   private lastSubscribedOpenSymbolsKey = '';
   private externalAutoExecutorGuard: (() => boolean) | null = null;
   private externalProtectionExecutorGuard: (() => boolean) | null = null;
+  private externalPauseGuard: (() => boolean) | null = null;
+  private externalReconciliationHintsProvider:
+    | (() => { persistedPositions: ReconciledPosition[]; ticketAliases: TicketMappingRecord[] })
+    | null = null;
+  private executedBasketIdempotencyKeys = new Map<string, number>();
   private retryAttemptCounts: Map<string, number> = new Map();
   private guardHoldCooldown: Map<string, number> = new Map();
   private guardNoticeCooldown: Map<string, number> = new Map();
@@ -297,7 +304,24 @@ class MtAutoTradeService {
     this.externalProtectionExecutorGuard = guard;
   }
 
+  public setExternalPauseGuard(guard: (() => boolean) | null) {
+    this.externalPauseGuard = guard;
+  }
+
+  public setExternalReconciliationHintsProvider(
+    provider:
+      | (() => { persistedPositions: ReconciledPosition[]; ticketAliases: TicketMappingRecord[] })
+      | null
+  ) {
+    this.externalReconciliationHintsProvider = provider;
+  }
+
+  private isExecutionPausedExternally(): boolean {
+    return Boolean(this.externalPauseGuard?.());
+  }
+
   private isProtectionDelegatedToExternal(): boolean {
+    if (this.isExecutionPausedExternally()) return true;
     if (this.externalProtectionExecutorGuard) {
       return Boolean(this.externalProtectionExecutorGuard());
     }
@@ -697,9 +721,25 @@ class MtAutoTradeService {
       return;
     }
     const openTrades = journalService.getLatestOpenTrades();
-    const openTicketSet = new Set(openTrades.map((t) => String(t.ticket)));
-    let changed = false;
+    const openTicketSet = new Set<string>();
+    for (const t of openTrades) {
+      if (t.ticket !== undefined && t.ticket !== null) openTicketSet.add(String(t.ticket));
+      if (t.positionTicket !== undefined && t.positionTicket !== null) {
+        openTicketSet.add(String(t.positionTicket));
+      }
+      if (t.orderTicket !== undefined && t.orderTicket !== null) {
+        openTicketSet.add(String(t.orderTicket));
+      }
+    }
+    const hints = this.externalReconciliationHintsProvider?.();
+    for (const alias of hints?.ticketAliases || []) {
+      if (openTicketSet.has(String(alias.positionTicket))) {
+        if (alias.orderTicket) openTicketSet.add(String(alias.orderTicket));
+        if (alias.dealTicket) openTicketSet.add(String(alias.dealTicket));
+      }
+    }
 
+    let changed = false;
     const activeAcc = String(session.accountNumber || '').trim();
     const activePlat = session.platform;
     for (const [sigId, rec] of this.recordsMap.entries()) {
@@ -709,9 +749,11 @@ class MtAutoTradeService {
         String(rec.accountNumber || '').trim() === activeAcc &&
         (!rec.platform || rec.platform === activePlat)
       ) {
-        const ticketKey = String(rec.ticket);
+        const recKeys = [rec.ticket, rec.positionTicket, rec.orderTicket]
+          .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+          .map((v) => String(v));
         // Grace period 8s right after order creation to avoid premature closed marking before broker live poll settles
-        if (!openTicketSet.has(ticketKey) && Date.now() - rec.createdAtMs > 8000) {
+        if (!recKeys.some((k) => openTicketSet.has(k)) && Date.now() - rec.createdAtMs > 8000) {
           const closedAtMs = Date.now();
           this.recordsMap.set(sigId, {
             ...rec,
@@ -2125,119 +2167,86 @@ class MtAutoTradeService {
 
   private async autoCloseOpenOrdersOnBasketTp(
     snap: AutoSignalServiceSnapshot,
-    signalsById: Map<string, AutoSignalItem>
+    _signalsById: Map<string, AutoSignalItem>
   ) {
     if (!this.config.enabled || this.isProtectionDelegatedToExternal()) return;
     const session = journalService.getSession();
     const summary = journalService.getLatestSummary();
-    if (!session) return;
+    if (!session || !journalService.hasVerifiedOpenTrades(session.accountNumber)) return;
     const openTrades = journalService.getLatestOpenTrades();
     if (openTrades.length === 0) return;
 
     const strategyKeys: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
-    const anyEnabled = strategyKeys.some(
+    const activeStrategies = strategyKeys.filter(
       (k) => getStrategyBotRules(snap.indicatorConfig, k, this.config).basketTpEnabled
     );
-    if (!anyEnabled) return;
+    if (activeStrategies.length === 0) return;
 
-    const allRecords = this.getRecordsList();
     const quotes = journalService.getLiveQuotes();
-    const groups = new Map<
-      AutoSignalIndicatorKey,
-      {
-        trades: JournalTrade[];
-        inputs: BasketTradeInput[];
-      }
-    >();
+    const liveQuotes: Record<string, { bid?: number; ask?: number; last?: number }> = {};
+    for (const [sym, q] of Object.entries(quotes)) {
+      if (q) liveQuotes[sym] = { bid: q.bid, ask: q.ask, last: q.last };
+    }
+    const hints = this.externalReconciliationHintsProvider?.();
+    const recon = reconcileBrokerPositions({
+      openTrades,
+      records: this.getRecordsList(),
+      persistedPositions: hints?.persistedPositions,
+      ticketMappings: hints?.ticketAliases,
+      signals: snap.signals,
+      liveQuotes,
+      accountId: session.accountNumber,
+      broker: session.brokerName || session.companyName || '',
+      platform: session.platform,
+      mtConnected: true,
+      vpsConnected: false,
+    });
 
-    for (const openTrade of openTrades) {
-      if (openTrade.ticket === undefined) continue;
-      if (isManualOrderComment(openTrade.comment)) continue;
-      const sideRaw = String(openTrade.type || '').trim().toUpperCase();
-      if (sideRaw !== 'BUY' && sideRaw !== 'SELL') continue;
-      const ownership = this.resolveOpenTradeOwnership(
-        openTrade,
-        allRecords,
-        signalsById,
-        session.accountNumber,
-        session.platform
-      );
-      if (!ownership || ownership.record?.manual === true || isManualOrderComment(ownership.record?.comment)) {
-        continue;
-      }
-      const key = ownership.indicatorKey;
-      const stratBotRules = getStrategyBotRules(snap.indicatorConfig, key, this.config);
-      if (!stratBotRules.basketTpEnabled) continue;
-
-      const sym = String(openTrade.symbol || ownership.record?.brokerSymbol || '').trim();
-      const brokerMeta = this.getBrokerSymbolMeta(sym, ownership.signal?.symbolCode);
-      const q = quotes[sym] || (ownership.signal ? quotes[ownership.signal.symbolCode] : undefined);
-      const bid = q?.bid || brokerMeta?.bid || 0;
-      const ask = q?.ask || brokerMeta?.ask || 0;
-      const closePx = sideRaw === 'BUY' ? bid || ask : ask || bid;
-      let netProfit =
-        typeof openTrade.netProfit === 'number' && Number.isFinite(openTrade.netProfit)
-          ? openTrade.netProfit
-          : typeof openTrade.profit === 'number' && Number.isFinite(openTrade.profit)
-            ? openTrade.profit + (openTrade.commission ?? 0) + (openTrade.swap ?? 0)
-            : undefined;
-      if (
-        netProfit === undefined &&
-        closePx > 0 &&
-        openTrade.openPrice > 0 &&
-        openTrade.lots > 0
-      ) {
-        const tickPnl = calculateBrokerPnlFromTicks({
-          priceDiff: sideRaw === 'BUY' ? closePx - openTrade.openPrice : openTrade.openPrice - closePx,
-          lots: openTrade.lots,
-          spec: brokerMeta,
-        });
-        if (tickPnl !== null && Number.isFinite(tickPnl)) {
-          netProfit = tickPnl + (openTrade.commission ?? 0) + (openTrade.swap ?? 0);
-        }
-      }
-
-      let bucket = groups.get(key);
-      if (!bucket) {
-        bucket = { trades: [], inputs: [] };
-        groups.set(key, bucket);
-      }
-      bucket.trades.push(openTrade);
-      bucket.inputs.push({
-        ticket: openTrade.ticket,
-        symbol: sym || ownership.signal?.symbolCode || '',
-        side: sideRaw,
-        openPrice: openTrade.openPrice,
-        currentClosePrice: closePx > 0 ? closePx : undefined,
-        decimals:
-          typeof brokerMeta?.digits === 'number' && Number.isFinite(brokerMeta.digits)
-            ? brokerMeta.digits
-            : ownership.signal?.decimals,
-        pipSize:
-          typeof brokerMeta?.pipSize === 'number' && Number.isFinite(brokerMeta.pipSize) && brokerMeta.pipSize > 0
-            ? brokerMeta.pipSize
-            : ownership.signal?.pipSize,
-        netProfit,
-      });
+    const openByTicket = new Map<string, JournalTrade>();
+    for (const t of openTrades) {
+      openByTicket.set(String(t.positionTicket ?? t.ticket), t);
+      openByTicket.set(String(t.ticket), t);
     }
 
     const currency = getBasketCurrencyLabel(summary?.currency || 'USD');
     const balance = Number(summary?.balance || 0);
     const nowMs = Date.now();
 
-    for (const [indKey, bucket] of groups.entries()) {
+    for (const indKey of activeStrategies) {
       const cdKey = `${session.accountNumber}::${indKey}`;
-      if (bucket.trades.length === 0 || !this.config.enabled || this.isProtectionDelegatedToExternal()) {
-        if (bucket.trades.length === 0) this.pendingBasketCloseTickets.delete(cdKey);
-        continue;
-      }
+      if (!this.config.enabled || this.isProtectionDelegatedToExternal()) break;
       const stratBotRules = getStrategyBotRules(snap.indicatorConfig, indKey, this.config);
       if (!stratBotRules.basketTpEnabled) {
         this.pendingBasketCloseTickets.delete(cdKey);
         continue;
       }
 
-      const unitShort = bucket.inputs.some(
+      const basketInputs = buildBasketInputsFromReconciledPositions(recon.positions, {
+        indicatorKey: indKey,
+        resolveSymbolSpec: (sym) => {
+          const meta = this.getBrokerSymbolMeta(sym);
+          if (!meta) return undefined;
+          return {
+            decimals: typeof meta.digits === 'number' ? meta.digits : undefined,
+            pipSize: typeof meta.pipSize === 'number' && meta.pipSize > 0 ? meta.pipSize : undefined,
+          };
+        },
+        resolveLiveClosePrice: (sym, side) => {
+          const q = quotes[sym];
+          const meta = this.getBrokerSymbolMeta(sym);
+          const bid = q?.bid || meta?.bid || 0;
+          const ask = q?.ask || meta?.ask || 0;
+          const px = side === 'BUY' ? bid || ask : ask || bid;
+          return px > 0 ? px : undefined;
+        },
+      });
+
+      if (basketInputs.length === 0) {
+        this.pendingBasketCloseTickets.delete(cdKey);
+        continue;
+      }
+
+      const unitShort = basketInputs.some(
         (inp) => getBrokerUnitInfo({ symbol: inp.symbol }).pipLabel === 'pts'
       )
         ? 'pt'
@@ -2245,7 +2254,7 @@ class MtAutoTradeService {
       const evalRes = evaluateBasketTakeProfit({
         mode: stratBotRules.basketTpMode,
         target: stratBotRules.basketTpTarget,
-        trades: bucket.inputs,
+        trades: basketInputs,
         accountBalance: balance,
         currency,
       });
@@ -2256,14 +2265,19 @@ class MtAutoTradeService {
         this.pendingBasketCloseTickets.delete(cdKey);
       }
 
+      const bucketPositions = recon.positions.filter(
+        (p) => p.positionStatus === 'open' && p.ownership === 'robot' && p.indicatorKey === indKey
+      );
       const pendingLatch = this.pendingBasketCloseTickets.get(cdKey);
-      let tradesToClose: JournalTrade[] = [];
+      let ticketsToClose: string[] = [];
       let reasonNote = '';
       let curLabel = '';
 
       if (pendingLatch && pendingLatch.tickets.size > 0) {
-        tradesToClose = bucket.trades.filter((t) => pendingLatch.tickets.has(String(t.ticket)));
-        if (tradesToClose.length === 0) {
+        ticketsToClose = bucketPositions
+          .map((p) => p.positionTicket)
+          .filter((tk) => pendingLatch.tickets.has(tk));
+        if (ticketsToClose.length === 0) {
           this.pendingBasketCloseTickets.delete(cdKey);
           this.basketCloseCooldown.delete(cdKey);
           continue;
@@ -2272,51 +2286,59 @@ class MtAutoTradeService {
         curLabel = pendingLatch.curLabel;
       } else {
         if (!evalRes.reached) continue;
-        tradesToClose = [...bucket.trades];
+        ticketsToClose = bucketPositions.map((p) => p.positionTicket);
         curLabel = formatBasketValue(evalRes.mode, evalRes.currentValue, currency, true, unitShort);
         const tgtLabel = formatBasketTargetLabel(evalRes.mode, evalRes.targetValue, currency, unitShort);
         reasonNote = `Auto Basket TP ${indKey.toUpperCase()} tercapai (${curLabel} / ${tgtLabel}, ${evalRes.orderCount} posisi robot)`;
         this.pendingBasketCloseTickets.set(cdKey, {
-          tickets: new Set(tradesToClose.map((t) => String(t.ticket))),
+          tickets: new Set(ticketsToClose),
           reasonNote,
           curLabel,
         });
       }
 
+      const idempotencyKey = `basket_tp::${session.accountNumber}::${session.platform}::${indKey}::${[...ticketsToClose].sort().join(',')}`;
+      const lastExecutedAt = this.executedBasketIdempotencyKeys.get(idempotencyKey) ?? 0;
+      if (!pendingLatch && nowMs - lastExecutedAt < 20_000) {
+        continue;
+      }
+
       const lastTry = this.basketCloseCooldown.get(cdKey) ?? 0;
       if (nowMs - lastTry < 3_000) continue;
       this.basketCloseCooldown.set(cdKey, nowMs);
+      this.executedBasketIdempotencyKeys.set(idempotencyKey, nowMs);
 
-      const remaining = new Set(tradesToClose.map((t) => String(t.ticket)));
       let closedCount = 0;
-      const allRecordsForOwner = this.getRecordsList();
-      for (const trade of tradesToClose) {
+      for (const tk of ticketsToClose) {
         if (!this.config.enabled || this.isProtectionDelegatedToExternal()) break;
-        const owner = this.resolveOpenTradeOwnership(
-          trade,
-          allRecordsForOwner,
-          signalsById,
-          session.accountNumber,
-          session.platform
-        );
+        const trade = openByTicket.get(tk);
+        if (!trade) continue;
+        const posMeta = bucketPositions.find((p) => p.positionTicket === tk);
         const ok = await this.closeTicketSafely(trade.ticket, reasonNote, {
           closedReason: 'basket_tp',
-          signalId: owner?.signal?.id || owner?.record?.signalId,
+          signalId: posMeta?.signalId,
         });
-        if (ok) {
-          remaining.delete(String(trade.ticket));
-          closedCount += 1;
-        }
+        if (ok) closedCount += 1;
       }
-      if (remaining.size === 0) {
+
+      // Verify closure directly against MT5 live positions before clearing latch
+      await journalService.fetchLiveState(true).catch(() => {});
+      const postOpenSet = new Set<string>();
+      for (const t of journalService.getLatestOpenTrades()) {
+        postOpenSet.add(String(t.positionTicket ?? t.ticket));
+        postOpenSet.add(String(t.ticket));
+      }
+      const stillOpen = new Set(ticketsToClose.filter((tk) => postOpenSet.has(tk)));
+
+      if (stillOpen.size === 0) {
         this.pendingBasketCloseTickets.delete(cdKey);
         this.basketCloseCooldown.delete(cdKey);
       } else {
-        this.pendingBasketCloseTickets.set(cdKey, { tickets: remaining, reasonNote, curLabel });
+        this.pendingBasketCloseTickets.set(cdKey, { tickets: stillOpen, reasonNote, curLabel });
       }
-      if (closedCount > 0) {
+      if (closedCount > 0 && stillOpen.size === 0) {
         this.emitNotification(
-          `Basket TP ${indKey.toUpperCase()} tercapai (${curLabel}) — ${closedCount} posisi robot ditutup`,
+          `Basket TP ${indKey.toUpperCase()} tercapai (${curLabel}) — ${closedCount} posisi robot ditutup & terverifikasi MT5`,
           'profit'
         );
       }
@@ -2331,6 +2353,9 @@ class MtAutoTradeService {
     this.isEvaluating = true;
 
     try {
+      if (this.isExecutionPausedExternally()) {
+        return;
+      }
       const snap = this.latestSignalsSnapshot || autoSignalService.getSnapshot();
       const session = journalService.getSession();
       const summary = journalService.getLatestSummary();

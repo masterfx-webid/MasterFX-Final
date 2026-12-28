@@ -68,15 +68,13 @@ import {
 } from '../utils/brokerUnitMath';
 import {
   isBrokerTradeConsistentWithSignal,
-  isManualOrderComment,
   isRecordScopedToSignalAndAccount,
   matchesBotOrderComment,
   parseBotOrderComment,
-  resolveBotOpenTradeOwnership,
 } from '../services/botOrderMatcher';
 import { getInstitutionalSpreadBaseline } from '../services/institutionalRobotGuard';
 import {
-  BasketTradeInput,
+  buildBasketInputsFromReconciledPositions,
   evaluateBasketTakeProfit,
   formatBasketTargetLabel,
   formatBasketValue,
@@ -84,6 +82,11 @@ import {
   getBasketPresetsForMode,
   getDefaultBasketTarget,
 } from '../services/basketTakeProfit';
+import { useUnifiedTradingState } from '../services/unifiedReconciliationClient';
+import {
+  SyncDiagnosticsPanel,
+  UnifiedPositionCategoriesBar,
+} from './SyncDiagnosticsCard';
 import { marketPriceService, MarketTicker } from '../services/marketPriceService';
 import { idleScheduler } from '../utils/idleScheduler';
 import { BTN_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
@@ -650,6 +653,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   const [vpsSnapshot, setVpsSnapshot] = useState<VpsServiceSnapshot>(() =>
     vpsAutoTradeService.getSnapshot()
   );
+  const unifiedState = useUnifiedTradingState();
   const [mtManualBusyId, setMtManualBusyId] = useState<string | null>(null);
   const [heroTickerPrice, setHeroTickerPrice] = useState<number | null>(null);
   const [mtQuoteTickSeq, setMtQuoteTickSeq] = useState(0);
@@ -1361,6 +1365,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   const isVpsRunningAuto = Boolean(
     vpsSnapshot.profile &&
       mtAutoEnabled &&
+      unifiedState.authority.activeExecutor === 'vps' &&
       (vpsSnapshot.status?.autoTradeEnabled ?? true) &&
       (vpsSnapshot.status?.mtConnected ?? (isMtConnected && !isMtInvestor))
   );
@@ -1459,10 +1464,25 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   const mtOpenTradesByTicket = useMemo(() => {
     const map = new Map<string, JournalTrade>();
     for (const trade of mtOpenTrades) {
-      map.set(String(trade.ticket), trade);
+      for (const rawTicket of [trade.ticket, trade.positionTicket, trade.orderTicket, trade.dealTicket]) {
+        const key = String(rawTicket ?? '').trim();
+        if (key && key !== '0') {
+          map.set(key, trade);
+        }
+      }
+    }
+    for (const alias of unifiedState.reconciliation.ticketAliases || []) {
+      const posTrade = map.get(String(alias.positionTicket || '').trim());
+      if (!posTrade) continue;
+      for (const rawAlias of [alias.orderTicket, alias.dealTicket]) {
+        const key = String(rawAlias ?? '').trim();
+        if (key && key !== '0' && !map.has(key)) {
+          map.set(key, posTrade);
+        }
+      }
     }
     return map;
-  }, [mtOpenTrades]);
+  }, [mtOpenTrades, unifiedState.reconciliation.ticketAliases]);
 
   const mtPendingOrdersByTicket = useMemo(() => {
     const map = new Map<string, JournalPendingOrder>();
@@ -1643,7 +1663,31 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     const matchOptions = { requireExactSymbolMatchWhenNoRec: true };
     let rejectedByBrokerVerification = false;
 
-    // 1. Check open positions on the connected MetaTrader account (verified or optimistic)
+    // 1. Check unified reconciled open positions first, then live MT5 open positions
+    const reconciledRobotPos = unifiedState.reconciliation.positions.find(
+      (p) =>
+        p.positionStatus === 'open' &&
+        p.ownership === 'robot' &&
+        ((p.signalId && p.signalId === sig.id) ||
+          (trustedTicket !== undefined &&
+            [p.positionTicket, p.orderTicket, p.dealTicket].some(
+              (t) => t && String(t).trim() === trustedTicket
+            )))
+    );
+    if (reconciledRobotPos) {
+      return {
+        state: 'active',
+        ticket: reconciledRobotPos.positionTicket,
+        lots: reconciledRobotPos.lot,
+        brokerSymbol: reconciledRobotPos.symbol || rec?.brokerSymbol,
+        netProfit: reconciledRobotPos.netProfit,
+        openPrice: reconciledRobotPos.entryPrice > 0 ? reconciledRobotPos.entryPrice : undefined,
+        stopLoss: reconciledRobotPos.sl ?? rec?.stopLoss ?? undefined,
+        takeProfit: reconciledRobotPos.tp ?? rec?.takeProfit ?? undefined,
+        title: `Order Aktif ${activePlatformLabel} #${activeAccount} · Ticket #${reconciledRobotPos.positionTicket} (${reconciledRobotPos.lot.toFixed(2)} lot)`,
+      };
+    }
+
     const canVerifyOpenTrades =
       isMtOpenTradesVerified ||
       mtOpenTrades.some((t) => String(t.ticket).startsWith('opt_'));
@@ -4385,51 +4429,27 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       stratBotRules.basketTpTarget && stratBotRules.basketTpTarget > 0
         ? stratBotRules.basketTpTarget
         : getDefaultBasketTarget(basketMode, brokerCurrency);
-    const activeAccRef = resolveActiveMtAccountRef();
-    const signalsByIdForBasket = new Map<string, AutoSignalItem>(
-      snapshot.signals.map((item) => [item.id, item])
-    );
-    const basketTradeInputs: BasketTradeInput[] = mtOpenTrades
-      .filter((t) => {
-        if (isManualOrderComment(t.comment)) return false;
-        const sideRaw = String(t.type || '').trim().toUpperCase();
-        if (sideRaw !== 'BUY' && sideRaw !== 'SELL') return false;
-        const ownership = resolveBotOpenTradeOwnership({
-          openTrade: t,
-          records: combinedAutoRecords,
-          signalsById: signalsByIdForBasket,
-          accountNumber: activeAccRef?.accountNumber ?? mtSession?.accountNumber,
-          platform: activeAccRef?.platform ?? mtSession?.platform,
-        });
-        if (!ownership || ownership.record?.manual === true || isManualOrderComment(ownership.record?.comment)) {
-          return false;
-        }
-        return ownership.indicatorKey === indicatorKey;
-      })
-      .map((t) => {
-        const sideRaw = String(t.type || '').trim().toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
-        const q = liveMtQuotes[t.symbol];
-        const symMeta =
-          mtSession && brokerAccountSymbols.length > 0
-            ? findAnySymbol(t.symbol, brokerAccountSymbols)
+    const basketTradeInputs = buildBasketInputsFromReconciledPositions(
+      unifiedState.reconciliation.positions,
+      {
+        indicatorKey,
+        resolveSymbolSpec: (symbol) => {
+          const symMeta =
+            mtSession && brokerAccountSymbols.length > 0
+              ? findAnySymbol(symbol, brokerAccountSymbols)
+              : undefined;
+          return symMeta
+            ? { decimals: symMeta.decimals, pipSize: symMeta.pipSize }
             : undefined;
-        const closePx = sideRaw === 'BUY' ? q?.bid || q?.ask || 0 : q?.ask || q?.bid || 0;
-        return {
-          ticket: t.ticket,
-          symbol: t.symbol,
-          side: sideRaw,
-          openPrice: t.openPrice,
-          currentClosePrice: closePx > 0 ? closePx : undefined,
-          decimals: symMeta?.decimals,
-          pipSize: symMeta?.pipSize,
-          netProfit:
-            typeof t.netProfit === 'number' && Number.isFinite(t.netProfit)
-              ? t.netProfit
-              : typeof t.profit === 'number' && Number.isFinite(t.profit)
-                ? t.profit
-                : undefined,
-        };
-      });
+        },
+        resolveLiveClosePrice: (symbol, side) => {
+          const q = liveMtQuotes[symbol];
+          if (!q) return undefined;
+          const px = side === 'BUY' ? q.bid || q.ask || 0 : q.ask || q.bid || 0;
+          return px > 0 ? px : undefined;
+        },
+      }
+    );
     const basketEval = evaluateBasketTakeProfit({
       mode: basketMode,
       target: activeBasketTarget,
@@ -5006,6 +5026,14 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                         style={{ width: `${basketEval.progressPct}%` }}
                       />
                     </div>
+                    <div className="flex items-center justify-between gap-2 text-[9px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
+                      <span>
+                        MT5: {unifiedState.reconciliation.categories.brokerTotalCount} · Robot: {unifiedState.reconciliation.categories.robotCount} · Manual: {unifiedState.reconciliation.categories.manualCount}
+                      </span>
+                      <span>
+                        {basketEval.totalLots.toFixed(2)} lot{basketEval.hasMixedLots ? ' (bobot vol)' : ''}
+                      </span>
+                    </div>
                   </div>
                 </div>
               )}
@@ -5187,6 +5215,11 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       className="flex items-center gap-2 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      {(unifiedState.reconciliation.perStrategyCounts[key]?.total ?? 0) > 0 && (
+                        <span className="text-[9px] font-mono-num font-bold uppercase px-1.5 py-0.5 rounded-md border fintech-badge-green whitespace-nowrap leading-none">
+                          {unifiedState.reconciliation.perStrategyCounts[key]?.total} Aktif MT5
+                        </span>
+                      )}
                       <span
                         className={`text-[9px] font-mono-num font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border whitespace-nowrap leading-none ${
                           isEnabled
@@ -5367,26 +5400,32 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           </span>
           <span
             className={`px-2 py-0.5 rounded-lg border text-[9.5px] font-mono-num font-bold uppercase tracking-wide ${
-              isVpsRunningAuto
-                ? 'fintech-badge-green'
-                : isMtConnected
-                  ? isMtInvestor
-                    ? 'fintech-badge-red'
-                    : mtAutoEnabled
-                      ? 'fintech-badge-green'
-                      : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
-                  : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
+              unifiedState.authority.activeExecutor === 'paused_disconnected'
+                ? 'fintech-badge-red'
+                : isVpsRunningAuto
+                  ? 'fintech-badge-green'
+                  : isMtConnected
+                    ? isMtInvestor
+                      ? 'fintech-badge-red'
+                      : mtAutoEnabled
+                        ? 'fintech-badge-green'
+                        : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
+                    : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
             }`}
           >
-            {isVpsRunningAuto
-              ? 'VPS 24/7 Aktif'
-              : isMtConnected
-                ? isMtInvestor
-                  ? 'Read-Only'
-                  : mtAutoEnabled
-                    ? 'Bot Aktif'
-                    : 'Nonaktif'
-                : 'Belum Terhubung'}
+            {unifiedState.authority.activeExecutor === 'paused_disconnected'
+              ? 'VPS Terputus'
+              : isVpsRunningAuto
+                ? 'VPS 24/7 Aktif'
+                : isMtConnected
+                  ? isMtInvestor
+                    ? 'Read-Only'
+                    : mtAutoEnabled
+                      ? unifiedState.authority.failoverActive
+                        ? 'Failover Browser'
+                        : 'Bot Aktif'
+                      : 'Nonaktif'
+                  : 'Belum Terhubung'}
           </span>
         </div>
 
@@ -5827,6 +5866,27 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           })()}
         </div>
       </section>
+
+      {/* Unified Trade Reconciliation & Execution Authority */}
+      <UnifiedPositionCategoriesBar
+        reconciliation={unifiedState.reconciliation}
+        isSyncing={vpsSnapshot.isSyncing}
+        onSyncNow={() => {
+          void journalService.fetchLiveState(true);
+          void vpsAutoTradeService.refreshStatus(true);
+        }}
+      />
+
+      <SyncDiagnosticsPanel
+        reconciliation={unifiedState.reconciliation}
+        protectionHistory={vpsSnapshot.status?.protectionHistory}
+        quoteStreamStatus={unifiedState.quoteStreamStatus}
+        vpsWsConnected={unifiedState.vpsWsConnected}
+        onSyncNow={() => {
+          void journalService.fetchLiveState(true);
+          void vpsAutoTradeService.refreshStatus(true);
+        }}
+      />
 
       {/* Card 3: Ringkasan Aturan Per Strategi (Diatur di Setting tiap strategi) */}
       <section
@@ -7680,6 +7740,20 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             </>
           ) : screen === 'main' ? (
             <>
+              {(isMtConnected || isVpsConnected) &&
+                (unifiedState.reconciliation.categories.brokerTotalCount > 0 ||
+                  unifiedState.authority.activeExecutor === 'paused_disconnected') && (
+                  <UnifiedPositionCategoriesBar
+                    compact
+                    reconciliation={unifiedState.reconciliation}
+                    isSyncing={vpsSnapshot.isSyncing}
+                    onSyncNow={() => {
+                      void journalService.fetchLiveState(true);
+                      void vpsAutoTradeService.refreshStatus(true);
+                    }}
+                  />
+                )}
+
               {/* Hero Live Signal Card */}
               {heroSignal && heroLiveData ? (() => {
                 const heroMtMatch = getSignalBotOrderMatch(heroSignal);

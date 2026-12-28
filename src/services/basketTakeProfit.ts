@@ -1,10 +1,11 @@
-import { BasketTakeProfitMode } from '../types';
+import { BasketTakeProfitMode, ReconciledPosition } from '../types';
 import { getPipMultiplier } from './autoSignalEngine';
 
 export interface BasketTradeInput {
   ticket: string | number;
   symbol: string;
   side: 'BUY' | 'SELL';
+  lots?: number;
   openPrice?: number;
   currentClosePrice?: number;
   decimals?: number;
@@ -19,8 +20,13 @@ export interface BasketEvaluationResult {
   orderCount: number;
   buyCount: number;
   sellCount: number;
+  totalLots: number;
+  hasMixedLots: boolean;
   totalNetProfit: number;
+  /** Volume-normalized basket pips (equals raw sum when lots are equal; weighted by lot/avgLot when mixed) */
   totalPips: number;
+  rawTotalPips: number;
+  weightedAvgPips: number;
   currentValue: number;
   targetValue: number;
   effectiveTargetCurrency: number | null;
@@ -154,6 +160,16 @@ export function formatBasketValue(
   return `${sign}${abs.toFixed(2)} ${cur}`;
 }
 
+function inferSensibleDecimals(symbol: string, referencePrice: number): number {
+  const upper = String(symbol || '').toUpperCase();
+  if (/XAU|GOLD|XAG|SILVER|WTI|BRENT|USOIL|UKOIL/.test(upper)) {
+    return referencePrice >= 100 ? 2 : 3;
+  }
+  if (/JPY/.test(upper)) return 3;
+  if (/BTC|ETH|US30|NAS|USTEC|SPX|US500|GER|DE40|UK100/.test(upper)) return 2;
+  return referencePrice >= 50 ? 2 : 5;
+}
+
 export function calculateSignedTradePips(trade: BasketTradeInput): number {
   const openPx = Number(trade.openPrice || 0);
   const closePx = Number(trade.currentClosePrice || 0);
@@ -163,11 +179,58 @@ export function calculateSignedTradePips(trade: BasketTradeInput): number {
   const decimals =
     typeof trade.decimals === 'number' && Number.isFinite(trade.decimals)
       ? Math.max(0, Math.min(10, Math.round(trade.decimals)))
-      : 5;
-  const pipUnit = getPipMultiplier(trade.symbol, decimals, trade.pipSize);
+      : inferSensibleDecimals(trade.symbol, openPx);
+  const pipUnit = getPipMultiplier(trade.symbol, decimals, trade.pipSize, undefined, openPx);
   if (!Number.isFinite(pipUnit) || pipUnit <= 0) return 0;
   const diff = trade.side === 'BUY' ? closePx - openPx : openPx - closePx;
   return diff / pipUnit;
+}
+
+/**
+ * Converts ReconciledPosition entries (strictly robot-owned) into BasketTradeInputs.
+ * Never includes manual or unidentified positions.
+ */
+export function buildBasketInputsFromReconciledPositions(
+  positions: ReconciledPosition[],
+  options?: {
+    indicatorKey?: string;
+    symbolFilter?: string;
+    resolveSymbolSpec?: (symbol: string) => { decimals?: number; pipSize?: number } | undefined;
+    resolveLiveClosePrice?: (symbol: string, side: 'BUY' | 'SELL') => number | undefined;
+  }
+): BasketTradeInput[] {
+  const targetInd = options?.indicatorKey ? String(options.indicatorKey).toLowerCase() : '';
+  const symFilter = options?.symbolFilter ? String(options.symbolFilter).trim().toUpperCase() : '';
+
+  return positions
+    .filter((pos) => {
+      if (pos.positionStatus !== 'open') return false;
+      if (pos.ownership !== 'robot') return false;
+      if (targetInd && String(pos.indicatorKey || '').toLowerCase() !== targetInd) return false;
+      if (symFilter && String(pos.symbol || '').trim().toUpperCase() !== symFilter) return false;
+      return true;
+    })
+    .map((pos) => {
+      const spec = options?.resolveSymbolSpec?.(pos.symbol);
+      const liveQuotePx = options?.resolveLiveClosePrice?.(pos.symbol, pos.direction);
+      const effectiveClose =
+        pos.currentPrice > 0
+          ? pos.currentPrice
+          : liveQuotePx && liveQuotePx > 0
+            ? liveQuotePx
+            : undefined;
+      return {
+        ticket: pos.positionTicket,
+        symbol: pos.symbol,
+        side: pos.direction,
+        lots: pos.lot,
+        openPrice: pos.entryPrice,
+        currentClosePrice: effectiveClose,
+        decimals: spec?.decimals,
+        pipSize: spec?.pipSize,
+        netProfit: pos.netProfit,
+      };
+    });
 }
 
 export function evaluateBasketTakeProfit(params: {
@@ -186,22 +249,56 @@ export function evaluateBasketTakeProfit(params: {
   let buyCount = 0;
   let sellCount = 0;
   let totalNetProfit = 0;
-  let totalPips = 0;
+  let rawTotalPips = 0;
   let missingProfitCount = 0;
+
+  const perTradeMeta: Array<{ rawPips: number; lot: number }> = [];
+  let totalLots = 0;
+  let minLot = Infinity;
+  let maxLot = 0;
 
   for (const t of trades) {
     if (t.side === 'BUY') buyCount += 1;
     else sellCount += 1;
+
     if (typeof t.netProfit === 'number' && Number.isFinite(t.netProfit)) {
       totalNetProfit += t.netProfit;
     } else {
       missingProfitCount += 1;
     }
-    totalPips += calculateSignedTradePips(t);
+
+    const rawPips = calculateSignedTradePips(t);
+    rawTotalPips += rawPips;
+
+    const validLot =
+      typeof t.lots === 'number' && Number.isFinite(t.lots) && t.lots > 0 ? t.lots : 0.01;
+    totalLots += validLot;
+    if (validLot < minLot) minLot = validLot;
+    if (validLot > maxLot) maxLot = validLot;
+    perTradeMeta.push({ rawPips, lot: validLot });
   }
 
+  const hasMixedLots =
+    perTradeMeta.length > 1 && Number.isFinite(minLot) && Math.abs(maxLot - minLot) > 0.0005;
+
+  // Volume-weighted basket pips:
+  // - When all positions have identical lot sizes, weight_i = 1.0 so totalPips === rawTotalPips.
+  // - When lot sizes differ, weight_i = lot_i / avgLot so high-volume positions dominate proportionally.
+  const avgLot = perTradeMeta.length > 0 && totalLots > 0 ? totalLots / perTradeMeta.length : 1;
+  let normalizedTotalPips = 0;
+  let lotWeightedNumerator = 0;
+  for (const item of perTradeMeta) {
+    const weight = avgLot > 0 ? item.lot / avgLot : 1;
+    normalizedTotalPips += item.rawPips * weight;
+    lotWeightedNumerator += item.rawPips * item.lot;
+  }
+
+  const weightedAvgPips =
+    totalLots > 0 ? Number((lotWeightedNumerator / totalLots).toFixed(1)) : 0;
+  const totalPips = Number(normalizedTotalPips.toFixed(1));
+  rawTotalPips = Number(rawTotalPips.toFixed(1));
   totalNetProfit = Number(totalNetProfit.toFixed(2));
-  totalPips = Number(totalPips.toFixed(1));
+  totalLots = Math.round(totalLots * 10000) / 10000;
 
   const bal = Number(accountBalance || 0);
   const allProfitsPresent = trades.length > 0 && missingProfitCount === 0;
@@ -238,8 +335,12 @@ export function evaluateBasketTakeProfit(params: {
     orderCount: trades.length,
     buyCount,
     sellCount,
+    totalLots,
+    hasMixedLots,
     totalNetProfit,
     totalPips,
+    rawTotalPips,
+    weightedAvgPips,
     currentValue,
     targetValue,
     effectiveTargetCurrency,

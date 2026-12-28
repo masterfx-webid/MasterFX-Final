@@ -41,6 +41,8 @@ import { BacktestOffsetUnitSelect } from './BacktestOffsetUnitSelect';
 import { getBrokerUnitInfo } from '../utils/brokerUnitMath';
 import { BTN_ACTIVE_FINTECH, BTN_BADGE_FINTECH, BTN_PRIMARY_FINTECH, BTN_TAB_ACTIVE_FINTECH } from '../utils/buttonStyles';
 import { MetaTraderIcon } from './MetaTraderIcon';
+import { useUnifiedTradingState } from '../services/unifiedReconciliationClient';
+import { UnifiedPositionCategoriesBar } from './SyncDiagnosticsCard';
 import {
   CloseOrderConfirmPayload,
   CloseOrderConfirmSheet,
@@ -266,6 +268,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
   onUpdateSettings,
   closeOnOrderPlaced = false,
 }) => {
+  const unifiedState = useUnifiedTradingState();
   const isMtMode = tradingMode === 'metatrader';
   const isMtConnected = isMtMode && Boolean(journalSession);
   const isMtInvestor: boolean | undefined =
@@ -1246,6 +1249,18 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                     <BacktestPositionListSkeleton count={2} withHeaderBar />
                   ) : (
                     <>
+                  {isMtConnected &&
+                    (account.openPositions.length > 0 ||
+                      unifiedState.reconciliation.categories.brokerTotalCount > 0 ||
+                      unifiedState.authority.activeExecutor === 'paused_disconnected') && (
+                      <UnifiedPositionCategoriesBar
+                        compact
+                        reconciliation={unifiedState.reconciliation}
+                        isSyncing={isMetaTraderBusy}
+                        onSyncNow={() => onSyncMetaTrader?.()}
+                      />
+                    )}
+
                   <div className="flex items-center justify-between gap-2 px-1.5 sm:px-2 py-1 min-w-0">
                     <span className={`text-xs font-semibold shrink-0 whitespace-nowrap ${textMuted}`}>Total P/L</span>
                     <div className="flex items-center justify-end gap-2.5 sm:gap-3 shrink-0 min-w-0">
@@ -1311,6 +1326,14 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                             ? pos.unrealizedPnl
                             : calculatePositionPnl(pos, livePx, accountCurrency);
                         const isBuy = pos.side === 'BUY';
+                        const posTicketKey = String(pos.brokerTicket ?? pos.ticket ?? '').trim();
+                        const reconciledMatch = isMtConnected
+                          ? unifiedState.reconciliation.positions.find((rp) =>
+                              [rp.positionTicket, rp.orderTicket, rp.dealTicket].some(
+                                (t) => t && String(t).trim() === posTicketKey
+                              )
+                            )
+                          : undefined;
 
                         return (
                           <div
@@ -1329,7 +1352,7 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                             <div className="flex items-center gap-2.5 min-w-0">
                               <PairIcon symbol={pos.symbolCode} size="md" variant="dual" />
                               <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="text-xs sm:text-sm font-black tracking-tight">
                                     {formatSymbolCodeDisplay(pos.symbolCode)}
                                   </span>
@@ -1341,6 +1364,23 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
                                   {pos.stopLoss && (
                                     <span className={`text-[9.5px] font-mono-num font-bold px-1.5 py-0.5 rounded-md border ${subtleBg} ${borderCol} text-[#f23645]`}>
                                       SL
+                                    </span>
+                                  )}
+                                  {reconciledMatch && (
+                                    <span
+                                      className={`text-[9px] font-mono-num font-bold uppercase px-1.5 py-0.5 rounded-md border ${
+                                        reconciledMatch.ownership === 'robot'
+                                          ? 'border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
+                                          : reconciledMatch.ownership === 'unidentified'
+                                            ? 'fintech-badge-amber'
+                                            : `${subtleBg} ${borderCol} ${textMuted}`
+                                      }`}
+                                    >
+                                      {reconciledMatch.ownership === 'robot'
+                                        ? `Robot${reconciledMatch.strategyId ? ` · ${reconciledMatch.strategyId.toUpperCase()}` : ''}`
+                                        : reconciledMatch.ownership === 'unidentified'
+                                          ? 'Blm Dikenal'
+                                          : 'Manual'}
                                     </span>
                                   )}
                                 </div>

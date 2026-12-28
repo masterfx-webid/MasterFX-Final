@@ -220,9 +220,14 @@ class JournalService {
   private tempToRealTicketMap: Map<string, string> = new Map();
   private lastSummaryCacheSavedAt: number = 0;
   private lastSummaryCacheKey: string = '';
+  private hasDisconnectedQuoteWs: boolean = false;
 
   public isOrderInFlight(): boolean {
     return this.inFlightOrderCount > 0;
+  }
+
+  public getQuoteStreamStatus(): JournalQuoteStreamStatus {
+    return this.quoteStreamStatus;
   }
 
   private notifyLiveListeners(isTradeCountChanged: boolean): void {
@@ -764,10 +769,13 @@ class JournalService {
         } catch {}
         return;
       }
+      const wasDisconnected = this.hasDisconnectedQuoteWs;
+      this.hasDisconnectedQuoteWs = false;
       this.quoteStreamOpenedAtMs = Date.now();
       this.quoteWsReconnectAttempt = 0;
       this.quoteWsConsecutiveFailures = 0;
       this.quoteStreamStatus = 'connected';
+      this.emitStreamStatus('connected', this.streamLatencyMs);
 
       const auth = this.getEncodedAuthPayload();
       try {
@@ -779,6 +787,10 @@ class JournalService {
           })
         );
       } catch {}
+
+      if (wasDisconnected && this.activeSession) {
+        this.fetchLiveState(true).catch(() => {});
+      }
 
       if (this.quoteWsPingTimer) clearInterval(this.quoteWsPingTimer);
       this.quoteWsPingTimer = setInterval(() => {
@@ -810,6 +822,8 @@ class JournalService {
         clearInterval(this.quoteWsPingTimer);
         this.quoteWsPingTimer = null;
       }
+      this.hasDisconnectedQuoteWs = true;
+      this.emitStreamStatus('disconnected');
       if (this.activeSession?.sessionId && this.quoteSubscribedSymbols.length > 0) {
         this.quoteWsConsecutiveFailures += 1;
         this.scheduleQuoteReconnect();
@@ -1579,10 +1593,14 @@ class JournalService {
       const y = b[i];
       if (
         x.ticket !== y.ticket ||
+        x.positionTicket !== y.positionTicket ||
+        x.orderTicket !== y.orderTicket ||
         x.symbol !== y.symbol ||
         x.type !== y.type ||
         x.lots !== y.lots ||
         x.openPrice !== y.openPrice ||
+        x.currentPrice !== y.currentPrice ||
+        x.closePrice !== y.closePrice ||
         x.stopLoss !== y.stopLoss ||
         x.takeProfit !== y.takeProfit ||
         x.netProfit !== y.netProfit ||
@@ -3255,7 +3273,7 @@ class JournalService {
         typeof data.price === 'number' && data.price > 0
           ? data.price
           : optimisticPx;
-      const realTicket = data.ticket ?? tempKey;
+      const realTicket = data.positionTicket ?? data.ticket ?? data.orderTicket ?? tempKey;
       const realKey = String(realTicket);
 
       if (realKey !== tempKey) {
@@ -3278,6 +3296,9 @@ class JournalService {
           reconciledTrade = {
             ...t,
             ticket: realTicket,
+            ...(data.positionTicket !== undefined ? { positionTicket: data.positionTicket } : {}),
+            ...(data.orderTicket !== undefined ? { orderTicket: data.orderTicket } : {}),
+            ...(data.dealTicket !== undefined ? { dealTicket: data.dealTicket } : {}),
             symbol: execSym,
             openPrice: execPx > 0 ? execPx : t.openPrice,
             closePrice: execPx > 0 ? execPx : t.closePrice,
@@ -3314,6 +3335,9 @@ class JournalService {
       return {
         success: true,
         ticket: data.ticket !== undefined && data.ticket !== null ? data.ticket : undefined,
+        ...(data.positionTicket !== undefined ? { positionTicket: data.positionTicket } : {}),
+        ...(data.orderTicket !== undefined ? { orderTicket: data.orderTicket } : {}),
+        ...(data.dealTicket !== undefined ? { dealTicket: data.dealTicket } : {}),
         price: execPx > 0 ? execPx : data.price,
         symbol: execSym,
       };

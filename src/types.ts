@@ -2418,6 +2418,14 @@ export interface JournalAccountSummary {
 
 export interface JournalTrade {
   ticket: number | string;
+  positionTicket?: number | string;
+  orderTicket?: number | string;
+  dealTicket?: number | string;
+  magic?: number;
+  currentPrice?: number;
+  broker?: string;
+  platform?: MetaTraderPlatform;
+  accountNumber?: string;
   symbol: string;
   type: 'BUY' | 'SELL' | string;
   lots: number;
@@ -2598,6 +2606,9 @@ export interface BrokerHmrStatus {
 export interface JournalOrderActionResult {
   success: boolean;
   ticket?: number | string;
+  positionTicket?: number | string;
+  orderTicket?: number | string;
+  dealTicket?: number | string;
   price?: number;
   symbol?: string;
   error?: string;
@@ -3138,6 +3149,7 @@ export interface MtAutoTradeRecord {
   signalId: string;
   accountNumber?: string;
   platform?: MetaTraderPlatform;
+  broker?: string;
   primaryIndicator?: AutoSignalIndicatorKey;
   indicators?: AutoSignalIndicatorKey[];
   comment?: string;
@@ -3147,6 +3159,9 @@ export interface MtAutoTradeRecord {
   timeframeLabel: string;
   lots: number;
   ticket?: string | number;
+  positionTicket?: string | number;
+  orderTicket?: string | number;
+  dealTicket?: string | number;
   entryPrice: number;
   stopLoss: number | null;
   takeProfit: number | null;
@@ -3155,6 +3170,7 @@ export interface MtAutoTradeRecord {
   createdAtMs: number;
   closedAtMs?: number;
   manual?: boolean;
+  vpsOwnership?: boolean;
 }
 
 export interface VpsOrderIntent {
@@ -3289,7 +3305,145 @@ export interface VpsCacheStats {
   encryptedCredentials: boolean;
 }
 
-export const EXPECTED_VPS_WORKER_BUILD_VERSION = 29;
+export type PositionOwnershipType = 'robot' | 'manual' | 'unidentified';
+
+export type PositionOwnershipSource =
+  | 'position_ticket'
+  | 'order_ticket_alias'
+  | 'ticket_mapping'
+  | 'db_record'
+  | 'order_intent'
+  | 'comment_v2'
+  | 'comment_legacy'
+  | 'heuristic_fill'
+  | 'manual_comment'
+  | 'unmatched';
+
+export interface TicketMappingRecord {
+  accountId: string;
+  platform: MetaTraderPlatform;
+  orderTicket: string;
+  positionTicket: string;
+  dealTicket?: string;
+  signalId?: string;
+  strategyId?: string;
+  indicatorKey?: AutoSignalIndicatorKey;
+  comment?: string;
+  updatedAtMs: number;
+}
+
+export interface ReconciledPosition {
+  positionTicket: string;
+  orderTicket?: string;
+  dealTicket?: string;
+  ticket: string;
+  accountId: string;
+  broker: string;
+  platform: MetaTraderPlatform;
+  symbol: string;
+  direction: 'BUY' | 'SELL';
+  lot: number;
+  entryPrice: number;
+  currentPrice: number;
+  sl: number;
+  tp: number;
+  floatingProfit: number;
+  commission: number;
+  swap: number;
+  netProfit: number;
+  positionStatus: 'open' | 'closed';
+  ownership: PositionOwnershipType;
+  ownershipSource: PositionOwnershipSource;
+  strategyId?: string;
+  indicatorKey?: AutoSignalIndicatorKey;
+  signalId?: string;
+  comment?: string;
+  vpsOwnership: boolean;
+  isDuplicate: boolean;
+  duplicateTickets?: string[];
+  openTime?: string;
+  closeTime?: string;
+  lastSyncAtMs: number;
+}
+
+export type ProtectionExecutorMode = 'vps' | 'browser' | 'paused_disconnected';
+
+export interface ExecutionAuthorityState {
+  activeExecutor: ProtectionExecutorMode;
+  vpsConfigured: boolean;
+  vpsConnected: boolean;
+  browserReadOnly: boolean;
+  failoverActive: boolean;
+  reconciledAfterReconnect: boolean;
+  lockKey: string;
+  lockOwnerId: string | null;
+  fencingToken: number;
+  heartbeatAtMs: number | null;
+  expiresAtMs: number | null;
+  reason: string;
+}
+
+export interface SyncDiagnostics {
+  brokerTotalCount: number;
+  robotCount: number;
+  manualCount: number;
+  unidentifiedCount: number;
+  duplicateCount: number;
+  staleRecordCount: number;
+  unsyncedCount: number;
+  perStrategyCounts: Partial<Record<AutoSignalIndicatorKey, { total: number; buy: number; sell: number; lots: number }>>;
+  discrepancyReasons: string[];
+  lastSyncAtMs: number | null;
+  wsConnected?: boolean;
+  wsLastMessageAtMs?: number | null;
+  mtConnected: boolean;
+  vpsConnected: boolean;
+  activeExecutor: ProtectionExecutorMode;
+  lockOwner: string | null;
+  lockHeartbeatAtMs: number | null;
+  reconciledAfterReconnect: boolean;
+}
+
+export interface ProtectionExecutionHistoryEntry {
+  idempotencyKey: string;
+  accountId: string;
+  protectionType: 'basket_tp' | 'news_close' | 'hmr_close' | 'opposite_close' | 'signal_end' | 'be_lock';
+  strategyKey?: string;
+  symbol?: string;
+  ticketList: string[];
+  status: 'pending' | 'verified_closed' | 'partial' | 'failed';
+  verifiedClosedTickets: string[];
+  failedTickets: string[];
+  totalPips?: number;
+  totalMoney?: number;
+  createdAtMs: number;
+  verifiedAtMs?: number | null;
+  note?: string;
+}
+
+export interface UnifiedReconciliationSnapshot {
+  accountId: string;
+  broker: string;
+  platform: MetaTraderPlatform;
+  positions: ReconciledPosition[];
+  staleRecordSignalIds: string[];
+  ticketAliases: TicketMappingRecord[];
+  categories: {
+    brokerTotalCount: number;
+    robotCount: number;
+    manualCount: number;
+    unidentifiedCount: number;
+    robotBuyCount: number;
+    robotSellCount: number;
+  };
+  perStrategyCounts: Partial<Record<AutoSignalIndicatorKey, { total: number; buy: number; sell: number; lots: number }>>;
+  diagnostics: SyncDiagnostics;
+  authority?: ExecutionAuthorityState;
+  lastSyncAtMs: number;
+  version: number;
+}
+
+export const EXPECTED_VPS_WORKER_BUILD_VERSION = 30;
 
 export interface VpsSyncPayload {
   userId?: string;
@@ -3364,6 +3518,10 @@ export interface VpsWorkerStatus {
   hasPersistedConfig?: boolean;
   persistentFeedSymbols?: string[];
   reconnectBackoffSec?: number | null;
+  reconciliation?: UnifiedReconciliationSnapshot | null;
+  executionAuthority?: ExecutionAuthorityState | null;
+  syncDiagnostics?: SyncDiagnostics | null;
+  protectionExecutions?: ProtectionExecutionHistoryEntry[];
 }
 
 export type NotificationCategory = 'signal' | 'order' | 'news' | 'calendar' | 'community';

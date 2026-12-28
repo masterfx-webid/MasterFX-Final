@@ -11,6 +11,8 @@ import { journalService } from '../services/journalService';
 import { evaluateBrokerHmrStatus } from '../services/brokerHmrService';
 import { getInitialEconomicEvents } from '../services/economicCalendarService';
 import { DEFAULT_SYMBOL, findSymbolById } from '../constants/symbols';
+import { useUnifiedTradingState } from '../services/unifiedReconciliationClient';
+import { UnifiedPositionCategoriesBar } from './SyncDiagnosticsCard';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_BADGE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import {
   BookOpen,
@@ -137,6 +139,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
   brokerHmr: propBrokerHmr,
   onOpenHmrModal,
 }) => {
+  const unifiedState = useUnifiedTradingState();
   const isActiveRef = useRef<boolean>(isActive);
   isActiveRef.current = isActive;
   const hiddenSyncDirtyRef = useRef<boolean>(false);
@@ -2291,6 +2294,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
                   </div>
                 </div>
 
+                <UnifiedPositionCategoriesBar
+                  compact
+                  reconciliation={unifiedState.reconciliation}
+                  isSyncing={isOpenTradesLoading}
+                  onSyncNow={() => void journalService.fetchLiveState(true)}
+                />
+
                 {isOpenTradesLoading ? (
                   <div className="py-2">
                     <JournalTableSkeleton rows={4} />
@@ -2302,6 +2312,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
                         <tr className="border-b border-[#e5e5e5] dark:border-[#2a2e39] text-[10px] font-black uppercase text-[#737373] dark:text-[#8a8a8a] font-mono-num whitespace-nowrap">
                           <th className="py-2 px-2">Tiket</th>
                           <th className="py-2 px-2">Simbol</th>
+                          <th className="py-2 px-2">Sumber</th>
                           <th className="py-2 px-2">Aksi</th>
                           <th className="py-2 px-2 text-right">Lot</th>
                           <th className="py-2 px-2 text-right">Harga Open</th>
@@ -2311,13 +2322,37 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#e5e5e5]/60 dark:divide-[#2a2e39]/60">
-                        {openTrades.map((t, idx) => (
+                        {openTrades.map((t, idx) => {
+                          const ticketKey = String(t.positionTicket ?? t.ticket ?? '').trim();
+                          const recon = unifiedState.reconciliation.positions.find((rp) =>
+                            [rp.positionTicket, rp.orderTicket, rp.dealTicket].some(
+                              (id) => id && String(id).trim() === ticketKey
+                            )
+                          );
+                          return (
                           <tr key={`${t.ticket}-${idx}`} className="hover:bg-[#f0f0f0] dark:hover:bg-[#2a2e39] transition-colors">
                             <td className="py-2.5 px-2 font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                               #{t.ticket}
                             </td>
                             <td className="py-2.5 px-2 font-mono-num font-black uppercase text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                               {t.symbol}
+                            </td>
+                            <td className="py-2.5 px-2 whitespace-nowrap">
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-bold uppercase font-mono-num ${
+                                  recon?.ownership === 'robot'
+                                    ? 'border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
+                                    : recon?.ownership === 'unidentified'
+                                      ? 'fintech-badge-amber'
+                                      : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
+                                }`}
+                              >
+                                {recon?.ownership === 'robot'
+                                  ? `Robot${recon.strategyId ? ` (${recon.strategyId.toUpperCase()})` : ''}`
+                                  : recon?.ownership === 'unidentified'
+                                    ? 'Blm Dikenal'
+                                    : 'Manual'}
+                              </span>
                             </td>
                             <td className="py-2.5 px-2 whitespace-nowrap">
                               <span
@@ -2350,7 +2385,8 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
                               {fmtMoney(t.profit)}
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

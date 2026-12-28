@@ -7,6 +7,7 @@ import {
   type AutoSignalItem,
   type Candle,
   type DEFAULT_SMC_MTF_SETTINGS,
+  type ExecutionAuthorityState,
   type SmcMtfSettings,
   type VpsActiveChartConfig,
   type VpsMtCredentialsPayload,
@@ -256,15 +257,17 @@ export class VpsOrchestrator {
 
     this.autoTrade.on('reconnected', (uid: string) => {
       this.marketData.syncPersistentBrokerSubscriptions();
-      void this.signals
-        .scanUserNow(uid, { notifyAlways: true, configChanged: true })
+      void this.autoTrade
+        .ensureMtSessionConnected(uid, { bypassBackoff: true, forceVerify: true })
+        .then(() => this.signals.scanUserNow(uid, { notifyAlways: true, configChanged: true }))
         .then((scannedSignals) => {
           if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
             void this.autoTrade
               .processSignalsForUser(uid, scannedSignals)
               .then(() => this.autoTrade.tickAllArmedUsers());
           }
-        });
+        })
+        .catch(() => {});
       this.broadcastToUser(uid, {
         type: 'vps:status',
         userId: uid,
@@ -1378,6 +1381,45 @@ export class VpsOrchestrator {
       this.signalConfigHashCache.set(uid, hashEntry);
     }
 
+    const reconciliation = this.autoTrade.getLatestReconciliation(uid);
+    const accId = String(userState.mtCredentials?.accountNumber || '').trim() || uid;
+    const plat: 'mt4' | 'mt5' = userState.mtCredentials?.platform === 'mt4' ? 'mt4' : 'mt5';
+    const lock = this.storage.getExecutionLock(accId, plat, 'auto_protection');
+    const activeBrowserLock = Boolean(
+      lock && lock.ownerKind === 'browser' && lock.expiresAtMs > Date.now()
+    );
+    const activeExecutor: ExecutionAuthorityState['activeExecutor'] = !rt.mtSessionId
+      ? 'paused_disconnected'
+      : activeBrowserLock
+        ? 'browser'
+        : 'vps';
+    const executionAuthority: ExecutionAuthorityState = {
+      activeExecutor,
+      vpsConfigured: true,
+      vpsConnected: Boolean(rt.mtSessionId),
+      browserReadOnly: activeExecutor !== 'browser',
+      failoverActive: activeBrowserLock,
+      reconciledAfterReconnect: rt.reconciledAfterReconnect,
+      lockKey: lock?.lockKey || `${accId}:${plat}:auto_protection`,
+      lockOwnerId: lock?.ownerId || `vps:${uid}`,
+      fencingToken: lock?.fencingToken || 0,
+      heartbeatAtMs: Date.now(),
+      expiresAtMs: lock?.expiresAtMs ?? null,
+      reason: !userState.autoTradeConfig.enabled
+        ? 'Auto-Trade nonaktif (mode baca)'
+        : !rt.mtSessionId
+          ? 'VPS menunggu koneksi MT5 pulih'
+          : !rt.reconciledAfterReconnect
+            ? 'Menjalankan rekonsiliasi posisi pasca-reconnect'
+            : activeBrowserLock
+              ? 'Failover browser manual aktif'
+              : 'VPS 24/7 aktif sebagai eksekutor tunggal',
+    };
+    const protectionExecutions = this.storage.getProtectionExecutions(
+      userState.mtCredentials?.accountNumber || uid,
+      25
+    );
+
     return {
       ok: true,
       service: 'masterfx-autotrade-vps',
@@ -1396,7 +1438,7 @@ export class VpsOrchestrator {
       mtBalance: rt.mtLastSummary?.balance,
       mtEquity: rt.mtLastSummary?.equity,
       mtCurrency: rt.mtLastSummary?.currency,
-      mtOpenTradesCount: rt.mtOpenTrades.length,
+      mtOpenTradesCount: reconciliation.categories.brokerTotalCount,
       scopedSymbolIds: userState.signalScope.symbolIds,
       slTpConfig: userState.slTpConfig,
       indicatorConfig: userState.indicatorConfig,
@@ -1409,6 +1451,10 @@ export class VpsOrchestrator {
       systemTelemetry: collectVpsSystemTelemetry(this.storage),
       records: userState.records.slice(0, 80),
       logs: this.storage.getLogsForUser(uid, 30),
+      reconciliation,
+      executionAuthority,
+      syncDiagnostics: reconciliation.diagnostics,
+      protectionExecutions,
       dataSource: userState.activeChart?.source || 'tradingview',
       vpsProcessRunning: true,
       brokerConnectionStatus: activeMtStatus,
@@ -2081,6 +2127,83 @@ export class VpsOrchestrator {
       const uid = sanitizeVpsUserId(body?.userId || queryUserId);
       this.storage.clearUserRecordsAndLogs(uid);
       return sendJson(200, this.buildPublicStatus(uid));
+    }
+
+    if (urlPath === '/api/vps/execution-authority' && method === 'GET') {
+      const status = this.buildPublicStatus(queryUserId);
+      const userState = this.storage.getUserState(queryUserId);
+      const accId = String(userState.mtCredentials?.accountNumber || '').trim() || queryUserId;
+      const plat: 'mt4' | 'mt5' = userState.mtCredentials?.platform === 'mt4' ? 'mt4' : 'mt5';
+      const lock = this.storage.getExecutionLock(accId, plat, 'auto_protection');
+      return sendJson(200, {
+        ok: true,
+        userId: queryUserId,
+        executionAuthority: status.executionAuthority,
+        lock,
+        reconciliation: status.reconciliation,
+        syncDiagnostics: status.syncDiagnostics,
+        protectionExecutions: status.protectionExecutions || [],
+      });
+    }
+
+    if (urlPath === '/api/vps/execution-authority' && method === 'POST') {
+      const body = await readBody().catch(() => ({}));
+      const uid = sanitizeVpsUserId(body?.userId || queryUserId);
+      const userState = this.storage.getUserState(uid);
+      const accId = String(userState.mtCredentials?.accountNumber || '').trim() || uid;
+      const plat: 'mt4' | 'mt5' = userState.mtCredentials?.platform === 'mt4' ? 'mt4' : 'mt5';
+      const action = String(body?.action || '').trim();
+      const ownerId = String(body?.ownerId || `browser:${uid}`).trim();
+
+      if (action === 'reconcile') {
+        const verified = await this.autoTrade.ensureMtSessionConnected(uid, {
+          bypassBackoff: true,
+          forceVerify: true,
+        });
+        const reconciliation = this.autoTrade.runUnifiedReconciliation(uid, { persist: true });
+        const status = this.buildPublicStatus(uid);
+        this.broadcastToUser(uid, { type: 'vps:status', userId: uid, status });
+        return sendJson(200, {
+          ok: true,
+          verified,
+          reconciliation,
+          executionAuthority: status.executionAuthority,
+        });
+      }
+
+      if (action === 'acquire_failover') {
+        const rt = this.autoTrade.getRuntime(uid);
+        const resLock = this.storage.acquireExecutionLock({
+          accountId: accId,
+          platform: plat,
+          scope: 'auto_protection',
+          ownerKind: 'browser',
+          ownerId,
+          ttlMs: 30_000,
+          reconciledAfterReconnect: rt.reconciledAfterReconnect || true,
+          forceTakeover: true,
+        });
+        const status = this.buildPublicStatus(uid);
+        this.broadcastToUser(uid, { type: 'vps:status', userId: uid, status });
+        return sendJson(200, {
+          ok: resLock.acquired,
+          lock: resLock.lock,
+          executionAuthority: status.executionAuthority,
+        });
+      }
+
+      if (action === 'release_failover') {
+        const released = this.storage.releaseExecutionLock(accId, plat, 'auto_protection', ownerId);
+        const status = this.buildPublicStatus(uid);
+        this.broadcastToUser(uid, { type: 'vps:status', userId: uid, status });
+        return sendJson(200, {
+          ok: true,
+          released,
+          executionAuthority: status.executionAuthority,
+        });
+      }
+
+      return sendJson(400, { ok: false, error: 'Aksi execution-authority tidak dikenal.' });
     }
 
     if (urlPath === '/api/push/vapid-public-key' && method === 'GET') {

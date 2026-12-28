@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import {
+  AutoSignalIndicatorKey,
   AutoSignalIndicatorSettings,
   AutoSignalItem,
   AutoSignalSlTpConfig,
@@ -12,6 +13,7 @@ import {
   DEFAULT_MT_AUTOTRADE_CONFIG,
   DEFAULT_NOTIFICATION_PREFERENCES,
   DEFAULT_SMC_MTF_SETTINGS,
+  MetaTraderPlatform,
   MtAutoTradeConfig,
   MtAutoTradeRecord,
   NotificationCategory,
@@ -21,10 +23,13 @@ import {
   NotificationPreferences,
   NotificationPriority,
   NotificationQueueItem,
+  ProtectionExecutionHistoryEntry,
   PushSubscriptionPublic,
   PushSubscriptionRecord,
+  ReconciledPosition,
   SmcCalculatedOutput,
   SmcMtfSettings,
+  TicketMappingRecord,
   VpsActiveChartConfig,
   VpsMarketSource,
   VpsMtCredentialsPayload,
@@ -345,6 +350,90 @@ function ensureSqliteSchema(db: SqliteDbLike) {
     );
     CREATE INDEX IF NOT EXISTS idx_terminal_audit_user_ts
       ON terminal_audit_logs (user_id, ts DESC);
+    CREATE TABLE IF NOT EXISTS reconciled_positions (
+      user_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      broker TEXT NOT NULL DEFAULT '',
+      platform TEXT NOT NULL,
+      position_ticket TEXT NOT NULL,
+      order_ticket TEXT,
+      deal_ticket TEXT,
+      strategy_id TEXT,
+      indicator_key TEXT,
+      signal_id TEXT,
+      symbol TEXT NOT NULL,
+      direction TEXT NOT NULL,
+      lot REAL NOT NULL,
+      entry_price REAL NOT NULL,
+      current_price REAL NOT NULL DEFAULT 0,
+      sl REAL NOT NULL DEFAULT 0,
+      tp REAL NOT NULL DEFAULT 0,
+      floating_profit REAL NOT NULL DEFAULT 0,
+      commission REAL NOT NULL DEFAULT 0,
+      swap REAL NOT NULL DEFAULT 0,
+      net_profit REAL NOT NULL DEFAULT 0,
+      position_status TEXT NOT NULL,
+      ownership TEXT NOT NULL,
+      ownership_source TEXT NOT NULL,
+      vps_ownership INTEGER NOT NULL DEFAULT 0,
+      comment TEXT NOT NULL DEFAULT '',
+      is_duplicate INTEGER NOT NULL DEFAULT 0,
+      open_time TEXT DEFAULT '',
+      close_time TEXT DEFAULT '',
+      last_sync_at_ms INTEGER NOT NULL,
+      created_at_ms INTEGER NOT NULL,
+      updated_at_ms INTEGER NOT NULL,
+      UNIQUE (user_id, account_id, platform, position_ticket)
+    );
+    CREATE INDEX IF NOT EXISTS idx_reconciled_pos_user_status
+      ON reconciled_positions (user_id, account_id, platform, position_status, updated_at_ms DESC);
+    CREATE TABLE IF NOT EXISTS ticket_mappings (
+      user_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      order_ticket TEXT NOT NULL,
+      position_ticket TEXT NOT NULL,
+      deal_ticket TEXT,
+      signal_id TEXT,
+      strategy_id TEXT,
+      indicator_key TEXT,
+      comment TEXT DEFAULT '',
+      updated_at_ms INTEGER NOT NULL,
+      UNIQUE (user_id, account_id, platform, order_ticket)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ticket_mappings_pos
+      ON ticket_mappings (user_id, account_id, platform, position_ticket);
+    CREATE TABLE IF NOT EXISTS execution_locks (
+      lock_key TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      owner_kind TEXT NOT NULL,
+      owner_id TEXT NOT NULL,
+      heartbeat_at_ms INTEGER NOT NULL,
+      expires_at_ms INTEGER NOT NULL,
+      fencing_token INTEGER NOT NULL DEFAULT 1,
+      reconciled_after_reconnect INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS protection_executions (
+      idempotency_key TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      protection_type TEXT NOT NULL,
+      strategy_key TEXT,
+      symbol TEXT,
+      ticket_list_json TEXT NOT NULL,
+      status TEXT NOT NULL,
+      verified_closed_json TEXT NOT NULL DEFAULT '[]',
+      failed_tickets_json TEXT NOT NULL DEFAULT '[]',
+      total_pips REAL,
+      total_money REAL,
+      note TEXT,
+      created_at_ms INTEGER NOT NULL,
+      verified_at_ms INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_protection_exec_acc_ts
+      ON protection_executions (account_id, created_at_ms DESC);
   `);
 }
 
@@ -869,6 +958,24 @@ export class VpsStorage {
   private notificationSchedulerState = new Map<string, any>();
   private notifFallbackFlushTimer: NodeJS.Timeout | null = null;
   private terminalAuditLogs: VpsTerminalAuditEvent[] = [];
+  private reconciledPositionsMem = new Map<string, ReconciledPosition>();
+  private ticketMappingsMem = new Map<string, TicketMappingRecord>();
+  private executionLocksMem = new Map<
+    string,
+    {
+      lockKey: string;
+      accountId: string;
+      platform: MetaTraderPlatform;
+      scope: string;
+      ownerKind: 'vps' | 'browser';
+      ownerId: string;
+      heartbeatAtMs: number;
+      expiresAtMs: number;
+      fencingToken: number;
+      reconciledAfterReconnect: boolean;
+    }
+  >();
+  private protectionExecutionsMem = new Map<string, ProtectionExecutionHistoryEntry>();
 
   constructor(options?: { stateFilePath?: string; dataDir?: string }) {
     this.stateFilePath = path.resolve(
@@ -1808,6 +1915,148 @@ export class VpsStorage {
       } catch (err: any) {
         console.warn('[VPS-Storage] SQLite terminal_audit_logs read error:', err?.message);
       }
+
+      try {
+        const rpRows = this.db
+          .prepare('SELECT * FROM reconciled_positions ORDER BY updated_at_ms DESC LIMIT 1000')
+          .all();
+        for (const r of rpRows) {
+          try {
+            const uid = sanitizeVpsUserId(r.user_id);
+            const acc = String(r.account_id || '').trim();
+            const plat = (r.platform === 'mt4' ? 'mt4' : 'mt5') as MetaTraderPlatform;
+            const posTicket = String(r.position_ticket || '').trim();
+            if (!posTicket) continue;
+            const memKey = `${uid}|${acc}|${plat}|${posTicket}`;
+            this.reconciledPositionsMem.set(memKey, {
+              positionTicket: posTicket,
+              orderTicket: r.order_ticket ? String(r.order_ticket) : undefined,
+              dealTicket: r.deal_ticket ? String(r.deal_ticket) : undefined,
+              ticket: posTicket,
+              accountId: acc,
+              broker: String(r.broker || ''),
+              platform: plat,
+              symbol: String(r.symbol || ''),
+              direction: r.direction === 'SELL' ? 'SELL' : 'BUY',
+              lot: Number(r.lot) || 0,
+              entryPrice: Number(r.entry_price) || 0,
+              currentPrice: Number(r.current_price) || 0,
+              sl: Number(r.sl) || 0,
+              tp: Number(r.tp) || 0,
+              floatingProfit: Number(r.floating_profit) || 0,
+              commission: Number(r.commission) || 0,
+              swap: Number(r.swap) || 0,
+              netProfit: Number(r.net_profit) || 0,
+              positionStatus: r.position_status === 'closed' ? 'closed' : 'open',
+              ownership:
+                r.ownership === 'manual' || r.ownership === 'unidentified' ? r.ownership : 'robot',
+              ownershipSource: (r.ownership_source || 'db_record') as ReconciledPosition['ownershipSource'],
+              strategyId: r.strategy_id ? String(r.strategy_id) : undefined,
+              indicatorKey:
+                r.indicator_key === 'bbma' || r.indicator_key === 'grid'
+                  ? (r.indicator_key as AutoSignalIndicatorKey)
+                  : undefined,
+              signalId: r.signal_id ? String(r.signal_id) : undefined,
+              comment: String(r.comment || ''),
+              vpsOwnership: Number(r.vps_ownership) === 1,
+              isDuplicate: Number(r.is_duplicate) === 1,
+              openTime: r.open_time ? String(r.open_time) : undefined,
+              closeTime: r.close_time ? String(r.close_time) : undefined,
+              lastSyncAtMs: Number(r.last_sync_at_ms) || Date.now(),
+            });
+          } catch {}
+        }
+      } catch (err: any) {
+        console.warn('[VPS-Storage] SQLite reconciled_positions read error:', err?.message);
+      }
+
+      try {
+        const tmRows = this.db
+          .prepare('SELECT * FROM ticket_mappings ORDER BY updated_at_ms DESC LIMIT 2000')
+          .all();
+        for (const r of tmRows) {
+          try {
+            const uid = sanitizeVpsUserId(r.user_id);
+            const acc = String(r.account_id || '').trim();
+            const plat = (r.platform === 'mt4' ? 'mt4' : 'mt5') as MetaTraderPlatform;
+            const orderTicket = String(r.order_ticket || '').trim();
+            const positionTicket = String(r.position_ticket || '').trim();
+            if (!orderTicket || !positionTicket) continue;
+            const memKey = `${uid}|${acc}|${plat}|${orderTicket}`;
+            this.ticketMappingsMem.set(memKey, {
+              accountId: acc,
+              platform: plat,
+              orderTicket,
+              positionTicket,
+              dealTicket: r.deal_ticket ? String(r.deal_ticket) : undefined,
+              signalId: r.signal_id ? String(r.signal_id) : undefined,
+              strategyId: r.strategy_id ? String(r.strategy_id) : undefined,
+              indicatorKey:
+                r.indicator_key === 'bbma' || r.indicator_key === 'grid'
+                  ? (r.indicator_key as AutoSignalIndicatorKey)
+                  : undefined,
+              comment: r.comment ? String(r.comment) : undefined,
+              updatedAtMs: Number(r.updated_at_ms) || Date.now(),
+            });
+          } catch {}
+        }
+      } catch (err: any) {
+        console.warn('[VPS-Storage] SQLite ticket_mappings read error:', err?.message);
+      }
+
+      try {
+        const lockRows = this.db.prepare('SELECT * FROM execution_locks').all();
+        for (const r of lockRows) {
+          try {
+            const lockKey = String(r.lock_key || '').trim();
+            if (!lockKey) continue;
+            this.executionLocksMem.set(lockKey, {
+              lockKey,
+              accountId: String(r.account_id || ''),
+              platform: (r.platform === 'mt4' ? 'mt4' : 'mt5') as MetaTraderPlatform,
+              scope: String(r.scope || 'auto_protection'),
+              ownerKind: r.owner_kind === 'browser' ? 'browser' : 'vps',
+              ownerId: String(r.owner_id || ''),
+              heartbeatAtMs: Number(r.heartbeat_at_ms) || Date.now(),
+              expiresAtMs: Number(r.expires_at_ms) || Date.now(),
+              fencingToken: Number(r.fencing_token) || 1,
+              reconciledAfterReconnect: Number(r.reconciled_after_reconnect) === 1,
+            });
+          } catch {}
+        }
+      } catch (err: any) {
+        console.warn('[VPS-Storage] SQLite execution_locks read error:', err?.message);
+      }
+
+      try {
+        const peRows = this.db
+          .prepare('SELECT * FROM protection_executions ORDER BY created_at_ms DESC LIMIT 300')
+          .all();
+        for (const r of peRows) {
+          try {
+            const key = String(r.idempotency_key || '').trim();
+            if (!key) continue;
+            this.protectionExecutionsMem.set(key, {
+              idempotencyKey: key,
+              accountId: String(r.account_id || ''),
+              protectionType: (r.protection_type || 'basket_tp') as ProtectionExecutionHistoryEntry['protectionType'],
+              strategyKey: r.strategy_key ? String(r.strategy_key) : undefined,
+              symbol: r.symbol ? String(r.symbol) : undefined,
+              ticketList: JSON.parse(r.ticket_list_json || '[]'),
+              status: (r.status || 'pending') as ProtectionExecutionHistoryEntry['status'],
+              verifiedClosedTickets: JSON.parse(r.verified_closed_json || '[]'),
+              failedTickets: JSON.parse(r.failed_tickets_json || '[]'),
+              totalPips: typeof r.total_pips === 'number' ? r.total_pips : undefined,
+              totalMoney: typeof r.total_money === 'number' ? r.total_money : undefined,
+              note: r.note ? String(r.note) : undefined,
+              createdAtMs: Number(r.created_at_ms) || Date.now(),
+              verifiedAtMs: r.verified_at_ms ? Number(r.verified_at_ms) : null,
+            });
+          } catch {}
+        }
+      } catch (err: any) {
+        console.warn('[VPS-Storage] SQLite protection_executions read error:', err?.message);
+      }
     }
 
     // Hydrate / migrate legacy or SSH-deployed state.json
@@ -2170,13 +2419,14 @@ export class VpsStorage {
   ): PersistedUserState {
     const uid = sanitizeVpsUserId(rawUserId);
     const current = this.getUserState(uid);
-    const next = this.normalizeUserState(uid, updater(current));
+    const draft = updater(current);
     const now = Date.now();
+    const prepared =
+      options?.markUserConfigured !== false
+        ? { ...draft, hasUserConfig: true, configUpdatedAtMs: now }
+        : draft;
+    const next = this.normalizeUserState(uid, prepared);
     next.updatedAtMs = now;
-    if (options?.markUserConfigured !== false) {
-      next.hasUserConfig = true;
-      next.configUpdatedAtMs = now;
-    }
     this.users.set(uid, next);
     this.persistUserToSqlite(next);
     this.scheduleStateJsonFlush();
@@ -4367,6 +4617,419 @@ export class VpsStorage {
     const uid = sanitizeVpsUserId(rawUserId);
     const max = Math.max(1, Math.min(200, limit));
     return this.terminalAuditLogs.filter((l) => l.userId === uid).slice(0, max);
+  }
+
+  // =========================================================================
+  // UNIFIED RECONCILIATION, TICKET MAPPING, DISTRIBUTED LOCKS & PROTECTIONS
+  // =========================================================================
+
+  public upsertTicketMapping(rawUserId: string, mapping: TicketMappingRecord): void {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const acc = String(mapping.accountId || '').trim();
+    const plat: MetaTraderPlatform = mapping.platform === 'mt4' ? 'mt4' : 'mt5';
+    const orderTicket = String(mapping.orderTicket || '').trim();
+    const positionTicket = String(mapping.positionTicket || '').trim();
+    if (!acc || !orderTicket || !positionTicket) return;
+
+    const clean: TicketMappingRecord = {
+      ...mapping,
+      accountId: acc,
+      platform: plat,
+      orderTicket,
+      positionTicket,
+      updatedAtMs: mapping.updatedAtMs || Date.now(),
+    };
+    this.ticketMappingsMem.set(`${uid}|${acc}|${plat}|${orderTicket}`, clean);
+    this.runSqliteWrite('upsertTicketMapping', (db) => {
+      db.prepare(
+        `INSERT INTO ticket_mappings
+         (user_id, account_id, platform, order_ticket, position_ticket, deal_ticket, signal_id, strategy_id, indicator_key, comment, updated_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id, account_id, platform, order_ticket) DO UPDATE SET
+           position_ticket = excluded.position_ticket,
+           deal_ticket = COALESCE(excluded.deal_ticket, ticket_mappings.deal_ticket),
+           signal_id = COALESCE(excluded.signal_id, ticket_mappings.signal_id),
+           strategy_id = COALESCE(excluded.strategy_id, ticket_mappings.strategy_id),
+           indicator_key = COALESCE(excluded.indicator_key, ticket_mappings.indicator_key),
+           comment = CASE WHEN excluded.comment <> '' THEN excluded.comment ELSE ticket_mappings.comment END,
+           updated_at_ms = excluded.updated_at_ms`
+      ).run(
+        uid,
+        acc,
+        plat,
+        orderTicket,
+        positionTicket,
+        clean.dealTicket ?? null,
+        clean.signalId ?? null,
+        clean.strategyId ?? null,
+        clean.indicatorKey ?? null,
+        clean.comment ?? '',
+        clean.updatedAtMs
+      );
+    });
+  }
+
+  public getTicketMappings(
+    rawUserId: string,
+    accountId?: string,
+    platform?: MetaTraderPlatform
+  ): TicketMappingRecord[] {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const prefix = `${uid}|`;
+    const results: TicketMappingRecord[] = [];
+    for (const [k, v] of this.ticketMappingsMem.entries()) {
+      if (!k.startsWith(prefix)) continue;
+      if (accountId && v.accountId !== String(accountId).trim()) continue;
+      if (platform && v.platform !== platform) continue;
+      results.push(v);
+    }
+    return results.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }
+
+  public upsertReconciledPositions(
+    rawUserId: string,
+    accountId: string,
+    platform: MetaTraderPlatform,
+    openPositions: ReconciledPosition[],
+    syncAtMs: number = Date.now()
+  ): { closedCount: number } {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const acc = String(accountId || '').trim();
+    const plat: MetaTraderPlatform = platform === 'mt4' ? 'mt4' : 'mt5';
+    if (!acc) return { closedCount: 0 };
+
+    const activeTicketSet = new Set(
+      openPositions
+        .filter((p) => p.positionStatus === 'open')
+        .map((p) => String(p.positionTicket).trim())
+        .filter(Boolean)
+    );
+
+    let closedCount = 0;
+    const prefix = `${uid}|${acc}|${plat}|`;
+    const newlyClosed: ReconciledPosition[] = [];
+
+    for (const [k, existing] of this.reconciledPositionsMem.entries()) {
+      if (!k.startsWith(prefix)) continue;
+      if (existing.positionStatus === 'open' && !activeTicketSet.has(existing.positionTicket)) {
+        const closedCopy: ReconciledPosition = {
+          ...existing,
+          positionStatus: 'closed',
+          closeTime: existing.closeTime || new Date(syncAtMs).toISOString(),
+          lastSyncAtMs: syncAtMs,
+        };
+        this.reconciledPositionsMem.set(k, closedCopy);
+        newlyClosed.push(closedCopy);
+        closedCount += 1;
+      }
+    }
+
+    for (const pos of openPositions) {
+      const posTicket = String(pos.positionTicket || pos.ticket || '').trim();
+      if (!posTicket) continue;
+      const memKey = `${prefix}${posTicket}`;
+      const clean: ReconciledPosition = {
+        ...pos,
+        positionTicket: posTicket,
+        ticket: posTicket,
+        accountId: acc,
+        platform: plat,
+        lastSyncAtMs: syncAtMs,
+      };
+      this.reconciledPositionsMem.set(memKey, clean);
+      if (clean.orderTicket && clean.orderTicket !== posTicket) {
+        this.upsertTicketMapping(uid, {
+          accountId: acc,
+          platform: plat,
+          orderTicket: clean.orderTicket,
+          positionTicket: posTicket,
+          dealTicket: clean.dealTicket,
+          signalId: clean.signalId,
+          strategyId: clean.strategyId,
+          indicatorKey: clean.indicatorKey,
+          comment: clean.comment,
+          updatedAtMs: syncAtMs,
+        });
+      }
+    }
+
+    this.runSqliteWrite('upsertReconciledPositions', (db) => {
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        const upsertStmt = db.prepare(
+          `INSERT INTO reconciled_positions
+           (user_id, account_id, broker, platform, position_ticket, order_ticket, deal_ticket,
+            strategy_id, indicator_key, signal_id, symbol, direction, lot, entry_price, current_price,
+            sl, tp, floating_profit, commission, swap, net_profit, position_status, ownership,
+            ownership_source, vps_ownership, comment, is_duplicate, open_time, close_time,
+            last_sync_at_ms, created_at_ms, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (user_id, account_id, platform, position_ticket) DO UPDATE SET
+             broker = CASE WHEN excluded.broker <> '' THEN excluded.broker ELSE reconciled_positions.broker END,
+             order_ticket = COALESCE(excluded.order_ticket, reconciled_positions.order_ticket),
+             deal_ticket = COALESCE(excluded.deal_ticket, reconciled_positions.deal_ticket),
+             strategy_id = COALESCE(excluded.strategy_id, reconciled_positions.strategy_id),
+             indicator_key = COALESCE(excluded.indicator_key, reconciled_positions.indicator_key),
+             signal_id = COALESCE(excluded.signal_id, reconciled_positions.signal_id),
+             symbol = excluded.symbol,
+             direction = excluded.direction,
+             lot = excluded.lot,
+             entry_price = excluded.entry_price,
+             current_price = excluded.current_price,
+             sl = excluded.sl,
+             tp = excluded.tp,
+             floating_profit = excluded.floating_profit,
+             commission = excluded.commission,
+             swap = excluded.swap,
+             net_profit = excluded.net_profit,
+             position_status = excluded.position_status,
+             ownership = excluded.ownership,
+             ownership_source = excluded.ownership_source,
+             vps_ownership = excluded.vps_ownership,
+             comment = CASE WHEN excluded.comment <> '' THEN excluded.comment ELSE reconciled_positions.comment END,
+             is_duplicate = excluded.is_duplicate,
+             open_time = COALESCE(excluded.open_time, reconciled_positions.open_time),
+             close_time = COALESCE(excluded.close_time, reconciled_positions.close_time),
+             last_sync_at_ms = excluded.last_sync_at_ms,
+             updated_at_ms = excluded.updated_at_ms`
+        );
+
+        for (const pos of [...openPositions, ...newlyClosed]) {
+          const posTicket = String(pos.positionTicket || pos.ticket || '').trim();
+          if (!posTicket) continue;
+          upsertStmt.run(
+            uid,
+            acc,
+            pos.broker || '',
+            plat,
+            posTicket,
+            pos.orderTicket ?? null,
+            pos.dealTicket ?? null,
+            pos.strategyId ?? null,
+            pos.indicatorKey ?? null,
+            pos.signalId ?? null,
+            pos.symbol,
+            pos.direction,
+            pos.lot,
+            pos.entryPrice,
+            pos.currentPrice,
+            pos.sl,
+            pos.tp,
+            pos.floatingProfit,
+            pos.commission,
+            pos.swap,
+            pos.netProfit,
+            pos.positionStatus,
+            pos.ownership,
+            pos.ownershipSource,
+            pos.vpsOwnership ? 1 : 0,
+            pos.comment || '',
+            pos.isDuplicate ? 1 : 0,
+            pos.openTime || '',
+            pos.closeTime || '',
+            syncAtMs,
+            syncAtMs,
+            syncAtMs
+          );
+        }
+        db.exec('COMMIT;');
+      } catch (err) {
+        try {
+          db.exec('ROLLBACK;');
+        } catch {}
+        throw err;
+      }
+    });
+
+    return { closedCount };
+  }
+
+  public getReconciledPositions(
+    rawUserId: string,
+    opts?: { accountId?: string; platform?: MetaTraderPlatform; status?: 'open' | 'closed' | 'all' }
+  ): ReconciledPosition[] {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const prefix = `${uid}|`;
+    const statusFilter = opts?.status || 'all';
+    const out: ReconciledPosition[] = [];
+    for (const [k, pos] of this.reconciledPositionsMem.entries()) {
+      if (!k.startsWith(prefix)) continue;
+      if (opts?.accountId && pos.accountId !== String(opts.accountId).trim()) continue;
+      if (opts?.platform && pos.platform !== opts.platform) continue;
+      if (statusFilter !== 'all' && pos.positionStatus !== statusFilter) continue;
+      out.push(pos);
+    }
+    return out.sort((a, b) => b.lastSyncAtMs - a.lastSyncAtMs);
+  }
+
+  public acquireExecutionLock(params: {
+    accountId: string;
+    platform: MetaTraderPlatform;
+    scope: string;
+    ownerKind: 'vps' | 'browser';
+    ownerId: string;
+    ttlMs?: number;
+    reconciledAfterReconnect?: boolean;
+    forceTakeover?: boolean;
+  }): {
+    acquired: boolean;
+    lock: {
+      lockKey: string;
+      ownerKind: 'vps' | 'browser';
+      ownerId: string;
+      fencingToken: number;
+      heartbeatAtMs: number;
+      expiresAtMs: number;
+      reconciledAfterReconnect: boolean;
+    };
+  } {
+    const acc = String(params.accountId || '').trim() || 'default';
+    const plat: MetaTraderPlatform = params.platform === 'mt4' ? 'mt4' : 'mt5';
+    const scope = String(params.scope || 'auto_protection').trim();
+    const lockKey = `${acc}|${plat}|${scope}`;
+    const now = Date.now();
+    const ttlMs = Math.max(5_000, Math.min(120_000, params.ttlMs ?? 30_000));
+    const existing = this.executionLocksMem.get(lockKey);
+
+    const isSameOwner = existing && existing.ownerId === params.ownerId && existing.ownerKind === params.ownerKind;
+    const isExpired = !existing || existing.expiresAtMs <= now;
+    // VPS authority has precedence if forceTakeover OR expired OR already owner
+    const canAcquire = Boolean(isSameOwner || isExpired || params.forceTakeover);
+
+    if (!canAcquire && existing) {
+      return {
+        acquired: false,
+        lock: {
+          lockKey,
+          ownerKind: existing.ownerKind,
+          ownerId: existing.ownerId,
+          fencingToken: existing.fencingToken,
+          heartbeatAtMs: existing.heartbeatAtMs,
+          expiresAtMs: existing.expiresAtMs,
+          reconciledAfterReconnect: existing.reconciledAfterReconnect,
+        },
+      };
+    }
+
+    const nextToken = (existing?.fencingToken ?? 0) + (isSameOwner ? 0 : 1);
+    const nextRec = {
+      lockKey,
+      accountId: acc,
+      platform: plat,
+      scope,
+      ownerKind: params.ownerKind,
+      ownerId: params.ownerId,
+      heartbeatAtMs: now,
+      expiresAtMs: now + ttlMs,
+      fencingToken: nextToken,
+      reconciledAfterReconnect:
+        params.reconciledAfterReconnect ??
+        (isSameOwner ? existing?.reconciledAfterReconnect ?? true : true),
+    };
+    this.executionLocksMem.set(lockKey, nextRec);
+
+    this.runSqliteWrite('acquireExecutionLock', (db) => {
+      db.prepare(
+        `INSERT OR REPLACE INTO execution_locks
+         (lock_key, account_id, platform, scope, owner_kind, owner_id, heartbeat_at_ms, expires_at_ms, fencing_token, reconciled_after_reconnect)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        lockKey,
+        acc,
+        plat,
+        scope,
+        nextRec.ownerKind,
+        nextRec.ownerId,
+        nextRec.heartbeatAtMs,
+        nextRec.expiresAtMs,
+        nextRec.fencingToken,
+        nextRec.reconciledAfterReconnect ? 1 : 0
+      );
+    });
+
+    return {
+      acquired: true,
+      lock: {
+        lockKey,
+        ownerKind: nextRec.ownerKind,
+        ownerId: nextRec.ownerId,
+        fencingToken: nextRec.fencingToken,
+        heartbeatAtMs: nextRec.heartbeatAtMs,
+        expiresAtMs: nextRec.expiresAtMs,
+        reconciledAfterReconnect: nextRec.reconciledAfterReconnect,
+      },
+    };
+  }
+
+  public getExecutionLock(accountId: string, platform: MetaTraderPlatform, scope: string = 'auto_protection') {
+    const acc = String(accountId || '').trim() || 'default';
+    const plat: MetaTraderPlatform = platform === 'mt4' ? 'mt4' : 'mt5';
+    const lockKey = `${acc}|${plat}|${scope}`;
+    return this.executionLocksMem.get(lockKey) ?? null;
+  }
+
+  public releaseExecutionLock(accountId: string, platform: MetaTraderPlatform, scope: string, ownerId?: string): boolean {
+    const acc = String(accountId || '').trim() || 'default';
+    const plat: MetaTraderPlatform = platform === 'mt4' ? 'mt4' : 'mt5';
+    const lockKey = `${acc}|${plat}|${scope}`;
+    const existing = this.executionLocksMem.get(lockKey);
+    if (!existing) return false;
+    if (ownerId && existing.ownerId !== ownerId) return false;
+    this.executionLocksMem.delete(lockKey);
+    this.runSqliteWrite('releaseExecutionLock', (db) => {
+      db.prepare('DELETE FROM execution_locks WHERE lock_key = ?').run(lockKey);
+    });
+    return true;
+  }
+
+  public recordProtectionExecution(rawUserId: string, entry: ProtectionExecutionHistoryEntry): void {
+    const uid = sanitizeVpsUserId(rawUserId);
+    this.protectionExecutionsMem.set(entry.idempotencyKey, entry);
+    if (this.protectionExecutionsMem.size > 400) {
+      const oldest = this.protectionExecutionsMem.keys().next().value;
+      if (oldest) this.protectionExecutionsMem.delete(oldest);
+    }
+    this.runSqliteWrite('recordProtectionExecution', (db) => {
+      db.prepare(
+        `INSERT OR REPLACE INTO protection_executions
+         (idempotency_key, user_id, account_id, protection_type, strategy_key, symbol, ticket_list_json,
+          status, verified_closed_json, failed_tickets_json, total_pips, total_money, note, created_at_ms, verified_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        entry.idempotencyKey,
+        uid,
+        entry.accountId,
+        entry.protectionType,
+        entry.strategyKey ?? null,
+        entry.symbol ?? null,
+        JSON.stringify(entry.ticketList || []),
+        entry.status,
+        JSON.stringify(entry.verifiedClosedTickets || []),
+        JSON.stringify(entry.failedTickets || []),
+        entry.totalPips ?? null,
+        entry.totalMoney ?? null,
+        entry.note ?? null,
+        entry.createdAtMs,
+        entry.verifiedAtMs ?? null
+      );
+    });
+  }
+
+  public hasProtectionExecution(idempotencyKey: string, cooldownMs: number = 60_000): boolean {
+    const existing = this.protectionExecutionsMem.get(idempotencyKey);
+    if (!existing) return false;
+    if (existing.status === 'verified_closed') return true;
+    return Date.now() - existing.createdAtMs < cooldownMs;
+  }
+
+  public getProtectionExecutions(accountId?: string, limit: number = 40): ProtectionExecutionHistoryEntry[] {
+    const acc = accountId ? String(accountId).trim() : '';
+    const out: ProtectionExecutionHistoryEntry[] = [];
+    for (const item of this.protectionExecutionsMem.values()) {
+      if (acc && item.accountId !== acc) continue;
+      out.push(item);
+    }
+    return out.sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, Math.max(1, limit));
   }
 
   public flushAllAndClose() {

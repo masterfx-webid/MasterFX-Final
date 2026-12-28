@@ -29,11 +29,19 @@ export interface CloudVpsOrchestratorLike {
   applySyncPayload(userId: string | undefined, payload: Partial<VpsSyncPayload>): any;
   broadcastToUser?(userId: string, msg: any): void;
   storage: {
+    getUserState(userId?: string): any;
     updateUserState(
       userId: string,
       updater: (cur: any) => any,
       options?: { markUserConfigured?: boolean }
     ): any;
+    acquireExecutionLock(params: any): any;
+    releaseExecutionLock(
+      accountId: string,
+      platform: 'mt4' | 'mt5',
+      scope: string,
+      ownerId: string
+    ): boolean;
     addLog(level: 'info' | 'warn' | 'error', message: string, userId?: string): void;
     clearUserRecordsAndLogs(userId?: string): void;
     getUserSignals(userId?: string): any[];
@@ -47,6 +55,14 @@ export interface CloudVpsOrchestratorLike {
     markNotificationsRead(userId: string, ids?: string[], all?: boolean): number;
     clearNotifications(userId: string, category?: string): number;
     getDeliveryLogs(userId: string, limit?: number): any[];
+  };
+  autoTrade: {
+    ensureMtSessionConnected(
+      rawUserId: string,
+      options?: { bypassBackoff?: boolean; forceVerify?: boolean }
+    ): Promise<boolean>;
+    runUnifiedReconciliation(rawUserId: string, options?: { persist?: boolean }): any;
+    getRuntime(rawUserId?: string): any;
   };
   signals: {
     getLastScanAtMs(): number | null;
@@ -818,6 +834,9 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
   const sharedSourcePaths = [
     path.join(process.cwd(), 'src', 'backend', 'routes', 'journal.ts'),
     path.join(process.cwd(), 'src', 'services', 'autoSignalEngine.ts'),
+    path.join(process.cwd(), 'src', 'services', 'unifiedTradeReconciliation.ts'),
+    path.join(process.cwd(), 'src', 'services', 'basketTakeProfit.ts'),
+    path.join(process.cwd(), 'src', 'services', 'botOrderMatcher.ts'),
     path.join(process.cwd(), 'src', 'services', 'smcMtfEngine.ts'),
     path.join(process.cwd(), 'src', 'services', 'patternEngine.ts'),
     path.join(process.cwd(), 'src', 'constants', 'symbols.ts'),
@@ -2312,7 +2331,13 @@ async function proxyVpsRequest(
                   ? { clientConfigSeq: Math.round(body.clientConfigSeq) }
                   : {}),
               })
-            : undefined
+            : targetPath === '/api/vps/execution-authority'
+              ? JSON.stringify({
+                  userId: userIdParam || 'default',
+                  action: body.action,
+                  ownerId: body.ownerId,
+                })
+              : undefined
         : undefined;
 
     const res = await vpsAgentHttpRequest({
@@ -2428,6 +2453,13 @@ export async function handleVpsClearRecords(req: Request): Promise<Response> {
 
 export async function handleVpsSignals(req: Request): Promise<Response> {
   return proxyVpsRequest(req, '/api/vps/signals', 'GET');
+}
+
+export async function handleVpsExecutionAuthority(req: Request): Promise<Response> {
+  if (req.method.toUpperCase() === 'GET') {
+    return proxyVpsRequest(req, '/api/vps/execution-authority', 'GET');
+  }
+  return proxyVpsRequest(req, '/api/vps/execution-authority', 'POST');
 }
 
 export async function handleVpsTerminalTicket(req: Request, url: URL): Promise<Response> {
@@ -2559,6 +2591,95 @@ export async function handleVpsCloudSignals(_req: Request, url: URL): Promise<Re
     200,
     'no-store'
   );
+}
+
+export async function handleVpsCloudExecutionAuthority(req: Request, url: URL): Promise<Response> {
+  if (!registeredCloudOrchestrator) {
+    return jsonResponse({ success: false, error: 'Cloud VPS Engine hanya tersedia pada runtime Node.js.' }, 501, 'no-store');
+  }
+  const method = req.method.toUpperCase();
+  const body = method === 'POST' ? ((await req.json().catch(() => ({}))) as Record<string, any>) : {};
+  const uid = String(body?.userId || url.searchParams.get('userId') || 'default').trim() || 'default';
+
+  if (method === 'GET') {
+    const status = registeredCloudOrchestrator.buildPublicStatus(uid);
+    return jsonResponse(
+      {
+        success: true,
+        userId: uid,
+        executionAuthority: status.executionAuthority,
+        reconciliation: status.reconciliation,
+        syncDiagnostics: status.syncDiagnostics,
+        protectionExecutions: status.protectionExecutions || [],
+      },
+      200,
+      'no-store'
+    );
+  }
+
+  const action = String(body?.action || '').trim();
+  const ownerId = String(body?.ownerId || `browser:${uid}`).trim();
+  if (action === 'reconcile') {
+    await registeredCloudOrchestrator.autoTrade.ensureMtSessionConnected(uid, {
+      bypassBackoff: true,
+      forceVerify: true,
+    });
+    const reconciliation = registeredCloudOrchestrator.autoTrade.runUnifiedReconciliation(uid, {
+      persist: true,
+    });
+    const status = registeredCloudOrchestrator.buildPublicStatus(uid);
+    registeredCloudOrchestrator.broadcastToUser?.(uid, {
+      type: 'vps:status',
+      userId: uid,
+      status,
+    });
+    return jsonResponse(
+      {
+        success: true,
+        reconciliation,
+        executionAuthority: status.executionAuthority,
+      },
+      200,
+      'no-store'
+    );
+  }
+
+  if (action === 'acquire_failover' || action === 'release_failover') {
+    const userState = registeredCloudOrchestrator.storage.getUserState(uid);
+    const accId = String(userState.mtCredentials?.accountNumber || '').trim() || uid;
+    const plat: 'mt4' | 'mt5' = userState.mtCredentials?.platform === 'mt4' ? 'mt4' : 'mt5';
+    if (action === 'acquire_failover') {
+      const rt = registeredCloudOrchestrator.autoTrade.getRuntime(uid);
+      registeredCloudOrchestrator.storage.acquireExecutionLock({
+        accountId: accId,
+        platform: plat,
+        scope: 'auto_protection',
+        ownerKind: 'browser',
+        ownerId,
+        ttlMs: 30_000,
+        reconciledAfterReconnect: rt.reconciledAfterReconnect || true,
+        forceTakeover: true,
+      });
+    } else {
+      registeredCloudOrchestrator.storage.releaseExecutionLock(accId, plat, 'auto_protection', ownerId);
+    }
+    const status = registeredCloudOrchestrator.buildPublicStatus(uid);
+    registeredCloudOrchestrator.broadcastToUser?.(uid, {
+      type: 'vps:status',
+      userId: uid,
+      status,
+    });
+    return jsonResponse(
+      {
+        success: true,
+        executionAuthority: status.executionAuthority,
+      },
+      200,
+      'no-store'
+    );
+  }
+
+  return jsonResponse({ success: false, error: 'Aksi execution-authority tidak dikenal.' }, 400, 'no-store');
 }
 
 export interface VpsWsTicketEntry {

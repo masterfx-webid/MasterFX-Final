@@ -84,11 +84,13 @@ import {
   handleVpsPause,
   handleVpsClearRecords,
   handleVpsSignals,
+  handleVpsExecutionAuthority,
   handleVpsCloudStatus,
   handleVpsCloudSync,
   handleVpsCloudPause,
   handleVpsCloudClearRecords,
   handleVpsCloudSignals,
+  handleVpsCloudExecutionAuthority,
   handleVpsTerminalTicket,
   handleVpsTerminalAudit,
   handleVpsWsTicket,
@@ -261,6 +263,9 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   if (pathname === '/api/vps/signals' && method === 'POST') {
     return handleVpsSignals(req);
   }
+  if (pathname === '/api/vps/execution-authority' && (method === 'GET' || method === 'POST')) {
+    return handleVpsExecutionAuthority(req);
+  }
   if (pathname === '/api/vps/cloud/status' && method === 'GET') {
     return handleVpsCloudStatus(req, url);
   }
@@ -275,6 +280,9 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   }
   if (pathname === '/api/vps/cloud/signals' && method === 'GET') {
     return handleVpsCloudSignals(req, url);
+  }
+  if (pathname === '/api/vps/cloud/execution-authority' && (method === 'GET' || method === 'POST')) {
+    return handleVpsCloudExecutionAuthority(req, url);
   }
   if (pathname === '/api/vps/terminal/ticket' && method === 'POST') {
     return handleVpsTerminalTicket(req, url);
