@@ -2588,8 +2588,10 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         referencePrice: brokerMetrics.entryPrice,
       }).pipLabel
     );
-    const displayPips =
-      heroSignal.isClosed || heroSignal.slHitAfterTp
+    const isHeroMtActive = heroMtMatch?.state === 'active';
+    const displayPips = isHeroMtActive
+      ? floatingPips
+      : heroSignal.isClosed || heroSignal.slHitAfterTp
         ? brokerMetrics.realizedClosedPips ?? heroSignal.resultPips
         : heroSignal.status === 'PENDING'
           ? 0
@@ -3001,10 +3003,12 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       }
       return historyFilteredSignals;
     }
-    const activeOnes = mainTodayFiltered.filter((s) => !s.isClosed);
-    const closedOnes = mainTodayFiltered.filter((s) => s.isClosed);
+    const isSigActive = (s: AutoSignalItem) =>
+      !s.isClosed || getSignalBotOrderMatch(s)?.state === 'active';
+    const activeOnes = mainTodayFiltered.filter(isSigActive);
+    const closedOnes = mainTodayFiltered.filter((s) => !isSigActive(s));
     return [...activeOnes, ...closedOnes];
-  }, [isActive, screen, historyFilteredSignals, historyOutcomeFilter, mainTodayFiltered]);
+  }, [isActive, screen, historyFilteredSignals, historyOutcomeFilter, mainTodayFiltered, mtOpenTrades, combinedAutoRecords]);
 
   const selectedTargetSymbolsKey = useMemo(
     () => selectedTargetSymbols.map((s) => s.id).join(','),
@@ -6963,15 +6967,24 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     const isChoiceOpen = actionChoiceSignalId === sig.id && !isExpanded;
     const indicatorBadges = getSignalIndicatorBadges(sig);
     const mtMatch = getSignalBotOrderMatch(sig);
+    const isMtActive = mtMatch?.state === 'active';
+    const isCardLive = !sig.isClosed || isMtActive;
     const cardMetrics = resolveBrokerSignalDisplayMetrics(sig, mtMatch);
     const effectiveCardSig =
-      cardMetrics.realizedClosedPips !== null || cardMetrics.beTriggered !== Boolean(sig.beTriggered)
+      isMtActive && (sig.isClosed || sig.status === 'PENDING')
         ? {
             ...sig,
-            ...(cardMetrics.realizedClosedPips !== null ? { resultPips: cardMetrics.realizedClosedPips } : {}),
+            isClosed: false,
+            status: 'RUNNING' as const,
             beTriggered: cardMetrics.beTriggered,
           }
-        : sig;
+        : cardMetrics.realizedClosedPips !== null || cardMetrics.beTriggered !== Boolean(sig.beTriggered)
+          ? {
+              ...sig,
+              ...(cardMetrics.realizedClosedPips !== null ? { resultPips: cardMetrics.realizedClosedPips } : {}),
+              beTriggered: cardMetrics.beTriggered,
+            }
+          : sig;
     const statusPill = getStatusPillDisplay(effectiveCardSig);
 
     return (
@@ -6993,7 +7006,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             mtMatch ? 'fintech-card-mt-notch' : ''
           }`}
         >
-          {!sig.isClosed && renderActiveBorderOverlay(sig.side)}
+          {isCardLive && renderActiveBorderOverlay(sig.side)}
           {isChoiceOpen ? (
             <div className="relative z-10 flex flex-col gap-2.5">
               <div className={`flex items-center justify-between gap-2 ${mtMatch ? 'pl-5' : ''}`}>
@@ -7089,7 +7102,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                       {INDICATOR_SHORT_BADGES[indKey]}
                     </span>
                   ))}
-                  {!sig.isClosed && cardMetrics.beTriggered && (
+                  {isCardLive && cardMetrics.beTriggered && (
                     <span
                       title={sig.beTriggerRuleLabel ? `Break Even Aktif (${sig.beTriggerRuleLabel})` : 'Break Even Aktif'}
                       className="px-1.5 py-[1px] rounded-[5px] bg-[#059669]/12 border border-[#059669]/30 text-[#059669] dark:text-[#34d399] text-[8.5px] font-mono-num font-extrabold uppercase tracking-wider leading-tight shrink-0"
@@ -7698,32 +7711,45 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                     {/* Row 1: SINYAL LIVE (never truncated) + BUY/SELL + Live Pips */}
                     <div className={`flex items-center justify-between gap-2 ${heroMtMatch ? 'pl-5' : ''}`}>
                       <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                            heroSignal.status === 'RUNNING'
-                              ? 'bg-[#e11d48]'
-                              : heroSignal.status === 'PENDING'
-                                ? 'bg-[#ea580c]'
-                                : heroSignal.status === 'SL'
-                                  ? 'bg-[#e11d48]'
-                                  : 'bg-[#089981]'
-                          }`}
-                        />
-                        <span
-                          className={`text-[11px] font-mono-num font-extrabold tracking-[0.08em] uppercase whitespace-nowrap ${
-                            heroSignal.status === 'RUNNING'
-                              ? 'text-[#be123c] dark:text-[#fb7185]'
-                              : heroSignal.status === 'PENDING'
-                                ? 'text-[#ea580c] dark:text-[#fb923c]'
-                                : 'text-[#525252] dark:text-[#8a8a8a]'
-                          }`}
-                        >
-                          {heroSignal.status === 'RUNNING'
-                            ? 'ROBOT LIVE'
-                            : heroSignal.status === 'PENDING'
-                              ? 'MENUNGGU ENTRY'
-                              : `TERBARU · ${heroSignal.status}`}
-                        </span>
+                        {(() => {
+                          const isHeroTrulyLive =
+                            heroMtMatch?.state === 'active' ||
+                            (!heroSignal.isClosed &&
+                              (heroSignal.status === 'RUNNING' ||
+                                heroSignal.status === 'TP1' ||
+                                heroSignal.status === 'TP2'));
+                          const isHeroPending = !isHeroTrulyLive && !heroSignal.isClosed && heroSignal.status === 'PENDING';
+                          return (
+                            <>
+                              <span
+                                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                  isHeroTrulyLive
+                                    ? 'bg-[#e11d48]'
+                                    : isHeroPending
+                                      ? 'bg-[#ea580c]'
+                                      : heroSignal.status === 'SL'
+                                        ? 'bg-[#e11d48]'
+                                        : 'bg-[#089981]'
+                                }`}
+                              />
+                              <span
+                                className={`text-[11px] font-mono-num font-extrabold tracking-[0.08em] uppercase whitespace-nowrap ${
+                                  isHeroTrulyLive
+                                    ? 'text-[#be123c] dark:text-[#fb7185]'
+                                    : isHeroPending
+                                      ? 'text-[#ea580c] dark:text-[#fb923c]'
+                                      : 'text-[#525252] dark:text-[#8a8a8a]'
+                                }`}
+                              >
+                                {isHeroTrulyLive
+                                  ? 'ROBOT LIVE'
+                                  : isHeroPending
+                                    ? 'MENUNGGU ENTRY'
+                                    : `TERBARU · ${heroSignal.status}`}
+                              </span>
+                            </>
+                          );
+                        })()}
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">

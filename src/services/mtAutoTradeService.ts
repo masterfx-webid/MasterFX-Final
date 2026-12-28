@@ -1274,6 +1274,7 @@ class MtAutoTradeService {
         );
         const allRecords = this.getRecordsList();
         const openOnSymbol = this.findOpenBrokerTradesForSymbol(sig.symbolCode);
+        const targetTfLabel = String(sig.timeframeLabel || '').trim().toUpperCase();
         const oppositeTrades = openOnSymbol.filter((t) => {
           if (t.type.toUpperCase() === sig.side) return false;
           const ownership = this.resolveOpenTradeOwnership(
@@ -1283,7 +1284,17 @@ class MtAutoTradeService {
             session.accountNumber,
             session.platform
           );
-          return Boolean(ownership && ownership.indicatorKey === sig.primaryIndicator);
+          if (!ownership || ownership.indicatorKey !== sig.primaryIndicator) return false;
+          const parsedComment = parseBotOrderComment(t.comment || '');
+          const tradeTfLabel = String(
+            ownership.signal?.timeframeLabel || parsedComment?.timeframeLabel || ''
+          )
+            .trim()
+            .toUpperCase();
+          if (targetTfLabel && tradeTfLabel && tradeTfLabel !== targetTfLabel) {
+            return false;
+          }
+          return true;
         });
         for (const opp of oppositeTrades) {
           if (!this.config.enabled || this.externalAutoExecutorGuard?.()) {
@@ -1900,7 +1911,12 @@ class MtAutoTradeService {
     const bySymStrat = new Map<string, typeof openCandidates>();
     for (const cand of openCandidates) {
       if (closedTickets.has(cand.ticketKey) || !cand.canonSym) continue;
-      const gKey = `${cand.canonSym}::${cand.indicatorKey}`;
+      const parsedComment = parseBotOrderComment(cand.trade.comment || '');
+      const tfLabel =
+        String(cand.signal?.timeframeLabel || parsedComment?.timeframeLabel || '')
+          .trim()
+          .toUpperCase() || 'ANY';
+      const gKey = `${cand.canonSym}::${tfLabel}::${cand.indicatorKey}`;
       let arr = bySymStrat.get(gKey);
       if (!arr) {
         arr = [];

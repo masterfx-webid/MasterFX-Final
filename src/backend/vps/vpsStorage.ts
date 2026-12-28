@@ -2996,13 +2996,14 @@ export class VpsStorage {
     for (const rawSig of cleanIncoming) {
       const prev = map.get(rawSig.id);
       const sig = mergePreservedSignalActivation(prev, rawSig);
-      if (prev && prev.isClosed && isExternalCloseReason(prev.closedReason)) {
+      const isProtectedOpenOrder = Boolean(protectedIds?.has(rawSig.id));
+      if (!isProtectedOpenOrder && prev && prev.isClosed && isExternalCloseReason(prev.closedReason)) {
         // Never reopen or overwrite a signal closed by a robot protection filter, opposite signal, or broker close
         if (!sig.isClosed || !isExternalCloseReason(sig.closedReason)) {
           continue;
         }
       }
-      if (prev && prev.isClosed && !sig.isClosed) {
+      if (!isProtectedOpenOrder && prev && prev.isClosed && !sig.isClosed) {
         const sameSlTpAndConfig =
           (!prev.configSnapshot?.configHash ||
             !sig.configSnapshot?.configHash ||

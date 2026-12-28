@@ -3023,7 +3023,7 @@ export function applyCausalOppositeSignalAutoClose(
 
 /**
  * Reconciles persisted/live signals so any open signal whose opposite-side signal on the
- * same symbol+strategy (across all configured timeframes) has already confirmed/activated is closed cleanly.
+ * same symbol+timeframe+strategy has already confirmed/activated is closed cleanly.
  */
 export function reconcileOppositeSignalsList(
   signals: AutoSignalItem[],
@@ -3051,7 +3051,7 @@ export function reconcileOppositeSignalsList(
     if (!isOppositeAutoCloseEnabledForIndicator(indKey, options?.indicatorConfig)) {
       continue;
     }
-    const key = `${s.symbolId}_${indKey}`;
+    const key = `${s.symbolId}_${s.timeframeSec}_${indKey}`;
     let group = byGroup.get(key);
     if (!group) {
       group = [];
@@ -3138,7 +3138,7 @@ export function reconcileOppositeSignalsWithCandles(
     if (!isOppositeAutoCloseEnabledForIndicator(indKey, options?.indicatorConfig)) {
       continue;
     }
-    const key = `${s.symbolId}_${indKey}`;
+    const key = `${s.symbolId}_${s.timeframeSec}_${indKey}`;
     let group = byGroup.get(key);
     if (!group) {
       group = [];

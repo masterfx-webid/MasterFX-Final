@@ -2221,11 +2221,22 @@ export class VpsAutoTradeEngine extends EventEmitter {
     if (stratBotRules.autoCloseOnOppositeSignal) {
       const allSignals = this.storage.getUserSignals(uid);
       const signalsById = new Map<string, AutoSignalItem>(allSignals.map((s) => [s.id, s]));
+      const targetTfLabel = String(sig.timeframeLabel || '').trim().toUpperCase();
       const oppTrades = rt.mtOpenTrades.filter((t) => {
         if (resolveCanonicalSymbolCode(t.symbol) !== targetCanon) return false;
         if (t.type.toUpperCase() === sig.side) return false;
         const ownership = this.resolveOpenTradeOwnership(t, userState.records, signalsById);
-        return Boolean(ownership && ownership.indicatorKey === sig.primaryIndicator);
+        if (!ownership || ownership.indicatorKey !== sig.primaryIndicator) return false;
+        const parsedComment = parseBotOrderComment(t.comment || '');
+        const tradeTfLabel = String(
+          ownership.signal?.timeframeLabel || parsedComment?.timeframeLabel || ''
+        )
+          .trim()
+          .toUpperCase();
+        if (targetTfLabel && tradeTfLabel && tradeTfLabel !== targetTfLabel) {
+          return false;
+        }
+        return true;
       });
       for (const opp of oppTrades) {
         if (!this.storage.getUserState(uid).autoTradeConfig.enabled) {
@@ -3148,7 +3159,12 @@ export class VpsAutoTradeEngine extends EventEmitter {
     const bySymStrat = new Map<string, typeof openCandidates>();
     for (const cand of openCandidates) {
       if (closedTickets.has(cand.ticketKey) || !cand.canonSym) continue;
-      const gKey = `${cand.canonSym}::${cand.indicatorKey}`;
+      const parsedComment = parseBotOrderComment(cand.trade.comment || '');
+      const tfLabel =
+        String(cand.signal?.timeframeLabel || parsedComment?.timeframeLabel || '')
+          .trim()
+          .toUpperCase() || 'ANY';
+      const gKey = `${cand.canonSym}::${tfLabel}::${cand.indicatorKey}`;
       let arr = bySymStrat.get(gKey);
       if (!arr) {
         arr = [];

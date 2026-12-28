@@ -428,6 +428,9 @@ class AutoSignalService {
     this.signalsMap.forEach((sig) => {
       if (symbolId !== undefined && sig.symbolId !== symbolId) return;
       if (tfSec !== undefined && sig.timeframeSec !== tfSec) return;
+      if (this.hasReceivedVpsSignalsSnapshot && this.isVpsAuthoritativeForSymbol(sig.symbolId)) {
+        return;
+      }
       scopeList.push(sig);
     });
     if (scopeList.length <= 1) return false;
@@ -2103,6 +2106,20 @@ class AutoSignalService {
           this.lastSymbolScanMeta.clear();
           this.completedScanSymbolIds.clear();
           this.syncScanningSnapshots();
+          const staleOpenIds: string[] = [];
+          this.signalsMap.forEach((sig, id) => {
+            if (!sig.isClosed && !isSignalMatchingUserConfig(sig, undefined, nextInd)) {
+              staleOpenIds.push(id);
+            }
+          });
+          if (staleOpenIds.length > 0) {
+            for (const id of staleOpenIds) {
+              this.removeSignalById(id);
+            }
+            this.pendingMarkAllDirty = true;
+            this.persistSignals();
+          }
+          this.sortedSignalsCache = null;
         }
         if (slTpChangedKeys.length > 0) {
           const slTpKeySet = new Set(slTpChangedKeys);
@@ -2388,10 +2405,14 @@ class AutoSignalService {
       vpsSymbolIdsPresent.add(cleaned.symbolId);
       this.completedScanSymbolIds.add(cleaned.symbolId);
       const prev = this.signalsMap.get(cleaned.id);
+      // Respect authoritative VPS live signal state over stale local opposite/filter closes;
+      // only guard a short 30s window against in-flight pre-close packets after manual/broker close.
       if (
         prev &&
         prev.isClosed &&
-        isExternalCloseReason(prev.closedReason) &&
+        (prev.closedReason === 'manual_close' || prev.closedReason === 'broker_close') &&
+        typeof prev.closedAtSec === 'number' &&
+        nowSec - prev.closedAtSec < 30 &&
         (!cleaned.isClosed || !isExternalCloseReason(cleaned.closedReason))
       ) {
         continue;
@@ -2446,7 +2467,7 @@ class AutoSignalService {
       }
     }
 
-    if (this.reconcileOpenOppositeSignals()) {
+    if (!(isPostScanUpdate || vpsSignals.length > 0) && this.reconcileOpenOppositeSignals()) {
       anyUpdated = true;
     }
 
