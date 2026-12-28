@@ -564,7 +564,7 @@ const HeroSignalWatermark: React.FC<{ side: 'BUY' | 'SELL' }> = React.memo(({ si
   );
 });
 
-export const SignalsView: React.FC<SignalsViewProps> = ({
+export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   isActive,
   currentSymbol,
   availableSymbols,
@@ -838,25 +838,56 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const screenRef = useRef<SignalPageScreen>(screen);
   screenRef.current = screen;
 
+  const hiddenDirtyStoresRef = useRef<{ mt: boolean; auto: boolean; vps: boolean }>({
+    mt: false,
+    auto: false,
+    vps: false,
+  });
+
+  const syncMtNow = React.useCallback(() => {
+    const nextSession = journalService.getSession();
+    setMtSession(nextSession);
+    setMtSummary(journalService.getLatestSummary());
+    setMtOpenTrades(journalService.getLatestOpenTrades());
+    setMtPendingOrders(journalService.getLatestPendingOrders());
+    setMtClosedTrades(journalService.getLatestClosedTrades());
+    setIsMtOrdersVerified(
+      nextSession ? journalService.hasVerifiedOrders(nextSession.accountNumber) : false
+    );
+    setIsMtOpenTradesVerified(
+      nextSession ? journalService.hasVerifiedOpenTrades(nextSession.accountNumber) : false
+    );
+    setBrokerRawSymbols(journalService.getBrokerSymbols());
+    setMtLoadingState(journalService.getLoadingState(nextSession?.accountNumber));
+    setJournalTradingMode(journalService.getTradingMode());
+  }, []);
+
+  // Flush any store updates that occurred while Robot tab was hidden
+  useEffect(() => {
+    if (!isActive) return;
+    if (hiddenDirtyStoresRef.current.mt) {
+      hiddenDirtyStoresRef.current.mt = false;
+      syncMtNow();
+    }
+    if (hiddenDirtyStoresRef.current.auto) {
+      hiddenDirtyStoresRef.current.auto = false;
+      setMtSnapshot(mtAutoTradeService.getSnapshot());
+    }
+    if (hiddenDirtyStoresRef.current.vps) {
+      hiddenDirtyStoresRef.current.vps = false;
+      setVpsSnapshot(vpsAutoTradeService.getSnapshot());
+    }
+  }, [isActive, syncMtNow]);
+
   useEffect(() => {
     const syncMt = () => {
-      const nextSession = journalService.getSession();
-      setMtSession(nextSession);
-      setMtSummary(journalService.getLatestSummary());
-      setMtOpenTrades(journalService.getLatestOpenTrades());
-      setMtPendingOrders(journalService.getLatestPendingOrders());
-      setMtClosedTrades(journalService.getLatestClosedTrades());
-      setIsMtOrdersVerified(
-        nextSession ? journalService.hasVerifiedOrders(nextSession.accountNumber) : false
-      );
-      setIsMtOpenTradesVerified(
-        nextSession ? journalService.hasVerifiedOpenTrades(nextSession.accountNumber) : false
-      );
-      setBrokerRawSymbols(journalService.getBrokerSymbols());
-      setMtLoadingState(journalService.getLoadingState(nextSession?.accountNumber));
-      setJournalTradingMode(journalService.getTradingMode());
+      if (!isActiveRef.current) {
+        hiddenDirtyStoresRef.current.mt = true;
+        return;
+      }
+      syncMtNow();
     };
-    syncMt();
+    syncMtNow();
     const unsubJournal = journalService.subscribeState(syncMt);
     let quoteFlushTimer: number | null = null;
     let lastQuoteFlushMs = 0;
@@ -899,9 +930,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       }
     });
     const unsubAuto = mtAutoTradeService.subscribe((next) => {
+      if (!isActiveRef.current) {
+        hiddenDirtyStoresRef.current.auto = true;
+        return;
+      }
       setMtSnapshot(next);
     });
     const unsubVps = vpsAutoTradeService.subscribe((next) => {
+      if (!isActiveRef.current) {
+        hiddenDirtyStoresRef.current.vps = true;
+        return;
+      }
       setVpsSnapshot(next);
     });
     return () => {
@@ -911,7 +950,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       unsubAuto();
       unsubVps();
     };
-  }, []);
+  }, [syncMtNow]);
 
   // Actively verify real MetaTrader open positions, pending orders, and closed history
   useEffect(() => {
@@ -8161,4 +8200,4 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       />
     </div>
   );
-};
+});

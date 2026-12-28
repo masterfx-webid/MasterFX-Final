@@ -1639,15 +1639,24 @@ class JournalService {
       summary,
       timestamp: now,
     };
-    try {
-      const raw = JSON.stringify(envelope);
-      sessionStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
-      localStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
-      sessionStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
-      localStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
-      this.updateSavedAccountSnapshot(plat, acc, summary);
-    } catch {}
+    const runSummaryWrite = () => {
+      try {
+        const raw = JSON.stringify(envelope);
+        sessionStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
+        localStorage.setItem(`${STORAGE_KEY_CACHE_SUMMARY}_${acc}`, raw);
+        sessionStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
+        localStorage.setItem(STORAGE_KEY_CACHE_SUMMARY, raw);
+        this.updateSavedAccountSnapshot(plat, acc, summary);
+      } catch {}
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      (window as any).requestIdleCallback(runSummaryWrite, { timeout: 1500 });
+    } else {
+      setTimeout(runSummaryWrite, 0);
+    }
   }
+
+  private saveTradesCacheTimer: number | null = null;
 
   private saveTradesToCache(
     trades: JournalTrade[],
@@ -1666,32 +1675,47 @@ class JournalService {
     this.latestOpenTradesPlatform = plat;
 
     if (typeof window === 'undefined') return;
-    const envelope: CachedTradesEnvelope = {
-      accountNumber: acc,
-      platform: plat,
-      trades,
-      openTrades,
-      timestamp: Date.now(),
-    };
-    try {
-      // Remove redundant legacy general copies first to maximize available quota for large histories
-      localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
-      sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
-      sessionStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`);
-
-      const raw = JSON.stringify(envelope);
-      localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, raw);
-    } catch {
-      // Fallback: if full history exceeds browser storage quota (~5MB), cache openTrades + latest 1000 closed trades
-      // while preserving 100% of trades in memory (`this.latestClosedTrades`)
-      try {
-        const trimmedRaw = JSON.stringify({
-          ...envelope,
-          trades: trades.slice(0, 1000),
-        });
-        localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, trimmedRaw);
-      } catch {}
+    if (this.saveTradesCacheTimer !== null) {
+      clearTimeout(this.saveTradesCacheTimer);
     }
+    this.saveTradesCacheTimer = window.setTimeout(() => {
+      this.saveTradesCacheTimer = null;
+      const runFlush = () => {
+        const curTrades = this.latestClosedTrades;
+        const curOpen = this.latestOpenTrades;
+        const envelope: CachedTradesEnvelope = {
+          accountNumber: acc,
+          platform: plat,
+          trades: curTrades,
+          openTrades: curOpen,
+          timestamp: Date.now(),
+        };
+        try {
+          // Remove redundant legacy general copies first to maximize available quota for large histories
+          localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+          sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
+          sessionStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`);
+
+          const raw = JSON.stringify(envelope);
+          localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, raw);
+        } catch {
+          // Fallback: if full history exceeds browser storage quota (~5MB), cache openTrades + latest 1000 closed trades
+          // while preserving 100% of trades in memory (`this.latestClosedTrades`)
+          try {
+            const trimmedRaw = JSON.stringify({
+              ...envelope,
+              trades: curTrades.slice(0, 1000),
+            });
+            localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, trimmedRaw);
+          } catch {}
+        }
+      };
+      if ('requestIdleCallback' in window) {
+        (window as any).requestIdleCallback(runFlush, { timeout: 2500 });
+      } else {
+        setTimeout(runFlush, 0);
+      }
+    }, 350);
   }
 
   public getCachedTrades(

@@ -125,16 +125,21 @@ function extractTradeDateKey(rawTime?: string): string {
 }
 
 interface JournalTradingViewProps {
+  isActive?: boolean;
   onOpenConnectSheet?: () => void;
   brokerHmr?: BrokerHmrStatus | null;
   onOpenHmrModal?: () => void;
 }
 
-export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
+export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(({
+  isActive = true,
   onOpenConnectSheet,
   brokerHmr: propBrokerHmr,
   onOpenHmrModal,
 }) => {
+  const isActiveRef = useRef<boolean>(isActive);
+  isActiveRef.current = isActive;
+  const hiddenSyncDirtyRef = useRef<boolean>(false);
   // Session & Connection State
   const [session, setSession] = useState<JournalAccountSession | null>(() => journalService.getSession());
   const [accountSummary, setAccountSummary] = useState<JournalAccountSummary | null>(() => {
@@ -352,9 +357,9 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
       }
     });
 
-    // 4. Background safety sync for trade history (every 30s)
+    // 4. Background safety sync for trade history (every 30s while active & visible)
     const historyIntervalId = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (isActiveRef.current && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         loadAccountData();
       }
     }, 30000);
@@ -426,13 +431,46 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
         setIsOrdersLoading(!loadingState.hasVerifiedOrders);
       }
     };
-    const unsub = journalService.subscribeState(syncSessionFromService);
+    const wrappedSync = () => {
+      if (!isActiveRef.current) {
+        hiddenSyncDirtyRef.current = true;
+        return;
+      }
+      syncSessionFromService();
+    };
+    const unsub = journalService.subscribeState(wrappedSync);
     return unsub;
   }, []);
 
-  // Automatic retry loop while any section still hasn't successfully loaded data
+  // Flush deferred journal updates when returning to the Journal tab
   useEffect(() => {
-    if (!session) return;
+    if (!isActive || !hiddenSyncDirtyRef.current) return;
+    hiddenSyncDirtyRef.current = false;
+    const nextSess = journalService.getSession();
+    setSession(nextSess);
+    if (nextSess) {
+      const loadingState = journalService.getLoadingState(nextSess.accountNumber);
+      if (loadingState.hasVerifiedSummary) {
+        const verifiedSum =
+          journalService.getCachedSummary(nextSess.accountNumber) ||
+          journalService.getLatestSummary();
+        if (verifiedSum) setAccountSummary(verifiedSum);
+      }
+      if (loadingState.hasVerifiedOpenTrades) {
+        setOpenTrades(journalService.getCachedOpenTrades(nextSess.accountNumber));
+      }
+      if (loadingState.hasVerifiedOrders) {
+        setClosedTrades(journalService.getCachedTrades(nextSess.accountNumber));
+      }
+      setIsSummaryLoading(!loadingState.hasVerifiedSummary);
+      setIsOpenTradesLoading(!loadingState.hasVerifiedOpenTrades);
+      setIsOrdersLoading(!loadingState.hasVerifiedOrders);
+    }
+  }, [isActive]);
+
+  // Automatic retry loop while any section still hasn't successfully loaded data (only while tab is active)
+  useEffect(() => {
+    if (!isActive || !session) return;
     if (!isSummaryLoading && !isOrdersLoading && !isOpenTradesLoading) return;
 
     const retryId = setTimeout(() => {
@@ -442,7 +480,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
     }, 3000);
 
     return () => clearTimeout(retryId);
-  }, [session, isSummaryLoading, isOrdersLoading, isOpenTradesLoading, loadAccountData]);
+  }, [isActive, session, isSummaryLoading, isOrdersLoading, isOpenTradesLoading, loadAccountData]);
 
   // Disconnect handler
   const handleDisconnect = async () => {
@@ -2368,4 +2406,4 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
       </AnimatePresence>
     </div>
   );
-};
+});

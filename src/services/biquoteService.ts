@@ -1238,7 +1238,7 @@ export class BiquoteService {
 
     // First immediate poll
     void poll();
-    this.pollInterval = window.setInterval(poll, 400);
+    this.pollInterval = window.setInterval(poll, 900);
   }
 
   private stopFallbackPolling() {

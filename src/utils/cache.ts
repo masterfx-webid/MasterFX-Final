@@ -35,6 +35,7 @@ const pendingSaveTimers = new Map<string, any>();
 // Track keys whose full history has been hydrated from IndexedDB (distinguishes 200-bar localStorage cold-boot slices from full IDB history)
 const idbHydratedKeys = new Set<string>();
 const lastLocalStorageStamp = new Map<string, string>();
+const lastLocalStorageSaveAtMs = new Map<string, number>();
 // Track arrays already validated & deduplicated for their target granularity to prevent O(N) re-cloning on reads
 const verifiedCleanArrays = new WeakMap<Candle[], number>();
 
@@ -202,9 +203,12 @@ export async function warmMemoryCacheFromDb(prioritySymbolId?: string): Promise<
       });
     }
 
-    const BATCH_SIZE = 10;
+    const BATCH_SIZE = 4;
     for (let i = 0; i < allKeys.length; i += BATCH_SIZE) {
       if (memCache.size >= MAX_MEM_CACHE_ENTRIES) break;
+      if (idleScheduler.getIsInteracting()) {
+        await waitUntilIdle(8);
+      }
       const slice = allKeys.slice(i, i + BATCH_SIZE).filter((k) => !idbHydratedKeys.has(k));
       if (slice.length === 0) continue;
 
@@ -233,7 +237,7 @@ export async function warmMemoryCacheFromDb(prioritySymbolId?: string): Promise<
       }
 
       // Yield briefly to keep UI responsive without stalling background hydration
-      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 16));
     }
   };
 
@@ -716,7 +720,28 @@ export function saveCandlesCache(
     notifyCandlesCacheUpdated(symbolId, granularity, candlesToStore);
   }
 
+  const nowMs = Date.now();
+  const prevTimer = pendingSaveTimers.get(cacheKey);
+  if (prevTimer) {
+    // Keep existing debounce for non-immediate live ticks so bursts coalesce into a single write
+    if (!options?.immediate) {
+      return;
+    }
+    clearTimeout(prevTimer);
+    pendingSaveTimers.delete(cacheKey);
+  }
+
   const flushPersist = async () => {
+    // Wait until user stops tapping/scrolling before touching disk or IndexedDB
+    if (idleScheduler.getIsInteracting()) {
+      const retryTimer = setTimeout(() => {
+        pendingSaveTimers.delete(cacheKey);
+        void flushPersist();
+      }, 600);
+      pendingSaveTimers.set(cacheKey, retryTimer);
+      return;
+    }
+
     let dataToPersist = memCache.get(cacheKey) || candlesToStore;
     // If IndexedDB hasn't been hydrated yet for this key, merge with any deeper stored history
     // so a short/recent batch NEVER overwrites older history saved locally in IndexedDB!
@@ -742,15 +767,22 @@ export function saveCandlesCache(
         // ignore
       }
     }
-    // 1. Asynchronously save full deep dataset (NO truncation cap) to IndexedDB
+    // 1. Asynchronously save full deep dataset to IndexedDB
     saveToIndexedDb(cacheKey, symbolId, granularity, dataToPersist).catch(() => {});
 
-    // 2. Save light compact slice (latest 200 bars) to localStorage whenever tail changed
+    // 2. Throttle synchronous localStorage slice writes (max once per 10s per key unless immediate)
     try {
       const lastBar = dataToPersist[dataToPersist.length - 1];
-      const stamp = `${lastBar?.time || 0}:${lastBar?.close || 0}:${dataToPersist.length >= 200 ? 200 : dataToPersist.length}`;
-      if (lastLocalStorageStamp.get(cacheKey) !== stamp) {
+      const sliceLen = dataToPersist.length >= 200 ? 200 : dataToPersist.length;
+      const stamp = `${lastBar?.time || 0}:${lastBar?.close || 0}:${sliceLen}`;
+      const lastWriteAt = lastLocalStorageSaveAtMs.get(cacheKey) || 0;
+      const minIntervalMs = options?.immediate ? 1500 : 10_000;
+      if (
+        lastLocalStorageStamp.get(cacheKey) !== stamp &&
+        Date.now() - lastWriteAt >= minIntervalMs
+      ) {
         lastLocalStorageStamp.set(cacheKey, stamp);
+        lastLocalStorageSaveAtMs.set(cacheKey, Date.now());
         const lightSlice = dataToPersist.slice(-200);
         localStorage.setItem(cacheKey, JSON.stringify(lightSlice));
       }
@@ -759,23 +791,24 @@ export function saveCandlesCache(
     }
   };
 
-  if (pendingSaveTimers.has(cacheKey)) {
-    clearTimeout(pendingSaveTimers.get(cacheKey));
+  const scheduleIdleFlush = () => {
     pendingSaveTimers.delete(cacheKey);
-  }
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      (window as any).requestIdleCallback(() => {
+        void flushPersist();
+      }, { timeout: options?.immediate ? 1200 : 3500 });
+    } else {
+      setTimeout(() => {
+        void flushPersist();
+      }, 0);
+    }
+  };
 
-  if (options?.immediate) {
-    // Persist directly on next microtask/async turn — no 3s idle stall!
-    void flushPersist();
-    return;
-  }
-
-  // Fast 120ms debounce for live tick updates (IndexedDB writes run asynchronously off main thread)
-  const timer = setTimeout(() => {
-    pendingSaveTimers.delete(cacheKey);
-    void flushPersist();
-  }, 120);
-
+  // Coalesce rapid live ticks (~2s) and stagger immediate preloader saves (250ms) off the active frame
+  const delayMs = options?.immediate
+    ? (nowMs % 3) * 120 + 250
+    : 2000;
+  const timer = setTimeout(scheduleIdleFlush, delayMs);
   pendingSaveTimers.set(cacheKey, timer);
 }
 

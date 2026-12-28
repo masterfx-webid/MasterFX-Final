@@ -387,6 +387,7 @@ export default function App() {
   const livePriceFlushTimerRef = useRef<number | null>(null);
   const lastLivePriceFlushAtRef = useRef<number>(0);
   const lastCandleCommitAtRef = useRef<number>(0);
+  const pendingCandlesFlushRef = useRef<boolean>(false);
 
   const [visitedTabs, setVisitedTabs] = useState<Set<NavigationTab>>(() => new Set([activeTab]));
   useEffect(() => {
@@ -959,6 +960,10 @@ export default function App() {
       }
       setLivePrice(p.price);
       setLivePriceSymbolId(p.symbolId);
+    }
+    if (pendingCandlesFlushRef.current && candlesRef.current.length > 0) {
+      pendingCandlesFlushRef.current = false;
+      setCandles(candlesRef.current);
     }
   }, [activeTab]);
 
@@ -4474,22 +4479,31 @@ export default function App() {
           : normalizedLive.close;
       const prevLive = livePriceRef.current;
       const priceChanged = prevLive !== null && prevLive !== nextPrice;
-      if (priceChanged) {
-        setPrevPrice(prevLive);
-      }
       livePriceRef.current = nextPrice;
-      setLivePrice(nextPrice);
       livePriceSymbolIdRef.current = activeSym.id;
-      setLivePriceSymbolId(activeSym.id);
 
       const vpsTickNowMs = Date.now();
-      const isCurrentVpsBar = normalizedLive.time + activeGran > Math.floor(vpsTickNowMs / 1000) - 15;
-      if (
-        (isCurrentVpsBar || priceChanged) &&
-        vpsTickNowMs - lastLiveTickStateSyncRef.current >= 250
-      ) {
-        lastLiveTickStateSyncRef.current = vpsTickNowMs;
-        setLastLiveTickAtMs(vpsTickNowMs);
+      const isChartVisible = activeTabRef.current === 'chart';
+      if (isChartVisible) {
+        if (priceChanged) {
+          setPrevPrice(prevLive);
+        }
+        setLivePrice(nextPrice);
+        setLivePriceSymbolId(activeSym.id);
+        const isCurrentVpsBar = normalizedLive.time + activeGran > Math.floor(vpsTickNowMs / 1000) - 15;
+        if (
+          (isCurrentVpsBar || priceChanged) &&
+          vpsTickNowMs - lastLiveTickStateSyncRef.current >= 250
+        ) {
+          lastLiveTickStateSyncRef.current = vpsTickNowMs;
+          setLastLiveTickAtMs(vpsTickNowMs);
+        }
+      } else {
+        pendingLivePriceFlushRef.current = {
+          price: nextPrice,
+          prevPrice: priceChanged ? prevLive : pendingLivePriceFlushRef.current?.prevPrice ?? null,
+          symbolId: activeSym.id,
+        };
       }
 
       marketPriceService.updateSymbolPrice(
@@ -4501,11 +4515,52 @@ export default function App() {
 
       const saveThrottledCache = (symId: string, gran: number, data: Candle[], force = false) => {
         const now = Date.now();
-        if (force || evt.isNewCandle || now - lastCacheSaveTimeRef.current >= 4000) {
+        if (force || evt.isNewCandle || now - lastCacheSaveTimeRef.current >= 10_000) {
           lastCacheSaveTimeRef.current = now;
           saveCandlesCache(symId, gran, data);
         }
       };
+
+      // When user is on another tab (Robot/News/Journal/Community), update candlesRef silently
+      // and defer React state flush until returning to the Chart tab.
+      if (!isChartVisible) {
+        const prev = candlesRef.current;
+        if (prev && prev.length > 0 && isCandlesMatchingGranularity(prev, activeGran)) {
+          const lastIndex = prev.length - 1;
+          const last = prev[lastIndex];
+          if (normalizedLive.time > last.time) {
+            const isGap =
+              normalizedLive.time - last.time > Math.max(activeGran * 1.8, 120) &&
+              !isScheduledMarketClosure(last.time, normalizedLive.time);
+            if (!isGap) {
+              const next = prev.concat(normalizedLive);
+              candlesRef.current = next;
+              pendingCandlesFlushRef.current = true;
+              saveThrottledCache(activeSym.id, activeGran, next);
+            }
+          } else if (last.time === normalizedLive.time) {
+            if (
+              last.close !== normalizedLive.close ||
+              last.high < normalizedLive.high ||
+              last.low > normalizedLive.low
+            ) {
+              const next = [...prev];
+              next[lastIndex] = {
+                time: normalizedLive.time,
+                open: normalizedLive.open > 0 ? normalizedLive.open : last.open,
+                high: Math.max(last.high, normalizedLive.high),
+                low: Math.min(last.low, normalizedLive.low),
+                close: normalizedLive.close,
+                volume: normalizedLive.volume ?? (last.volume || 0) + 1,
+              };
+              candlesRef.current = next;
+              pendingCandlesFlushRef.current = true;
+              saveThrottledCache(activeSym.id, activeGran, next);
+            }
+          }
+        }
+        return;
+      }
 
       setCandles((prev) => {
         if (!prev || prev.length === 0) return [normalizedLive];
@@ -5020,11 +5075,19 @@ export default function App() {
 
     syncChartToVps();
 
+    const initSigSnap = autoSignalService.getSnapshot();
+    let prevIndRef = initSigSnap.indicatorConfig;
+    let prevSlTpRef = initSigSnap.slTpConfig;
     let prevSigKey = JSON.stringify({
-      ind: autoSignalService.getSnapshot().indicatorConfig,
-      slTp: autoSignalService.getSnapshot().slTpConfig,
+      ind: prevIndRef,
+      slTp: prevSlTpRef,
     });
     const unsubSig = autoSignalService.subscribe((snap) => {
+      if (snap.indicatorConfig === prevIndRef && snap.slTpConfig === prevSlTpRef) {
+        return;
+      }
+      prevIndRef = snap.indicatorConfig;
+      prevSlTpRef = snap.slTpConfig;
       const nextKey = JSON.stringify({
         ind: snap.indicatorConfig,
         slTp: snap.slTpConfig,
@@ -5377,8 +5440,8 @@ export default function App() {
       }
     };
 
-    const initialTimer = window.setTimeout(pollQuotesFallback, 200);
-    const intervalMs = 500;
+    const initialTimer = window.setTimeout(pollQuotesFallback, 250);
+    const intervalMs = activeTab === 'chart' ? 750 : 2500;
     const timer = window.setInterval(pollQuotesFallback, intervalMs);
     return () => {
       isCancelled = true;
@@ -7628,6 +7691,16 @@ export default function App() {
       setActiveTab('chart');
     }
   }, [activeTab, newsSubTab]);
+  const handleOpenBrokerHmrModal = useCallback(() => setIsBrokerHmrModalOpen(true), []);
+  const handleOpenDonationTab = useCallback(() => handleSelectTab('donation'), [handleSelectTab]);
+  const handleOpenTodayNews = useCallback(() => setIsTodayNewsModalOpen(true), []);
+  const handleOpenObjectTree = useCallback(() => setChartToolSheetMode('objects'), []);
+  const handleClearFocusedAutoSignal = useCallback(() => setFocusedAutoSignal(null), []);
+  const handleNavigateToChart = useCallback(() => setActiveTab('chart'), []);
+  const handleOpenJournalConnectSheet = useCallback(() => {
+    setMetaTraderConnectPurpose('journal');
+    setIsMetaTraderConnectOpen(true);
+  }, []);
 
   const isCfCreditExhausted = isCloudflareCreditExhausted(cfUsageState);
   const cfCreditPopupTopClass =
@@ -7690,14 +7763,14 @@ export default function App() {
                 openPrice={activeDayOpenPrice}
                 brokerSpread={activeBrokerSpread}
                 brokerHmr={activeBrokerHmr}
-                onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
+                onOpenHmrModal={handleOpenBrokerHmrModal}
                 hoveredCandle={hoveredCandle}
                 chartSettings={chartSettings}
                 onOpenPwaModal={pwa.isInstalled ? (pwa.hasUpdate ? pwa.updateApp : undefined) : pwa.openModal}
                 isAppInstalled={pwa.isInstalled}
                 hasPwaUpdate={pwa.hasUpdate}
                 onUpdatePwa={pwa.updateApp}
-                onOpenDonation={() => handleSelectTab('donation')}
+                onOpenDonation={handleOpenDonationTab}
                 smcSettings={smcSettings}
                 onUpdateSmcSettings={handleUpdateSmcSettings}
                 onOpenSmcModal={handleOpenSmcModal}
@@ -7831,7 +7904,7 @@ export default function App() {
             onApplySmcSettingsFromHistory={handleApplySmcSettingsFromHistory}
             smcData={smcData}
             onRegisterCapture={handleRegisterCapture}
-            onOpenTodayNews={() => setIsTodayNewsModalOpen(true)}
+            onOpenTodayNews={handleOpenTodayNews}
             isAutoScale={isAutoScale}
             isLogScale={isLogScale}
             onToggleAutoScale={handleToggleAutoScale}
@@ -7855,7 +7928,7 @@ export default function App() {
             isPenToolbarOpen={isPenToolbarOpen}
             onSetIsPenToolbarOpen={setIsPenToolbarOpen}
             onRegisterPenHistoryActions={handleRegisterPenHistoryActions}
-            onOpenObjectTree={() => setChartToolSheetMode('objects')}
+            onOpenObjectTree={handleOpenObjectTree}
             onPenHistoryStateChange={setPenHistoryState}
             magnetMode={magnetMode}
             onSetMagnetMode={handleSetMagnetMode}
@@ -7868,7 +7941,7 @@ export default function App() {
             onSelectChartEconomicEvents={handleSelectChartEconomicEvents}
             focusedAutoSignal={focusedAutoSignal}
             signalJumpNonce={signalJumpNonce}
-            onClearFocusedAutoSignal={() => setFocusedAutoSignal(null)}
+            onClearFocusedAutoSignal={handleClearFocusedAutoSignal}
             bottomOverlayInset={chartBottomOverlayInset}
             topHudClearancePx={chartTopHudHeight}
             topHudLayout={chartTopHudLayout}
@@ -7908,7 +7981,7 @@ export default function App() {
               calendarImpactFilter={calendarImpactFilter}
               onChangeCalendarImpactFilter={handleChangeCalendarImpactFilter}
               livePrice={livePrice}
-              onNavigateToChart={() => setActiveTab('chart')}
+              onNavigateToChart={handleNavigateToChart}
               deepLinkArticleRequest={deepLinkArticleRequest}
             />
           </div>
@@ -7918,12 +7991,10 @@ export default function App() {
         {visitedTabs.has('journal') && (
           <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'journal' ? '' : 'hidden'}`}>
             <JournalTradingView
+              isActive={activeTab === 'journal'}
               brokerHmr={activeBrokerHmr}
-              onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
-              onOpenConnectSheet={() => {
-                setMetaTraderConnectPurpose('journal');
-                setIsMetaTraderConnectOpen(true);
-              }}
+              onOpenHmrModal={handleOpenBrokerHmrModal}
+              onOpenConnectSheet={handleOpenJournalConnectSheet}
             />
           </div>
         )}

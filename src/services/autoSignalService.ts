@@ -245,6 +245,7 @@ class AutoSignalService {
   private idbPromise: Promise<IDBDatabase | null> | null = null;
   private backgroundTimer: number | null = null;
   private persistTimer: number | null = null;
+  private lastSignalsLsWriteAtMs = 0;
   private pendingMarkAllDirty = false;
   private notifyRafId: number | null = null;
   private notifyThrottleTimer: number | null = null;
@@ -1212,7 +1213,11 @@ class AutoSignalService {
           this.pendingMarkAllDirty = false;
           const all = this.getSortedSignals();
 
-          if (!idleScheduler.getIsInteracting()) {
+          if (
+            !idleScheduler.getIsInteracting() &&
+            (flushAll || Date.now() - this.lastSignalsLsWriteAtMs >= 5000)
+          ) {
+            this.lastSignalsLsWriteAtMs = Date.now();
             try {
               localStorage.setItem(LS_SIGNALS_KEY, JSON.stringify(trimSignalsBalanced(all, 120)));
             } catch {

@@ -1171,7 +1171,7 @@ class MarketPriceService {
 
   private notifyListeners() {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const MIN_REACT_NOTIFY_MS = 120;
+    const MIN_REACT_NOTIFY_MS = 180;
     const elapsed = now - this.lastNotifyAtMs;
     if (
       !idleScheduler.getIsInteracting() &&

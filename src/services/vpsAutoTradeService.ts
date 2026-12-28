@@ -1398,6 +1398,21 @@ class VpsAutoTradeService {
       }
     };
 
+    let reactiveCheckTimer: number | null = null;
+    const scheduleReactiveCheck = () => {
+      if (typeof window === 'undefined') {
+        reconcileLocalCount();
+        scheduleIfChanged(false);
+        return;
+      }
+      if (reactiveCheckTimer !== null) return;
+      reactiveCheckTimer = window.setTimeout(() => {
+        reactiveCheckTimer = null;
+        reconcileLocalCount();
+        scheduleIfChanged(false);
+      }, 300);
+    };
+
     mtAutoTradeService.subscribe(() => {
       reconcileLocalCount();
       scheduleIfChanged(false);
@@ -1407,11 +1422,10 @@ class VpsAutoTradeService {
       scheduleIfChanged(true);
     });
     autoSignalService.subscribe(() => {
-      reconcileLocalCount();
-      scheduleIfChanged(false);
+      scheduleReactiveCheck();
     });
     journalService.subscribeState(() => {
-      scheduleIfChanged(false);
+      scheduleReactiveCheck();
     });
     attaching = false;
   }
