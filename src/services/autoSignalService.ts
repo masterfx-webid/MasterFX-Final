@@ -27,13 +27,17 @@ import {
 import {
   aggregateCandlesToTimeframe,
   deduplicateCollidingBarsClient,
+  getMedianClosePrice,
   isCandlesMatchingGranularity,
+  isPriceRatioOutlier,
+  isSignalPriceContaminated,
   isWeekendClosedTimestamp,
   isWeekendMarketBreak,
   loadCandlesCache,
   loadCandlesCacheAsync,
   markCandlesVerifiedClean,
   mergeCandleArrays,
+  sanitizeCrossSymbolOutlierCandles,
   saveCandlesCache,
 } from '../utils/cache';
 import { idleScheduler, waitUntilIdle, yieldToMainThread } from '../utils/idleScheduler';
@@ -666,10 +670,33 @@ class AutoSignalService {
     }).configHash;
     const scannedMinTimeSec = options?.scannedMinTimeSec;
 
-    const nextIds = new Set(nextSignals.map((s) => s.id));
+    const activeLiveAnchor =
+      marketPriceService.getVerifiedLiveQuote(symbolId)?.price ??
+      (nextSignals[0]?.symbolCode
+        ? marketPriceService.getVerifiedLiveQuote(nextSignals[0].symbolCode)?.price
+        : null) ??
+      null;
+    const validNextPrices = nextSignals
+      .map((s) => s?.entryPrice)
+      .filter((p): p is number => typeof p === 'number' && Number.isFinite(p) && p > 0)
+      .sort((a, b) => a - b);
+    const nextAnchor =
+      activeLiveAnchor && activeLiveAnchor > 0
+        ? activeLiveAnchor
+        : validNextPrices.length > 0
+          ? validNextPrices[Math.floor(validNextPrices.length / 2)]
+          : null;
+    const cleanNextSignals = nextAnchor
+      ? nextSignals.filter((s) => !isSignalPriceContaminated(s.entryPrice, nextAnchor, 2.5))
+      : nextSignals;
+    const nextIds = new Set(cleanNextSignals.map((s) => s.id));
     const toRemove: string[] = [];
     this.signalsMap.forEach((sig, id) => {
       if (sig.symbolId !== symbolId || sig.timeframeSec !== tfSec || nextIds.has(id)) {
+        return;
+      }
+      if (nextAnchor && isSignalPriceContaminated(sig.entryPrice, nextAnchor, 2.5)) {
+        toRemove.push(id);
         return;
       }
       // When enriching history alongside an authoritative VPS feed, never touch open/live VPS signals
@@ -691,7 +718,7 @@ class AutoSignalService {
     for (const id of toRemove) {
       this.removeSignalById(id);
     }
-    for (const rawSig of nextSignals) {
+    for (const rawSig of cleanNextSignals) {
       if (historyOnlyMerge && !rawSig.isClosed) {
         continue;
       }
@@ -1017,11 +1044,31 @@ class AutoSignalService {
       const list = JSON.parse(raw);
       if (Array.isArray(list)) {
         const nowSec = Math.floor(Date.now() / 1000);
+        const anchorBySymbol = new Map<string, number>();
+        const pricesBySymbol = new Map<string, number[]>();
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          if (item?.symbolId && typeof item.entryPrice === 'number' && Number.isFinite(item.entryPrice) && item.entryPrice > 0) {
+            const arr = pricesBySymbol.get(item.symbolId);
+            if (arr) arr.push(item.entryPrice);
+            else pricesBySymbol.set(item.symbolId, [item.entryPrice]);
+          }
+        }
+        pricesBySymbol.forEach((arr, symId) => {
+          arr.sort((a, b) => a - b);
+          anchorBySymbol.set(symId, arr[Math.floor(arr.length / 2)]);
+        });
         for (let i = 0; i < list.length; i++) {
           const item = list[i];
           if (item && item.id && item.symbolId && item.timeframeSec >= 60) {
             const cleaned = sanitizeSignalIndicators(item as AutoSignalItem);
             if (!cleaned) continue;
+            const liveAnchor =
+              marketPriceService.getVerifiedLiveQuote(cleaned.symbolId)?.price ??
+              marketPriceService.getVerifiedLiveQuote(cleaned.symbolCode)?.price ??
+              anchorBySymbol.get(cleaned.symbolId) ??
+              null;
+            if (isSignalPriceContaminated(cleaned.entryPrice, liveAnchor, 2.5)) continue;
             if (isStaleUnfilledPendingSignal(cleaned, null, nowSec)) continue;
             this.upsertSignal(cleaned, false);
           }
@@ -1081,6 +1128,20 @@ class AutoSignalService {
       let changed = false;
       const staleIds: string[] = [];
       const nowSec = Math.floor(Date.now() / 1000);
+      const idbAnchorBySymbol = new Map<string, number>();
+      const idbPricesBySymbol = new Map<string, number[]>();
+      for (let i = 0; i < loaded.length; i++) {
+        const s = loaded[i];
+        if (s?.symbolId && typeof s.entryPrice === 'number' && Number.isFinite(s.entryPrice) && s.entryPrice > 0) {
+          const arr = idbPricesBySymbol.get(s.symbolId);
+          if (arr) arr.push(s.entryPrice);
+          else idbPricesBySymbol.set(s.symbolId, [s.entryPrice]);
+        }
+      }
+      idbPricesBySymbol.forEach((arr, symId) => {
+        arr.sort((a, b) => a - b);
+        idbAnchorBySymbol.set(symId, arr[Math.floor(arr.length / 2)]);
+      });
       for (let i = 0; i < loaded.length; i++) {
         const rawSig = loaded[i];
         if (!rawSig || !rawSig.id) continue;
@@ -1091,6 +1152,16 @@ class AutoSignalService {
         }
         const cleaned = sanitizeSignalIndicators(rawSig);
         if (!cleaned) {
+          staleIds.push(rawSig.id);
+          if (this.removeSignalById(rawSig.id)) changed = true;
+          continue;
+        }
+        const sigAnchor =
+          marketPriceService.getVerifiedLiveQuote(cleaned.symbolId)?.price ??
+          marketPriceService.getVerifiedLiveQuote(cleaned.symbolCode)?.price ??
+          idbAnchorBySymbol.get(cleaned.symbolId) ??
+          null;
+        if (isSignalPriceContaminated(cleaned.entryPrice, sigAnchor, 2.5)) {
           staleIds.push(rawSig.id);
           if (this.removeSignalById(rawSig.id)) changed = true;
           continue;
@@ -2251,6 +2322,20 @@ class AutoSignalService {
     const vpsSymbolIdsPresent = new Set<string>();
     const hasBrokerSignalsFromVps = vpsSignals.some((s) => s?.symbolId?.startsWith('bq_broker_'));
 
+    const vpsAnchorBySymbol = new Map<string, number>();
+    const vpsPricesBySymbol = new Map<string, number[]>();
+    for (const raw of vpsSignals) {
+      if (raw?.symbolId && typeof raw.entryPrice === 'number' && Number.isFinite(raw.entryPrice) && raw.entryPrice > 0) {
+        const arr = vpsPricesBySymbol.get(raw.symbolId);
+        if (arr) arr.push(raw.entryPrice);
+        else vpsPricesBySymbol.set(raw.symbolId, [raw.entryPrice]);
+      }
+    }
+    vpsPricesBySymbol.forEach((arr, symId) => {
+      arr.sort((a, b) => a - b);
+      vpsAnchorBySymbol.set(symId, arr[Math.floor(arr.length / 2)]);
+    });
+
     let anyUpdated = false;
     for (const raw of vpsSignals) {
       const cleaned = sanitizeSignalIndicators(raw);
@@ -2259,6 +2344,8 @@ class AutoSignalService {
         marketPriceService.getVerifiedLiveQuote(cleaned.symbolId)?.price ??
         marketPriceService.getVerifiedLiveQuote(cleaned.symbolCode)?.price ??
         null;
+      const sigAnchor = livePx ?? vpsAnchorBySymbol.get(cleaned.symbolId) ?? null;
+      if (isSignalPriceContaminated(cleaned.entryPrice, sigAnchor, 2.5)) continue;
       if (isStaleUnfilledPendingSignal(cleaned, livePx, nowSec)) continue;
       nextIds.add(cleaned.id);
       vpsSymbolIdsPresent.add(cleaned.symbolId);
@@ -2277,6 +2364,15 @@ class AutoSignalService {
       const toRemove: string[] = [];
       this.signalsMap.forEach((val, id) => {
         if (nextIds.has(id)) return;
+        const valAnchor =
+          marketPriceService.getVerifiedLiveQuote(val.symbolId)?.price ??
+          marketPriceService.getVerifiedLiveQuote(val.symbolCode)?.price ??
+          vpsAnchorBySymbol.get(val.symbolId) ??
+          null;
+        if (isSignalPriceContaminated(val.entryPrice, valAnchor, 2.5)) {
+          toRemove.push(id);
+          return;
+        }
         const isBrokerSig = val.symbolId.startsWith('bq_broker_');
         if (isBrokerSig && !this.vpsBrokerAuthorityActive && !hasBrokerSignalsFromVps) {
           return;
@@ -3386,10 +3482,15 @@ class AutoSignalService {
               brokerCandles = deduplicateCollidingBarsClient(brokerCandles, timeframeSec);
             }
 
+            brokerCandles = sanitizeCrossSymbolOutlierCandles(brokerCandles, null, timeframeSec);
             if (brokerCandles.length > 0) {
+              const freshAnchor = getMedianClosePrice(brokerCandles.slice(-Math.min(brokerCandles.length, 60)));
+              const cleanCached = cached && cached.length > 0
+                ? sanitizeCrossSymbolOutlierCandles(cached, freshAnchor, timeframeSec)
+                : [];
               const mergedBroker =
-                cached && cached.length > 0
-                  ? mergeCandleArrays(cached, brokerCandles, timeframeSec)
+                cleanCached.length > 0
+                  ? mergeCandleArrays(cleanCached, brokerCandles, timeframeSec)
                   : brokerCandles;
 
               const verifiedBrokerLive =
@@ -3400,7 +3501,11 @@ class AutoSignalService {
                 const gran = Math.max(60, timeframeSec);
                 const quoteSec = Math.floor((verifiedBrokerLive.quoteTs ?? verifiedBrokerLive.updatedAt) / 1000);
                 const quoteBucket = Math.floor(quoteSec / gran) * gran;
-                if (lastBar && lastBar.time === quoteBucket) {
+                if (
+                  lastBar &&
+                  lastBar.time === quoteBucket &&
+                  !isPriceRatioOutlier(verifiedBrokerLive.price, lastBar.close, 2.5)
+                ) {
                   mergedBroker[mergedBroker.length - 1] = {
                     ...lastBar,
                     close: verifiedBrokerLive.price,
@@ -3805,8 +3910,11 @@ class AutoSignalService {
           );
 
           if ((!forceRefresh || (historyOnlyMerge && cached && cached.length >= minDeepThreshold)) && isFreshOrReusable && cached) {
-            tfCandles = cached;
-            this.setCandleMemEntry(pKey, cached);
+            const cleanCached = sanitizeCrossSymbolOutlierCandles(cached, livePrice, tfSec);
+            if (cleanCached.length >= minDeepThreshold) {
+              tfCandles = cleanCached;
+              this.setCandleMemEntry(pKey, cleanCached);
+            }
           } else if (!isBrokerSym && this.getWorker() && !this.inflightFetches.has(pKey)) {
             // 2. Offload BOTH network JSON parsing AND SMC causal scan to Web Worker!
             const validCached = cached && isCandlesMatchingGranularity(cached, tfSec) ? cached : null;

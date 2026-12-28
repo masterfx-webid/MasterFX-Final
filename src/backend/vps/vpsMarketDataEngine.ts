@@ -5,11 +5,14 @@ import type { Candle, VpsMarketSource, VpsSubsystemHealth } from '../../types';
 import {
   aggregateCandlesToTimeframe,
   deduplicateCollidingBarsClient,
+  getMedianClosePrice,
   getTimeframeBucket,
   hasRecentIntraSessionGap,
   isCandlesMatchingGranularity,
+  isPriceRatioOutlier,
   isScheduledMarketClosure,
   mergeCandleArrays,
+  sanitizeCrossSymbolOutlierCandles,
 } from '../../utils/cache';
 import { fetchTradingViewCandles } from '../services/tradingViewService';
 import { handleJournalBars, handleJournalQuotes } from '../routes/journal';
@@ -754,16 +757,22 @@ export class VpsMarketDataEngine extends EventEmitter {
             ? await this.fetchBrokerBarsInternal(userId!, resolvedBrokerCode, gran, params.limit || 900)
             : await this.fetchTvBarsInternal(cleanCode, gran, params.limit || 2000);
 
+        const cleanFetched = sanitizeCrossSymbolOutlierCandles(fetchedCandles, null, gran);
         const prev = this.seriesMap.get(seriesKey);
-        let merged = fetchedCandles;
-        if (prev && prev.candles.length > 0 && fetchedCandles.length > 0) {
-          // Keep only strictly older cached bars before fetchedCandles[0] so stale bars never override fresh broker/TV OHLC
-          const olderPrev = prev.candles.filter((c) => c.time < fetchedCandles[0].time);
-          if (olderPrev.length > 0 && !hasRecentIntraSessionGap(prev.candles, gran)) {
-            merged = mergeCandleArrays(olderPrev, fetchedCandles, gran);
+        let merged = cleanFetched;
+        if (prev && prev.candles.length > 0 && cleanFetched.length > 0) {
+          const freshAnchor = getMedianClosePrice(cleanFetched.slice(-Math.min(cleanFetched.length, 60)));
+          // Keep only strictly older, price-consistent cached bars before cleanFetched[0]
+          const olderPrev = sanitizeCrossSymbolOutlierCandles(
+            prev.candles.filter((c) => c.time < cleanFetched[0].time),
+            freshAnchor,
+            gran
+          );
+          if (olderPrev.length > 0 && !hasRecentIntraSessionGap(olderPrev, gran)) {
+            merged = mergeCandleArrays(olderPrev, cleanFetched, gran);
           }
-        } else if (fetchedCandles.length === 0 && prev && prev.candles.length > 0) {
-          merged = prev.candles;
+        } else if (cleanFetched.length === 0 && prev && prev.candles.length > 0) {
+          merged = sanitizeCrossSymbolOutlierCandles(prev.candles, null, gran);
         }
 
         const maxBars = getMaxBarsForTimeframe(gran);
@@ -966,12 +975,21 @@ export class VpsMarketDataEngine extends EventEmitter {
       }
 
       try {
+        const resolvedBrokerCode =
+          source === 'broker' && userId && this.brokerSymbolResolver
+            ? this.brokerSymbolResolver(userId, cleanCode) || cleanCode
+            : cleanCode;
         const olderBarsFetched =
           source === 'broker'
-            ? await this.fetchBrokerBarsInternal(userId!, cleanCode, gran, 1000, upstreamBeforeEpoch)
+            ? await this.fetchBrokerBarsInternal(userId!, resolvedBrokerCode, gran, 1000, upstreamBeforeEpoch)
             : await this.fetchTvBarsInternal(cleanCode, gran, 3000, upstreamBeforeEpoch);
 
-        const strictlyOlder = olderBarsFetched.filter((c) => c.time < upstreamBeforeEpoch);
+        const existingAnchor = getMedianClosePrice(existing.candles.slice(0, Math.min(existing.candles.length, 60)));
+        const strictlyOlder = sanitizeCrossSymbolOutlierCandles(
+          olderBarsFetched.filter((c) => c.time < upstreamBeforeEpoch),
+          existingAnchor,
+          gran
+        );
         if (strictlyOlder.length === 0) {
           this.exhaustedBeforeEpochMap.set(seriesKey, upstreamBeforeEpoch);
           const cachedOlder = existing.candles.filter((c) => c.time < beforeEpoch);
@@ -1314,6 +1332,13 @@ export class VpsMarketDataEngine extends EventEmitter {
   }
 
   private applyTickToSeries(series: MarketSeriesState, price: number, tickEpoch: number) {
+    if (!Number.isFinite(price) || price <= 0) return;
+    if (series.candles.length > 0) {
+      const anchorClose = series.candles[series.candles.length - 1].close;
+      if (anchorClose > 0 && isPriceRatioOutlier(price, anchorClose, 2.5)) {
+        return;
+      }
+    }
     const now = Date.now();
     series.prevPrice = series.livePrice ?? price;
     series.livePrice = price;

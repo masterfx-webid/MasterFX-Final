@@ -1966,11 +1966,24 @@ export class VpsAutoTradeEngine extends EventEmitter {
       if (!guardResult.allowed) {
         const nowGuardMs = Date.now();
         const holdKey = `${uid}::${sig.id}`;
+        const prevHold = this.guardHoldMap.get(holdKey);
+        const shouldLogHold =
+          !prevHold ||
+          prevHold.lastCode !== guardResult.reasonCode ||
+          nowGuardMs - prevHold.lastLogAtMs >= 120_000;
         this.guardHoldMap.set(holdKey, {
           lastEvalAtMs: nowGuardMs,
-          lastLogAtMs: nowGuardMs,
+          lastLogAtMs: shouldLogHold ? nowGuardMs : prevHold.lastLogAtMs,
           lastCode: guardResult.reasonCode,
         });
+        if (shouldLogHold) {
+          this.storage.addLog(
+            'warn',
+            `[Filter Institusi] ${sig.side} ${brokerSym} ${sig.timeframeLabel} ditahan sementara: ${guardResult.reason}`,
+            uid
+          );
+          this.emit('userUpdated', uid);
+        }
         const existingRec = userState.records.find((r) => r.signalId === sig.id);
         if (
           existingRec &&
@@ -3417,7 +3430,35 @@ export class VpsAutoTradeEngine extends EventEmitter {
             // Allow bounded retry for failed records when cooldown elapsed
             if (nowMs - rec.createdAtMs < 20_000) return false;
           }
-          return this.isSignalQualifiedForAutoOrder(currentUserState, sig, armedAtSec, nowSec);
+          const qualified = this.isSignalQualifiedForAutoOrder(currentUserState, sig, armedAtSec, nowSec);
+          if (
+            !qualified &&
+            !sig.isClosed &&
+            sig.status === 'RUNNING' &&
+            this.matchesUserSignalScope(currentUserState, sig)
+          ) {
+            const skipKey = `${uid}::skip::${sig.id}`;
+            const prevSkip = this.guardHoldMap.get(skipKey);
+            if (!prevSkip || nowMs - prevSkip.lastLogAtMs >= 180_000) {
+              const effTime = sig.activatedAtSec ?? sig.createdAtSec;
+              const reasonCode = effTime < armedAtSec ? 'before_armed' : 'window_expired';
+              const reasonText =
+                reasonCode === 'before_armed'
+                  ? `sinyal aktif sebelum bot diaktifkan (${effTime} < ${armedAtSec})`
+                  : 'melewati batas waktu eksekusi sinyal';
+              this.guardHoldMap.set(skipKey, {
+                lastEvalAtMs: nowMs,
+                lastLogAtMs: nowMs,
+                lastCode: reasonCode,
+              });
+              this.storage.addLog(
+                'warn',
+                `[Lewati Order] ${sig.side} ${sig.symbolCode} ${sig.timeframeLabel}: ${reasonText}`,
+                uid
+              );
+            }
+          }
+          return qualified;
         })
         .sort((a, b) => {
           const aTime = a.activatedAtSec ?? a.createdAtSec;

@@ -45,6 +45,7 @@ import {
   reconcileOppositeSignalsWithCandles,
   trimSignalsBalanced,
 } from '../../services/autoSignalEngine';
+import { isSignalPriceContaminated } from '../../utils/cache';
 import {
   normalizeSymbolCodeForSource,
   normalizeVpsSource,
@@ -2892,7 +2893,25 @@ export class VpsStorage {
     const pendingUpserts: Array<{ dataSource: VpsMarketSource; sig: AutoSignalItem }> = [];
     const pendingDeletes: string[] = [];
 
-    for (const rawSig of incoming) {
+    const incomingPrices = incoming
+      .map((s) => s?.entryPrice)
+      .filter((p): p is number => typeof p === 'number' && Number.isFinite(p) && p > 0)
+      .sort((a, b) => a - b);
+    const incomingMedian =
+      incomingPrices.length > 0 ? incomingPrices[Math.floor(incomingPrices.length / 2)] : null;
+    const anchorPrice =
+      typeof options?.livePrice === 'number' && Number.isFinite(options.livePrice) && options.livePrice > 0
+        ? options.livePrice
+        : incomingMedian;
+
+    const cleanIncoming = anchorPrice
+      ? incoming.filter((s) => !isSignalPriceContaminated(s.entryPrice, anchorPrice, 2.5))
+      : incoming;
+    const cleanIncomingIds = new Set(cleanIncoming.map((s) => s.id));
+    incomingIds.clear();
+    cleanIncomingIds.forEach((id) => incomingIds.add(id));
+
+    for (const rawSig of cleanIncoming) {
       const prev = map.get(rawSig.id);
       const sig = mergePreservedSignalActivation(prev, rawSig);
       if (prev && prev.isClosed && !sig.isClosed) {
@@ -2995,12 +3014,17 @@ export class VpsStorage {
         !protectedIds?.has(id) &&
         Boolean(options?.isDeactivatedTf);
 
+      const isPriceContaminated = Boolean(
+        anchorPrice && isSignalPriceContaminated(existing.entryPrice, anchorPrice, 2.5)
+      );
+
       if (
         isStalePending ||
         isOrphanedOpen ||
         isMismatchedClosedConfig ||
         isReplacedClosedInWindow ||
-        isDeactivatedClosed
+        isDeactivatedClosed ||
+        isPriceContaminated
       ) {
         map.delete(id);
         pendingDeletes.push(id);

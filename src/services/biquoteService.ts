@@ -14,6 +14,9 @@ import {
   hasRecentIntraSessionGap,
   isScheduledMarketClosure,
   isWeekendMarketBreak,
+  getMedianClosePrice,
+  isPriceRatioOutlier,
+  sanitizeCrossSymbolOutlierCandles,
 } from '../utils/cache';
 import { yieldToMainThread } from '../utils/idleScheduler';
 
@@ -24,6 +27,8 @@ export interface LiveCandleMeta {
   fromSnapshot?: boolean;
   priceChanged?: boolean;
   tickEpochSec?: number;
+  symbolId?: string;
+  granularity?: number;
 }
 export type OHLCUpdateCallback = (candle: Candle, isNewCandle: boolean, meta?: LiveCandleMeta) => void;
 export type StatusCallback = (status: ConnectionStatus, latencyMs?: number, errorMsg?: string) => void;
@@ -781,6 +786,14 @@ export class BiquoteService {
   ) {
     if (this.isDestroyed || price <= 0) return;
     if (source === 'biquote' && this.isBrokerChartActive()) return;
+    // Reject cross-symbol price contamination (e.g. BTCUSD ~49,500 leaking into XAUUSD ~3,600)
+    if (
+      this.currentCandle &&
+      this.currentCandle.close > 0 &&
+      isPriceRatioOutlier(price, this.currentCandle.close, 2.5)
+    ) {
+      return;
+    }
     this.latestKnownPrice = price;
 
     // Do not create synthetic or orphaned live candles until historical data has arrived
@@ -788,10 +801,14 @@ export class BiquoteService {
       return;
     }
 
-    const emitMeta: LiveCandleMeta = meta ?? {
-      isLiveTick: true,
-      source,
-      tickEpochSec: epoch,
+    const emitMeta: LiveCandleMeta = {
+      ...(meta ?? {
+        isLiveTick: true,
+        source,
+        tickEpochSec: epoch,
+      }),
+      symbolId: this.currentSymbolId,
+      granularity: this.currentGranularity,
     };
 
     const gran = Math.max(1, this.currentGranularity);
@@ -1098,8 +1115,8 @@ export class BiquoteService {
           .filter((c) => !isNaN(c.time) && c.time > 0 && !isNaN(c.close) && c.close > 0)
           .sort((a, b) => a.time - b.time);
 
-        let finalCandles = rawCandles;
-        if (granularity > 60 && rawCandles.length > 1) {
+        let finalCandles = sanitizeCrossSymbolOutlierCandles(rawCandles, null, granularity);
+        if (granularity > 60 && finalCandles.length > 1) {
           if (!isCandlesMatchingGranularity(finalCandles, granularity)) {
             finalCandles = aggregateCandlesToTimeframe(finalCandles, granularity);
           }
@@ -1114,7 +1131,11 @@ export class BiquoteService {
           finalCandles.length > 0 &&
           cached[0].time < finalCandles[0].time
         ) {
-          finalCandles = mergeCandleArrays(cached, finalCandles, granularity);
+          const freshAnchor = getMedianClosePrice(finalCandles.slice(-Math.min(finalCandles.length, 60)));
+          const cleanCached = sanitizeCrossSymbolOutlierCandles(cached, freshAnchor, granularity);
+          if (cleanCached.length > 0) {
+            finalCandles = mergeCandleArrays(cleanCached, finalCandles, granularity);
+          }
         }
 
         if (this.historyRequestId !== reqId || this.isDestroyed || this.currentGranularity !== granularity || this.currentSymbolId !== targetSymbolId) {
@@ -1122,9 +1143,13 @@ export class BiquoteService {
         }
 
         if (finalCandles.length > 0 && isCandlesMatchingGranularity(finalCandles, granularity)) {
-          // Harmonize latest candle with latest known price if in the same bucket
+          // Harmonize latest candle with latest known price if in the same bucket and price regime
           const lastCandle = finalCandles[finalCandles.length - 1];
-          if (this.latestKnownPrice && this.latestKnownPrice > 0) {
+          if (
+            this.latestKnownPrice &&
+            this.latestKnownPrice > 0 &&
+            !isPriceRatioOutlier(this.latestKnownPrice, lastCandle.close, 2.5)
+          ) {
             const gran = Math.max(1, granularity);
             const tickEpoch = this.latestTick?.timestamp
               ? Math.floor(new Date(this.latestTick.timestamp).getTime() / 1000)
@@ -1465,11 +1490,21 @@ export class BiquoteService {
           .filter((c) => !isNaN(c.time) && c.time > 0 && !isNaN(c.close) && c.close > 0)
           .sort((a, b) => a.time - b.time);
 
+        freshCandles = sanitizeCrossSymbolOutlierCandles(freshCandles, null, granularity);
         if (granularity > 60 && freshCandles.length > 1) {
           if (!isCandlesMatchingGranularity(freshCandles, granularity)) {
             freshCandles = aggregateCandlesToTimeframe(freshCandles, granularity);
           }
           freshCandles = deduplicateCollidingBarsClient(freshCandles, granularity);
+        }
+
+        // Guard against stale async syncGap responses arriving after the user switched symbol/timeframe
+        if (
+          this.isDestroyed ||
+          this.currentSymbolId !== targetSymbolId ||
+          this.currentGranularity !== granularity
+        ) {
+          return;
         }
 
         if (freshCandles.length > 0 && isCandlesMatchingGranularity(freshCandles, granularity)) {
@@ -1481,11 +1516,19 @@ export class BiquoteService {
             isCandlesMatchingGranularity(cached, granularity) &&
             cached[0].time < freshCandles[0].time
           ) {
-            finalCandles = mergeCandleArrays(cached, freshCandles, granularity);
+            const freshAnchor = getMedianClosePrice(freshCandles.slice(-Math.min(freshCandles.length, 60)));
+            const cleanCached = sanitizeCrossSymbolOutlierCandles(cached, freshAnchor, granularity);
+            if (cleanCached.length > 0) {
+              finalCandles = mergeCandleArrays(cleanCached, freshCandles, granularity);
+            }
           }
 
           const lastCandle = finalCandles[finalCandles.length - 1];
-          if (this.latestKnownPrice && this.latestKnownPrice > 0) {
+          if (
+            this.latestKnownPrice &&
+            this.latestKnownPrice > 0 &&
+            !isPriceRatioOutlier(this.latestKnownPrice, lastCandle.close, 2.5)
+          ) {
             const gran = Math.max(1, granularity);
             const tickEpoch = this.latestTick?.timestamp
               ? Math.floor(new Date(this.latestTick.timestamp).getTime() / 1000)

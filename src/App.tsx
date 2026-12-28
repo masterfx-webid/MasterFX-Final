@@ -105,6 +105,7 @@ import {
   isScheduledMarketClosure,
   isWeekendMarketBreak,
   markCandlesVerifiedClean,
+  isPriceRatioOutlier,
 } from './utils/cache';
 import { marketPriceService } from './services/marketPriceService';
 import { journalService, buildMetaTraderBacktestAccount, JournalLoadingState } from './services/journalService';
@@ -3834,7 +3835,7 @@ export default function App() {
     const onLiveCandle = (
       liveCandle: Candle,
       isNewCandle: boolean,
-      meta?: { isLiveTick?: boolean; fromSnapshot?: boolean }
+      meta?: { isLiveTick?: boolean; fromSnapshot?: boolean; symbolId?: string; granularity?: number }
     ) => {
         if (isReplayActiveRef.current) return;
         const isMrpcSource = biquoteService.getLatestTick()?.source === 'mrpc';
@@ -3845,9 +3846,17 @@ export default function App() {
         if (!isHistoryReadyRef.current) {
           return;
         }
+        // Reject live candles tagged for a previous symbol/timeframe
+        const activeGran = granularityRef.current;
+        const activeSym = currentSymbolRef.current;
+        if (meta?.symbolId && meta.symbolId !== activeSym.id) {
+          return;
+        }
+        if (meta?.granularity && meta.granularity !== activeGran) {
+          return;
+        }
         // When broker live quote is driving a bq_broker_* chart symbol, skip competing BiQuote ticks (allow MRPC ticks)
-        const curSym = currentSymbolRef.current;
-        if (!isMrpcSource && curSym.isBrokerLive && journalService.getSession()) {
+        if (!isMrpcSource && activeSym.isBrokerLive && journalService.getSession()) {
           return;
         }
 
@@ -3863,6 +3872,16 @@ export default function App() {
           return;
         }
 
+        // Reject extreme cross-symbol price jumps relative to active loaded series
+        const currentCandlesArr = candlesRef.current;
+        const currentAnchorClose =
+          currentCandlesArr && currentCandlesArr.length > 0
+            ? currentCandlesArr[currentCandlesArr.length - 1]?.close
+            : null;
+        if (currentAnchorClose && isPriceRatioOutlier(liveCandle.close, currentAnchorClose, 2.5)) {
+          return;
+        }
+
         const validOpen = typeof liveCandle.open === 'number' && !isNaN(liveCandle.open) ? liveCandle.open : liveCandle.close;
         const validHigh = typeof liveCandle.high === 'number' && !isNaN(liveCandle.high) ? liveCandle.high : Math.max(validOpen, liveCandle.close);
         const validLow = typeof liveCandle.low === 'number' && !isNaN(liveCandle.low) ? liveCandle.low : Math.min(validOpen, liveCandle.close);
@@ -3874,9 +3893,6 @@ export default function App() {
           close: liveCandle.close,
           volume: liveCandle.volume,
         };
-
-        const activeGran = granularityRef.current;
-        const activeSym = currentSymbolRef.current;
 
         const prevLive = livePriceRef.current;
         const priceChanged = prevLive !== null && prevLive !== normalizedLive.close;
@@ -4033,13 +4049,15 @@ export default function App() {
               return prev;
             }
 
-            // Protect against corrupted or stale cached candles (> 10% close gap or > 0.05% open feed mismatch)
-            const isCorrupted =
-              Math.abs(existing.close - normalizedLive.close) / Math.max(existing.close, 1e-9) > 0.10 ||
-              (existing.open > 0 &&
-                normalizedLive.open > 0 &&
-                Math.abs(existing.open - normalizedLive.open) / Math.max(normalizedLive.open, 1e-9) > 0.0005);
-            const updatedCandle: Candle = isCorrupted
+            // Reject extreme close mismatch (> 10%) so cross-symbol ticks can NEVER overwrite a valid bar
+            if (Math.abs(existing.close - normalizedLive.close) / Math.max(existing.close, 1e-9) > 0.10) {
+              return prev;
+            }
+            const isOpenMismatch =
+              existing.open > 0 &&
+              normalizedLive.open > 0 &&
+              Math.abs(existing.open - normalizedLive.open) / Math.max(normalizedLive.open, 1e-9) > 0.0005;
+            const updatedCandle: Candle = isOpenMismatch
               ? normalizedLive
               : {
                   time: normalizedLive.time,
@@ -4080,7 +4098,18 @@ export default function App() {
         const activeSym = currentSymbolRef.current;
 
         const latest = batch[batch.length - 1];
-        if (latest && typeof latest.close === 'number' && !isNaN(latest.close) && latest.close > 0) {
+        const batchAnchorArr = candlesRef.current;
+        const batchAnchorClose =
+          batchAnchorArr && batchAnchorArr.length > 0
+            ? batchAnchorArr[batchAnchorArr.length - 1]?.close
+            : null;
+        if (
+          latest &&
+          typeof latest.close === 'number' &&
+          !isNaN(latest.close) &&
+          latest.close > 0 &&
+          !(batchAnchorClose && isPriceRatioOutlier(latest.close, batchAnchorClose, 2.5))
+        ) {
           const prevLive = livePriceRef.current;
           const priceChanged = prevLive !== null && prevLive !== latest.close;
           if (priceChanged) {
@@ -4096,6 +4125,8 @@ export default function App() {
             setLastLiveTickAtMs(batchNowMs);
           }
           marketPriceService.updateSymbolPrice(activeSym.id, latest.close, dayOpenPriceRef.current || undefined);
+        } else if (latest && batchAnchorClose && isPriceRatioOutlier(latest.close, batchAnchorClose, 2.5)) {
+          return;
         }
 
         setCandles((prev) => {
@@ -4477,6 +4508,18 @@ export default function App() {
         typeof evt.livePrice === 'number' && Number.isFinite(evt.livePrice) && evt.livePrice > 0
           ? evt.livePrice
           : normalizedLive.close;
+      const vpsAnchorArr = candlesRef.current;
+      const vpsAnchorClose =
+        vpsAnchorArr && vpsAnchorArr.length > 0
+          ? vpsAnchorArr[vpsAnchorArr.length - 1]?.close
+          : null;
+      if (
+        vpsAnchorClose &&
+        (isPriceRatioOutlier(normalizedLive.close, vpsAnchorClose, 2.5) ||
+          isPriceRatioOutlier(nextPrice, vpsAnchorClose, 2.5))
+      ) {
+        return;
+      }
       const prevLive = livePriceRef.current;
       const priceChanged = prevLive !== null && prevLive !== nextPrice;
       livePriceRef.current = nextPrice;

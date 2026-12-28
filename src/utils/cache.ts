@@ -513,6 +513,111 @@ export function hasRecentIntraSessionGap(candles: Candle[], granularity: number)
 }
 
 /**
+ * Returns true if price deviates wildly from anchorPrice (> maxFactor or < 1/maxFactor),
+ * indicating cross-symbol data contamination rather than legitimate market movement.
+ */
+export function isPriceRatioOutlier(
+  price: number,
+  anchorPrice: number | null | undefined,
+  maxFactor = 2.5
+): boolean {
+  if (
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    typeof anchorPrice !== 'number' ||
+    !Number.isFinite(anchorPrice) ||
+    anchorPrice <= 0
+  ) {
+    return false;
+  }
+  const factor = Math.max(1.2, maxFactor);
+  const ratio = price / anchorPrice;
+  return ratio > factor || ratio < 1 / factor;
+}
+
+/**
+ * Alias for checking whether a signal's entry price belongs to a different symbol's price regime.
+ */
+export function isSignalPriceContaminated(
+  entryPrice: number,
+  anchorPrice: number | null | undefined,
+  maxFactor = 2.5
+): boolean {
+  return isPriceRatioOutlier(entryPrice, anchorPrice, maxFactor);
+}
+
+export function getMedianClosePrice(candles: Candle[]): number | null {
+  if (!Array.isArray(candles) || candles.length === 0) return null;
+  const vals: number[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i]?.close;
+    if (typeof c === 'number' && Number.isFinite(c) && c > 0) {
+      vals.push(c);
+    }
+  }
+  if (vals.length === 0) return null;
+  vals.sort((a, b) => a - b);
+  return vals[Math.floor(vals.length / 2)];
+}
+
+/**
+ * Removes cross-symbol contaminated candle bars (e.g. BTCUSD ~49,500 leaked into XAUUSD ~3,600)
+ * while preserving legitimate long-term growth on higher timeframes (D1/W1).
+ */
+export function sanitizeCrossSymbolOutlierCandles(
+  candles: Candle[],
+  referencePrice?: number | null,
+  granularity?: number,
+  maxFactor = 2.5
+): Candle[] {
+  if (!Array.isArray(candles) || candles.length === 0) return [];
+  const isIntraday = typeof granularity !== 'number' || granularity <= 3600;
+  const hasRef =
+    typeof referencePrice === 'number' &&
+    Number.isFinite(referencePrice) &&
+    referencePrice > 0;
+
+  let anchor = hasRef ? (referencePrice as number) : null;
+  if (!anchor) {
+    const allMedian = getMedianClosePrice(candles);
+    const tailSlice = candles.slice(-Math.min(candles.length, 60));
+    const tailMedian = getMedianClosePrice(tailSlice);
+    // If tail disagrees massively with the bulk of the series (e.g. contaminated tail injected),
+    // anchor on the bulk median rather than the contaminated tail.
+    if (allMedian && tailMedian && isPriceRatioOutlier(tailMedian, allMedian, maxFactor)) {
+      anchor = allMedian;
+    } else {
+      anchor = tailMedian ?? allMedian;
+    }
+  }
+  if (!anchor) return candles;
+
+  if (isIntraday) {
+    const filtered = candles.filter((c) => {
+      if (!c || !Number.isFinite(c.close) || c.close <= 0) return false;
+      if (isPriceRatioOutlier(c.close, anchor, maxFactor)) return false;
+      if (Number.isFinite(c.open) && c.open > 0 && isPriceRatioOutlier(c.open, anchor, maxFactor)) {
+        return false;
+      }
+      return true;
+    });
+    // Never wipe an entire valid series if referencePrice itself was stale/wrong without majority consensus
+    if (filtered.length === 0 && hasRef && candles.length >= 20) {
+      return sanitizeCrossSymbolOutlierCandles(candles, null, granularity, maxFactor);
+    }
+    return filtered;
+  }
+
+  // Higher timeframes (H4/D1/W1): use a wider global bound so legitimate multi-year crypto rallies stay intact
+  const wideFactor = Math.max(maxFactor * 4, 12);
+  const filtered = candles.filter((c) => {
+    if (!c || !Number.isFinite(c.close) || c.close <= 0) return false;
+    return !isPriceRatioOutlier(c.close, anchor, wideFactor);
+  });
+  return filtered.length > 0 ? filtered : candles;
+}
+
+/**
  * Merges existing stored candles with newly fetched incremental/differential candles.
  * Handles deduplication, updates current open candle, appends new closed candles,
  * and maintains chronological ascending order without splicing mismatched OHLC feeds.
@@ -716,8 +821,10 @@ export function saveCandlesCache(
   if (!candles || candles.length === 0 || granularity <= 0) return;
 
   // Ensure candles strictly match target granularity; auto-aggregate ONLY if finer dataset is passed
-  let candlesToStore = candles;
-  const alreadyVerified = verifiedCleanArrays.get(candlesToStore) === granularity;
+  let candlesToStore = sanitizeCrossSymbolOutlierCandles(candles, null, granularity);
+  if (candlesToStore.length === 0) return;
+  const alreadyVerified =
+    candlesToStore === candles && verifiedCleanArrays.get(candlesToStore) === granularity;
 
   if (!alreadyVerified) {
     if (!isCandlesMatchingGranularity(candlesToStore, granularity)) {
@@ -739,6 +846,7 @@ export function saveCandlesCache(
 
   const cacheKey = `${CACHE_PREFIX}${symbolId}_${granularity}`;
   const existing = memCache.get(cacheKey);
+  const freshAnchor = getMedianClosePrice(candlesToStore.slice(-Math.min(candlesToStore.length, 60)));
 
   // ALWAYS preserve strictly older bars already loaded in memory (regardless of batch size!)
   if (
@@ -749,9 +857,12 @@ export function saveCandlesCache(
       (existing.length > candlesToStore.length && candlesToStore.length < 100))
   ) {
     if (verifiedCleanArrays.get(existing) === granularity || isCandlesMatchingGranularity(existing, granularity)) {
-      candlesToStore = mergeCandleArrays(existing, candlesToStore, granularity);
-      if (granularity > 60) {
-        candlesToStore = deduplicateCollidingBarsClient(candlesToStore, granularity);
+      const cleanExisting = sanitizeCrossSymbolOutlierCandles(existing, freshAnchor, granularity);
+      if (cleanExisting.length > 0) {
+        candlesToStore = mergeCandleArrays(cleanExisting, candlesToStore, granularity);
+        if (granularity > 60) {
+          candlesToStore = deduplicateCollidingBarsClient(candlesToStore, granularity);
+        }
       }
     }
   }
@@ -805,12 +916,16 @@ export function saveCandlesCache(
           idbExisting[0].time < dataToPersist[0].time &&
           isCandlesMatchingGranularity(idbExisting, granularity)
         ) {
-          dataToPersist = mergeCandleArrays(idbExisting, dataToPersist, granularity);
-          if (granularity > 60) {
-            dataToPersist = deduplicateCollidingBarsClient(dataToPersist, granularity);
+          const persistAnchor = getMedianClosePrice(dataToPersist.slice(-Math.min(dataToPersist.length, 60)));
+          const cleanIdbExisting = sanitizeCrossSymbolOutlierCandles(idbExisting, persistAnchor, granularity);
+          if (cleanIdbExisting.length > 0) {
+            dataToPersist = mergeCandleArrays(cleanIdbExisting, dataToPersist, granularity);
+            if (granularity > 60) {
+              dataToPersist = deduplicateCollidingBarsClient(dataToPersist, granularity);
+            }
+            verifiedCleanArrays.set(dataToPersist, granularity);
+            setMemCacheEntry(cacheKey, dataToPersist);
           }
-          verifiedCleanArrays.set(dataToPersist, granularity);
-          setMemCacheEntry(cacheKey, dataToPersist);
         }
       } catch {
         // ignore
@@ -893,7 +1008,12 @@ export function loadCandlesCache(
         memCache.delete(cacheKey);
         return null;
       }
-      const cleanMem = granularity > 60 ? deduplicateCollidingBarsClient(memData, granularity) : memData;
+      const cleanMemBase = granularity > 60 ? deduplicateCollidingBarsClient(memData, granularity) : memData;
+      const cleanMem = sanitizeCrossSymbolOutlierCandles(cleanMemBase, null, granularity);
+      if (cleanMem.length === 0) {
+        memCache.delete(cacheKey);
+        return null;
+      }
       verifiedCleanArrays.set(cleanMem, granularity);
       setMemCacheEntry(cacheKey, cleanMem);
       return cleanMem;
@@ -931,7 +1051,12 @@ export function loadCandlesCache(
             return null;
           }
         }
-        const clean = granularity > 60 ? deduplicateCollidingBarsClient(parsed, granularity) : parsed;
+        const cleanBase = granularity > 60 ? deduplicateCollidingBarsClient(parsed, granularity) : parsed;
+        const clean = sanitizeCrossSymbolOutlierCandles(cleanBase, null, granularity);
+        if (clean.length < 10) {
+          localStorage.removeItem(cacheKey);
+          return null;
+        }
         verifiedCleanArrays.set(clean, granularity);
         setMemCacheEntry(cacheKey, clean);
         return clean;
@@ -958,7 +1083,10 @@ export async function loadCandlesCacheAsync(
   const idbData = await getFromIndexedDb(cacheKey);
   idbHydratedKeys.add(cacheKey);
   if (idbData && idbData.length >= 10) {
-    let finalData = idbData;
+    let finalData = sanitizeCrossSymbolOutlierCandles(idbData, null, granularity);
+    if (finalData.length < 10) {
+      return sync && sync.length >= 10 ? sync : null;
+    }
     if (!isCandlesMatchingGranularity(finalData, granularity)) {
       if (granularity > 60) {
         finalData = aggregateCandlesToTimeframe(finalData, granularity);
@@ -971,7 +1099,10 @@ export async function loadCandlesCacheAsync(
     }
     const curMem = memCache.get(cacheKey);
     if (curMem && curMem.length > 0 && isCandlesMatchingGranularity(curMem, granularity)) {
-      finalData = mergeCandleArrays(finalData, curMem, granularity);
+      const memAnchor = getMedianClosePrice(curMem.slice(-Math.min(curMem.length, 60)));
+      const cleanIdb = sanitizeCrossSymbolOutlierCandles(finalData, memAnchor, granularity);
+      const cleanMem = sanitizeCrossSymbolOutlierCandles(curMem, memAnchor, granularity);
+      finalData = mergeCandleArrays(cleanIdb, cleanMem, granularity);
     }
     if (granularity > 60) {
       finalData = deduplicateCollidingBarsClient(finalData, granularity);

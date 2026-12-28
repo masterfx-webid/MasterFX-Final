@@ -5452,7 +5452,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                           {!vpsSnapshot.reachableExternally
                             ? `Worker terpasang · Buka port ${vpsSnapshot.profile.agentPort}/tcp`
                             : isVpsRunningAuto
-                              ? `Auto-Trade Enabled · ${vpsSnapshot.status?.activeSignalCount ?? 0} robot aktif`
+                              ? `Auto-Trade Enabled · ${Object.values(snapshot.indicatorConfig || {}).filter((cfg) => Boolean((cfg as { enabled?: boolean } | null)?.enabled)).length} strategi · ${vpsSnapshot.status?.activeSignalCount ?? 0} sinyal aktif`
                               : vpsSnapshot.status?.vpsProcessRunning
                                 ? 'VPS Process Running · Auto-Trade Disabled'
                                 : 'Worker terpasang · Siap sinkronisasi'}
