@@ -9,6 +9,9 @@ import {
   SyncDiagnostics,
   TicketMappingRecord,
   UnifiedReconciliationSnapshot,
+  VpsConnectionDiagnostics,
+  VpsConnectionTierState,
+  VpsSubsystemStatuses,
 } from '../types';
 import { autoSignalService } from './autoSignalService';
 import { journalService } from './journalService';
@@ -144,6 +147,8 @@ export function getUnifiedReconciliationSnapshot(): UnifiedReconciliationSnapsho
   const effectiveWsConnected =
     wsConnected || (hasBrowserVerifiedTrades && quoteStatus === 'connected');
 
+  const connectionDiagnostics = vpsStreamService.getDiagnosticsSnapshot();
+  const subsystems = vpsAutoTradeService.getSubsystemsSnapshot();
   const snapshot = reconcileBrokerPositions({
     openTrades: effectiveOpenTrades,
     records: mergedRecords,
@@ -156,8 +161,15 @@ export function getUnifiedReconciliationSnapshot(): UnifiedReconciliationSnapsho
     platform: activePlatform,
     authority,
     wsConnected: effectiveWsConnected,
+    wsLastMessageAtMs: vpsStreamService.getLastInboundAtMs(),
+    connectionState: connectionDiagnostics.state,
+    subsystems,
+    connectionDiagnostics,
     mtConnected: Boolean(session || vpsStatus?.mtConnected),
-    vpsConnected: Boolean(vpsSnap.profile && (vpsSnap.reachableExternally || wsConnected) && vpsStatus?.ok),
+    vpsConnected: Boolean(
+      (vpsSnap.profile || vpsStatus?.vpsProcessRunning) &&
+        vpsAutoTradeService.isVpsReachableAndLive()
+    ),
     syncAtMs: Math.max(
       vpsRecon?.lastSyncAtMs || 0,
       hasBrowserVerifiedTrades ? Date.now() : 0
@@ -173,6 +185,9 @@ export interface UnifiedTradingStateView {
   diagnostics: SyncDiagnostics;
   vpsSnapshot: ReturnType<typeof vpsAutoTradeService.getSnapshot>;
   vpsWsConnected: boolean;
+  vpsConnectionState: VpsConnectionTierState;
+  subsystems: VpsSubsystemStatuses;
+  connectionDiagnostics: VpsConnectionDiagnostics;
   quoteStreamStatus: ReturnType<typeof journalService.getQuoteStreamStatus>;
 }
 
@@ -180,12 +195,17 @@ function buildUnifiedTradingStateView(): UnifiedTradingStateView {
   const reconciliation = getUnifiedReconciliationSnapshot();
   const authority = vpsAutoTradeService.getExecutionAuthorityState();
   const vpsSnapshot = vpsAutoTradeService.getSnapshot();
+  const connectionDiagnostics = vpsStreamService.getDiagnosticsSnapshot();
+  const subsystems = vpsAutoTradeService.getSubsystemsSnapshot();
   return {
     reconciliation,
     authority,
     diagnostics: reconciliation.diagnostics,
     vpsSnapshot,
     vpsWsConnected: vpsStreamService.isConnected(),
+    vpsConnectionState: connectionDiagnostics.state,
+    subsystems,
+    connectionDiagnostics,
     quoteStreamStatus: journalService.getQuoteStreamStatus(),
   };
 }
@@ -212,6 +232,7 @@ export function useUnifiedTradingState(): UnifiedTradingStateView {
     const unsubMt = mtAutoTradeService.subscribe(scheduleRefresh);
     const unsubVps = vpsAutoTradeService.subscribe(scheduleRefresh);
     const unsubVpsWs = vpsStreamService.onConnectionChange(scheduleRefresh);
+    const unsubVpsDiag = vpsStreamService.onDiagnosticsChange(scheduleRefresh);
 
     scheduleRefresh();
 
@@ -224,6 +245,7 @@ export function useUnifiedTradingState(): UnifiedTradingStateView {
       unsubMt();
       unsubVps();
       unsubVpsWs();
+      unsubVpsDiag();
     };
   }, []);
 

@@ -12,7 +12,10 @@ import {
   SyncDiagnostics,
   TicketMappingRecord,
   UnifiedReconciliationSnapshot,
+  VpsConnectionDiagnostics,
+  VpsConnectionTierState,
   VpsOrderIntent,
+  VpsSubsystemStatuses,
 } from '../types';
 import {
   isBrokerAutoCloseCommentOnly,
@@ -36,6 +39,9 @@ export interface UnifiedReconciliationInput {
   authority?: ExecutionAuthorityState;
   wsConnected?: boolean;
   wsLastMessageAtMs?: number | null;
+  connectionState?: VpsConnectionTierState;
+  subsystems?: VpsSubsystemStatuses;
+  connectionDiagnostics?: VpsConnectionDiagnostics | null;
   mtConnected?: boolean;
   vpsConnected?: boolean;
   syncAtMs?: number;
@@ -729,7 +735,12 @@ export function reconcileBrokerPositions(
       `${newlyRecoveredAliasCount} mapping tiket order -> position MT5 dipulihkan.`
     );
   }
-  if (input.wsConnected === false) {
+  if (
+    input.wsConnected === false &&
+    (!input.connectionState ||
+      input.connectionState === 'RECONNECTING' ||
+      input.connectionState === 'DISCONNECTED')
+  ) {
     discrepancyReasons.push(
       'WebSocket real-time terputus — data menunggu resync otomatis saat koneksi pulih.'
     );
@@ -754,6 +765,9 @@ export function reconcileBrokerPositions(
     lockOwner: input.authority?.lockOwnerId ?? null,
     lockHeartbeatAtMs: input.authority?.heartbeatAtMs ?? null,
     reconciledAfterReconnect: input.authority?.reconciledAfterReconnect ?? true,
+    ...(input.connectionState ? { connectionState: input.connectionState } : {}),
+    ...(input.subsystems ? { subsystems: input.subsystems } : {}),
+    ...(input.connectionDiagnostics ? { connectionDiagnostics: input.connectionDiagnostics } : {}),
   };
 
   return {

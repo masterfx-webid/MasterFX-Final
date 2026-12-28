@@ -5401,9 +5401,15 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           <span
             className={`px-2 py-0.5 rounded-lg border text-[9.5px] font-mono-num font-bold uppercase tracking-wide ${
               unifiedState.authority.activeExecutor === 'paused_disconnected'
-                ? 'fintech-badge-red'
+                ? unifiedState.authority.executorSubState === 'reconnecting' ||
+                  unifiedState.vpsConnectionState === 'RECONNECTING' ||
+                  unifiedState.vpsConnectionState === 'CONNECTING'
+                  ? 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
+                  : 'fintech-badge-red'
                 : isVpsRunningAuto
-                  ? 'fintech-badge-green'
+                  ? unifiedState.authority.executorSubState === 'reconciling'
+                    ? 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
+                    : 'fintech-badge-green'
                   : isMtConnected
                     ? isMtInvestor
                       ? 'fintech-badge-red'
@@ -5414,9 +5420,15 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
             }`}
           >
             {unifiedState.authority.activeExecutor === 'paused_disconnected'
-              ? 'VPS Terputus'
+              ? unifiedState.authority.executorSubState === 'reconnecting' ||
+                unifiedState.vpsConnectionState === 'RECONNECTING' ||
+                unifiedState.vpsConnectionState === 'CONNECTING'
+                ? 'Menyambung Ulang'
+                : 'VPS Terputus'
               : isVpsRunningAuto
-                ? 'VPS 24/7 Aktif'
+                ? unifiedState.authority.executorSubState === 'reconciling'
+                  ? 'Rekonsiliasi MT5'
+                  : 'VPS 24/7 Aktif'
                 : isMtConnected
                   ? isMtInvestor
                     ? 'Read-Only'
@@ -5882,6 +5894,8 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         protectionHistory={vpsSnapshot.status?.protectionHistory}
         quoteStreamStatus={unifiedState.quoteStreamStatus}
         vpsWsConnected={unifiedState.vpsWsConnected}
+        subsystems={unifiedState.subsystems}
+        connectionDiagnostics={unifiedState.connectionDiagnostics}
         onSyncNow={() => {
           void journalService.fetchLiveState(true);
           void vpsAutoTradeService.refreshStatus(true);

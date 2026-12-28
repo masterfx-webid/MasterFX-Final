@@ -16,6 +16,9 @@ import {
   AutoSignalIndicatorKey,
   ProtectionExecutionHistoryEntry,
   UnifiedReconciliationSnapshot,
+  VpsConnectionDiagnostics,
+  VpsConnectionTierState,
+  VpsSubsystemStatuses,
 } from '../types';
 import { vpsAutoTradeService } from '../services/vpsAutoTradeService';
 
@@ -38,14 +41,31 @@ function getExecutorBadgeInfo(reconciliation: UnifiedReconciliationSnapshot): {
   toneClass: string;
 } {
   const activeExecutor = reconciliation.authority?.activeExecutor ?? reconciliation.diagnostics.activeExecutor;
+  const subState = reconciliation.authority?.executorSubState;
+  const connState = reconciliation.diagnostics.connectionState;
+  const reconciled =
+    reconciliation.authority?.reconciledAfterReconnect ??
+    reconciliation.diagnostics.reconciledAfterReconnect;
   const failoverActive = Boolean(reconciliation.authority?.failoverActive);
   if (activeExecutor === 'vps') {
+    if (subState === 'reconciling' || !reconciled) {
+      return {
+        label: 'Rekonsiliasi MT5 Berjalan...',
+        toneClass: 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]',
+      };
+    }
     return {
       label: 'Eksekutor: VPS 24/7 (Browser Read-Only)',
       toneClass: 'fintech-badge-green',
     };
   }
   if (activeExecutor === 'paused_disconnected') {
+    if (subState === 'reconnecting' || connState === 'RECONNECTING' || connState === 'CONNECTING') {
+      return {
+        label: 'Menyambung Ulang (VPS Tetap Aktif)',
+        toneClass: 'border-[#ea580c]/35 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]',
+      };
+    }
     return {
       label: 'Eksekusi Dijeda (VPS Terputus)',
       toneClass: 'fintech-badge-red',
@@ -61,6 +81,14 @@ function getExecutorBadgeInfo(reconciliation: UnifiedReconciliationSnapshot): {
     label: 'Eksekutor: Browser',
     toneClass: 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]',
   };
+}
+
+function getTierStateToneClass(state: VpsConnectionTierState): string {
+  if (state === 'CONNECTED') return 'text-[#059669] dark:text-[#34d399]';
+  if (state === 'DEGRADED' || state === 'RECONNECTING' || state === 'CONNECTING') {
+    return 'text-[#c2410c] dark:text-[#fb923c]';
+  }
+  return 'text-[#dc2626] dark:text-[#f87171]';
 }
 
 export interface UnifiedPositionCategoriesBarProps {
@@ -267,6 +295,8 @@ export interface SyncDiagnosticsPanelProps {
   protectionHistory?: ProtectionExecutionHistoryEntry[];
   quoteStreamStatus?: string;
   vpsWsConnected?: boolean;
+  subsystems?: VpsSubsystemStatuses;
+  connectionDiagnostics?: VpsConnectionDiagnostics | null;
   defaultExpanded?: boolean;
   onSyncNow?: () => void;
 }
@@ -276,6 +306,8 @@ export const SyncDiagnosticsPanel: React.FC<SyncDiagnosticsPanelProps> = ({
   protectionHistory = [],
   quoteStreamStatus,
   vpsWsConnected,
+  subsystems,
+  connectionDiagnostics,
   defaultExpanded = false,
   onSyncNow,
 }) => {
@@ -285,10 +317,23 @@ export const SyncDiagnosticsPanel: React.FC<SyncDiagnosticsPanelProps> = ({
   const activeExecutor = reconciliation.authority?.activeExecutor ?? diagnostics.activeExecutor;
   const reconciledAfterReconnect =
     reconciliation.authority?.reconciledAfterReconnect ?? diagnostics.reconciledAfterReconnect;
-  const vpsStatusLabel = diagnostics.vpsConnected ? 'connected' : 'disconnected';
-  const wsConnectedFlag =
-    typeof vpsWsConnected === 'boolean' ? vpsWsConnected : Boolean(diagnostics.wsConnected);
-  const wsStatusLabel = wsConnectedFlag ? 'connected' : 'disconnected';
+  const connDiag = connectionDiagnostics ?? diagnostics.connectionDiagnostics ?? null;
+  const subsys = subsystems ?? diagnostics.subsystems ?? connDiag?.subsystems ?? null;
+  const wsTierState: VpsConnectionTierState =
+    connDiag?.state ??
+    diagnostics.connectionState ??
+    (typeof vpsWsConnected === 'boolean'
+      ? vpsWsConnected
+        ? 'CONNECTED'
+        : 'DISCONNECTED'
+      : diagnostics.wsConnected
+        ? 'CONNECTED'
+        : 'DISCONNECTED');
+  const wsConnectedFlag = wsTierState === 'CONNECTED' || wsTierState === 'DEGRADED';
+  const vpsServerAlive = subsys?.vpsServerAlive ?? diagnostics.vpsConnected;
+  const vpsAgentActive = subsys?.vpsAgentActive ?? diagnostics.vpsConnected;
+  const mtConnectedFlag = subsys?.mtConnected ?? diagnostics.mtConnected;
+  const robotActiveFlag = subsys?.robotActive ?? (activeExecutor === 'vps');
 
   const handleTriggerSync = async () => {
     if (syncing) return;
@@ -419,16 +464,31 @@ export const SyncDiagnosticsPanel: React.FC<SyncDiagnosticsPanelProps> = ({
             <div className="fintech-subcard rounded-xl p-2.5">
               <span className="text-[#737373] dark:text-[#8a8a8a] uppercase text-[9px] flex items-center gap-1">
                 <Server className="w-3 h-3" />
-                Status VPS
+                VPS Server
               </span>
               <span
                 className={`font-bold block mt-0.5 uppercase ${
-                  diagnostics.vpsConnected
+                  vpsServerAlive
                     ? 'text-[#059669] dark:text-[#34d399]'
                     : 'text-[#dc2626] dark:text-[#f87171]'
                 }`}
               >
-                {vpsStatusLabel}
+                {vpsServerAlive ? 'Hidup' : 'Terputus'}
+              </span>
+            </div>
+
+            <div className="fintech-subcard rounded-xl p-2.5">
+              <span className="text-[#737373] dark:text-[#8a8a8a] uppercase text-[9px] block">
+                VPS Agent
+              </span>
+              <span
+                className={`font-bold block mt-0.5 uppercase ${
+                  vpsAgentActive
+                    ? 'text-[#059669] dark:text-[#34d399]'
+                    : 'text-[#dc2626] dark:text-[#f87171]'
+                }`}
+              >
+                {vpsAgentActive ? 'Aktif' : 'Nonaktif'}
               </span>
             </div>
 
@@ -437,34 +497,137 @@ export const SyncDiagnosticsPanel: React.FC<SyncDiagnosticsPanelProps> = ({
                 {wsConnectedFlag ? (
                   <Wifi className="w-3 h-3 text-[#059669]" />
                 ) : (
-                  <WifiOff className="w-3 h-3 text-[#dc2626]" />
+                  <WifiOff className="w-3 h-3 text-[#c2410c]" />
                 )}
-                Status WebSocket
+                WebSocket
               </span>
-              <span
-                className={`font-bold block mt-0.5 uppercase ${
-                  wsConnectedFlag
-                    ? 'text-[#059669] dark:text-[#34d399]'
-                    : 'text-[#dc2626] dark:text-[#f87171]'
-                }`}
-              >
-                {vpsWsConnected !== undefined
-                  ? `VPS:${vpsWsConnected ? 'ON' : 'OFF'} · Q:${quoteStreamStatus || wsStatusLabel}`
-                  : wsStatusLabel}
+              <span className={`font-bold block mt-0.5 uppercase ${getTierStateToneClass(wsTierState)}`}>
+                {wsTierState}
+                {quoteStreamStatus ? ` · Q:${quoteStreamStatus}` : ''}
               </span>
             </div>
 
-            <div className="fintech-subcard rounded-xl p-2.5 col-span-2 sm:col-span-1">
+            <div className="fintech-subcard rounded-xl p-2.5">
+              <span className="text-[#737373] dark:text-[#8a8a8a] uppercase text-[9px] block">
+                Koneksi MT5
+              </span>
+              <span
+                className={`font-bold block mt-0.5 uppercase ${
+                  mtConnectedFlag
+                    ? 'text-[#059669] dark:text-[#34d399]'
+                    : connDiag?.mtConnectionStatus === 'reconnecting'
+                      ? 'text-[#c2410c] dark:text-[#fb923c]'
+                      : 'text-[#dc2626] dark:text-[#f87171]'
+                }`}
+              >
+                {mtConnectedFlag
+                  ? 'Terhubung'
+                  : connDiag?.mtConnectionStatus === 'reconnecting'
+                    ? 'Reconnecting'
+                    : 'Terputus'}
+              </span>
+            </div>
+
+            <div className="fintech-subcard rounded-xl p-2.5">
+              <span className="text-[#737373] dark:text-[#8a8a8a] uppercase text-[9px] block">
+                Robot Auto-Trade
+              </span>
+              <span
+                className={`font-bold block mt-0.5 uppercase ${
+                  robotActiveFlag
+                    ? 'text-[#059669] dark:text-[#34d399]'
+                    : 'text-[#737373] dark:text-[#8a8a8a]'
+                }`}
+              >
+                {robotActiveFlag ? 'Aktif 24/7' : 'Nonaktif'}
+              </span>
+            </div>
+
+            <div className="fintech-subcard rounded-xl p-2.5">
               <span className="text-[#737373] dark:text-[#8a8a8a] uppercase text-[9px] flex items-center gap-1">
                 <Lock className="w-3 h-3" />
                 Eksekutor Aktif
               </span>
               <span className="font-bold text-[#131722] dark:text-[#e5e5e5] block mt-0.5 uppercase">
                 {activeExecutor}
-                {reconciledAfterReconnect ? ' · Sync OK' : ' · Sync Pending'}
+                {reconciledAfterReconnect ? ' · Sync OK' : ' · Rekonsiliasi'}
               </span>
             </div>
           </div>
+
+          {connDiag && (
+            <div className="space-y-2 pt-1 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+              <span className="text-[9.5px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] block">
+                Telemetri Koneksi &amp; Heartbeat (20 dtk)
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[10px] font-mono-num">
+                <div className="fintech-subcard rounded-xl p-2">
+                  <span className="text-[#737373] dark:text-[#8a8a8a] uppercase block text-[9px]">
+                    Heartbeat / Pong
+                  </span>
+                  <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                    {formatSyncTime(connDiag.lastPongAtMs || connDiag.lastHeartbeatAtMs)}
+                  </span>
+                  {connDiag.consecutiveMissedHeartbeats > 0 && (
+                    <span className="text-[9px] text-[#c2410c] dark:text-[#fb923c] block">
+                      Miss {connDiag.consecutiveMissedHeartbeats}/3
+                    </span>
+                  )}
+                </div>
+
+                <div className="fintech-subcard rounded-xl p-2">
+                  <span className="text-[#737373] dark:text-[#8a8a8a] uppercase block text-[9px]">
+                    Latency &amp; Reconnect
+                  </span>
+                  <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                    {connDiag.latencyMs !== null ? `${connDiag.latencyMs} ms` : '-'} · {connDiag.reconnectCount}x
+                  </span>
+                </div>
+
+                <div className="fintech-subcard rounded-xl p-2">
+                  <span className="text-[#737373] dark:text-[#8a8a8a] uppercase block text-[9px]">
+                    HTTP &amp; Close Code
+                  </span>
+                  <span className="font-bold text-[#131722] dark:text-[#e5e5e5] tabular-nums">
+                    {connDiag.httpStatus !== null ? `HTTP ${connDiag.httpStatus}` : 'HTTP -'}
+                    {connDiag.wsCloseCode !== null ? ` · WS ${connDiag.wsCloseCode}` : ''}
+                  </span>
+                </div>
+              </div>
+
+              {connDiag.disconnectReason && (
+                <div className="rounded-lg px-2.5 py-1.5 border border-[#e5e5e5] dark:border-[#2a2e39] text-[10px] font-mono-num text-[#525252] dark:text-[#e5e5e5]">
+                  Alasan terakhir: <span className="font-bold">{connDiag.disconnectReason}</span>
+                </div>
+              )}
+
+              {connDiag.logs.length > 0 && (
+                <div className="space-y-1">
+                  {connDiag.logs.slice(0, 6).map((entry, idx) => (
+                    <div
+                      key={`${entry.ts}_${idx}`}
+                      className="fintech-subcard rounded-lg px-2.5 py-1.5 flex items-start justify-between gap-2 text-[9.5px] font-mono-num"
+                    >
+                      <span
+                        className={`leading-snug break-words min-w-0 flex-1 ${
+                          entry.level === 'error'
+                            ? 'text-[#dc2626] dark:text-[#f87171]'
+                            : entry.level === 'warn'
+                              ? 'text-[#c2410c] dark:text-[#fb923c]'
+                              : 'text-[#525252] dark:text-[#e5e5e5]'
+                        }`}
+                      >
+                        [{entry.state}] {entry.message}
+                      </span>
+                      <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0 tabular-nums">
+                        {formatSyncTime(entry.ts)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {diagnostics.discrepancyReasons.length > 0 ? (
             <div className="rounded-xl p-2.5 border border-[#f59e0b]/30 bg-[#f59e0b]/8 space-y-1 text-[10px] font-mono-num text-[#b45309] dark:text-[#fbbf24]">

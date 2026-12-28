@@ -89,6 +89,7 @@ export type VpsWsClientMessage =
         symbolIds: string[];
       };
       clientConfigSeq?: number;
+      clientId?: string;
     }
   | {
       type: 'update_config';
@@ -152,6 +153,7 @@ export type VpsWsClientMessage =
   | {
       type: 'ping';
       ts: number;
+      clientId?: string;
     };
 
 export type VpsWsServerMessage =
@@ -162,6 +164,7 @@ export type VpsWsServerMessage =
       uptimeSec: number;
       dbEngine: 'sqlite' | 'json-wal';
       serverTimeMs: number;
+      connectionId?: string;
     }
   | {
       type: 'candles:snapshot';

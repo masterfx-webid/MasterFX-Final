@@ -2052,11 +2052,15 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                       <div className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 flex items-center gap-1.5 flex-wrap">
                         <span className="inline-flex items-center gap-1">
                           <Wifi className="w-3 h-3" />
-                          {isRemoteStreamActive
+                          {unifiedState.vpsConnectionState === 'CONNECTED' && isRemoteStreamActive
                             ? 'Remote VPS Tersambung'
-                            : isRemoteReachable
-                              ? 'Agen VPS Aktif'
-                              : 'Menunggu Koneksi VPS'}
+                            : unifiedState.vpsConnectionState === 'DEGRADED'
+                              ? 'WebSocket Degraded (Tetap Aktif)'
+                              : unifiedState.vpsConnectionState === 'RECONNECTING'
+                                ? 'Menyambung Ulang WebSocket...'
+                                : isRemoteReachable
+                                  ? 'Agen VPS Aktif'
+                                  : 'Menunggu Koneksi VPS'}
                         </span>
                       </div>
                     </div>
@@ -2134,6 +2138,8 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
             protectionHistory={vpsSnap.status?.protectionHistory}
             quoteStreamStatus={unifiedState.quoteStreamStatus}
             vpsWsConnected={unifiedState.vpsWsConnected}
+            subsystems={unifiedState.subsystems}
+            connectionDiagnostics={unifiedState.connectionDiagnostics}
             defaultExpanded
             onSyncNow={() => void vpsAutoTradeService.refreshStatus(true)}
           />

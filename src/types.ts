@@ -3366,10 +3366,59 @@ export interface ReconciledPosition {
   lastSyncAtMs: number;
 }
 
+export type VpsConnectionTierState =
+  | 'CONNECTING'
+  | 'CONNECTED'
+  | 'DEGRADED'
+  | 'RECONNECTING'
+  | 'DISCONNECTED';
+
+export interface VpsSubsystemStatuses {
+  vpsServerAlive: boolean;
+  vpsAgentActive: boolean;
+  wsActive: boolean;
+  wsState: VpsConnectionTierState;
+  mtConnected: boolean;
+  robotActive: boolean;
+}
+
+export interface VpsDiagnosticLogEntry {
+  ts: number;
+  level: 'info' | 'warn' | 'error';
+  event: string;
+  state: VpsConnectionTierState;
+  disconnectReason?: string | null;
+  wsCloseCode?: number | null;
+  latencyMs?: number | null;
+  httpStatus?: number | null;
+  reconnectCount?: number;
+  mtConnectionStatus?: VpsConnectionStatus | null;
+  message: string;
+}
+
+export interface VpsConnectionDiagnostics {
+  state: VpsConnectionTierState;
+  mode: 'remote-vps' | 'cloud-vps' | 'offline';
+  subsystems: VpsSubsystemStatuses;
+  disconnectReason: string | null;
+  wsCloseCode: number | null;
+  lastHeartbeatAtMs: number | null;
+  lastPongAtMs: number | null;
+  consecutiveMissedHeartbeats: number;
+  latencyMs: number | null;
+  reconnectCount: number;
+  maxReconnectAttempts: number;
+  httpStatus: number | null;
+  httpFailureCount: number;
+  mtConnectionStatus: VpsConnectionStatus;
+  logs: VpsDiagnosticLogEntry[];
+}
+
 export type ProtectionExecutorMode = 'vps' | 'browser' | 'paused_disconnected';
 
 export interface ExecutionAuthorityState {
   activeExecutor: ProtectionExecutorMode;
+  executorSubState?: 'live' | 'reconciling' | 'reconnecting' | 'paused_disconnected' | 'browser';
   vpsConfigured: boolean;
   vpsConnected: boolean;
   browserReadOnly: boolean;
@@ -3402,6 +3451,9 @@ export interface SyncDiagnostics {
   lockOwner: string | null;
   lockHeartbeatAtMs: number | null;
   reconciledAfterReconnect: boolean;
+  connectionState?: VpsConnectionTierState;
+  subsystems?: VpsSubsystemStatuses;
+  connectionDiagnostics?: VpsConnectionDiagnostics | null;
 }
 
 export interface ProtectionExecutionHistoryEntry {

@@ -50,6 +50,7 @@ interface WsClientSession {
   ws: WsClient;
   userId: string;
   initialUserId: string;
+  clientId: string;
   remoteIp: string;
   chart: VpsActiveChartConfig | null;
   seriesKey: string | null;
@@ -60,9 +61,16 @@ interface WsClientSession {
   tickFlushTimer: NodeJS.Timeout | null;
   lastTickFlushAtMs: number;
   isAlive: boolean;
+  missedHeartbeats: number;
+  lastHeartbeatAtMs: number;
+  lastPongAtMs: number;
+  disposed: boolean;
 }
 
 export class VpsOrchestrator {
+  public static readonly HEARTBEAT_INTERVAL_MS = 20_000;
+  public static readonly MAX_MISSED_HEARTBEATS = 3;
+
   public readonly mode: 'remote-vps' | 'cloud-vps';
   public readonly storage: VpsStorage;
   public readonly marketData: VpsMarketDataEngine;
@@ -75,6 +83,7 @@ export class VpsOrchestrator {
   private readonly startedAtMs = Date.now();
   private wss: WebSocketServer;
   private clients = new Set<WsClientSession>();
+  private activeClientByUser = new Map<string, WsClientSession>();
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private unregisterCommunityListener: (() => void) | null = null;
   private started = false;
@@ -136,24 +145,35 @@ export class VpsOrchestrator {
     }
 
     this.heartbeatTimer = setInterval(() => {
-      for (const client of this.clients) {
+      const nowMs = Date.now();
+      for (const client of Array.from(this.clients)) {
         if (!client.isAlive) {
-          this.cleanupClient(client);
-          try {
-            client.ws.terminate();
-          } catch {
-            // ignore
+          client.missedHeartbeats += 1;
+          if (client.missedHeartbeats >= VpsOrchestrator.MAX_MISSED_HEARTBEATS) {
+            this.cleanupClient(client);
+            try {
+              client.ws.close(4001, 'Heartbeat timeout after 3 missed pings');
+            } catch {
+              try {
+                client.ws.terminate();
+              } catch {
+                // ignore
+              }
+            }
+            continue;
           }
-          continue;
         }
         client.isAlive = false;
+        client.lastHeartbeatAtMs = nowMs;
         try {
-          client.ws.ping();
+          if (client.ws.readyState === WsClient.OPEN) {
+            client.ws.ping();
+          }
         } catch {
           // ignore
         }
       }
-    }, 25_000);
+    }, VpsOrchestrator.HEARTBEAT_INTERVAL_MS);
   }
 
   public stop() {
@@ -276,20 +296,62 @@ export class VpsOrchestrator {
     });
   }
 
+  private attachSessionToUser(rawUserId: string, session: WsClientSession) {
+    const uid = sanitizeVpsUserId(rawUserId);
+    if (session.disposed) return;
+
+    const prevUid = session.userId;
+    if (prevUid && prevUid !== uid && this.activeClientByUser.get(prevUid) === session) {
+      this.activeClientByUser.delete(prevUid);
+    }
+
+    session.userId = uid;
+    const existing = this.activeClientByUser.get(uid);
+    if (existing && existing !== session) {
+      this.activeClientByUser.set(uid, session);
+      this.cleanupClient(existing);
+      try {
+        existing.ws.close(4000, 'Replaced by newer connection for user');
+      } catch {
+        try {
+          existing.ws.terminate();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    this.activeClientByUser.set(uid, session);
+  }
+
+  public getConnectedClientCountForUser(rawUserId: string): number {
+    const uid = sanitizeVpsUserId(rawUserId);
+    let count = 0;
+    for (const c of this.clients) {
+      if (!c.disposed && c.userId === uid) count += 1;
+    }
+    return count;
+  }
+
   private bindWsServer() {
     this.wss.on('connection', (ws: WsClient, req: http.IncomingMessage) => {
       const reqUrl = new URL(req.url || '/ws', 'http://127.0.0.1');
       const initialUserId = sanitizeVpsUserId(reqUrl.searchParams.get('userId'));
+      const rawClientId = String(reqUrl.searchParams.get('clientId') || '').trim().slice(0, 64);
+      const clientId = rawClientId || `ws_${crypto.randomBytes(6).toString('hex')}`;
       const fwdFor = req.headers['x-forwarded-for'];
       const remoteIp =
         (typeof fwdFor === 'string' ? fwdFor.split(',')[0].trim() : '') ||
         req.socket?.remoteAddress ||
         'unknown';
+      const nowMs = Date.now();
 
       const session: WsClientSession = {
         ws,
         userId: initialUserId,
         initialUserId,
+        clientId,
         remoteIp,
         chart: null,
         seriesKey: null,
@@ -300,8 +362,13 @@ export class VpsOrchestrator {
         tickFlushTimer: null,
         lastTickFlushAtMs: 0,
         isAlive: true,
+        missedHeartbeats: 0,
+        lastHeartbeatAtMs: nowMs,
+        lastPongAtMs: nowMs,
+        disposed: false,
       };
       this.clients.add(session);
+      this.attachSessionToUser(initialUserId, session);
 
       this.sendWs(ws, {
         type: 'hello',
@@ -310,10 +377,15 @@ export class VpsOrchestrator {
         uptimeSec: Math.floor((Date.now() - this.startedAtMs) / 1000),
         dbEngine: this.storage.dbEngine,
         serverTimeMs: Date.now(),
+        connectionId: clientId,
       });
 
       ws.on('pong', () => {
+        const pongNow = Date.now();
         session.isAlive = true;
+        session.missedHeartbeats = 0;
+        session.lastPongAtMs = pongNow;
+        session.lastHeartbeatAtMs = pongNow;
       });
 
       ws.on('message', (raw) => {
@@ -337,6 +409,8 @@ export class VpsOrchestrator {
   }
 
   private cleanupClient(session: WsClientSession) {
+    if (session.disposed) return;
+    session.disposed = true;
     this.terminal.closeClientSessions(session, 'ws_disconnected');
     if (session.releaseBrokerWatch) {
       session.releaseBrokerWatch();
@@ -351,6 +425,9 @@ export class VpsOrchestrator {
       session.tickFlushTimer = null;
     }
     this.clients.delete(session);
+    if (session.userId && this.activeClientByUser.get(session.userId) === session) {
+      this.activeClientByUser.delete(session.userId);
+    }
   }
 
   private sendWs(ws: WsClient, msg: VpsWsServerMessage) {
@@ -485,11 +562,20 @@ export class VpsOrchestrator {
   private async handleWsClientMessage(client: WsClientSession, msg: VpsWsClientMessage) {
     if (!msg || typeof msg.type !== 'string') return;
 
+    const msgNow = Date.now();
+    client.isAlive = true;
+    client.missedHeartbeats = 0;
+    client.lastPongAtMs = msgNow;
+    client.lastHeartbeatAtMs = msgNow;
+
     if (msg.type === 'ping') {
+      if (msg.clientId) {
+        client.clientId = String(msg.clientId).slice(0, 64);
+      }
       this.sendWs(client.ws, {
         type: 'pong',
         ts: msg.ts,
-        serverTimeMs: Date.now(),
+        serverTimeMs: msgNow,
       });
       return;
     }
@@ -610,7 +696,9 @@ export class VpsOrchestrator {
     }
 
     const uid = sanitizeVpsUserId((msg as any).userId || client.userId);
-    client.userId = uid;
+    if (uid !== client.userId || this.activeClientByUser.get(uid) !== client) {
+      this.attachSessionToUser(uid, client);
+    }
 
     if (msg.type === 'mark_notifications_read') {
       this.notifications.markReadAndBroadcast(uid, msg.ids, Boolean(msg.all));
@@ -1393,8 +1481,16 @@ export class VpsOrchestrator {
       : activeBrowserLock
         ? 'browser'
         : 'vps';
+    const executorSubState: ExecutionAuthorityState['executorSubState'] = !rt.mtSessionId
+      ? 'paused_disconnected'
+      : activeBrowserLock
+        ? 'browser'
+        : !rt.reconciledAfterReconnect
+          ? 'reconciling'
+          : 'live';
     const executionAuthority: ExecutionAuthorityState = {
       activeExecutor,
+      executorSubState,
       vpsConfigured: true,
       vpsConnected: Boolean(rt.mtSessionId),
       browserReadOnly: activeExecutor !== 'browser',

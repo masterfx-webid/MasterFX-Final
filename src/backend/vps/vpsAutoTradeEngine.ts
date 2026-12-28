@@ -4,6 +4,7 @@ import type {
   AutoSignalItem,
   Candle,
   EconomicEvent,
+  ExecutionAuthorityState,
   JournalAccountSession,
   JournalAccountSummary,
   JournalTrade,
@@ -229,6 +230,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
   private readonly journalCall: JournalCaller;
   private runtimes = new Map<string, MtUserRuntime>();
   private connectInFlight = new Map<string, Promise<boolean>>();
+  private postReconnectReconcileInFlight = new Map<string, Promise<boolean>>();
   private busyUsers = new Set<string>();
   private pendingUsers = new Set<string>();
   private modifyAttemptCooldown = new Map<
@@ -326,6 +328,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     const uid = sanitizeVpsUserId(rawUserId);
     this.runtimes.delete(uid);
     this.connectInFlight.delete(uid);
+    this.postReconnectReconcileInFlight.delete(uid);
   }
 
   public adoptExternalSession(
@@ -575,6 +578,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
       : activeBrowserLock
         ? 'browser'
         : 'vps';
+    const executorSubState: ExecutionAuthorityState['executorSubState'] = !rt.mtSessionId
+      ? 'paused_disconnected'
+      : activeBrowserLock
+        ? 'browser'
+        : !rt.reconciledAfterReconnect
+          ? 'reconciling'
+          : 'live';
 
     const snapshot = reconcileBrokerPositions({
       openTrades: openTradesAsJournal,
@@ -592,6 +602,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       vpsConnected: true,
       authority: {
         activeExecutor,
+        executorSubState,
         vpsConfigured: true,
         vpsConnected: Boolean(rt.mtSessionId),
         browserReadOnly: activeExecutor !== 'browser',
@@ -738,10 +749,61 @@ export class VpsAutoTradeEngine extends EventEmitter {
     rt.mtOpenTradesVerified = true;
     rt.lastSyncAtMs = Date.now();
     this.runUnifiedReconciliation(uid, { persist: true });
-    if (rt.connectionStatus === 'connected' && !rt.reconciledAfterReconnect) {
-      rt.reconciledAfterReconnect = true;
-      rt.lastReconnectReconciledAtMs = Date.now();
-    }
+  }
+
+  public async performPostReconnectReconciliation(rawUserId: string): Promise<boolean> {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const existing = this.postReconnectReconcileInFlight.get(uid);
+    if (existing) return existing;
+
+    const task = (async () => {
+      const rt = this.getRuntime(uid);
+      if (!rt.mtSessionId) {
+        rt.reconciledAfterReconnect = false;
+        return false;
+      }
+
+      if (!rt.mtOpenTradesVerified) {
+        const liveData = await this.journalCall(
+          `/api/journal/live?sessionId=${encodeURIComponent(rt.mtSessionId)}`,
+          'GET'
+        ).catch(() => null);
+        if (liveData?.success && liveData.openTradesOk && Array.isArray(liveData.openTrades)) {
+          const curState = this.storage.getUserState(uid);
+          const liveOpenCount = liveData.openTrades.length;
+          this.applyLiveSummarySafely(rt, liveData.summary, liveOpenCount);
+          this.inspectLiveOpenTradesDiff(
+            uid,
+            curState,
+            rt,
+            this.normalizeOpenTrades(liveData.openTrades)
+          );
+        }
+      }
+
+      if (!rt.mtOpenTradesVerified) {
+        return false;
+      }
+
+      await this.reconcilePendingOrderIntents(uid, this.storage.getUserState(uid), rt);
+      await this.reconcileClosedTradesFromBroker(uid, this.storage.getUserState(uid), rt);
+      this.runUnifiedReconciliation(uid, { persist: true });
+
+      if (rt.mtSessionId && rt.mtOpenTradesVerified && rt.connectionStatus === 'connected') {
+        rt.reconciledAfterReconnect = true;
+        rt.lastReconnectReconciledAtMs = Date.now();
+        this.emit('userUpdated', uid);
+        return true;
+      }
+      return false;
+    })().finally(() => {
+      if (this.postReconnectReconcileInFlight.get(uid) === task) {
+        this.postReconnectReconcileInFlight.delete(uid);
+      }
+    });
+
+    this.postReconnectReconcileInFlight.set(uid, task);
+    return task;
   }
 
   private async reconcileDisappearedOpenTrades(
@@ -1337,6 +1399,9 @@ export class VpsAutoTradeEngine extends EventEmitter {
           if (rt.mtBrokerSymbols.length === 0) {
             await this.ensureBrokerSymbolsLoaded(rt, false);
           }
+          if (!rt.reconciledAfterReconnect) {
+            await this.performPostReconnectReconciliation(uid);
+          }
           return true;
         }
         const errText = String(liveData?.error || '');
@@ -1377,6 +1442,8 @@ export class VpsAutoTradeEngine extends EventEmitter {
           rt.lastError = null;
           rt.lastSyncAtMs = Date.now();
           rt.wasMtConnected = true;
+          rt.reconciledAfterReconnect = false;
+          rt.mtOpenTradesVerified = false;
           const prevExecErr = String(userState.lastExecutionError || '').toLowerCase();
           if (
             prevExecErr.includes('client with id') ||
@@ -1386,6 +1453,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
           ) {
             this.storage.setUserExecutionMeta(uid, { lastExecutionError: null });
           }
+          await this.performPostReconnectReconciliation(uid);
           this.emit('userUpdated', uid);
           return true;
         }
@@ -1501,11 +1569,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
           }
         }
         if (reconnected) {
-          await this.reconcilePendingOrderIntents(uid, this.storage.getUserState(uid), rt);
-          await this.reconcileClosedTradesFromBroker(uid, this.storage.getUserState(uid), rt);
-          this.runUnifiedReconciliation(uid, { persist: true });
-          rt.reconciledAfterReconnect = true;
-          rt.lastReconnectReconciledAtMs = Date.now();
+          await this.performPostReconnectReconciliation(uid);
           this.emitTradeEvent({
             type: 'broker_connected',
             eventId: `brk_conn_${uid}_${Math.floor(Date.now() / 60_000)}`,
@@ -3090,7 +3154,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     rt: MtUserRuntime,
     byId: Map<string, AutoSignalItem>
   ): Promise<void> {
-    if (!rt.mtSessionId || rt.mtIsInvestor || !rt.mtOpenTradesVerified) return;
+    if (!rt.mtSessionId || rt.mtIsInvestor || !rt.mtOpenTradesVerified || !rt.reconciledAfterReconnect) return;
     if (rt.mtOpenTrades.length === 0) return;
 
     const openByTicket = new Map<string, MtOpenTradeSnapshot>();
@@ -3342,7 +3406,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     signalsById: Map<string, AutoSignalItem>
   ): Promise<void> {
     if (!userState.autoTradeConfig.enabled || !rt.mtSessionId || rt.mtIsInvestor) return;
-    if (!rt.mtOpenTradesVerified || rt.mtOpenTrades.length === 0) return;
+    if (!rt.mtOpenTradesVerified || !rt.reconciledAfterReconnect || rt.mtOpenTrades.length === 0) return;
 
     const nowMs = Date.now();
     const closedTickets = new Set<string>();
@@ -3889,14 +3953,15 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const rt = this.getRuntime(uid);
       if (!connected || rt.mtIsInvestor) return;
 
-      await this.reconcilePendingOrderIntents(uid, userState, rt);
-      await this.reconcileClosedTradesFromBroker(uid, this.storage.getUserState(uid), rt);
-      this.runUnifiedReconciliation(uid, { persist: true });
-      if (rt.mtOpenTradesVerified) {
-        rt.reconciledAfterReconnect = true;
-        if (!rt.lastReconnectReconciledAtMs) {
-          rt.lastReconnectReconciledAtMs = Date.now();
+      if (!rt.reconciledAfterReconnect) {
+        const reconciled = await this.performPostReconnectReconciliation(uid);
+        if (!reconciled || !rt.reconciledAfterReconnect) {
+          return;
         }
+      } else {
+        await this.reconcilePendingOrderIntents(uid, userState, rt);
+        await this.reconcileClosedTradesFromBroker(uid, this.storage.getUserState(uid), rt);
+        this.runUnifiedReconciliation(uid, { persist: true });
       }
       if (!rt.reconciledAfterReconnect) {
         return;
