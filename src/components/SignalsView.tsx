@@ -398,7 +398,7 @@ function formatReasonDescription(reason: string): string {
     .trim();
 }
 
-const TAPERED_ORBITAL_SEGMENTS = 26;
+const TAPERED_ORBITAL_SEGMENTS = 18;
 const TAPERED_ORBITAL_ARC_RAD = Math.PI * 1.55; // ~279deg graceful comet tail
 
 function buildTaperedOrbitalSlices(
@@ -864,7 +864,9 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     if (!isActive) return;
     setSnapshot(autoSignalService.getSnapshot());
     const unsubSignals = autoSignalService.subscribe((next) => {
-      setSnapshot(next);
+      React.startTransition(() => {
+        setSnapshot(next);
+      });
     });
     return () => {
       unsubSignals();
@@ -884,20 +886,22 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
 
   const syncMtNow = React.useCallback(() => {
     const nextSession = journalService.getSession();
-    setMtSession(nextSession);
-    setMtSummary(journalService.getLatestSummary());
-    setMtOpenTrades(journalService.getLatestOpenTrades());
-    setMtPendingOrders(journalService.getLatestPendingOrders());
-    setMtClosedTrades(journalService.getLatestClosedTrades());
-    setIsMtOrdersVerified(
-      nextSession ? journalService.hasVerifiedOrders(nextSession.accountNumber) : false
-    );
-    setIsMtOpenTradesVerified(
-      nextSession ? journalService.hasVerifiedOpenTrades(nextSession.accountNumber) : false
-    );
-    setBrokerRawSymbols(journalService.getBrokerSymbols());
-    setMtLoadingState(journalService.getLoadingState(nextSession?.accountNumber));
-    setJournalTradingMode(journalService.getTradingMode());
+    React.startTransition(() => {
+      setMtSession(nextSession);
+      setMtSummary(journalService.getLatestSummary());
+      setMtOpenTrades(journalService.getLatestOpenTrades());
+      setMtPendingOrders(journalService.getLatestPendingOrders());
+      setMtClosedTrades(journalService.getLatestClosedTrades());
+      setIsMtOrdersVerified(
+        nextSession ? journalService.hasVerifiedOrders(nextSession.accountNumber) : false
+      );
+      setIsMtOpenTradesVerified(
+        nextSession ? journalService.hasVerifiedOpenTrades(nextSession.accountNumber) : false
+      );
+      setBrokerRawSymbols(journalService.getBrokerSymbols());
+      setMtLoadingState(journalService.getLoadingState(nextSession?.accountNumber));
+      setJournalTradingMode(journalService.getTradingMode());
+    });
   }, []);
 
   // Flush any store updates that occurred while Robot tab was hidden
@@ -909,11 +913,15 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     }
     if (hiddenDirtyStoresRef.current.auto) {
       hiddenDirtyStoresRef.current.auto = false;
-      setMtSnapshot(mtAutoTradeService.getSnapshot());
+      React.startTransition(() => {
+        setMtSnapshot(mtAutoTradeService.getSnapshot());
+      });
     }
     if (hiddenDirtyStoresRef.current.vps) {
       hiddenDirtyStoresRef.current.vps = false;
-      setVpsSnapshot(vpsAutoTradeService.getSnapshot());
+      React.startTransition(() => {
+        setVpsSnapshot(vpsAutoTradeService.getSnapshot());
+      });
     }
   }, [isActive, syncMtNow]);
 
@@ -972,14 +980,18 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
         hiddenDirtyStoresRef.current.auto = true;
         return;
       }
-      setMtSnapshot(next);
+      React.startTransition(() => {
+        setMtSnapshot(next);
+      });
     });
     const unsubVps = vpsAutoTradeService.subscribe((next) => {
       if (!isActiveRef.current) {
         hiddenDirtyStoresRef.current.vps = true;
         return;
       }
-      setVpsSnapshot(next);
+      React.startTransition(() => {
+        setVpsSnapshot(next);
+      });
     });
     return () => {
       unsubJournal();
@@ -1287,7 +1299,17 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
 
   // Poll fresh broker quotes for watched signal instruments ONLY in MetaTrader mode
   useEffect(() => {
-    if (!isActive || effectiveTradingMode !== 'metatrader' || !mtSession || activePicker === 'symbol') return;
+    if (
+      !isActive ||
+      effectiveTradingMode !== 'metatrader' ||
+      !mtSession ||
+      activePicker === 'symbol' ||
+      screen === 'bot_settings' ||
+      screen === 'vps_settings' ||
+      screen === 'mt_settings'
+    ) {
+      return;
+    }
     const watchedPool = [...selectedTargetSymbols, editingStrategySymbol];
     const brokerCodes = Array.from(
       new Set(
@@ -1328,7 +1350,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [isActive, effectiveTradingMode, mtSession, activePicker, selectedTargetSymbols, editingStrategySymbol, accountSymbols]);
+  }, [isActive, screen, effectiveTradingMode, mtSession, activePicker, selectedTargetSymbols, editingStrategySymbol, accountSymbols]);
 
   const isMtConnected = Boolean(mtSession);
   const isMtInvestor = Boolean(
@@ -1353,7 +1375,15 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
   );
 
   useEffect(() => {
-    if (!isActive || activePicker === 'symbol') return;
+    if (
+      !isActive ||
+      activePicker === 'symbol' ||
+      screen === 'bot_settings' ||
+      screen === 'vps_settings' ||
+      screen === 'mt_settings'
+    ) {
+      return;
+    }
     if (selectedTargetSymbols.length === 0) return;
     if (effectiveTradingMode === 'metatrader' && !isBrokerSymbolsActive) return;
     const runScan = (isPeriodic = false) => {
@@ -1382,6 +1412,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     return () => clearInterval(timer);
   }, [
     isActive,
+    screen,
     activePicker,
     selectedTargetSymbols,
     mtSession?.sessionId,
@@ -1449,6 +1480,83 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     return map;
   }, [mtClosedTrades]);
 
+  // Pre-index MT trades & auto-trade records by parsed bot comment for O(1) lookup per signal card
+  // (avoids scanning 1,692+ closed trades linearly for every signal on every quote tick).
+  const buildTradeCommentIndex = <T extends { comment?: string | null }>(list: T[]) => {
+    const byV2 = new Map<string, T[]>();
+    const byLegacy = new Map<string, T[]>();
+    for (const item of list) {
+      const parsed = parseBotOrderComment(item.comment);
+      if (!parsed) continue;
+      if (parsed.isStructuredV2 && parsed.confirmTimeSec && parsed.side) {
+        const key = `${parsed.timeframeLabel}|${parsed.confirmTimeSec}|${parsed.side}`;
+        const bucket = byV2.get(key);
+        if (bucket) bucket.push(item);
+        else byV2.set(key, [item]);
+      } else if (parsed.legacyTail) {
+        const key = `${parsed.timeframeLabel}|${parsed.legacyTail}`;
+        const bucket = byLegacy.get(key);
+        if (bucket) bucket.push(item);
+        else byLegacy.set(key, [item]);
+      }
+    }
+    return { byV2, byLegacy };
+  };
+
+  const findCommentIndexedTrade = <T extends { comment?: string | null }>(
+    index: { byV2: Map<string, T[]>; byLegacy: Map<string, T[]> },
+    sig: AutoSignalItem,
+    predicate: (item: T) => boolean
+  ): T | undefined => {
+    const tf = String(sig.timeframeLabel || '').trim().toUpperCase();
+    if (!tf) return undefined;
+    const confirmSec = Math.floor(sig.confirmCandleTime || 0);
+    const createdSec = Math.floor(sig.createdAtSec || 0);
+    if (confirmSec > 0) {
+      const bucket = index.byV2.get(`${tf}|${confirmSec}|${sig.side}`);
+      if (bucket) {
+        for (const item of bucket) {
+          if (predicate(item)) return item;
+        }
+      }
+    }
+    if (createdSec > 0 && createdSec !== confirmSec) {
+      const bucket = index.byV2.get(`${tf}|${createdSec}|${sig.side}`);
+      if (bucket) {
+        for (const item of bucket) {
+          if (predicate(item)) return item;
+        }
+      }
+    }
+    if (index.byLegacy.size > 0) {
+      for (const bucket of index.byLegacy.values()) {
+        for (const item of bucket) {
+          if (matchesBotOrderComment(item.comment, sig) && predicate(item)) {
+            return item;
+          }
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const mtOpenTradesCommentIndex = useMemo(
+    () => buildTradeCommentIndex<JournalTrade>(mtOpenTrades),
+    [mtOpenTrades]
+  );
+  const mtPendingOrdersCommentIndex = useMemo(
+    () => buildTradeCommentIndex<JournalPendingOrder>(mtPendingOrders),
+    [mtPendingOrders]
+  );
+  const mtClosedTradesCommentIndex = useMemo(
+    () => buildTradeCommentIndex<JournalTrade>(mtClosedTrades),
+    [mtClosedTrades]
+  );
+  const autoRecordsCommentIndex = useMemo(
+    () => buildTradeCommentIndex<MtAutoTradeRecord>(combinedAutoRecords),
+    [combinedAutoRecords]
+  );
+
   const resolveActiveMtAccountRef = () => {
     if (mtSession?.accountNumber) {
       return {
@@ -1482,11 +1590,13 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     );
     if (directMatch) return directMatch;
 
-    // Fallback: match records whose built-in bot comment / scope matches this signal even if signalId was regenerated
-    const commentOrScopeMatch = combinedAutoRecords.find((r) =>
-      isRecordScopedToSignalAndAccount(r, sig, activeAccount, activePlatform)
+    // Fallback: O(1) lookup via indexed bot order comment
+    const commentMatch = findCommentIndexedTrade<MtAutoTradeRecord>(
+      autoRecordsCommentIndex,
+      sig,
+      (r) => isRecordScopedToSignalAndAccount(r, sig, activeAccount, activePlatform)
     );
-    if (commentOrScopeMatch) return commentOrScopeMatch;
+    if (commentMatch) return commentMatch;
 
     const fallbackRec = mtAutoTradeService.getRecordForSignal(sig.id);
     if (
@@ -1549,7 +1659,9 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           : undefined;
       const openTrade =
         validOpenByTicket ||
-        mtOpenTrades.find(
+        findCommentIndexedTrade<JournalTrade>(
+          mtOpenTradesCommentIndex,
+          sig,
           (t) =>
             matchesBotOrderComment(t.comment, sig) &&
             isBrokerTradeConsistentWithSignal(t, sig, rec, matchOptions)
@@ -1593,7 +1705,9 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           : undefined;
       const pendingOrder =
         validPendingByTicket ||
-        mtPendingOrders.find(
+        findCommentIndexedTrade<JournalPendingOrder>(
+          mtPendingOrdersCommentIndex,
+          sig,
           (p) =>
             matchesBotOrderComment(p.comment, sig) &&
             isBrokerTradeConsistentWithSignal(p, sig, rec, matchOptions)
@@ -1620,7 +1734,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
       }
     }
 
-    // 3. Check closed trade history (already account- & platform-scoped via journalService) by ticket or built-in order comment
+    // 3. Check closed trade history (already account- & platform-scoped via journalService) by ticket or indexed bot comment
     if (mtClosedTrades.length > 0 && (isMtOrdersVerified || isMtConnected)) {
       const closedByTicket =
         trustedTicket !== undefined ? mtClosedTradesByTicket.get(trustedTicket) : undefined;
@@ -1636,7 +1750,9 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           : undefined;
       const closedTrade =
         validClosedByTicket ||
-        mtClosedTrades.find(
+        findCommentIndexedTrade<JournalTrade>(
+          mtClosedTradesCommentIndex,
+          sig,
           (t) =>
             matchesBotOrderComment(t.comment, sig) &&
             isBrokerTradeConsistentWithSignal(t, sig, rec, matchOptions)

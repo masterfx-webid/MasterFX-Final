@@ -498,15 +498,17 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
 
   // Extract distinct symbols from closed trades for filter dropdown
   const availableSymbols = useMemo(() => {
+    if (!isActive) return [];
     const set = new Set<string>();
     closedTrades.forEach((t) => {
       if (t.symbol) set.add(t.symbol);
     });
     return Array.from(set).sort();
-  }, [closedTrades]);
+  }, [isActive, closedTrades]);
 
   // Count trades per symbol for badge indicators
   const symbolCounts = useMemo(() => {
+    if (!isActive) return {} as Record<string, number>;
     const counts: Record<string, number> = {};
     closedTrades.forEach((t) => {
       if (t.symbol) {
@@ -514,7 +516,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
       }
     });
     return counts;
-  }, [closedTrades]);
+  }, [isActive, closedTrades]);
 
   // Filtered symbols based on in-dropdown search
   const filteredSymbolsList = useMemo(() => {
@@ -525,6 +527,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
 
   // Filter closed trades based on Period, Symbol, and Result
   const filteredClosedTrades = useMemo(() => {
+    if (!isActive) return [];
     let list = [...closedTrades];
     const now = new Date();
 
@@ -584,7 +587,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
     }
 
     return list;
-  }, [closedTrades, periodFilter, symbolFilter, resultFilter]);
+  }, [isActive, closedTrades, periodFilter, symbolFilter, resultFilter]);
 
   // Progressive trades display limit (starts with 5 to eliminate menu lag when hundreds of trades exist)
   const [visibleTradesLimit, setVisibleTradesLimit] = useState<number>(5);
@@ -657,6 +660,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
   // Group trades by date (YYYY-MM-DD) for monthly calendar
   const tradesByDate = useMemo(() => {
     const map = new Map<string, { trades: JournalTrade[]; netPnl: number; winCount: number; lossCount: number }>();
+    if (!isActive) return map;
     closedTrades.forEach((trade) => {
       const dateStr = extractTradeDateKey(trade.closeTime || trade.openTime);
       if (!dateStr) return;
@@ -668,7 +672,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = React.memo(
       map.set(dateStr, existing);
     });
     return map;
-  }, [closedTrades]);
+  }, [isActive, closedTrades]);
 
   // Calendar month days calculation
   const calendarDays = useMemo(() => {

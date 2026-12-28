@@ -3071,32 +3071,38 @@ export function reconcileOppositeSignalsList(
         nextSignals[ia].confirmCandleTime - nextSignals[ib].confirmCandleTime
     );
 
-    for (let p = 0; p < indices.length; p++) {
-      const currIdx = indices[p];
-      const curr = nextSignals[currIdx];
-      if (curr.status === 'PENDING' && (!curr.activatedAtSec || curr.isClosed)) continue;
+    // O(N) reverse pass: track the earliest later-activated opposite signal for each side.
+    let latestOppBuy: AutoSignalItem | null = null;
+    let latestOppSell: AutoSignalItem | null = null;
 
-      const closeTime = curr.activatedAtSec ?? curr.createdAtSec;
-      const closePrice = curr.entryPrice;
+    for (let p = indices.length - 1; p >= 0; p--) {
+      const prevIdx = indices[p];
+      const prev = nextSignals[prevIdx];
+      const activeOpp = prev.side === 'BUY' ? latestOppSell : latestOppBuy;
 
-      for (let q = 0; q < indices.length; q++) {
-        if (p === q) continue;
-        const prevIdx = indices[q];
-        const prev = nextSignals[prevIdx];
-        if (prev.side === curr.side || prev.isClosed) {
-          continue;
-        }
-        if (!isSignalChronologicallyEarlier(prev, curr)) {
-          continue;
-        }
+      if (!prev.isClosed && activeOpp && isSignalChronologicallyEarlier(prev, activeOpp)) {
+        const closeTime = activeOpp.activatedAtSec ?? activeOpp.createdAtSec;
         const closedPrev = closeSignalByOppositeSignal(prev, {
           closedAtSec: closeTime,
-          closedPrice: closePrice,
-          closedBySignalId: curr.id,
+          closedPrice: activeOpp.entryPrice,
+          closedBySignalId: activeOpp.id,
         });
         if (closedPrev !== prev) {
           nextSignals[prevIdx] = closedPrev;
           changed.push(closedPrev);
+        }
+      }
+
+      // Only confirmed/activated (non-PENDING or already-activated/open) signals can close earlier opposite signals.
+      const curr = nextSignals[prevIdx];
+      if (curr.status === 'PENDING' && (!curr.activatedAtSec || curr.isClosed)) continue;
+      if (curr.side === 'BUY') {
+        if (!latestOppBuy || isSignalChronologicallyEarlier(curr, latestOppBuy)) {
+          latestOppBuy = curr;
+        }
+      } else {
+        if (!latestOppSell || isSignalChronologicallyEarlier(curr, latestOppSell)) {
+          latestOppSell = curr;
         }
       }
     }

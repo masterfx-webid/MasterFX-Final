@@ -98,6 +98,8 @@ class VpsAutoTradeService {
   private lastFallbackSignalsFetchAtMs = 0;
   private lastHttpSignalsAppliedAtMs = 0;
   private hasAttemptedTelemetryFetch = false;
+  private wsEmitTimer: number | null = null;
+  private lastWsEmitAtMs = 0;
 
   constructor() {
     this.loadSavedProfiles();
@@ -124,7 +126,7 @@ class VpsAutoTradeService {
       this.applyIncomingStatus(nextStatus, { fromWs: true });
       this.hasLoadedStatusOnce = true;
       this.isLoadingStatus = false;
-      this.emit();
+      this.scheduleWsEmit();
     });
     vpsStreamService.onConnectionChange((connected) => {
       if (connected) {
@@ -142,7 +144,7 @@ class VpsAutoTradeService {
         );
         if (nextStatus.activeSignalCount !== this.status.activeSignalCount) {
           this.status = nextStatus;
-          this.emit();
+          this.scheduleWsEmit();
         }
       }
     });
@@ -1230,6 +1232,21 @@ class VpsAutoTradeService {
     }
   }
 
+  private scheduleWsEmit(minIntervalMs = 220) {
+    if (typeof window === 'undefined') {
+      this.emit();
+      return;
+    }
+    if (this.wsEmitTimer !== null) return;
+    const elapsed = Date.now() - this.lastWsEmitAtMs;
+    const delay = Math.max(40, minIntervalMs - elapsed);
+    this.wsEmitTimer = window.setTimeout(() => {
+      this.wsEmitTimer = null;
+      this.lastWsEmitAtMs = Date.now();
+      this.emit();
+    }, delay);
+  }
+
   private emitNotice(message: string, tone: 'profit' | 'loss' | 'neutral') {
     for (const listener of this.noticeListeners) {
       try {
@@ -1262,8 +1279,9 @@ class VpsAutoTradeService {
   private buildSyncPayload(): VpsSyncPayload {
     const mtSnap = mtAutoTradeService.getSnapshot();
     const scope = mtAutoTradeService.getSignalScope();
-    const signalSnap = autoSignalService.getSnapshot();
-    const effectiveSymbolIds = collectStrategySymbolIds(signalSnap.indicatorConfig, {
+    const indicatorConfig = autoSignalService.getIndicatorConfig();
+    const slTpConfig = autoSignalService.getSlTpConfig();
+    const effectiveSymbolIds = collectStrategySymbolIds(indicatorConfig, {
       enabledOnly: true,
       fallbackSymbolIds: scope.symbolIds,
     });
@@ -1298,8 +1316,8 @@ class VpsAutoTradeService {
       userId: getOrCreateVpsUserId(),
       autoTradeConfig: mtSnap.config,
       signalScope: { symbolIds: effectiveSymbolIds },
-      slTpConfig: signalSnap.slTpConfig,
-      indicatorConfig: signalSnap.indicatorConfig,
+      slTpConfig,
+      indicatorConfig,
       mtCredentials,
       ...(session?.sessionId ? { mtSessionId: session.sessionId } : {}),
       expiresAtMs: this.profile?.expiresAtMs ?? null,

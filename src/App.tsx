@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useTransition } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Candle,
@@ -1220,21 +1220,31 @@ export default function App() {
     });
   }, [focusedAutoSignal?.id]);
 
+  const [isTabTransitionPending, startTabTransition] = useTransition();
+
   const handleSelectTab = useCallback((tab: NavigationTab) => {
     setIsIndicatorMenuOpen(false);
     setIsAiAnalysisOpen(false);
     setIsMetaTraderConnectOpen(false);
     // Note: Do NOT stop speechService here. Mentor Trading MasterFX remains active in background!
     if (tab === 'calendar' || tab === 'tv') {
-      setNewsSubTab(tab);
-      setActiveTab('news');
+      startTabTransition(() => {
+        setNewsSubTab(tab);
+        setActiveTab('news');
+      });
       return;
     }
     if (tab === 'account') {
-      setBacktestModalView('overview');
+      startTabTransition(() => {
+        setBacktestModalView('overview');
+        setActiveTab('account');
+      });
+      return;
     }
-    setActiveTab(tab);
-  }, []);
+    startTabTransition(() => {
+      setActiveTab(tab);
+    });
+  }, [startTabTransition]);
 
   const navigateDeepLink = useCallback(
     (rawLink: string) => {
@@ -1375,9 +1385,15 @@ export default function App() {
       void refreshCfUsageState(false);
     }, 60_000);
 
+    let resumeTimerId: number | null = null;
     const handleVisibilityOrFocus = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        void refreshCfUsageState(false);
+        if (resumeTimerId !== null) window.clearTimeout(resumeTimerId);
+        // Stagger background refresh slightly after app resume so touch/scroll stays instant on low-RAM phones
+        resumeTimerId = window.setTimeout(() => {
+          resumeTimerId = null;
+          void refreshCfUsageState(false);
+        }, 650);
       }
     };
 
@@ -1393,6 +1409,7 @@ export default function App() {
     window.addEventListener(CLOUDFLARE_USAGE_UPDATED_EVENT, handleUsageUpdated);
 
     return () => {
+      if (resumeTimerId !== null) window.clearTimeout(resumeTimerId);
       window.clearInterval(intervalId);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
@@ -3718,26 +3735,31 @@ export default function App() {
       triggerResync();
     }
 
-    // 2. Active app resume listener
+    // 2. Active app resume listener (staggered slightly so returning to app stays fluid on low-RAM phones)
+    let appResumeTimer: number | null = null;
     const handleAppResume = () => {
       if (typeof document === 'undefined') return;
       if (document.visibilityState === 'visible') {
-        const activeGran = granularityRef.current;
-        const currentCandles = candlesRef.current;
-        const nowSec = Math.floor(Date.now() / 1000);
+        if (appResumeTimer !== null) window.clearTimeout(appResumeTimer);
+        appResumeTimer = window.setTimeout(() => {
+          appResumeTimer = null;
+          const activeGran = granularityRef.current;
+          const currentCandles = candlesRef.current;
+          const nowSec = Math.floor(Date.now() / 1000);
 
-        if (currentCandles && currentCandles.length > 0) {
-          const lastCandle = currentCandles[currentCandles.length - 1];
-          const hasGap = hasRecentIntraSessionGap(currentCandles, activeGran);
-          const isElapsed =
-            lastCandle &&
-            nowSec - lastCandle.time > Math.max(activeGran * 1.5, 90) &&
-            !isScheduledMarketClosure(lastCandle.time, nowSec);
+          if (currentCandles && currentCandles.length > 0) {
+            const lastCandle = currentCandles[currentCandles.length - 1];
+            const hasGap = hasRecentIntraSessionGap(currentCandles, activeGran);
+            const isElapsed =
+              lastCandle &&
+              nowSec - lastCandle.time > Math.max(activeGran * 1.5, 90) &&
+              !isScheduledMarketClosure(lastCandle.time, nowSec);
 
-          if (hasGap || isElapsed) {
-            triggerResync();
+            if (hasGap || isElapsed) {
+              triggerResync();
+            }
           }
-        }
+        }, 350);
       }
     };
 
@@ -3747,6 +3769,7 @@ export default function App() {
     window.addEventListener('online', handleAppResume);
 
     return () => {
+      if (appResumeTimer !== null) window.clearTimeout(appResumeTimer);
       document.removeEventListener('visibilitychange', handleAppResume);
       window.removeEventListener('focus', handleAppResume);
       window.removeEventListener('pageshow', handleAppResume);
@@ -7992,6 +8015,16 @@ export default function App() {
             onPriceScaleWidthChange={setChartPriceScaleWidth}
           />
         </div>
+
+        {isTabTransitionPending && (
+          <div
+            aria-busy="true"
+            aria-label="Memuat halaman"
+            className="pointer-events-none absolute top-0 inset-x-0 z-50 h-[3px] overflow-hidden bg-transparent"
+          >
+            <div className="h-full w-full mfx-skeleton mfx-skeleton-accent" />
+          </div>
+        )}
 
         {/* AUTO SIGNAL & SIGNAL HISTORY (lazily mounted on first visit, then kept warm) */}
         {visitedTabs.has('signals') && (
