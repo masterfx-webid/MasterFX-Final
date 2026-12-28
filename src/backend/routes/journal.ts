@@ -1707,9 +1707,9 @@ function resolveTradeComment(item: any): string {
 }
 
 function normalizeTradeItem(item: any, state: 'closed' | 'open', provider: JournalProvider) {
-  const profit = toNum(item.profit);
+  const profit = toNum(item.profit ?? item.positionProfit);
   const commission = toNum(item.positionCommission ?? item.commission ?? item.commision) + toNum(item.fee);
-  const swap = toNum(item.swap);
+  const swap = toNum(item.positionSwap ?? item.swap);
   const netProfit = profit + commission + swap;
 
   const rawTypeValue = item.type ?? item.positionType ?? item.dealType ?? item.orderType ?? item.cmd ?? '';

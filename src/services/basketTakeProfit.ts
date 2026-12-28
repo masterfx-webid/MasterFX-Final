@@ -25,12 +25,13 @@ export interface BasketEvaluationResult {
   targetValue: number;
   effectiveTargetCurrency: number | null;
   progressPct: number;
+  missingProfitCount?: number;
 }
 
 export function getBasketCurrencyLabel(currency?: string | null): string {
   const code = String(currency || 'USD').trim().toUpperCase();
   if (!code) return 'USD';
-  if (code === 'CENT') return 'USC';
+  if (code === 'CENT' || code === 'USCENT' || code === 'USX') return 'USC';
   return code;
 }
 
@@ -186,12 +187,15 @@ export function evaluateBasketTakeProfit(params: {
   let sellCount = 0;
   let totalNetProfit = 0;
   let totalPips = 0;
+  let missingProfitCount = 0;
 
   for (const t of trades) {
     if (t.side === 'BUY') buyCount += 1;
     else sellCount += 1;
     if (typeof t.netProfit === 'number' && Number.isFinite(t.netProfit)) {
       totalNetProfit += t.netProfit;
+    } else {
+      missingProfitCount += 1;
     }
     totalPips += calculateSignedTradePips(t);
   }
@@ -200,6 +204,7 @@ export function evaluateBasketTakeProfit(params: {
   totalPips = Number(totalPips.toFixed(1));
 
   const bal = Number(accountBalance || 0);
+  const allProfitsPresent = trades.length > 0 && missingProfitCount === 0;
   let effectiveTargetCurrency: number | null = null;
   let currentValue = totalNetProfit;
   let reached = false;
@@ -207,7 +212,8 @@ export function evaluateBasketTakeProfit(params: {
   if (mode === 'currency') {
     effectiveTargetCurrency = targetValue;
     currentValue = totalNetProfit;
-    reached = trades.length > 0 && targetValue > 0 && totalNetProfit >= targetValue;
+    reached =
+      allProfitsPresent && targetValue > 0 && totalNetProfit >= targetValue;
   } else if (mode === 'pips') {
     currentValue = totalPips;
     reached = trades.length > 0 && targetValue > 0 && totalPips >= targetValue;
@@ -215,7 +221,7 @@ export function evaluateBasketTakeProfit(params: {
     effectiveTargetCurrency = bal > 0 ? Number(((bal * targetValue) / 100).toFixed(2)) : null;
     currentValue = bal > 0 ? Number(((totalNetProfit / bal) * 100).toFixed(2)) : 0;
     reached =
-      trades.length > 0 &&
+      allProfitsPresent &&
       bal > 0 &&
       targetValue > 0 &&
       effectiveTargetCurrency !== null &&
@@ -223,7 +229,8 @@ export function evaluateBasketTakeProfit(params: {
   }
 
   const denom = targetValue > 0 ? targetValue : 1;
-  const progressPct = Math.max(0, Math.min(100, Math.round((currentValue / denom) * 100)));
+  const rawPct = Math.round((currentValue / denom) * 100);
+  const progressPct = reached ? 100 : Math.max(0, Math.min(99, rawPct));
 
   return {
     reached,
@@ -237,5 +244,6 @@ export function evaluateBasketTakeProfit(params: {
     targetValue,
     effectiveTargetCurrency,
     progressPct,
+    missingProfitCount,
   };
 }

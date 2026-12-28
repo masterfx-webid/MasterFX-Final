@@ -46,7 +46,9 @@ import {
   evaluateBasketTakeProfit,
   formatBasketTargetLabel,
   formatBasketValue,
+  getBasketCurrencyLabel,
 } from '../../services/basketTakeProfit';
+import { calculateBrokerPnlFromTicks, getBrokerUnitInfo } from '../../utils/brokerUnitMath';
 import { handleEvents } from '../routes/events';
 import {
   findActiveJournalSession,
@@ -73,6 +75,9 @@ export interface MtOpenTradeSnapshot {
   stopLoss?: number;
   takeProfit?: number;
   profit?: number;
+  rawProfit?: number;
+  commission?: number;
+  swap?: number;
   comment?: string;
   openTime?: string | number;
 }
@@ -230,6 +235,8 @@ export class VpsAutoTradeEngine extends EventEmitter {
   private oppositeCloseCooldown = new Map<string, number>();
   private basketCloseCooldown = new Map<string, number>();
   private lastBasketTargetSigByKey = new Map<string, string>();
+  private pendingBasketCloseTickets = new Map<string, { tickets: Set<string>; reasonNote: string }>();
+  private lastBasketLiveRefreshAtByUser = new Map<string, number>();
   private economicEventsCache: { events: EconomicEvent[]; fetchedAtMs: number } = {
     events: [],
     fetchedAtMs: 0,
@@ -421,22 +428,31 @@ export class VpsAutoTradeEngine extends EventEmitter {
   private normalizeOpenTrades(rawList: any[]): MtOpenTradeSnapshot[] {
     return rawList
       .filter((t) => t && t.ticket !== undefined && t.ticket !== null)
-      .map((t) => ({
-        ticket: t.ticket,
-        symbol: String(t.symbol || ''),
-        type: String(t.type || '').toUpperCase(),
-        lots: Number.isFinite(Number(t.lots)) ? Number(t.lots) : undefined,
-        openPrice: Number.isFinite(Number(t.openPrice)) ? Number(t.openPrice) : undefined,
-        stopLoss: Number.isFinite(Number(t.stopLoss)) ? Number(t.stopLoss) : 0,
-        takeProfit: Number.isFinite(Number(t.takeProfit)) ? Number(t.takeProfit) : 0,
-        profit: Number.isFinite(Number(t.netProfit))
+      .map((t) => {
+        const rawProfit = Number.isFinite(Number(t.profit)) ? Number(t.profit) : undefined;
+        const commission = Number.isFinite(Number(t.commission)) ? Number(t.commission) : 0;
+        const swap = Number.isFinite(Number(t.swap)) ? Number(t.swap) : 0;
+        const netProfit = Number.isFinite(Number(t.netProfit))
           ? Number(t.netProfit)
-          : Number.isFinite(Number(t.profit))
-            ? Number(t.profit)
-            : undefined,
-        comment: typeof t.comment === 'string' ? t.comment : undefined,
-        openTime: t.openTime ?? undefined,
-      }));
+          : rawProfit !== undefined
+            ? rawProfit + commission + swap
+            : undefined;
+        return {
+          ticket: t.ticket,
+          symbol: String(t.symbol || ''),
+          type: String(t.type || '').toUpperCase(),
+          lots: Number.isFinite(Number(t.lots)) ? Number(t.lots) : undefined,
+          openPrice: Number.isFinite(Number(t.openPrice)) ? Number(t.openPrice) : undefined,
+          stopLoss: Number.isFinite(Number(t.stopLoss)) ? Number(t.stopLoss) : 0,
+          takeProfit: Number.isFinite(Number(t.takeProfit)) ? Number(t.takeProfit) : 0,
+          profit: netProfit,
+          rawProfit,
+          commission,
+          swap,
+          comment: typeof t.comment === 'string' ? t.comment : undefined,
+          openTime: t.openTime ?? undefined,
+        };
+      });
   }
 
   private inspectLiveOpenTradesDiff(
@@ -2538,6 +2554,17 @@ export class VpsAutoTradeEngine extends EventEmitter {
     this.lastTickSyncAtByUser.set(uid, nowMs);
     this.busyUsers.add(uid);
     try {
+      const needsFreshBrokerPnl = (['bbma', 'grid'] as AutoSignalIndicatorKey[]).some((k) => {
+        const r = getStrategyBotRules(userState.indicatorConfig, k, userState.autoTradeConfig);
+        return r.basketTpEnabled && (r.basketTpMode === 'currency' || r.basketTpMode === 'percent');
+      });
+      if (needsFreshBrokerPnl) {
+        const lastBasketRefresh = this.lastBasketLiveRefreshAtByUser.get(uid) || 0;
+        if (nowMs - lastBasketRefresh >= 2_500) {
+          this.lastBasketLiveRefreshAtByUser.set(uid, nowMs);
+          await this.ensureMtSessionConnectedInternal(uid, { forceVerify: true });
+        }
+      }
       const signals = this.storage.getUserSignals(uid);
       const byId = new Map<string, AutoSignalItem>(signals.map((s) => [s.id, s]));
       await this.reconcileOppositeOpenTrades(uid, this.storage.getUserState(uid), rt, byId);
@@ -3205,6 +3232,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
 
     for (const openTrade of rt.mtOpenTrades) {
       if (!openTrade || openTrade.ticket === undefined) continue;
+      if (isManualOrderComment(openTrade.comment)) continue;
       const sideRaw = String(openTrade.type || '').trim().toUpperCase();
       if (sideRaw !== 'BUY' && sideRaw !== 'SELL') continue;
       const ownership = this.resolveOpenTradeOwnership(
@@ -3214,7 +3242,9 @@ export class VpsAutoTradeEngine extends EventEmitter {
         userState.mtCredentials?.accountNumber,
         userState.mtCredentials?.platform
       );
-      if (!ownership) continue;
+      if (!ownership || ownership.record?.manual === true || isManualOrderComment(ownership.record?.comment)) {
+        continue;
+      }
       const key = ownership.indicatorKey;
       const stratBotRules = getStrategyBotRules(
         userState.indicatorConfig,
@@ -3233,6 +3263,28 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const bid = mdQuote?.bid || freshCached?.bid || 0;
       const ask = mdQuote?.ask || freshCached?.ask || 0;
       const closePx = sideRaw === 'BUY' ? bid || ask : ask || bid;
+
+      let resolvedNetProfit =
+        typeof openTrade.profit === 'number' && Number.isFinite(openTrade.profit)
+          ? openTrade.profit
+          : undefined;
+      if (
+        resolvedNetProfit === undefined &&
+        closePx > 0 &&
+        openTrade.openPrice &&
+        openTrade.openPrice > 0 &&
+        openTrade.lots &&
+        openTrade.lots > 0
+      ) {
+        const tickPnl = calculateBrokerPnlFromTicks({
+          priceDiff: sideRaw === 'BUY' ? closePx - openTrade.openPrice : openTrade.openPrice - closePx,
+          lots: openTrade.lots,
+          spec: brokerMeta,
+        });
+        if (tickPnl !== null && Number.isFinite(tickPnl)) {
+          resolvedNetProfit = tickPnl + (openTrade.commission ?? 0) + (openTrade.swap ?? 0);
+        }
+      }
 
       let bucket = groups.get(key);
       if (!bucket) {
@@ -3254,16 +3306,20 @@ export class VpsAutoTradeEngine extends EventEmitter {
           typeof brokerMeta?.pipSize === 'number' && Number.isFinite(brokerMeta.pipSize) && brokerMeta.pipSize > 0
             ? brokerMeta.pipSize
             : sig?.pipSize,
-        netProfit: typeof openTrade.profit === 'number' ? openTrade.profit : undefined,
+        netProfit: resolvedNetProfit,
       });
     }
 
-    const currency = rt.mtLastSummary?.currency || 'USD';
+    const currency = getBasketCurrencyLabel(rt.mtLastSummary?.currency || 'USD');
     const balance = Number(rt.mtLastSummary?.balance || 0);
     const nowMs = Date.now();
 
     for (const [indKey, bucket] of groups.entries()) {
-      if (bucket.trades.length === 0) continue;
+      const cdKey = `${uid}::${indKey}`;
+      if (bucket.trades.length === 0) {
+        this.pendingBasketCloseTickets.delete(cdKey);
+        continue;
+      }
       const latestState = this.storage.getUserState(uid);
       if (!latestState.autoTradeConfig.enabled) break;
       const stratBotRules = getStrategyBotRules(
@@ -3271,8 +3327,16 @@ export class VpsAutoTradeEngine extends EventEmitter {
         indKey,
         latestState.autoTradeConfig
       );
-      if (!stratBotRules.basketTpEnabled) continue;
+      if (!stratBotRules.basketTpEnabled) {
+        this.pendingBasketCloseTickets.delete(cdKey);
+        continue;
+      }
 
+      const unitShort = bucket.inputs.some(
+        (inp) => getBrokerUnitInfo({ symbol: inp.symbol }).pipLabel === 'pts'
+      )
+        ? 'pt'
+        : 'p';
       const evalRes = evaluateBasketTakeProfit({
         mode: stratBotRules.basketTpMode,
         target: stratBotRules.basketTpTarget,
@@ -3281,25 +3345,45 @@ export class VpsAutoTradeEngine extends EventEmitter {
         currency,
       });
 
-      const cdKey = `${uid}::${indKey}`;
-      const targetSig = `${evalRes.mode}:${evalRes.targetValue}`;
+      const targetSig = `${evalRes.mode}:${evalRes.targetValue}:${currency}`;
       if (this.lastBasketTargetSigByKey.get(cdKey) !== targetSig) {
         this.lastBasketTargetSigByKey.set(cdKey, targetSig);
         this.basketCloseCooldown.delete(cdKey);
+        this.pendingBasketCloseTickets.delete(cdKey);
       }
-      if (!evalRes.reached) continue;
+
+      const pendingLatch = this.pendingBasketCloseTickets.get(cdKey);
+      let tradesToClose: MtOpenTradeSnapshot[] = [];
+      let reasonNote = '';
+
+      if (pendingLatch && pendingLatch.tickets.size > 0) {
+        tradesToClose = bucket.trades.filter((t) => pendingLatch.tickets.has(String(t.ticket)));
+        if (tradesToClose.length === 0) {
+          this.pendingBasketCloseTickets.delete(cdKey);
+          this.basketCloseCooldown.delete(cdKey);
+          continue;
+        }
+        reasonNote = pendingLatch.reasonNote;
+      } else {
+        if (!evalRes.reached) continue;
+        tradesToClose = [...bucket.trades];
+        const curLabel = formatBasketValue(evalRes.mode, evalRes.currentValue, currency, true, unitShort);
+        const tgtLabel = formatBasketTargetLabel(evalRes.mode, evalRes.targetValue, currency, unitShort);
+        reasonNote = `Auto Basket TP ${indKey.toUpperCase()} tercapai (${curLabel} / ${tgtLabel}, ${evalRes.orderCount} posisi robot)`;
+        this.pendingBasketCloseTickets.set(cdKey, {
+          tickets: new Set(tradesToClose.map((t) => String(t.ticket))),
+          reasonNote,
+        });
+        this.storage.addLog('info', reasonNote, uid);
+      }
 
       const lastTry = this.basketCloseCooldown.get(cdKey) ?? 0;
-      if (nowMs - lastTry < 4_000) continue;
+      if (nowMs - lastTry < 3_000) continue;
       this.basketCloseCooldown.set(cdKey, nowMs);
 
-      const curLabel = formatBasketValue(evalRes.mode, evalRes.currentValue, currency, true);
-      const tgtLabel = formatBasketTargetLabel(evalRes.mode, evalRes.targetValue, currency);
-      const reasonNote = `Auto Basket TP ${indKey.toUpperCase()} tercapai (${curLabel} / ${tgtLabel}, ${evalRes.orderCount} posisi)`;
-      this.storage.addLog('info', reasonNote, uid);
-
-      let closedCount = 0;
-      for (const trade of [...bucket.trades]) {
+      const remaining = new Set(tradesToClose.map((t) => String(t.ticket)));
+      let failedCount = 0;
+      for (const trade of tradesToClose) {
         if (!this.storage.getUserState(uid).autoTradeConfig.enabled) break;
         const ok = await this.closeMtTicket(
           uid,
@@ -3308,10 +3392,24 @@ export class VpsAutoTradeEngine extends EventEmitter {
           trade.ticket,
           reasonNote
         );
-        if (ok) closedCount += 1;
+        if (ok) {
+          remaining.delete(String(trade.ticket));
+        } else {
+          failedCount += 1;
+        }
       }
-      if (closedCount > 0) {
+      if (remaining.size === 0) {
+        this.pendingBasketCloseTickets.delete(cdKey);
         this.basketCloseCooldown.delete(cdKey);
+      } else {
+        this.pendingBasketCloseTickets.set(cdKey, { tickets: remaining, reasonNote });
+        if (failedCount > 0) {
+          this.storage.addLog(
+            'warn',
+            `[Basket TP] ${failedCount} posisi robot ${indKey.toUpperCase()} gagal ditutup, akan dicoba ulang otomatis.`,
+            uid
+          );
+        }
       }
     }
   }

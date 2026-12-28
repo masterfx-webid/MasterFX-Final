@@ -47,7 +47,9 @@ import {
   evaluateBasketTakeProfit,
   formatBasketTargetLabel,
   formatBasketValue,
+  getBasketCurrencyLabel,
 } from './basketTakeProfit';
+import { calculateBrokerPnlFromTicks, getBrokerUnitInfo } from '../utils/brokerUnitMath';
 import { journalService } from './journalService';
 import { marketPriceService } from './marketPriceService';
 
@@ -1994,6 +1996,7 @@ class MtAutoTradeService {
 
   private basketCloseCooldown = new Map<string, number>();
   private lastBasketTargetSigByKey = new Map<string, string>();
+  private pendingBasketCloseTickets = new Map<string, { tickets: Set<string>; reasonNote: string; curLabel: string }>();
 
   private async autoCloseOpenOrdersOnBasketTp(
     snap: AutoSignalServiceSnapshot,
@@ -2024,6 +2027,7 @@ class MtAutoTradeService {
 
     for (const openTrade of openTrades) {
       if (openTrade.ticket === undefined) continue;
+      if (isManualOrderComment(openTrade.comment)) continue;
       const sideRaw = String(openTrade.type || '').trim().toUpperCase();
       if (sideRaw !== 'BUY' && sideRaw !== 'SELL') continue;
       const ownership = this.resolveOpenTradeOwnership(
@@ -2033,7 +2037,9 @@ class MtAutoTradeService {
         session.accountNumber,
         session.platform
       );
-      if (!ownership) continue;
+      if (!ownership || ownership.record?.manual === true || isManualOrderComment(ownership.record?.comment)) {
+        continue;
+      }
       const key = ownership.indicatorKey;
       const stratBotRules = getStrategyBotRules(snap.indicatorConfig, key, this.config);
       if (!stratBotRules.basketTpEnabled) continue;
@@ -2044,12 +2050,27 @@ class MtAutoTradeService {
       const bid = q?.bid || brokerMeta?.bid || 0;
       const ask = q?.ask || brokerMeta?.ask || 0;
       const closePx = sideRaw === 'BUY' ? bid || ask : ask || bid;
-      const netProfit =
+      let netProfit =
         typeof openTrade.netProfit === 'number' && Number.isFinite(openTrade.netProfit)
           ? openTrade.netProfit
           : typeof openTrade.profit === 'number' && Number.isFinite(openTrade.profit)
-            ? openTrade.profit
+            ? openTrade.profit + (openTrade.commission ?? 0) + (openTrade.swap ?? 0)
             : undefined;
+      if (
+        netProfit === undefined &&
+        closePx > 0 &&
+        openTrade.openPrice > 0 &&
+        openTrade.lots > 0
+      ) {
+        const tickPnl = calculateBrokerPnlFromTicks({
+          priceDiff: sideRaw === 'BUY' ? closePx - openTrade.openPrice : openTrade.openPrice - closePx,
+          lots: openTrade.lots,
+          spec: brokerMeta,
+        });
+        if (tickPnl !== null && Number.isFinite(tickPnl)) {
+          netProfit = tickPnl + (openTrade.commission ?? 0) + (openTrade.swap ?? 0);
+        }
+      }
 
       let bucket = groups.get(key);
       if (!bucket) {
@@ -2075,17 +2096,27 @@ class MtAutoTradeService {
       });
     }
 
-    const currency = summary?.currency || 'USD';
+    const currency = getBasketCurrencyLabel(summary?.currency || 'USD');
     const balance = Number(summary?.balance || 0);
     const nowMs = Date.now();
 
     for (const [indKey, bucket] of groups.entries()) {
+      const cdKey = `${session.accountNumber}::${indKey}`;
       if (bucket.trades.length === 0 || !this.config.enabled || this.isProtectionDelegatedToExternal()) {
-        break;
+        if (bucket.trades.length === 0) this.pendingBasketCloseTickets.delete(cdKey);
+        continue;
       }
       const stratBotRules = getStrategyBotRules(snap.indicatorConfig, indKey, this.config);
-      if (!stratBotRules.basketTpEnabled) continue;
+      if (!stratBotRules.basketTpEnabled) {
+        this.pendingBasketCloseTickets.delete(cdKey);
+        continue;
+      }
 
+      const unitShort = bucket.inputs.some(
+        (inp) => getBrokerUnitInfo({ symbol: inp.symbol }).pipLabel === 'pts'
+      )
+        ? 'pt'
+        : 'p';
       const evalRes = evaluateBasketTakeProfit({
         mode: stratBotRules.basketTpMode,
         target: stratBotRules.basketTpTarget,
@@ -2093,30 +2124,61 @@ class MtAutoTradeService {
         accountBalance: balance,
         currency,
       });
-      const cdKey = `${session.accountNumber}::${indKey}`;
-      const targetSig = `${evalRes.mode}:${evalRes.targetValue}`;
+      const targetSig = `${evalRes.mode}:${evalRes.targetValue}:${currency}`;
       if (this.lastBasketTargetSigByKey.get(cdKey) !== targetSig) {
         this.lastBasketTargetSigByKey.set(cdKey, targetSig);
         this.basketCloseCooldown.delete(cdKey);
+        this.pendingBasketCloseTickets.delete(cdKey);
       }
-      if (!evalRes.reached) continue;
+
+      const pendingLatch = this.pendingBasketCloseTickets.get(cdKey);
+      let tradesToClose: JournalTrade[] = [];
+      let reasonNote = '';
+      let curLabel = '';
+
+      if (pendingLatch && pendingLatch.tickets.size > 0) {
+        tradesToClose = bucket.trades.filter((t) => pendingLatch.tickets.has(String(t.ticket)));
+        if (tradesToClose.length === 0) {
+          this.pendingBasketCloseTickets.delete(cdKey);
+          this.basketCloseCooldown.delete(cdKey);
+          continue;
+        }
+        reasonNote = pendingLatch.reasonNote;
+        curLabel = pendingLatch.curLabel;
+      } else {
+        if (!evalRes.reached) continue;
+        tradesToClose = [...bucket.trades];
+        curLabel = formatBasketValue(evalRes.mode, evalRes.currentValue, currency, true, unitShort);
+        const tgtLabel = formatBasketTargetLabel(evalRes.mode, evalRes.targetValue, currency, unitShort);
+        reasonNote = `Auto Basket TP ${indKey.toUpperCase()} tercapai (${curLabel} / ${tgtLabel}, ${evalRes.orderCount} posisi robot)`;
+        this.pendingBasketCloseTickets.set(cdKey, {
+          tickets: new Set(tradesToClose.map((t) => String(t.ticket))),
+          reasonNote,
+          curLabel,
+        });
+      }
 
       const lastTry = this.basketCloseCooldown.get(cdKey) ?? 0;
-      if (nowMs - lastTry < 4_000) continue;
+      if (nowMs - lastTry < 3_000) continue;
       this.basketCloseCooldown.set(cdKey, nowMs);
 
-      const curLabel = formatBasketValue(evalRes.mode, evalRes.currentValue, currency, true);
-      const tgtLabel = formatBasketTargetLabel(evalRes.mode, evalRes.targetValue, currency);
-      const reasonNote = `Auto Basket TP ${indKey.toUpperCase()} tercapai (${curLabel} / ${tgtLabel}, ${evalRes.orderCount} posisi)`;
-
+      const remaining = new Set(tradesToClose.map((t) => String(t.ticket)));
       let closedCount = 0;
-      for (const trade of [...bucket.trades]) {
+      for (const trade of tradesToClose) {
         if (!this.config.enabled || this.isProtectionDelegatedToExternal()) break;
         const ok = await this.closeTicketSafely(trade.ticket, reasonNote);
-        if (ok) closedCount += 1;
+        if (ok) {
+          remaining.delete(String(trade.ticket));
+          closedCount += 1;
+        }
+      }
+      if (remaining.size === 0) {
+        this.pendingBasketCloseTickets.delete(cdKey);
+        this.basketCloseCooldown.delete(cdKey);
+      } else {
+        this.pendingBasketCloseTickets.set(cdKey, { tickets: remaining, reasonNote, curLabel });
       }
       if (closedCount > 0) {
-        this.basketCloseCooldown.delete(cdKey);
         this.emitNotification(
           `Basket TP ${indKey.toUpperCase()} tercapai (${curLabel}) — ${closedCount} posisi robot ditutup`,
           'profit'

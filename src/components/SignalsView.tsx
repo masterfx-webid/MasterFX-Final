@@ -68,6 +68,7 @@ import {
 } from '../utils/brokerUnitMath';
 import {
   isBrokerTradeConsistentWithSignal,
+  isManualOrderComment,
   isRecordScopedToSignalAndAccount,
   matchesBotOrderComment,
   parseBotOrderComment,
@@ -4244,6 +4245,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
     );
     const basketTradeInputs: BasketTradeInput[] = mtOpenTrades
       .filter((t) => {
+        if (isManualOrderComment(t.comment)) return false;
         const sideRaw = String(t.type || '').trim().toUpperCase();
         if (sideRaw !== 'BUY' && sideRaw !== 'SELL') return false;
         const ownership = resolveBotOpenTradeOwnership({
@@ -4253,7 +4255,10 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
           accountNumber: activeAccRef?.accountNumber ?? mtSession?.accountNumber,
           platform: activeAccRef?.platform ?? mtSession?.platform,
         });
-        return ownership?.indicatorKey === indicatorKey;
+        if (!ownership || ownership.record?.manual === true || isManualOrderComment(ownership.record?.comment)) {
+          return false;
+        }
+        return ownership.indicatorKey === indicatorKey;
       })
       .map((t) => {
         const sideRaw = String(t.type || '').trim().toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
@@ -4834,7 +4839,7 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                   <div className="rounded-lg border border-[#f0f0f0] dark:border-[#2a2e39] bg-white/75 dark:bg-[#131722]/75 px-2.5 py-2 space-y-1.5">
                     <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num tabular-nums">
                       <span className="text-[#737373] dark:text-[#8a8a8a] font-semibold">
-                        Aktif: {basketEval.orderCount} ({basketEval.buyCount}B / {basketEval.sellCount}S)
+                        Robot: {basketEval.orderCount} ({basketEval.buyCount}B / {basketEval.sellCount}S)
                       </span>
                       <span
                         className={`font-black ${
@@ -4845,8 +4850,8 @@ export const SignalsView: React.FC<SignalsViewProps> = React.memo(({
                               : 'text-[#525252] dark:text-[#e5e5e5]'
                         }`}
                       >
-                        {formatBasketValue(basketMode, basketEval.currentValue, brokerCurrency, true)} /{' '}
-                        {formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency)}
+                        {formatBasketValue(basketMode, basketEval.currentValue, brokerCurrency, true, stratBotUnit.short)} /{' '}
+                        {formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency, stratBotUnit.short)}
                       </span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-[#e5e5e5] dark:bg-[#2a2e39] overflow-hidden">
