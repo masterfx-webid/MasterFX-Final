@@ -1105,11 +1105,19 @@ async function connectSshNode(params: {
     },
     async writeFile(remotePath: string, data: Uint8Array | string, mode = 0o600) {
       const sftp = await getSftp();
+      const payload = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data);
       await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const done = (err?: Error) => {
+          if (settled) return;
+          settled = true;
+          if (err) reject(err);
+          else resolve();
+        };
         const stream = sftp.createWriteStream(remotePath, { mode });
-        stream.on('error', reject);
-        stream.on('close', () => resolve());
-        stream.end(typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data));
+        stream.on('error', (err: Error) => done(err));
+        stream.on('close', () => done());
+        stream.end(payload);
       });
     },
     async readFile(remotePath: string) {
@@ -1760,24 +1768,111 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
       : `sudo -n mkdir -p ${INSTALL_DIR} && sudo -n chown ${username}:${username} ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR}`;
     await session.exec(prepDirCmd, 10_000);
 
-    // 3. Upload standalone worker atomically via temp file + syntax/bundle verification (preserving state.json, .env, SQLite DB)
-    const tmpWorkerPath = `${INSTALL_DIR}/vps-worker.cjs.tmp`;
-    await session.writeFile(tmpWorkerPath, workerBundle, 0o700);
-    const verifyRemoteBundle = await session.exec(
-      `node --check ${tmpWorkerPath} && grep -q "MASTERFX_VPS_WORKER_BUILD_VERSION=${EXPECTED_VPS_WORKER_BUILD_VERSION}" ${tmpWorkerPath} && ! grep -q "requireFunc(" ${tmpWorkerPath} && mv -f ${tmpWorkerPath} ${INSTALL_DIR}/vps-worker.cjs && chmod 700 ${INSTALL_DIR}/vps-worker.cjs && echo WORKER_OK`,
-      15_000
+    // 3. Upload standalone CommonJS worker atomically via .tmp.cjs file + byte/syntax/bundle verification
+    // (preserving state.json, .env, SQLite DB, agentToken, MT5 credentials, and order history)
+    const tmpWorkerPath = `${INSTALL_DIR}/vps-worker.tmp.cjs`;
+    const activeWorkerPath = `${INSTALL_DIR}/vps-worker.cjs`;
+    const expectedWorkerBytes = workerBundle.byteLength;
+    const legacyBadTmpPath = `${INSTALL_DIR}/vps-worker.cjs.tmp`;
+
+    // Remove stale broken temp files only (never touch active worker, state.json, .env, or SQLite DB)
+    await session.exec(`rm -f ${legacyBadTmpPath} ${tmpWorkerPath}`, 5000).catch(() => {});
+
+    console.info(
+      `[vps-deploy] [upload] host=${hostCheck.host} target=${tmpWorkerPath} bytes=${expectedWorkerBytes} version=v${EXPECTED_VPS_WORKER_BUILD_VERSION}`
     );
-    if (!verifyRemoteBundle.stdout.includes('WORKER_OK')) {
+    await session.writeFile(tmpWorkerPath, workerBundle, 0o700);
+
+    // Ensure full upload finished before running CommonJS syntax validation
+    const sizeCheckRes = await session.exec(
+      `wc -c < ${tmpWorkerPath} 2>/dev/null || echo 0`,
+      8000
+    );
+    const remoteBytes = Number((sizeCheckRes.stdout || '').trim().split(/\s+/)[0] || 0);
+    if (!Number.isFinite(remoteBytes) || remoteBytes !== expectedWorkerBytes) {
+      console.error(
+        `[vps-deploy] [verify:size] FAILED host=${hostCheck.host} expected=${expectedWorkerBytes} actual=${remoteBytes}`
+      );
       await session.exec(`rm -f ${tmpWorkerPath}`, 5000).catch(() => {});
       return jsonResponse(
         {
           success: false,
-          error: `Bundle worker VPS gagal diverifikasi setelah unggah SSH: ${(verifyRemoteBundle.stderr || verifyRemoteBundle.stdout || 'unknown error').slice(0, 260)}`,
+          error: `Upload worker VPS belum lengkap (${remoteBytes} / ${expectedWorkerBytes} bytes). Worker aktif sebelumnya tetap dipertahankan.`,
         },
         500,
         'no-store'
       );
     }
+    console.info(
+      `[vps-deploy] [upload] COMPLETE host=${hostCheck.host} verifiedBytes=${remoteBytes}`
+    );
+
+    // Strict CommonJS syntax check via node --check (never use import() on temp files)
+    console.info(
+      `[vps-deploy] [verify] host=${hostCheck.host} running node --check on ${tmpWorkerPath}`
+    );
+    const syntaxCheckRes = await session.exec(
+      `node --check ${tmpWorkerPath} && echo SYNTAX_OK`,
+      15_000
+    );
+    if (syntaxCheckRes.code !== 0 || !syntaxCheckRes.stdout.includes('SYNTAX_OK')) {
+      const detail = (syntaxCheckRes.stderr || syntaxCheckRes.stdout || 'unknown syntax error').slice(0, 320);
+      console.error(`[vps-deploy] [verify:syntax] FAILED host=${hostCheck.host} error=${detail}`);
+      await session.exec(`rm -f ${tmpWorkerPath}`, 5000).catch(() => {});
+      return jsonResponse(
+        {
+          success: false,
+          error: `Bundle worker VPS gagal diverifikasi setelah unggah SSH (syntax): ${detail}. Worker aktif sebelumnya tetap dipertahankan.`,
+        },
+        500,
+        'no-store'
+      );
+    }
+
+    const contentCheckRes = await session.exec(
+      `grep -q "MASTERFX_VPS_WORKER_BUILD_VERSION=${EXPECTED_VPS_WORKER_BUILD_VERSION}" ${tmpWorkerPath} && (grep -q "requireFunc(" ${tmpWorkerPath} && echo HAS_REQFUNC || echo CONTENT_OK) || echo MISSING_VERSION`,
+      10_000
+    );
+    if (!contentCheckRes.stdout.includes('CONTENT_OK')) {
+      const reason = contentCheckRes.stdout.includes('HAS_REQFUNC')
+        ? 'masih ditemukan dynamic requireFunc(...) yang belum dibundel'
+        : `stamp versi v${EXPECTED_VPS_WORKER_BUILD_VERSION} tidak ditemukan`;
+      console.error(`[vps-deploy] [verify:content] FAILED host=${hostCheck.host} reason=${reason}`);
+      await session.exec(`rm -f ${tmpWorkerPath}`, 5000).catch(() => {});
+      return jsonResponse(
+        {
+          success: false,
+          error: `Bundle worker VPS gagal diverifikasi setelah unggah SSH: ${reason}. Worker aktif sebelumnya tetap dipertahankan.`,
+        },
+        500,
+        'no-store'
+      );
+    }
+    console.info(
+      `[vps-deploy] [verify] PASSED host=${hostCheck.host} syntax=ok version=v${EXPECTED_VPS_WORKER_BUILD_VERSION} requireFunc=0`
+    );
+
+    // Atomic replacement only after upload size + CommonJS syntax + version/content checks all pass
+    const renameRes = await session.exec(
+      `chmod 700 ${tmpWorkerPath} && mv -f ${tmpWorkerPath} ${activeWorkerPath} && chmod 700 ${activeWorkerPath} && echo RENAME_OK`,
+      10_000
+    );
+    if (renameRes.code !== 0 || !renameRes.stdout.includes('RENAME_OK')) {
+      const detail = (renameRes.stderr || renameRes.stdout || 'rename failed').slice(0, 260);
+      console.error(`[vps-deploy] [rename] FAILED host=${hostCheck.host} error=${detail}`);
+      await session.exec(`rm -f ${tmpWorkerPath}`, 5000).catch(() => {});
+      return jsonResponse(
+        {
+          success: false,
+          error: `Gagal mengaktifkan worker VPS secara atomik: ${detail}. Worker aktif sebelumnya tetap dipertahankan.`,
+        },
+        500,
+        'no-store'
+      );
+    }
+    console.info(
+      `[vps-deploy] [rename] COMPLETE host=${hostCheck.host} active=${activeWorkerPath}`
+    );
 
     let existingState: any = {};
     const existingRaw = await session.readFile(`${INSTALL_DIR}/state.json`);
@@ -1954,15 +2049,20 @@ WantedBy=multi-user.target
     ].join('; ');
     await session.exec(`bash -lc '${fwOpenScript}'`, 12_000);
 
+    console.info(
+      `[vps-deploy] [restart] host=${hostCheck.host} reloading & restarting ${SERVICE_NAME}`
+    );
     const startRes = await session.exec(
       `${sysPrefix}systemctl daemon-reload && ${sysPrefix}systemctl enable ${SERVICE_NAME} && ${sysPrefix}systemctl restart ${SERVICE_NAME}`,
       25_000
     );
     if (startRes.code !== 0) {
+      const detail = (startRes.stderr || startRes.stdout).slice(0, 220);
+      console.error(`[vps-deploy] [restart] FAILED host=${hostCheck.host} error=${detail}`);
       return jsonResponse(
         {
           success: false,
-          error: `Service gagal dijalankan di VPS: ${(startRes.stderr || startRes.stdout).slice(0, 220)}`,
+          error: `Service gagal dijalankan di VPS: ${detail}`,
         },
         500,
         'no-store'
@@ -1982,6 +2082,9 @@ WantedBy=multi-user.target
         8000
       );
       const rawLog = (journalLog.stdout || journalLog.stderr || '').trim().slice(-400);
+      console.error(
+        `[vps-deploy] [health] FAILED host=${hostCheck.host} systemd=${systemdOk} http=${httpOk} log=${rawLog}`
+      );
       return jsonResponse(
         {
           success: false,
@@ -2003,6 +2106,9 @@ WantedBy=multi-user.target
     } catch {
       wsOk = false;
     }
+    console.info(
+      `[vps-deploy] [health] OK host=${hostCheck.host} systemd=${systemdOk} http=${httpOk} ws=${wsOk} version=v${EXPECTED_VPS_WORKER_BUILD_VERSION}`
+    );
 
     // 6. Probe OS install timestamp over SSH + external status reachability & network metadata
     let sshOsInstalledAtMs: number | null = null;
