@@ -1387,15 +1387,15 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
                     </div>
                   </div>
 
-                  {st.lastExecutionError && (
+                  {(st.lastExecutionError || st.lastError) && (
                     <div className="p-2.5 rounded-xl fintech-badge-red text-[10.5px] font-mono-num flex items-start gap-2">
                       <AlertCircle className="w-3.5 h-3.5 text-[#dc2626] dark:text-[#f87171] shrink-0 mt-0.5" />
                       <div className="min-w-0 flex-1">
                         <span className="font-bold text-[#dc2626] dark:text-[#f87171] uppercase text-[9.5px] block">
-                          Last Execution Error
+                          Error Worker VPS
                         </span>
                         <span className="text-[#525252] dark:text-[#e5e5e5] break-words">
-                          {st.lastExecutionError}
+                          {st.lastExecutionError || st.lastError}
                         </span>
                       </div>
                     </div>

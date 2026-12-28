@@ -1,5 +1,14 @@
+// Ensure bundled `ws` uses pure-JS masking & native Node UTF-8 validation (no missing optional native addons on VPS)
+if (!process.env.WS_NO_BUFFER_UTIL) process.env.WS_NO_BUFFER_UTIL = '1';
+if (!process.env.WS_NO_UTF_8_VALIDATE) process.env.WS_NO_UTF_8_VALIDATE = '1';
+
 import http from 'node:http';
-import { VpsOrchestrator } from './vps/vpsOrchestrator';
+import WsWebSocket from 'ws';
+import { VpsOrchestrator, VPS_WORKER_BUILD_VERSION } from './vps/vpsOrchestrator';
+
+if (typeof (globalThis as any).WebSocket === 'undefined') {
+  (globalThis as any).WebSocket = WsWebSocket;
+}
 
 const PORT = Math.max(1024, Math.min(65535, Number(process.env.PORT || 3847) || 3847));
 const STATE_FILE = process.env.VPS_STATE_FILE || '/opt/masterfx-autotrade/state.json';
@@ -28,6 +37,20 @@ function startWorker() {
     orchestrator.storage.setAgentToken(process.env.VPS_AGENT_TOKEN);
   }
 
+  // Clear obsolete "Cannot find module 'ws'" execution error left by older unbundled workers
+  // without touching accounts, configs, records, history, or DB.
+  try {
+    for (const uid of orchestrator.storage.getUserIds()) {
+      const st = orchestrator.storage.getUserState(uid);
+      const errText = String(st.lastExecutionError || '');
+      if (/cannot find module\s+['"](?:ws|eventsource|tough-cookie|fetch-cookie|node-fetch|abort-controller)['"]/i.test(errText)) {
+        orchestrator.storage.setUserExecutionMeta(uid, { lastExecutionError: null });
+      }
+    }
+  } catch {
+    // ignore cleanup error
+  }
+
   const server = http.createServer((req, res) => {
     void orchestrator.handleHttpRequest(req, res).catch((err: any) => {
       if (!res.headersSent) {
@@ -51,11 +74,12 @@ function startWorker() {
     orchestrator.start();
     orchestrator.storage.addLog(
       'info',
-      `MasterFX 24/7 VPS Engine aktif di port ${PORT} (HTTP + WebSocket /ws · DB: ${orchestrator.storage.dbEngine})`,
+      `MasterFX 24/7 VPS Engine v${VPS_WORKER_BUILD_VERSION} aktif di port ${PORT} (HTTP + WebSocket /ws · DB: ${orchestrator.storage.dbEngine})`,
       'system'
     );
     logStructured('info', 'vps_worker_started', {
       port: PORT,
+      workerBuildVersion: VPS_WORKER_BUILD_VERSION,
       dbEngine: orchestrator.storage.dbEngine,
       stateFile: STATE_FILE,
     });

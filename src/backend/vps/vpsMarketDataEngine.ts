@@ -1122,6 +1122,79 @@ export class VpsMarketDataEngine extends EventEmitter {
         this.hubConnection = null;
       }
 
+      const createNativeFetchHttpClient = () => {
+        class NativeFetchSignalRHttpClient extends signalR.HttpClient {
+          async send(request: signalR.HttpRequest): Promise<signalR.HttpResponse> {
+            if (request.abortSignal && request.abortSignal.aborted) {
+              throw new signalR.AbortError();
+            }
+            if (!request.method) throw new Error('No method defined.');
+            if (!request.url) throw new Error('No url defined.');
+
+            const controller = new AbortController();
+            let timeoutId: ReturnType<typeof setTimeout> | null = null;
+            let abortReason: Error | null = null;
+
+            const onExternalAbort = () => {
+              abortReason = new signalR.AbortError();
+              controller.abort();
+            };
+            if (request.abortSignal) {
+              request.abortSignal.onabort = onExternalAbort;
+            }
+            if (request.timeout) {
+              timeoutId = setTimeout(() => {
+                abortReason = new signalR.TimeoutError();
+                controller.abort();
+              }, request.timeout);
+            }
+
+            const headers: Record<string, string> = {
+              'X-Requested-With': 'XMLHttpRequest',
+              ...(request.headers || {}),
+            };
+            const body = request.content === '' ? undefined : request.content;
+            if (body) {
+              headers['Content-Type'] =
+                body instanceof ArrayBuffer
+                  ? 'application/octet-stream'
+                  : 'text/plain;charset=UTF-8';
+            }
+
+            try {
+              const res = await fetch(request.url, {
+                method: request.method,
+                headers,
+                body: body as BodyInit | undefined,
+                redirect: 'follow',
+                signal: controller.signal,
+              });
+              if (!res.ok) {
+                const errText = await res.text().catch(() => '');
+                throw new signalR.HttpError(errText || res.statusText, res.status);
+              }
+              const payload =
+                request.responseType === 'arraybuffer'
+                  ? await res.arrayBuffer()
+                  : await res.text();
+              return new signalR.HttpResponse(res.status, res.statusText, payload);
+            } catch (err) {
+              if (abortReason) throw abortReason;
+              throw err;
+            } finally {
+              if (timeoutId) clearTimeout(timeoutId);
+              if (request.abortSignal && request.abortSignal.onabort === onExternalAbort) {
+                request.abortSignal.onabort = null;
+              }
+            }
+          }
+          getCookieString(): string {
+            return '';
+          }
+        }
+        return new NativeFetchSignalRHttpClient();
+      };
+
       const connectWithSkipNeg = async (skipNegotiation: boolean) => {
         const conn = new signalR.HubConnectionBuilder()
           .withUrl('https://biquote.io/hubs/tick', {
@@ -1129,7 +1202,9 @@ export class VpsMarketDataEngine extends EventEmitter {
             transport: skipNegotiation
               ? signalR.HttpTransportType.WebSockets
               : signalR.HttpTransportType.WebSockets | signalR.HttpTransportType.LongPolling,
-          })
+            WebSocket: WsWebSocket,
+            httpClient: createNativeFetchHttpClient(),
+          } as signalR.IHttpConnectionOptions)
           .withAutomaticReconnect([0, 1000, 2500, 5000, 10000])
           .configureLogging(signalR.LogLevel.None)
           .build();
@@ -1144,6 +1219,7 @@ export class VpsMarketDataEngine extends EventEmitter {
 
         conn.onreconnected(async () => {
           this.signalRConnected = true;
+          this.lastError = null;
           this.signalRReconnectAttempt = 0;
           try {
             await conn.invoke('Subscribe', Array.from(this.watchedTvSymbols));
@@ -1152,14 +1228,18 @@ export class VpsMarketDataEngine extends EventEmitter {
           }
         });
 
-        conn.onclose(() => {
+        conn.onclose((err?: Error) => {
           this.signalRConnected = false;
+          if (err?.message) {
+            this.lastError = err.message;
+          }
           this.scheduleSignalRReconnect();
         });
 
         await conn.start();
         this.hubConnection = conn;
         this.signalRConnected = true;
+        this.lastError = null;
         this.signalRReconnectAttempt = 0;
         if (this.signalRReconnectTimer) {
           clearTimeout(this.signalRReconnectTimer);
@@ -1170,12 +1250,12 @@ export class VpsMarketDataEngine extends EventEmitter {
 
       try {
         await connectWithSkipNeg(true);
-      } catch {
+      } catch (firstErr: any) {
         try {
           await connectWithSkipNeg(false);
         } catch (err: any) {
           this.signalRConnected = false;
-          this.lastError = err?.message || 'Live feed fallback ke HTTP polling';
+          this.lastError = err?.message || firstErr?.message || 'Live feed fallback ke HTTP polling';
           this.scheduleSignalRReconnect();
         }
       }

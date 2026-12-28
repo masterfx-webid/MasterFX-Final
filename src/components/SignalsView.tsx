@@ -5391,9 +5391,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         )}
                       </>
                     )}
-                    {vpsSnapshot.status?.lastExecutionError && (
+                    {(vpsSnapshot.status?.lastExecutionError || vpsSnapshot.status?.lastError) && (
                       <div className="mt-1 text-[9.5px] font-mono-num text-[#dc2626] dark:text-[#f87171] break-words">
-                        Error Eksekusi: {vpsSnapshot.status.lastExecutionError}
+                        Error Eksekusi: {vpsSnapshot.status.lastExecutionError || vpsSnapshot.status.lastError}
                       </div>
                     )}
                     {typeof vpsSnapshot.profile.expiresAtMs === 'number' &&
