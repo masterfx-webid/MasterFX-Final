@@ -5,7 +5,6 @@ import {
   AutoSignalIndicatorKey,
   AutoSignalIndicatorSettings,
   AutoSignalItem,
-  AutoSignalMaConfig,
   AutoSignalRiskReward,
   AutoSignalSlTpConfig,
   AutoSignalStats,
@@ -54,7 +53,6 @@ import {
   evaluateSignalStatusFromCandles,
   formatSignalTimeframeLabel,
   getDefaultSlTpConfigForSymbols,
-  getRequiredMaMtfTimeframes,
   getStrategyBotRules,
   getStrategySlTpConfig,
   getStrategySymbolId,
@@ -81,7 +79,7 @@ const LS_INDICATOR_CONFIG_KEY = 'masterfx_autosignal_indicator_config_v7';
 const LS_INDICATOR_EDIT_AT_KEY = 'masterfx_autosignal_indicator_edit_at_v1';
 const LS_SELECTED_SYMBOLS_KEY = 'masterfx_autosignal_symbols_v1';
 
-const VALID_SIGNAL_INDICATORS = new Set<string>(['bbma', 'grid', 'ma']);
+const VALID_SIGNAL_INDICATORS = new Set<string>(['bbma', 'grid']);
 
 function sanitizeSignalIndicators(sig: AutoSignalItem): AutoSignalItem | null {
   const rawIndicators = Array.isArray(sig.indicators) ? (sig.indicators as string[]) : [];
@@ -449,27 +447,13 @@ class AutoSignalService {
         corePart = `grid:${symPart}:${g.enabled ? 1 : 0}:${fmtTfs(g.signalTimeframes)}:${g.gridSpacing}:${g.gridDirection}:${g.gridRangeMode}:${g.gridCount}:${g.gridLookbackBars}:${g.gridRangeAtrMult}:${g.gridManualUpper ?? 'auto'}:${g.gridManualLower ?? 'auto'}:${g.gridStopBelowLower ? 1 : 0}:${g.gridStopAboveUpper ? 1 : 0}:${g.gridTrailEnabled ? 1 : 0}:${g.gridAutoFlipEnabled ? 1 : 0}:${g.gridFeePct}:${g.gridMinProfitPct}:${g.gridCooldownBars}`;
         break;
       }
-      case 'ma': {
-        const m = cfg.ma;
-        const linesKey = (m.maLines || [])
-          .map((l) => `${l.id}:${l.type}:${l.period}:${l.source}:${(Array.isArray(l.timeframes) && l.timeframes.length > 0 ? l.timeframes : l.timeframeSec ? [l.timeframeSec] : []).join('/')}`)
-          .join(',');
-        const buyRulesKey = (m.maBuyRules || [])
-          .map((r) => `${r.leftLineId}${r.operator === 'above' ? '>' : '<'}${r.rightLineId}`)
-          .join(',');
-        const sellRulesKey = (m.maSellRules || [])
-          .map((r) => `${r.leftLineId}${r.operator === 'above' ? '>' : '<'}${r.rightLineId}`)
-          .join(',');
-        corePart = `ma:${symPart}:${m.enabled ? 1 : 0}:${fmtTfs(m.signalTimeframes)}:${linesKey}|b:${buyRulesKey}|mr:${m.maAutoMirrorSell ? 1 : 0}|s:${sellRulesKey}|tm:${m.maTriggerMode}|tl:${m.maTriggerLineId ?? ''}|cd:${m.maCooldownBars}`;
-        break;
-      }
     }
     return `${corePart}:${rulesPart}`;
   }
 
   private getIndicatorConfigKey(cfg: AutoSignalIndicatorSettings = this.indicatorConfig): string {
     return [
-      `bbma_grid_ma_v24`,
+      `bbma_grid_v25`,
       ...AUTO_SIGNAL_INDICATOR_KEYS.map((k) => this.getStrategyDetectionPart(k, cfg)),
     ].join('|');
   }
@@ -479,7 +463,7 @@ class AutoSignalService {
     symbolCode: string,
     cfg: AutoSignalIndicatorSettings = this.indicatorConfig
   ): string {
-    const parts: string[] = ['bbma_grid_ma_sym_v22'];
+    const parts: string[] = ['bbma_grid_sym_v23'];
     for (const k of AUTO_SIGNAL_INDICATOR_KEYS) {
       if (
         cfg[k]?.enabled &&
@@ -1880,7 +1864,6 @@ class AutoSignalService {
     partial: {
       bbma?: Partial<AutoSignalBbmaConfig>;
       grid?: Partial<AutoSignalGridConfig>;
-      ma?: Partial<AutoSignalMaConfig>;
     },
     options?: { rescanSymbols?: SymbolInfo[] }
   ): void {
@@ -1893,10 +1876,6 @@ class AutoSignalService {
       grid: {
         ...prevConfig.grid,
         ...(partial.grid || {}),
-      },
-      ma: {
-        ...prevConfig.ma,
-        ...(partial.ma || {}),
       },
     });
     const prevFullJson = JSON.stringify(prevConfig);
@@ -2179,7 +2158,6 @@ class AutoSignalService {
       {
         bbma: { ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma },
         grid: { ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.grid },
-        ma: { ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.ma },
       },
       { rescanSymbols }
     );

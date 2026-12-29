@@ -696,7 +696,6 @@ console.log('\n--- 5. Disabled Indicators & Timeframe Gating ---');
 const allDisabledCfg: AutoSignalIndicatorSettings = {
   bbma: { ...cfgAll.bbma, enabled: false },
   grid: { ...cfgAll.grid, enabled: false },
-  ma: { ...cfgAll.ma, enabled: false },
 };
 const zeroSignalsAllOff = scanTimeframeSignalsCausal({
   symbol: SYMBOL,

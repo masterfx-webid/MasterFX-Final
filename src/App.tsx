@@ -1194,8 +1194,7 @@ export default function App() {
             prev.tp2Enabled === latest.tp2Enabled &&
             prev.tp3Enabled === latest.tp3Enabled &&
             prev.resultPips === latest.resultPips &&
-            prev.configSnapshot?.configHash === latest.configSnapshot?.configHash &&
-            prev.maSnapshot === latest.maSnapshot
+            prev.configSnapshot?.configHash === latest.configSnapshot?.configHash
           ) {
             return prev;
           }

@@ -1515,10 +1515,10 @@ export class VpsStorage {
             const sig = JSON.parse(row.signal_json) as AutoSignalItem;
             if (!sig || !sig.id) continue;
             const validInds = (Array.isArray(sig.indicators) ? sig.indicators : [sig.primaryIndicator]).filter(
-              (k): k is AutoSignalIndicatorKey => k === 'bbma' || k === 'grid' || k === 'ma'
+              (k): k is AutoSignalIndicatorKey => k === 'bbma' || k === 'grid'
             );
             if (validInds.length === 0) continue;
-            if (sig.primaryIndicator !== 'bbma' && sig.primaryIndicator !== 'grid' && sig.primaryIndicator !== 'ma') {
+            if (sig.primaryIndicator !== 'bbma' && sig.primaryIndicator !== 'grid') {
               sig.primaryIndicator = validInds[0];
             }
             sig.indicators = validInds;
@@ -2053,10 +2053,10 @@ export class VpsStorage {
         for (const s of arr) {
           if (!s || !s.id) continue;
           const validInds = (Array.isArray(s.indicators) ? s.indicators : [s.primaryIndicator]).filter(
-            (k): k is AutoSignalIndicatorKey => k === 'bbma' || k === 'grid' || k === 'ma'
+            (k): k is AutoSignalIndicatorKey => k === 'bbma' || k === 'grid'
           );
           if (validInds.length > 0) {
-            if (s.primaryIndicator !== 'bbma' && s.primaryIndicator !== 'grid' && s.primaryIndicator !== 'ma') {
+            if (s.primaryIndicator !== 'bbma' && s.primaryIndicator !== 'grid') {
               s.primaryIndicator = validInds[0];
             }
             s.indicators = validInds;

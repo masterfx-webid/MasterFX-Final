@@ -9,13 +9,11 @@ import { resolveCanonicalSymbolCode } from '../constants/symbols';
 export const INDICATOR_COMMENT_TAGS: Record<AutoSignalIndicatorKey, string> = {
   bbma: 'BB',
   grid: 'GR',
-  ma: 'MA',
 };
 
 const TAG_TO_INDICATOR: Record<string, AutoSignalIndicatorKey> = {
   BB: 'bbma',
   GR: 'grid',
-  MA: 'ma',
 };
 
 export interface ParsedBotOrderComment {
@@ -84,7 +82,6 @@ export function parseBotOrderComment(
     if (!indicatorKey && rawInd.length === 1) {
       if (rawInd === 'B') indicatorKey = 'bbma';
       else if (rawInd === 'G') indicatorKey = 'grid';
-      else if (rawInd === 'M') indicatorKey = 'ma';
     }
     if (Number.isFinite(confirmTimeSec) && confirmTimeSec > 0) {
       return {

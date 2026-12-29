@@ -23,7 +23,6 @@ import {
   formatSignalTimeframeLabel,
   getPreferredLowerTimeframe,
   getRequiredBbmaHtfTimeframe,
-  getRequiredMaMtfTimeframes,
   getStrategyBotRules,
   getStrategySlTpConfig,
   getStrategySymbolId,
@@ -512,22 +511,6 @@ export class VpsSignalEngine extends EventEmitter {
                 ) && getRequiredBbmaHtfTimeframe(scanTf) === evt.granularity
             );
           }
-          if (key === 'ma' && u.indicatorConfig.ma?.enabled) {
-            const rawMaScanTfs = Array.isArray(u.indicatorConfig.ma.signalTimeframes)
-              ? u.indicatorConfig.ma.signalTimeframes
-              : [];
-            const activeScanTfs = rawMaScanTfs.length > 0 ? rawMaScanTfs : ALL_TF_SECONDS;
-            return activeScanTfs.some(
-              (scanTf) =>
-                isIndicatorActiveOnSymbolAndTimeframe(
-                  u.indicatorConfig,
-                  'ma',
-                  evt.symbolCode,
-                  scanTf,
-                  evt.symbolCode
-                ) && getRequiredMaMtfTimeframes(u.indicatorConfig, scanTf).includes(evt.granularity)
-            );
-          }
           return false;
         });
         if (matchesStrategyTf) {
@@ -865,39 +848,6 @@ export class VpsSignalEngine extends EventEmitter {
               );
             }
           }
-          if (
-            isIndicatorActiveOnSymbolAndTimeframe(
-              userState.indicatorConfig,
-              'ma',
-              item.sym.id,
-              tfSec,
-              item.sym.code
-            )
-          ) {
-            const maMtfTfs = getRequiredMaMtfTimeframes(userState.indicatorConfig, tfSec);
-            for (const mtfSec of maMtfTfs) {
-              const maxPeriodOnTf = userState.indicatorConfig.ma.maLines
-                .filter((l) => {
-                  const tfs = Array.isArray(l.timeframes) && l.timeframes.length > 0
-                    ? l.timeframes
-                    : l.timeframeSec
-                      ? [l.timeframeSec]
-                      : [];
-                  return tfs.length === 0 || tfs.includes(mtfSec);
-                })
-                .reduce((mx, l) => Math.max(mx, l.period || 0), 21);
-              const neededBars = Math.max(
-                mtfSec <= 300 ? 1500 : 700,
-                Math.min(2500, maxPeriodOnTf * 2 + 120)
-              );
-              registerPreloadTask(
-                item.source,
-                item.code,
-                mtfSec,
-                item.source === 'broker' ? Math.min(1200, neededBars) : neededBars
-              );
-            }
-          }
         }
       }
 
@@ -1000,7 +950,6 @@ export class VpsSignalEngine extends EventEmitter {
             }
 
             const htfCandlesByTf: Record<number, Candle[]> = {};
-            const maHtfCandlesByTf: Record<number, Candle[]> = {};
             const mtfTipParts: string[] = [];
             if (
               isIndicatorActiveOnSymbolAndTimeframe(
@@ -1050,69 +999,6 @@ export class VpsSignalEngine extends EventEmitter {
                   htfCandlesByTf[bbmaHtfSec] = htfCandles;
                   const htfClosed = this.getClosedTipInfo(htfCandles, bbmaHtfSec, nowSec);
                   mtfTipParts.push(`bbma:${bbmaHtfSec}:${htfClosed.time}:${htfClosed.ohlc}`);
-                }
-              }
-            }
-            if (
-              isIndicatorActiveOnSymbolAndTimeframe(
-                userState.indicatorConfig,
-                'ma',
-                item.sym.id,
-                tfSec,
-                item.sym.code
-              )
-            ) {
-              const maMtfTfs = getRequiredMaMtfTimeframes(userState.indicatorConfig, tfSec);
-              for (const mtfSec of maMtfTfs) {
-                const mtfTaskKey = `${item.source}::${uidKey}::${item.code}::${mtfSec}`;
-                let mtfCandles = resolvedCandlesMap.get(mtfTaskKey);
-                if (!mtfCandles) {
-                  const mtfSeries = this.marketData.getSeriesIfLoaded(
-                    item.source,
-                    item.code,
-                    mtfSec,
-                    item.source === 'broker' ? uid : undefined
-                  );
-                  if (mtfSeries && mtfSeries.candles.length > 0) {
-                    mtfCandles = mtfSeries.candles;
-                    resolvedCandlesMap.set(mtfTaskKey, mtfCandles);
-                  } else {
-                    try {
-                      const maxPeriodOnTf = userState.indicatorConfig.ma.maLines
-                        .filter((l) => {
-                          const tfs = Array.isArray(l.timeframes) && l.timeframes.length > 0
-                            ? l.timeframes
-                            : l.timeframeSec
-                              ? [l.timeframeSec]
-                              : [];
-                          return tfs.length === 0 || tfs.includes(mtfSec);
-                        })
-                        .reduce((mx, l) => Math.max(mx, l.period || 0), 21);
-                      const neededBars = Math.max(
-                        mtfSec <= 300 ? 1500 : 700,
-                        Math.min(2500, maxPeriodOnTf * 2 + 120)
-                      );
-                      const loaded = await this.marketData.ensureSeriesLoaded({
-                        source: item.source,
-                        symbolCode: item.code,
-                        granularity: mtfSec,
-                        userId: item.source === 'broker' ? uid : undefined,
-                        limit: item.source === 'broker' ? Math.min(1200, neededBars) : neededBars,
-                        origin: 'signal_scan',
-                      });
-                      if (loaded && loaded.candles.length > 0) {
-                        mtfCandles = loaded.candles;
-                        resolvedCandlesMap.set(mtfTaskKey, mtfCandles);
-                      }
-                    } catch {
-                      // Leave missing if upstream fetch fails temporarily
-                    }
-                  }
-                }
-                if (mtfCandles && mtfCandles.length > 0) {
-                  maHtfCandlesByTf[mtfSec] = mtfCandles;
-                  const mtfClosed = this.getClosedTipInfo(mtfCandles, mtfSec, nowSec);
-                  mtfTipParts.push(`${mtfSec}:${mtfClosed.time}:${mtfClosed.ohlc}`);
                 }
               }
             }
@@ -1259,7 +1145,6 @@ export class VpsSignalEngine extends EventEmitter {
               tfCandles,
               lowerTfCandles,
               htfCandlesByTf,
-              maHtfCandlesByTf,
               slTpConfig: userState.slTpConfig,
               indicatorConfig: userState.indicatorConfig,
               botExecutionRules: userState.autoTradeConfig,
@@ -1417,7 +1302,7 @@ export class VpsSignalEngine extends EventEmitter {
 
   public getActiveTimeframesFromConfig(indCfg: AutoSignalIndicatorSettings): number[] {
     const activeTfs = new Set<number>();
-    const keys: AutoSignalIndicatorKey[] = ['bbma', 'grid', 'ma'];
+    const keys: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
     for (const key of keys) {
       for (const tf of ALL_TF_SECONDS) {
         if (isIndicatorActiveOnTimeframe(indCfg, key, tf)) {

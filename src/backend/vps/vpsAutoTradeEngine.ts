@@ -3263,7 +3263,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     }
     if (!userState.autoTradeConfig.enabled) return;
 
-    const strategyKeys: AutoSignalIndicatorKey[] = ['bbma', 'grid', 'ma'];
+    const strategyKeys: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
     const activeStrategies = strategyKeys.filter((k) => {
       const r = getStrategyBotRules(userState.indicatorConfig, k, userState.autoTradeConfig);
       return r.basketTpEnabled;

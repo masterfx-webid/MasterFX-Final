@@ -82,7 +82,6 @@ export interface ComputedPerformanceMetrics {
 const INDICATOR_DISPLAY_NAMES: Record<AutoSignalIndicatorKey, string> = {
   bbma: 'BBMA',
   grid: 'GRID',
-  ma: 'MA',
 };
 
 const ID_MONTHS = [
