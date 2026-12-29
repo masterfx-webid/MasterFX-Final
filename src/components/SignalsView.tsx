@@ -1342,81 +1342,55 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const isMtInvestor = Boolean(
     mtSession && (mtSummary?.isInvestor ?? mtSession.isInvestor) === true
   );
-  const mtAutoEnabled = Boolean(isMtConnected && !isMtInvestor && mtSnapshot.config.enabled);
   const isVpsConnected = Boolean(vpsSnapshot.profile);
+  const isRobotReady = Boolean(isVpsConnected && isMtConnected && !isMtInvestor);
+  const mtAutoEnabled = Boolean(isRobotReady && mtSnapshot.config.enabled);
   const isVpsRunningAuto = Boolean(
-    vpsSnapshot.profile &&
-      mtAutoEnabled &&
+    isRobotReady &&
+      mtSnapshot.config.enabled &&
       (vpsSnapshot.status?.autoTradeEnabled ?? true) &&
-      (vpsSnapshot.status?.mtConnected ?? (isMtConnected && !isMtInvestor))
+      (vpsSnapshot.status?.mtConnected ?? true)
   );
 
-  const enabledStrategyKey = useMemo(
-    () => JSON.stringify(snapshot.indicatorConfig),
-    [snapshot.indicatorConfig]
-  );
-  const slTpKey = useMemo(
-    () => JSON.stringify(snapshot.slTpConfig),
-    [snapshot.slTpConfig]
-  );
-
+  // Sync signals strictly from VPS when VPS & MetaTrader are connected (no local browser candle scanning)
   useEffect(() => {
     if (!isActive || activePicker === 'symbol') return;
-    if (selectedTargetSymbols.length === 0) return;
-    if (effectiveTradingMode === 'metatrader' && !isBrokerSymbolsActive) return;
-    const runScan = (isPeriodic = false) => {
-      if (isPeriodic && autoSignalService.getSnapshot().isScanning) {
-        return;
-      }
-      if (selectedTargetSymbols.length === 1) {
-        void autoSignalService.scanSymbolAcrossTimeframes(selectedTargetSymbols[0], undefined, {
-          background: isPeriodic,
-        });
-      } else {
-        void autoSignalService.scanWatchlist(selectedTargetSymbols, undefined, {
-          background: isPeriodic,
-        });
-      }
-    };
-    runScan(false);
-    const hasLocalTargets = selectedTargetSymbols.some((sym) =>
-      autoSignalService.shouldRunLocalFallbackScan(sym)
-    );
-    if (!hasLocalTargets) return;
+    if (!isVpsConnected || !isMtConnected) return;
+    void vpsAutoTradeService.syncSignalsFromVpsNow(false).catch(() => null);
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      runScan(true);
-    }, 20_000);
+      void vpsAutoTradeService.syncSignalsFromVpsNow(false).catch(() => null);
+    }, 25_000);
     return () => clearInterval(timer);
-  }, [
-    isActive,
-    activePicker,
-    selectedTargetSymbols,
-    mtSession?.sessionId,
-    enabledStrategyKey,
-    slTpKey,
-    isVpsConnected,
-    vpsSnapshot.reachableExternally,
-    vpsSnapshot.status?.ok,
-    vpsSnapshot.status?.mtConnected,
-    vpsSnapshot.syncConfirmed,
-  ]);
+  }, [isActive, activePicker, isVpsConnected, isMtConnected, mtSession?.sessionId]);
+
   const isVpsAuthorityLive = Boolean(
     (vpsSnapshot.profile && vpsSnapshot.reachableExternally && vpsSnapshot.status?.ok) ||
       (vpsSnapshot.status?.ok &&
         (vpsStreamService.isConnected() || vpsAutoTradeService.isHttpSignalsAuthorityLive()))
   );
   const combinedAutoRecords = useMemo(() => {
+    // Robot execution history comes strictly from the VPS (never from browser local storage)
+    if (!isVpsConnected) return [];
+    const activeAccount = mtSession?.accountNumber
+      ? String(mtSession.accountNumber).trim()
+      : vpsSnapshot.status?.mtConnected && vpsSnapshot.status?.mtAccountNumber
+        ? String(vpsSnapshot.status.mtAccountNumber).trim()
+        : '';
+    const activePlatform = mtSession?.platform || vpsSnapshot.status?.mtPlatform || '';
+    if (!activeAccount) return [];
+
     const isLegacyGuardSkip = (r: MtAutoTradeRecord) =>
       r.status === 'skipped' && String(r.note || '').startsWith('[Filter Institusi]');
-    const sourceRecords = isVpsAuthorityLive
-      ? vpsSnapshot.status?.records || []
-      : mtSnapshot.records;
+    const sourceRecords = vpsSnapshot.status?.records || [];
     const deduped = new Map<string, MtAutoTradeRecord>();
     const makeKey = (r: MtAutoTradeRecord) =>
       `${r.signalId}__${r.primaryIndicator || ''}__${String(r.accountNumber || '').trim()}`;
     for (const r of sourceRecords) {
       if (isLegacyGuardSkip(r)) continue;
+      const recAccount = String(r.accountNumber || '').trim();
+      if (!recAccount || recAccount !== activeAccount) continue;
+      if (activePlatform && r.platform && r.platform !== activePlatform) continue;
       const k = makeKey(r);
       const existing = deduped.get(k);
       if (!existing || r.createdAtMs >= existing.createdAtMs) {
@@ -1424,7 +1398,15 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       }
     }
     return Array.from(deduped.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
-  }, [isVpsAuthorityLive, mtSnapshot.records, vpsSnapshot.status?.records]);
+  }, [
+    isVpsConnected,
+    mtSession?.accountNumber,
+    mtSession?.platform,
+    vpsSnapshot.status?.mtConnected,
+    vpsSnapshot.status?.mtAccountNumber,
+    vpsSnapshot.status?.mtPlatform,
+    vpsSnapshot.status?.records,
+  ]);
 
   const autoRecordsBySignalId = useMemo(() => {
     const map = new Map<string, MtAutoTradeRecord[]>();
@@ -1496,38 +1478,31 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     );
     if (directMatch) return directMatch;
 
-    // Fallback: match records whose built-in bot comment / scope matches this signal even if signalId was regenerated
+    // Match strictly from VPS-hydrated records scoped to the connected MetaTrader account
     const commentOrScopeMatch = combinedAutoRecords.find((r) =>
       isRecordScopedToSignalAndAccount(r, sig, activeAccount, activePlatform)
     );
     if (commentOrScopeMatch) return commentOrScopeMatch;
 
-    const fallbackRec = mtAutoTradeService.getRecordForSignal(sig.id);
-    if (
-      fallbackRec &&
-      isRecordScopedToSignalAndAccount(fallbackRec, sig, activeAccount, activePlatform)
-    ) {
-      return fallbackRec;
-    }
     return undefined;
   };
 
-  // Build authentic Robot History strictly from MetaTrader robot orders (MFXVPS_/MFX_ comment or matched VPS/MT ticket)
+  // Build authentic Robot History strictly from VPS-executed MetaTrader robot orders matching the connected account
   const robotMtHistoryData = useMemo(() => {
     const accRef = resolveActiveMtAccountRef();
     const activeAccount = accRef?.accountNumber || '';
     const activePlatform = accRef?.platform || '';
+    if (!isVpsConnected || !activeAccount) {
+      return { signals: [] as AutoSignalItem[], metaBySignalId: new Map<string, RobotMtOrderMeta>() };
+    }
 
     const accountScopedRecords = combinedAutoRecords.filter((r) => {
       if (r.status !== 'ordered' && r.status !== 'closed') return false;
       const t = r.ticket !== undefined && r.ticket !== null ? String(r.ticket).trim() : '';
       if (!t || t === '0' || t.startsWith('opt_')) return false;
-      if (activeAccount && r.accountNumber && String(r.accountNumber).trim() !== activeAccount) {
-        return false;
-      }
-      if (activePlatform && r.platform && r.platform !== activePlatform) {
-        return false;
-      }
+      const recAccount = String(r.accountNumber || '').trim();
+      if (!recAccount || recAccount !== activeAccount) return false;
+      if (activePlatform && r.platform && r.platform !== activePlatform) return false;
       return true;
     });
 
@@ -1881,6 +1856,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
     return { signals, metaBySignalId };
   }, [
+    isVpsConnected,
     mtSession,
     mtOpenTrades,
     mtPendingOrders,
@@ -2297,6 +2273,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   };
 
   const handleToggleMtAutoTrade = () => {
+    if (!isVpsConnected) {
+      setScreen('vps_settings');
+      return;
+    }
     if (!isMtConnected || isMtInvestor) {
       openMetaTraderSettingsPage(screen === 'bot_settings' ? 'bot_settings' : 'main');
       return;
@@ -2313,6 +2293,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   const handleConfirmRobotRiskActivation = () => {
     setShowRobotRiskConfirm(false);
+    if (!isVpsConnected) {
+      setScreen('vps_settings');
+      return;
+    }
     if (!isMtConnected || isMtInvestor) {
       openMetaTraderSettingsPage(screen === 'bot_settings' ? 'bot_settings' : 'main');
       return;
@@ -2329,7 +2313,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
     setMtManualBusyId(sig.id);
     try {
-      await mtAutoTradeService.executeSignalOrder(sig, true);
+      await mtAutoTradeService.executeSignalOrder(sig);
     } finally {
       setMtManualBusyId((prev) => (prev === sig.id ? null : prev));
     }
@@ -2352,29 +2336,15 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     if (mtSession && !journalService.isOrderInFlight()) {
       void journalService.syncAll(true).catch(() => null);
     }
-    const hasVpsTargets = selectedTargetSymbols.some((sym) =>
-      autoSignalService.isVpsAuthoritativeForSymbol(sym)
-    );
+    if (!isVpsConnected) {
+      setScreen('vps_settings');
+      return;
+    }
     const flushPromise = vpsAutoTradeService.flushPendingSync();
-    if (flushPromise && hasVpsTargets) {
+    if (flushPromise) {
       await flushPromise.catch(() => false);
     }
-    if (hasVpsTargets || vpsSnapshot.status?.ok) {
-      await vpsAutoTradeService.syncSignalsFromVpsNow(true).catch(() => null);
-    }
-    if (selectedTargetSymbols.length === 1) {
-      void autoSignalService.scanSymbolAcrossTimeframes(
-        selectedTargetSymbols[0],
-        ALL_SCAN_TIMEFRAMES.map((t) => t.value),
-        { forceRefresh: true }
-      );
-    } else {
-      void autoSignalService.scanWatchlist(
-        selectedTargetSymbols,
-        ALL_SCAN_TIMEFRAMES.map((t) => t.value),
-        { forceRefresh: true }
-      );
-    }
+    await vpsAutoTradeService.syncSignalsFromVpsNow(true).catch(() => null);
   };
 
   // Scope strictly by active trading mode + chosen pair(s) (no cross-mode leakage)
@@ -2867,42 +2837,33 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   ]);
 
   const searchingLivePrice = useMemo(() => {
-    if (heroSignal || selectedTargetSymbols.length !== 1) return null;
+    if (heroSignal || selectedTargetSymbols.length !== 1 || !isMtConnected) return null;
     const sym = activeTargetSymbol;
-    const verified =
-      marketPriceService.getVerifiedLiveQuote(sym.id) ||
-      marketPriceService.getVerifiedLiveQuote(sym.code);
-    const ticker = marketPriceService.getTicker(sym.id);
-    const mtLiveQuotes = effectiveTradingMode === 'metatrader' && mtSession ? journalService.getLiveQuotes() : {};
+    const mtLiveQuotes = journalService.getLiveQuotes();
+    const symBrokerLower = String(sym.brokerSymbol || '').toLowerCase();
+    const symCodeLower = String(sym.code || '').toLowerCase();
     const mtLiveQuote =
-      (sym.brokerSymbol ? mtLiveQuotes[sym.brokerSymbol] : undefined) || mtLiveQuotes[sym.code];
+      (sym.brokerSymbol ? mtLiveQuotes[sym.brokerSymbol] : undefined) ||
+      mtLiveQuotes[sym.code] ||
+      Object.entries(mtLiveQuotes).find(([k]) => {
+        const kl = k.toLowerCase();
+        return (
+          (symBrokerLower && kl === symBrokerLower) ||
+          (symCodeLower && (kl === symCodeLower || kl.startsWith(symCodeLower)))
+        );
+      })?.[1];
     const mtQuotePrice =
       mtLiveQuote && typeof mtLiveQuote.bid === 'number' && mtLiveQuote.bid > 0
         ? mtLiveQuote.bid
         : mtLiveQuote && typeof mtLiveQuote.ask === 'number' && mtLiveQuote.ask > 0
           ? mtLiveQuote.ask
           : null;
-    const resolved =
-      mtQuotePrice && mtQuotePrice > 0
-        ? mtQuotePrice
-        : verified?.price ??
-          (heroTickerPrice && heroTickerPrice > 0
-            ? heroTickerPrice
-            : ticker?.verifiedLivePrice && ticker.verifiedLivePrice > 0
-              ? ticker.verifiedLivePrice
-              : ticker?.price && ticker.price > 0
-                ? ticker.price
-                : sym.defaultPrice && sym.defaultPrice > 0
-                  ? sym.defaultPrice
-                  : null);
-    return resolved;
+    return mtQuotePrice && mtQuotePrice > 0 ? mtQuotePrice : null;
   }, [
     heroSignal,
     selectedTargetSymbols.length,
     activeTargetSymbol,
-    heroTickerPrice,
-    mtSession,
-    effectiveTradingMode,
+    isMtConnected,
     mtQuoteTickSeq,
   ]);
 
@@ -5311,7 +5272,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             className={`relative w-24 h-24 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 border-2 ${
               mtAutoEnabled
                 ? 'bg-[#089981] border-[#059669] text-[#ffffff]'
-                : !isMtConnected || isMtInvestor
+                : !isRobotReady
                   ? 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#ea580c]/45 text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]'
                   : 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#363a45] text-[#525252] dark:text-[#e5e5e5] hover:border-[#089981]/55 hover:text-[#059669]'
             }`}
@@ -5326,7 +5287,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               className={`transition-all duration-200 ${
                 mtAutoEnabled
                   ? ''
-                  : !isMtConnected || isMtInvestor
+                  : !isRobotReady
                     ? 'text-[#131722] dark:text-[#e5e5e5] opacity-95'
                     : 'text-[#131722] dark:text-[#e5e5e5] opacity-75 grayscale-[25%]'
               }`}
@@ -5339,27 +5300,29 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             className={`text-[13.5px] font-mono-num font-black uppercase tracking-wide ${
               mtAutoEnabled
                 ? 'text-[#059669] dark:text-[#34d399]'
-                : !isMtConnected || isMtInvestor
+                : !isRobotReady
                   ? 'text-[#ea580c] dark:text-[#fb923c]'
                   : 'text-[#131722] dark:text-[#e5e5e5]'
             }`}
           >
-            {!isMtConnected
-              ? 'HUBUNGKAN AKUN METATRADER'
-              : isMtInvestor
-                ? 'BUTUH TRADING PASSWORD'
-                : mtAutoEnabled
-                  ? 'BOT AUTO-TRADE AKTIF'
-                  : 'BOT AUTO-TRADE NONAKTIF'}
+            {!isVpsConnected
+              ? 'HUBUNGKAN SERVER VPS'
+              : !isMtConnected
+                ? 'HUBUNGKAN AKUN METATRADER'
+                : isMtInvestor
+                  ? 'BUTUH TRADING PASSWORD'
+                  : mtAutoEnabled
+                    ? 'BOT AUTO-TRADE AKTIF'
+                    : 'BOT AUTO-TRADE NONAKTIF'}
           </div>
           <p className="text-[11px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
-            {!isMtConnected || isMtInvestor
-              ? 'Tekan tombol power untuk menghubungkan akun MT4/MT5 dengan Trading Password.'
-              : mtAutoEnabled
-                ? isVpsRunningAuto
-                  ? `Berjalan 24/7 di VPS · ${botSignalSyncSummary.lotText} · eksekusi mengikuti aturan tiap strategi.`
-                  : `Auto order, pasang SL/TP & close aktif (${botSignalSyncSummary.lotText}) sesuai tiap strategi.`
-                : 'Tekan tombol power besar di tengah untuk menyalakan eksekusi robot otomatis.'}
+            {!isVpsConnected
+              ? 'Robot hanya berjalan di server VPS. Tekan tombol power untuk menghubungkan VPS 24/7.'
+              : !isMtConnected || isMtInvestor
+                ? 'Tekan tombol power untuk menghubungkan akun MT4/MT5 dengan Trading Password.'
+                : mtAutoEnabled
+                  ? `Berjalan 24/7 di VPS · ${botSignalSyncSummary.lotText} · eksekusi mengikuti akun MetaTrader.`
+                  : 'Tekan tombol power besar di tengah untuk menyalakan eksekusi robot di VPS.'}
           </p>
         </div>
       </section>
@@ -5819,15 +5782,15 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         )}
       </section>
 
-      {/* Card 3: Riwayat Eksekusi Bot (Browser + VPS) */}
+      {/* Card 3: Riwayat Eksekusi Bot VPS */}
       {combinedAutoRecords.length > 0 && (
         <section
-          aria-label="Riwayat Eksekusi Bot"
+          aria-label="Riwayat Eksekusi Bot VPS"
           className="fintech-card rounded-2xl p-4 flex flex-col gap-2.5"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10.5px] font-mono-num font-bold uppercase tracking-[0.12em] text-[#737373] dark:text-[#8a8a8a]">
-              RIWAYAT EKSEKUSI BOT ({combinedAutoRecords.length})
+              RIWAYAT EKSEKUSI BOT VPS ({combinedAutoRecords.length})
             </span>
             <button
               type="button"
@@ -7759,6 +7722,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <section
                   aria-label="Robot Mencari"
                   onClick={() => {
+                    if (!isVpsConnected) {
+                      setScreen('vps_settings');
+                      return;
+                    }
+                    if (!isMtConnected || isMtInvestor) {
+                      openMetaTraderSettingsPage('main');
+                      return;
+                    }
                     if (!snapshot.isScanning && activeIndicatorCount > 0) {
                       void handleManualScan();
                     }
@@ -7775,9 +7746,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   >
                     <div
                       className={`w-[92px] h-[92px] sm:w-[110px] sm:h-[110px] flex items-center justify-center ${
-                        activeStrategyCount > 0 && isActive
+                        isRobotReady && activeStrategyCount > 0 && isActive
                           ? 'signal-loading-arrow-spin'
-                          : 'opacity-45'
+                          : 'opacity-30'
                       }`}
                     >
                       <svg
@@ -7821,46 +7792,59 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     const enabledIndKeys = SIGNAL_INDICATOR_ORDER.filter(
                       (k) => snapshot.indicatorConfig[k]?.enabled
                     );
+                    const heroStatusTitle = !isVpsConnected
+                      ? 'VPS BELUM TERHUBUNG'
+                      : !isMtConnected
+                        ? 'METATRADER BELUM TERHUBUNG'
+                        : isMtInvestor
+                          ? 'AKUN INVESTOR (READ-ONLY)'
+                          : activeStrategyCount === 0
+                            ? 'PEMINDAIAN NONAKTIF'
+                            : snapshot.isScanning
+                              ? 'ROBOT MEMINDAI'
+                              : 'ROBOT MENCARI';
+                    const heroBadgeText = !isVpsConnected || !isMtConnected
+                      ? 'OFFLINE'
+                      : isMtInvestor
+                        ? 'READ-ONLY'
+                        : activeStrategyCount === 0
+                          ? 'OFF'
+                          : snapshot.isScanning
+                            ? 'SCANNING'
+                            : 'VPS LIVE';
+                    const heroIsActive = isRobotReady && activeStrategyCount > 0;
                     return (
                       <div className="relative z-10 p-3.5 sm:p-4">
-                        {/* Row 1: MENCARI SINYAL + Status Badge + Strategy Count Badge */}
+                        {/* Row 1: Status Title + Badge + Strategy Count Badge */}
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
                             <span
                               className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                                activeStrategyCount === 0
+                                !heroIsActive
                                   ? 'bg-[#737373]'
                                   : 'bg-[#ea580c] animate-pulse'
                               }`}
                             />
                             <span
                               className={`text-[11px] font-mono-num font-extrabold tracking-[0.08em] uppercase whitespace-nowrap ${
-                                activeStrategyCount === 0
+                                !heroIsActive
                                   ? 'text-[#737373] dark:text-[#8a8a8a]'
                                   : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
-                              {activeStrategyCount === 0
-                                ? 'PEMINDAIAN NONAKTIF'
-                                : snapshot.isScanning
-                                  ? 'ROBOT MEMINDAI'
-                                  : 'ROBOT MENCARI'}
+                              {heroStatusTitle}
                             </span>
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span
                               className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase ${
-                                activeStrategyCount === 0
+                                !heroIsActive
                                   ? 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
                                   : 'border border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
                               }`}
                             >
-                              {activeStrategyCount === 0
-                                ? 'OFF'
-                                : snapshot.isScanning
-                                  ? 'SCANNING'
-                                  : 'AUTO SCAN'}
+                              {heroBadgeText}
                             </span>
 
                             <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase tabular-nums fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]">
@@ -7899,15 +7883,21 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           ))}
                         </div>
 
-                        {/* Row 3: Live Price / Scanning Status */}
+                        {/* Row 3: Live Price / Required Connection Status */}
                         <div className="mt-1.5 text-[11.5px] font-mono-num font-bold tracking-[0.04em] tabular-nums text-[#c2410c] dark:text-[#fb923c]">
-                          {activeStrategyCount === 0
-                            ? 'AKTIFKAN MINIMAL 1 STRATEGI DI STRATEGI ROBOT'
-                            : searchingLivePrice && searchingLivePrice > 0
-                              ? `HARGA LIVE: ${formatIndoNumber(searchingLivePrice, activeTargetSymbol.decimals)}`
-                              : snapshot.isScanning
-                                ? 'MEMINDAI STRUKTUR & KONFLUENSI ZONA...'
-                                : 'MENUNGGU REAKSI ZONA & KONFIRMASI MOMENTUM'}
+                          {!isVpsConnected
+                            ? 'HUBUNGKAN SERVER VPS & AKUN METATRADER UNTUK MENJALANKAN ROBOT'
+                            : !isMtConnected
+                              ? 'HUBUNGKAN AKUN METATRADER AGAR ROBOT & RIWAYAT ORDER AKTIF'
+                              : isMtInvestor
+                                ? 'GUNAKAN TRADING PASSWORD METATRADER UNTUK EKSEKUSI ORDER'
+                                : activeStrategyCount === 0
+                                  ? 'AKTIFKAN MINIMAL 1 STRATEGI DI STRATEGI ROBOT'
+                                  : searchingLivePrice && searchingLivePrice > 0
+                                    ? `HARGA MT LIVE: ${formatIndoNumber(searchingLivePrice, activeTargetSymbol.decimals)}`
+                                    : snapshot.isScanning
+                                      ? 'VPS MEMINDAI STRUKTUR & KONFLUENSI ZONA...'
+                                      : 'MENUNGGU SINYAL & ORDER METATRADER DARI VPS'}
                         </div>
 
                         <div className="border-t border-[#f0f0f0] dark:border-[#2a2e39] my-3" />
@@ -7958,25 +7948,31 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             </div>
                             <div
                               className={`text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums mt-0.5 ${
-                                activeStrategyCount === 0
+                                !heroIsActive
                                   ? 'text-[#737373] dark:text-[#8a8a8a]'
                                   : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
-                              {activeStrategyCount === 0
-                                ? 'JEDA'
-                                : snapshot.isScanning
-                                  ? 'SCAN...'
-                                  : 'SIAGA'}
+                              {!isRobotReady
+                                ? 'OFF'
+                                : activeStrategyCount === 0
+                                  ? 'JEDA'
+                                  : snapshot.isScanning
+                                    ? 'SCAN...'
+                                    : 'SIAGA'}
                             </div>
                             <div
                               className={`text-[10.5px] font-mono-num font-semibold mt-0.5 ${
-                                activeStrategyCount === 0
+                                !heroIsActive
                                   ? 'text-[#737373] dark:text-[#8a8a8a]'
                                   : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
-                              {activeStrategyCount === 0 ? 'Butuh Strategi' : 'Cari Momentum'}
+                              {!isRobotReady
+                                ? 'Butuh VPS & MT'
+                                : activeStrategyCount === 0
+                                  ? 'Butuh Strategi'
+                                  : 'Server VPS'}
                             </div>
                           </div>
                         </div>
@@ -8015,19 +8011,33 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 ) : orderedSignals.length === 0 ? (
                   <div className="fintech-card rounded-2xl p-5 text-center">
                     <p className="text-[12px] font-semibold text-[#525252] dark:text-[#8a8a8a]">
-                      {!mtSession && !resolveActiveMtAccountRef()?.accountNumber
-                        ? 'Hubungkan akun MetaTrader untuk menampilkan riwayat order robot dari VPS.'
-                        : 'Belum ada riwayat order robot MetaTrader hari ini.'}
+                      {!isVpsConnected
+                        ? 'Hubungkan server VPS & akun MetaTrader untuk menjalankan robot dan menampilkan riwayat order MetaTrader.'
+                        : !mtSession && !resolveActiveMtAccountRef()?.accountNumber
+                          ? 'Hubungkan akun MetaTrader yang sama dengan VPS untuk menampilkan riwayat order robot.'
+                          : 'Belum ada order robot MetaTrader dari VPS hari ini.'}
                     </p>
-                    {!mtSession && !resolveActiveMtAccountRef()?.accountNumber && (
+                    {!isVpsConnected ? (
                       <button
                         type="button"
-                        onClick={() => openMetaTraderSettingsPage('main')}
+                        onClick={() => setScreen('vps_settings')}
                         className="mt-2.5 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold cursor-pointer"
                       >
-                        <MetaTraderIcon className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
-                        <span>Hubungkan MetaTrader</span>
+                        <Server className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
+                        <span>Hubungkan Server VPS</span>
                       </button>
+                    ) : (
+                      !mtSession &&
+                      !resolveActiveMtAccountRef()?.accountNumber && (
+                        <button
+                          type="button"
+                          onClick={() => openMetaTraderSettingsPage('main')}
+                          className="mt-2.5 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold cursor-pointer"
+                        >
+                          <MetaTraderIcon className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
+                          <span>Hubungkan MetaTrader</span>
+                        </button>
+                      )
                     )}
                   </div>
                 ) : (

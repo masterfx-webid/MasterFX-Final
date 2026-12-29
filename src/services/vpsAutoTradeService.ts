@@ -1134,65 +1134,6 @@ class VpsAutoTradeService {
     this.emit();
   }
 
-  public isVpsActivelyHandlingAutoTrade(): boolean {
-    if (!mtAutoTradeService.getSnapshot().config.enabled) {
-      return false;
-    }
-    const wsConnected = vpsStreamService.isConnected();
-    const recentlySynced =
-      this.lastSyncedAtMs > 0 && Date.now() - this.lastSyncedAtMs < 120_000;
-    const vpsConfiguredAndArmed = Boolean(
-      this.reachableExternally &&
-        this.status?.ok &&
-        this.status?.autoTradeEnabled
-    );
-    const vpsHealthy = Boolean(
-      (this.reachableExternally || wsConnected) &&
-        this.status?.ok &&
-        this.status?.mtConnected
-    );
-    // Keep client strictly paused during brief WebSocket reconnects or config sync flaps
-    // whenever VPS is already armed or was confirmed active moments ago.
-    if (this.isProvisioning || this.isSyncing || this.pendingUserConfigDirty) {
-      if (this.reachableExternally || wsConnected || recentlySynced) {
-        return true;
-      }
-    }
-    if (vpsConfiguredAndArmed && (wsConnected || recentlySynced || !this.hasHydratedFromVps)) {
-      return true;
-    }
-    if (!vpsHealthy) {
-      // Grace window for transient MT reconnect on an armed VPS so browser never fires duplicate MFX_ orders
-      if (this.status?.autoTradeEnabled && recentlySynced) {
-        return true;
-      }
-      return false;
-    }
-    if (this.status?.autoTradeEnabled) {
-      const localHasEnabled = this.hasAnyEnabledIndicator(autoSignalService.getIndicatorConfig());
-      const remoteHasEnabled = this.hasAnyEnabledIndicator(this.status?.indicatorConfig);
-      // Only fall back to browser if remote has confirmed zero enabled strategies well after sync settled
-      if (
-        localHasEnabled &&
-        !remoteHasEnabled &&
-        this.hasHydratedFromVps &&
-        !recentlySynced
-      ) {
-        return false;
-      }
-      return true;
-    }
-    const hasSavedMtCreds = Boolean(journalService.getSavedCredentials()?.password);
-    if (
-      wsConnected &&
-      mtAutoTradeService.getSnapshot().config.enabled &&
-      hasSavedMtCreds
-    ) {
-      return true;
-    }
-    return false;
-  }
-
   public isHttpSignalsAuthorityLive(): boolean {
     return Boolean(
       this.reachableExternally &&
@@ -1302,10 +1243,6 @@ class VpsAutoTradeService {
   }
 
   private attachReactiveSync() {
-    mtAutoTradeService.setExternalAutoExecutorGuard(() =>
-      this.isVpsActivelyHandlingAutoTrade()
-    );
-
     const initialPayload = this.buildSyncPayload();
     this.lastSyncSignature = this.computePayloadSignature(initialPayload);
     this.lastAutoEnabledState = Boolean(initialPayload.autoTradeConfig.enabled);

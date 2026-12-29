@@ -1174,14 +1174,6 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [activeIframeServer]);
 
-  // Start independent multi-timeframe Auto Signal Web Worker scanner in background (skipped while server overlay is active)
-  const backgroundScannerStartedRef = useRef<boolean>(false);
-  useEffect(() => {
-    if (activeIframeServer || backgroundScannerStartedRef.current) return;
-    backgroundScannerStartedRef.current = true;
-    autoSignalService.startBackgroundScanner(currentSymbolRef.current);
-  }, [activeIframeServer]);
-
   // Keep focused chart signal synchronized if its live status or RR levels update
   useEffect(() => {
     if (!focusedAutoSignal) return;

@@ -255,20 +255,14 @@ class AutoSignalService {
   constructor() {
     this.loadPreferencesSync();
     this.syncCachedSnapshotRefs();
-    this.loadSignalsSyncFallback();
-    this.setupInteractionPauseListeners();
     if (typeof window !== 'undefined') {
-      const kickHydrate = () => {
-        this.hydrateFromIndexedDb().catch(() => {});
-      };
-      setTimeout(() => {
-        if ('requestIdleCallback' in window) {
-          (window as any).requestIdleCallback(kickHydrate, { timeout: 1500 });
-        } else {
-          kickHydrate();
-        }
-      }, 350);
+      try {
+        localStorage.removeItem(LS_SIGNALS_KEY);
+      } catch {
+        // ignore
+      }
     }
+    this.setupInteractionPauseListeners();
     this.attachLivePriceListeners();
   }
 
@@ -980,29 +974,6 @@ class AutoSignalService {
       const defaultCode = DEFAULT_SCAN_SYMBOL_CODES[0] || 'XAUUSD';
       const defaultSym = ALL_SYMBOLS.find((s) => s.code.toUpperCase() === defaultCode);
       this.activeScanSymbolIds = [defaultSym ? defaultSym.id : `bq_${defaultCode}`];
-    }
-  }
-
-  private loadSignalsSyncFallback() {
-    if (typeof window === 'undefined') return;
-    try {
-      const raw = localStorage.getItem(LS_SIGNALS_KEY);
-      if (!raw) return;
-      const list = JSON.parse(raw);
-      if (Array.isArray(list)) {
-        const nowSec = Math.floor(Date.now() / 1000);
-        for (let i = 0; i < list.length; i++) {
-          const item = list[i];
-          if (item && item.id && item.symbolId && item.timeframeSec >= 60) {
-            const cleaned = sanitizeSignalIndicators(item as AutoSignalItem);
-            if (!cleaned) continue;
-            if (isStaleUnfilledPendingSignal(cleaned, null, nowSec)) continue;
-            this.upsertSignal(cleaned, false);
-          }
-        }
-      }
-    } catch {
-      // ignore
     }
   }
 
@@ -1830,6 +1801,12 @@ class AutoSignalService {
       this.vpsBrokerAuthorityActive = false;
       this.vpsStrategySynced = false;
       this.hasReceivedVpsPostScanUpdate = false;
+      if (this.signalsMap.size > 0) {
+        this.signalsMap.clear();
+        this.openSignalsByCode.clear();
+        this.blockedLiveSignalIds.clear();
+        this.emitSnapshot();
+      }
     }
   }
 
@@ -2172,27 +2149,6 @@ class AutoSignalService {
   ): boolean {
     const isBroker = symbolId.startsWith('bq_broker_');
     return mode === 'metatrader' ? isBroker : !isBroker;
-  }
-
-  public shouldRunLocalFallbackScan(symbol: SymbolInfo): boolean {
-    if (!symbol?.id || !this.isSymbolAllowedForTradingMode(symbol.id)) {
-      return false;
-    }
-    const indCfg = this.getIndicatorConfig();
-    const hasTargetingStrategy = AUTO_SIGNAL_INDICATOR_KEYS.some(
-      (k) =>
-        Boolean(indCfg[k]?.enabled) &&
-        doesStrategyTargetSymbol(getStrategySymbolId(indCfg, k), symbol.id, symbol.code)
-    );
-    if (!hasTargetingStrategy) {
-      return false;
-    }
-    if (!this.isVpsAuthoritativeForSymbol(symbol)) {
-      return true;
-    }
-    // Single Source of Truth: when VPS is active & authoritative for this symbol,
-    // never run competing browser scans or mix browser-computed history into Robot.
-    return false;
   }
 
   public applyVpsSignals(
@@ -3558,11 +3514,12 @@ class AutoSignalService {
   }
 
   /**
-   * Scans a single symbol across all requested timeframes independently via Web Worker.
+   * Requests fresh signals from the VPS for the given symbol.
+   * Local browser candle-history scanning has been removed; robot scanning runs strictly on the VPS.
    */
   public async scanSymbolAcrossTimeframes(
     symbol: SymbolInfo,
-    timeframesSec: number[] = ALL_SCAN_TIMEFRAMES.map((t) => t.value),
+    _timeframesSec: number[] = ALL_SCAN_TIMEFRAMES.map((t) => t.value),
     options?: {
       forceRefresh?: boolean;
       background?: boolean;
@@ -3573,782 +3530,42 @@ class AutoSignalService {
   ): Promise<AutoSignalItem[]> {
     const forceRefresh = Boolean(options?.forceRefresh);
     const isBackground = Boolean(options?.background);
-    const keepScanningFlag = Boolean(options?.keepScanningFlag);
-    const expectedWatchlistRunId = options?.watchlistRunId;
-    const isMultiPair = Boolean(options?.isMultiPair);
-    const isWatchlistCancelled = () =>
-      expectedWatchlistRunId !== undefined && expectedWatchlistRunId !== this.watchlistRunId;
-
-    // Avoid double browser/VPS live scanning while VPS is authoritative AND already supplying/synced
-    const isVpsAuth = this.isVpsAuthoritativeForSymbol(symbol);
-    if (isVpsAuth) {
-      if (!isBackground || forceRefresh) {
-        const sent = vpsStreamService.requestSignals();
-        if (this.vpsSignalSyncHandler && (!sent || forceRefresh)) {
-          void this.vpsSignalSyncHandler(forceRefresh);
-        }
-        if (forceRefresh && (sent || this.vpsSignalSyncHandler)) {
-          this.startVpsManualScanWait();
-        }
-      }
-      if (!this.shouldRunLocalFallbackScan(symbol)) {
-        return this.getSortedSignals().filter((s) => s.symbolId === symbol.id);
-      }
-    }
-    const validTfs = timeframesSec.filter((t) => t >= 60);
-    if (validTfs.length === 0) return [];
-
-    const startIndicatorConfig = this.getIndicatorConfig();
-    const hasAnyTargetStrategy = AUTO_SIGNAL_INDICATOR_KEYS.some(
-      (k) =>
-        Boolean(startIndicatorConfig[k]?.enabled) &&
-        doesStrategyTargetSymbol(
-          getStrategySymbolId(startIndicatorConfig, k),
-          symbol.id,
-          symbol.code
-        )
-    );
-    if (!hasAnyTargetStrategy) {
-      for (const tfSec of validTfs) {
-        const pKey = `${symbol.id}_${tfSec}`;
-        this.lastScanMeta.delete(pKey);
-        this.replaceSignalsForSymbolTimeframe(symbol.id, tfSec, [], {
-          indicatorConfig: startIndicatorConfig,
-          isDeactivatedTf: true,
-        });
-      }
+    if (!this.isVpsAuthoritativeForSymbol(symbol)) {
       return [];
     }
-
-    const startIndicatorKey = this.getSymbolDetectionConfigKey(
-      symbol.id,
-      symbol.code,
-      startIndicatorConfig
-    );
-    const startSlTpConfig = { ...this.slTpConfig };
-    const startSlTpKey = this.getSymbolSlTpKey(
-      symbol.id,
-      symbol.code,
-      startIndicatorConfig,
-      startSlTpConfig
-    );
-    const startRrVer = this.rrChangeVersion;
-
-    // Avoid redundant immediate rescans when user switches back and forth between tabs (unless settings changed)
-    if (!forceRefresh) {
-      const lastMeta = this.lastSymbolScanMeta.get(symbol.id);
-      if (
-        lastMeta &&
-        lastMeta.indKey === startIndicatorKey &&
-        lastMeta.slTpKey === startSlTpKey &&
-        Date.now() - lastMeta.ts < (isBackground || isMultiPair ? 45_000 : 25_000)
-      ) {
-        return [];
+    if (!isBackground || forceRefresh) {
+      const sent = vpsStreamService.requestSignals();
+      if (this.vpsSignalSyncHandler && (!sent || forceRefresh)) {
+        void this.vpsSignalSyncHandler(forceRefresh);
+      }
+      if (forceRefresh && (sent || this.vpsSignalSyncHandler)) {
+        this.startVpsManualScanWait();
       }
     }
-
-    const runId = ++this.scanQueueRunId;
-    this.beginSymbolScan(symbol.id);
-
-    for (const tfSec of validTfs) {
-      const pKey = `${symbol.id}_${tfSec}`;
-      if (!this.scanProgress.has(pKey) || forceRefresh) {
-        const cachedCandles = this.candleMemCache.get(pKey)?.candles;
-        this.setScanProgressEntry(pKey, {
-          timeframeSec: tfSec,
-          timeframeLabel: formatSignalTimeframeLabel(tfSec),
-          status: 'loading',
-          candleCount: cachedCandles?.length || 0,
-          ...this.getCandleBounds(cachedCandles),
-          signalsFound: this.scanProgress.get(pKey)?.signalsFound || 0,
-        });
-      }
-    }
-    if (!isBackground && !keepScanningFlag) {
-      this.emitSnapshot();
-    } else if (!isBackground) {
-      this.emitSnapshotThrottled();
-    }
-
-    const collected: AutoSignalItem[] = [];
-    let scanAbortedByConfigChange = false;
-    let activeTfAttempted = 0;
-    let usableTfCount = 0;
-    try {
-
-    // Order base timeframes first so derived/LTF candles (1m, 5m, 15m, 1h, 4h, 1d) are warm in cache & worker
-    const orderedTfs = [...validTfs].sort((a, b) => {
-      const priority = (tf: number) => {
-        if (tf === 60) return 0;
-        if (tf === 300) return 1;
-        if (tf === 900) return 2;
-        if (tf === 1800) return 3;
-        if (tf === 3600) return 4;
-        if (tf === 14400) return 5;
-        if (tf === 86400) return 6;
-        if (tf === 180) return 7;
-        return 8;
-      };
-      return priority(a) - priority(b);
-    });
-
-    const scanSingleTf = async (tfSec: number) => {
-      if (
-        scanAbortedByConfigChange ||
-        isWatchlistCancelled() ||
-        this.getSymbolDetectionConfigKey(symbol.id, symbol.code, this.getIndicatorConfig()) !==
-          startIndicatorKey ||
-        this.rrChangeVersion !== startRrVer
-      ) {
-        scanAbortedByConfigChange = true;
-        return;
-      }
-      if (isBackground && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        return;
-      }
-      if ((isBackground || isMultiPair) && (this.isUserInteracting || idleScheduler.getIsInteracting())) {
-        await this.waitForCalmMainThread();
-        if (isWatchlistCancelled()) {
-          scanAbortedByConfigChange = true;
-          return;
-        }
-      }
-
-      const pKey = `${symbol.id}_${tfSec}`;
-      const tfLabel = formatSignalTimeframeLabel(tfSec);
-      const activeAtStart = AUTO_SIGNAL_INDICATOR_KEYS.some((k) =>
-        isIndicatorActiveOnSymbolAndTimeframe(startIndicatorConfig, k, symbol.id, tfSec, symbol.code)
-      );
-      if (!activeAtStart) {
-        this.lastScanMeta.delete(pKey);
-        this.replaceSignalsForSymbolTimeframe(symbol.id, tfSec, [], {
-          indicatorConfig: startIndicatorConfig,
-          isDeactivatedTf: true,
-        });
-        const cachedCandles = this.candleMemCache.get(pKey)?.candles;
-        this.setScanProgressEntry(pKey, {
-          timeframeSec: tfSec,
-          timeframeLabel: tfLabel,
-          status: 'ready',
-          candleCount: cachedCandles?.length || 0,
-          ...this.getCandleBounds(cachedCandles),
-          signalsFound: 0,
-          lastScannedAtMs: Date.now(),
-        });
-        if (!isBackground && !isMultiPair) this.emitSnapshotThrottled();
-        return;
-      }
-      activeTfAttempted += 1;
-
-      const nowSec = Math.floor(Date.now() / 1000);
-      const ltfSec = getPreferredLowerTimeframe(tfSec);
-      const ltfKey = ltfSec ? `${symbol.id}_${ltfSec}` : undefined;
-      const livePrice =
-        marketPriceService.getVerifiedLiveQuote(symbol.id)?.price ??
-        marketPriceService.getVerifiedLiveQuote(symbol.code)?.price ??
-        null;
-
-      try {
-        // 1. Check fast memory / IndexedDB cache first
-        let tfCandles: Candle[] | null = null;
-        const mem = this.getCandleMemEntry(pKey);
-        const ttlMs = tfSec <= 300 ? 45_000 : tfSec <= 3600 ? 75_000 : 150_000;
-        if (!forceRefresh && mem && mem.candles.length >= 36 && Date.now() - mem.fetchedAtMs < ttlMs) {
-          tfCandles = mem.candles;
-        }
-
-        const isBrokerSym = this.isBrokerSymbol(symbol);
-        if (!tfCandles && tfSec !== 604800) {
-          const syncMem = loadCandlesCache(symbol.id, tfSec);
-          const idbCached =
-            syncMem && syncMem.length > 400
-              ? null
-              : await loadCandlesCacheAsync(symbol.id, tfSec);
-          const cached =
-            idbCached && idbCached.length > (syncMem?.length || 0) ? idbCached : syncMem;
-          if (isWatchlistCancelled()) {
-            scanAbortedByConfigChange = true;
-            return;
-          }
-          const minDeepThreshold = isBrokerSym ? 60 : tfSec >= 86400 ? 180 : 300;
-          const isFreshOrReusable = Boolean(
-            cached &&
-              cached.length >= minDeepThreshold &&
-              isCandlesMatchingGranularity(cached, tfSec) &&
-              (this.isCacheFreshForTimeframe(cached, tfSec, nowSec) ||
-                (!isBackground && cached.length >= (isBrokerSym ? 120 : 500)))
-          );
-
-          if (!forceRefresh && isFreshOrReusable && cached) {
-            tfCandles = cached;
-            this.setCandleMemEntry(pKey, cached);
-          } else if (!isBrokerSym && this.getWorker() && !this.inflightFetches.has(pKey)) {
-            // 2. Offload BOTH network JSON parsing AND SMC causal scan to Web Worker!
-            const validCached = cached && isCandlesMatchingGranularity(cached, tfSec) ? cached : null;
-            const { url } = this.buildIsolatedHistoryUrl(
-              symbol,
-              tfSec,
-              validCached,
-              forceRefresh
-            );
-            const cachedSig = validCached ? this.getCandleArraySignature(validCached) : '';
-            const workerAlreadyHasBase = Boolean(
-              validCached && this.workerCandleSignatures.get(pKey) === cachedSig
-            );
-            const indicatorConfigSnapshot = this.getIndicatorConfig();
-            const indicatorConfigKey = this.getSymbolDetectionConfigKey(
-              symbol.id,
-              symbol.code,
-              indicatorConfigSnapshot
-            );
-            const tfSlTpSnapshot = { ...this.slTpConfig };
-            const tfSlTpKey = this.getSymbolSlTpKey(
-              symbol.id,
-              symbol.code,
-              indicatorConfigSnapshot,
-              tfSlTpSnapshot
-            );
-            const tfRrVer = this.rrChangeVersion;
-            const tfReqMtfSecs = isIndicatorActiveOnSymbolAndTimeframe(
-              indicatorConfigSnapshot,
-              'ma',
-              symbol.id,
-              tfSec,
-              symbol.code
-            )
-              ? getRequiredMaMtfTimeframes(indicatorConfigSnapshot, tfSec)
-              : [];
-            if (tfReqMtfSecs.length > 0) {
-              await Promise.all(
-                tfReqMtfSecs.map((mtfSec) =>
-                  this.fetchCandlesForTimeframeIsolated(symbol, mtfSec, false).catch(() => [])
-                )
-              );
-            }
-            const mtfTransfer = this.buildWorkerMtfPayload(symbol.id, tfSec, tfReqMtfSecs, ltfKey);
-            const fallbackBotRules = this.readLegacyBotRulesFallback();
-            const existingIdsForSymTf: string[] = [];
-            this.signalsMap.forEach((s) => {
-              if (s.symbolId === symbol.id && s.timeframeSec === tfSec) {
-                existingIdsForSymTf.push(s.id);
-              }
-            });
-            const protectionEvents = await this.resolveProtectionEventsForScan(
-              indicatorConfigSnapshot,
-              fallbackBotRules
-            );
-            const liveGuardCtx = this.buildLiveGuardContextForSymbol(symbol);
-            const workerOut = await this.runWorkerFetchAndScan(
-              {
-                symbol: {
-                  id: symbol.id,
-                  code: symbol.code,
-                  name: symbol.name,
-                  decimals: symbol.decimals,
-                  pipSize: symbol.pipSize,
-                },
-                timeframeSec: tfSec,
-                timeframeLabel: tfLabel,
-                fetchUrl: url,
-                existingCached: workerAlreadyHasBase ? undefined : validCached ?? undefined,
-                lowerTfKey: ltfKey,
-                lowerTfCandles: mtfTransfer.lowerTfCandles,
-                htfTfKeys: mtfTransfer.htfTfKeys,
-                htfCandlesByTf: mtfTransfer.htfCandlesByTf,
-                rrRatio: 3,
-                slTpConfig: tfSlTpSnapshot,
-                indicatorConfig: indicatorConfigSnapshot,
-                slPips: tfSlTpSnapshot.slPips,
-                tpPips: null,
-                nowSec,
-                livePrice,
-                botExecutionRules: fallbackBotRules,
-                economicEvents: protectionEvents,
-                existingSignalIds: existingIdsForSymTf,
-                protectedSignalIds: this.protectedSignalIdsProvider
-                  ? Array.from(this.protectedSignalIdsProvider())
-                  : undefined,
-                blockedSignalIds: Array.from(this.blockedLiveSignalIds),
-                liveGuard: liveGuardCtx,
-              },
-              mtfTransfer.pendingSignatures
-            );
-
-            if (workerOut) {
-              if (workerOut.candles.length >= 36) {
-                usableTfCount += 1;
-              }
-              if (workerOut.candles.length > 0) {
-                markCandlesVerifiedClean(workerOut.candles, tfSec);
-                this.setCandleMemEntry(pKey, workerOut.candles);
-                this.recordWorkerCandleSignature(pKey, this.getCandleArraySignature(workerOut.candles));
-                saveCandlesCache(symbol.id, tfSec, workerOut.candles);
-              }
-              if (
-                isWatchlistCancelled() ||
-                this.getSymbolDetectionConfigKey(
-                  symbol.id,
-                  symbol.code,
-                  this.getIndicatorConfig()
-                ) !== indicatorConfigKey ||
-                this.rrChangeVersion !== tfRrVer
-              ) {
-                scanAbortedByConfigChange = true;
-                return;
-              }
-              const closedTipSec = this.getClosedTipTimestamp(workerOut.candles, tfSec, nowSec);
-              const mtfTipKey = this.buildMtfTipKey(symbol.id, tfSec, tfReqMtfSecs, nowSec);
-              this.lastScanMeta.set(pKey, {
-                closedTipSec,
-                candleLen: workerOut.candles.length,
-                slTpConfigKey: tfSlTpKey,
-                indicatorConfigKey,
-                mtfTipKey,
-                scannedAtMs: Date.now(),
-              });
-              this.replaceSignalsForSymbolTimeframe(symbol.id, tfSec, workerOut.signals, {
-                scannedMinTimeSec: workerOut.candles[0]?.time,
-                indicatorConfig: indicatorConfigSnapshot,
-              });
-              collected.push(...workerOut.signals);
-              this.setScanProgressEntry(pKey, {
-                timeframeSec: tfSec,
-                timeframeLabel: tfLabel,
-                status: 'ready',
-                candleCount: workerOut.candles.length,
-                ...this.getCandleBounds(workerOut.candles),
-                signalsFound: workerOut.signals.length,
-                lastScannedAtMs: Date.now(),
-              });
-              if ((!isBackground && !isMultiPair) || workerOut.signals.length > 0) {
-                this.emitSnapshotThrottled();
-              }
-              return;
-            }
-          }
-        }
-
-        // 3. Fallback / derived TF path (180s, 1w, or warm cached TF)
-        if (!tfCandles) {
-          tfCandles = await this.fetchCandlesForTimeframeIsolated(symbol, tfSec, forceRefresh);
-        }
-        if (isWatchlistCancelled()) {
-          scanAbortedByConfigChange = true;
-          return;
-        }
-
-        if (tfCandles.length < 36) {
-          this.setScanProgressEntry(pKey, {
-            timeframeSec: tfSec,
-            timeframeLabel: tfLabel,
-            status: 'ready',
-            candleCount: tfCandles.length,
-            ...this.getCandleBounds(tfCandles),
-            signalsFound: 0,
-            lastScannedAtMs: Date.now(),
-          });
-          if (!isBackground && !isMultiPair) this.emitSnapshotThrottled();
-          return;
-        }
-        usableTfCount += 1;
-
-        const closedTipSec = this.getClosedTipTimestamp(tfCandles, tfSec, nowSec);
-        const prevMeta = this.lastScanMeta.get(pKey);
-        const slTpConfigSnapshot = { ...this.slTpConfig };
-        const tfRrVer = this.rrChangeVersion;
-        const indicatorConfigSnapshot = this.getIndicatorConfig();
-        const indicatorConfigKey = this.getSymbolDetectionConfigKey(
-          symbol.id,
-          symbol.code,
-          indicatorConfigSnapshot
-        );
-        const slTpConfigKey = this.getSymbolSlTpKey(
-          symbol.id,
-          symbol.code,
-          indicatorConfigSnapshot,
-          slTpConfigSnapshot
-        );
-        const tfReqMtfSecs = isIndicatorActiveOnSymbolAndTimeframe(
-          indicatorConfigSnapshot,
-          'ma',
-          symbol.id,
-          tfSec,
-          symbol.code
-        )
-          ? getRequiredMaMtfTimeframes(indicatorConfigSnapshot, tfSec)
-          : [];
-        if (tfReqMtfSecs.length > 0) {
-          await Promise.all(
-            tfReqMtfSecs.map((mtfSec) =>
-              this.fetchCandlesForTimeframeIsolated(symbol, mtfSec, false).catch(() => [])
-            )
-          );
-        }
-        const mtfTipKey = this.buildMtfTipKey(symbol.id, tfSec, tfReqMtfSecs, nowSec);
-
-        // Skip expensive full SMC Worker rescan if closed candle tip, MTF tips, & configs haven't changed
-        if (
-          !forceRefresh &&
-          prevMeta &&
-          prevMeta.closedTipSec === closedTipSec &&
-          prevMeta.candleLen === tfCandles.length &&
-          prevMeta.slTpConfigKey === slTpConfigKey &&
-          prevMeta.indicatorConfigKey === indicatorConfigKey &&
-          prevMeta.mtfTipKey === mtfTipKey
-        ) {
-          const ltfCandles = ltfKey ? this.candleMemCache.get(ltfKey)?.candles : undefined;
-          this.refreshOpenSignalsForTimeframe(
-            symbol.id,
-            symbol.code,
-            tfSec,
-            tfCandles,
-            ltfCandles,
-            livePrice,
-            nowSec
-          );
-          const existingCount =
-            this.scanProgress.get(pKey)?.signalsFound ?? 0;
-          this.setScanProgressEntry(pKey, {
-            timeframeSec: tfSec,
-            timeframeLabel: tfLabel,
-            status: 'ready',
-            candleCount: tfCandles.length,
-            ...this.getCandleBounds(tfCandles),
-            signalsFound: existingCount,
-            lastScannedAtMs: Date.now(),
-          });
-          return;
-        }
-
-        if (!isBackground && !isMultiPair) {
-          this.setScanProgressEntry(pKey, {
-            timeframeSec: tfSec,
-            timeframeLabel: tfLabel,
-            status: 'scanning',
-            candleCount: tfCandles.length,
-            ...this.getCandleBounds(tfCandles),
-            signalsFound: this.scanProgress.get(pKey)?.signalsFound || 0,
-          });
-          this.emitSnapshotThrottled();
-        }
-
-        const tfSig = this.getCandleArraySignature(tfCandles);
-        const mtfTransfer = this.buildWorkerMtfPayload(symbol.id, tfSec, tfReqMtfSecs, ltfKey);
-        const fallbackBotRules = this.readLegacyBotRulesFallback();
-        const existingIdsForSymTf: string[] = [];
-        this.signalsMap.forEach((s) => {
-          if (s.symbolId === symbol.id && s.timeframeSec === tfSec) {
-            existingIdsForSymTf.push(s.id);
-          }
-        });
-        const protectionEvents = await this.resolveProtectionEventsForScan(
-          indicatorConfigSnapshot,
-          fallbackBotRules
-        );
-        const liveGuardCtx = this.buildLiveGuardContextForSymbol(symbol);
-        const signals = await this.runWorkerScan(
-          {
-            symbol: {
-              id: symbol.id,
-              code: symbol.code,
-              name: symbol.name,
-              decimals: symbol.decimals,
-              pipSize: symbol.pipSize,
-            },
-            timeframeSec: tfSec,
-            timeframeLabel: tfLabel,
-            tfCandles,
-            lowerTfKey: ltfKey,
-            lowerTfCandles: mtfTransfer.lowerTfCandles,
-            htfTfKeys: mtfTransfer.htfTfKeys,
-            htfCandlesByTf: mtfTransfer.htfCandlesByTf,
-            rrRatio: 3,
-            slTpConfig: slTpConfigSnapshot,
-            indicatorConfig: indicatorConfigSnapshot,
-            slPips: slTpConfigSnapshot.slPips,
-            tpPips: null,
-            nowSec,
-            livePrice,
-            botExecutionRules: fallbackBotRules,
-            economicEvents: protectionEvents,
-            existingSignalIds: existingIdsForSymTf,
-            protectedSignalIds: this.protectedSignalIdsProvider
-              ? Array.from(this.protectedSignalIdsProvider())
-              : undefined,
-            blockedSignalIds: Array.from(this.blockedLiveSignalIds),
-            liveGuard: liveGuardCtx,
-          },
-          [[pKey, tfSig], ...mtfTransfer.pendingSignatures]
-        );
-
-        if (
-          isWatchlistCancelled() ||
-          this.getSymbolDetectionConfigKey(
-            symbol.id,
-            symbol.code,
-            this.getIndicatorConfig()
-          ) !== indicatorConfigKey ||
-          this.rrChangeVersion !== tfRrVer
-        ) {
-          scanAbortedByConfigChange = true;
-          return;
-        }
-
-        this.lastScanMeta.set(pKey, {
-          closedTipSec,
-          candleLen: tfCandles.length,
-          slTpConfigKey,
-          indicatorConfigKey,
-          mtfTipKey,
-          scannedAtMs: Date.now(),
-        });
-
-        const latestCandleSec = tfCandles[tfCandles.length - 1]?.time ?? 0;
-        const isStaleCachedSeries =
-          !this.isCacheFreshForTimeframe(tfCandles, tfSec, nowSec) &&
-          nowSec - latestCandleSec > Math.max(tfSec * 6, 600);
-        let hasNewerSignalsForTf = false;
-        if (isStaleCachedSeries) {
-          this.signalsMap.forEach((existingSig) => {
-            if (
-              existingSig.symbolId === symbol.id &&
-              existingSig.timeframeSec === tfSec &&
-              existingSig.createdAtSec > latestCandleSec
-            ) {
-              hasNewerSignalsForTf = true;
-            }
-          });
-        }
-        if (!(isStaleCachedSeries && hasNewerSignalsForTf)) {
-          this.replaceSignalsForSymbolTimeframe(symbol.id, tfSec, signals, {
-            scannedMinTimeSec: tfCandles[0]?.time,
-            indicatorConfig: indicatorConfigSnapshot,
-          });
-          collected.push(...signals);
-        }
-
-        this.setScanProgressEntry(pKey, {
-          timeframeSec: tfSec,
-          timeframeLabel: tfLabel,
-          status: 'ready',
-          candleCount: tfCandles.length,
-          ...this.getCandleBounds(tfCandles),
-          signalsFound: signals.length,
-          lastScannedAtMs: Date.now(),
-        });
-        if ((!isBackground && !isMultiPair) || signals.length > 0) {
-          this.emitSnapshotThrottled();
-        }
-      } catch (err: any) {
-        this.setScanProgressEntry(pKey, {
-          timeframeSec: tfSec,
-          timeframeLabel: tfLabel,
-          status: 'error',
-          candleCount: 0,
-          signalsFound: 0,
-          error: err?.message || 'Gagal memindai timeframe',
-        });
-        if (!isBackground && !isMultiPair) this.emitSnapshotThrottled();
-      }
-    };
-
-    // Run 1m first so derived + LTF data is warm
-    if (!scanAbortedByConfigChange && orderedTfs.includes(60)) {
-      await scanSingleTf(60);
-    }
-    const remaining = orderedTfs.filter((t) => t !== 60);
-
-    if (!scanAbortedByConfigChange && remaining.length > 0) {
-      let remIdx = 0;
-      const tfConcurrency = Math.min(isBackground || isMultiPair ? 2 : 3, remaining.length);
-      await Promise.all(
-        Array.from({ length: tfConcurrency }, async () => {
-          while (remIdx < remaining.length) {
-            if (scanAbortedByConfigChange || isWatchlistCancelled()) return;
-            if (this.isUserInteracting || idleScheduler.getIsInteracting()) {
-              await this.waitForCalmMainThread();
-              if (scanAbortedByConfigChange || isWatchlistCancelled()) return;
-            }
-            const tf = remaining[remIdx++];
-            if (!tf) return;
-            await scanSingleTf(tf);
-            await yieldToMainThread();
-          }
-        })
-      );
-    }
-
-    const hasAllActiveTfFailed = activeTfAttempted > 0 && usableTfCount === 0;
-
-    if (!scanAbortedByConfigChange && !isWatchlistCancelled() && !hasAllActiveTfFailed) {
-      this.lastSymbolScanMeta.set(symbol.id, {
-        ts: Date.now(),
-        indKey: startIndicatorKey,
-        slTpKey: startSlTpKey,
-      });
-    }
-    } finally {
-      const completed = !scanAbortedByConfigChange && !isWatchlistCancelled() && !(activeTfAttempted > 0 && usableTfCount === 0);
-      if (!completed && runId === this.scanQueueRunId) {
-        for (const tfSec of validTfs) {
-          const pKey = `${symbol.id}_${tfSec}`;
-          const prevEntry = this.scanProgress.get(pKey);
-          if (prevEntry && (prevEntry.status === 'loading' || prevEntry.status === 'scanning')) {
-            this.setScanProgressEntry(pKey, {
-              ...prevEntry,
-              status: 'ready',
-            });
-          }
-        }
-      }
-      this.endSymbolScan(symbol.id, completed);
-      if (completed || runId === this.scanQueueRunId) {
-        this.lastScanCompletedAtMs = Date.now();
-      }
-    }
-    if (collected.length > 0 || this.dirtySignalIds.size > 0 || this.pendingMarkAllDirty) {
-      this.persistSignals();
-    }
-    if (!keepScanningFlag) {
-      this.emitSnapshot();
-    } else if (collected.length > 0) {
-      this.emitSnapshotThrottled();
-    }
-    return collected;
+    return this.getSortedSignals().filter((s) => s.symbolId === symbol.id);
   }
 
   public async scanWatchlist(
     symbols: SymbolInfo[],
-    timeframesSec: number[] = ALL_SCAN_TIMEFRAMES.map((t) => t.value),
+    _timeframesSec: number[] = ALL_SCAN_TIMEFRAMES.map((t) => t.value),
     options?: { forceRefresh?: boolean; background?: boolean }
   ): Promise<void> {
     if (!symbols || symbols.length === 0) return;
-    // Never pile background periodic refreshes onto an already-active scan
-    if (options?.background && this.isScanning) {
-      return;
-    }
-
-    const localTargets = symbols.filter((s) => this.shouldRunLocalFallbackScan(s));
     const hasVpsTargets = symbols.some((s) => this.isVpsAuthoritativeForSymbol(s));
-    if (localTargets.length === 0) {
-      if (!options?.background || options?.forceRefresh) {
-        const sent = vpsStreamService.requestSignals();
-        if (this.vpsSignalSyncHandler && (!sent || options?.forceRefresh)) {
-          void this.vpsSignalSyncHandler(Boolean(options?.forceRefresh));
-        }
-        if (options?.forceRefresh && (sent || this.vpsSignalSyncHandler)) {
-          this.startVpsManualScanWait();
-        }
-      }
-      return;
-    }
-    if (hasVpsTargets && (!options?.background || options?.forceRefresh)) {
+    if (!hasVpsTargets) return;
+    if (!options?.background || options?.forceRefresh) {
       const sent = vpsStreamService.requestSignals();
       if (this.vpsSignalSyncHandler && (!sent || options?.forceRefresh)) {
         void this.vpsSignalSyncHandler(Boolean(options?.forceRefresh));
       }
-    }
-
-    // Supersede any stale watchlist run cleanly so concurrent scans never overlap
-    const myRunId = ++this.watchlistRunId;
-    const isMultiPair = localTargets.length > 1;
-    this.activeWatchlistSize = localTargets.length;
-    this.watchlistScanActiveCount += 1;
-    this.syncScanningSnapshots();
-    if (!options?.background) {
-      this.emitSnapshot();
-    }
-
-    try {
-      for (let idx = 0; idx < localTargets.length; idx++) {
-        if (myRunId !== this.watchlistRunId) break;
-        const sym = localTargets[idx];
-        const isSecondary = idx > 0;
-        await this.scanSymbolAcrossTimeframes(sym, timeframesSec, {
-          ...options,
-          background: options?.background || (isSecondary && !options?.forceRefresh),
-          keepScanningFlag: true,
-          watchlistRunId: myRunId,
-          isMultiPair,
-        });
-        if (myRunId !== this.watchlistRunId) break;
-        if (isMultiPair && idx < localTargets.length - 1) {
-          await new Promise((resolve) => setTimeout(resolve, 80));
-          await this.waitForCalmMainThread();
-        } else {
-          await yieldToMainThread();
-        }
+      if (options?.forceRefresh && (sent || this.vpsSignalSyncHandler)) {
+        this.startVpsManualScanWait();
       }
-    } finally {
-      this.watchlistScanActiveCount = Math.max(0, this.watchlistScanActiveCount - 1);
-      if (myRunId === this.watchlistRunId) {
-        this.activeWatchlistSize = 1;
-        this.lastScanCompletedAtMs = Date.now();
-      }
-      this.syncScanningSnapshots();
-      this.emitSnapshot();
     }
   }
 
   public setHostPaused(paused: boolean) {
     this.hostPaused = paused;
-  }
-
-  public startBackgroundScanner(primarySymbol: SymbolInfo) {
-    this.primarySymbol = primarySymbol;
-    const runCycle = async () => {
-      if (this.hostPaused) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (this.isScanning || this.isUserInteracting || idleScheduler.getIsInteracting()) return;
-
-      await this.waitForCalmMainThread();
-      if (this.hostPaused || this.isScanning || this.isUserInteracting || idleScheduler.getIsInteracting()) return;
-
-      const resolvedPrimary = this.primarySymbol || primarySymbol;
-      const targets = [resolvedPrimary];
-      for (const id of this.activeScanSymbolIds) {
-        if (!targets.some((t) => t.id === id)) {
-          const found = this.resolveKnownSymbol(id);
-          if (found) targets.push(found);
-        }
-      }
-
-      const localTargets = targets.filter((t) => this.shouldRunLocalFallbackScan(t));
-      if (localTargets.length === 0) return;
-
-      // Scan primary local symbol cooperatively in background (concurrency 1, skips unchanged TFs)
-      await this.scanSymbolAcrossTimeframes(
-        localTargets[0],
-        ALL_SCAN_TIMEFRAMES.map((t) => t.value),
-        { background: true }
-      );
-
-      // Rotate ONE secondary watchlist symbol per 60s cycle instead of saturating network/CPU all at once
-      const secondary = localTargets.slice(1, 5);
-      if (secondary.length > 0) {
-        await this.waitForCalmMainThread();
-        const nextSym = secondary[this.watchlistCursor % secondary.length];
-        this.watchlistCursor = (this.watchlistCursor + 1) % secondary.length;
-        await this.scanSymbolAcrossTimeframes(
-          nextSym,
-          [60, 300, 900, 1800, 3600, 14400, 86400],
-          { background: true }
-        );
-      }
-    };
-
-    if (this.backgroundTimer !== null) {
-      clearInterval(this.backgroundTimer);
-    }
-    // Let initial chart mount, WebSocket, and priority history settle cleanly before starting background scan
-    window.setTimeout(() => {
-      void runCycle();
-    }, 8500);
-
-    // Periodic independent refresh every 60s
-    this.backgroundTimer = window.setInterval(() => {
-      void runCycle();
-    }, 60_000);
   }
 
   public computeStats(signals: AutoSignalItem[]): AutoSignalStats {
