@@ -503,7 +503,7 @@ export const RobotPerformanceShareModal: React.FC<RobotPerformanceShareModalProp
                 {periodLabelShort} · {formatLabelShort} · {themeLabelShort}
               </span>
               <h2 className="text-[13px] sm:text-sm font-black text-[#131722] dark:text-[#e5e5e5] tracking-tight uppercase truncate leading-tight">
-                AI Performance Card
+                Performa
               </h2>
             </div>
           </div>

@@ -859,9 +859,13 @@ export function renderRobotPerformanceCardCanvas(
   let y = isStory ? 104 : 68;
 
   // --- 2. BOLD 2-LINE EDITORIAL HEADLINE ---
+  const hasTopSparkline = metrics.equitySeries.length >= 2;
+  const sparkW = isStory ? 230 : 210;
+  const sparkGap = 36;
+  const maxHeadlineW = hasTopSparkline ? W - padX * 2 - sparkW - sparkGap : W - padX * 2;
   const headlineLine1 =
     input.period === 'today'
-      ? 'ROBOT HARI INI'
+      ? 'PERFORMA HARI INI'
       : input.period === 'week'
         ? 'PERFORMA 7 HARI'
         : 'TOTAL PERFORMA';
@@ -870,13 +874,13 @@ export function renderRobotPerformanceCardCanvas(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.font = isStory
-    ? '800 58px "Plus Jakarta Sans", sans-serif'
-    : '800 46px "Plus Jakarta Sans", sans-serif';
+    ? '800 48px "Plus Jakarta Sans", sans-serif'
+    : '800 44px "Plus Jakarta Sans", sans-serif';
   ctx.fillStyle = palette.headline;
-  ctx.fillText(headlineLine1, padX, y);
-  y += isStory ? 72 : 56;
-  ctx.fillText(fitText(ctx, headlineLine2, W - padX * 2), padX, y);
-  y += isStory ? 108 : 76;
+  ctx.fillText(fitText(ctx, headlineLine1, maxHeadlineW), padX, y);
+  y += isStory ? 62 : 54;
+  ctx.fillText(fitText(ctx, headlineLine2, maxHeadlineW), padX, y);
+  y += isStory ? 102 : 76;
 
   // --- 3. GIANT HERO % ROI / PROFIT / PIPS + BADGE ---
   let heroMainText: string;
@@ -1041,11 +1045,10 @@ export function renderRobotPerformanceCardCanvas(
   void valueX;
 
   // Real mini equity sparkline in the top-right opposite the headline (unobstructed!)
-  if (metrics.equitySeries.length >= 2) {
-    const sparkW = isStory ? 250 : 210;
-    const sparkH = isStory ? 76 : 58;
+  if (hasTopSparkline) {
+    const sparkH = isStory ? 74 : 58;
     const sparkX = W - padX - sparkW;
-    const sparkY = isStory ? 116 : 78;
+    const sparkY = isStory ? 112 : 74;
     drawMiniEquitySparkline(
       ctx,
       sparkX,
