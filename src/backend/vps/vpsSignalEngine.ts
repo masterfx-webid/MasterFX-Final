@@ -39,7 +39,7 @@ import { normalizeSymbolCodeForSource, normalizeVpsSource, sanitizeVpsUserId } f
 import { PersistedUserState, VpsStorage } from './vpsStorage';
 
 const ALL_TF_SECONDS = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
-const SCAN_INTERVAL_MS = 5_000;
+const SCAN_INTERVAL_MS = 1_000;
 
 export interface SignalsChangedEvent {
   userId: string;
@@ -71,11 +71,16 @@ export class VpsSignalEngine extends EventEmitter {
   private lastError: string | null = null;
   private scanUsersInFlight = new Set<string>();
   private scanInFlightPromises = new Map<string, Promise<AutoSignalItem[]>>();
-  private queuedScanUsers = new Map<string, { notifyAlways: boolean }>();
+  private queuedScanUsers = new Map<
+    string,
+    { notifyAlways: boolean; prioritySeriesKeys: Set<string>; forceAll: boolean }
+  >();
   private lastScanMeta = new Map<string, VpsScanSignature>();
   private symbolConfigKeyCache = new Map<string, { versionKey: string; key: string }>();
   private pendingNewCandleScanTimers = new Map<string, NodeJS.Immediate>();
   private dirtyNewCandleSeries = new Map<string, Set<string>>();
+  private lastSeenSeriesClosedSig = new Map<string, string>();
+  private lastScannedTfByUser = new Map<string, number>();
   private brokerSymbolMetaResolver: ((uid: string, brokerSymbol: string) => any | null) | null = null;
   private institutionalEventsResolver: (() => Promise<EconomicEvent[]>) | null = null;
   private institutionalLiveGuardResolver:
@@ -222,7 +227,7 @@ export class VpsSignalEngine extends EventEmitter {
     // Run initial scan immediately after boot regardless of autoTradeConfig.enabled or connected browsers
     setTimeout(() => {
       if (this.started) void this.scanAllUsers();
-    }, 1500);
+    }, 200);
 
     this.scanTimer = setInterval(() => {
       void this.scanAllUsers();
@@ -265,9 +270,16 @@ export class VpsSignalEngine extends EventEmitter {
     }
     const tip = candles[Math.max(0, idx)];
     if (!tip) return { time: 0, ohlc: '' };
+    // Hash the last 3 closed bars' OHLC so any late/corrected OHLC immediately triggers re-scan
+    const startIdx = Math.max(0, idx - 2);
+    const parts: string[] = [];
+    for (let i = startIdx; i <= idx; i++) {
+      const c = candles[i];
+      parts.push(`${c.time}:${c.open}|${c.high}|${c.low}|${c.close}`);
+    }
     return {
       time: tip.time,
-      ohlc: `${tip.open}|${tip.high}|${tip.low}|${tip.close}`,
+      ohlc: parts.join(';'),
     };
   }
 
@@ -446,8 +458,29 @@ export class VpsSignalEngine extends EventEmitter {
       }
     }
 
-    // If a new bar just opened for a watched timeframe, mark it dirty for fresh broker/TV OHLC and scan immediately (0ms debounce)
-    if (evt.isNewCandle) {
+    // Trigger 0ms scan whenever a new bar opens OR the series' closed-bar OHLC signature changes
+    const loadedSeriesForEvt = this.marketData.getSeriesIfLoaded(
+      evt.source,
+      evt.symbolCode,
+      evt.granularity,
+      evt.source === 'broker' ? evt.userId : undefined
+    );
+    const closedTipForEvt =
+      loadedSeriesForEvt && loadedSeriesForEvt.candles.length >= 2
+        ? this.getClosedTipInfo(loadedSeriesForEvt.candles, evt.granularity, nowSec)
+        : null;
+    const closedSigNow = closedTipForEvt ? `${closedTipForEvt.time}#${closedTipForEvt.ohlc}` : '';
+    const prevClosedSig = this.lastSeenSeriesClosedSig.get(evt.seriesKey) || '';
+    const closedOhlcChanged = Boolean(closedSigNow && closedSigNow !== prevClosedSig);
+    if (closedSigNow) {
+      if (this.lastSeenSeriesClosedSig.size >= 2000 && !this.lastSeenSeriesClosedSig.has(evt.seriesKey)) {
+        const oldest = this.lastSeenSeriesClosedSig.keys().next().value;
+        if (oldest) this.lastSeenSeriesClosedSig.delete(oldest);
+      }
+      this.lastSeenSeriesClosedSig.set(evt.seriesKey, closedSigNow);
+    }
+
+    if (evt.isNewCandle || closedOhlcChanged) {
       for (const uid of userIds) {
         const u = this.storage.getUserState(uid);
         const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) => {
@@ -486,7 +519,12 @@ export class VpsSignalEngine extends EventEmitter {
             this.dirtyNewCandleSeries.set(uid, dirtySet);
           }
           const uidKey = evt.source === 'broker' ? uid : 'tv';
-          dirtySet.add(`${evt.source}::${uidKey}::${evt.symbolCode}::${evt.granularity}`);
+          const taskKey = `${evt.source}::${uidKey}::${evt.symbolCode}::${evt.granularity}`;
+          dirtySet.add(taskKey);
+          const queued = this.queuedScanUsers.get(uid);
+          if (queued) {
+            queued.prioritySeriesKeys.add(taskKey);
+          }
           this.scheduleNewCandleScan(uid);
         }
       }
@@ -524,15 +562,33 @@ export class VpsSignalEngine extends EventEmitter {
 
   public async scanUserNow(
     rawUserId: string,
-    options?: { notifyAlways?: boolean }
+    options?: { notifyAlways?: boolean; prioritySeriesKeys?: string[] }
   ): Promise<AutoSignalItem[]> {
     const uid = sanitizeVpsUserId(rawUserId);
     const requestNotifyAlways = Boolean(options?.notifyAlways);
+    const requestPriorityKeys = Array.isArray(options?.prioritySeriesKeys)
+      ? options!.prioritySeriesKeys.filter(Boolean)
+      : [];
+    if (requestPriorityKeys.length > 0) {
+      let dirtySet = this.dirtyNewCandleSeries.get(uid);
+      if (!dirtySet) {
+        dirtySet = new Set();
+        this.dirtyNewCandleSeries.set(uid, dirtySet);
+      }
+      for (const k of requestPriorityKeys) dirtySet.add(k);
+    }
     if (this.scanUsersInFlight.has(uid)) {
-      const prevQueued = this.queuedScanUsers.get(uid);
-      this.queuedScanUsers.set(uid, {
-        notifyAlways: Boolean(prevQueued?.notifyAlways || requestNotifyAlways),
-      });
+      let prevQueued = this.queuedScanUsers.get(uid);
+      if (!prevQueued) {
+        prevQueued = { notifyAlways: false, prioritySeriesKeys: new Set(), forceAll: false };
+        this.queuedScanUsers.set(uid, prevQueued);
+      }
+      prevQueued.notifyAlways = Boolean(prevQueued.notifyAlways || requestNotifyAlways);
+      if (requestPriorityKeys.length > 0) {
+        for (const k of requestPriorityKeys) prevQueued.prioritySeriesKeys.add(k);
+      } else {
+        prevQueued.forceAll = true;
+      }
       const existingPromise = this.scanInFlightPromises.get(uid);
       if (existingPromise) {
         return existingPromise;
@@ -796,14 +852,22 @@ export class VpsSignalEngine extends EventEmitter {
         }
       }
 
-      const dirtyTasksForUid = this.dirtyNewCandleSeries.get(uid);
-      if (dirtyTasksForUid) {
-        this.dirtyNewCandleSeries.delete(uid);
+      // Snapshot only the currently dirty keys so newly arriving M3/M5/M1 dirty keys during async preload are preserved
+      const liveDirtySet = this.dirtyNewCandleSeries.get(uid);
+      const consumedDirtyKeys = liveDirtySet ? Array.from(liveDirtySet) : [];
+      const dirtyTasksForUid = consumedDirtyKeys.length > 0 ? new Set(consumedDirtyKeys) : null;
+      if (liveDirtySet) {
+        for (const k of consumedDirtyKeys) {
+          liveDirtySet.delete(k);
+        }
+        if (liveDirtySet.size === 0) {
+          this.dirtyNewCandleSeries.delete(uid);
+        }
       }
 
       const resolvedCandlesMap = new Map<string, Candle[]>();
       const taskEntries = Array.from(preloadTasks.entries());
-      const CONCURRENCY = Math.min(4, Math.max(1, taskEntries.length));
+      const CONCURRENCY = Math.min(8, Math.max(1, taskEntries.length));
       let nextTaskIdx = 0;
       await Promise.all(
         Array.from({ length: CONCURRENCY }, async () => {
@@ -811,9 +875,11 @@ export class VpsSignalEngine extends EventEmitter {
             const [taskKey, task] = taskEntries[nextTaskIdx++];
             try {
               const forceRefreshTask = Boolean(dirtyTasksForUid?.has(taskKey));
-              const s = await this.marketData.ensureSeriesLoaded(
-                forceRefreshTask ? { ...task, forceRefresh: true } : task
-              );
+              const s = await this.marketData.ensureSeriesLoaded({
+                ...task,
+                ...(forceRefreshTask ? { forceRefresh: true } : {}),
+                origin: 'signal_scan',
+              });
               if (s && s.candles.length > 0) {
                 resolvedCandlesMap.set(taskKey, s.candles);
               }
@@ -826,9 +892,25 @@ export class VpsSignalEngine extends EventEmitter {
 
       for (const item of targetSymbols) {
         const uidKey = item.source === 'broker' ? uid : 'tv';
-        const symActiveTfs = symbolActiveTfsMap.get(item.sym.id) || [];
+        const rawSymActiveTfs = symbolActiveTfsMap.get(item.sym.id) || [];
+        // Fair round-robin TF ordering so M3/M5 are never starved behind repeated M1 triggers
+        const lastTf = this.lastScannedTfByUser.get(uid);
+        const symActiveTfs = [...rawSymActiveTfs].sort((a, b) => {
+          const aKey = `${item.source}::${uidKey}::${item.code}::${a}`;
+          const bKey = `${item.source}::${uidKey}::${item.code}::${b}`;
+          const aDirty = dirtyTasksForUid?.has(aKey) ? 1 : 0;
+          const bDirty = dirtyTasksForUid?.has(bKey) ? 1 : 0;
+          if (aDirty !== bDirty) return bDirty - aDirty;
+          if (lastTf !== undefined) {
+            const aJust = a === lastTf ? 1 : 0;
+            const bJust = b === lastTf ? 1 : 0;
+            if (aJust !== bJust) return aJust - bJust;
+          }
+          return a - b;
+        });
         const userConfigKey = getSymbolConfigKey(item.sym);
         for (const tfSec of symActiveTfs) {
+          this.lastScannedTfByUser.set(uid, tfSec);
           try {
             const tfTaskKey = `${item.source}::${uidKey}::${item.code}::${tfSec}`;
             let tfCandles = resolvedCandlesMap.get(tfTaskKey);
@@ -840,6 +922,7 @@ export class VpsSignalEngine extends EventEmitter {
                 granularity: tfSec,
                 userId: item.source === 'broker' ? uid : undefined,
                 limit: item.source === 'broker' ? 900 : tvBarLimit,
+                origin: 'signal_scan',
               });
               tfCandles = series.candles;
               if (tfCandles.length > 0) {
@@ -915,6 +998,7 @@ export class VpsSignalEngine extends EventEmitter {
                         granularity: mtfSec,
                         userId: item.source === 'broker' ? uid : undefined,
                         limit: item.source === 'broker' ? Math.min(1200, neededBars) : neededBars,
+                        origin: 'signal_scan',
                       });
                       if (loaded && loaded.candles.length > 0) {
                         mtfCandles = loaded.candles;
@@ -1209,6 +1293,14 @@ export class VpsSignalEngine extends EventEmitter {
             break;
           }
           this.queuedScanUsers.delete(uid);
+          if (queuedNext.prioritySeriesKeys.size > 0) {
+            let dirtySet = this.dirtyNewCandleSeries.get(uid);
+            if (!dirtySet) {
+              dirtySet = new Set();
+              this.dirtyNewCandleSeries.set(uid, dirtySet);
+            }
+            for (const k of queuedNext.prioritySeriesKeys) dirtySet.add(k);
+          }
           notifyAlways = notifyAlways || queuedNext.notifyAlways;
         }
         return latestResult;

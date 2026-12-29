@@ -80,7 +80,7 @@ export type BrokerSymbolResolver = (userId: string, symbolCode: string) => strin
 export const XAUUSD_ALL_TIMEFRAMES = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
 const LOAD_MORE_WS_BATCH_LIMIT = 2500;
 const FRESHNESS_MS_BY_TF = (tfSec: number) =>
-  tfSec <= 60 ? 12_000 : tfSec <= 900 ? 25_000 : tfSec <= 3600 ? 45_000 : 90_000;
+  tfSec <= 60 ? 1_500 : tfSec <= 900 ? 2_500 : tfSec <= 3600 ? 5_000 : 10_000;
 
 export function intervalStringForTf(tfSec: number): string {
   if (tfSec <= 60) return '1m';
@@ -276,7 +276,7 @@ export class VpsMarketDataEngine extends EventEmitter {
             !existing ||
             existing.candles.length < (tfSec >= 86400 ? 150 : 400) ||
             hasRecentIntraSessionGap(existing.candles, tfSec) ||
-            Date.now() - existing.lastFetchedAtMs > Math.max(FRESHNESS_MS_BY_TF(tfSec) * 2, 120_000);
+            Date.now() - existing.lastFetchedAtMs > Math.max(FRESHNESS_MS_BY_TF(tfSec) * 2, 15_000);
 
           if (needsLoad) {
             await this.ensureSeriesLoaded({
@@ -728,6 +728,7 @@ export class VpsMarketDataEngine extends EventEmitter {
     userId?: string;
     limit?: number;
     forceRefresh?: boolean;
+    origin?: 'signal_scan' | 'external';
   }): Promise<MarketSeriesState> {
     const source = params.source;
     const gran = Math.max(60, Math.round(Number(params.granularity) || 300));
@@ -766,9 +767,21 @@ export class VpsMarketDataEngine extends EventEmitter {
         const fetchedCandles =
           source === 'broker'
             ? await this.fetchBrokerBarsInternal(userId!, resolvedBrokerCode, gran, params.limit || 900)
-            : await this.fetchTvBarsInternal(cleanCode, gran, params.limit || 2000);
+            : await this.fetchTvBarsInternal(
+                cleanCode,
+                gran,
+                params.limit || 2000,
+                undefined,
+                Boolean(params.forceRefresh)
+              );
 
         const prev = this.seriesMap.get(seriesKey);
+        const buildRecentOhlcSig = (arr: Candle[] | undefined): string => {
+          if (!arr || arr.length === 0) return '';
+          const slice = arr.slice(-4);
+          return slice.map((c) => `${c.time}:${c.open}|${c.high}|${c.low}|${c.close}`).join(';');
+        };
+        const prevRecentOhlcSig = buildRecentOhlcSig(prev?.candles);
         let merged = fetchedCandles;
         if (prev && prev.candles.length > 0 && fetchedCandles.length > 0) {
           // Keep only strictly older cached bars before fetchedCandles[0] so stale bars never override fresh broker/TV OHLC
@@ -879,6 +892,7 @@ export class VpsMarketDataEngine extends EventEmitter {
           });
           this.lastActivityAtMs = savedAt;
           this.lastError = null;
+          const ohlcChanged = buildRecentOhlcSig(merged) !== prevRecentOhlcSig;
           this.emit('seriesLoaded', {
             seriesKey,
             source,
@@ -888,6 +902,8 @@ export class VpsMarketDataEngine extends EventEmitter {
             candleCount: merged.length,
             lastBarTime: merged[merged.length - 1]?.time ?? 0,
             forceRefresh: Boolean(params.forceRefresh),
+            ohlcChanged,
+            origin: params.origin || 'external',
           });
         }
         return nextState;
@@ -1051,14 +1067,16 @@ export class VpsMarketDataEngine extends EventEmitter {
     cleanCode: string,
     gran: number,
     limit = 2000,
-    endEpoch?: number
+    endEpoch?: number,
+    force = false
   ): Promise<Candle[]> {
     const bars = await fetchTradingViewCandles(
       cleanCode,
       intervalStringForTf(gran),
       limit,
       endEpoch,
-      gran
+      gran,
+      force
     );
     let candles: Candle[] = bars
       .map((b) => ({

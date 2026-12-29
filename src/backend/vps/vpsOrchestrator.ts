@@ -217,26 +217,42 @@ export class VpsOrchestrator {
       }
     });
 
-    this.marketData.on('seriesLoaded', (evt: { source: string; userId?: string; symbolCode: string; granularity: number; forceRefresh?: boolean }) => {
-      if (!evt.forceRefresh) return;
-      const targetUsers =
-        evt.source === 'broker' && evt.userId ? [evt.userId] : this.storage.getUserIds();
-      for (const uid of targetUsers) {
-        const u = this.storage.getUserState(uid);
-        const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) =>
-          isIndicatorActiveOnSymbolAndTimeframe(
-            u.indicatorConfig,
-            key,
-            evt.symbolCode,
-            evt.granularity,
-            evt.symbolCode
-          )
-        );
-        if (matchesStrategyTf) {
-          void this.signals.scanUserNow(uid);
+    this.marketData.on(
+      'seriesLoaded',
+      (evt: {
+        source: string;
+        userId?: string;
+        symbolCode: string;
+        granularity: number;
+        forceRefresh?: boolean;
+        ohlcChanged?: boolean;
+        origin?: 'signal_scan' | 'external';
+      }) => {
+        if (evt.origin === 'signal_scan') return;
+        if (!evt.forceRefresh && !evt.ohlcChanged) return;
+        const targetUsers =
+          evt.source === 'broker' && evt.userId ? [evt.userId] : this.storage.getUserIds();
+        for (const uid of targetUsers) {
+          const u = this.storage.getUserState(uid);
+          const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) =>
+            isIndicatorActiveOnSymbolAndTimeframe(
+              u.indicatorConfig,
+              key,
+              evt.symbolCode,
+              evt.granularity,
+              evt.symbolCode
+            )
+          );
+          if (matchesStrategyTf) {
+            void this.signals.scanUserNow(uid, {
+              prioritySeriesKeys: [
+                `${evt.source}::${evt.source === 'broker' ? uid : 'tv'}::${evt.symbolCode}::${evt.granularity}`,
+              ],
+            });
+          }
         }
       }
-    });
+    );
 
     this.signals.on('signalsChanged', (evt: SignalsChangedEvent) => {
       this.notifications.handleSignalsChanged(evt);

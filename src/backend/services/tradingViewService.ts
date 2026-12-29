@@ -32,7 +32,7 @@ const tvLastFetchTime = new Map<string, number>();
 const tvExhaustedEndMap = new Map<string, { permanent: boolean; atMs: number }>();
 const SOFT_EXHAUST_TTL_MS = 10_000;
 const tvKeyQueues = new Map<string, Promise<any>>();
-const CACHE_FRESH_MS = 10000; // 10s fresh cache for latest candle updates
+const CACHE_FRESH_MS = 1500; // 1.5s fresh cache for near-realtime candle updates
 
 interface TvCursorSession {
   cacheKey: string;

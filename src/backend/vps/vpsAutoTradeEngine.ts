@@ -2538,7 +2538,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
 
     const nowMs = Date.now();
     const lastSync = this.lastTickSyncAtByUser.get(uid) || 0;
-    if (nowMs - lastSync < 1200) return;
+    if (nowMs - lastSync < 250) return;
 
     const userState = this.storage.getUserState(uid);
     if (!userState.autoTradeConfig.enabled) return;
@@ -2581,7 +2581,6 @@ export class VpsAutoTradeEngine extends EventEmitter {
     const nowMs = Date.now();
 
     for (const uid of candidateUids) {
-      if (this.busyUsers.has(uid)) continue;
       const prefix = `${uid}::`;
       let shouldRetry = false;
       for (const [key, entry] of this.guardHoldMap.entries()) {
@@ -2626,6 +2625,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
             resolveCanonicalSymbolCode(s.symbolCode) === targetCanon
         )
       ) {
+        continue;
+      }
+      if (this.busyUsers.has(uid)) {
+        this.pendingUsers.add(uid);
         continue;
       }
       void this.processSignalsForUser(uid, sigs);
@@ -2899,7 +2902,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
             sl: patch.nextSl,
             tp: patch.nextTp,
             atMs: Date.now(),
-            retryAfterMs: 1200,
+            retryAfterMs: 300,
           });
         } else {
           this.modifyAttemptCooldown.set(cooldownKey, {
