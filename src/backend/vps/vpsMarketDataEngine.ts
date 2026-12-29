@@ -1132,82 +1132,14 @@ export class VpsMarketDataEngine extends EventEmitter {
         this.hubConnection = null;
       }
 
-      const nativeHttpClient = new (class extends signalR.HttpClient {
-        override async send(request: signalR.HttpRequest): Promise<signalR.HttpResponse> {
-          if (request.abortSignal?.aborted) {
-            throw new signalR.AbortError();
-          }
-          if (!request.method) throw new Error('No method defined.');
-          if (!request.url) throw new Error('No url defined.');
-
-          const controller = new AbortController();
-          let abortedBySignal = false;
-          let timedOut = false;
-          if (request.abortSignal) {
-            request.abortSignal.onabort = () => {
-              abortedBySignal = true;
-              controller.abort();
-            };
-          }
-          const timeoutId = request.timeout
-            ? setTimeout(() => {
-                timedOut = true;
-                controller.abort();
-              }, request.timeout)
-            : null;
-
-          try {
-            const headers: Record<string, string> = {
-              'X-Requested-With': 'XMLHttpRequest',
-              ...(request.headers || {}),
-            };
-            const content = request.content === '' ? undefined : request.content;
-            if (content) {
-              headers['Content-Type'] =
-                content instanceof ArrayBuffer
-                  ? 'application/octet-stream'
-                  : 'text/plain;charset=UTF-8';
-            }
-
-            const res = await fetch(request.url, {
-              method: request.method,
-              headers,
-              body: content as any,
-              redirect: 'follow',
-              cache: 'no-store',
-              signal: controller.signal,
-            });
-            if (!res.ok) {
-              const errText = await res.text().catch(() => '');
-              throw new signalR.HttpError(errText || res.statusText, res.status);
-            }
-            const payload =
-              request.responseType === 'arraybuffer'
-                ? await res.arrayBuffer()
-                : await res.text();
-            return new signalR.HttpResponse(res.status, res.statusText, payload);
-          } catch (err) {
-            if (abortedBySignal) throw new signalR.AbortError();
-            if (timedOut) throw new signalR.TimeoutError();
-            throw err;
-          } finally {
-            if (timeoutId) clearTimeout(timeoutId);
-            if (request.abortSignal) request.abortSignal.onabort = null;
-          }
-        }
-      })();
-
       const connectWithSkipNeg = async (skipNegotiation: boolean) => {
-        const connectionOptions: signalR.IHttpConnectionOptions = {
-          skipNegotiation,
-          httpClient: nativeHttpClient,
-          transport: skipNegotiation
-            ? signalR.HttpTransportType.WebSockets
-            : signalR.HttpTransportType.WebSockets | signalR.HttpTransportType.LongPolling,
-          ...( { WebSocket: WsWebSocket } as Partial<signalR.IHttpConnectionOptions> ),
-        };
         const conn = new signalR.HubConnectionBuilder()
-          .withUrl('https://biquote.io/hubs/tick', connectionOptions)
+          .withUrl('https://biquote.io/hubs/tick', {
+            skipNegotiation,
+            transport: skipNegotiation
+              ? signalR.HttpTransportType.WebSockets
+              : signalR.HttpTransportType.WebSockets | signalR.HttpTransportType.LongPolling,
+          })
           .withAutomaticReconnect([0, 1000, 2500, 5000, 10000])
           .configureLogging(signalR.LogLevel.None)
           .build();
@@ -1248,24 +1180,12 @@ export class VpsMarketDataEngine extends EventEmitter {
 
       try {
         await connectWithSkipNeg(true);
-      } catch (primaryErr: any) {
+      } catch {
         try {
           await connectWithSkipNeg(false);
         } catch (err: any) {
           this.signalRConnected = false;
-          const errMsg = err?.message || primaryErr?.message || 'Live feed fallback ke HTTP polling';
-          this.lastError = errMsg;
-          if (/Cannot find module|MODULE_NOT_FOUND/i.test(String(errMsg))) {
-            console.error(
-              JSON.stringify({
-                ts: new Date().toISOString(),
-                level: 'error',
-                service: 'masterfx-autotrade',
-                event: 'signalr_missing_dependency',
-                error: errMsg,
-              })
-            );
-          }
+          this.lastError = err?.message || 'Live feed fallback ke HTTP polling';
           this.scheduleSignalRReconnect();
         }
       }

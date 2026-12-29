@@ -1,11 +1,6 @@
 import { isNodeRuntime, jsonResponse } from '../utils';
 import { SshClient } from '../vendor/undershell.js';
 import { connectAndBridgeCfWebSocket, runCfWsClientSession } from '../vps/cfWebSocketBridge';
-import {
-  getInstallableExternalPackages,
-  validateVpsWorkerBundleCode,
-  type VpsBundleValidationResult,
-} from '../vps/vpsBundleValidator';
 import type { Env, ExecutionContext } from '../types';
 import type { VpsHostNetworkInfo, VpsSyncPayload, VpsSystemTelemetry } from '../../types';
 
@@ -740,12 +735,7 @@ function attachLatencyAndHostInfo(
   };
 }
 
-async function ensureVpsWorkerBundle(
-  req: Request,
-  env?: Env
-): Promise<{ bytes: Uint8Array; validation: VpsBundleValidationResult }> {
-  const decoder = new TextDecoder();
-
+async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Array> {
   if (!isNodeRuntime()) {
     const assetUrl = new URL('/vps-worker.cjs', req.url).toString();
     let res: Response | null = null;
@@ -761,29 +751,20 @@ async function ensureVpsWorkerBundle(
       );
     }
     const bytes = new Uint8Array(await res.arrayBuffer());
-    const validation = validateVpsWorkerBundleCode(decoder.decode(bytes));
-    if (!validation.ok) {
-      throw new Error(
-        `Bundle worker VPS (/vps-worker.cjs) di aset deploy tidak valid: ${validation.errors.join(' ')}`
-      );
+    const preview = new TextDecoder().decode(bytes.subarray(0, 64)).trimStart();
+    if (bytes.byteLength < 10_000 || preview.startsWith('<')) {
+      throw new Error('Bundle worker VPS (/vps-worker.cjs) di aset deploy tidak valid.');
     }
-    return { bytes, validation };
+    return bytes;
   }
 
   const fs = await import(/* @vite-ignore */ 'node:fs/promises');
   const path = await import(/* @vite-ignore */ 'node:path');
-  const mod = await import(/* @vite-ignore */ 'node:module');
   const distPath = path.join(process.cwd(), 'dist', 'vps-worker.cjs');
   const entryPath = path.join(process.cwd(), 'src', 'backend', 'vpsWorkerEntry.ts');
   const vpsDir = path.join(process.cwd(), 'src', 'backend', 'vps');
-  const servicesDir = path.join(process.cwd(), 'src', 'backend', 'services');
   const sharedSourcePaths = [
-    path.join(process.cwd(), 'package.json'),
-    path.join(process.cwd(), 'scripts', 'build-vps-worker.mjs'),
-    path.join(process.cwd(), 'src', 'backend', 'routes', 'journal.ts'),
-    path.join(process.cwd(), 'src', 'backend', 'routes', 'community.ts'),
     path.join(process.cwd(), 'src', 'services', 'autoSignalEngine.ts'),
-    path.join(process.cwd(), 'src', 'services', 'movingAverageEngine.ts'),
     path.join(process.cwd(), 'src', 'services', 'smcMtfEngine.ts'),
     path.join(process.cwd(), 'src', 'services', 'patternEngine.ts'),
     path.join(process.cwd(), 'src', 'constants', 'symbols.ts'),
@@ -791,18 +772,13 @@ async function ensureVpsWorkerBundle(
   ];
 
   let shouldRebuild = false;
-  let cachedBytes: Uint8Array | null = null;
-  let cachedValidation: VpsBundleValidationResult | null = null;
-
   try {
-    const [distStat, entryStat, vpsFiles, serviceFiles, ...sharedStats] = await Promise.all([
+    const [distStat, entryStat, vpsFiles, ...sharedStats] = await Promise.all([
       fs.stat(distPath).catch(() => null),
       fs.stat(entryPath).catch(() => null),
       fs.readdir(vpsDir).catch(() => [] as string[]),
-      fs.readdir(servicesDir).catch(() => [] as string[]),
       ...sharedSourcePaths.map((p) => fs.stat(p).catch(() => null)),
     ]);
-
     if (
       !distStat ||
       (entryStat && entryStat.mtimeMs > distStat.mtimeMs) ||
@@ -810,86 +786,25 @@ async function ensureVpsWorkerBundle(
     ) {
       shouldRebuild = true;
     } else if (distStat) {
-      const checkDir = async (dir: string, files: string[]) => {
-        for (const f of files) {
-          if (!f.endsWith('.ts') && !f.endsWith('.js')) continue;
-          const st = await fs.stat(path.join(dir, f)).catch(() => null);
-          if (st && st.mtimeMs > distStat.mtimeMs) {
-            return true;
-          }
+      for (const f of vpsFiles) {
+        if (!f.endsWith('.ts')) continue;
+        const st = await fs.stat(path.join(vpsDir, f)).catch(() => null);
+        if (st && st.mtimeMs > distStat.mtimeMs) {
+          shouldRebuild = true;
+          break;
         }
-        return false;
-      };
-      if ((await checkDir(vpsDir, vpsFiles)) || (await checkDir(servicesDir, serviceFiles))) {
-        shouldRebuild = true;
-      }
-    }
-
-    if (!shouldRebuild) {
-      cachedBytes = new Uint8Array(await fs.readFile(distPath));
-      cachedValidation = validateVpsWorkerBundleCode(decoder.decode(cachedBytes));
-      if (!cachedValidation.ok) {
-        shouldRebuild = true;
       }
     }
   } catch {
     shouldRebuild = true;
   }
 
-  if (!shouldRebuild && cachedBytes && cachedValidation) {
-    return { bytes: cachedBytes, validation: cachedValidation };
+  if (!shouldRebuild) {
+    return await fs.readFile(distPath);
   }
 
-  // Rebuild with esbuild using the same standalone SignalR + single-ws plugin as scripts/build-vps-worker.mjs
+  // In dev mode or if dist bundle is stale/missing, bundle cleanly with esbuild
   const esbuild = await loadNodeOnlyPackage(['es', 'build']);
-  const reqFromCwd = mod.createRequire(path.join(process.cwd(), 'package.json'));
-  const rootWsEntry = reqFromCwd.resolve('ws');
-
-  const signalrStandalonePlugin = {
-    name: 'masterfx-signalr-standalone',
-    setup(build: any) {
-      build.onResolve({ filter: /^ws$/ }, () => ({ path: rootWsEntry }));
-      build.onLoad(
-        { filter: /@microsoft[\\/]signalr[\\/]dist[\\/](?:cjs|esm)[\\/]HttpConnection\.js$/ },
-        async (args: any) => {
-          let src = await fs.readFile(args.path, 'utf8');
-          const before = src;
-          src = src.replace(
-            /const\s+requireFunc\s*=[^;]+;\s*\r?\n\s*webSocketModule\s*=\s*requireFunc\(["']ws["']\);\s*\r?\n\s*eventSourceModule\s*=\s*requireFunc\(["']eventsource["']\);/,
-            'webSocketModule = require("ws");\n            eventSourceModule = undefined;'
-          );
-          if (src === before) {
-            src = src.replace(/requireFunc\(["']ws["']\)/g, 'require("ws")');
-            src = src.replace(/requireFunc\(["']eventsource["']\)/g, 'undefined');
-          }
-          return { contents: src, loader: 'js' };
-        }
-      );
-      build.onLoad(
-        { filter: /@microsoft[\\/]signalr[\\/]dist[\\/](?:cjs|esm)[\\/]FetchHttpClient\.js$/ },
-        async (args: any) => {
-          let src = await fs.readFile(args.path, 'utf8');
-          src = src.replace(
-            /if\s*\(typeof fetch === "undefined"\s*\|\|\s*Utils_1\.Platform\.isNode\)\s*\{[\s\S]*?\}\s*else\s*\{\s*this\._fetchType = fetch\.bind\(\(0,\s*Utils_1\.getGlobalThis\)\(\)\);\s*\}/,
-            'this._fetchType = fetch.bind((0, Utils_1.getGlobalThis)());'
-          );
-          src = src.replace(
-            /if\s*\(typeof AbortController === "undefined"\)\s*\{[\s\S]*?\}\s*else\s*\{\s*this\._abortControllerType = AbortController;\s*\}/,
-            'this._abortControllerType = AbortController;'
-          );
-          src = src.replace(
-            /requireFunc\(["']tough-cookie["']\)/g,
-            '({ CookieJar: class { getCookies(_u, cb) { if (cb) cb(null, []); } } })'
-          );
-          src = src.replace(/requireFunc\(["']fetch-cookie["']\)/g, '((f) => f)');
-          src = src.replace(/requireFunc\(["']node-fetch["']\)/g, 'globalThis.fetch');
-          src = src.replace(/requireFunc\(["']abort-controller["']\)/g, 'globalThis.AbortController');
-          return { contents: src, loader: 'js' };
-        }
-      );
-    },
-  };
-
   await fs.mkdir(path.dirname(distPath), { recursive: true });
   await esbuild.build({
     entryPoints: [entryPath],
@@ -897,20 +812,9 @@ async function ensureVpsWorkerBundle(
     platform: 'node',
     format: 'cjs',
     outfile: distPath,
-    plugins: [signalrStandalonePlugin],
     logLevel: 'silent',
   });
-
-  const builtBytes = new Uint8Array(await fs.readFile(distPath));
-  const validation = validateVpsWorkerBundleCode(decoder.decode(builtBytes));
-  if (!validation.ok) {
-    throw new Error(
-      `Validasi build vps-worker.cjs gagal sebelum unggah ke VPS: ${validation.errors.join(' ')}`
-    );
-  }
-  const cp = await import(/* @vite-ignore */ 'node:child_process');
-  cp.execFileSync(process.execPath, ['--check', distPath], { stdio: 'pipe' });
-  return { bytes: builtBytes, validation };
+  return await fs.readFile(distPath);
 }
 
 interface VpsSshSession {
@@ -1665,7 +1569,7 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
     }
 
     const syncPayload = (body.syncPayload || {}) as Partial<VpsSyncPayload>;
-    const { bytes: workerBundle, validation: bundleValidation } = await ensureVpsWorkerBundle(req, env);
+    const workerBundle = await ensureVpsWorkerBundle(req, env);
 
     session = await connectSsh({
       host: hostCheck.host,
@@ -1739,83 +1643,8 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
       : `sudo -n mkdir -p ${INSTALL_DIR} && sudo -n chown ${username}:${username} ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR}`;
     await session.exec(prepDirCmd, 10_000);
 
-    // 3. Upload standalone worker atomically using a .cjs temp filename (never .tmp)
-    // so Node.js 22 validates it strictly as CommonJS without ERR_UNKNOWN_FILE_EXTENSION.
-    const tmpWorkerPath = `${INSTALL_DIR}/vps-worker.tmp.cjs`;
-    const prevWorkerPath = `${INSTALL_DIR}/vps-worker.prev.cjs`;
-    const legacyBadTmpPath = `${INSTALL_DIR}/vps-worker.cjs.tmp`;
-    await session.exec(`rm -f ${legacyBadTmpPath} ${tmpWorkerPath}`, 5000).catch(() => {});
-    await session.writeFile(tmpWorkerPath, workerBundle, 0o700);
-
-    // Explicit CommonJS syntax + module-wrapper validation before touching the live worker
-    const syntaxCheck = await session.exec(
-      `node --check ${tmpWorkerPath} 2>&1 && node -e "const fs=require('fs'),vm=require('vm'),m=require('module');const p='${tmpWorkerPath}';const code=fs.readFileSync(p,'utf8');new vm.Script(m.wrap(code),{filename:p});" 2>&1`,
-      15_000
-    );
-    if (syntaxCheck.code !== 0) {
-      await session.exec(`rm -f ${tmpWorkerPath}`, 5000).catch(() => {});
-      return jsonResponse(
-        {
-          success: false,
-          error: `Validasi sintaks CommonJS vps-worker.tmp.cjs gagal di VPS (worker lama tetap dipertahankan): ${(syntaxCheck.stderr || syntaxCheck.stdout).slice(0, 280)}`,
-        },
-        500,
-        'no-store'
-      );
-    }
-
-    // Verify no unexpected external require('ws') remains, and auto-install any declared external deps
-    const externalPackages = getInstallableExternalPackages(bundleValidation.externalRequires);
-    if (externalPackages.length > 0) {
-      const pkgList = externalPackages.join(' ');
-      const depCheck = await session.exec(
-        `cd ${INSTALL_DIR} && node -e "const missing=[];for(const p of ${JSON.stringify(externalPackages)}){try{require.resolve(p)}catch{missing.push(p)}}console.log(missing.join(' '))"`,
-        10_000
-      );
-      const missingPkgs = (depCheck.stdout || '')
-        .trim()
-        .split(/\s+/)
-        .filter((p) => externalPackages.includes(p));
-      if (missingPkgs.length > 0) {
-        const npmInstall = await session.exec(
-          `cd ${INSTALL_DIR} && if [ ! -f package.json ]; then npm init -y >/dev/null 2>&1; fi && npm install --no-audit --no-fund --omit=dev ${missingPkgs.join(' ')}`,
-          120_000
-        );
-        if (npmInstall.code !== 0) {
-          await session.exec(`rm -f ${tmpWorkerPath}`, 5000).catch(() => {});
-          return jsonResponse(
-            {
-              success: false,
-              error: `Gagal memasang dependency runtime VPS (${pkgList}) (worker lama tetap dipertahankan): ${(npmInstall.stderr || npmInstall.stdout).slice(0, 260)}`,
-            },
-            500,
-            'no-store'
-          );
-        }
-      }
-      // Confirm Node.js can resolve every external dependency after installation
-      const verifyDeps = await session.exec(
-        `cd ${INSTALL_DIR} && node -e "for(const p of ${JSON.stringify(externalPackages)}){require.resolve(p)}" 2>&1`,
-        10_000
-      );
-      if (verifyDeps.code !== 0) {
-        await session.exec(`rm -f ${tmpWorkerPath}`, 5000).catch(() => {});
-        return jsonResponse(
-          {
-            success: false,
-            error: `Dependency runtime VPS (${pkgList}) belum dapat dimuat Node.js (worker lama tetap dipertahankan): ${(verifyDeps.stderr || verifyDeps.stdout).slice(0, 260)}`,
-          },
-          500,
-          'no-store'
-        );
-      }
-    }
-
-    // Back up existing live worker before atomic swap so we can roll back if restart/health fails
-    await session.exec(
-      `if [ -f ${INSTALL_DIR}/vps-worker.cjs ]; then cp -f ${INSTALL_DIR}/vps-worker.cjs ${prevWorkerPath} && chmod 700 ${prevWorkerPath}; fi && mv -f ${tmpWorkerPath} ${INSTALL_DIR}/vps-worker.cjs && chmod 700 ${INSTALL_DIR}/vps-worker.cjs`,
-      10_000
-    );
+    // 3. Upload standalone worker + merged state.json via SFTP
+    await session.writeFile(`${INSTALL_DIR}/vps-worker.cjs`, workerBundle, 0o700);
 
     let existingState: any = {};
     const existingRaw = await session.readFile(`${INSTALL_DIR}/state.json`);
@@ -1872,7 +1701,6 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
         : 0;
 
     const mergedState = {
-      ...existingState,
       agentToken,
       userId: syncPayload.userId || existingState.userId || 'default',
       _provisionedSyncAtMs: Date.now(),
@@ -1993,85 +1821,40 @@ WantedBy=multi-user.target
     ].join('; ');
     await session.exec(`bash -lc '${fwOpenScript}'`, 12_000);
 
-    const rollbackWorker = async () => {
-      await session!
-        .exec(
-          `if [ -f ${prevWorkerPath} ]; then mv -f ${prevWorkerPath} ${INSTALL_DIR}/vps-worker.cjs && chmod 700 ${INSTALL_DIR}/vps-worker.cjs && ${sysPrefix}systemctl restart ${SERVICE_NAME}; fi`,
-          20_000
-        )
-        .catch(() => {});
-    };
-
     const startRes = await session.exec(
       `${sysPrefix}systemctl daemon-reload && ${sysPrefix}systemctl enable ${SERVICE_NAME} && ${sysPrefix}systemctl restart ${SERVICE_NAME}`,
       25_000
     );
     if (startRes.code !== 0) {
-      await rollbackWorker();
       return jsonResponse(
         {
           success: false,
-          error: `Service gagal dijalankan di VPS (rollback otomatis ke worker sebelumnya): ${(startRes.stderr || startRes.stdout).slice(0, 220)}`,
+          error: `Service gagal dijalankan di VPS: ${(startRes.stderr || startRes.stdout).slice(0, 220)}`,
         },
         500,
         'no-store'
       );
     }
 
-    // 5. Verify systemd active + HTTP /health + WebSocket /ws upgrade inside SSH
-    const sysPrefixCheck = `${sysPrefix}systemctl is-active --quiet ${SERVICE_NAME}`;
+    // 5. Verify local worker health inside SSH
     const healthInside = await session.exec(
-      `bash -lc 'for i in 1 2 3 4 5 6 7 8; do if ${sysPrefixCheck} && curl -fsS http://127.0.0.1:${agentPort}/health >/dev/null 2>&1; then echo HEALTH_OK; break; fi; sleep 1; done'`,
-      18_000
+      `bash -lc 'for i in 1 2 3 4 5 6; do if curl -fsS http://127.0.0.1:${agentPort}/health >/dev/null 2>&1; then echo HEALTH_OK; break; fi; sleep 1; done'`,
+      15_000
     );
     if (!healthInside.stdout.includes('HEALTH_OK')) {
       const journalLog = await session.exec(
-        `${sysPrefix}journalctl -u ${SERVICE_NAME} -n 25 --no-pager 2>/dev/null || true`,
+        `${sysPrefix}journalctl -u ${SERVICE_NAME} -n 15 --no-pager 2>/dev/null || true`,
         8000
       );
-      const statusOut = await session.exec(
-        `${sysPrefix}systemctl status ${SERVICE_NAME} --no-pager -l 2>/dev/null | tail -n 10 || true`,
-        5000
-      );
-      await rollbackWorker();
-      const diag = `${journalLog.stdout || ''}\n${statusOut.stdout || ''}`.trim();
-      const missingModMatch = diag.match(/Cannot find module ['"]([^'"]+)['"]/i);
-      const extraHint = missingModMatch
-        ? ` Modul hilang terdeteksi: "${missingModMatch[1]}".`
-        : '';
       return jsonResponse(
         {
           success: false,
-          error: `Worker baru gagal aktif (rollback otomatis ke worker sebelumnya).${extraHint} Log: ${diag.slice(-360)}`,
+          error: `Worker terpasang tetapi belum merespons di VPS. Log: ${journalLog.stdout.slice(-240)}`,
         },
         500,
         'no-store'
       );
     }
-
-    // Verify WebSocket /ws endpoint accepts upgrade handshake (HTTP 101)
-    const wsProbe = await session.exec(
-      `PORT=${agentPort} WS_TOKEN='${agentToken.replace(/'/g, '')}' node -e "const http=require('http'),c=require('crypto');const req=http.request({host:'127.0.0.1',port:Number(process.env.PORT),path:'/ws?userId=default',headers:{Authorization:'Bearer '+process.env.WS_TOKEN,Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Version':'13','Sec-WebSocket-Key':c.randomBytes(16).toString('base64')}});req.on('upgrade',(res,sock)=>{console.log('WS_OK:'+res.statusCode);sock.destroy();process.exit(0);});req.on('response',(res)=>{console.log('WS_FAIL:'+res.statusCode);process.exit(res.statusCode===401?2:1);});req.on('error',(e)=>{console.log('WS_ERR:'+e.message);process.exit(1);});req.setTimeout(5000,()=>{req.destroy();console.log('WS_TIMEOUT');process.exit(1);});req.end();"`,
-      10_000
-    );
-    if (!wsProbe.stdout.includes('WS_OK:101')) {
-      const journalLog = await session.exec(
-        `${sysPrefix}journalctl -u ${SERVICE_NAME} -n 20 --no-pager 2>/dev/null || true`,
-        8000
-      );
-      await rollbackWorker();
-      return jsonResponse(
-        {
-          success: false,
-          error: `HTTP worker aktif tetapi verifikasi WebSocket (/ws) gagal (rollback otomatis ke worker sebelumnya): ${(wsProbe.stdout || wsProbe.stderr).trim().slice(0, 120)}. Log: ${(journalLog.stdout || '').slice(-240)}`,
-        },
-        500,
-        'no-store'
-      );
-    }
-
-    // Deployment succeeded — remove backup copy cleanly
-    await session.exec(`rm -f ${prevWorkerPath}`, 5000).catch(() => {});
 
     // 6. Probe OS install timestamp over SSH + external status reachability & network metadata
     let sshOsInstalledAtMs: number | null = null;
