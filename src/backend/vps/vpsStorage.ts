@@ -91,15 +91,8 @@ export interface VpsLogEntry {
   message: string;
 }
 
-function isLegacyInstitutionalHoldLogMessage(message: unknown): boolean {
-  const text = String(message || '');
-  return text.includes('[Filter Institusi]') && text.includes('ditahan');
-}
-
-function isLegacyInstitutionalHoldRecord(rec: MtAutoTradeRecord | null | undefined): boolean {
-  if (!rec) return false;
-  return rec.status === 'skipped' && String(rec.note || '').startsWith('[Filter Institusi]');
-}
+// Protection-hold logs and skipped records are kept intentionally so users can inspect
+// why an order was held or blocked by News/HMR/Spread rules (bounded by MAX_LOGS_TOTAL / MAX_RECORDS_PER_USER).
 
 export interface CachedCandleSeriesRecord {
   cacheKey: string;
@@ -1410,7 +1403,7 @@ export class VpsStorage {
           ? Math.max(1, Math.min(3650, Math.round(raw.billingCycleDays)))
           : null,
       records: Array.isArray(raw.records)
-        ? raw.records.filter((r) => !isLegacyInstitutionalHoldRecord(r)).slice(0, MAX_RECORDS_PER_USER)
+        ? raw.records.slice(0, MAX_RECORDS_PER_USER)
         : [],
       updatedAtMs: typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : Date.now(),
       configUpdatedAtMs:
@@ -1485,7 +1478,7 @@ export class VpsStorage {
                     return null;
                   }
                 })
-                .filter((r): r is MtAutoTradeRecord => Boolean(r) && !isLegacyInstitutionalHoldRecord(r));
+                .filter((r): r is MtAutoTradeRecord => Boolean(r));
             } catch {
               records = [];
             }
@@ -1565,27 +1558,15 @@ export class VpsStorage {
       }
 
       try {
-        try {
-          this.db
-            .prepare("DELETE FROM worker_logs WHERE message LIKE '%[Filter Institusi]%' AND message LIKE '%ditahan%'")
-            .run();
-          this.db
-            .prepare("DELETE FROM user_trade_records WHERE record_json LIKE '%\"status\":\"skipped\"%' AND record_json LIKE '%[Filter Institusi]%'")
-            .run();
-        } catch {
-          // ignore cleanup failures on read-only handles
-        }
         const logRows = this.db
           .prepare('SELECT user_id, ts, level, message FROM worker_logs ORDER BY id DESC LIMIT ?')
           .all(MAX_LOGS_TOTAL);
-        this.logs = logRows
-          .map((r) => ({
-            userId: sanitizeVpsUserId(r.user_id),
-            ts: Number(r.ts) || Date.now(),
-            level: (r.level === 'error' || r.level === 'warn' ? r.level : 'info') as VpsLogEntry['level'],
-            message: String(r.message || ''),
-          }))
-          .filter((l) => !isLegacyInstitutionalHoldLogMessage(l.message));
+        this.logs = logRows.map((r) => ({
+          userId: sanitizeVpsUserId(r.user_id),
+          ts: Number(r.ts) || Date.now(),
+          level: (r.level === 'error' || r.level === 'warn' ? r.level : 'info') as VpsLogEntry['level'],
+          message: String(r.message || ''),
+        }));
       } catch (err: any) {
         console.warn('[VPS-Storage] SQLite worker_logs read error:', err?.message);
       }
@@ -2005,8 +1986,7 @@ export class VpsStorage {
             userId: sanitizeVpsUserId(l.userId || 'default'),
             level: (l.level === 'error' || l.level === 'warn' ? l.level : 'info') as VpsLogEntry['level'],
             message: String(l.message || ''),
-          }))
-          .filter((l) => !isLegacyInstitutionalHoldLogMessage(l.message));
+          }));
       }
 
       // Re-write state.json immediately if plaintext mtCredentials was found so it's encrypted at rest
@@ -3162,7 +3142,6 @@ export class VpsStorage {
   }
 
   public addLog(level: 'info' | 'warn' | 'error', message: string, rawUserId = 'system') {
-    if (isLegacyInstitutionalHoldLogMessage(message)) return;
     const uid = sanitizeVpsUserId(rawUserId);
     const entry: VpsLogEntry = {
       ts: Date.now(),
@@ -3187,11 +3166,7 @@ export class VpsStorage {
   public getLogsForUser(rawUserId?: string, limit = 30): Array<{ ts: number; level: 'info' | 'warn' | 'error'; message: string }> {
     const uid = sanitizeVpsUserId(rawUserId);
     return this.logs
-      .filter(
-        (l) =>
-          (l.userId === uid || l.userId === 'system') &&
-          !isLegacyInstitutionalHoldLogMessage(l.message)
-      )
+      .filter((l) => l.userId === uid || l.userId === 'system')
       .slice(0, limit)
       .map(({ ts, level, message }) => ({ ts, level, message }));
   }

@@ -263,24 +263,8 @@ class VpsAutoTradeService {
     const mtStatus =
       raw.mtSessionStatus ??
       (raw.mtConnected ? 'connected' : 'disconnected');
-    const cleanRecords = Array.isArray(raw.records)
-      ? raw.records.filter(
-          (r) => !(r.status === 'skipped' && String(r.note || '').startsWith('[Filter Institusi]'))
-        )
-      : raw.records;
-    const cleanLogs = Array.isArray(raw.logs)
-      ? raw.logs.filter(
-          (l) =>
-            !(
-              String(l.message || '').includes('[Filter Institusi]') &&
-              String(l.message || '').includes('ditahan')
-            )
-        )
-      : raw.logs;
     return {
       ...raw,
-      records: cleanRecords,
-      logs: cleanLogs,
       vpsProcessRunning: raw.vpsProcessRunning ?? Boolean(raw.ok),
       brokerConnectionStatus: raw.brokerConnectionStatus ?? mtStatus,
       mtSessionStatus: mtStatus,

@@ -86,7 +86,9 @@ export class VpsSignalEngine extends EventEmitter {
   private institutionalLiveGuardResolver:
     | ((uid: string, symbolCode: string) => ScanTimeframeInput['liveGuard'] | null | undefined)
     | null = null;
-  private blockedSignalIdsByUser = new Map<string, { configKey: string; ids: Set<string> }>();
+  private blockedSignalIdsByUser = new Map<string, { configKey: string; ids: Map<string, number> }>();
+  private deferredRetryAfterMs = new Map<string, number>();
+  private diagnosticLogCooldownMs = new Map<string, number>();
   private cachedEconomicEvents: EconomicEvent[] = [];
 
   constructor(storage: VpsStorage, marketData: VpsMarketDataEngine) {
@@ -110,29 +112,73 @@ export class VpsSignalEngine extends EventEmitter {
     this.institutionalLiveGuardResolver = fn;
   }
 
+  private static readonly BLOCKED_SIGNAL_TTL_MS = 60_000;
+  private static readonly DEFERRED_RETRY_INTERVAL_MS = 5_000;
+  private static readonly DIAGNOSTIC_LOG_COOLDOWN_MS = 60_000;
+
   private getBlockedBucket(
     uid: string,
     userState: PersistedUserState
-  ): { configKey: string; ids: Set<string> } {
+  ): { configKey: string; ids: Map<string, number> } {
     const configVersionKey = `${userState.configUpdatedAtMs || 0}:${userState.updatedAtMs || 0}`;
     let bucket = this.blockedSignalIdsByUser.get(uid);
     if (!bucket || bucket.configKey !== configVersionKey) {
-      bucket = { configKey: configVersionKey, ids: new Set<string>() };
+      bucket = { configKey: configVersionKey, ids: new Map<string, number>() };
       this.blockedSignalIdsByUser.set(uid, bucket);
     }
     return bucket;
   }
 
+  private pruneAndListActiveBlockedIds(
+    bucket: { configKey: string; ids: Map<string, number> },
+    nowMs = Date.now()
+  ): string[] {
+    const active: string[] = [];
+    for (const [id, expiresAt] of bucket.ids.entries()) {
+      if (expiresAt <= nowMs) {
+        bucket.ids.delete(id);
+      } else {
+        active.push(id);
+      }
+    }
+    return active;
+  }
+
   private recordBlockedSignalId(
-    bucket: { configKey: string; ids: Set<string> },
-    signalId: string
+    bucket: { configKey: string; ids: Map<string, number> },
+    signalId: string,
+    ttlMs = VpsSignalEngine.BLOCKED_SIGNAL_TTL_MS
   ) {
     if (!signalId) return;
+    const nowMs = Date.now();
     if (bucket.ids.size >= 500) {
-      const oldest = bucket.ids.values().next().value;
-      if (oldest) bucket.ids.delete(oldest);
+      for (const [id, expiresAt] of bucket.ids.entries()) {
+        if (expiresAt <= nowMs) bucket.ids.delete(id);
+      }
+      if (bucket.ids.size >= 500) {
+        const oldest = bucket.ids.keys().next().value;
+        if (oldest) bucket.ids.delete(oldest);
+      }
     }
-    bucket.ids.add(signalId);
+    bucket.ids.set(signalId, nowMs + Math.max(5_000, ttlMs));
+  }
+
+  private logDiagnosticThrottled(
+    uid: string,
+    key: string,
+    message: string,
+    cooldownMs = VpsSignalEngine.DIAGNOSTIC_LOG_COOLDOWN_MS
+  ) {
+    const nowMs = Date.now();
+    const mapKey = `${uid}::${key}`;
+    const lastTs = this.diagnosticLogCooldownMs.get(mapKey) ?? 0;
+    if (nowMs - lastTs < cooldownMs) return;
+    if (this.diagnosticLogCooldownMs.size >= 800) {
+      const oldest = this.diagnosticLogCooldownMs.keys().next().value;
+      if (oldest) this.diagnosticLogCooldownMs.delete(oldest);
+    }
+    this.diagnosticLogCooldownMs.set(mapKey, nowMs);
+    this.storage.addLog('warn', message, uid);
   }
 
   private isActivationBlockedByProtection(params: {
@@ -146,7 +192,7 @@ export class VpsSignalEngine extends EventEmitter {
     liveAsk?: number | null;
     economicEvents: EconomicEvent[];
     nowSec: number;
-  }): { blocked: boolean; isTransient: boolean } {
+  }): { blocked: boolean; isTransient: boolean; reasonCode?: string; reason?: string } {
     const { uid, sig, symCode, userState, livePrice, liveBid, liveAsk, economicEvents, nowSec } =
       params;
     const rules = getStrategyBotRules(
@@ -198,11 +244,9 @@ export class VpsSignalEngine extends EventEmitter {
     if (guardRes.allowed) {
       return { blocked: false, isTransient: false };
     }
-    const isTransient =
-      guardRes.reasonCode === 'wide_spread' ||
-      guardRes.reasonCode === 'spread_sl_ratio' ||
-      guardRes.reasonCode === 'hmr_margin_low';
-    return { blocked: true, isTransient };
+    const reasonCode = guardRes.reasonCode || 'protected';
+    const reason = guardRes.reason || reasonCode;
+    return { blocked: true, isTransient: true, reasonCode, reason };
   }
 
   private resolveDirectionalTickPrice(
@@ -381,12 +425,12 @@ export class VpsSignalEngine extends EventEmitter {
             nowSec,
           });
           if (actBlock.blocked) {
-            if (!actBlock.isTransient) {
-              this.recordBlockedSignalId(blockedBucket, sig.id);
-              if (this.storage.deleteUserSignal(uid, sig.id)) {
-                removedAny = true;
-              }
-            }
+            this.recordBlockedSignalId(blockedBucket, sig.id);
+            this.logDiagnosticThrottled(
+              uid,
+              `tick_block::${sig.id}::${actBlock.reasonCode || 'protected'}`,
+              `Sinyal ${sig.side} ${sig.symbolCode} (${sig.timeframeLabel}) ${sig.primaryIndicator.toUpperCase()} ditahan proteksi: ${actBlock.reason || actBlock.reasonCode}`
+            );
             continue;
           }
         }
@@ -1129,7 +1173,11 @@ export class VpsSignalEngine extends EventEmitter {
             const prevScanMeta = this.lastScanMeta.get(scanMetaKey);
 
             // Fast path: skip heavy causal full-history re-scan if closed candle (incl. OHLC), MTF tips & config are unchanged
+            // (unless a prior live protection hold is due for retry).
+            const retryAfter = this.deferredRetryAfterMs.get(scanMetaKey) ?? 0;
+            const retryDue = retryAfter > 0 && Date.now() >= retryAfter;
             if (
+              !retryDue &&
               prevScanMeta &&
               prevScanMeta.closedTipSec === closedTipSec &&
               prevScanMeta.closedTipOhlc === closedTipOhlc &&
@@ -1177,16 +1225,18 @@ export class VpsSignalEngine extends EventEmitter {
                     userState,
                     candles: tfCandles,
                     livePrice: sigLivePx,
+                    liveBid: brokerQuote?.bid ?? null,
+                    liveAsk: brokerQuote?.ask ?? null,
                     economicEvents: userEconomicEvents,
                     nowSec,
                   });
                   if (actBlock.blocked) {
-                    if (!actBlock.isTransient) {
-                      this.recordBlockedSignalId(blockedBucket, sig.id);
-                      if (this.storage.deleteUserSignal(uid, sig.id)) {
-                        totalRemoved += 1;
-                      }
-                    }
+                    this.recordBlockedSignalId(blockedBucket, sig.id);
+                    this.logDiagnosticThrottled(
+                      uid,
+                      `fast_block::${sig.id}::${actBlock.reasonCode || 'protected'}`,
+                      `Sinyal ${sig.side} ${sig.symbolCode} (${sig.timeframeLabel}) ${sig.primaryIndicator.toUpperCase()} ditahan proteksi: ${actBlock.reason || actBlock.reasonCode}`
+                    );
                     continue;
                   }
                 }
@@ -1239,6 +1289,8 @@ export class VpsSignalEngine extends EventEmitter {
                 : undefined;
 
             const newlyBlockedIds: string[] = [];
+            let hadDeferredProtectionBlock = false;
+            const activeBlockedIds = this.pruneAndListActiveBlockedIds(blockedBucket);
             const scanned = scanTimeframeSignalsCausal({
               symbol: {
                 id: item.sym.id,
@@ -1259,8 +1311,23 @@ export class VpsSignalEngine extends EventEmitter {
               economicEvents: userEconomicEvents,
               existingSignalIds: existingForSymTf,
               protectedSignalIds: Array.from(protectedSignalIds),
-              blockedSignalIds: Array.from(blockedBucket.ids),
+              blockedSignalIds: activeBlockedIds,
               blockedIdsOut: newlyBlockedIds,
+              onProtectionBlocked: (info) => {
+                hadDeferredProtectionBlock = true;
+                this.logDiagnosticThrottled(
+                  uid,
+                  `scan_block::${info.candId}::${info.reasonCode}`,
+                  `Sinyal ${info.side} ${item.sym.code} (${info.timeframeLabel}) ${info.indKey.toUpperCase()} ditahan proteksi: ${info.reason}`
+                );
+              },
+              onGridStepFiltered: (info) => {
+                this.logDiagnosticThrottled(
+                  uid,
+                  `grid_fee::${item.sym.code}::${info.timeframeLabel}`,
+                  `GRID ${item.sym.code} (${info.timeframeLabel}) dilewati filter fee: net ${info.netProfitPct.toFixed(3)}% < min ${info.minNetProfitPct.toFixed(3)}% (fee ${info.feePct}%/sisi, step ${info.stepAbs.toFixed(item.sym.decimals)}). Set Fee/Min Profit ke 0% untuk Forex/Gold MT5.`
+                );
+              },
               liveGuard: liveGuardResolved,
               nowSec,
               livePrice: livePx,
@@ -1308,13 +1375,19 @@ export class VpsSignalEngine extends EventEmitter {
                     userState,
                     candles: tfCandles,
                     livePrice: sigLivePx,
+                    liveBid: brokerQuote?.bid ?? null,
+                    liveAsk: brokerQuote?.ask ?? null,
                     economicEvents: userEconomicEvents,
                     nowSec,
                   });
                   if (actBlock.blocked) {
-                    if (!actBlock.isTransient) {
-                      this.recordBlockedSignalId(blockedBucket, evaluated.id);
-                    }
+                    hadDeferredProtectionBlock = true;
+                    this.recordBlockedSignalId(blockedBucket, evaluated.id);
+                    this.logDiagnosticThrottled(
+                      uid,
+                      `eval_block::${evaluated.id}::${actBlock.reasonCode || 'protected'}`,
+                      `Sinyal ${evaluated.side} ${evaluated.symbolCode} (${evaluated.timeframeLabel}) ${evaluated.primaryIndicator.toUpperCase()} ditahan proteksi: ${actBlock.reason || actBlock.reasonCode}`
+                    );
                     return false;
                   }
                 }
@@ -1340,13 +1413,21 @@ export class VpsSignalEngine extends EventEmitter {
                 indicatorConfig: userState.indicatorConfig,
               }
             );
-            this.setScanMeta(scanMetaKey, {
-              closedTipSec,
-              closedTipOhlc,
-              candleLen: tfCandles.length,
-              configKey: userConfigKey,
-              mtfTipKey,
-            });
+            if (hadDeferredProtectionBlock) {
+              this.deferredRetryAfterMs.set(
+                scanMetaKey,
+                Date.now() + VpsSignalEngine.DEFERRED_RETRY_INTERVAL_MS
+              );
+            } else {
+              this.deferredRetryAfterMs.delete(scanMetaKey);
+              this.setScanMeta(scanMetaKey, {
+                closedTipSec,
+                closedTipOhlc,
+                candleLen: tfCandles.length,
+                configKey: userConfigKey,
+                mtfTipKey,
+              });
+            }
             if (changed.length > 0) {
               allChanged.push(...changed);
             }

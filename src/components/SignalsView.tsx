@@ -1411,14 +1411,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     const activePlatform = mtSession?.platform || vpsSnapshot.status?.mtPlatform || '';
     if (!activeAccount) return [];
 
-    const isLegacyGuardSkip = (r: MtAutoTradeRecord) =>
-      r.status === 'skipped' && String(r.note || '').startsWith('[Filter Institusi]');
     const sourceRecords = vpsSnapshot.status?.records || [];
     const deduped = new Map<string, MtAutoTradeRecord>();
     const makeKey = (r: MtAutoTradeRecord) =>
       `${r.signalId}__${r.primaryIndicator || ''}__${String(r.accountNumber || '').trim()}`;
     for (const r of sourceRecords) {
-      if (isLegacyGuardSkip(r)) continue;
       const recAccount = String(r.accountNumber || '').trim();
       if (!recAccount || recAccount !== activeAccount) continue;
       if (activePlatform && r.platform && r.platform !== activePlatform) continue;
@@ -5574,7 +5571,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           {!vpsSnapshot.reachableExternally
                             ? `Worker terpasang · Buka port ${vpsSnapshot.profile.agentPort}/tcp`
                             : isVpsRunningAuto
-                              ? `Auto-Trade Enabled · ${vpsSnapshot.status?.activeSignalCount ?? 0} robot aktif`
+                              ? `Auto-Trade Enabled · ${vpsSnapshot.status?.activeSignalCount ?? 0} sinyal aktif`
                               : vpsSnapshot.status?.vpsProcessRunning
                                 ? 'VPS Process Running · Auto-Trade Disabled'
                                 : 'Worker terpasang · Siap sinkronisasi'}
@@ -5764,13 +5761,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             )}
 
           {isVpsConnected && (() => {
-            const visibleVpsLogs = (vpsSnapshot.status?.logs || []).filter(
-              (log) =>
-                !(
-                  String(log.message || '').includes('[Filter Institusi]') &&
-                  String(log.message || '').includes('ditahan')
-                )
-            );
+            const visibleVpsLogs = vpsSnapshot.status?.logs || [];
             if (visibleVpsLogs.length === 0) return null;
             return (
               <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-1.5">
@@ -6417,7 +6408,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                   {renderSettingFieldLabel(
                     'Estimasi Fee / Sisi (%)',
-                    'Digunakan untuk menghitung profit bersih per grid setelah biaya bolak-balik.'
+                    'Untuk Forex/Gold MT5 disarankan 0% karena spread sudah dicek oleh Filter Spread.'
                   )}
                   <NumberStepper
                     min={0}
@@ -6432,7 +6423,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                   {renderSettingFieldLabel(
                     'Min. Profit / Grid (%)',
-                    'Tolak eksekusi grid bila estimasi profit bersih lebih kecil dari batas ini.'
+                    'Tolak eksekusi grid bila estimasi profit bersih lebih kecil dari batas ini. Disarankan 0% untuk scalping Forex/Gold M1–M3.'
                   )}
                   <NumberStepper
                     min={0}
@@ -6443,6 +6434,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     className="w-[124px] shrink-0"
                   />
                 </div>
+
+                {(() => {
+                  const isLikelyCrypto = /^(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|DOT|MATIC|LTC|BCH|SHIB|LINK|TRX|TON|UNI|APT|SUI|ARB|OP)/i.test(
+                    String(stratSym.code || '').trim()
+                  );
+                  if (isLikelyCrypto || (g.gridFeePct <= 0 && g.gridMinProfitPct <= 0.01)) {
+                    return null;
+                  }
+                  return (
+                    <div className="rounded-xl px-3 py-2 border border-[#ea580c]/30 bg-[#ea580c]/8 text-[10.5px] font-sans text-[#c2410c] dark:text-[#fb923c] leading-snug">
+                      Fee {g.gridFeePct}%/sisi &amp; Min. Profit {g.gridMinProfitPct}% dapat menahan sebagian besar sinyal Grid {stratSym.code} di M1–M3. Disarankan ubah ke <span className="font-bold">0%</span> karena spread MT5 sudah dihitung terpisah.
+                    </div>
+                  );
+                })()}
 
                 <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                   {renderSettingFieldLabel(
@@ -6774,14 +6779,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           const showMtButton = !sig.isClosed || isMtTicketOpen;
           const verifiedTicket = botMatch?.ticket;
           const verifiedBrokerSym = botMatch?.brokerSymbol ?? scopedMtRec?.brokerSymbol;
-          const isLegacyGuardSkip =
-            scopedMtRec?.status === 'skipped' &&
-            String(scopedMtRec.note || '').startsWith('[Filter Institusi]');
           const showStatusCard = Boolean(
             botMatch ||
               (scopedMtRec &&
-                (scopedMtRec.status === 'failed' ||
-                  (scopedMtRec.status === 'skipped' && !isLegacyGuardSkip)))
+                (scopedMtRec.status === 'failed' || scopedMtRec.status === 'skipped'))
           );
 
           return (
