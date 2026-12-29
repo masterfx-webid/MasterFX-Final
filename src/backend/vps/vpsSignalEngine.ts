@@ -22,6 +22,7 @@ import {
   evaluateSignalStatusFromCandles,
   formatSignalTimeframeLabel,
   getPreferredLowerTimeframe,
+  getRequiredMaMtfTimeframes,
   getStrategyBotRules,
   getStrategySlTpConfig,
   getStrategySymbolId,
@@ -714,6 +715,39 @@ export class VpsSignalEngine extends EventEmitter {
               item.source === 'broker' ? 1200 : 2500
             );
           }
+          if (
+            isIndicatorActiveOnSymbolAndTimeframe(
+              userState.indicatorConfig,
+              'ma',
+              item.sym.id,
+              tfSec,
+              item.sym.code
+            )
+          ) {
+            const maMtfTfs = getRequiredMaMtfTimeframes(userState.indicatorConfig, tfSec);
+            for (const mtfSec of maMtfTfs) {
+              const maxPeriodOnTf = userState.indicatorConfig.ma.maLines
+                .filter((l) => {
+                  const tfs = Array.isArray(l.timeframes) && l.timeframes.length > 0
+                    ? l.timeframes
+                    : l.timeframeSec
+                      ? [l.timeframeSec]
+                      : [];
+                  return tfs.includes(mtfSec);
+                })
+                .reduce((mx, l) => Math.max(mx, l.period || 0), 21);
+              const neededBars = Math.max(
+                mtfSec <= 300 ? 1500 : 700,
+                Math.min(2500, maxPeriodOnTf * 2 + 120)
+              );
+              registerPreloadTask(
+                item.source,
+                item.code,
+                mtfSec,
+                item.source === 'broker' ? Math.min(1200, neededBars) : neededBars
+              );
+            }
+          }
         }
       }
 
@@ -790,6 +824,38 @@ export class VpsSignalEngine extends EventEmitter {
 
             const htfCandlesByTf: Record<number, Candle[]> = {};
             const mtfTipParts: string[] = [];
+            if (
+              isIndicatorActiveOnSymbolAndTimeframe(
+                userState.indicatorConfig,
+                'ma',
+                item.sym.id,
+                tfSec,
+                item.sym.code
+              )
+            ) {
+              const maMtfTfs = getRequiredMaMtfTimeframes(userState.indicatorConfig, tfSec);
+              for (const mtfSec of maMtfTfs) {
+                const mtfTaskKey = `${item.source}::${uidKey}::${item.code}::${mtfSec}`;
+                let mtfCandles = resolvedCandlesMap.get(mtfTaskKey);
+                if (!mtfCandles) {
+                  const mtfSeries = this.marketData.getSeriesIfLoaded(
+                    item.source,
+                    item.code,
+                    mtfSec,
+                    item.source === 'broker' ? uid : undefined
+                  );
+                  if (mtfSeries && mtfSeries.candles.length > 0) {
+                    mtfCandles = mtfSeries.candles;
+                    resolvedCandlesMap.set(mtfTaskKey, mtfCandles);
+                  }
+                }
+                if (mtfCandles && mtfCandles.length > 0) {
+                  htfCandlesByTf[mtfSec] = mtfCandles;
+                  const mtfClosed = this.getClosedTipInfo(mtfCandles, mtfSec, nowSec);
+                  mtfTipParts.push(`${mtfSec}:${mtfClosed.time}:${mtfClosed.ohlc}`);
+                }
+              }
+            }
 
             const latestBarTime =
               tfCandles.length > 0 ? tfCandles[tfCandles.length - 1].time : null;
@@ -1074,7 +1140,7 @@ export class VpsSignalEngine extends EventEmitter {
 
   public getActiveTimeframesFromConfig(indCfg: AutoSignalIndicatorSettings): number[] {
     const activeTfs = new Set<number>();
-    const keys: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
+    const keys: AutoSignalIndicatorKey[] = ['bbma', 'grid', 'ma'];
     for (const key of keys) {
       for (const tf of ALL_TF_SECONDS) {
         if (isIndicatorActiveOnTimeframe(indCfg, key, tf)) {

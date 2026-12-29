@@ -5,6 +5,7 @@ import {
   AutoSignalIndicatorKey,
   AutoSignalIndicatorSettings,
   AutoSignalItem,
+  AutoSignalMaConfig,
   AutoSignalRiskReward,
   AutoSignalSlTpConfig,
   AutoSignalStats,
@@ -53,6 +54,7 @@ import {
   evaluateSignalStatusFromCandles,
   formatSignalTimeframeLabel,
   getDefaultSlTpConfigForSymbols,
+  getRequiredMaMtfTimeframes,
   getStrategyBotRules,
   getStrategySlTpConfig,
   getStrategySymbolId,
@@ -88,7 +90,7 @@ const IDB_NAME = 'MasterFxAutoSignalsDB_v3';
 const IDB_VERSION = 1;
 const IDB_STORE = 'signals_store';
 
-const VALID_SIGNAL_INDICATORS = new Set<string>(['bbma', 'grid']);
+const VALID_SIGNAL_INDICATORS = new Set<string>(['bbma', 'grid', 'ma']);
 
 function sanitizeSignalIndicators(sig: AutoSignalItem): AutoSignalItem | null {
   const rawIndicators = Array.isArray(sig.indicators) ? (sig.indicators as string[]) : [];
@@ -499,13 +501,27 @@ class AutoSignalService {
         corePart = `grid:${symPart}:${g.enabled ? 1 : 0}:${fmtTfs(g.signalTimeframes)}:${g.gridSpacing}:${g.gridDirection}:${g.gridRangeMode}:${g.gridCount}:${g.gridLookbackBars}:${g.gridRangeAtrMult}:${g.gridManualUpper ?? 'auto'}:${g.gridManualLower ?? 'auto'}:${g.gridStopBelowLower ? 1 : 0}:${g.gridStopAboveUpper ? 1 : 0}:${g.gridTrailEnabled ? 1 : 0}:${g.gridAutoFlipEnabled ? 1 : 0}:${g.gridFeePct}:${g.gridMinProfitPct}:${g.gridCooldownBars}`;
         break;
       }
+      case 'ma': {
+        const m = cfg.ma;
+        const linesKey = (m.maLines || [])
+          .map((l) => `${l.id}:${l.type}:${l.period}:${l.source}:${(Array.isArray(l.timeframes) && l.timeframes.length > 0 ? l.timeframes : l.timeframeSec ? [l.timeframeSec] : []).join('/')}`)
+          .join(',');
+        const buyRulesKey = (m.maBuyRules || [])
+          .map((r) => `${r.leftLineId}${r.operator === 'above' ? '>' : '<'}${r.rightLineId}`)
+          .join(',');
+        const sellRulesKey = (m.maSellRules || [])
+          .map((r) => `${r.leftLineId}${r.operator === 'above' ? '>' : '<'}${r.rightLineId}`)
+          .join(',');
+        corePart = `ma:${symPart}:${m.enabled ? 1 : 0}:${fmtTfs(m.signalTimeframes)}:${linesKey}|b:${buyRulesKey}|mr:${m.maAutoMirrorSell ? 1 : 0}|s:${sellRulesKey}|tm:${m.maTriggerMode}|tl:${m.maTriggerLineId ?? ''}|cd:${m.maCooldownBars}`;
+        break;
+      }
     }
     return `${corePart}:${rulesPart}`;
   }
 
   private getIndicatorConfigKey(cfg: AutoSignalIndicatorSettings = this.indicatorConfig): string {
     return [
-      `bbma_grid_v23`,
+      `bbma_grid_ma_v24`,
       ...AUTO_SIGNAL_INDICATOR_KEYS.map((k) => this.getStrategyDetectionPart(k, cfg)),
     ].join('|');
   }
@@ -515,7 +531,7 @@ class AutoSignalService {
     symbolCode: string,
     cfg: AutoSignalIndicatorSettings = this.indicatorConfig
   ): string {
-    const parts: string[] = ['bbma_grid_sym_v21'];
+    const parts: string[] = ['bbma_grid_ma_sym_v22'];
     for (const k of AUTO_SIGNAL_INDICATOR_KEYS) {
       if (
         cfg[k]?.enabled &&
@@ -2475,6 +2491,7 @@ class AutoSignalService {
     partial: {
       bbma?: Partial<AutoSignalBbmaConfig>;
       grid?: Partial<AutoSignalGridConfig>;
+      ma?: Partial<AutoSignalMaConfig>;
     },
     options?: { rescanSymbols?: SymbolInfo[] }
   ): void {
@@ -2487,6 +2504,10 @@ class AutoSignalService {
       grid: {
         ...prevConfig.grid,
         ...(partial.grid || {}),
+      },
+      ma: {
+        ...prevConfig.ma,
+        ...(partial.ma || {}),
       },
     });
     const prevFullJson = JSON.stringify(prevConfig);
@@ -2769,6 +2790,7 @@ class AutoSignalService {
       {
         bbma: { ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.bbma },
         grid: { ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.grid },
+        ma: { ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.ma },
       },
       { rescanSymbols }
     );
@@ -3827,7 +3849,22 @@ class AutoSignalService {
               tfSlTpSnapshot
             );
             const tfRrVer = this.rrChangeVersion;
-            const tfReqMtfSecs: number[] = [];
+            const tfReqMtfSecs = isIndicatorActiveOnSymbolAndTimeframe(
+              indicatorConfigSnapshot,
+              'ma',
+              symbol.id,
+              tfSec,
+              symbol.code
+            )
+              ? getRequiredMaMtfTimeframes(indicatorConfigSnapshot, tfSec)
+              : [];
+            if (tfReqMtfSecs.length > 0) {
+              await Promise.all(
+                tfReqMtfSecs.map((mtfSec) =>
+                  this.fetchCandlesForTimeframeIsolated(symbol, mtfSec, false).catch(() => [])
+                )
+              );
+            }
             const mtfTransfer = this.buildWorkerMtfPayload(symbol.id, tfSec, tfReqMtfSecs, ltfKey);
             const fallbackBotRules = this.readLegacyBotRulesFallback();
             const existingIdsForSymTf: string[] = [];
@@ -3972,7 +4009,22 @@ class AutoSignalService {
           indicatorConfigSnapshot,
           slTpConfigSnapshot
         );
-        const tfReqMtfSecs: number[] = [];
+        const tfReqMtfSecs = isIndicatorActiveOnSymbolAndTimeframe(
+          indicatorConfigSnapshot,
+          'ma',
+          symbol.id,
+          tfSec,
+          symbol.code
+        )
+          ? getRequiredMaMtfTimeframes(indicatorConfigSnapshot, tfSec)
+          : [];
+        if (tfReqMtfSecs.length > 0) {
+          await Promise.all(
+            tfReqMtfSecs.map((mtfSec) =>
+              this.fetchCandlesForTimeframeIsolated(symbol, mtfSec, false).catch(() => [])
+            )
+          );
+        }
         const mtfTipKey = this.buildMtfTipKey(symbol.id, tfSec, tfReqMtfSecs, nowSec);
 
         // Skip expensive full SMC Worker rescan if closed candle tip, MTF tips, & configs haven't changed

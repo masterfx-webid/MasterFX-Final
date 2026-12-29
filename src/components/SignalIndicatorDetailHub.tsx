@@ -18,6 +18,7 @@ export interface SignalIndicatorDetailHubProps {
   indicatorContent: React.ReactNode;
   footerContent?: React.ReactNode;
   initialTab?: IndicatorDetailSettingsTab;
+  showTimeframeTab?: boolean;
 }
 
 export const SignalIndicatorDetailHub: React.FC<SignalIndicatorDetailHubProps> = ({
@@ -29,12 +30,18 @@ export const SignalIndicatorDetailHub: React.FC<SignalIndicatorDetailHubProps> =
   indicatorContent,
   footerContent,
   initialTab = 'risk',
+  showTimeframeTab = true,
 }) => {
-  const [activeTab, setActiveTab] = useState<IndicatorDetailSettingsTab>(initialTab);
+  const resolveValidTab = (tab: IndicatorDetailSettingsTab): IndicatorDetailSettingsTab =>
+    !showTimeframeTab && tab === 'timeframe' ? 'indicator' : tab;
+
+  const [activeTab, setActiveTab] = useState<IndicatorDetailSettingsTab>(() =>
+    resolveValidTab(initialTab as IndicatorDetailSettingsTab)
+  );
 
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [indicatorKey, initialTab]);
+    setActiveTab(resolveValidTab(initialTab as IndicatorDetailSettingsTab));
+  }, [indicatorKey, initialTab, showTimeframeTab]);
 
   const tabItems: Array<{
     id: IndicatorDetailSettingsTab;
@@ -43,20 +50,24 @@ export const SignalIndicatorDetailHub: React.FC<SignalIndicatorDetailHubProps> =
   }> = [
     { id: 'risk', label: 'Risiko', icon: Target },
     { id: 'execution', label: 'Eksekusi', icon: SlidersHorizontal },
-    { id: 'timeframe', label: 'Timeframe', icon: Clock },
+    ...(showTimeframeTab ? [{ id: 'timeframe' as const, label: 'Timeframe', icon: Clock }] : []),
     { id: 'indicator', label: 'Indikator', icon: Activity },
   ];
 
+  const effectiveTab = resolveValidTab(activeTab);
+
   return (
     <div className="flex flex-col gap-3.5 text-xs">
-      {/* Top 4-Tab Full Strategy & Indicator Settings Switcher */}
+      {/* Top Strategy & Indicator Settings Switcher */}
       <nav
         aria-label={`Pengaturan strategi dan indikator ${indicatorTitle}`}
-        className="fintech-card rounded-2xl p-1.5 flex items-center justify-between gap-1 sm:grid sm:grid-cols-4 sm:gap-1.5 overflow-hidden"
+        className={`fintech-card rounded-2xl p-1.5 flex items-center justify-between gap-1 sm:grid ${
+          showTimeframeTab ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+        } sm:gap-1.5 overflow-hidden`}
       >
         {tabItems.map((tab) => {
           const Icon = tab.icon;
-          const isCurrent = activeTab === tab.id;
+          const isCurrent = effectiveTab === tab.id;
           return (
             <button
               key={tab.id}
@@ -77,10 +88,12 @@ export const SignalIndicatorDetailHub: React.FC<SignalIndicatorDetailHubProps> =
         })}
       </nav>
 
-      {activeTab === 'risk' && <div className="flex flex-col gap-3">{riskContent}</div>}
-      {activeTab === 'execution' && <div className="flex flex-col gap-3">{executionContent}</div>}
-      {activeTab === 'timeframe' && <div className="flex flex-col gap-3">{timeframeContent}</div>}
-      {activeTab === 'indicator' && <div className="flex flex-col gap-3">{indicatorContent}</div>}
+      {effectiveTab === 'risk' && <div className="flex flex-col gap-3">{riskContent}</div>}
+      {effectiveTab === 'execution' && <div className="flex flex-col gap-3">{executionContent}</div>}
+      {showTimeframeTab && effectiveTab === 'timeframe' && (
+        <div className="flex flex-col gap-3">{timeframeContent}</div>
+      )}
+      {effectiveTab === 'indicator' && <div className="flex flex-col gap-3">{indicatorContent}</div>}
 
       {footerContent}
     </div>

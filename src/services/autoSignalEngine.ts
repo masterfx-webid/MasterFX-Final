@@ -8,6 +8,13 @@ import {
   AutoSignalIndicatorKey,
   AutoSignalIndicatorSettings,
   AutoSignalItem,
+  AutoSignalMaConfig,
+  AutoSignalMaLineConfig,
+  AutoSignalMaRuleConfig,
+  AutoSignalMaRuleOperator,
+  AutoSignalMaSnapshot,
+  AutoSignalMaSnapshotLine,
+  AutoSignalMaTriggerMode,
   AutoSignalRiskReward,
   AutoSignalSlTpConfig,
   AutoSignalStats,
@@ -26,6 +33,8 @@ import {
   JournalAccountSession,
   JournalAccountSummary,
   JournalTrade,
+  MovingAverageSource,
+  MovingAverageType,
   SmcMtfSettings,
 } from '../types';
 import {
@@ -36,6 +45,7 @@ import {
   parseTimeframeToSeconds,
   registerHtfCacheForMap,
 } from './smcMtfEngine';
+import { computeMovingAverageValues, MOVING_AVERAGE_TYPES } from './movingAverageEngine';
 import { getSymbolPipInfo } from '../utils/formatters';
 import { getTimeframeBucket } from '../utils/cache';
 import {
@@ -205,7 +215,113 @@ function normalizeSignalTimeframes(raw: unknown, fallback: number[]): number[] {
 export const AUTO_SIGNAL_INDICATOR_KEYS: readonly AutoSignalIndicatorKey[] = [
   'bbma',
   'grid',
+  'ma',
 ] as const;
+
+const VALID_MA_TYPES = new Set<MovingAverageType>(MOVING_AVERAGE_TYPES.map((d) => d.type));
+const VALID_MA_SOURCES = new Set<MovingAverageSource>([
+  'close',
+  'open',
+  'high',
+  'low',
+  'hl2',
+  'hlc3',
+  'ohlc4',
+]);
+
+export function getMaLineTimeframes(
+  line: Pick<AutoSignalMaLineConfig, 'timeframes' | 'timeframeSec'> | null | undefined
+): number[] {
+  if (!line) return [];
+  if (Array.isArray(line.timeframes)) {
+    return Array.from(
+      new Set(
+        line.timeframes
+          .map((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 0))
+          .filter((v) => v > 0 && VALID_SIGNAL_TF_SECONDS.has(v))
+      )
+    ).sort((a, b) => a - b);
+  }
+  const legacy =
+    typeof line.timeframeSec === 'number' && Number.isFinite(line.timeframeSec)
+      ? Math.round(line.timeframeSec)
+      : 0;
+  if (legacy > 0 && VALID_SIGNAL_TF_SECONDS.has(legacy)) {
+    return [legacy];
+  }
+  return [];
+}
+
+export function pickMaLineTimeframeForScan(
+  line: Pick<AutoSignalMaLineConfig, 'timeframes' | 'timeframeSec'> | null | undefined,
+  scanTfSec: number
+): number {
+  const tfs = getMaLineTimeframes(line);
+  if (tfs.length === 0) return scanTfSec;
+  if (tfs.includes(scanTfSec)) return scanTfSec;
+  const higher = tfs.filter((t) => t > scanTfSec);
+  if (higher.length > 0) return higher[0];
+  return tfs[tfs.length - 1];
+}
+
+export function getEffectiveMaScanTimeframes(
+  maLines: Array<Pick<AutoSignalMaLineConfig, 'id' | 'timeframes' | 'timeframeSec'>>,
+  triggerLineId: string | null | undefined,
+  fallbackTfs: number[]
+): number[] {
+  const triggerLine =
+    (triggerLineId ? maLines.find((l) => l.id === triggerLineId) : undefined) || maLines[0];
+  const trigTfs = getMaLineTimeframes(triggerLine);
+  if (trigTfs.length > 0) {
+    return trigTfs;
+  }
+  const union = new Set<number>();
+  for (const line of maLines) {
+    for (const tf of getMaLineTimeframes(line)) {
+      union.add(tf);
+    }
+  }
+  if (union.size > 0) {
+    return Array.from(union).sort((a, b) => a - b);
+  }
+  return [...fallbackTfs];
+}
+
+export function formatMaLineLabel(
+  line: Pick<AutoSignalMaLineConfig, 'type' | 'period' | 'timeframes' | 'timeframeSec'>,
+  scanTfSec?: number
+): string {
+  const base = `${line.type} ${line.period}`;
+  if (typeof scanTfSec === 'number' && scanTfSec > 0) {
+    const effTf = pickMaLineTimeframeForScan(line, scanTfSec);
+    if (effTf !== scanTfSec) {
+      return `${base} [${formatSignalTimeframeLabel(effTf)}]`;
+    }
+    return base;
+  }
+  const tfs = getMaLineTimeframes(line);
+  if (tfs.length === 0) return base;
+  if (tfs.length <= 2) {
+    return `${base} [${tfs.map((t) => formatSignalTimeframeLabel(t)).join(',')}]`;
+  }
+  return `${base} [${formatSignalTimeframeLabel(tfs[0])}+${tfs.length - 1}]`;
+}
+
+export function getRequiredMaMtfTimeframes(
+  cfg: AutoSignalIndicatorSettings | null | undefined,
+  scanTfSec: number
+): number[] {
+  const ma = cfg?.ma;
+  if (!ma?.enabled || !Array.isArray(ma.maLines)) return [];
+  const out = new Set<number>();
+  for (const line of ma.maLines) {
+    const effTf = pickMaLineTimeframeForScan(line, scanTfSec);
+    if (effTf > 0 && effTf !== scanTfSec && VALID_SIGNAL_TF_SECONDS.has(effTf)) {
+      out.add(effTf);
+    }
+  }
+  return Array.from(out).sort((a, b) => a - b);
+}
 
 export function buildGridLevels(params: {
   lower: number;
@@ -758,6 +874,111 @@ export function normalizeIndicatorSettings(
           : def.grid.gridCooldownBars,
       gridShowPreviewLines: rawGrid?.gridShowPreviewLines ?? def.grid.gridShowPreviewLines,
     },
+    ma: (() => {
+      const rawMa = raw?.ma;
+      const maSymbolId = resolveEntrySymbolId(rawMa?.symbolId, def.ma.symbolId);
+      const rawLines = Array.isArray(rawMa?.maLines) ? rawMa.maLines : def.ma.maLines;
+      const seenLineIds = new Set<string>();
+      const maLines: AutoSignalMaLineConfig[] = [];
+      for (let idx = 0; idx < rawLines.length; idx++) {
+        const item = rawLines[idx];
+        if (!item || typeof item !== 'object') continue;
+        let id = String(item.id || `ma_${idx + 1}`).trim() || `ma_${idx + 1}`;
+        while (seenLineIds.has(id)) {
+          id = `${id}_${idx + 1}`;
+        }
+        seenLineIds.add(id);
+        const type: MovingAverageType = VALID_MA_TYPES.has(item.type as MovingAverageType)
+          ? (item.type as MovingAverageType)
+          : 'EMA';
+        const period =
+          typeof item.period === 'number' && Number.isFinite(item.period)
+            ? Math.max(1, Math.min(500, Math.round(item.period)))
+            : 21;
+        const source: MovingAverageSource = VALID_MA_SOURCES.has(item.source as MovingAverageSource)
+          ? (item.source as MovingAverageSource)
+          : 'close';
+        const timeframes = getMaLineTimeframes(item);
+        const timeframeSec = timeframes.length === 1 ? timeframes[0] : null;
+        maLines.push({ id, type, period, source, timeframes, timeframeSec });
+      }
+      if (maLines.length === 0) {
+        maLines.push(
+          ...def.ma.maLines.map((l) => ({
+            ...l,
+            timeframes: getMaLineTimeframes(l),
+          }))
+        );
+      }
+      const lineIdSet = new Set(maLines.map((l) => l.id));
+      const normalizeRules = (
+        rawRules: unknown,
+        defaultRules: AutoSignalMaRuleConfig[]
+      ): AutoSignalMaRuleConfig[] => {
+        const src = Array.isArray(rawRules) ? rawRules : defaultRules;
+        const out: AutoSignalMaRuleConfig[] = [];
+        const seenRuleIds = new Set<string>();
+        for (let rIdx = 0; rIdx < src.length; rIdx++) {
+          const r = src[rIdx];
+          if (!r || typeof r !== 'object') continue;
+          const leftLineId = String((r as AutoSignalMaRuleConfig).leftLineId || '').trim();
+          const rightLineId = String((r as AutoSignalMaRuleConfig).rightLineId || '').trim();
+          if (!lineIdSet.has(leftLineId) || !lineIdSet.has(rightLineId) || leftLineId === rightLineId) {
+            continue;
+          }
+          const operator: AutoSignalMaRuleOperator =
+            (r as AutoSignalMaRuleConfig).operator === 'above' ? 'above' : 'below';
+          let rId = String((r as AutoSignalMaRuleConfig).id || `rule_${rIdx + 1}`).trim() || `rule_${rIdx + 1}`;
+          while (seenRuleIds.has(rId)) {
+            rId = `${rId}_${rIdx + 1}`;
+          }
+          seenRuleIds.add(rId);
+          out.push({ id: rId, leftLineId, operator, rightLineId });
+        }
+        return out;
+      };
+      const maBuyRules = normalizeRules(rawMa?.maBuyRules, def.ma.maBuyRules);
+      const maSellRules = normalizeRules(rawMa?.maSellRules, def.ma.maSellRules);
+      const maTriggerMode: AutoSignalMaTriggerMode =
+        rawMa?.maTriggerMode === 'ma_cross' || rawMa?.maTriggerMode === 'both'
+          ? rawMa.maTriggerMode
+          : 'candle_cross';
+      const rawTrigId =
+        typeof rawMa?.maTriggerLineId === 'string' && rawMa.maTriggerLineId.trim()
+          ? rawMa.maTriggerLineId.trim()
+          : null;
+      const maTriggerLineId = rawTrigId && lineIdSet.has(rawTrigId)
+        ? rawTrigId
+        : maLines[0]?.id ?? null;
+
+      const fallbackSignalTfs = normalizeSignalTimeframes(
+        rawMa?.signalTimeframes,
+        def.ma.signalTimeframes
+      );
+      const derivedSignalTfs = getEffectiveMaScanTimeframes(
+        maLines,
+        maTriggerLineId,
+        fallbackSignalTfs
+      );
+
+      return {
+        enabled: rawMa?.enabled ?? def.ma.enabled,
+        symbolId: maSymbolId,
+        slTpConfig: resolveEntrySlTp(rawMa?.slTpConfig, maSymbolId),
+        botRules: resolveEntryBotRules(rawMa?.botRules),
+        signalTimeframes: derivedSignalTfs,
+        maLines,
+        maBuyRules,
+        maAutoMirrorSell: rawMa?.maAutoMirrorSell ?? def.ma.maAutoMirrorSell,
+        maSellRules,
+        maTriggerMode,
+        maTriggerLineId,
+        maCooldownBars:
+          typeof rawMa?.maCooldownBars === 'number' && Number.isFinite(rawMa.maCooldownBars)
+            ? Math.max(0, Math.min(50, Math.round(rawMa.maCooldownBars)))
+            : def.ma.maCooldownBars,
+      };
+    })(),
   };
 }
 
@@ -794,6 +1015,12 @@ export function isIndicatorActiveOnTimeframe(
         return false;
       }
     }
+  } else if (key === 'ma') {
+    const m = cfg.ma;
+    if (!m || !Array.isArray(m.maLines) || m.maLines.length < 2) return false;
+    const hasBuy = Array.isArray(m.maBuyRules) && m.maBuyRules.length > 0;
+    const hasSell = m.maAutoMirrorSell ? hasBuy : Array.isArray(m.maSellRules) && m.maSellRules.length > 0;
+    if (!hasBuy && !hasSell) return false;
   }
   if (Array.isArray(entry.signalTimeframes) && entry.signalTimeframes.length > 0) {
     return entry.signalTimeframes.includes(tfSec);
@@ -1677,6 +1904,61 @@ export function areIndicatorSubConfigsEqual(
       ga.gridMinProfitPct === gb.gridMinProfitPct &&
       ga.gridCooldownBars === gb.gridCooldownBars
     );
+  }
+
+  if (key === 'ma') {
+    const ma = a.ma;
+    const mb = b.ma;
+    if (
+      ma.maAutoMirrorSell !== mb.maAutoMirrorSell ||
+      ma.maTriggerMode !== mb.maTriggerMode ||
+      ma.maTriggerLineId !== mb.maTriggerLineId ||
+      ma.maCooldownBars !== mb.maCooldownBars ||
+      ma.maLines.length !== mb.maLines.length ||
+      ma.maBuyRules.length !== mb.maBuyRules.length ||
+      ma.maSellRules.length !== mb.maSellRules.length
+    ) {
+      return false;
+    }
+    for (let i = 0; i < ma.maLines.length; i++) {
+      const la = ma.maLines[i];
+      const lb = mb.maLines[i];
+      const tfa = getMaLineTimeframes(la);
+      const tfb = getMaLineTimeframes(lb);
+      if (
+        la.id !== lb.id ||
+        la.type !== lb.type ||
+        la.period !== lb.period ||
+        la.source !== lb.source ||
+        tfa.length !== tfb.length ||
+        tfa.some((v, idx) => v !== tfb[idx])
+      ) {
+        return false;
+      }
+    }
+    for (let i = 0; i < ma.maBuyRules.length; i++) {
+      const ra = ma.maBuyRules[i];
+      const rb = mb.maBuyRules[i];
+      if (
+        ra.leftLineId !== rb.leftLineId ||
+        ra.operator !== rb.operator ||
+        ra.rightLineId !== rb.rightLineId
+      ) {
+        return false;
+      }
+    }
+    for (let i = 0; i < ma.maSellRules.length; i++) {
+      const ra = ma.maSellRules[i];
+      const rb = mb.maSellRules[i];
+      if (
+        ra.leftLineId !== rb.leftLineId ||
+        ra.operator !== rb.operator ||
+        ra.rightLineId !== rb.rightLineId
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   return false;
@@ -3556,7 +3838,8 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
 
   const bbmaActiveOnTf = isKeyActiveHere('bbma');
   const gridActiveOnTf = isKeyActiveHere('grid');
-  if (!bbmaActiveOnTf && !gridActiveOnTf) {
+  const maActiveOnTf = isKeyActiveHere('ma');
+  if (!bbmaActiveOnTf && !gridActiveOnTf && !maActiveOnTf) {
     return [];
   }
 
@@ -4739,6 +5022,432 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         if (!tryBuyCross()) trySellCross();
       } else {
         if (!trySellCross()) tryBuyCross();
+      }
+    }
+  }
+
+  // 4. Causal Moving Average (MTF + customizable above/below ordering + candle cross & close)
+  if (maActiveOnTf && closedCandles.length >= 10) {
+    const maCfg: AutoSignalMaConfig = effectiveIndicatorConfig.ma;
+    const lineMetaById = new Map<
+      string,
+      {
+        config: AutoSignalMaLineConfig;
+        effectiveTfSec: number;
+        label: string;
+        aligned: Float64Array;
+      }
+    >();
+
+    for (const line of maCfg.maLines) {
+      const effTfSec = pickMaLineTimeframeForScan(line, tfSec);
+      const srcCandles = effTfSec === tfSec ? closedCandles : causalHtfCaches[effTfSec];
+      if (!srcCandles || srcCandles.length < Math.max(2, line.period)) continue;
+
+      const rawVals = computeMovingAverageValues(srcCandles, line.type, line.period, line.source);
+      let aligned: Float64Array;
+      if (effTfSec === tfSec) {
+        aligned = rawVals;
+      } else {
+        aligned = new Float64Array(closedCandles.length);
+        aligned.fill(NaN);
+        let mIdx = -1;
+        for (let i = 0; i < closedCandles.length; i++) {
+          const chartClose = closedCandles[i].time + tfSec;
+          while (
+            mIdx + 1 < srcCandles.length &&
+            srcCandles[mIdx + 1].time + effTfSec <= chartClose
+          ) {
+            mIdx++;
+          }
+          if (mIdx >= 0 && Number.isFinite(rawVals[mIdx])) {
+            aligned[i] = rawVals[mIdx];
+          }
+        }
+      }
+
+      lineMetaById.set(line.id, {
+        config: line,
+        effectiveTfSec: effTfSec,
+        label: formatMaLineLabel(line, tfSec),
+        aligned,
+      });
+    }
+
+    const buyRules = maCfg.maBuyRules;
+    const sellRules: AutoSignalMaRuleConfig[] = maCfg.maAutoMirrorSell
+      ? buyRules.map((r) => ({
+          ...r,
+          operator: r.operator === 'above' ? 'below' : 'above',
+        }))
+      : maCfg.maSellRules;
+
+    const triggerLineMeta =
+      (maCfg.maTriggerLineId ? lineMetaById.get(maCfg.maTriggerLineId) : undefined) ||
+      (maCfg.maLines.length > 0 ? lineMetaById.get(maCfg.maLines[0].id) : undefined);
+
+    const evaluateMaRulesAt = (rules: AutoSignalMaRuleConfig[], barIdx: number): boolean => {
+      if (rules.length === 0) return false;
+      for (let r = 0; r < rules.length; r++) {
+        const rule = rules[r];
+        const left = lineMetaById.get(rule.leftLineId);
+        const right = lineMetaById.get(rule.rightLineId);
+        if (!left || !right) return false;
+        const lv = left.aligned[barIdx];
+        const rv = right.aligned[barIdx];
+        if (!Number.isFinite(lv) || !Number.isFinite(rv)) return false;
+        if (rule.operator === 'above' ? !(lv > rv) : !(lv < rv)) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const maCooldown = Math.max(0, Math.min(50, Math.round(maCfg.maCooldownBars ?? 1)));
+    let lastMaBuyBar = -100;
+    let lastMaSellBar = -100;
+
+    const emitMaSignal = (
+      barIdx: number,
+      side: 'BUY' | 'SELL',
+      matchedRules: AutoSignalMaRuleConfig[],
+      triggerReason: 'candle_cross' | 'ma_cross'
+    ) => {
+      const isBuy = side === 'BUY';
+      const lastBar = isBuy ? lastMaBuyBar : lastMaSellBar;
+      if (barIdx - lastBar < maCooldown) return;
+
+      const bar = closedCandles[barIdx];
+      const atrVal = atrs[barIdx] > 0 ? atrs[barIdx] : Math.max(1e-6, bar.close * 0.002);
+      const entryPrice = roundPriceToDecimals(bar.close, symbol.decimals);
+
+      let swingRef = isBuy ? bar.low : bar.high;
+      const swingStart = Math.max(0, barIdx - 4);
+      for (let m = swingStart; m <= barIdx; m++) {
+        if (isBuy && closedCandles[m].low < swingRef) swingRef = closedCandles[m].low;
+        if (!isBuy && closedCandles[m].high > swingRef) swingRef = closedCandles[m].high;
+      }
+      const rawSlDist = isBuy
+        ? entryPrice - (swingRef - atrVal * 0.45)
+        : swingRef + atrVal * 0.45 - entryPrice;
+      const clampedSlDist = Math.max(atrVal * 0.4, Math.min(atrVal * 5.0, rawSlDist));
+      const autoSlPrice = roundPriceToDecimals(
+        isBuy ? entryPrice - clampedSlDist : entryPrice + clampedSlDist,
+        symbol.decimals
+      );
+
+      const candId = `autosig_${symbol.code}_${tfSec}_ma_${bar.time}_${side}`;
+      if (blockedSignalIdSet?.has(candId)) return;
+      const candCreatedAtSec = bar.time + tfSec;
+      const maRules = getBotRulesForInd('ma');
+      const protectionBypassed = existingSignalIdSet?.has(candId) ?? false;
+
+      const {
+        slPrice,
+        tp1Price,
+        tp2Price,
+        tp3Price,
+        slEnabled,
+        tp1Enabled,
+        tp2Enabled,
+        tp3Enabled,
+        appliedSlPips,
+        appliedTp1Pips,
+        appliedTp2Pips,
+        appliedTp3Pips,
+        beEnabled,
+        beTriggerMode,
+        beTriggerPrice,
+        beLockPrice,
+        beOffsetPips,
+        beTriggerRuleLabel,
+      } = resolveSignalSlTpPrices({
+        side,
+        entryPrice,
+        autoSlPrice,
+        autoTpPrice: undefined,
+        symbolCode: symbol.code,
+        decimals: symbol.decimals,
+        pipSize: symbol.pipSize,
+        slTpConfig: getEffectiveSlTpForInd('ma'),
+      });
+
+      if (
+        !isHistoricalMode &&
+        !protectionBypassed &&
+        !protectedSignalIdSet?.has(candId) &&
+        isBarInLiveCreationWindow(candCreatedAtSec) &&
+        (maRules.newsFilterEnabled || maRules.hmrFilterEnabled || maRules.spreadFilterEnabled)
+      ) {
+        const liveGuard = input.liveGuard;
+        const guardRes = evaluateInstitutionalEntryGuard({
+          symbolCode: symbol.code,
+          brokerSymbol: liveGuard?.brokerSymbol,
+          decimals: guardDecimals,
+          pipSize: guardPipSize,
+          timeframeLabel,
+          entryPrice:
+            typeof livePrice === 'number' && Number.isFinite(livePrice) && livePrice > 0
+              ? livePrice
+              : entryPrice,
+          stopLoss: slEnabled ? slPrice : null,
+          bid: liveGuard?.bid ?? null,
+          ask: liveGuard?.ask ?? null,
+          spreadPrice: liveGuard?.spreadPrice ?? null,
+          spreadPoints: liveGuard?.spreadPoints ?? null,
+          session: liveGuard?.session ?? null,
+          summary: liveGuard?.summary ?? null,
+          openTrades: liveGuard?.openTrades,
+          economicEvents: economicEventsList,
+          rules: maRules,
+          nowSec: effectiveEvalSec,
+        });
+        if (!guardRes.allowed) {
+          if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+          return;
+        }
+      }
+
+      const snapshotLines: AutoSignalMaSnapshotLine[] = [];
+      let zoneTop = bar.high;
+      let zoneBottom = bar.low;
+      for (const line of maCfg.maLines) {
+        const meta = lineMetaById.get(line.id);
+        if (!meta) continue;
+        const val = meta.aligned[barIdx];
+        if (!Number.isFinite(val)) continue;
+        const rounded = roundPriceToDecimals(val, symbol.decimals);
+        snapshotLines.push({
+          id: line.id,
+          label: meta.label,
+          type: line.type,
+          period: line.period,
+          timeframeSec: meta.effectiveTfSec,
+          value: rounded,
+        });
+        if (val > zoneTop) zoneTop = val;
+        if (val < zoneBottom) zoneBottom = val;
+      }
+
+      const ruleTexts = matchedRules.map((r) => {
+        const lLabel = lineMetaById.get(r.leftLineId)?.label || r.leftLineId;
+        const rLabel = lineMetaById.get(r.rightLineId)?.label || r.rightLineId;
+        return `${lLabel} ${r.operator === 'above' ? '>' : '<'} ${rLabel}`;
+      });
+      const triggerLabel = triggerLineMeta?.label || 'MA';
+      const maSnapshot: AutoSignalMaSnapshot = {
+        triggerMode: maCfg.maTriggerMode,
+        triggerLineId: triggerLineMeta?.config.id ?? null,
+        triggerLineLabel: triggerLabel,
+        triggerReason,
+        lines: snapshotLines,
+        matchedRules: ruleTexts,
+      };
+
+      const reasons: string[] = [
+        triggerReason === 'candle_cross'
+          ? `Candle cross & close ${isBuy ? 'di atas' : 'di bawah'} ${triggerLabel}`
+          : `Susunan/cross Moving Average ${isBuy ? 'BUY' : 'SELL'} terkonfirmasi saat close`,
+      ];
+      if (ruleTexts.length > 0) {
+        reasons.push(`Urutan MA: ${ruleTexts.join(', ')}`);
+      }
+      if (beTriggerRuleLabel) reasons.push(beTriggerRuleLabel);
+
+      const zoneSummary: AutoSignalZoneSummary = {
+        indicator: 'ma',
+        label: `MA ${side} ${triggerLabel}`,
+        timeframeStr: timeframeLabel,
+        top: roundPriceToDecimals(zoneTop, symbol.decimals),
+        bottom: roundPriceToDecimals(zoneBottom, symbol.decimals),
+        formedAtSec: bar.time,
+      };
+
+      const baseSignal: AutoSignalItem = {
+        id: candId,
+        symbolId: symbol.id,
+        symbolCode: symbol.code,
+        symbolName: symbol.name,
+        decimals: symbol.decimals,
+        pipSize: symbol.pipSize,
+        timeframeSec: tfSec,
+        timeframeLabel,
+        side,
+        zoneTouchTime: bar.time,
+        confirmCandleTime: bar.time,
+        createdAtSec: candCreatedAtSec,
+        entryPrice,
+        slPrice,
+        autoSlPrice,
+        slEnabled,
+        tp1Enabled,
+        tp2Enabled,
+        tp3Enabled,
+        customSlPips: appliedSlPips,
+        customTp1Pips: appliedTp1Pips,
+        customTp2Pips: appliedTp2Pips,
+        customTp3Pips: appliedTp3Pips,
+        customTpPips: null,
+        beEnabled,
+        beTriggerMode,
+        beTriggerPrice,
+        beLockPrice,
+        beOffsetPips,
+        beTriggerRuleLabel,
+        atrValue: atrVal,
+        rrRatio: 3,
+        tp1Price,
+        tp2Price,
+        tp3Price,
+        zoneTop: roundPriceToDecimals(zoneTop, symbol.decimals),
+        zoneBottom: roundPriceToDecimals(zoneBottom, symbol.decimals),
+        primaryIndicator: 'ma',
+        indicators: ['ma'],
+        zonesUsed: [zoneSummary],
+        reasons,
+        status: 'PENDING',
+        isClosed: false,
+        resultPips: 0,
+        resultR: 0,
+        verificationMethod: 'tf_candles',
+        isHistoricalReconstruction: true,
+        lastEvaluatedAtSec: maxAllowedCloseTime,
+        configSnapshot: {
+          ...getSnapshotTemplateForInd('ma'),
+          capturedAtSec: candCreatedAtSec,
+        },
+        maSnapshot,
+      };
+
+      let evaluated = evaluateHistoricalSignalFromCandles(
+        baseSignal,
+        closedCandles,
+        closedLowerTfCandles,
+        maxAllowedCloseTime
+      );
+      const activatedByClosedBar =
+        baseSignal.status === 'PENDING' && evaluated.status !== 'PENDING';
+      let activatedByLivePrice = false;
+      if (
+        !isHistoricalMode &&
+        !evaluated.isClosed &&
+        typeof livePrice === 'number' &&
+        Number.isFinite(livePrice) &&
+        livePrice > 0
+      ) {
+        const prevStatus = evaluated.status;
+        evaluated = evaluateLiveSignalUpdate(evaluated, livePrice, effectiveEvalSec);
+        if (prevStatus === 'PENDING' && evaluated.status !== 'PENDING') {
+          activatedByLivePrice = true;
+        }
+      }
+      const activatedInLiveWindow =
+        !isHistoricalMode &&
+        !protectionBypassed &&
+        !protectedSignalIdSet?.has(candId) &&
+        baseSignal.status === 'PENDING' &&
+        evaluated.status !== 'PENDING' &&
+        !evaluated.isClosed &&
+        (activatedByLivePrice ||
+          (activatedByClosedBar &&
+            isBarInLiveCreationWindow(evaluated.activatedAtSec ?? candCreatedAtSec)));
+      if (
+        activatedInLiveWindow &&
+        (maRules.newsFilterEnabled || maRules.hmrFilterEnabled || maRules.spreadFilterEnabled)
+      ) {
+        const liveGuard = input.liveGuard;
+        const actGuardRes = evaluateInstitutionalEntryGuard({
+          symbolCode: symbol.code,
+          brokerSymbol: liveGuard?.brokerSymbol,
+          decimals: guardDecimals,
+          pipSize: guardPipSize,
+          timeframeLabel,
+          entryPrice:
+            typeof livePrice === 'number' && Number.isFinite(livePrice) && livePrice > 0
+              ? livePrice
+              : evaluated.entryPrice,
+          stopLoss: slEnabled ? slPrice : null,
+          bid: liveGuard?.bid ?? null,
+          ask: liveGuard?.ask ?? null,
+          spreadPrice: liveGuard?.spreadPrice ?? null,
+          spreadPoints: liveGuard?.spreadPoints ?? null,
+          session: liveGuard?.session ?? null,
+          summary: liveGuard?.summary ?? null,
+          openTrades: liveGuard?.openTrades,
+          economicEvents: economicEventsList,
+          rules: maRules,
+          nowSec: effectiveEvalSec,
+        });
+        if (!actGuardRes.allowed) {
+          if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+          return;
+        }
+      }
+      const isExpiredPending =
+        evaluated.status === 'PENDING' &&
+        !evaluated.isClosed &&
+        (isHistoricalMode
+          ? lastClosedBar.time > evaluated.confirmCandleTime + tfSec * 2
+          : isStaleUnfilledPendingSignal(evaluated, livePrice, effectiveEvalSec, lastClosedBar.time));
+      if (!isExpiredPending) {
+        generatedSignals.push(evaluated);
+      }
+
+      if (isBuy) lastMaBuyBar = barIdx;
+      else lastMaSellBar = barIdx;
+    };
+
+    const mode = maCfg.maTriggerMode || 'candle_cross';
+    for (let i = 1; i < closedCandles.length; i++) {
+      const bar = closedCandles[i];
+      const prevBar = closedCandles[i - 1];
+      const trigNow = triggerLineMeta ? triggerLineMeta.aligned[i] : NaN;
+      const trigPrev = triggerLineMeta ? triggerLineMeta.aligned[i - 1] : NaN;
+
+      const buyAlignedNow = evaluateMaRulesAt(buyRules, i);
+      const buyAlignedPrev = evaluateMaRulesAt(buyRules, i - 1);
+      const sellAlignedNow = evaluateMaRulesAt(sellRules, i);
+      const sellAlignedPrev = evaluateMaRulesAt(sellRules, i - 1);
+
+      const buyCandleCross =
+        Number.isFinite(trigNow) &&
+        bar.close > trigNow &&
+        (bar.open <= trigNow || (Number.isFinite(trigPrev) && prevBar.close <= trigPrev));
+      const sellCandleCross =
+        Number.isFinite(trigNow) &&
+        bar.close < trigNow &&
+        (bar.open >= trigNow || (Number.isFinite(trigPrev) && prevBar.close >= trigPrev));
+
+      const buyMaCross = buyAlignedNow && !buyAlignedPrev;
+      const sellMaCross = sellAlignedNow && !sellAlignedPrev;
+
+      let buyReason: 'candle_cross' | 'ma_cross' | null = null;
+      if (mode === 'candle_cross') {
+        if (buyAlignedNow && buyCandleCross) buyReason = 'candle_cross';
+      } else if (mode === 'ma_cross') {
+        if (buyMaCross) buyReason = 'ma_cross';
+      } else {
+        if (buyAlignedNow && buyCandleCross) buyReason = 'candle_cross';
+        else if (buyMaCross) buyReason = 'ma_cross';
+      }
+
+      let sellReason: 'candle_cross' | 'ma_cross' | null = null;
+      if (mode === 'candle_cross') {
+        if (sellAlignedNow && sellCandleCross) sellReason = 'candle_cross';
+      } else if (mode === 'ma_cross') {
+        if (sellMaCross) sellReason = 'ma_cross';
+      } else {
+        if (sellAlignedNow && sellCandleCross) sellReason = 'candle_cross';
+        else if (sellMaCross) sellReason = 'ma_cross';
+      }
+
+      if (buyReason && sellReason) {
+        if (bar.close >= bar.open) emitMaSignal(i, 'BUY', buyRules, buyReason);
+        else emitMaSignal(i, 'SELL', sellRules, sellReason);
+      } else if (buyReason) {
+        emitMaSignal(i, 'BUY', buyRules, buyReason);
+      } else if (sellReason) {
+        emitMaSignal(i, 'SELL', sellRules, sellReason);
       }
     }
   }

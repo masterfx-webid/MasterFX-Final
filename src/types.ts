@@ -2745,7 +2745,7 @@ export const DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG_AUTO: AutoSignalSlTpConfig = {
 
 export type AutoSignalStatus = 'PENDING' | 'RUNNING' | 'TP1' | 'TP2' | 'TP3' | 'SL';
 
-export type AutoSignalIndicatorKey = 'bbma' | 'grid';
+export type AutoSignalIndicatorKey = 'bbma' | 'grid' | 'ma';
 
 export type InstitutionalNewsImpactScope = 'high' | 'medium_high';
 export type InstitutionalHmrGuardMode = 'active_only' | 'active_and_imminent';
@@ -2874,9 +2874,71 @@ export interface AutoSignalGridConfig {
   gridShowPreviewLines: boolean;
 }
 
+export type AutoSignalMaRuleOperator = 'above' | 'below';
+export type AutoSignalMaTriggerMode = 'candle_cross' | 'ma_cross' | 'both';
+
+export interface AutoSignalMaLineConfig {
+  id: string;
+  type: MovingAverageType;
+  period: number;
+  source: MovingAverageSource;
+  /** Daftar timeframe (MTF) khusus baris MA ini dalam detik (bisa pilih beberapa TF sekaligus) */
+  timeframes?: number[];
+  /** Field legacy single-TF (tetap dibaca untuk migrasi otomatis ke timeframes[]) */
+  timeframeSec?: number | null;
+}
+
+export interface AutoSignalMaRuleConfig {
+  id: string;
+  leftLineId: string;
+  operator: AutoSignalMaRuleOperator;
+  rightLineId: string;
+}
+
+export interface AutoSignalMaSnapshotLine {
+  id: string;
+  label: string;
+  type: MovingAverageType;
+  period: number;
+  timeframeSec: number;
+  value: number;
+}
+
+export interface AutoSignalMaSnapshot {
+  triggerMode: AutoSignalMaTriggerMode;
+  triggerLineId: string | null;
+  triggerLineLabel: string;
+  triggerReason: 'candle_cross' | 'ma_cross';
+  lines: AutoSignalMaSnapshotLine[];
+  matchedRules: string[];
+}
+
+export interface AutoSignalMaConfig {
+  enabled: boolean;
+  symbolId?: string;
+  slTpConfig?: AutoSignalSlTpConfig;
+  botRules?: AutoSignalBotExecutionRules;
+  signalTimeframes: number[];
+  /** Daftar garis MA yang dapat ditambah/hapus/ubah beserta MTF masing-masing */
+  maLines: AutoSignalMaLineConfig[];
+  /** Aturan urutan/posisi MA untuk BUY (mis: EMA 8 below EMA 21, EMA 21 below EMA 125) */
+  maBuyRules: AutoSignalMaRuleConfig[];
+  /** Jika true, SELL otomatis membalik operator above<->below dari aturan BUY */
+  maAutoMirrorSell: boolean;
+  /** Aturan urutan/posisi MA kustom untuk SELL ketika maAutoMirrorSell = false */
+  maSellRules: AutoSignalMaRuleConfig[];
+  /** Pemicu order saat candle tertutup: silang candle ke MA, silang/susunan MA, atau keduanya */
+  maTriggerMode: AutoSignalMaTriggerMode;
+  /** Garis MA acuan untuk deteksi candle cross & close; null = garis pertama (tercepat) */
+  maTriggerLineId: string | null;
+  /** Jeda candle minimum antar sinyal searah */
+  maCooldownBars: number;
+}
+
 export interface AutoSignalIndicatorSettings {
   bbma: AutoSignalBbmaConfig;
   grid: AutoSignalGridConfig;
+  ma: AutoSignalMaConfig;
 }
 
 export const DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS: AutoSignalIndicatorSettings = {
@@ -2936,6 +2998,30 @@ export const DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS: AutoSignalIndicatorSettings
     gridMinProfitPct: 0.02,
     gridCooldownBars: 1,
     gridShowPreviewLines: true,
+  },
+  ma: {
+    enabled: false,
+    symbolId: 'bq_XAUUSD',
+    slTpConfig: { ...DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG_AUTO },
+    botRules: { ...DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES },
+    signalTimeframes: [900],
+    maLines: [
+      { id: 'ma_1', type: 'EMA', period: 8, source: 'close', timeframes: [900], timeframeSec: 900 },
+      { id: 'ma_2', type: 'EMA', period: 21, source: 'close', timeframes: [900], timeframeSec: 900 },
+      { id: 'ma_3', type: 'EMA', period: 125, source: 'close', timeframes: [900], timeframeSec: 900 },
+    ],
+    maBuyRules: [
+      { id: 'rule_1', leftLineId: 'ma_1', operator: 'below', rightLineId: 'ma_2' },
+      { id: 'rule_2', leftLineId: 'ma_2', operator: 'below', rightLineId: 'ma_3' },
+    ],
+    maAutoMirrorSell: true,
+    maSellRules: [
+      { id: 'rule_s1', leftLineId: 'ma_1', operator: 'above', rightLineId: 'ma_2' },
+      { id: 'rule_s2', leftLineId: 'ma_2', operator: 'above', rightLineId: 'ma_3' },
+    ],
+    maTriggerMode: 'candle_cross',
+    maTriggerLineId: 'ma_1',
+    maCooldownBars: 1,
   },
 };
 
@@ -3058,6 +3144,8 @@ export interface AutoSignalItem {
   configSnapshot?: AutoSignalConfigSnapshot;
   /** Snapshot tangga level Grid Bot saat eksekusi untuk visualisasi chart & audit */
   gridSnapshot?: AutoSignalGridSnapshot;
+  /** Snapshot nilai garis Moving Average & aturan yang terpenuhi saat candle tertutup */
+  maSnapshot?: AutoSignalMaSnapshot;
 }
 
 export interface AutoSignalStats {
@@ -3262,7 +3350,7 @@ export interface VpsCacheStats {
   encryptedCredentials: boolean;
 }
 
-export const EXPECTED_VPS_WORKER_BUILD_VERSION = 23;
+export const EXPECTED_VPS_WORKER_BUILD_VERSION = 25;
 
 export interface VpsSyncPayload {
   userId?: string;

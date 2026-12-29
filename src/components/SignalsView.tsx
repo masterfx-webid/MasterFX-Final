@@ -10,6 +10,7 @@ import {
   AutoSignalIndicatorKey,
   AutoSignalIndicatorSettings,
   AutoSignalItem,
+  AutoSignalMaConfig,
   AutoSignalSlTpConfig,
   AutoSignalStats,
   BasketTakeProfitMode,
@@ -54,6 +55,7 @@ import {
   doesSignalMatchIndicatorConfig,
   formatSignalTimeframeLabel,
   getDefaultSlTpConfigForSymbol,
+  getMaLineTimeframes,
   getStrategyBotRules,
   getStrategySlTpConfig,
   getStrategySymbolId,
@@ -97,6 +99,7 @@ import {
   SignalHistoryPeriodBar,
 } from './SignalHistoryPeriodPanel';
 import { SignalIndicatorDetailHub } from './SignalIndicatorDetailHub';
+import { MaStrategySettingsSection } from './MaStrategySettingsSection';
 import {
   IndicatorCardEquityGraph,
   IndicatorEquityPoint,
@@ -186,26 +189,34 @@ const SIGNAL_INDICATOR_META: Record<
     badge: '8 Level · Neutral Flip',
     subtitle: 'Tangga Buy/Sell simetris otomatis dengan flip order 1 level',
   },
+  ma: {
+    title: 'MOVING AVERAGE',
+    shortTitle: 'Moving Average',
+    badge: 'EMA 8/21/125 · MTF',
+    subtitle: 'Aturan urutan MA kustom & eksekusi saat candle cross tertutup',
+  },
 };
 
-const SIGNAL_INDICATOR_ORDER: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
+const SIGNAL_INDICATOR_ORDER: AutoSignalIndicatorKey[] = ['bbma', 'grid', 'ma'];
 
 const INDICATOR_LABELS: Record<AutoSignalIndicatorKey, string> = {
   bbma: 'BBMA Oma Ally',
   grid: 'Grid Trading Bot',
+  ma: 'Moving Average',
 };
 
 const INDICATOR_SHORT_BADGES: Record<AutoSignalIndicatorKey, string> = {
   bbma: 'BBMA',
   grid: 'GRID',
+  ma: 'MA',
 };
 
 const INITIAL_VISIBLE_CARDS = 5;
 const SCROLL_LOAD_STEP = 5;
 const DEFAULT_SIGNAL_SYMBOL_ID = 'bq_XAUUSD';
-const DEFAULT_SIGNAL_INDICATOR_FILTERS: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
+const DEFAULT_SIGNAL_INDICATOR_FILTERS: AutoSignalIndicatorKey[] = ['bbma', 'grid', 'ma'];
 
-const VALID_INDICATORS = new Set<AutoSignalIndicatorKey>(['bbma', 'grid']);
+const VALID_INDICATORS = new Set<AutoSignalIndicatorKey>(['bbma', 'grid', 'ma']);
 
 const SHORT_MONTHS_ID = [
   'Jan',
@@ -1930,6 +1941,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       const isolatedCfg: AutoSignalIndicatorSettings = {
         bbma: { ...normInd.bbma, enabled: key === 'bbma' },
         grid: { ...normInd.grid, enabled: key === 'grid' },
+        ma: { ...normInd.ma, enabled: key === 'ma' },
       };
       const matchingToday = dailySignals.filter((sig) =>
         doesSignalMatchIndicatorConfig(sig, key, isolatedCfg, {
@@ -3102,6 +3114,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     triggerDebouncedIndicatorRescan(false);
   };
 
+  const updateMaConfig = (partial: Partial<AutoSignalMaConfig>) => {
+    autoSignalService.setIndicatorConfig({ ma: partial });
+    triggerDebouncedIndicatorRescan(false);
+  };
+
   const toggleIndicatorEnabled = (key: AutoSignalIndicatorKey) => {
     const nextEnabled = !autoSignalService.getIndicatorConfig()[key].enabled;
     autoSignalService.setIndicatorConfig({ [key]: { enabled: nextEnabled } });
@@ -3145,6 +3162,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         grid: {
           ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.grid,
           signalTimeframes: [...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.grid.signalTimeframes],
+        },
+        ma: {
+          ...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.ma,
+          signalTimeframes: [...DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.ma.signalTimeframes],
+          maLines: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.ma.maLines.map((l) => ({ ...l })),
+          maBuyRules: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.ma.maBuyRules.map((r) => ({ ...r })),
+          maSellRules: DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.ma.maSellRules.map((r) => ({ ...r })),
         },
       });
       triggerDebouncedIndicatorRescan(false);
@@ -4806,6 +4830,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 g.gridDirection === 'long' ? 'Long' : g.gridDirection === 'short' ? 'Short' : 'Neutral';
               const spShort = g.gridSpacing === 'geometric' ? 'Geom' : 'Arith';
               compactConfigLine = `${stratSym.code} · ${stratBotRules.lotSize.toFixed(2)} lot · ${tfSignalSummary} · ${dirShort} · ${spShort} ${g.gridCount}G · ${slShort}`;
+            } else if (key === 'ma') {
+              const m = cfg.ma;
+              const lineSummary = m.maLines.map((l) => `${l.type}${l.period}`).join('/');
+              const hasMtf = m.maLines.some((l) => {
+                const tfs = getMaLineTimeframes(l);
+                return tfs.length > 1 || tfs.some((tf) => !m.signalTimeframes.includes(tf));
+              });
+              const modeShort =
+                m.maTriggerMode === 'ma_cross'
+                  ? 'MA Cross'
+                  : m.maTriggerMode === 'both'
+                    ? 'Cross/Both'
+                    : 'Candle Cross';
+              compactConfigLine = `${stratSym.code} · ${stratBotRules.lotSize.toFixed(2)} lot · ${tfSignalSummary} · ${lineSummary}${hasMtf ? ' · MTF' : ''} · ${modeShort} · ${slShort}`;
             }
             const activeGuardTags = [
               stratBotRules.newsFilterEnabled ? 'News' : null,
@@ -5724,7 +5762,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           undefined,
           indicatorKey === 'grid'
             ? `Pilih timeframe eksekusi ${indicatorShortTitle} (${pairScopeLabel}) untuk menghitung rentang harga & mendeteksi lintasan level grid.`
-            : `Pilih timeframe indikator ${indicatorShortTitle} (${pairScopeLabel}) untuk mendeteksi & mengeksekusi sinyal (EXT, MHV, CSAK, CSM, Reentry).`
+            : indicatorKey === 'ma'
+              ? `Pilih timeframe utama ${indicatorShortTitle} (${pairScopeLabel}) untuk candle cross & close. Setiap garis MA juga bisa memakai MTF sendiri.`
+              : `Pilih timeframe indikator ${indicatorShortTitle} (${pairScopeLabel}) untuk mendeteksi & mengeksekusi sinyal (EXT, MHV, CSAK, CSM, Reentry).`
         )}
 
         <div className="flex flex-col gap-2.5">
@@ -6303,6 +6343,28 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             </section>
           );
         })()
+      ) : editingIndicator === 'ma' ? (
+        <MaStrategySettingsSection
+          config={cfg.ma}
+          timeframeOptions={ALL_SCAN_TIMEFRAMES}
+          activeBtnClass={BTN_ACTIVE_FINTECH}
+          timeframeSummary={formatSignalTimeframeSummary(cfg.ma.signalTimeframes)}
+          onUpdate={updateMaConfig}
+          sectionHeader={renderSettingSectionHeader(
+            'PARAMETER MOVING AVERAGE',
+            undefined,
+            'Atur jenis MA, periode bebas, multi-timeframe (MTF) tiap garis, serta urutan atas/bawah untuk eksekusi saat candle cross & tertutup.'
+          )}
+          mirrorSwitchNode={renderSettingSwitchRow({
+            label: 'SELL Otomatis Kebalikan BUY',
+            description:
+              'Membalik semua aturan BUY (Di Bawah ↔ Di Atas) secara otomatis untuk sinyal SELL.',
+            checked: cfg.ma.maAutoMirrorSell,
+            onChange: (checked) => updateMaConfig({ maAutoMirrorSell: checked }),
+            withTopBorder: true,
+          })}
+          renderFieldLabel={renderSettingFieldLabel}
+        />
       ) : null;
 
     const footerContentNode = (
@@ -6336,6 +6398,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         timeframeContent={timeframeContentNode}
         indicatorContent={indicatorContentNode}
         footerContent={footerContentNode}
+        showTimeframeTab={editingIndicator !== 'ma'}
       />
     );
   };

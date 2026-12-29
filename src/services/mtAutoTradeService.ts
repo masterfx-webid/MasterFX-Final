@@ -1990,7 +1990,7 @@ class MtAutoTradeService {
     const openTrades = journalService.getLatestOpenTrades();
     if (openTrades.length === 0) return;
 
-    const strategyKeys: AutoSignalIndicatorKey[] = ['bbma', 'grid'];
+    const strategyKeys: AutoSignalIndicatorKey[] = ['bbma', 'grid', 'ma'];
     const anyEnabled = strategyKeys.some(
       (k) => getStrategyBotRules(snap.indicatorConfig, k, this.config).basketTpEnabled
     );
