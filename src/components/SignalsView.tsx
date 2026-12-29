@@ -1578,18 +1578,81 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       }
     }
 
-    // Index live MT5 orders by ticket ONLY to enrich already-persisted VPS records (floating P/L or missing fields on older VPS builds)
+    // Index live MT5 orders by ticket to enrich persisted VPS records AND surface active/pending robot orders immediately
     const mtOpenByTicket = new Map<string, (typeof mtOpenTrades)[number]>();
     const mtPendingByTicket = new Map<string, (typeof mtPendingOrders)[number]>();
     const mtClosedByTicket = new Map<string, (typeof mtClosedTrades)[number]>();
     if (mtSession) {
       for (const tr of mtOpenTrades) {
         const t = String(tr.ticket).trim();
-        if (t) mtOpenByTicket.set(t, tr);
+        if (!t || t === '0' || t.startsWith('opt_')) continue;
+        mtOpenByTicket.set(t, tr);
+        if (!recordsByTicket.has(t) && isBotOrderComment(tr.comment)) {
+          const parsed = parseBotOrderComment(tr.comment);
+          const openSec = parseTradeTimeSec(tr.openTime)?.sec;
+          const openMs = openSec && openSec > 0 ? openSec * 1000 : Date.now();
+          const side: 'BUY' | 'SELL' =
+            String(tr.type || '').toUpperCase().includes('SELL') || parsed?.side === 'SELL' ? 'SELL' : 'BUY';
+          const primaryIndicator: AutoSignalIndicatorKey = parsed?.indicatorKey === 'grid' ? 'grid' : 'bbma';
+          recordsByTicket.set(t, {
+            signalId: `mt_live_open_${activeAccount}_${t}`,
+            accountNumber: activeAccount,
+            platform: activePlatform || undefined,
+            primaryIndicator,
+            indicators: [primaryIndicator],
+            comment: tr.comment,
+            symbolCode: tr.symbol,
+            brokerSymbol: tr.symbol,
+            side,
+            timeframeLabel: parsed?.timeframeLabel || 'M5',
+            lots: Number(tr.lots || 0),
+            ticket: tr.ticket,
+            entryPrice: Number(tr.openPrice || 0),
+            stopLoss: tr.stopLoss && tr.stopLoss > 0 ? tr.stopLoss : null,
+            takeProfit: tr.takeProfit && tr.takeProfit > 0 ? tr.takeProfit : null,
+            netProfit: typeof tr.netProfit === 'number' ? tr.netProfit : undefined,
+            commission: typeof tr.commission === 'number' ? tr.commission : undefined,
+            swap: typeof tr.swap === 'number' ? tr.swap : undefined,
+            openTimeMs: openMs,
+            status: 'ordered',
+            note: `Order robot aktif MT5 (#${t})`,
+            createdAtMs: openMs,
+          });
+        }
       }
       for (const ord of mtPendingOrders) {
         const t = String(ord.ticket).trim();
-        if (t) mtPendingByTicket.set(t, ord);
+        if (!t || t === '0' || t.startsWith('opt_')) continue;
+        mtPendingByTicket.set(t, ord);
+        if (!recordsByTicket.has(t) && isBotOrderComment(ord.comment)) {
+          const parsed = parseBotOrderComment(ord.comment);
+          const openSec = parseTradeTimeSec(ord.openTime)?.sec;
+          const openMs = openSec && openSec > 0 ? openSec * 1000 : Date.now();
+          const side: 'BUY' | 'SELL' =
+            String(ord.side || '').toUpperCase().includes('SELL') || parsed?.side === 'SELL' ? 'SELL' : 'BUY';
+          const primaryIndicator: AutoSignalIndicatorKey = parsed?.indicatorKey === 'grid' ? 'grid' : 'bbma';
+          recordsByTicket.set(t, {
+            signalId: `mt_live_pending_${activeAccount}_${t}`,
+            accountNumber: activeAccount,
+            platform: activePlatform || undefined,
+            primaryIndicator,
+            indicators: [primaryIndicator],
+            comment: ord.comment,
+            symbolCode: ord.symbol,
+            brokerSymbol: ord.symbol,
+            side,
+            timeframeLabel: parsed?.timeframeLabel || 'M5',
+            lots: Number(ord.lots || 0),
+            ticket: ord.ticket,
+            entryPrice: Number(ord.openPrice || 0),
+            stopLoss: ord.stopLoss && ord.stopLoss > 0 ? ord.stopLoss : null,
+            takeProfit: ord.takeProfit && ord.takeProfit > 0 ? ord.takeProfit : null,
+            openTimeMs: openMs,
+            status: 'ordered',
+            note: `Pending order robot MT5 (#${t})`,
+            createdAtMs: openMs,
+          });
+        }
       }
       for (const tr of mtClosedTrades) {
         const t = String(tr.ticket).trim();

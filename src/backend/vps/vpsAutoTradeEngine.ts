@@ -542,6 +542,11 @@ export class VpsAutoTradeEngine extends EventEmitter {
     rt.mtOpenTrades = nextOpen;
     rt.prevOpenTradesMap = nextMap;
     rt.mtOpenTradesVerified = true;
+
+    // Immediately persist any live open MT5 robot orders into VPS SQLite so Robot Hari Ini never misses active positions
+    if (this.syncOpenRobotTradesToVps(uid, userState, rt)) {
+      this.emit('userUpdated', uid);
+    }
   }
 
   private async reconcileDisappearedOpenTrades(
@@ -1672,6 +1677,98 @@ export class VpsAutoTradeEngine extends EventEmitter {
     };
   }
 
+  private syncOpenRobotTradesToVps(
+    uid: string,
+    userState: PersistedUserState,
+    rt: MtUserRuntime
+  ): boolean {
+    const accountNumber = String(userState.mtCredentials?.accountNumber || '').trim();
+    if (!accountNumber || !rt.mtOpenTrades || rt.mtOpenTrades.length === 0) return false;
+    const platform = userState.mtCredentials?.platform;
+    const nowMs = Date.now();
+
+    const freshState = this.storage.getUserState(uid);
+    const existingByTicket = new Map<string, MtAutoTradeRecord>();
+    for (const rec of freshState.records) {
+      const t = rec.ticket !== undefined && rec.ticket !== null ? String(rec.ticket).trim() : '';
+      if (!t || t === '0' || t.startsWith('opt_')) continue;
+      const recAcc = String(rec.accountNumber || '').trim();
+      if (recAcc && recAcc !== accountNumber) continue;
+      if (!existingByTicket.has(t)) {
+        existingByTicket.set(t, rec);
+      }
+    }
+
+    let changed = false;
+    for (const openTrade of rt.mtOpenTrades) {
+      const ticketStr = openTrade?.ticket !== undefined ? String(openTrade.ticket).trim() : '';
+      if (!ticketStr || ticketStr === '0' || ticketStr.startsWith('opt_')) continue;
+      const existingRec = existingByTicket.get(ticketStr);
+      if (!isBotOrderComment(openTrade.comment) && !existingRec) continue;
+
+      const parsedComment = parseBotOrderComment(openTrade.comment || existingRec?.comment);
+      const primaryIndicator: AutoSignalIndicatorKey =
+        parsedComment?.indicatorKey === 'grid' || existingRec?.primaryIndicator === 'grid' ? 'grid' : 'bbma';
+      const openSec = parseTradeTimeSec(openTrade.openTime)?.sec;
+      const openTimeMs = openSec && openSec > 0 ? openSec * 1000 : existingRec?.openTimeMs;
+      const symbolCode =
+        existingRec?.symbolCode || resolveCanonicalSymbolCode(openTrade.symbol) || openTrade.symbol;
+      const side: 'BUY' | 'SELL' =
+        String(openTrade.type || '').toUpperCase().includes('SELL') ||
+        parsedComment?.side === 'SELL' ||
+        existingRec?.side === 'SELL'
+          ? 'SELL'
+          : 'BUY';
+      const sl = openTrade.stopLoss && openTrade.stopLoss > 0 ? openTrade.stopLoss : existingRec?.stopLoss ?? null;
+      const tp = openTrade.takeProfit && openTrade.takeProfit > 0 ? openTrade.takeProfit : existingRec?.takeProfit ?? null;
+      const profit =
+        typeof openTrade.profit === 'number' && Number.isFinite(openTrade.profit)
+          ? openTrade.profit
+          : existingRec?.profit;
+      const entryPx = Number(openTrade.openPrice || existingRec?.entryPrice || 0);
+      const needsUpdate =
+        !existingRec ||
+        existingRec.status !== 'ordered' ||
+        existingRec.openTimeMs !== openTimeMs ||
+        (existingRec.entryPrice !== entryPx && entryPx > 0) ||
+        existingRec.stopLoss !== sl ||
+        existingRec.takeProfit !== tp ||
+        existingRec.primaryIndicator !== primaryIndicator;
+
+      if (!needsUpdate) continue;
+
+      const nextRecord: MtAutoTradeRecord = {
+        signalId: existingRec?.signalId || `mt_vps_${accountNumber}_${ticketStr}`,
+        accountNumber,
+        platform: platform || existingRec?.platform,
+        primaryIndicator,
+        indicators: existingRec?.indicators?.length ? existingRec.indicators : [primaryIndicator],
+        comment: existingRec?.comment || openTrade.comment,
+        symbolCode,
+        brokerSymbol: openTrade.symbol || existingRec?.brokerSymbol || symbolCode,
+        side,
+        timeframeLabel: parsedComment?.timeframeLabel || existingRec?.timeframeLabel || 'M5',
+        lots: Number(openTrade.lots || existingRec?.lots || 0),
+        ticket: openTrade.ticket,
+        entryPrice: entryPx,
+        stopLoss: sl,
+        takeProfit: tp,
+        profit,
+        openTimeMs,
+        status: 'ordered',
+        note:
+          existingRec?.status === 'ordered' && existingRec?.note
+            ? existingRec.note
+            : `Disinkronkan dari MT5 aktif (#${ticketStr})`,
+        createdAtMs: existingRec?.createdAtMs || openTimeMs || nowMs,
+      };
+      this.storage.upsertTradeRecord(uid, nextRecord);
+      existingByTicket.set(ticketStr, nextRecord);
+      changed = true;
+    }
+    return changed;
+  }
+
   private async syncBrokerRobotHistoryToVps(
     uid: string,
     userState: PersistedUserState,
@@ -1683,9 +1780,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
     if (!accountNumber) return;
     const platform = userState.mtCredentials?.platform;
 
+    // 1) Always backfill live open robot orders first (independent of closed history API latency/errors)
+    let changedCount = this.syncOpenRobotTradesToVps(uid, userState, rt) ? 1 : 0;
+
     const nowMs = Date.now();
     const isInitial = !rt.lastHistoryBackfillAtMs;
     if (!options?.force && !isInitial && nowMs - (rt.lastHistoryBackfillAtMs || 0) < 3 * 60_000) {
+      if (changedCount > 0) this.emit('userUpdated', uid);
       return;
     }
     // Set timestamp optimistically with shorter retry window if request fails
@@ -1700,6 +1801,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       if (!ordersRes?.success || !Array.isArray(ordersRes.trades)) {
         // Retry in 30s if transient fetch failure
         rt.lastHistoryBackfillAtMs = nowMs - (3 * 60_000 - 30_000);
+        if (changedCount > 0) this.emit('userUpdated', uid);
         return;
       }
 
@@ -1713,70 +1815,6 @@ export class VpsAutoTradeEngine extends EventEmitter {
         if (!existingByTicket.has(t)) {
           existingByTicket.set(t, rec);
         }
-      }
-
-      let changedCount = 0;
-
-      // 1) Backfill live open robot orders on broker that are not yet tracked in VPS SQLite
-      for (const openTrade of rt.mtOpenTrades) {
-        const ticketStr = openTrade?.ticket !== undefined ? String(openTrade.ticket).trim() : '';
-        if (!ticketStr || ticketStr === '0' || ticketStr.startsWith('opt_')) continue;
-        const existingRec = existingByTicket.get(ticketStr);
-        if (!isBotOrderComment(openTrade.comment) && !existingRec) continue;
-
-        const parsedComment = parseBotOrderComment(openTrade.comment);
-        const primaryIndicator: AutoSignalIndicatorKey =
-          parsedComment?.indicatorKey === 'grid' || existingRec?.primaryIndicator === 'grid' ? 'grid' : 'bbma';
-        const openSec = parseTradeTimeSec(openTrade.openTime)?.sec;
-        const openTimeMs = openSec && openSec > 0 ? openSec * 1000 : existingRec?.openTimeMs;
-        const symbolCode =
-          existingRec?.symbolCode || resolveCanonicalSymbolCode(openTrade.symbol) || openTrade.symbol;
-        const side: 'BUY' | 'SELL' =
-          String(openTrade.type || '').toUpperCase().includes('SELL') ||
-          parsedComment?.side === 'SELL' ||
-          existingRec?.side === 'SELL'
-            ? 'SELL'
-            : 'BUY';
-        const sl = openTrade.stopLoss && openTrade.stopLoss > 0 ? openTrade.stopLoss : existingRec?.stopLoss ?? null;
-        const tp = openTrade.takeProfit && openTrade.takeProfit > 0 ? openTrade.takeProfit : existingRec?.takeProfit ?? null;
-        const profit = typeof openTrade.profit === 'number' && Number.isFinite(openTrade.profit) ? openTrade.profit : existingRec?.profit;
-        const entryPx = Number(openTrade.openPrice || existingRec?.entryPrice || 0);
-        const needsUpdate =
-          !existingRec ||
-          existingRec.status !== 'ordered' ||
-          existingRec.openTimeMs !== openTimeMs ||
-          (existingRec.entryPrice !== entryPx && entryPx > 0) ||
-          existingRec.stopLoss !== sl ||
-          existingRec.takeProfit !== tp ||
-          existingRec.primaryIndicator !== primaryIndicator;
-
-        if (!needsUpdate) continue;
-
-        const nextRecord: MtAutoTradeRecord = {
-          signalId: existingRec?.signalId || `mt_vps_${accountNumber}_${ticketStr}`,
-          accountNumber,
-          platform: platform || existingRec?.platform,
-          primaryIndicator,
-          indicators: existingRec?.indicators?.length ? existingRec.indicators : [primaryIndicator],
-          comment: existingRec?.comment || openTrade.comment,
-          symbolCode,
-          brokerSymbol: openTrade.symbol || existingRec?.brokerSymbol || symbolCode,
-          side,
-          timeframeLabel: parsedComment?.timeframeLabel || existingRec?.timeframeLabel || 'M5',
-          lots: Number(openTrade.lots || existingRec?.lots || 0),
-          ticket: openTrade.ticket,
-          entryPrice: entryPx,
-          stopLoss: sl,
-          takeProfit: tp,
-          profit,
-          openTimeMs,
-          status: 'ordered',
-          note: existingRec?.note || `Disinkronkan dari MT5 aktif (#${ticketStr})`,
-          createdAtMs: existingRec?.createdAtMs || openTimeMs || nowMs,
-        };
-        this.storage.upsertTradeRecord(uid, nextRecord);
-        existingByTicket.set(ticketStr, nextRecord);
-        changedCount += 1;
       }
 
       // 2) Backfill closed MT5 robot orders into VPS SQLite with full broker P/L, close price, and close reason

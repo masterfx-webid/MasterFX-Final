@@ -3270,7 +3270,7 @@ export interface VpsCacheStats {
   encryptedCredentials: boolean;
 }
 
-export const EXPECTED_VPS_WORKER_BUILD_VERSION = 26;
+export const EXPECTED_VPS_WORKER_BUILD_VERSION = 27;
 
 export interface VpsSyncPayload {
   userId?: string;
