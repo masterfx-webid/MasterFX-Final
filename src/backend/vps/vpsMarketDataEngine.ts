@@ -625,7 +625,18 @@ export class VpsMarketDataEngine extends EventEmitter {
   ): { bid: number; ask: number; spread: number; updatedAtMs: number } | null {
     const uid = sanitizeVpsUserId(userId);
     const clean = normalizeSymbolCodeForSource('broker', brokerSymbol, brokerSymbol);
-    const tick = this.brokerLatestTicks.get(`${uid}::${clean}`);
+    let tick = this.brokerLatestTicks.get(`${uid}::${clean}`);
+    if (!tick) {
+      const targetPrefix = `${uid}::`;
+      const cleanLower = clean.toLowerCase();
+      for (const [k, v] of this.brokerLatestTicks.entries()) {
+        if (!k.startsWith(targetPrefix)) continue;
+        if (k.slice(targetPrefix.length).toLowerCase() === cleanLower) {
+          tick = v;
+          break;
+        }
+      }
+    }
     if (!tick || tick.updatedAtMs <= 0) return null;
     if (Date.now() - tick.updatedAtMs > maxAgeMs) return null;
     const bid = tick.bid && tick.bid > 0 ? tick.bid : tick.price > 0 ? tick.price : 0;

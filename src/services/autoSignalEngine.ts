@@ -104,6 +104,8 @@ export interface ScanTimeframeInput {
   tfCandles: Candle[];
   lowerTfCandles?: Candle[];
   htfCandlesByTf?: Record<number, Candle[]>;
+  /** Optional MA-only MTF candle caches so MA line timeframes never alter BBMA HTF filtering */
+  maHtfCandlesByTf?: Record<number, Candle[]>;
   rrRatio?: AutoSignalRiskReward;
   slTpConfig?: AutoSignalSlTpConfig;
   indicatorConfig?: AutoSignalIndicatorSettings | null;
@@ -3886,6 +3888,20 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       }
     }
   }
+  const causalMaHtfCaches: Record<number, Candle[]> = {
+    ...causalHtfCaches,
+  };
+  if (input.maHtfCandlesByTf) {
+    for (const [rawSecKey, rawArr] of Object.entries(input.maHtfCandlesByTf)) {
+      const mtfSec = Number(rawSecKey);
+      if (!Number.isFinite(mtfSec) || mtfSec <= 0 || mtfSec === tfSec) continue;
+      if (!Array.isArray(rawArr) || rawArr.length === 0) continue;
+      const sliced = sliceCandlesClosedBeforeCutoff(rawArr, mtfSec, maxAllowedCloseTime);
+      if (sliced.length > 0) {
+        causalMaHtfCaches[mtfSec] = sliced;
+      }
+    }
+  }
   registerHtfCacheForMap(cacheMap, causalHtfCaches);
 
   // Lazy per-strategy SL/TP & deterministic config snapshot cache (avoids building snapshots for inactive strategies)
@@ -4050,7 +4066,14 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         nowSec: effectiveEvalSec,
       });
       if (!guardRes.allowed) {
-        if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+        // Never permanently blacklist signals on transient live spread/margin spikes
+        const isTransientLiveBlock =
+          guardRes.reasonCode === 'wide_spread' ||
+          guardRes.reasonCode === 'spread_sl_ratio' ||
+          guardRes.reasonCode === 'hmr_margin_low';
+        if (!isTransientLiveBlock && input.blockedIdsOut) {
+          input.blockedIdsOut.push(candId);
+        }
         return true;
       }
     }
@@ -4589,7 +4612,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
               nowSec: effectiveEvalSec,
             });
             if (!actGuardRes.allowed) {
-              if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+              const isTransientLiveBlock =
+                actGuardRes.reasonCode === 'wide_spread' ||
+                actGuardRes.reasonCode === 'spread_sl_ratio' ||
+                actGuardRes.reasonCode === 'hmr_margin_low';
+              if (!isTransientLiveBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
               return;
             }
           }
@@ -4944,7 +4971,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
             nowSec: effectiveEvalSec,
           });
           if (!actGuardRes.allowed) {
-            if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+            const isTransientLiveBlock =
+              actGuardRes.reasonCode === 'wide_spread' ||
+              actGuardRes.reasonCode === 'spread_sl_ratio' ||
+              actGuardRes.reasonCode === 'hmr_margin_low';
+            if (!isTransientLiveBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
             return false;
           }
         }
@@ -5041,7 +5072,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
 
     for (const line of maCfg.maLines) {
       const effTfSec = pickMaLineTimeframeForScan(line, tfSec);
-      const srcCandles = effTfSec === tfSec ? closedCandles : causalHtfCaches[effTfSec];
+      const srcCandles = effTfSec === tfSec ? closedCandles : causalMaHtfCaches[effTfSec];
       if (!srcCandles || srcCandles.length < Math.max(2, line.period)) continue;
 
       const rawVals = computeMovingAverageValues(srcCandles, line.type, line.period, line.source);
@@ -5203,7 +5234,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           nowSec: effectiveEvalSec,
         });
         if (!guardRes.allowed) {
-          if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+          const isTransientLiveBlock =
+            guardRes.reasonCode === 'wide_spread' ||
+            guardRes.reasonCode === 'spread_sl_ratio' ||
+            guardRes.reasonCode === 'hmr_margin_low';
+          if (!isTransientLiveBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
           return;
         }
       }
@@ -5379,7 +5414,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           nowSec: effectiveEvalSec,
         });
         if (!actGuardRes.allowed) {
-          if (input.blockedIdsOut) input.blockedIdsOut.push(candId);
+          const isTransientLiveBlock =
+            actGuardRes.reasonCode === 'wide_spread' ||
+            actGuardRes.reasonCode === 'spread_sl_ratio' ||
+            actGuardRes.reasonCode === 'hmr_margin_low';
+          if (!isTransientLiveBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
           return;
         }
       }

@@ -410,6 +410,27 @@ export class VpsAutoTradeEngine extends EventEmitter {
     );
   }
 
+  private getCachedBrokerQuote(
+    uid: string,
+    symbol: string,
+    maxAgeMs: number
+  ): { bid: number; ask: number; spread: number; updatedAtMs: number } | null {
+    const clean = String(symbol || '').trim();
+    if (!clean) return null;
+    const nowMs = Date.now();
+    const direct = this.brokerQuoteCache.get(`${uid}::${clean}`);
+    if (direct && nowMs - direct.updatedAtMs <= maxAgeMs) return direct;
+    const prefix = `${uid}::`;
+    const targetLow = clean.toLowerCase();
+    for (const [k, v] of this.brokerQuoteCache.entries()) {
+      if (!k.startsWith(prefix)) continue;
+      if (k.slice(prefix.length).toLowerCase() === targetLow && nowMs - v.updatedAtMs <= maxAgeMs) {
+        return v;
+      }
+    }
+    return null;
+  }
+
   private emitTradeEvent(evt: VpsTradeNotificationEvent) {
     this.emit('tradeEvent', evt);
   }
@@ -867,9 +888,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     const brokerSym = this.resolveBrokerSymbolForUser(uid, requestedCode) || requestedCode;
     const brokerMeta = this.getBrokerSymbolMetaForUser(uid, brokerSym);
     const mdQuote = this.marketData.getBrokerBidAsk(uid, brokerSym, 25_000);
-    const cachedQuote = this.brokerQuoteCache.get(`${uid}::${brokerSym}`);
-    const freshQuote =
-      cachedQuote && Date.now() - cachedQuote.updatedAtMs <= 25_000 ? cachedQuote : null;
+    const freshQuote = this.getCachedBrokerQuote(uid, brokerSym, 25_000);
     const bid = mdQuote?.bid || freshQuote?.bid || null;
     const ask = mdQuote?.ask || freshQuote?.ask || null;
     const spreadPrice =
@@ -1876,9 +1895,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
         stratBotRules.spreadFilterEnabled)
     ) {
       const mdQuote = this.marketData.getBrokerBidAsk(uid, brokerSym, 25_000);
-      const cachedQuote = this.brokerQuoteCache.get(`${uid}::${brokerSym}`);
-      const freshQuote =
-        cachedQuote && Date.now() - cachedQuote.updatedAtMs <= 25_000 ? cachedQuote : null;
+      const freshQuote = this.getCachedBrokerQuote(uid, brokerSym, 25_000);
       const bidPx = mdQuote?.bid || freshQuote?.bid || 0;
       const askPx = mdQuote?.ask || freshQuote?.ask || 0;
       const spreadPx =
@@ -1936,10 +1953,17 @@ export class VpsAutoTradeEngine extends EventEmitter {
         state: 'open',
       }));
 
+      const guardDecimals =
+        typeof brokerMeta?.digits === 'number' &&
+        Number.isFinite(brokerMeta.digits) &&
+        brokerMeta.digits >= 0 &&
+        brokerMeta.digits <= 8
+          ? Math.round(brokerMeta.digits)
+          : syncedSig.decimals;
       const guardResult = evaluateInstitutionalEntryGuard({
         symbolCode: syncedSig.symbolCode,
         brokerSymbol: brokerSym,
-        decimals: syncedSig.decimals,
+        decimals: guardDecimals,
         pipSize: syncedSig.pipSize,
         timeframeLabel: syncedSig.timeframeLabel,
         entryPrice: livePx,
@@ -3409,7 +3433,6 @@ export class VpsAutoTradeEngine extends EventEmitter {
         if (activeCanonSetupKeys.has(setupKey)) {
           continue;
         }
-        activeCanonSetupKeys.add(setupKey);
 
         if (rt.mtBrokerSymbols.length === 0) {
           await this.ensureBrokerSymbolsLoaded(rt, false);
@@ -3424,9 +3447,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
           35_000
         );
         const mdBrokerQuote = this.marketData.getBrokerBidAsk(uid, brokerSym, 25_000);
-        const cachedQuote = this.brokerQuoteCache.get(`${uid}::${brokerSym}`);
-        const freshCachedQuote =
-          cachedQuote && Date.now() - cachedQuote.updatedAtMs <= 25_000 ? cachedQuote : null;
+        const freshCachedQuote = this.getCachedBrokerQuote(uid, brokerSym, 25_000);
         const sideBrokerPx = mdBrokerQuote
           ? sig.side === 'BUY'
             ? mdBrokerQuote.ask || mdBrokerQuote.bid
@@ -3471,16 +3492,20 @@ export class VpsAutoTradeEngine extends EventEmitter {
             const resolvedAsk = ask > 0 ? ask : bid;
             const spread =
               resolvedBid > 0 && resolvedAsk > resolvedBid ? resolvedAsk - resolvedBid : 0;
-            this.brokerQuoteCache.set(`${uid}::${sym}`, {
+            const qEntry = {
               bid: resolvedBid,
               ask: resolvedAsk,
               spread,
               updatedAtMs: fetchedAt,
-            });
+            };
+            this.brokerQuoteCache.set(`${uid}::${sym}`, qEntry);
             if (
               sym.toLowerCase() === brokerSym.toLowerCase() ||
               resolveCanonicalSymbolCode(sym) === resolveCanonicalSymbolCode(sig.symbolCode)
             ) {
+              if (brokerSym && brokerSym !== sym) {
+                this.brokerQuoteCache.set(`${uid}::${brokerSym}`, qEntry);
+              }
               const px = sig.side === 'BUY' ? resolvedAsk : resolvedBid;
               if (Number.isFinite(px) && px > 0) {
                 execLivePx = px;
@@ -3492,64 +3517,26 @@ export class VpsAutoTradeEngine extends EventEmitter {
         if (!execLivePx || !Number.isFinite(execLivePx) || execLivePx <= 0) {
           const blockReason =
             verifiedLive.reason ||
-            'Data harga pasar stale atau tidak valid — eksekusi order dibatalkan demi keamanan';
-          const comment = buildBotOrderComment(sig, 'vps');
-          const staleBotRules = getStrategyBotRules(
-            latestState.indicatorConfig,
-            sig.primaryIndicator,
-            latestState.autoTradeConfig
-          );
-          const lock = this.storage.acquireOrderIntentLock({
-            userId: uid,
-            signalId: sig.id,
-            setupKey,
-            comment,
-            brokerSymbol: brokerSym,
-            side: sig.side,
-            lots: staleBotRules.lotSize,
+            'Data harga pasar stale atau tidak valid — menunggu quote live broker';
+          const nowHoldMs = Date.now();
+          const holdKey = `${uid}::${sig.id}`;
+          const prevHold = this.guardHoldMap.get(holdKey);
+          const shouldLogHold =
+            !prevHold ||
+            prevHold.lastCode !== 'stale_quote' ||
+            nowHoldMs - prevHold.lastLogAtMs >= 60_000;
+          this.guardHoldMap.set(holdKey, {
+            lastEvalAtMs: nowHoldMs,
+            lastLogAtMs: shouldLogHold ? nowHoldMs : prevHold.lastLogAtMs,
+            lastCode: 'stale_quote',
           });
-          if (lock.acquired) {
-            this.storage.resolveOrderIntent(uid, sig.id, { status: 'failed', errorMessage: blockReason });
+          if (shouldLogHold) {
             this.storage.setUserExecutionMeta(uid, { lastExecutionError: blockReason });
-            this.storage.upsertTradeRecord(uid, {
-              signalId: sig.id,
-              accountNumber: latestState.mtCredentials?.accountNumber,
-              platform: latestState.mtCredentials?.platform,
-              primaryIndicator: sig.primaryIndicator,
-              indicators: sig.indicators,
-              comment,
-              symbolCode: sig.symbolCode,
-              brokerSymbol: brokerSym,
-              side: sig.side,
-              timeframeLabel: sig.timeframeLabel,
-              lots: staleBotRules.lotSize,
-              entryPrice: verifiedLive.price || 0,
-              stopLoss: null,
-              takeProfit: null,
-              status: 'failed',
-              note: `Dibatalkan (Data Stale): ${blockReason}`,
-              createdAtMs: Date.now(),
-            });
             this.storage.addLog(
               'warn',
-              `Eksekusi ${sig.side} ${brokerSym} dibatalkan (data stale): ${blockReason}`,
+              `Eksekusi ${sig.side} ${brokerSym} ditunda sementara (menunggu harga live): ${blockReason}`,
               uid
             );
-            this.emitTradeEvent({
-              type: 'order_failed',
-              eventId: `ord_stale_${uid}_${sig.id}`,
-              userId: uid,
-              symbol: sig.symbolCode,
-              brokerSymbol: brokerSym,
-              side: sig.side,
-              lots: staleBotRules.lotSize,
-              entryPrice: verifiedLive.price || 0,
-              accountNumber: latestState.mtCredentials?.accountNumber,
-              platform: latestState.mtCredentials?.platform,
-              currency: rt.mtLastSummary?.currency || 'USD',
-              reason: blockReason,
-              timestampMs: Date.now(),
-            });
             this.emit('userUpdated', uid);
           }
           continue;
@@ -3567,6 +3554,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
           continue;
         }
 
+        activeCanonSetupKeys.add(setupKey);
         await this.executeSignalForUser(uid, freshExecState, rt, latestSig, execLivePx, setupKey);
       }
 

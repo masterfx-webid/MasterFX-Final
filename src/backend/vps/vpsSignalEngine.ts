@@ -139,8 +139,8 @@ export class VpsSignalEngine extends EventEmitter {
     livePrice?: number | null;
     economicEvents: EconomicEvent[];
     nowSec: number;
-  }): boolean {
-    const { uid, sig, symCode, userState, candles, livePrice, economicEvents, nowSec } = params;
+  }): { blocked: boolean; isTransient: boolean } {
+    const { uid, sig, symCode, userState, livePrice, economicEvents, nowSec } = params;
     const rules = getStrategyBotRules(
       userState.indicatorConfig,
       sig.primaryIndicator,
@@ -149,7 +149,7 @@ export class VpsSignalEngine extends EventEmitter {
     if (
       !(rules.newsFilterEnabled || rules.hmrFilterEnabled || rules.spreadFilterEnabled)
     ) {
-      return false;
+      return { blocked: false, isTransient: false };
     }
 
     const liveGuard = this.institutionalLiveGuardResolver?.(uid, symCode);
@@ -175,7 +175,14 @@ export class VpsSignalEngine extends EventEmitter {
       rules,
       nowSec,
     });
-    return !guardRes.allowed;
+    if (guardRes.allowed) {
+      return { blocked: false, isTransient: false };
+    }
+    const isTransient =
+      guardRes.reasonCode === 'wide_spread' ||
+      guardRes.reasonCode === 'spread_sl_ratio' ||
+      guardRes.reasonCode === 'hmr_margin_low';
+    return { blocked: true, isTransient };
   }
 
   private resolveDirectionalTickPrice(
@@ -843,6 +850,7 @@ export class VpsSignalEngine extends EventEmitter {
             }
 
             const htfCandlesByTf: Record<number, Candle[]> = {};
+            const maHtfCandlesByTf: Record<number, Candle[]> = {};
             const mtfTipParts: string[] = [];
             if (
               isIndicatorActiveOnSymbolAndTimeframe(
@@ -867,10 +875,40 @@ export class VpsSignalEngine extends EventEmitter {
                   if (mtfSeries && mtfSeries.candles.length > 0) {
                     mtfCandles = mtfSeries.candles;
                     resolvedCandlesMap.set(mtfTaskKey, mtfCandles);
+                  } else {
+                    try {
+                      const maxPeriodOnTf = userState.indicatorConfig.ma.maLines
+                        .filter((l) => {
+                          const tfs = Array.isArray(l.timeframes) && l.timeframes.length > 0
+                            ? l.timeframes
+                            : l.timeframeSec
+                              ? [l.timeframeSec]
+                              : [];
+                          return tfs.includes(mtfSec);
+                        })
+                        .reduce((mx, l) => Math.max(mx, l.period || 0), 21);
+                      const neededBars = Math.max(
+                        mtfSec <= 300 ? 1500 : 700,
+                        Math.min(2500, maxPeriodOnTf * 2 + 120)
+                      );
+                      const loaded = await this.marketData.ensureSeriesLoaded({
+                        source: item.source,
+                        symbolCode: item.code,
+                        granularity: mtfSec,
+                        userId: item.source === 'broker' ? uid : undefined,
+                        limit: item.source === 'broker' ? Math.min(1200, neededBars) : neededBars,
+                      });
+                      if (loaded && loaded.candles.length > 0) {
+                        mtfCandles = loaded.candles;
+                        resolvedCandlesMap.set(mtfTaskKey, mtfCandles);
+                      }
+                    } catch {
+                      // Leave missing if upstream fetch fails temporarily
+                    }
                   }
                 }
                 if (mtfCandles && mtfCandles.length > 0) {
-                  htfCandlesByTf[mtfSec] = mtfCandles;
+                  maHtfCandlesByTf[mtfSec] = mtfCandles;
                   const mtfClosed = this.getClosedTipInfo(mtfCandles, mtfSec, nowSec);
                   mtfTipParts.push(`${mtfSec}:${mtfClosed.time}:${mtfClosed.ohlc}`);
                 }
@@ -935,8 +973,9 @@ export class VpsSignalEngine extends EventEmitter {
                   sig.status === 'PENDING' &&
                   nextSig.status !== 'PENDING' &&
                   !nextSig.isClosed &&
-                  !protectedSignalIds.has(sig.id) &&
-                  this.isActivationBlockedByProtection({
+                  !protectedSignalIds.has(sig.id)
+                ) {
+                  const actBlock = this.isActivationBlockedByProtection({
                     uid,
                     sig,
                     symCode: item.code,
@@ -945,13 +984,16 @@ export class VpsSignalEngine extends EventEmitter {
                     livePrice: sigLivePx,
                     economicEvents: userEconomicEvents,
                     nowSec,
-                  })
-                ) {
-                  this.recordBlockedSignalId(blockedBucket, sig.id);
-                  if (this.storage.deleteUserSignal(uid, sig.id)) {
-                    totalRemoved += 1;
+                  });
+                  if (actBlock.blocked) {
+                    if (!actBlock.isTransient) {
+                      this.recordBlockedSignalId(blockedBucket, sig.id);
+                      if (this.storage.deleteUserSignal(uid, sig.id)) {
+                        totalRemoved += 1;
+                      }
+                    }
+                    continue;
                   }
-                  continue;
                 }
                 if (
                   nextSig !== sig &&
@@ -1015,6 +1057,7 @@ export class VpsSignalEngine extends EventEmitter {
               tfCandles,
               lowerTfCandles,
               htfCandlesByTf,
+              maHtfCandlesByTf,
               slTpConfig: userState.slTpConfig,
               indicatorConfig: userState.indicatorConfig,
               botExecutionRules: userState.autoTradeConfig,
@@ -1061,8 +1104,9 @@ export class VpsSignalEngine extends EventEmitter {
                   sig.status === 'PENDING' &&
                   evaluated.status !== 'PENDING' &&
                   !evaluated.isClosed &&
-                  !protectedSignalIds.has(evaluated.id) &&
-                  this.isActivationBlockedByProtection({
+                  !protectedSignalIds.has(evaluated.id)
+                ) {
+                  const actBlock = this.isActivationBlockedByProtection({
                     uid,
                     sig: evaluated,
                     symCode: item.code,
@@ -1071,10 +1115,13 @@ export class VpsSignalEngine extends EventEmitter {
                     livePrice: sigLivePx,
                     economicEvents: userEconomicEvents,
                     nowSec,
-                  })
-                ) {
-                  this.recordBlockedSignalId(blockedBucket, evaluated.id);
-                  return false;
+                  });
+                  if (actBlock.blocked) {
+                    if (!actBlock.isTransient) {
+                      this.recordBlockedSignalId(blockedBucket, evaluated.id);
+                    }
+                    return false;
+                  }
                 }
                 return true;
               })
