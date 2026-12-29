@@ -207,7 +207,7 @@ export class VpsSignalEngine extends EventEmitter {
     // Run initial scan immediately after boot regardless of autoTradeConfig.enabled or connected browsers
     setTimeout(() => {
       if (this.started) void this.scanAllUsers();
-    }, 300);
+    }, 1500);
 
     this.scanTimer = setInterval(() => {
       void this.scanAllUsers();

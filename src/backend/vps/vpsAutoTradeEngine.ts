@@ -255,7 +255,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     }, 5_000);
     setTimeout(() => {
       if (this.started) void this.tickAllArmedUsers();
-    }, 800);
+    }, 2000);
   }
 
   public stop() {

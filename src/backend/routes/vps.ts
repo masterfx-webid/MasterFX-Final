@@ -1894,20 +1894,24 @@ WantedBy=multi-user.target
       );
     }
 
-    // 5. Verify local worker health inside SSH
-    const healthInside = await session.exec(
-      `bash -lc 'for i in 1 2 3 4 5 6; do if curl -fsS http://127.0.0.1:${agentPort}/health >/dev/null 2>&1; then echo HEALTH_OK; break; fi; sleep 1; done'`,
-      15_000
-    );
+    // 5. Verify local worker health inside SSH (bounded timeout + proxy-bypass + Node fallback for 1-vCPU VPS startup)
+    const healthProbeScript = [
+      `for i in $(seq 1 20); do`,
+      `  if command -v curl >/dev/null 2>&1 && curl -fsS --noproxy '*' --max-time 3 "http://127.0.0.1:${agentPort}/health" >/dev/null 2>&1; then echo HEALTH_OK; break; fi`,
+      `  if "${nodeBin}" -e "const h=require('http');const r=h.get({host:'127.0.0.1',port:${agentPort},path:'/health',timeout:2500},s=>{s.resume();process.exit(s.statusCode===200?0:1)});r.on('timeout',()=>{r.destroy();process.exit(1)});r.on('error',()=>process.exit(1));" >/dev/null 2>&1; then echo HEALTH_OK; break; fi`,
+      `  sleep 1`,
+      `done`,
+    ].join('\n');
+    const healthInside = await session.exec(`bash -s <<'MFXEOF'\n${healthProbeScript}\nMFXEOF`, 35_000);
     if (!healthInside.stdout.includes('HEALTH_OK')) {
-      const journalLog = await session.exec(
-        `${sysPrefix}journalctl -u ${SERVICE_NAME} -n 15 --no-pager 2>/dev/null || true`,
+      const diagRes = await session.exec(
+        `${sysPrefix}systemctl is-active ${SERVICE_NAME} 2>/dev/null || true; ${sysPrefix}journalctl -u ${SERVICE_NAME} -n 20 --no-pager 2>/dev/null || true`,
         8000
       );
       return jsonResponse(
         {
           success: false,
-          error: `Worker terpasang tetapi belum merespons di VPS. Log: ${journalLog.stdout.slice(-240)}`,
+          error: `Worker terpasang tetapi belum merespons di VPS. Log: ${diagRes.stdout.slice(-600)}`,
         },
         500,
         'no-store'
@@ -1962,8 +1966,8 @@ WantedBy=multi-user.target
     if (!externalStatus) {
       try {
         const localRes = await session.exec(
-          `curl -fsS -H "Authorization: Bearer ${agentToken}" "http://127.0.0.1:${agentPort}/api/vps/status?userId=${encodeURIComponent(mergedState.userId)}" 2>/dev/null || true`,
-          6000
+          `curl -fsS --noproxy '*' --max-time 5 -H "Authorization: Bearer ${agentToken}" "http://127.0.0.1:${agentPort}/api/vps/status?userId=${encodeURIComponent(mergedState.userId)}" 2>/dev/null || true`,
+          10_000
         );
         const rawJson = (localRes.stdout || '').trim();
         if (rawJson.startsWith('{')) {
