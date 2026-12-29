@@ -129,6 +129,14 @@ const RobotPerformanceShareModal = lazy(() =>
   }))
 );
 
+const RobotHistoryRecapView = lazy(() =>
+  import('./RobotHistoryRecapView').then((m) => ({
+    default: m.RobotHistoryRecapView,
+  }))
+);
+
+import type { PerformanceCardPeriod } from '../utils/robotPerformanceCard';
+
 export interface SignalsViewProps {
   isActive: boolean;
   currentSymbol: SymbolInfo;
@@ -145,6 +153,7 @@ export interface SignalsViewProps {
 
 type SignalPageScreen =
   | 'main'
+  | 'history'
   | 'settings'
   | 'indicator_edit'
   | 'bot_settings'
@@ -710,6 +719,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   >('settings');
   const [showRobotRiskConfirm, setShowRobotRiskConfirm] = useState(false);
   const [showPerformanceShareModal, setShowPerformanceShareModal] = useState(false);
+  const [historyPeriod, setHistoryPeriod] = useState<PerformanceCardPeriod>('today');
 
   const initialSymbolId =
     availableSymbols && availableSymbols.length > 0
@@ -2949,6 +2959,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const orderedSignals = useMemo(() => {
     if (
       !isActive ||
+      screen === 'history' ||
       screen === 'settings' ||
       screen === 'bot_settings' ||
       screen === 'vps_settings' ||
@@ -7290,6 +7301,42 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             )}
           </div>
         </header>
+      ) : screen === 'history' ? (
+        <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 fintech-floating-header select-none">
+          <div className="pointer-events-none max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
+            {/* Left Floating Capsule */}
+            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] flex items-center gap-2.5 min-w-0`}>
+              <button
+                type="button"
+                id="btn_back_from_history"
+                aria-label="Kembali"
+                onClick={() => setScreen('main')}
+                className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
+              </button>
+              <div className="min-w-0 text-left">
+                <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
+                  ROBOT TRADING
+                </span>
+                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
+                  RIWAYAT &amp; REKAP
+                </h1>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              id="btn_history_header_share"
+              onClick={() => setShowPerformanceShareModal(true)}
+              aria-label="Bagikan Kartu Performa"
+              title="Share AI Performance Card"
+              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] shrink-0 flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] active:scale-95 transition-colors`}
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
       ) : screen === 'mt_settings' ? (
         <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 fintech-floating-header select-none">
           <div className="pointer-events-none max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
@@ -7378,6 +7425,24 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         >
           {screen === 'indicator_edit' ? (
             renderIndicatorEditPage()
+          ) : screen === 'history' ? (
+            <Suspense fallback={<SignalsCardListSkeleton count={4} />}>
+              <RobotHistoryRecapView
+                signals={robotMtHistorySignals}
+                metaBySignalId={robotMtOrderMetaById}
+                period={historyPeriod}
+                onPeriodChange={setHistoryPeriod}
+                currency={mtSummary?.currency || 'USD'}
+                accountBalance={
+                  typeof mtSummary?.balance === 'number' && Number.isFinite(mtSummary.balance)
+                    ? mtSummary.balance
+                    : null
+                }
+                isLoading={isHistoryDataLoading}
+                onOpenShareCard={() => setShowPerformanceShareModal(true)}
+                renderOrderCard={(sig) => renderSignalCard(sig)}
+              />
+            </Suspense>
           ) : screen === 'vps_settings' ? (
             <VpsSettingsPage
               onOpenMetaTraderConnect={() => openMetaTraderSettingsPage('vps_settings')}
@@ -8004,14 +8069,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                     <button
                       type="button"
-                      id="btn_today_share_performance"
-                      onClick={() => setShowPerformanceShareModal(true)}
-                      aria-label="Bagikan Kartu Performa Hari Ini"
-                      title="Share AI Trading Performance Card"
-                      className="h-7 px-2.5 rounded-full fintech-pill-inactive inline-flex items-center gap-1 text-[10.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95 transition-colors"
+                      id="btn_today_see_all_history"
+                      onClick={() => {
+                        setHistoryPeriod('today');
+                        setScreen('history');
+                      }}
+                      aria-label="Lihat semua riwayat dan rekap"
+                      className="h-7 px-2.5 rounded-full fintech-pill-inactive inline-flex items-center gap-0.5 text-[10.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
                     >
-                      <Share2 className="w-3 h-3 shrink-0" />
-                      <span>Share</span>
+                      <span>Lihat semua</span>
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                     </button>
                   </div>
                 </div>
@@ -8193,6 +8260,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 : null
             }
             isVpsActive={isVpsRunningAuto || isVpsConnected}
+            initialPeriod={screen === 'history' ? historyPeriod : 'today'}
           />
         </Suspense>
       )}

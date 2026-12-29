@@ -50,6 +50,7 @@ export interface RobotPerformanceShareModalProps {
   accountBalance?: number | null;
   accountEquity?: number | null;
   isVpsActive?: boolean;
+  initialPeriod?: PerformanceCardPeriod;
 }
 
 function getInitialCardTheme(): PerformanceCardTheme {
@@ -70,10 +71,11 @@ export const RobotPerformanceShareModal: React.FC<RobotPerformanceShareModalProp
   accountBalance = null,
   accountEquity = null,
   isVpsActive = false,
+  initialPeriod = 'today',
 }) => {
   const [format, setFormat] = useState<PerformanceCardFormat>('story');
   const [theme, setTheme] = useState<PerformanceCardTheme>(getInitialCardTheme);
-  const [period, setPeriod] = useState<PerformanceCardPeriod>('today');
+  const [period, setPeriod] = useState<PerformanceCardPeriod>(initialPeriod);
   const [hideMonetary, setHideMonetary] = useState<boolean>(false);
   const [showOptionsMenu, setShowOptionsMenu] = useState<boolean>(false);
 
@@ -188,6 +190,7 @@ export const RobotPerformanceShareModal: React.FC<RobotPerformanceShareModalProp
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
       setTheme(getInitialCardTheme());
+      setPeriod(initialPeriod);
       setShowOptionsMenu(false);
       setCopied(false);
       setDownloaded(false);
@@ -198,7 +201,7 @@ export const RobotPerformanceShareModal: React.FC<RobotPerformanceShareModalProp
       setShowOptionsMenu(false);
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen]);
+  }, [isOpen, initialPeriod]);
 
   // Preload brand logo, robot mascot & web fonts ONCE per modal open
   useEffect(() => {
