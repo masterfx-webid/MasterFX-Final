@@ -157,8 +157,6 @@ export interface AutoSignalServiceSnapshot {
 
 type SnapshotListener = (snapshot: AutoSignalServiceSnapshot) => void;
 
-export type HistoryPeriodMode = 'daily' | 'weekly' | 'custom';
-
 interface ScanSignature {
   closedTipSec: number;
   candleLen: number;
@@ -4351,73 +4349,6 @@ class AutoSignalService {
     this.backgroundTimer = window.setInterval(() => {
       void runCycle();
     }, 60_000);
-  }
-
-  public getPeriodBoundsSec(
-    mode: HistoryPeriodMode,
-    customStartDate?: string,
-    customEndDate?: string,
-    nowSec: number = Math.floor(Date.now() / 1000)
-  ): { startSec: number; endSec: number } {
-    const nowDate = new Date(nowSec * 1000);
-    const startOfToday = new Date(
-      nowDate.getFullYear(),
-      nowDate.getMonth(),
-      nowDate.getDate(),
-      0,
-      0,
-      0,
-      0
-    );
-    const endOfToday = new Date(
-      nowDate.getFullYear(),
-      nowDate.getMonth(),
-      nowDate.getDate(),
-      23,
-      59,
-      59,
-      999
-    );
-
-    if (mode === 'weekly') {
-      const startOfWeek = new Date(startOfToday);
-      startOfWeek.setDate(startOfWeek.getDate() - 6);
-      return {
-        startSec: Math.floor(startOfWeek.getTime() / 1000),
-        endSec: Math.floor(endOfToday.getTime() / 1000),
-      };
-    }
-
-    if (mode === 'custom' && (customStartDate || customEndDate)) {
-      const parseLocalDate = (raw: string | undefined, endOfDay: boolean): Date | null => {
-        if (!raw) return null;
-        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
-        if (!m) return null;
-        const y = Number(m[1]);
-        const mo = Number(m[2]) - 1;
-        const d = Number(m[3]);
-        return endOfDay
-          ? new Date(y, mo, d, 23, 59, 59, 999)
-          : new Date(y, mo, d, 0, 0, 0, 0);
-      };
-      let startD = parseLocalDate(customStartDate, false) || new Date(startOfToday);
-      let endD = parseLocalDate(customEndDate, true) || new Date(endOfToday);
-      if (startD.getTime() > endD.getTime()) {
-        const tmpStart = new Date(endD.getFullYear(), endD.getMonth(), endD.getDate(), 0, 0, 0, 0);
-        const tmpEnd = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate(), 23, 59, 59, 999);
-        startD = tmpStart;
-        endD = tmpEnd;
-      }
-      return {
-        startSec: Math.floor(startD.getTime() / 1000),
-        endSec: Math.floor(endD.getTime() / 1000),
-      };
-    }
-
-    return {
-      startSec: Math.floor(startOfToday.getTime() / 1000),
-      endSec: Math.floor(endOfToday.getTime() / 1000),
-    };
   }
 
   public computeStats(signals: AutoSignalItem[]): AutoSignalStats {

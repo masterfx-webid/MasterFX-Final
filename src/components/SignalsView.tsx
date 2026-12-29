@@ -40,7 +40,6 @@ import {
   autoSignalService,
   AutoSignalServiceSnapshot,
   DEFAULT_SCAN_SYMBOL_CODES,
-  HistoryPeriodMode,
 } from '../services/autoSignalService';
 import { journalService, JournalLoadingState } from '../services/journalService';
 import { mtAutoTradeService, MtAutoTradeSnapshot } from '../services/mtAutoTradeService';
@@ -91,13 +90,6 @@ import { VpsSettingsPage } from './VpsSettingsPage';
 import { MetaTraderSettingsPage } from './MetaTraderSettingsPage';
 import { MetaTraderIcon } from './MetaTraderIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
-import {
-  HistoryOutcomeFilter,
-  SignalGrowthChartCard,
-} from './SignalGrowthChartCard';
-import {
-  SignalHistoryPeriodBar,
-} from './SignalHistoryPeriodPanel';
 import { SignalIndicatorDetailHub } from './SignalIndicatorDetailHub';
 import { MaStrategySettingsSection } from './MaStrategySettingsSection';
 import {
@@ -146,7 +138,6 @@ export interface SignalsViewProps {
 
 type SignalPageScreen =
   | 'main'
-  | 'history'
   | 'settings'
   | 'indicator_edit'
   | 'bot_settings'
@@ -232,21 +223,6 @@ const SHORT_MONTHS_ID = [
   'Des',
 ];
 
-const FULL_MONTHS_ID = [
-  'Januari',
-  'Februari',
-  'Maret',
-  'April',
-  'Mei',
-  'Juni',
-  'Juli',
-  'Agustus',
-  'September',
-  'Oktober',
-  'November',
-  'Desember',
-];
-
 function formatIndoNumber(value: number, decimals: number): string {
   if (!Number.isFinite(value)) return '-';
   const safeDec = Math.max(0, Math.min(8, decimals));
@@ -275,11 +251,6 @@ function formatShortIndoDateTime(epochSec: number): string {
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   return `${day} ${mon} ${hh}:${mm}`;
-}
-
-function formatFullIndoDate(epochSec: number): string {
-  const d = new Date(epochSec * 1000);
-  return `${d.getDate()} ${FULL_MONTHS_ID[d.getMonth()] || ''} ${d.getFullYear()}`;
 }
 
 function getStatusPillDisplay(sig: AutoSignalItem): {
@@ -401,6 +372,19 @@ function formatSignedMoney(value: number): string {
   if (!Number.isFinite(value)) return '$0,00';
   const sign = value > 0 ? '+' : value < 0 ? '-' : '';
   return `${sign}$${formatIndoNumber(Math.abs(value), 2)}`;
+}
+
+function getTodayBoundsSec(nowSec: number = Math.floor(Date.now() / 1000)): {
+  startSec: number;
+  endSec: number;
+} {
+  const d = new Date(nowSec * 1000);
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+  const end = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+  return {
+    startSec: Math.floor(start.getTime() / 1000),
+    endSec: Math.floor(end.getTime() / 1000),
+  };
 }
 
 function isOrderInPeriodBounds(
@@ -686,9 +670,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [screen, setScreen] = useState<SignalPageScreen>('main');
   const [editingIndicator, setEditingIndicator] = useState<AutoSignalIndicatorKey>('bbma');
   const [isResettingIndicator, setIsResettingIndicator] = useState(false);
-  const [returnScreen, setReturnScreen] = useState<'main' | 'history'>('main');
   const [mtReturnScreen, setMtReturnScreen] = useState<
-    'main' | 'history' | 'bot_settings' | 'vps_settings'
+    'main' | 'bot_settings' | 'vps_settings'
   >('bot_settings');
   const [showRobotRiskConfirm, setShowRobotRiskConfirm] = useState(false);
 
@@ -699,25 +682,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         ? currentSymbol.id
         : DEFAULT_SIGNAL_SYMBOL_ID;
 
-  const [historyOutcomeFilter, setHistoryOutcomeFilter] =
-    useState<HistoryOutcomeFilter>('all');
-  const [historyPeriodMode, setHistoryPeriodMode] =
-    useState<HistoryPeriodMode>('daily');
-  const [historyCustomStartDate, setHistoryCustomStartDate] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 6);
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
-  });
-  const [historyCustomEndDate, setHistoryCustomEndDate] = useState<string>(() => {
-    const d = new Date();
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
-  });
   const [expandedSignalId, setExpandedSignalId] = useState<string | null>(null);
   const [actionChoiceSignalId, setActionChoiceSignalId] = useState<string | null>(null);
   const [heroActionMode, setHeroActionMode] = useState<'idle' | 'choices' | 'detail'>('idle');
@@ -2326,7 +2290,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   };
 
   const openMetaTraderSettingsPage = (
-    from: 'main' | 'history' | 'bot_settings' | 'vps_settings'
+    from: 'main' | 'bot_settings' | 'vps_settings'
   ) => {
     setMtReturnScreen(from);
     setScreen('mt_settings');
@@ -2360,7 +2324,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   const handleManualMtOrder = async (sig: AutoSignalItem) => {
     if (!isMtConnected || isMtInvestor) {
-      openMetaTraderSettingsPage(screen === 'history' ? 'history' : 'main');
+      openMetaTraderSettingsPage('main');
       return;
     }
     setMtManualBusyId(sig.id);
@@ -2444,7 +2408,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
 
     const normInd = normalizeIndicatorSettings(snapshot.indicatorConfig);
-    const todayBounds = autoSignalService.getPeriodBoundsSec('daily');
+    const todayBounds = getTodayBoundsSec();
     const map: Partial<Record<AutoSignalIndicatorKey, StrategyCardRecapStats>> = {};
 
     for (const key of SIGNAL_INDICATOR_ORDER) {
@@ -2944,12 +2908,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   // Main Screen: "ROBOT HARI INI" uses real MetaTrader robot orders today (+ currently active/pending robot orders)
   const mainTodayFiltered = useMemo(() => {
-    if (!isActive || (screen !== 'main' && !(screen === 'settings' && returnScreen === 'main'))) {
+    if (!isActive || (screen !== 'main' && screen !== 'settings')) {
       return [];
     }
-    const todayBounds = autoSignalService.getPeriodBoundsSec('daily');
+    const todayBounds = getTodayBoundsSec();
     return robotMtHistorySignals.filter((sig) => isOrderInPeriodBounds(sig, todayBounds, true));
-  }, [isActive, screen, returnScreen, robotMtHistorySignals]);
+  }, [isActive, screen, robotMtHistorySignals]);
 
   const todayStats = useMemo(() => {
     if (!isActive || screen !== 'main') {
@@ -2958,112 +2922,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     return autoSignalService.computeStats(mainTodayFiltered);
   }, [isActive, screen, mainTodayFiltered]);
 
-  // History Screen: Harian / Mingguan / Custom recap sourced directly from MetaTrader robot order history
-  const historyPeriodBoundsSec = useMemo(
-    () =>
-      autoSignalService.getPeriodBoundsSec(
-        historyPeriodMode,
-        historyCustomStartDate,
-        historyCustomEndDate
-      ),
-    [historyPeriodMode, historyCustomStartDate, historyCustomEndDate]
-  );
-
-  const isHistoryContext =
-    screen === 'history' || (screen === 'settings' && returnScreen === 'history');
-
-  const historyPeriodCounts = useMemo(() => {
-    if (!isActive || !isHistoryContext) {
-      return { daily: 0, weekly: 0, custom: 0 };
-    }
-    const dailyBounds = autoSignalService.getPeriodBoundsSec('daily');
-    const weeklyBounds = autoSignalService.getPeriodBoundsSec('weekly');
-    const customBounds = autoSignalService.getPeriodBoundsSec(
-      'custom',
-      historyCustomStartDate,
-      historyCustomEndDate
-    );
-    return {
-      daily: robotMtHistorySignals.filter((s) => isOrderInPeriodBounds(s, dailyBounds, true)).length,
-      weekly: robotMtHistorySignals.filter((s) => isOrderInPeriodBounds(s, weeklyBounds, true)).length,
-      custom: robotMtHistorySignals.filter((s) => isOrderInPeriodBounds(s, customBounds, false)).length,
-    };
-  }, [
-    isActive,
-    isHistoryContext,
-    robotMtHistorySignals,
-    historyCustomStartDate,
-    historyCustomEndDate,
-  ]);
-
-  const historyFilteredSignals = useMemo(() => {
-    if (!isActive || (screen !== 'history' && !(screen === 'settings' && returnScreen === 'history'))) {
-      return [];
-    }
-    return robotMtHistorySignals.filter((s) =>
-      isOrderInPeriodBounds(s, historyPeriodBoundsSec, historyPeriodMode !== 'custom')
-    );
-  }, [
-    isActive,
-    screen,
-    returnScreen,
-    robotMtHistorySignals,
-    historyPeriodBoundsSec,
-    historyPeriodMode,
-  ]);
-
-  const historyStats = useMemo(() => {
-    if (!isActive || screen !== 'history') {
-      return autoSignalService.computeStats([]);
-    }
-    return autoSignalService.computeStats(historyFilteredSignals);
-  }, [isActive, screen, historyFilteredSignals]);
-
-  const historyPeriodLabel = useMemo(() => {
-    if (historyPeriodMode === 'weekly') return 'REKAP MINGGUAN';
-    if (historyPeriodMode === 'custom') return 'REKAP CUSTOM';
-    return 'REKAP HARIAN';
-  }, [historyPeriodMode]);
-
-  const historyDateRangeText = useMemo(() => {
-    if (!isActive || screen !== 'history') return '';
-    if (historyPeriodMode === 'daily') {
-      return formatFullIndoDate(
-        historyFilteredSignals[0]?.createdAtSec ?? Math.floor(Date.now() / 1000)
-      );
-    }
-    const startD = new Date(historyPeriodBoundsSec.startSec * 1000);
-    const endD = new Date(historyPeriodBoundsSec.endSec * 1000);
-    const sameDay =
-      startD.getFullYear() === endD.getFullYear() &&
-      startD.getMonth() === endD.getMonth() &&
-      startD.getDate() === endD.getDate();
-    if (sameDay) {
-      return formatFullIndoDate(historyPeriodBoundsSec.startSec);
-    }
-    const startTxt = `${startD.getDate()} ${SHORT_MONTHS_ID[startD.getMonth()] || ''}`;
-    const endTxt = `${endD.getDate()} ${SHORT_MONTHS_ID[endD.getMonth()] || ''} ${endD.getFullYear()}`;
-    return `${startTxt} – ${endTxt}`;
-  }, [isActive, screen, historyPeriodMode, historyPeriodBoundsSec, historyFilteredSignals]);
-
-  const fetchMtRobotHistory = useCallback(
-    async (force: boolean = false) => {
-      if (!mtSession || journalService.isOrderInFlight()) return;
-      // Pad +/- 1 day in UTC so broker server timezone differences never clip edge orders
-      const fromIso = new Date((historyPeriodBoundsSec.startSec - 86400) * 1000).toISOString();
-      const toIso = new Date((historyPeriodBoundsSec.endSec + 86400) * 1000).toISOString();
-      await journalService.fetchOrders(fromIso, toIso, force).catch(() => null);
-    },
-    [mtSession, historyPeriodBoundsSec.startSec, historyPeriodBoundsSec.endSec]
-  );
-
-  // Sync MetaTrader order history when opening Riwayat & Rekap or changing the selected date range
-  useEffect(() => {
-    if (!isActive || screen !== 'history' || !mtSession) return;
-    void fetchMtRobotHistory(false);
-  }, [isActive, screen, mtSession?.sessionId, fetchMtRobotHistory]);
-
-  // Active ordered list for the currently displayed view (Main = SINYAL HARI INI, History = RIWAYAT SIGNAL)
+  // Active ordered list for ROBOT HARI INI
   const orderedSignals = useMemo(() => {
     if (
       !isActive ||
@@ -3075,42 +2934,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     ) {
       return [];
     }
-    if (screen === 'history') {
-      if (historyOutcomeFilter === 'profit') {
-        return historyFilteredSignals.filter(
-          (s) =>
-            s.status === 'TP1' ||
-            s.status === 'TP2' ||
-            s.status === 'TP3' ||
-            (s.isClosed && s.status === 'RUNNING' && (s.resultPips ?? 0) > 0)
-        );
-      }
-      if (historyOutcomeFilter === 'loss') {
-        return historyFilteredSignals.filter(
-          (s) =>
-            s.status === 'SL' ||
-            (s.isClosed && s.closedReason !== 'be' && s.status === 'RUNNING' && (s.resultPips ?? 0) < 0)
-        );
-      }
-      return historyFilteredSignals;
-    }
     const activeOnes = mainTodayFiltered.filter((s) => !s.isClosed);
     const closedOnes = mainTodayFiltered.filter((s) => s.isClosed);
     return [...activeOnes, ...closedOnes];
-  }, [isActive, screen, historyFilteredSignals, historyOutcomeFilter, mainTodayFiltered]);
+  }, [isActive, screen, mainTodayFiltered]);
 
   // Reset rendered cards strictly to 5 whenever view/filters change
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_CARDS);
     hasScrolledRef.current = false;
-  }, [
-    screen,
-    historyOutcomeFilter,
-    historyPeriodMode,
-    historyCustomStartDate,
-    historyCustomEndDate,
-    snapshot.indicatorConfig,
-  ]);
+  }, [screen, snapshot.indicatorConfig]);
 
   // Restore scroll & carousel position when navigating back from nested pages
   React.useLayoutEffect(() => {
@@ -3143,10 +2976,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         (prevScreen === 'bot_settings' && screen === 'settings') ||
         (prevScreen === 'vps_settings' && screen === 'bot_settings') ||
         (prevScreen === 'mt_settings' && screen !== 'mt_settings') ||
-        ((prevScreen === 'settings' || prevScreen === 'bot_settings' || prevScreen === 'history') &&
-          screen === 'main') ||
         ((prevScreen === 'settings' || prevScreen === 'bot_settings') &&
-          screen === 'history'));
+          screen === 'main'));
 
     if (isReturning) {
       const savedTop = savedScrollTopByScreenRef.current[screen] ?? 0;
@@ -3341,13 +3172,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     (hasAnyCustomSignalTf ? 1 : 0) +
     (hasAnyCustomIndicatorEnabled ? 1 : 0);
 
-  const openSettingsScreen = (from: 'main' | 'history') => {
-    setReturnScreen(from);
+  const openSettingsScreen = () => {
     setScreen('settings');
   };
 
-  const openBotSettingsScreen = (from: 'main' | 'history' = 'main') => {
-    setReturnScreen(from);
+  const openBotSettingsScreen = () => {
     setScreen('bot_settings');
   };
 
@@ -3744,8 +3573,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     triggerDebouncedIndicatorRescan(true, [resetTargetSym]);
   };
 
-  const returnMatchingCount =
-    returnScreen === 'history' ? historyFilteredSignals.length : mainTodayFiltered.length;
+  const returnMatchingCount = mainTodayFiltered.length;
 
   const editingTargetDisplayName =
     editingStrategySymbol.nameId ||
@@ -5420,7 +5248,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             void vpsAutoTradeService.flushPendingSync();
           }
           setActivePicker(null);
-          setScreen(returnScreen);
+          setScreen('main');
         }}
         className={`w-full h-11 rounded-xl ${BTN_PRIMARY_FINTECH} text-[12px] font-mono-num font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all`}
       >
@@ -6058,7 +5886,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       <button
         type="button"
         id="btn_apply_bot_settings"
-        onClick={() => setScreen(returnScreen)}
+        onClick={() => setScreen('main')}
         className={`w-full h-11 rounded-xl ${BTN_PRIMARY_FINTECH} text-[12px] font-mono-num font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all`}
       >
         Selesai &amp; Kembali ke Robot
@@ -7234,31 +7062,23 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 text-[10px] sm:text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
+                <div className="flex items-center gap-1.5 text-[10px] sm:text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 whitespace-nowrap">
                   <span className="shrink-0">{formatShortIndoDateTime(sig.createdAtSec)}</span>
                   {(() => {
                     const mtHistoryMeta = robotMtOrderMetaById.get(sig.id);
-                    if (!mtHistoryMeta) return null;
+                    if (!mtHistoryMeta || typeof mtHistoryMeta.netProfit !== 'number') return null;
                     return (
                       <>
                         <span className="opacity-50 shrink-0">·</span>
-                        <span className="truncate">
-                          #{mtHistoryMeta.ticket} · {mtHistoryMeta.lots.toFixed(2)} lot
+                        <span
+                          className={`font-bold tabular-nums shrink-0 ${
+                            mtHistoryMeta.netProfit >= 0
+                              ? 'text-[#059669] dark:text-[#34d399]'
+                              : 'text-[#e11d48] dark:text-[#fb7185]'
+                          }`}
+                        >
+                          {formatSignedMoney(mtHistoryMeta.netProfit)}
                         </span>
-                        {typeof mtHistoryMeta.netProfit === 'number' && (
-                          <>
-                            <span className="opacity-50 shrink-0">·</span>
-                            <span
-                              className={`font-bold tabular-nums shrink-0 ${
-                                mtHistoryMeta.netProfit >= 0
-                                  ? 'text-[#059669] dark:text-[#34d399]'
-                                  : 'text-[#e11d48] dark:text-[#fb7185]'
-                              }`}
-                            >
-                              {formatSignedMoney(mtHistoryMeta.netProfit)}
-                            </span>
-                          </>
-                        )}
                       </>
                     );
                   })()}
@@ -7325,7 +7145,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <button
                 type="button"
                 id="btn_header_bot_settings"
-                onClick={() => openBotSettingsScreen('main')}
+                onClick={() => openBotSettingsScreen()}
                 title="Pengaturan Bot Auto-Trade & VPS"
                 aria-label="Pengaturan Bot Auto-Trade"
                 className={`relative w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
@@ -7358,55 +7178,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 </span>
               </button>
             </div>
-          </div>
-        </header>
-      ) : screen === 'history' ? (
-        <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 fintech-floating-header select-none">
-          <div className="pointer-events-none max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
-            {/* Left Floating Capsule */}
-            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] flex items-center gap-2.5 min-w-0`}>
-              <button
-                type="button"
-                id="btn_back_to_signals_main"
-                aria-label="Kembali ke Robot Trading"
-                onClick={() => setScreen('main')}
-                className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
-              >
-                <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
-              </button>
-              <div className="min-w-0 text-left">
-                <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
-                  ROBOT TRADING
-                </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
-                  RIWAYAT &amp; REKAP
-                </h1>
-              </div>
-            </div>
-
-            {/* Right Floating Capsule (Refresh MetaTrader Robot History) */}
-            <button
-              type="button"
-              onClick={() => {
-                void fetchMtRobotHistory(true);
-                void vpsAutoTradeService.syncSignalsFromVpsNow(true).catch(() => null);
-              }}
-              disabled={isHistoryDataLoading}
-              aria-label="Sinkron Riwayat MetaTrader"
-              title="Sinkron ulang riwayat order robot dari MetaTrader"
-              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isHistoryDataLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
-            >
-              <span
-                className={`inline-flex items-center justify-center ${
-                  isHistoryDataLoading
-                    ? 'mfx-gpu-spin text-[#ea580c] dark:text-[#fb923c]'
-                    : ''
-                }`}
-                style={isHistoryDataLoading ? { animationDuration: '1s' } : undefined}
-              >
-                <RefreshCw className="w-4 h-4" />
-              </span>
-            </button>
           </div>
         </header>
       ) : screen === 'indicator_edit' ? (
@@ -7516,7 +7287,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 type="button"
                 id="btn_back_from_bot_settings"
                 aria-label="Kembali"
-                onClick={() => setScreen(returnScreen)}
+                onClick={() => setScreen('main')}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
                 <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
@@ -7646,7 +7417,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     void vpsAutoTradeService.flushPendingSync();
                   }
                   setActivePicker(null);
-                  setScreen(returnScreen);
+                  setScreen('main');
                 }}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
@@ -7689,7 +7460,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       >
         <div
           className={`max-w-3xl lg:max-w-5xl mx-auto flex flex-col gap-3.5 ${
-            screen === 'main' || screen === 'history' ? 'pb-36' : 'pb-28'
+            screen === 'main' ? 'pb-36' : 'pb-28'
           }`}
         >
           {screen === 'indicator_edit' ? (
@@ -8236,16 +8007,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         {todayStats.total} ({formatSignedPips(todayStats.netPips, 0)} pips)
                       </span>
                     )}
-
-                    <button
-                      type="button"
-                      id="btn_open_riwayat_rekap"
-                      onClick={() => setScreen('history')}
-                      className="inline-flex items-center gap-0.5 text-[11.5px] sm:text-[12px] font-bold text-[#047857] dark:text-[#34d399] hover:underline cursor-pointer"
-                    >
-                      <span>Lihat Semua</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 </div>
 
@@ -8258,7 +8019,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         ? 'Hubungkan akun MetaTrader untuk menampilkan riwayat order robot dari VPS.'
                         : 'Belum ada riwayat order robot MetaTrader hari ini.'}
                     </p>
-                    {!mtSession && !resolveActiveMtAccountRef()?.accountNumber ? (
+                    {!mtSession && !resolveActiveMtAccountRef()?.accountNumber && (
                       <button
                         type="button"
                         onClick={() => openMetaTraderSettingsPage('main')}
@@ -8267,15 +8028,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         <MetaTraderIcon className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
                         <span>Hubungkan MetaTrader</span>
                       </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setScreen('history')}
-                        className="mt-2.5 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold cursor-pointer"
-                      >
-                        <span>Buka Riwayat Lengkap</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
                     )}
                   </div>
                 ) : (
@@ -8303,120 +8055,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 )}
               </section>
             </>
-          ) : (
-            <>
-              {/* Harian / Mingguan / Custom Period Switcher */}
-              <SignalHistoryPeriodBar
-                periodMode={historyPeriodMode}
-                onChangePeriodMode={setHistoryPeriodMode}
-                customStartDate={historyCustomStartDate}
-                customEndDate={historyCustomEndDate}
-                onChangeCustomStartDate={setHistoryCustomStartDate}
-                onChangeCustomEndDate={setHistoryCustomEndDate}
-                onApplyPresetDays={(days) => {
-                  const end = new Date();
-                  const start = new Date();
-                  start.setDate(end.getDate() - Math.max(0, days - 1));
-                  const toIso = (dt: Date) =>
-                    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-                  setHistoryPeriodMode('custom');
-                  setHistoryCustomStartDate(toIso(start));
-                  setHistoryCustomEndDate(toIso(end));
-                }}
-                periodCounts={historyPeriodCounts}
-                isLoading={isHistoryDataLoading}
-              />
-
-              {/* Interactive Growth Chart + Symmetrical Compact Pips / TP / SL / Win Rate */}
-              <SignalGrowthChartCard
-                signals={historyFilteredSignals}
-                stats={historyStats}
-                periodLabel={historyPeriodLabel}
-                dateRangeText={historyDateRangeText}
-                isScanning={isHistoryDataLoading}
-                outcomeFilter={historyOutcomeFilter}
-                onChangeOutcomeFilter={setHistoryOutcomeFilter}
-                onOpenSignalOnChart={onOpenSignalOnChart}
-              />
-
-              {/* RIWAYAT ROBOT List */}
-              <section aria-label="Riwayat Robot" className="flex flex-col gap-2.5">
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <h2 className="text-[12px] font-extrabold tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] truncate">
-                      RIWAYAT ROBOT
-                    </h2>
-                    {historyOutcomeFilter !== 'all' && (
-                      <button
-                        type="button"
-                        onClick={() => setHistoryOutcomeFilter('all')}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md fintech-pill-inactive text-[10px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c] cursor-pointer shrink-0"
-                      >
-                        <span>{historyOutcomeFilter === 'profit' ? 'Filter: TP' : 'Filter: SL'}</span>
-                        <X className="w-2.5 h-2.5" />
-                      </button>
-                    )}
-                  </div>
-                  {orderedSignals.length === 0 && isHistoryDataLoading ? (
-                    <SkeletonLine className="h-3.5 w-16 shrink-0" />
-                  ) : (
-                    <span className="text-[12px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums shrink-0">
-                      {orderedSignals.length} robot
-                    </span>
-                  )}
-                </div>
-
-                {orderedSignals.length === 0 && isHistoryDataLoading ? (
-                  <SignalsCardListSkeleton count={3} />
-                ) : orderedSignals.length === 0 ? (
-                  <div className="fintech-card rounded-2xl py-6 px-10 sm:px-6 text-center">
-                    <p className="text-[12.5px] font-bold">
-                      {!mtSession && !resolveActiveMtAccountRef()?.accountNumber
-                        ? 'Hubungkan akun MetaTrader untuk melihat riwayat order robot dari VPS.'
-                        : 'Belum ada riwayat order robot MetaTrader untuk periode ini.'}
-                    </p>
-                    {!mtSession && !resolveActiveMtAccountRef()?.accountNumber && (
-                      <button
-                        type="button"
-                        onClick={() => openMetaTraderSettingsPage('history')}
-                        className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold cursor-pointer"
-                      >
-                        <MetaTraderIcon className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
-                        <span>Hubungkan MetaTrader</span>
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                      {visibleSignals.map((sig) => renderSignalCard(sig))}
-                    </div>
-
-                    {hasMoreSignals && (
-                      <div ref={loadMoreSentinelRef} className="pt-1 flex justify-center">
-                        <button
-                          type="button"
-                          id="btn_load_more_signals"
-                          onClick={() => {
-                            hasScrolledRef.current = true;
-                            loadMoreBatch();
-                          }}
-                          className="w-full py-2.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] cursor-pointer transition-colors"
-                        >
-                          Scroll ke bawah untuk muat +5 ({orderedSignals.length - visibleSignals.length} tersisa)
-                        </button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </section>
-            </>
-          )}
+          ) : null}
         </div>
       </div>
 
       {/* Floating Bottom-Right Strategi Robot Button (above MobileBottomNav) */}
-      {(screen === 'main' || screen === 'history') && (
+      {screen === 'main' && (
         <div
           className="pointer-events-none absolute inset-x-0 z-30 px-3 sm:px-5 select-none"
           style={{
@@ -8426,8 +8070,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           <div className="pointer-events-none max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-end">
             <button
               type="button"
-              id={screen === 'main' ? 'btn_toggle_signal_filters' : 'btn_toggle_history_filters'}
-              onClick={() => openSettingsScreen(screen)}
+              id="btn_toggle_signal_filters"
+              onClick={openSettingsScreen}
               aria-label={
                 activeStrategyCount > 0
                   ? `Strategi Robot (${activeStrategyCount} aktif)`
