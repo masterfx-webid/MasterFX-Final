@@ -277,6 +277,11 @@ export function getEffectiveMaScanTimeframes(
   if (trigTfs.length > 0) {
     return trigTfs;
   }
+  // If trigger line explicitly uses "Semua TF" (empty array), never collapse
+  // scan timeframes to a single non-trigger helper line's timeframe.
+  if (triggerLine) {
+    return [];
+  }
   const union = new Set<number>();
   for (const line of maLines) {
     for (const tf of getMaLineTimeframes(line)) {
@@ -1856,6 +1861,18 @@ export function getPreferredLowerTimeframe(tfSec: number): number | null {
   if (tfSec <= 14400) return 900; // H4 -> verify with M15
   if (tfSec <= 86400) return 3600; // D1 -> verify with H1
   return 14400; // W1 -> verify with H4
+}
+
+export function getRequiredBbmaHtfTimeframe(tfSec: number): number | null {
+  if (tfSec <= 60) return 300; // M1 -> M5
+  if (tfSec <= 180) return 900; // M3 -> M15
+  if (tfSec <= 300) return 900; // M5 -> M15
+  if (tfSec <= 900) return 3600; // M15 -> H1
+  if (tfSec <= 1800) return 3600; // M30 -> H1
+  if (tfSec <= 3600) return 14400; // H1 -> H4
+  if (tfSec <= 14400) return 86400; // H4 -> D1
+  if (tfSec <= 86400) return 604800; // D1 -> W1
+  return null;
 }
 
 export function areIndicatorSubConfigsEqual(
@@ -4467,16 +4484,25 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           return;
         }
 
+        const indSlTp = getEffectiveSlTpForInd(indKey);
+        const usesAutoSl =
+          indSlTp.slEnabled !== false && !(typeof indSlTp.slPips === 'number' && indSlTp.slPips > 0);
         const atrBuffer = atrVal * 0.35;
         let autoSlPrice: number;
         if (isBuy) {
           const swingFloor = Math.min(slZoneBottom, touchBar.low, bar.low);
           autoSlPrice = roundPriceToDecimals(swingFloor - atrBuffer, symbol.decimals);
-          if (entryPrice - autoSlPrice < atrVal * 0.35 || entryPrice - autoSlPrice > atrVal * 6.0) return;
+          if (usesAutoSl && (entryPrice - autoSlPrice < atrVal * 0.35 || entryPrice - autoSlPrice > atrVal * 6.0)) return;
+          if (!usesAutoSl && autoSlPrice >= entryPrice) {
+            autoSlPrice = roundPriceToDecimals(entryPrice - atrVal, symbol.decimals);
+          }
         } else {
           const swingCeil = Math.max(slZoneTop, touchBar.high, bar.high);
           autoSlPrice = roundPriceToDecimals(swingCeil + atrBuffer, symbol.decimals);
-          if (autoSlPrice - entryPrice < atrVal * 0.35 || autoSlPrice - entryPrice > atrVal * 6.0) return;
+          if (usesAutoSl && (autoSlPrice - entryPrice < atrVal * 0.35 || autoSlPrice - entryPrice > atrVal * 6.0)) return;
+          if (!usesAutoSl && autoSlPrice <= entryPrice) {
+            autoSlPrice = roundPriceToDecimals(entryPrice + atrVal, symbol.decimals);
+          }
         }
 
         const autoTpPrice = undefined;
@@ -4771,6 +4797,9 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           ? pairedTpPrice
           : roundPriceToDecimals(entryPrice + (isBuy ? 1 : -1) * gridStepAbs, symbol.decimals);
 
+      const gridSlTp = getEffectiveSlTpForInd('grid');
+      const gridUsesAutoSl =
+        gridSlTp.slEnabled !== false && !(typeof gridSlTp.slPips === 'number' && gridSlTp.slPips > 0);
       let autoSlPrice: number;
       const slBuffer = Math.max(atrVal * 0.45, gridStepAbs * 0.5);
       if (isBuy) {
@@ -4779,14 +4808,20 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           Math.max(rawRangeSl, entryPrice - Math.max(atrVal * 8, gridStepAbs * 5)),
           symbol.decimals
         );
-        if (entryPrice - autoSlPrice < Math.max(minSafeTpDist * 2, atrVal * 0.25)) return false;
+        if (gridUsesAutoSl && entryPrice - autoSlPrice < Math.max(minSafeTpDist * 2, atrVal * 0.25)) return false;
+        if (!gridUsesAutoSl && autoSlPrice >= entryPrice) {
+          autoSlPrice = roundPriceToDecimals(entryPrice - Math.max(gridStepAbs, atrVal * 0.5), symbol.decimals);
+        }
       } else {
         const rawRangeSl = Math.max(gridUpper + slBuffer, entryPrice + gridStepAbs * 1.25);
         autoSlPrice = roundPriceToDecimals(
           Math.min(rawRangeSl, entryPrice + Math.max(atrVal * 8, gridStepAbs * 5)),
           symbol.decimals
         );
-        if (autoSlPrice - entryPrice < Math.max(minSafeTpDist * 2, atrVal * 0.25)) return false;
+        if (gridUsesAutoSl && autoSlPrice - entryPrice < Math.max(minSafeTpDist * 2, atrVal * 0.25)) return false;
+        if (!gridUsesAutoSl && autoSlPrice <= entryPrice) {
+          autoSlPrice = roundPriceToDecimals(entryPrice + Math.max(gridStepAbs, atrVal * 0.5), symbol.decimals);
+        }
       }
 
       const candCreatedAtSec = bar.time + tfSec;
