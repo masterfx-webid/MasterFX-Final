@@ -765,10 +765,14 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
   const vpsDir = path.join(process.cwd(), 'src', 'backend', 'vps');
   const sharedSourcePaths = [
     path.join(process.cwd(), 'src', 'services', 'autoSignalEngine.ts'),
+    path.join(process.cwd(), 'src', 'services', 'institutionalRobotGuard.ts'),
     path.join(process.cwd(), 'src', 'services', 'smcMtfEngine.ts'),
     path.join(process.cwd(), 'src', 'services', 'patternEngine.ts'),
+    path.join(process.cwd(), 'src', 'backend', 'routes', 'journal.ts'),
+    path.join(process.cwd(), 'src', 'backend', 'services', 'mrpcStreamManager.ts'),
     path.join(process.cwd(), 'src', 'constants', 'symbols.ts'),
     path.join(process.cwd(), 'src', 'types.ts'),
+    path.join(process.cwd(), 'scripts', 'build-vps-worker.mjs'),
   ];
 
   let shouldRebuild = false;
@@ -794,6 +798,23 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
           break;
         }
       }
+      if (!shouldRebuild) {
+        const existingCode = await fs.readFile(distPath, 'utf8').catch(() => '');
+        const hasUnguardedWs = /requireFunc\(\s*['"]ws['"]\s*\)/.test(existingCode);
+        const hasGuardedCookie =
+          !existingCode.includes('requireFunc("tough-cookie")') ||
+          /try\s*\{\s*this\._jar\s*=\s*new\s*\(\s*requireFunc\(\s*['"]tough-cookie['"]\s*\)\s*\)/.test(
+            existingCode
+          );
+        const hasGuardedEventSource =
+          !existingCode.includes('requireFunc("eventsource")') ||
+          /try\s*\{\s*eventSourceModule\s*=\s*requireFunc\(\s*['"]eventsource['"]\s*\)/.test(
+            existingCode
+          );
+        if (!existingCode || hasUnguardedWs || !hasGuardedCookie || !hasGuardedEventSource) {
+          shouldRebuild = true;
+        }
+      }
     }
   } catch {
     shouldRebuild = true;
@@ -803,7 +824,7 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
     return await fs.readFile(distPath);
   }
 
-  // In dev mode or if dist bundle is stale/missing, bundle cleanly with esbuild
+  // In dev mode or if dist bundle is stale/missing/unpatched, bundle cleanly with standalone SignalR patch
   const esbuild = await loadNodeOnlyPackage(['es', 'build']);
   await fs.mkdir(path.dirname(distPath), { recursive: true });
   await esbuild.build({
@@ -813,6 +834,43 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
     format: 'cjs',
     outfile: distPath,
     logLevel: 'silent',
+    plugins: [
+      {
+        name: 'masterfx-signalr-standalone',
+        setup(build: any) {
+          build.onLoad({ filter: /[\\/]@microsoft[\\/]signalr[\\/].*\.(js|cjs|mjs)$/ }, async (args: any) => {
+            const raw = await fs.readFile(args.path, 'utf8');
+            let out = raw;
+            out = out.replace(
+              /webSocketModule\s*=\s*requireFunc\(\s*['"]ws['"]\s*\)\s*;/g,
+              'webSocketModule = require("ws");'
+            );
+            out = out.replace(
+              /eventSourceModule\s*=\s*requireFunc\(\s*['"]eventsource['"]\s*\)\s*;/g,
+              'try { eventSourceModule = requireFunc("eventsource"); } catch { eventSourceModule = typeof globalThis !== "undefined" ? globalThis.EventSource : undefined; }'
+            );
+            out = out.replace(
+              /this\._jar\s*=\s*new\s*\(\s*requireFunc\(\s*['"]tough-cookie['"]\s*\)\s*\)\.CookieJar\(\)\s*;/g,
+              'try { this._jar = new (requireFunc("tough-cookie")).CookieJar(); } catch { this._jar = undefined; }'
+            );
+            out = out.replace(
+              /this\._fetchType\s*=\s*requireFunc\(\s*['"]fetch-cookie['"]\s*\)\(this\._fetchType,\s*this\._jar\)\s*;/g,
+              'if (this._jar) { try { this._fetchType = requireFunc("fetch-cookie")(this._fetchType, this._jar); } catch {} }'
+            );
+            out = out.replace(
+              /this\._fetchType\s*=\s*requireFunc\(\s*['"]node-fetch['"]\s*\)\s*;/g,
+              'try { this._fetchType = requireFunc("node-fetch"); } catch { this._fetchType = typeof globalThis !== "undefined" && typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined; }'
+            );
+            out = out.replace(
+              /this\._abortControllerType\s*=\s*requireFunc\(\s*['"]abort-controller['"]\s*\)\s*;/g,
+              'try { this._abortControllerType = requireFunc("abort-controller"); } catch { this._abortControllerType = typeof globalThis !== "undefined" ? globalThis.AbortController : undefined; }'
+            );
+            if (out === raw) return null;
+            return { contents: out, loader: 'js' };
+          });
+        },
+      },
+    ],
   });
   return await fs.readFile(distPath);
 }
