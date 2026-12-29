@@ -670,9 +670,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [screen, setScreen] = useState<SignalPageScreen>('main');
   const [editingIndicator, setEditingIndicator] = useState<AutoSignalIndicatorKey>('bbma');
   const [isResettingIndicator, setIsResettingIndicator] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'account_vps' | 'strategy'>('account_vps');
   const [mtReturnScreen, setMtReturnScreen] = useState<
-    'main' | 'bot_settings' | 'vps_settings'
-  >('bot_settings');
+    'main' | 'settings' | 'vps_settings'
+  >('settings');
   const [showRobotRiskConfirm, setShowRobotRiskConfirm] = useState(false);
 
   const initialSymbolId =
@@ -2938,7 +2939,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       prevScreen !== screen &&
       ((prevScreen === 'indicator_edit' && screen === 'settings') ||
         (prevScreen === 'bot_settings' && screen === 'settings') ||
-        (prevScreen === 'vps_settings' && screen === 'bot_settings') ||
+        (prevScreen === 'vps_settings' && screen === 'settings') ||
         (prevScreen === 'mt_settings' && screen !== 'mt_settings') ||
         ((prevScreen === 'settings' || prevScreen === 'bot_settings') &&
           screen === 'main'));
@@ -4877,12 +4878,82 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     );
   };
 
-  const renderSettingsPage = () => (
-    <div className="flex flex-col gap-3.5">
-      {renderConnectionsAndVpsCard()}
+  const renderSettingsPage = () => {
+    const isAccountVpsReady = isVpsConnected && isMtConnected && !isMtInvestor;
+    return (
+      <div className="flex flex-col gap-3.5">
+        {/* Segmented Tabs: Akun & VPS | Strategi */}
+        <div
+          role="tablist"
+          aria-label="Tab Pengaturan dan Strategi Robot"
+          className="fintech-card rounded-2xl p-1.5 grid grid-cols-2 gap-1.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="tab_settings_account_vps"
+            aria-selected={settingsTab === 'account_vps'}
+            onClick={() => {
+              setSettingsTab('account_vps');
+              if (scrollContainerRef.current) {
+                scrollContainerRef.current.scrollTop = 0;
+              }
+            }}
+            className={`h-10 px-3 rounded-xl border flex items-center justify-center gap-1.5 text-[11px] font-mono-num uppercase tracking-wide cursor-pointer transition-all active:scale-[0.98] ${
+              settingsTab === 'account_vps'
+                ? `${BTN_ACTIVE_FINTECH} font-extrabold`
+                : 'border-transparent bg-transparent text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] font-bold'
+            }`}
+          >
+            <Server className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Akun &amp; VPS</span>
+            <span
+              aria-hidden="true"
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                settingsTab === 'account_vps'
+                  ? isAccountVpsReady
+                    ? 'bg-white'
+                    : 'bg-white/45'
+                  : isAccountVpsReady
+                    ? 'bg-[#059669] dark:bg-[#34d399]'
+                    : 'bg-[#d4d4d4] dark:bg-[#525252]'
+              }`}
+            />
+          </button>
 
-      {/* INDIKATOR & STRATEGI (Pair & SL/TP diatur di dalam Setting masing-masing strategi) */}
-      <section
+          <button
+            type="button"
+            role="tab"
+            id="tab_settings_strategy"
+            aria-selected={settingsTab === 'strategy'}
+            onClick={() => {
+              setSettingsTab('strategy');
+              if (scrollContainerRef.current) {
+                scrollContainerRef.current.scrollTop = 0;
+              }
+            }}
+            className={`h-10 px-3 rounded-xl border flex items-center justify-center gap-1.5 text-[11px] font-mono-num uppercase tracking-wide cursor-pointer transition-all active:scale-[0.98] ${
+              settingsTab === 'strategy'
+                ? `${BTN_ACTIVE_FINTECH} font-extrabold`
+                : 'border-transparent bg-transparent text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] font-bold'
+            }`}
+          >
+            <BarChart2 className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Strategi</span>
+            <span className="text-[9.5px] font-mono-num font-bold tabular-nums opacity-85 shrink-0">
+              {activeStrategyCount}/{totalStrategyCount}
+            </span>
+          </button>
+        </div>
+
+        {settingsTab === 'account_vps' ? (
+          <>
+            {renderConnectionsAndVpsCard()}
+            {renderVpsExecutionLogsCard()}
+          </>
+        ) : (
+        /* INDIKATOR & STRATEGI (Pair & SL/TP diatur di dalam Setting masing-masing strategi) */
+        <section
         aria-label="Indikator & Strategi Robot"
         className="fintech-card rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3"
       >
@@ -5000,6 +5071,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   scrollContainerRef.current.scrollTop;
               }
               flushSlTpPipsDrafts();
+              setSettingsTab('strategy');
               setEditingIndicator(key);
               setScreen('indicator_edit');
             };
@@ -5200,7 +5272,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         </div>
       </section>
 
-      {renderVpsExecutionLogsCard()}
+        )}
 
       {/* Primary Apply & Back CTA */}
       <button
@@ -5223,7 +5295,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         Terapkan &amp; Kembali ke Robot
       </button>
     </div>
-  );
+    );
+  };
 
   const renderHeroRobotPowerControl = () => {
     const powerLabel = !isVpsConnected
@@ -7114,7 +7187,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 type="button"
                 id="btn_back_from_vps_settings"
                 aria-label="Kembali ke Pengaturan & Strategi"
-                onClick={() => setScreen('settings')}
+                onClick={() => {
+                  setSettingsTab('account_vps');
+                  setScreen('settings');
+                }}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
                 <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
@@ -7203,7 +7279,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </div>
             </div>
 
-            {(activeFilterCount > 0 || isCustomIndicatorConfig) && (
+            {settingsTab === 'strategy' && (activeFilterCount > 0 || isCustomIndicatorConfig) && (
               <button
                 type="button"
                 onClick={() => {
