@@ -5221,45 +5221,24 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     </div>
   );
 
-  const renderBotSettingsPage = () => (
-    <div className="flex flex-col gap-3.5">
-      {/* Hero Card 1: Tombol Power Besar ON/OFF Bot Auto-Trade */}
-      <section
-        aria-label="Kontrol Power Bot Auto-Trade"
-        className="fintech-card rounded-2xl p-4 sm:p-5 flex flex-col items-center text-center gap-3"
-      >
-        <div className="w-full flex items-center justify-between gap-2">
-          <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a]">
-            KONTROL BOT AUTO-TRADE
-          </span>
-          <span
-            className={`px-2 py-0.5 rounded-lg border text-[9.5px] font-mono-num font-bold uppercase tracking-wide ${
-              isVpsRunningAuto
-                ? 'fintech-badge-green'
-                : isMtConnected
-                  ? isMtInvestor
-                    ? 'fintech-badge-red'
-                    : mtAutoEnabled
-                      ? 'fintech-badge-green'
-                      : 'fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]'
-                  : 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
-            }`}
-          >
-            {isVpsRunningAuto
-              ? 'VPS 24/7 Aktif'
-              : isMtConnected
-                ? isMtInvestor
-                  ? 'Read-Only'
-                  : mtAutoEnabled
-                    ? 'Bot Aktif'
-                    : 'Nonaktif'
-                : 'Belum Terhubung'}
-          </span>
-        </div>
-
-        <div className="relative w-[112px] h-[112px] flex items-center justify-center mt-1">
+  const renderHeroRobotPowerControl = () => {
+    const powerLabel = !isVpsConnected
+      ? 'VPS'
+      : !isMtConnected || isMtInvestor
+        ? 'AKUN'
+        : mtAutoEnabled
+          ? 'AKTIF'
+          : 'OFF';
+    return (
+      <div className="flex flex-col items-center justify-center shrink-0 gap-1.5 select-none">
+        <div className="relative w-[92px] h-[92px] sm:w-[100px] sm:h-[100px] flex items-center justify-center">
           {(mtAutoEnabled || isVpsRunningAuto) && (
-            <TaperedOrbitalRing radius={46.5} maxThickness={6.8} durationSec={2.3} paused={!isActive} />
+            <TaperedOrbitalRing
+              radius={46.5}
+              maxThickness={6.6}
+              durationSec={2.3}
+              paused={!isActive}
+            />
           )}
           <button
             type="button"
@@ -5271,13 +5250,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 ? 'Matikan Bot Auto-Trade'
                 : 'Nyalakan Bot Auto-Trade'
             }
-            onClick={handleToggleMtAutoTrade}
-            className={`relative w-24 h-24 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 border-2 ${
+            onClick={(e) => {
+              e.stopPropagation();
+              handleToggleMtAutoTrade();
+            }}
+            className={`relative z-10 w-[78px] h-[78px] sm:w-[86px] sm:h-[86px] rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 border-2 ${
               mtAutoEnabled
                 ? 'bg-[#089981] border-[#059669] text-[#ffffff]'
                 : !isRobotReady
-                  ? 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#ea580c]/45 text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]'
-                  : 'bg-[#f0f0f0] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#363a45] text-[#525252] dark:text-[#e5e5e5] hover:border-[#089981]/55 hover:text-[#059669]'
+                  ? 'bg-[#f4f4f5] dark:bg-[#1e222d] border-[#ea580c]/45 text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]'
+                  : 'bg-[#f4f4f5] dark:bg-[#1e222d] border-[#d4d4d8] dark:border-[#363a45] text-[#525252] dark:text-[#e5e5e5] hover:border-[#089981]/60 hover:text-[#059669]'
             }`}
           >
             <MasterFxBrandLogo
@@ -5287,48 +5269,33 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               tight
               primaryColor={mtAutoEnabled ? '#ffffff' : 'currentColor'}
               accentColor={mtAutoEnabled ? '#fb923c' : '#ea580c'}
-              className={`transition-all duration-200 ${
+              className={`transition-all duration-200 scale-95 sm:scale-100 ${
                 mtAutoEnabled
                   ? ''
                   : !isRobotReady
-                    ? 'text-[#131722] dark:text-[#e5e5e5] opacity-95'
+                    ? 'text-[#131722] dark:text-[#e5e5e5] opacity-90'
                     : 'text-[#131722] dark:text-[#e5e5e5] opacity-75 grayscale-[25%]'
               }`}
             />
           </button>
         </div>
+        <span
+          className={`text-[9.5px] font-mono-num font-extrabold uppercase tracking-[0.12em] leading-none ${
+            mtAutoEnabled
+              ? 'text-[#059669] dark:text-[#34d399]'
+              : !isRobotReady
+                ? 'text-[#ea580c] dark:text-[#fb923c]'
+                : 'text-[#737373] dark:text-[#8a8a8a]'
+          }`}
+        >
+          {powerLabel}
+        </span>
+      </div>
+    );
+  };
 
-        <div className="space-y-1 max-w-sm">
-          <div
-            className={`text-[13.5px] font-mono-num font-black uppercase tracking-wide ${
-              mtAutoEnabled
-                ? 'text-[#059669] dark:text-[#34d399]'
-                : !isRobotReady
-                  ? 'text-[#ea580c] dark:text-[#fb923c]'
-                  : 'text-[#131722] dark:text-[#e5e5e5]'
-            }`}
-          >
-            {!isVpsConnected
-              ? 'HUBUNGKAN SERVER VPS'
-              : !isMtConnected
-                ? 'HUBUNGKAN AKUN METATRADER'
-                : isMtInvestor
-                  ? 'BUTUH TRADING PASSWORD'
-                  : mtAutoEnabled
-                    ? 'BOT AUTO-TRADE AKTIF'
-                    : 'BOT AUTO-TRADE NONAKTIF'}
-          </div>
-          <p className="text-[11px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
-            {!isVpsConnected
-              ? 'Robot hanya berjalan di server VPS. Tekan tombol power untuk menghubungkan VPS 24/7.'
-              : !isMtConnected || isMtInvestor
-                ? 'Tekan tombol power untuk menghubungkan akun MT4/MT5 dengan Trading Password.'
-                : mtAutoEnabled
-                  ? `Berjalan 24/7 di VPS · ${botSignalSyncSummary.lotText} · eksekusi mengikuti akun MetaTrader.`
-                  : 'Tekan tombol power besar di tengah untuk menyalakan eksekusi robot di VPS.'}
-          </p>
-        </div>
-      </section>
+  const renderBotSettingsPage = () => (
+    <div className="flex flex-col gap-3.5">
 
       {/* Card 2: Koneksi Akun MetaTrader & Server VPS 24/7 */}
       <section
@@ -7116,14 +7083,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 aria-label="Pengaturan Bot Auto-Trade"
                 className={`relative w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
                   mtAutoEnabled || isVpsRunningAuto
-                    ? 'bg-[#089981]/10 text-[#059669] dark:text-[#34d399]'
+                    ? 'bg-[#089981]/12 text-[#059669] dark:text-[#34d399]'
                     : 'border border-transparent bg-transparent text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                 }`}
               >
-                {(mtAutoEnabled || isVpsRunningAuto) && (
-                  <TaperedOrbitalRing radius={45.5} maxThickness={8.5} durationSec={2.1} paused={!isActive} />
-                )}
-                <Bot className="relative z-10 w-4 h-4" />
+                <Settings className="relative z-10 w-4 h-4" />
               </button>
 
               <button
@@ -7476,11 +7440,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   <HeroSignalWatermark side={heroSignal.side} />
 
                   <div className="relative z-10 p-3.5 sm:p-4">
-                    {/* Row 1: SINYAL LIVE (never truncated) + BUY/SELL + Live Pips */}
-                    <div className={`flex items-center justify-between gap-2 ${heroMtMatch ? 'pl-5' : ''}`}>
+                    {/* Row 1: Header Status + BUY/SELL + Live Pips */}
+                    <div className={`flex items-center justify-between gap-2 pb-2.5 border-b border-[#f0f0f0] dark:border-[#2a2e39] ${heroMtMatch ? 'pl-5' : ''}`}>
                       <div className="flex items-center gap-2 min-w-0">
                         <span
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                          className={`w-2 h-2 rounded-full shrink-0 ${
                             heroSignal.status === 'RUNNING'
                               ? 'bg-[#e11d48]'
                               : heroSignal.status === 'PENDING'
@@ -7491,7 +7455,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           }`}
                         />
                         <span
-                          className={`text-[11px] font-mono-num font-extrabold tracking-[0.08em] uppercase whitespace-nowrap ${
+                          className={`text-[10.5px] font-mono-num font-extrabold tracking-[0.08em] uppercase truncate ${
                             heroSignal.status === 'RUNNING'
                               ? 'text-[#be123c] dark:text-[#fb7185]'
                               : heroSignal.status === 'PENDING'
@@ -7509,7 +7473,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span
-                          className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase ${
+                          className={`h-[22px] inline-flex items-center px-2 rounded-md text-[10px] font-mono-num font-extrabold uppercase ${
                             heroSignal.side === 'BUY'
                               ? 'fintech-badge-green'
                               : 'fintech-badge-red'
@@ -7519,7 +7483,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         </span>
 
                         <span
-                          className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase tabular-nums ${
+                          className={`h-[22px] inline-flex items-center px-2 rounded-md text-[10px] font-mono-num font-extrabold uppercase tabular-nums ${
                             heroLiveData.displayPips >= 0
                               ? 'fintech-badge-green'
                               : 'fintech-badge-red'
@@ -7530,61 +7494,66 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Row 2: Big Symbol + subtle TF/TP/BE meta + Indicator Badges */}
-                    <div className="mt-2.5 flex items-baseline flex-wrap gap-1.5">
-                      <span className="text-[26px] sm:text-[28px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none">
-                        {heroSignal.symbolCode}
-                      </span>
-                      <span className="text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a]">
-                        {heroSignal.timeframeLabel}
-                        {heroSignal.beEnabled
-                          ? ` · ${heroLiveData.effectiveBeTriggered ? 'BE AKTIF' : `BE ${heroSignal.beTriggerRuleLabel || 'Auto'}`}`
-                          : ''}
-                      </span>
-                      {getSignalIndicatorBadges(heroSignal).map((indKey) => (
-                        <span
-                          key={indKey}
-                          title={INDICATOR_LABELS[indKey]}
-                          className="self-center px-1.5 py-[1px] rounded-[5px] bg-[#f0f0f0] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-tight shrink-0"
+                    {/* Row 2: Big ON/OFF Power Button (Left) + Symmetrical Info Stack (Right) */}
+                    <div className="py-3.5 flex items-center gap-3.5 sm:gap-4">
+                      {renderHeroRobotPowerControl()}
+
+                      <div className="flex-1 min-w-0 flex flex-col justify-center gap-1.5">
+                        <div className="flex items-center flex-wrap gap-1.5">
+                          <span className="text-[22px] sm:text-[26px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none">
+                            {heroSignal.symbolCode}
+                          </span>
+                          {getSignalIndicatorBadges(heroSignal).map((indKey) => (
+                            <span
+                              key={indKey}
+                              title={INDICATOR_LABELS[indKey]}
+                              className="px-1.5 py-[2px] rounded-[5px] bg-[#f4f4f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-none shrink-0"
+                            >
+                              {INDICATOR_SHORT_BADGES[indKey]}
+                            </span>
+                          ))}
+                        </div>
+
+                        <div className="text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] leading-snug">
+                          {heroSignal.timeframeLabel}
+                          {heroSignal.beEnabled
+                            ? ` · ${heroLiveData.effectiveBeTriggered ? 'BE AKTIF' : `BE ${heroSignal.beTriggerRuleLabel || 'Auto'}`}`
+                            : ''}
+                          {mtAutoEnabled ? ` · ${botSignalSyncSummary.lotText}` : ''}
+                        </div>
+
+                        <div
+                          className={`mt-0.5 text-[11px] font-mono-num font-extrabold tracking-[0.03em] tabular-nums ${
+                            heroSignal.side === 'BUY'
+                              ? 'text-[#047857] dark:text-[#34d399]'
+                              : 'text-[#be123c] dark:text-[#fb7185]'
+                          }`}
                         >
-                          {INDICATOR_SHORT_BADGES[indKey]}
-                        </span>
-                      ))}
+                          HARGA LIVE: {formatIndoNumber(heroLiveData.chartLivePrice, heroLiveData.effectiveDecimals)}
+                        </div>
+                      </div>
                     </div>
 
-                    {/* Row 3: Live Price */}
-                    <div
-                      className={`mt-1.5 text-[11.5px] font-mono-num font-bold tracking-[0.04em] tabular-nums ${
-                        heroSignal.side === 'BUY'
-                          ? 'text-[#047857] dark:text-[#34d399]'
-                          : 'text-[#be123c] dark:text-[#fb7185]'
-                      }`}
-                    >
-                      HARGA LIVE: {formatIndoNumber(heroLiveData.chartLivePrice, heroLiveData.effectiveDecimals)}
-                    </div>
-
-                    <div className="border-t border-[#f0f0f0] dark:border-[#2a2e39] my-3" />
-
-                    {/* Row 4: ENTRY | TP 1 | SL */}
-                    <div className="grid grid-cols-3 gap-2">
-                      <div>
-                        <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
+                    {/* Row 3: Symmetrical 3-Column Metrics Grid (ENTRY | TP 1 | SL) */}
+                    <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] grid grid-cols-3 divide-x divide-[#f0f0f0] dark:divide-[#2a2e39]">
+                      <div className="text-center px-1 min-w-0">
+                        <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.08em] text-[#737373] dark:text-[#8a8a8a]">
                           ENTRY
                         </div>
-                        <div className="text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                        <div className="text-[14px] sm:text-[16px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] mt-0.5 truncate">
                           {formatIndoNumber(heroLiveData.effectiveEntryPrice, heroLiveData.effectiveDecimals)}
                         </div>
-                        <div className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5">
+                        <div className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
                           Harga Masuk
                         </div>
                       </div>
 
-                      <div className="text-center">
-                        <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
+                      <div className="text-center px-1 min-w-0">
+                        <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.08em] text-[#737373] dark:text-[#8a8a8a]">
                           {heroLiveData.primaryTpLabel}
                         </div>
                         <div
-                          className={`text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums mt-0.5 ${
+                          className={`text-[14px] sm:text-[16px] font-mono-num font-extrabold tabular-nums mt-0.5 truncate ${
                             heroLiveData.primaryTpActive
                               ? 'text-[#059669] dark:text-[#34d399]'
                               : 'text-[#737373] dark:text-[#8a8a8a]'
@@ -7595,7 +7564,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             : 'OFF'}
                         </div>
                         <div
-                          className={`text-[10.5px] font-mono-num font-semibold mt-0.5 ${
+                          className={`text-[10px] font-mono-num font-semibold mt-0.5 truncate ${
                             heroLiveData.primaryTpActive
                               ? 'text-[#059669] dark:text-[#34d399]'
                               : 'text-[#737373] dark:text-[#8a8a8a]'
@@ -7607,14 +7576,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="text-right">
-                        <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
+                      <div className="text-center px-1 min-w-0">
+                        <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.08em] text-[#737373] dark:text-[#8a8a8a]">
                           {heroLiveData.effectiveBeTriggered && typeof heroLiveData.effectiveBeLockPrice === 'number'
                             ? 'SL (BE)'
                             : 'SL'}
                         </div>
                         <div
-                          className={`text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums mt-0.5 ${
+                          className={`text-[14px] sm:text-[16px] font-mono-num font-extrabold tabular-nums mt-0.5 truncate ${
                             heroLiveData.effectiveBeTriggered && typeof heroLiveData.effectiveBeLockPrice === 'number'
                               ? 'text-[#059669] dark:text-[#34d399]'
                               : heroLiveData.slEnabled
@@ -7629,7 +7598,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               : 'OFF'}
                         </div>
                         <div
-                          className={`text-[10.5px] font-mono-num font-semibold mt-0.5 ${
+                          className={`text-[10px] font-mono-num font-semibold mt-0.5 truncate ${
                             heroLiveData.effectiveBeTriggered && typeof heroLiveData.effectiveBeLockPrice === 'number'
                               ? 'text-[#059669] dark:text-[#34d399]'
                               : heroLiveData.slEnabled
@@ -7740,56 +7709,15 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   className="relative fintech-card hover:border-[#d4d4d4] dark:hover:border-[#404040] rounded-2xl overflow-hidden cursor-pointer transition-colors"
                 >
                   {/* Top gradient accent bar */}
-                  <div className="h-[2px] w-full bg-gradient-to-r from-[#ea580c]/20 via-[#ea580c] to-[#ea580c]/20" />
-
-                  {/* Large Transparent Rotating Loading Arrow Watermark (rotated on div wrapper for 60fps Android WebView) */}
                   <div
-                    aria-hidden="true"
-                    className="pointer-events-none select-none absolute right-5 sm:right-9 top-11 bottom-2 w-[96px] sm:w-[116px] flex items-center justify-center z-0"
-                  >
-                    <div
-                      className={`w-[92px] h-[92px] sm:w-[110px] sm:h-[110px] flex items-center justify-center ${
-                        isRobotReady && activeStrategyCount > 0 && isActive
-                          ? 'signal-loading-arrow-spin'
-                          : 'opacity-30'
-                      }`}
-                    >
-                      <svg
-                        viewBox="0 0 120 120"
-                        className="w-full h-full block"
-                        preserveAspectRatio="xMidYMid meet"
-                      >
-                        <defs>
-                          <linearGradient
-                            id="signalHeroLoadingArrowGrad"
-                            x1="28"
-                            y1="92"
-                            x2="96"
-                            y2="82"
-                            gradientUnits="userSpaceOnUse"
-                          >
-                            <stop offset="0%" stopColor="#ea580c" stopOpacity="0.03" />
-                            <stop offset="48%" stopColor="#ea580c" stopOpacity="0.16" />
-                            <stop offset="100%" stopColor="#ea580c" stopOpacity="0.30" />
-                          </linearGradient>
-                        </defs>
-                        <circle
-                          cx="60"
-                          cy="60"
-                          r="53"
-                          fill="none"
-                          stroke="#ea580c"
-                          strokeOpacity="0.10"
-                          strokeWidth="1"
-                          strokeDasharray="5 7"
-                        />
-                        <path
-                          d="M 40.2 79.8 L 28.9 91.1 A 44 44 0 1 1 99.88 78.60 L 109.5 83.2 L 76.5 92.5 L 75.5 67.2 L 85.38 71.83 A 28 28 0 1 0 40.2 79.8 Z"
-                          fill="url(#signalHeroLoadingArrowGrad)"
-                        />
-                      </svg>
-                    </div>
-                  </div>
+                    className={`h-[2px] w-full bg-gradient-to-r ${
+                      mtAutoEnabled
+                        ? 'from-[#059669]/20 via-[#089981] to-[#059669]/20'
+                        : isRobotReady && activeStrategyCount > 0
+                          ? 'from-[#ea580c]/20 via-[#ea580c] to-[#ea580c]/20'
+                          : 'from-[#a3a3a3]/20 via-[#a3a3a3]/60 to-[#a3a3a3]/20'
+                    }`}
+                  />
 
                   {(() => {
                     const enabledIndKeys = SIGNAL_INDICATOR_ORDER.filter(
@@ -7798,41 +7726,51 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     const heroStatusTitle = !isVpsConnected
                       ? 'VPS BELUM TERHUBUNG'
                       : !isMtConnected
-                        ? 'METATRADER BELUM TERHUBUNG'
+                        ? 'MT BELUM TERHUBUNG'
                         : isMtInvestor
-                          ? 'AKUN INVESTOR (READ-ONLY)'
+                          ? 'AKUN INVESTOR'
                           : activeStrategyCount === 0
                             ? 'PEMINDAIAN NONAKTIF'
-                            : snapshot.isScanning
-                              ? 'ROBOT MEMINDAI'
-                              : 'ROBOT MENCARI';
+                            : mtAutoEnabled
+                              ? snapshot.isScanning
+                                ? 'BOT AKTIF · MEMINDAI'
+                                : 'BOT AUTO-TRADE AKTIF'
+                              : snapshot.isScanning
+                                ? 'ROBOT MEMINDAI'
+                                : 'ROBOT MENCARI';
                     const heroBadgeText = !isVpsConnected || !isMtConnected
                       ? 'OFFLINE'
                       : isMtInvestor
                         ? 'READ-ONLY'
                         : activeStrategyCount === 0
                           ? 'OFF'
-                          : snapshot.isScanning
-                            ? 'SCANNING'
-                            : 'VPS LIVE';
+                          : isVpsRunningAuto
+                            ? 'VPS 24/7'
+                            : snapshot.isScanning
+                              ? 'SCANNING'
+                              : 'VPS LIVE';
                     const heroIsActive = isRobotReady && activeStrategyCount > 0;
                     return (
                       <div className="relative z-10 p-3.5 sm:p-4">
-                        {/* Row 1: Status Title + Badge + Strategy Count Badge */}
-                        <div className="flex items-center justify-between gap-2">
+                        {/* Row 1: Balanced Status Header */}
+                        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#f0f0f0] dark:border-[#2a2e39]">
                           <div className="flex items-center gap-2 min-w-0">
                             <span
-                              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                              className={`w-2 h-2 rounded-full shrink-0 ${
                                 !heroIsActive
                                   ? 'bg-[#737373]'
-                                  : 'bg-[#ea580c] animate-pulse'
+                                  : mtAutoEnabled
+                                    ? 'bg-[#089981] animate-pulse'
+                                    : 'bg-[#ea580c] animate-pulse'
                               }`}
                             />
                             <span
-                              className={`text-[11px] font-mono-num font-extrabold tracking-[0.08em] uppercase whitespace-nowrap ${
+                              className={`text-[10.5px] font-mono-num font-extrabold tracking-[0.08em] uppercase truncate ${
                                 !heroIsActive
                                   ? 'text-[#737373] dark:text-[#8a8a8a]'
-                                  : 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : mtAutoEnabled
+                                    ? 'text-[#059669] dark:text-[#34d399]'
+                                    : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
                               {heroStatusTitle}
@@ -7841,92 +7779,106 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span
-                              className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase ${
+                              className={`h-[22px] inline-flex items-center px-2 rounded-md text-[10px] font-mono-num font-extrabold uppercase ${
                                 !heroIsActive
                                   ? 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
-                                  : 'border border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
+                                  : mtAutoEnabled
+                                    ? 'fintech-badge-green'
+                                    : 'border border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fb923c]'
                               }`}
                             >
                               {heroBadgeText}
                             </span>
 
-                            <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-mono-num font-extrabold uppercase tabular-nums fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]">
+                            <span className="h-[22px] inline-flex items-center px-2 rounded-md text-[10px] font-mono-num font-extrabold uppercase tabular-nums fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]">
                               {activeStrategyCount} STR
                             </span>
                           </div>
                         </div>
 
-                        {/* Row 2: Big Symbol + TF/TP meta + Enabled Strategy Badges */}
-                        <div className="mt-2.5 flex items-baseline flex-wrap gap-1.5">
-                          <span className="text-[26px] sm:text-[28px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none">
-                            {selectedTargetSymbols.length > 1
-                              ? `${selectedTargetSymbols.length} PAIR`
-                              : activeTargetSymbol.code}
-                          </span>
-                          <span className="text-[11px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a]">
-                            {selectedTargetSymbols.length > 1
-                              ? `${selectedTargetSymbols
-                                  .slice(0, 2)
-                                  .map((s) => s.code)
-                                  .join(' · ')}${
-                                  selectedTargetSymbols.length > 2
-                                    ? ` +${selectedTargetSymbols.length - 2}`
-                                    : ''
-                                }`
-                              : `${botSignalSyncSummary.tfText} · ${botSignalSyncSummary.slTpText}`}
-                          </span>
-                          {enabledIndKeys.map((indKey) => (
-                            <span
-                              key={indKey}
-                              title={INDICATOR_LABELS[indKey]}
-                              className="self-center px-1.5 py-[1px] rounded-[5px] bg-[#f0f0f0] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-tight shrink-0"
+                        {/* Row 2: Big ON/OFF Power Button (Left) + Symmetrical Info Stack (Right) */}
+                        <div className="py-3.5 flex items-center gap-3.5 sm:gap-4">
+                          {renderHeroRobotPowerControl()}
+
+                          <div className="flex-1 min-w-0 flex flex-col justify-center gap-1.5">
+                            <div className="flex items-center flex-wrap gap-1.5">
+                              <span className="text-[22px] sm:text-[26px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none">
+                                {selectedTargetSymbols.length > 1
+                                  ? `${selectedTargetSymbols.length} PAIR`
+                                  : activeTargetSymbol.code}
+                              </span>
+                              {enabledIndKeys.map((indKey) => (
+                                <span
+                                  key={indKey}
+                                  title={INDICATOR_LABELS[indKey]}
+                                  className="px-1.5 py-[2px] rounded-[5px] bg-[#f4f4f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-none shrink-0"
+                                >
+                                  {INDICATOR_SHORT_BADGES[indKey]}
+                                </span>
+                              ))}
+                            </div>
+
+                            <div className="text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] leading-snug">
+                              {selectedTargetSymbols.length > 1
+                                ? `${selectedTargetSymbols
+                                    .slice(0, 2)
+                                    .map((s) => s.code)
+                                    .join(' · ')}${
+                                    selectedTargetSymbols.length > 2
+                                      ? ` +${selectedTargetSymbols.length - 2}`
+                                      : ''
+                                  }`
+                                : `${botSignalSyncSummary.tfText} · ${botSignalSyncSummary.slTpText}`}
+                            </div>
+
+                            <div
+                              className={`mt-0.5 text-[11px] font-mono-num font-extrabold tracking-[0.03em] tabular-nums leading-snug ${
+                                !isRobotReady
+                                  ? 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : mtAutoEnabled
+                                    ? 'text-[#059669] dark:text-[#34d399]'
+                                    : 'text-[#c2410c] dark:text-[#fb923c]'
+                              }`}
                             >
-                              {INDICATOR_SHORT_BADGES[indKey]}
-                            </span>
-                          ))}
+                              {!isVpsConnected
+                                ? 'Ketuk tombol kiri untuk hubungkan VPS'
+                                : !isMtConnected
+                                  ? 'Ketuk tombol kiri untuk hubungkan MT'
+                                  : isMtInvestor
+                                    ? 'Gunakan Trading Password MT4/MT5'
+                                    : activeStrategyCount === 0
+                                      ? 'Aktifkan minimal 1 strategi robot'
+                                      : searchingLivePrice && searchingLivePrice > 0
+                                        ? `HARGA MT LIVE: ${formatIndoNumber(searchingLivePrice, activeTargetSymbol.decimals)}`
+                                        : snapshot.isScanning
+                                          ? 'VPS memindai struktur pasar...'
+                                          : 'Menunggu sinyal & order dari VPS'}
+                            </div>
+                          </div>
                         </div>
 
-                        {/* Row 3: Live Price / Required Connection Status */}
-                        <div className="mt-1.5 text-[11.5px] font-mono-num font-bold tracking-[0.04em] tabular-nums text-[#c2410c] dark:text-[#fb923c]">
-                          {!isVpsConnected
-                            ? 'HUBUNGKAN SERVER VPS & AKUN METATRADER UNTUK MENJALANKAN ROBOT'
-                            : !isMtConnected
-                              ? 'HUBUNGKAN AKUN METATRADER AGAR ROBOT & RIWAYAT ORDER AKTIF'
-                              : isMtInvestor
-                                ? 'GUNAKAN TRADING PASSWORD METATRADER UNTUK EKSEKUSI ORDER'
-                                : activeStrategyCount === 0
-                                  ? 'AKTIFKAN MINIMAL 1 STRATEGI DI STRATEGI ROBOT'
-                                  : searchingLivePrice && searchingLivePrice > 0
-                                    ? `HARGA MT LIVE: ${formatIndoNumber(searchingLivePrice, activeTargetSymbol.decimals)}`
-                                    : snapshot.isScanning
-                                      ? 'VPS MEMINDAI STRUKTUR & KONFLUENSI ZONA...'
-                                      : 'MENUNGGU SINYAL & ORDER METATRADER DARI VPS'}
-                        </div>
-
-                        <div className="border-t border-[#f0f0f0] dark:border-[#2a2e39] my-3" />
-
-                        {/* Row 4: TARGET | STRATEGI | STATUS */}
-                        <div className="grid grid-cols-3 gap-2">
-                          <div>
-                            <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
+                        {/* Row 3: Symmetrical 3-Column Metrics Grid (TARGET | STRATEGI | STATUS) */}
+                        <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] grid grid-cols-3 divide-x divide-[#f0f0f0] dark:divide-[#2a2e39]">
+                          <div className="text-center px-1 min-w-0">
+                            <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.08em] text-[#737373] dark:text-[#8a8a8a]">
                               TARGET
                             </div>
-                            <div className="text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] mt-0.5 truncate">
+                            <div className="text-[14px] sm:text-[16px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] mt-0.5 truncate">
                               {selectedTargetSymbols.length > 1
                                 ? `${selectedTargetSymbols.length} Pair`
                                 : activeTargetSymbol.code}
                             </div>
-                            <div className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5">
+                            <div className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
                               BUY &amp; SELL
                             </div>
                           </div>
 
-                          <div className="text-center">
-                            <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
+                          <div className="text-center px-1 min-w-0">
+                            <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.08em] text-[#737373] dark:text-[#8a8a8a]">
                               STRATEGI
                             </div>
                             <div
-                              className={`text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums mt-0.5 ${
+                              className={`text-[14px] sm:text-[16px] font-mono-num font-extrabold tabular-nums mt-0.5 truncate ${
                                 activeStrategyCount > 0
                                   ? 'text-[#059669] dark:text-[#34d399]'
                                   : 'text-[#737373] dark:text-[#8a8a8a]'
@@ -7935,7 +7887,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               {activeStrategyCount > 0 ? `${activeStrategyCount} Aktif` : 'OFF'}
                             </div>
                             <div
-                              className={`text-[10.5px] font-mono-num font-semibold mt-0.5 ${
+                              className={`text-[10px] font-mono-num font-semibold mt-0.5 truncate ${
                                 activeStrategyCount > 0
                                   ? 'text-[#059669] dark:text-[#34d399]'
                                   : 'text-[#737373] dark:text-[#8a8a8a]'
@@ -7945,37 +7897,47 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             </div>
                           </div>
 
-                          <div className="text-right">
-                            <div className="text-[10px] font-mono-num uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a]">
+                          <div className="text-center px-1 min-w-0">
+                            <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.08em] text-[#737373] dark:text-[#8a8a8a]">
                               STATUS
                             </div>
                             <div
-                              className={`text-[15.5px] sm:text-[17px] font-mono-num font-extrabold tabular-nums mt-0.5 ${
+                              className={`text-[14px] sm:text-[16px] font-mono-num font-extrabold tabular-nums mt-0.5 truncate ${
                                 !heroIsActive
                                   ? 'text-[#737373] dark:text-[#8a8a8a]'
-                                  : 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : mtAutoEnabled
+                                    ? 'text-[#059669] dark:text-[#34d399]'
+                                    : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
                               {!isRobotReady
                                 ? 'OFF'
                                 : activeStrategyCount === 0
                                   ? 'JEDA'
-                                  : snapshot.isScanning
-                                    ? 'SCAN...'
-                                    : 'SIAGA'}
+                                  : mtAutoEnabled
+                                    ? snapshot.isScanning
+                                      ? 'SCAN...'
+                                      : 'AKTIF'
+                                    : snapshot.isScanning
+                                      ? 'SCAN...'
+                                      : 'SIAGA'}
                             </div>
                             <div
-                              className={`text-[10.5px] font-mono-num font-semibold mt-0.5 ${
+                              className={`text-[10px] font-mono-num font-semibold mt-0.5 truncate ${
                                 !heroIsActive
                                   ? 'text-[#737373] dark:text-[#8a8a8a]'
-                                  : 'text-[#ea580c] dark:text-[#fb923c]'
+                                  : mtAutoEnabled
+                                    ? 'text-[#059669] dark:text-[#34d399]'
+                                    : 'text-[#ea580c] dark:text-[#fb923c]'
                               }`}
                             >
                               {!isRobotReady
                                 ? 'Butuh VPS & MT'
                                 : activeStrategyCount === 0
                                   ? 'Butuh Strategi'
-                                  : 'Server VPS'}
+                                  : mtAutoEnabled
+                                    ? botSignalSyncSummary.lotText
+                                    : 'Server VPS'}
                             </div>
                           </div>
                         </div>
