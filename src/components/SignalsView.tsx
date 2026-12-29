@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import masterfxRobot104 from '../assets/images/masterfx_robot_mascot_104.png';
 import masterfxRobot156 from '../assets/images/masterfx_robot_mascot_156.png';
 import masterfxRobot208 from '../assets/images/masterfx_robot_mascot_208.png';
@@ -119,8 +119,15 @@ import {
   RotateCcw,
   Server,
   Settings,
+  Share2,
   X,
 } from 'lucide-react';
+
+const RobotPerformanceShareModal = lazy(() =>
+  import('./RobotPerformanceShareModal').then((m) => ({
+    default: m.RobotPerformanceShareModal,
+  }))
+);
 
 export interface SignalsViewProps {
   isActive: boolean;
@@ -702,6 +709,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     'main' | 'settings' | 'vps_settings'
   >('settings');
   const [showRobotRiskConfirm, setShowRobotRiskConfirm] = useState(false);
+  const [showPerformanceShareModal, setShowPerformanceShareModal] = useState(false);
 
   const initialSymbolId =
     availableSymbols && availableSymbols.length > 0
@@ -7110,24 +7118,37 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </div>
             </div>
 
-            {/* Right Floating Capsule (Refresh Only — Settings & Strategy moved to bottom button) */}
-            <button
-              type="button"
-              id="btn_header_rescan"
-              onClick={handleManualScan}
-              disabled={isTargetSignalsLoading}
-              aria-label="Pindai Ulang"
-              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] shrink-0 flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
-            >
-              <span
-                className={`inline-flex items-center justify-center ${
-                  isTargetSignalsLoading ? 'mfx-gpu-spin text-[#ea580c] dark:text-[#fb923c]' : ''
-                }`}
-                style={isTargetSignalsLoading ? { animationDuration: '1s' } : undefined}
+            {/* Right Floating Capsules (Share Performance Card + Refresh) */}
+            <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                id="btn_header_share_performance"
+                onClick={() => setShowPerformanceShareModal(true)}
+                aria-label="Bagikan Kartu Performa Robot"
+                title="Bagikan AI Performance Card"
+                className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] shrink-0 flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] active:scale-95 transition-colors`}
               >
-                <RefreshCw className="w-4 h-4" />
-              </span>
-            </button>
+                <Share2 className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                id="btn_header_rescan"
+                onClick={handleManualScan}
+                disabled={isTargetSignalsLoading}
+                aria-label="Pindai Ulang"
+                className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] shrink-0 flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+              >
+                <span
+                  className={`inline-flex items-center justify-center ${
+                    isTargetSignalsLoading ? 'mfx-gpu-spin text-[#ea580c] dark:text-[#fb923c]' : ''
+                  }`}
+                  style={isTargetSignalsLoading ? { animationDuration: '1s' } : undefined}
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </span>
+              </button>
+            </div>
           </div>
         </header>
       ) : screen === 'indicator_edit' ? (
@@ -7980,6 +8001,18 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         {todayStats.total} ({formatSignedPips(todayStats.netPips, 0)} pips)
                       </span>
                     )}
+
+                    <button
+                      type="button"
+                      id="btn_today_share_performance"
+                      onClick={() => setShowPerformanceShareModal(true)}
+                      aria-label="Bagikan Kartu Performa Hari Ini"
+                      title="Share AI Trading Performance Card"
+                      className="h-7 px-2.5 rounded-full fintech-pill-inactive inline-flex items-center gap-1 text-[10.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer active:scale-95 transition-colors"
+                    >
+                      <Share2 className="w-3 h-3 shrink-0" />
+                      <span>Share</span>
+                    </button>
                   </div>
                 </div>
 
@@ -8131,6 +8164,38 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         onCancel={() => setShowRobotRiskConfirm(false)}
         onConfirm={handleConfirmRobotRiskActivation}
       />
+
+      {showPerformanceShareModal && (
+        <Suspense fallback={null}>
+          <RobotPerformanceShareModal
+            isOpen={showPerformanceShareModal}
+            onClose={() => setShowPerformanceShareModal(false)}
+            signals={robotMtHistorySignals}
+            metaBySignalId={robotMtOrderMetaById}
+            primarySymbol={
+              selectedTargetSymbols.length > 1
+                ? `${selectedTargetSymbols.length} Pair`
+                : activeTargetSymbol.code
+            }
+            activeStrategyTags={botSignalSyncSummary.enabledStrategyDetails.map((d) => d.shortTag)}
+            timeframeText={botSignalSyncSummary.tfText}
+            lotText={botSignalSyncSummary.lotText}
+            platformLabel={mtSession?.platform || vpsSnapshot.status?.mtPlatform || null}
+            currency={mtSummary?.currency || 'USD'}
+            accountBalance={
+              typeof mtSummary?.balance === 'number' && Number.isFinite(mtSummary.balance)
+                ? mtSummary.balance
+                : null
+            }
+            accountEquity={
+              typeof mtSummary?.equity === 'number' && Number.isFinite(mtSummary.equity)
+                ? mtSummary.equity
+                : null
+            }
+            isVpsActive={isVpsRunningAuto || isVpsConnected}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };
