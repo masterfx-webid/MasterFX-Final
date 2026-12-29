@@ -18,6 +18,13 @@ import {
 import { computeMovingAverageValues } from '../services/movingAverageEngine';
 import { snapFillRect, snapHairlineWidth, snapStrokeCoord, snapTextCoord } from './canvasResolution';
 import { renderSmcOverlay, resolveChartThemePalette } from './smcCanvasRenderer';
+import {
+  ChartLabelRegistry,
+  attachLabelRegistry,
+  detachLabelRegistry,
+  drawStackedFillText,
+  getActiveLabelRegistry,
+} from './chartLabelCollision';
 
 function formatLevelPrice(price: number, decimals: number): string {
   const safeDec = Math.max(0, Math.min(8, decimals));
@@ -368,6 +375,7 @@ function renderTouchedIndicatorZonesViaExistingRenderer(
     {
       skipClear: true,
       chartSettings: options?.chartSettings,
+      labelRegistry: getActiveLabelRegistry(ctx),
     }
   );
 }
@@ -389,11 +397,23 @@ export function renderFocusedAutoSignalOverlay(
     chartSmcData?: SmcCalculatedOutput | null;
     chartIndicatorsVisible?: boolean;
     chartSettings?: ChartSettings;
+    labelRegistry?: ChartLabelRegistry;
   }
 ): void {
   if (!candles || candles.length === 0) return;
   const drawW = Math.max(0, width - rightMargin);
   if (drawW <= 20 || height <= 20) return;
+
+  const autoSigPalette = resolveChartThemePalette(options?.chartSettings, isDarkTheme);
+  const labelRegistry =
+    options?.labelRegistry ??
+    getActiveLabelRegistry(ctx) ??
+    new ChartLabelRegistry(drawW, height, autoSigPalette.effectiveDark, autoSigPalette.canvasBg);
+  labelRegistry.drawWidth = drawW;
+  labelRegistry.height = height;
+  labelRegistry.isDarkTheme = autoSigPalette.effectiveDark;
+  const prevLabelRegistry = attachLabelRegistry(ctx, labelRegistry);
+  try {
 
   // Render touched indicator zone(s) using the exact existing chart indicator renderer
   renderTouchedIndicatorZonesViaExistingRenderer(
@@ -472,31 +492,38 @@ export function renderFocusedAutoSignalOverlay(
         ctx.lineTo(rightEdge, sy);
         ctx.stroke();
 
-        // Compact right-edge pill tag (Buy Order / Sell Order)
+        // Compact right-edge pill tag (Buy Order / Sell Order) stacked vertically without overlap
         if ((isBuyLvl || isSellLvl || isFilled) && rightEdge >= 160) {
-          const tooClose = placedLabelYs.some((py) => Math.abs(py - yRaw) < 16);
-          if (!tooClose) {
-            placedLabelYs.push(yRaw);
-            const tagSide = isFilled ? (signal.side === 'BUY' ? 'BUY FILLED' : 'SELL FILLED') : isSellLvl ? 'Sell Order' : 'Buy Order';
-            const tagText = `${tagSide} ${lvl.price.toFixed(dec)}${lotTag ? ` ·${lotTag}` : ''}`;
-            ctx.save();
-            ctx.setLineDash([]);
-            ctx.font = '700 9px "JetBrains Mono", monospace';
-            const tw = ctx.measureText(tagText).width;
-            const padX = 5;
-            const pillH = 14;
-            const pillW = tw + padX * 2;
-            const pillX = rightEdge - pillW - 4;
-            const pillY = yRaw - pillH / 2;
-            ctx.fillStyle = isDarkTheme ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)';
-            ctx.fillRect(pillX, pillY, pillW, pillH);
-            ctx.fillStyle = strokeColor;
-            ctx.fillRect(pillX, pillY, 2.5, pillH);
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(tagText, snapTextCoord(pillX + padX, dpr), snapTextCoord(yRaw, dpr));
-            ctx.restore();
-          }
+          const tagSide = isFilled ? (signal.side === 'BUY' ? 'BUY FILLED' : 'SELL FILLED') : isSellLvl ? 'Sell Order' : 'Buy Order';
+          const tagText = `${tagSide} ${lvl.price.toFixed(dec)}${lotTag ? ` ·${lotTag}` : ''}`;
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.font = '700 9px "JetBrains Mono", monospace';
+          const tw = ctx.measureText(tagText).width;
+          const padX = 5;
+          const pillH = 14;
+          const pillW = tw + padX * 2;
+          const pillX = rightEdge - pillW - 4;
+          const stackedPill = labelRegistry.resolveBoxStack({
+            left: pillX,
+            top: yRaw - pillH / 2,
+            width: pillW,
+            height: pillH,
+            prefer: isSellLvl ? 'above' : 'below',
+            minY: 6,
+            maxY: height - 6,
+            gap: 2.5,
+          });
+          const pillY = stackedPill.top;
+          placedLabelYs.push(pillY + pillH / 2);
+          ctx.fillStyle = isDarkTheme ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+          ctx.fillRect(pillX, pillY, pillW, pillH);
+          ctx.fillStyle = strokeColor;
+          ctx.fillRect(pillX, pillY, 2.5, pillH);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tagText, snapTextCoord(pillX + padX, dpr), snapTextCoord(pillY + pillH / 2, dpr));
+          ctx.restore();
         }
       }
     } finally {
@@ -660,10 +687,8 @@ export function renderFocusedAutoSignalOverlay(
           lastDrawnX > 20 &&
           lastDrawnY >= 10 &&
           lastDrawnY <= height - 10 &&
-          drawW >= 160 &&
-          !placedMaLabelYs.some((py) => Math.abs(py - lastDrawnY) < 15)
+          drawW >= 160
         ) {
-          placedMaLabelYs.push(lastDrawnY);
           const tagText = `${line.type} ${safePeriod}${badgeTfLabel ? ` ${badgeTfLabel}` : ''}${isTrigger ? ' ★' : ''}`;
           ctx.save();
           ctx.font = '700 9px "JetBrains Mono", monospace';
@@ -672,14 +697,25 @@ export function renderFocusedAutoSignalOverlay(
           const pillH = 14;
           const pillW = tw + padX * 2;
           const pillX = Math.min(Math.max(4, drawW - pillW - 4), Math.max(4, lastDrawnX + 6));
-          const pillY = lastDrawnY - pillH / 2;
+          const stackedMa = labelRegistry.resolveBoxStack({
+            left: pillX,
+            top: lastDrawnY - pillH / 2,
+            width: pillW,
+            height: pillH,
+            prefer: 'auto',
+            minY: 6,
+            maxY: height - 6,
+            gap: 2.5,
+          });
+          const pillY = stackedMa.top;
+          placedMaLabelYs.push(pillY + pillH / 2);
           ctx.fillStyle = isDarkTheme ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)';
           ctx.fillRect(pillX, pillY, pillW, pillH);
           ctx.fillStyle = color;
           ctx.fillRect(pillX, pillY, 2.5, pillH);
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
-          ctx.fillText(tagText, snapTextCoord(pillX + padX, dpr), snapTextCoord(lastDrawnY, dpr));
+          ctx.fillText(tagText, snapTextCoord(pillX + padX, dpr), snapTextCoord(pillY + pillH / 2, dpr));
           ctx.restore();
         }
       }
@@ -848,10 +884,7 @@ export function renderFocusedAutoSignalOverlay(
       drawHorizontalLine(yTp3, tpStroke, false);
     }
 
-    // 4. Non-overlapping price labels directly on chart without backdrop boxes
-    const drawnLabelYs: number[] = [];
-    const MIN_LABEL_GAP = 14;
-
+    // 4. Vertically stacked price labels directly on chart without overlap or drops
     const tryDrawLevelLabel = (
       yCoord: number | null,
       color: string,
@@ -865,23 +898,21 @@ export function renderFocusedAutoSignalOverlay(
       const labelCenterY = placeBelow ? yCoord + 9 : yCoord - 9;
       if (labelCenterY < 8 || labelCenterY > height - 8) return;
 
-      for (let i = 0; i < drawnLabelYs.length; i++) {
-        if (Math.abs(drawnLabelYs[i] - labelCenterY) < MIN_LABEL_GAP) {
-          return;
-        }
-      }
-      drawnLabelYs.push(labelCenterY);
-
       ctx.save();
       ctx.font = '700 9.5px "JetBrains Mono", monospace';
       ctx.fillStyle = color;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      ctx.fillText(
-        labelText,
-        snapTextCoord(boxRight - 4, dpr),
-        snapTextCoord(labelCenterY, dpr)
-      );
+      drawStackedFillText(ctx, labelText, boxRight - 4, labelCenterY, {
+        dpr,
+        prefer: placeBelow ? 'below' : 'above',
+        minY: 8,
+        maxY: height - 8,
+        halo: 'auto',
+        fontSize: 9.5,
+        gap: 2.5,
+        maxSteps: 14,
+      });
       ctx.restore();
     };
 
@@ -972,14 +1003,27 @@ export function renderFocusedAutoSignalOverlay(
         ctx.font = '800 9px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = isBuy ? 'top' : 'bottom';
-        ctx.fillText(
+        drawStackedFillText(
+          ctx,
           signal.side,
           mx,
-          snapTextCoord(isBuy ? markerY + 6 : markerY - 6, dpr)
+          isBuy ? markerY + 6 : markerY - 6,
+          {
+            dpr,
+            prefer: isBuy ? 'below' : 'above',
+            halo: 'auto',
+            fontSize: 9,
+            gap: 2.5,
+            maxSteps: 12,
+          }
         );
       }
     }
   } finally {
     ctx.restore();
+    detachLabelRegistry(ctx, prevLabelRegistry);
+  }
+  } finally {
+    detachLabelRegistry(ctx, prevLabelRegistry);
   }
 }

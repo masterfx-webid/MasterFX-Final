@@ -50,6 +50,12 @@ import {
 } from '../utils/smcCanvasRenderer';
 import { renderFocusedAutoSignalOverlay } from '../utils/autoSignalChartRenderer';
 import {
+  ChartLabelRegistry,
+  LabelBoxRect,
+  rawFillText,
+  withStackedCanvasText,
+} from '../utils/chartLabelCollision';
+import {
   getActiveSmcLayerIds,
   getUnifiedLayerTokens,
   mergeStoredLayerOrder,
@@ -1545,6 +1551,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           // Render crisp native UHD SMC overlay canvas + Kramat Flow + any strokes interleaved behind SMC + Focused Auto Signal
           let smc4kCanvas: HTMLCanvasElement | null = null;
           let kramatFlow4kCanvas: HTMLCanvasElement | null = null;
+          let snapSharedLabelRects4k: LabelBoxRect[] = [];
           const snapFocusedSig = focusedAutoSignalRef.current;
           const includeFocusedSigFlag = Boolean(
             doesFocusedSignalMatchSymbol(snapFocusedSig, symbolInfo)
@@ -1560,6 +1567,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             const smcCtx = smc4kCanvas.getContext('2d');
             if (smcCtx) {
               const outFlowBatches4k: KramatFlowPolygonBatch[] = [];
+              const snapLabelRegistry = new ChartLabelRegistry(
+                refDrawW,
+                REF_HEIGHT,
+                isDarkThemeRef.current
+              );
               smcCtx.save();
               smcCtx.setTransform(UHD_WIDTH / REF_WIDTH, 0, 0, UHD_HEIGHT / REF_HEIGHT, 0, 0);
               if (shouldRenderSnapSmc) {
@@ -1579,6 +1591,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                     outFlowBatches: outFlowBatches4k,
                     chartSettings: chartSettingsRef.current,
                     renderOrder: snapSmcTokens,
+                    labelRegistry: snapLabelRegistry,
                     topHudClearance:
                       options?.includeHeader !== false
                         ? {
@@ -1598,16 +1611,18 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                       targetCtx.beginPath();
                       targetCtx.rect(0, 0, refDrawW, REF_HEIGHT);
                       targetCtx.clip();
-                      drawPenStroke(
-                        targetCtx,
-                        st,
-                        adaptedChart,
-                        adaptedSeries,
-                        adaptedAffine,
-                        UHD_DPR,
-                        refDrawW,
-                        adaptedPointToCoord
-                      );
+                      withStackedCanvasText(targetCtx, snapLabelRegistry, () => {
+                        drawPenStroke(
+                          targetCtx,
+                          st,
+                          adaptedChart,
+                          adaptedSeries,
+                          adaptedAffine,
+                          UHD_DPR,
+                          refDrawW,
+                          adaptedPointToCoord
+                        );
+                      });
                       targetCtx.restore();
                     },
                   }
@@ -1631,10 +1646,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                     chartSmcData: smcDataRef.current,
                     chartIndicatorsVisible: shouldRenderSnapSmc,
                     chartSettings: chartSettingsRef.current,
+                    labelRegistry: snapLabelRegistry,
                   }
                 );
               }
               smcCtx.restore();
+              snapSharedLabelRects4k = snapLabelRegistry.snapshot();
 
               if (outFlowBatches4k.length > 0) {
                 kramatFlow4kCanvas = document.createElement('canvas');
@@ -1662,23 +1679,31 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             pen4kCanvas.height = UHD_HEIGHT;
             const penCtx = pen4kCanvas.getContext('2d');
             if (penCtx) {
+              const penLabelReg4k = new ChartLabelRegistry(
+                refDrawW,
+                REF_HEIGHT,
+                isDarkThemeRef.current
+              );
+              penLabelReg4k.seedFrom(snapSharedLabelRects4k);
               penCtx.save();
               penCtx.setTransform(UHD_WIDTH / REF_WIDTH, 0, 0, UHD_HEIGHT / REF_HEIGHT, 0, 0);
               penCtx.beginPath();
               penCtx.rect(0, 0, refDrawW, REF_HEIGHT);
               penCtx.clip();
-              for (const stroke of foregroundStrokes4k) {
-                drawPenStroke(
-                  penCtx,
-                  stroke,
-                  adaptedChart,
-                  adaptedSeries,
-                  adaptedAffine,
-                  UHD_DPR,
-                  refDrawW,
-                  adaptedPointToCoord
-                );
-              }
+              withStackedCanvasText(penCtx, penLabelReg4k, () => {
+                for (const stroke of foregroundStrokes4k) {
+                  drawPenStroke(
+                    penCtx,
+                    stroke,
+                    adaptedChart,
+                    adaptedSeries,
+                    adaptedAffine,
+                    UHD_DPR,
+                    refDrawW,
+                    adaptedPointToCoord
+                  );
+                }
+              });
               penCtx.restore();
             }
           }
@@ -1920,6 +1945,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     const isReplayCutInProgressRef = useRef<boolean>(false);
     const isUpdatingDatasetRef = useRef<boolean>(false);
     const smcOverlayRenderRef = useRef<(() => void) | null>(null);
+    const lastSmcLabelRectsRef = useRef<LabelBoxRect[]>([]);
 
     // Ballpoint Pen Scribble / Drawing State (supports controlled props from BottomBar)
     const penCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -3021,7 +3047,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.fillStyle = isColorLight(tagCol) ? '#131722' : '#ffffff';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(pTxt, bx + tw / 2, by + bh / 2);
+          rawFillText(ctx, pTxt, bx + tw / 2, by + bh / 2);
           ctx.restore();
         }
 
@@ -3040,7 +3066,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.fillStyle = isColorLight(tagCol) ? '#131722' : '#ffffff';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(timeStr, bx + tw / 2, by + bh / 2);
+          rawFillText(ctx, timeStr, bx + tw / 2, by + bh / 2);
           ctx.restore();
         }
 
@@ -3460,7 +3486,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.fillRect(vwBx, lastCoord.y - 8, tw, 16);
             ctx.fillStyle = '#ffffff';
             ctx.textBaseline = 'middle';
-            ctx.fillText(txt, vwBx + 4, lastCoord.y);
+            rawFillText(ctx, txt, vwBx + 4, lastCoord.y);
           }
           ctx.restore();
         }
@@ -5501,7 +5527,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             }
             ctx.fill();
             ctx.fillStyle = pCfg.labelColor;
-            ctx.fillText(lbl, snapTextCoord(pt.x, activeDpr), snapTextCoord(cy, activeDpr));
+            rawFillText(ctx, lbl, snapTextCoord(pt.x, activeDpr), snapTextCoord(cy, activeDpr));
           }
         });
         ctx.restore();
@@ -6312,13 +6338,13 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 ctx.globalAlpha = 0.96;
 
                 ctx.fillStyle = hasCustomUpColor ? buyColor : vpTheme.buyTextColor;
-                ctx.fillText(chosenPair.buyText, snapTextCoord(startX, activeDpr), textY);
+                rawFillText(ctx, chosenPair.buyText, snapTextCoord(startX, activeDpr), textY);
 
                 ctx.fillStyle = vpTheme.sepTextColor;
-                ctx.fillText(chosenPair.sepText, snapTextCoord(startX + buyW, activeDpr), textY);
+                rawFillText(ctx, chosenPair.sepText, snapTextCoord(startX + buyW, activeDpr), textY);
 
                 ctx.fillStyle = hasCustomDownColor ? sellColor : vpTheme.sellTextColor;
-                ctx.fillText(chosenPair.sellText, snapTextCoord(startX + buyW + sepW, activeDpr), textY);
+                rawFillText(ctx, chosenPair.sellText, snapTextCoord(startX + buyW + sepW, activeDpr), textY);
               }
             }
             ctx.restore();
@@ -7644,7 +7670,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ctx.fillStyle = '#ffffff';
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(pTxt, bx + tw / 2, py);
+              rawFillText(ctx, pTxt, bx + tw / 2, py);
               ctx.restore();
             });
           }
@@ -7871,7 +7897,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.fillStyle = textCol;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(label, cx, cy);
+            rawFillText(ctx, label, cx, cy);
             ctx.restore();
           };
 
@@ -8345,7 +8371,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.fillStyle = isColorLight(tagCol) ? '#131722' : '#ffffff';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(pTxt, bx + tw / 2, py);
+            rawFillText(ctx, pTxt, bx + tw / 2, py);
             ctx.restore();
           });
         }
@@ -8728,20 +8754,29 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       );
       const strokeById = new Map<string, PenStroke>(penStrokesRef.current.map((s) => [s.id, s]));
 
-      penCanvasStrokeIds.forEach((strokeId) => {
-        const stroke = strokeById.get(strokeId);
-        if (stroke) {
-          drawPenStroke(ctx, stroke, chart, series, affine, metrics.dpr);
+      const penLabelRegistry = new ChartLabelRegistry(
+        Math.max(0, width - (priceScaleWidthRef.current || 74)),
+        height,
+        isDarkThemeRef.current
+      );
+      penLabelRegistry.seedFrom(lastSmcLabelRectsRef.current);
+
+      withStackedCanvasText(ctx, penLabelRegistry, () => {
+        penCanvasStrokeIds.forEach((strokeId) => {
+          const stroke = strokeById.get(strokeId);
+          if (stroke) {
+            drawPenStroke(ctx, stroke, chart, series, affine, metrics.dpr);
+          }
+        });
+
+        if (smcCanvasTokens.some((t) => t.startsWith('stroke:')) && isDraggingStrokeRef.current) {
+          smcOverlayRenderRef.current?.();
+        }
+
+        if (currentPenStrokeRef.current) {
+          drawPenStroke(ctx, currentPenStrokeRef.current, chart, series, affine, metrics.dpr);
         }
       });
-
-      if (smcCanvasTokens.some((t) => t.startsWith('stroke:')) && isDraggingStrokeRef.current) {
-        smcOverlayRenderRef.current?.();
-      }
-
-      if (currentPenStrokeRef.current) {
-        drawPenStroke(ctx, currentPenStrokeRef.current, chart, series, affine, metrics.dpr);
-      }
 
       if (activeCrosshairRef.current) {
         const ch = activeCrosshairRef.current;
@@ -14870,6 +14905,13 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                     }
                   : undefined;
 
+          const liveLabelRegistry = new ChartLabelRegistry(
+            Math.max(0, width - rightMarginForSmc),
+            height,
+            isDarkThemeRef.current
+          );
+          (render as any)._liveLabelRegistry = liveLabelRegistry;
+
           renderSmcOverlay(
             ctx,
             width,
@@ -14887,6 +14929,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               chartSettings: chartSettingsRef.current,
               renderOrder: smcCanvasTokens,
               topHudClearance: liveTopHudClearance,
+              labelRegistry: liveLabelRegistry,
               onRenderStroke: (strokeId, targetCtx) => {
                 const st = strokeById.get(strokeId);
                 if (!st) return;
@@ -14894,14 +14937,25 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 targetCtx.beginPath();
                 targetCtx.rect(0, 0, smcDrawW, height);
                 targetCtx.clip();
-                drawPenStroke(targetCtx, st, currentChart, currentSeries, smcAffine, metrics.dpr);
+                withStackedCanvasText(targetCtx, liveLabelRegistry, () => {
+                  drawPenStroke(targetCtx, st, currentChart, currentSeries, smcAffine, metrics.dpr);
+                });
                 targetCtx.restore();
               },
             }
           );
         } else {
           ctx.clearRect(0, 0, width, height);
+          (render as any)._liveLabelRegistry = new ChartLabelRegistry(
+            Math.max(0, width - rightMarginForSmc),
+            height,
+            isDarkThemeRef.current
+          );
         }
+
+        const activeLiveRegistry: ChartLabelRegistry =
+          (render as any)._liveLabelRegistry ??
+          new ChartLabelRegistry(Math.max(0, width - rightMarginForSmc), height, isDarkThemeRef.current);
 
         if (hasSignalOverlay && currentFocusedSig) {
           renderFocusedAutoSignalOverlay(
@@ -14923,10 +14977,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 !hideIndicatorsRef.current && currentSettings?.enabled && currentData
               ),
               chartSettings: chartSettingsRef.current,
+              labelRegistry: activeLiveRegistry,
             }
           );
         }
 
+        lastSmcLabelRectsRef.current = activeLiveRegistry.snapshot();
         ctx.restore();
 
         kramatFlowBatchesRef.current = outFlowBatches;
