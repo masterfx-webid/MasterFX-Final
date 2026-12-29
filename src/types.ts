@@ -3121,8 +3121,16 @@ export interface MtAutoTradeRecord {
   lots: number;
   ticket?: string | number;
   entryPrice: number;
+  closePrice?: number;
   stopLoss: number | null;
   takeProfit: number | null;
+  netProfit?: number;
+  profit?: number;
+  commission?: number;
+  swap?: number;
+  openTimeMs?: number;
+  closeComment?: string;
+  closedReason?: 'tp' | 'sl' | 'be' | 'manual' | 'auto';
   status: 'pending' | 'ordered' | 'closed' | 'skipped' | 'failed';
   note: string;
   createdAtMs: number;
@@ -3262,7 +3270,7 @@ export interface VpsCacheStats {
   encryptedCredentials: boolean;
 }
 
-export const EXPECTED_VPS_WORKER_BUILD_VERSION = 25;
+export const EXPECTED_VPS_WORKER_BUILD_VERSION = 26;
 
 export interface VpsSyncPayload {
   userId?: string;

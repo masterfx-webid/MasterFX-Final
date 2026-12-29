@@ -119,7 +119,7 @@ export interface PersistedIndicatorEntry {
   updatedAtMs: number;
 }
 
-const MAX_RECORDS_PER_USER = 120;
+const MAX_RECORDS_PER_USER = 2000;
 const MAX_LOGS_TOTAL = 80;
 const MAX_PERSISTED_INDICATORS = 150;
 
@@ -2560,13 +2560,78 @@ export class VpsStorage {
   public upsertTradeRecord(rawUserId: string, rec: MtAutoTradeRecord) {
     const uid = sanitizeVpsUserId(rawUserId);
     const user = this.getUserState(uid);
-    const enrichedRec: MtAutoTradeRecord = {
-      ...rec,
-      accountNumber: rec.accountNumber || user.mtCredentials?.accountNumber,
-      platform: rec.platform || user.mtCredentials?.platform,
-    };
+    const incomingTicket =
+      rec.ticket !== undefined && rec.ticket !== null ? String(rec.ticket).trim() : '';
+    const hasValidTicket = Boolean(
+      incomingTicket && incomingTicket !== '0' && !incomingTicket.startsWith('opt_')
+    );
     const next = [...user.records];
-    const idx = next.findIndex((r) => r.signalId === enrichedRec.signalId);
+    const idx = next.findIndex((r) => {
+      if (hasValidTicket && r.ticket !== undefined && r.ticket !== null) {
+        const existingTicket = String(r.ticket).trim();
+        if (existingTicket === incomingTicket) {
+          const sameAcc =
+            !rec.accountNumber ||
+            !r.accountNumber ||
+            String(rec.accountNumber).trim() === String(r.accountNumber).trim();
+          if (sameAcc) return true;
+        }
+      }
+      return r.signalId === rec.signalId;
+    });
+    const existing = idx >= 0 ? next[idx] : undefined;
+    const enrichedRec: MtAutoTradeRecord = {
+      ...(existing || {}),
+      ...rec,
+      signalId: existing?.signalId && hasValidTicket && rec.signalId.startsWith('mt_vps_')
+        ? existing.signalId
+        : rec.signalId,
+      accountNumber: rec.accountNumber || existing?.accountNumber || user.mtCredentials?.accountNumber,
+      platform: rec.platform || existing?.platform || user.mtCredentials?.platform,
+      comment: rec.comment || existing?.comment,
+      primaryIndicator: rec.primaryIndicator || existing?.primaryIndicator,
+      indicators:
+        rec.indicators && rec.indicators.length > 0 ? rec.indicators : existing?.indicators,
+      entryPrice:
+        typeof rec.entryPrice === 'number' && rec.entryPrice > 0
+          ? rec.entryPrice
+          : existing?.entryPrice || 0,
+      closePrice:
+        typeof rec.closePrice === 'number' && rec.closePrice > 0
+          ? rec.closePrice
+          : existing?.closePrice,
+      stopLoss: rec.stopLoss !== null && rec.stopLoss !== undefined ? rec.stopLoss : existing?.stopLoss ?? null,
+      takeProfit:
+        rec.takeProfit !== null && rec.takeProfit !== undefined
+          ? rec.takeProfit
+          : existing?.takeProfit ?? null,
+      netProfit:
+        typeof rec.netProfit === 'number' && Number.isFinite(rec.netProfit)
+          ? rec.netProfit
+          : existing?.netProfit,
+      profit:
+        typeof rec.profit === 'number' && Number.isFinite(rec.profit)
+          ? rec.profit
+          : existing?.profit,
+      commission:
+        typeof rec.commission === 'number' && Number.isFinite(rec.commission)
+          ? rec.commission
+          : existing?.commission,
+      swap:
+        typeof rec.swap === 'number' && Number.isFinite(rec.swap)
+          ? rec.swap
+          : existing?.swap,
+      openTimeMs:
+        typeof rec.openTimeMs === 'number' && rec.openTimeMs > 0
+          ? rec.openTimeMs
+          : existing?.openTimeMs,
+      closeComment: rec.closeComment || existing?.closeComment,
+      closedReason: rec.closedReason || existing?.closedReason,
+      closedAtMs:
+        typeof rec.closedAtMs === 'number' && rec.closedAtMs > 0
+          ? rec.closedAtMs
+          : existing?.closedAtMs,
+    };
     if (idx >= 0) next[idx] = enrichedRec;
     else next.unshift(enrichedRec);
     user.records = next.sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, MAX_RECORDS_PER_USER);

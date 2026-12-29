@@ -331,7 +331,7 @@ export function computeRobotPerformanceMetrics(
       money: Number(runningMoney.toFixed(2)),
     });
 
-    const stratKey: AutoSignalIndicatorKey = sig.primaryIndicator || 'bbma';
+    const stratKey: AutoSignalIndicatorKey = sig.primaryIndicator === 'grid' ? 'grid' : 'bbma';
     let strat = strategyMap.get(stratKey);
     if (!strat) {
       strat = {

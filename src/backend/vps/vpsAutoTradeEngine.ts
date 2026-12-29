@@ -103,6 +103,7 @@ export interface MtUserRuntime {
   mtBrokerInfosCache?: any[];
   mtBrokerTradableCache?: any[];
   mtResolvedSymbolCache?: Map<string, string>;
+  lastHistoryBackfillAtMs?: number;
 }
 
 export type JournalCaller = (
@@ -579,41 +580,23 @@ export class VpsAutoTradeEngine extends EventEmitter {
         const brokerTrade = byTicket.get(ticketKey);
         if (!brokerTrade && brokerClosedList.length === 0) continue;
 
-        const entryPx = Number(brokerTrade?.openPrice || prev.openPrice || 0);
-        const exitPx = Number(brokerTrade?.closePrice || 0);
-        const profitVal =
-          typeof brokerTrade?.netProfit === 'number'
-            ? brokerTrade.netProfit
-            : typeof brokerTrade?.profit === 'number'
-              ? brokerTrade.profit
-              : prev.profit;
-        const commentLower = String(brokerTrade?.comment || prev.comment || '').toLowerCase();
-        const tol = entryPx > 0 ? entryPx * 0.0008 : 0.5;
-
-        let eventType: VpsTradeEventType = 'order_closed_manual';
-        let note = 'Posisi tertutup di MetaTrader';
-        const fmtHitPx = (v: number | null | undefined): string => {
-          const n = Number(v || 0);
-          if (!Number.isFinite(n) || n <= 0) return '-';
-          const symUp = String(brokerTrade?.symbol || prev.symbol || '').toUpperCase();
-          const dec = symUp.includes('JPY') ? 3 : /XAU|XAG|GOLD|BTC|ETH|US30|NAS|SPX/.test(symUp) ? 2 : 5;
-          return String(Number(n.toFixed(dec)));
-        };
-        if (
-          commentLower.includes('[tp') ||
-          commentLower.includes('tp]') ||
-          (prev.takeProfit && prev.takeProfit > 0 && exitPx > 0 && Math.abs(exitPx - prev.takeProfit) <= tol)
-        ) {
-          eventType = 'order_tp_hit';
-          note = `Take Profit tersentuh di broker (${fmtHitPx(exitPx || prev.takeProfit)})`;
-        } else if (
-          commentLower.includes('[sl') ||
-          commentLower.includes('sl]') ||
-          (prev.stopLoss && prev.stopLoss > 0 && exitPx > 0 && Math.abs(exitPx - prev.stopLoss) <= tol)
-        ) {
-          eventType = 'order_sl_hit';
-          note = `Stop Loss tersentuh di broker (${fmtHitPx(exitPx || prev.stopLoss)})`;
-        }
+        const extracted = this.extractBrokerTradeFields(brokerTrade, {
+          openPrice: prev.openPrice,
+          profit: prev.profit,
+          comment: prev.comment,
+        });
+        const classified = this.classifyClosedBrokerTrade({
+          symbol: brokerTrade?.symbol || prev.symbol,
+          openPrice: extracted.entryPrice,
+          closePrice: extracted.closePrice,
+          stopLoss: prev.stopLoss,
+          takeProfit: prev.takeProfit,
+          netProfit: extracted.netProfit ?? extracted.profit,
+          comment: extracted.closeComment || prev.comment,
+          side: prev.type === 'SELL' ? 'SELL' : 'BUY',
+        });
+        const eventType = classified.eventType;
+        const note = classified.note;
 
         const matchedRec = userState.records.find(
           (r) => r.status === 'ordered' && r.ticket !== undefined && String(r.ticket) === ticketKey
@@ -622,7 +605,16 @@ export class VpsAutoTradeEngine extends EventEmitter {
           this.storage.upsertTradeRecord(uid, {
             ...matchedRec,
             status: 'closed',
-            closedAtMs: Date.now(),
+            entryPrice: extracted.entryPrice && extracted.entryPrice > 0 ? extracted.entryPrice : matchedRec.entryPrice,
+            closePrice: extracted.closePrice,
+            netProfit: extracted.netProfit,
+            profit: extracted.profit,
+            commission: extracted.commission,
+            swap: extracted.swap,
+            openTimeMs: extracted.openTimeMs ?? matchedRec.openTimeMs,
+            closedAtMs: extracted.closedAtMs ?? Date.now(),
+            closeComment: extracted.closeComment ?? matchedRec.closeComment,
+            closedReason: classified.closedReason,
             note,
           });
         }
@@ -636,9 +628,9 @@ export class VpsAutoTradeEngine extends EventEmitter {
           side: prev.type === 'SELL' ? 'SELL' : 'BUY',
           lots: Number(brokerTrade?.lots || prev.lots || 0),
           ticket: prev.ticket,
-          entryPrice: entryPx > 0 ? entryPx : prev.openPrice,
-          exitPrice: exitPx > 0 ? exitPx : undefined,
-          profit: profitVal,
+          entryPrice: extracted.entryPrice && extracted.entryPrice > 0 ? extracted.entryPrice : prev.openPrice,
+          exitPrice: extracted.closePrice && extracted.closePrice > 0 ? extracted.closePrice : undefined,
+          profit: extracted.netProfit ?? extracted.profit,
           stopLoss: prev.stopLoss && prev.stopLoss > 0 ? prev.stopLoss : null,
           takeProfit: prev.takeProfit && prev.takeProfit > 0 ? prev.takeProfit : null,
           accountNumber: userState.mtCredentials?.accountNumber,
@@ -1458,6 +1450,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
           entryPrice: Number(openMatch.openPrice || existingRec?.entryPrice || 0),
           stopLoss: openMatch.stopLoss && openMatch.stopLoss > 0 ? openMatch.stopLoss : existingRec?.stopLoss ?? null,
           takeProfit: openMatch.takeProfit && openMatch.takeProfit > 0 ? openMatch.takeProfit : existingRec?.takeProfit ?? null,
+          openTimeMs: (() => {
+            const parsed = parseTradeTimeSec(openMatch.openTime)?.sec;
+            return parsed && parsed > 0 ? parsed * 1000 : existingRec?.openTimeMs;
+          })(),
           status: 'ordered',
           note: 'Order aktif dipulihkan pasca restart (idempotent)',
           createdAtMs: existingRec?.createdAtMs || intent.createdAtMs,
@@ -1485,6 +1481,20 @@ export class VpsAutoTradeEngine extends EventEmitter {
       if (closedMatch) {
         const ticketStr = String(closedMatch.ticket);
         knownTickets.add(ticketStr);
+        const extracted = this.extractBrokerTradeFields(closedMatch, {
+          openPrice: existingRec?.entryPrice,
+          comment: cleanComment,
+        });
+        const classified = this.classifyClosedBrokerTrade({
+          symbol: closedMatch.symbol || intent.brokerSymbol,
+          openPrice: extracted.entryPrice,
+          closePrice: extracted.closePrice,
+          stopLoss: existingRec?.stopLoss ?? null,
+          takeProfit: existingRec?.takeProfit ?? null,
+          netProfit: extracted.netProfit ?? extracted.profit,
+          comment: extracted.closeComment || cleanComment,
+          side: intent.side,
+        });
         this.storage.resolveOrderIntent(uid, intent.signalId, { status: 'sent', ticket: ticketStr });
         this.storage.upsertTradeRecord(uid, {
           signalId: intent.signalId,
@@ -1499,13 +1509,21 @@ export class VpsAutoTradeEngine extends EventEmitter {
           timeframeLabel: existingRec?.timeframeLabel || intentSig?.timeframeLabel || parsedIntentComment?.timeframeLabel || '',
           lots: Number(closedMatch.lots || intent.lots),
           ticket: closedMatch.ticket,
-          entryPrice: Number(closedMatch.openPrice || existingRec?.entryPrice || 0),
+          entryPrice: extracted.entryPrice && extracted.entryPrice > 0 ? extracted.entryPrice : existingRec?.entryPrice || 0,
+          closePrice: extracted.closePrice,
+          netProfit: extracted.netProfit,
+          profit: extracted.profit,
+          commission: extracted.commission,
+          swap: extracted.swap,
+          openTimeMs: extracted.openTimeMs ?? existingRec?.openTimeMs,
           stopLoss: existingRec?.stopLoss ?? null,
           takeProfit: existingRec?.takeProfit ?? null,
+          closeComment: extracted.closeComment,
+          closedReason: classified.closedReason,
           status: 'closed',
-          note: 'Order terisi & sudah ditutup saat pemulihan restart',
+          note: classified.note || 'Order terisi & sudah ditutup saat pemulihan restart',
           createdAtMs: existingRec?.createdAtMs || intent.createdAtMs,
-          closedAtMs: Date.now(),
+          closedAtMs: extracted.closedAtMs ?? Date.now(),
         });
         changed = true;
         continue;
@@ -1539,6 +1557,323 @@ export class VpsAutoTradeEngine extends EventEmitter {
     }
   }
 
+  private extractBrokerTradeFields(
+    bt: any,
+    fallback?: { openPrice?: number; profit?: number; comment?: string }
+  ): {
+    entryPrice?: number;
+    closePrice?: number;
+    netProfit?: number;
+    profit?: number;
+    commission?: number;
+    swap?: number;
+    openTimeMs?: number;
+    closedAtMs?: number;
+    closeComment?: string;
+  } {
+    const rawOpen = Number(bt?.openPrice ?? fallback?.openPrice ?? 0);
+    const entryPrice = Number.isFinite(rawOpen) && rawOpen > 0 ? rawOpen : undefined;
+    const rawClose = Number(bt?.closePrice ?? 0);
+    const closePrice = Number.isFinite(rawClose) && rawClose > 0 ? rawClose : undefined;
+    const profit =
+      typeof bt?.profit === 'number' && Number.isFinite(bt.profit)
+        ? bt.profit
+        : typeof fallback?.profit === 'number' && Number.isFinite(fallback.profit)
+          ? fallback.profit
+          : undefined;
+    const commission =
+      typeof bt?.commission === 'number' && Number.isFinite(bt.commission) ? bt.commission : undefined;
+    const swap = typeof bt?.swap === 'number' && Number.isFinite(bt.swap) ? bt.swap : undefined;
+    const netProfit =
+      typeof bt?.netProfit === 'number' && Number.isFinite(bt.netProfit)
+        ? bt.netProfit
+        : profit !== undefined
+          ? Number((profit + (commission ?? 0) + (swap ?? 0)).toFixed(2))
+          : undefined;
+    const openSec = parseTradeTimeSec(bt?.openTime)?.sec;
+    const closeSec = parseTradeTimeSec(bt?.closeTime)?.sec;
+    const openTimeMs = openSec && openSec > 0 ? openSec * 1000 : undefined;
+    const closedAtMs = closeSec && closeSec > 0 ? closeSec * 1000 : undefined;
+    const rawComment = String(bt?.comment || fallback?.comment || '').trim();
+    const closeComment = rawComment || undefined;
+    return {
+      entryPrice,
+      closePrice,
+      netProfit,
+      profit,
+      commission,
+      swap,
+      openTimeMs,
+      closedAtMs,
+      closeComment,
+    };
+  }
+
+  private classifyClosedBrokerTrade(params: {
+    symbol?: string;
+    openPrice?: number;
+    closePrice?: number;
+    stopLoss?: number | null;
+    takeProfit?: number | null;
+    netProfit?: number;
+    comment?: string;
+    side?: 'BUY' | 'SELL';
+  }): {
+    eventType: VpsTradeEventType;
+    closedReason: 'tp' | 'sl' | 'be' | 'manual' | 'auto';
+    note: string;
+  } {
+    const entryPx = Number(params.openPrice || 0);
+    const exitPx = Number(params.closePrice || 0);
+    const tpPx = Number(params.takeProfit || 0);
+    const slPx = Number(params.stopLoss || 0);
+    const commentLower = String(params.comment || '').toLowerCase();
+    const tol = entryPx > 0 ? entryPx * 0.0008 : 0.5;
+    const fmtHitPx = (v: number | null | undefined): string => {
+      const n = Number(v || 0);
+      if (!Number.isFinite(n) || n <= 0) return '-';
+      const symUp = String(params.symbol || '').toUpperCase();
+      const dec = symUp.includes('JPY') ? 3 : /XAU|XAG|GOLD|BTC|ETH|US30|NAS|SPX/.test(symUp) ? 2 : 5;
+      return String(Number(n.toFixed(dec)));
+    };
+    const isTpComment = /\[tp\b|tp\]|\btp\s+\d/i.test(commentLower);
+    const isSlComment = /\[sl\b|sl\]|\bsl\s+\d/i.test(commentLower);
+    if (isTpComment || (tpPx > 0 && exitPx > 0 && Math.abs(exitPx - tpPx) <= tol)) {
+      return {
+        eventType: 'order_tp_hit',
+        closedReason: 'tp',
+        note: `Take Profit tersentuh di broker (${fmtHitPx(exitPx || tpPx)})`,
+      };
+    }
+    if (isSlComment || (slPx > 0 && exitPx > 0 && Math.abs(exitPx - slPx) <= tol)) {
+      const net = params.netProfit;
+      const isBuy = params.side !== 'SELL';
+      const isBeSl =
+        entryPx > 0 &&
+        slPx > 0 &&
+        (isBuy ? slPx >= entryPx : slPx <= entryPx);
+      if (isBeSl || (typeof net === 'number' && net >= -0.05)) {
+        return {
+          eventType: 'order_sl_hit',
+          closedReason: 'be',
+          note: `Break Even / Trailing SL tersentuh di broker (${fmtHitPx(exitPx || slPx)})`,
+        };
+      }
+      return {
+        eventType: 'order_sl_hit',
+        closedReason: 'sl',
+        note: `Stop Loss tersentuh di broker (${fmtHitPx(exitPx || slPx)})`,
+      };
+    }
+    return {
+      eventType: 'order_closed_manual',
+      closedReason: 'manual',
+      note: 'Posisi sudah tertutup di MetaTrader',
+    };
+  }
+
+  private async syncBrokerRobotHistoryToVps(
+    uid: string,
+    userState: PersistedUserState,
+    rt: MtUserRuntime,
+    options?: { force?: boolean }
+  ): Promise<void> {
+    if (!rt.mtSessionId) return;
+    const accountNumber = String(userState.mtCredentials?.accountNumber || '').trim();
+    if (!accountNumber) return;
+    const platform = userState.mtCredentials?.platform;
+
+    const nowMs = Date.now();
+    const isInitial = !rt.lastHistoryBackfillAtMs;
+    if (!options?.force && !isInitial && nowMs - (rt.lastHistoryBackfillAtMs || 0) < 3 * 60_000) {
+      return;
+    }
+    // Set timestamp optimistically with shorter retry window if request fails
+    rt.lastHistoryBackfillAtMs = nowMs;
+
+    try {
+      const fromIso = new Date(nowMs - 90 * 86_400_000).toISOString();
+      const ordersRes = await this.journalCall(
+        `/api/journal/orders?sessionId=${encodeURIComponent(rt.mtSessionId)}&from=${encodeURIComponent(fromIso)}`,
+        'GET'
+      ).catch(() => null);
+      if (!ordersRes?.success || !Array.isArray(ordersRes.trades)) {
+        // Retry in 30s if transient fetch failure
+        rt.lastHistoryBackfillAtMs = nowMs - (3 * 60_000 - 30_000);
+        return;
+      }
+
+      const freshState = this.storage.getUserState(uid);
+      const existingByTicket = new Map<string, MtAutoTradeRecord>();
+      for (const rec of freshState.records) {
+        const t = rec.ticket !== undefined && rec.ticket !== null ? String(rec.ticket).trim() : '';
+        if (!t || t === '0' || t.startsWith('opt_')) continue;
+        const recAcc = String(rec.accountNumber || '').trim();
+        if (recAcc && recAcc !== accountNumber) continue;
+        if (!existingByTicket.has(t)) {
+          existingByTicket.set(t, rec);
+        }
+      }
+
+      let changedCount = 0;
+
+      // 1) Backfill live open robot orders on broker that are not yet tracked in VPS SQLite
+      for (const openTrade of rt.mtOpenTrades) {
+        const ticketStr = openTrade?.ticket !== undefined ? String(openTrade.ticket).trim() : '';
+        if (!ticketStr || ticketStr === '0' || ticketStr.startsWith('opt_')) continue;
+        const existingRec = existingByTicket.get(ticketStr);
+        if (!isBotOrderComment(openTrade.comment) && !existingRec) continue;
+
+        const parsedComment = parseBotOrderComment(openTrade.comment);
+        const primaryIndicator: AutoSignalIndicatorKey =
+          parsedComment?.indicatorKey === 'grid' || existingRec?.primaryIndicator === 'grid' ? 'grid' : 'bbma';
+        const openSec = parseTradeTimeSec(openTrade.openTime)?.sec;
+        const openTimeMs = openSec && openSec > 0 ? openSec * 1000 : existingRec?.openTimeMs;
+        const symbolCode =
+          existingRec?.symbolCode || resolveCanonicalSymbolCode(openTrade.symbol) || openTrade.symbol;
+        const side: 'BUY' | 'SELL' =
+          String(openTrade.type || '').toUpperCase().includes('SELL') ||
+          parsedComment?.side === 'SELL' ||
+          existingRec?.side === 'SELL'
+            ? 'SELL'
+            : 'BUY';
+        const sl = openTrade.stopLoss && openTrade.stopLoss > 0 ? openTrade.stopLoss : existingRec?.stopLoss ?? null;
+        const tp = openTrade.takeProfit && openTrade.takeProfit > 0 ? openTrade.takeProfit : existingRec?.takeProfit ?? null;
+        const profit = typeof openTrade.profit === 'number' && Number.isFinite(openTrade.profit) ? openTrade.profit : existingRec?.profit;
+        const entryPx = Number(openTrade.openPrice || existingRec?.entryPrice || 0);
+        const needsUpdate =
+          !existingRec ||
+          existingRec.status !== 'ordered' ||
+          existingRec.openTimeMs !== openTimeMs ||
+          (existingRec.entryPrice !== entryPx && entryPx > 0) ||
+          existingRec.stopLoss !== sl ||
+          existingRec.takeProfit !== tp ||
+          existingRec.primaryIndicator !== primaryIndicator;
+
+        if (!needsUpdate) continue;
+
+        const nextRecord: MtAutoTradeRecord = {
+          signalId: existingRec?.signalId || `mt_vps_${accountNumber}_${ticketStr}`,
+          accountNumber,
+          platform: platform || existingRec?.platform,
+          primaryIndicator,
+          indicators: existingRec?.indicators?.length ? existingRec.indicators : [primaryIndicator],
+          comment: existingRec?.comment || openTrade.comment,
+          symbolCode,
+          brokerSymbol: openTrade.symbol || existingRec?.brokerSymbol || symbolCode,
+          side,
+          timeframeLabel: parsedComment?.timeframeLabel || existingRec?.timeframeLabel || 'M5',
+          lots: Number(openTrade.lots || existingRec?.lots || 0),
+          ticket: openTrade.ticket,
+          entryPrice: entryPx,
+          stopLoss: sl,
+          takeProfit: tp,
+          profit,
+          openTimeMs,
+          status: 'ordered',
+          note: existingRec?.note || `Disinkronkan dari MT5 aktif (#${ticketStr})`,
+          createdAtMs: existingRec?.createdAtMs || openTimeMs || nowMs,
+        };
+        this.storage.upsertTradeRecord(uid, nextRecord);
+        existingByTicket.set(ticketStr, nextRecord);
+        changedCount += 1;
+      }
+
+      // 2) Backfill closed MT5 robot orders into VPS SQLite with full broker P/L, close price, and close reason
+      const openTicketSet = new Set(rt.mtOpenTrades.map((t) => String(t.ticket).trim()));
+      for (const bt of ordersRes.trades) {
+        const ticketStr = bt?.ticket !== undefined && bt?.ticket !== null ? String(bt.ticket).trim() : '';
+        if (!ticketStr || ticketStr === '0' || ticketStr.startsWith('opt_')) continue;
+        if (openTicketSet.has(ticketStr)) continue;
+        const existingRec = existingByTicket.get(ticketStr);
+        if (!isBotOrderComment(bt.comment) && !existingRec) continue;
+
+        const parsedComment = parseBotOrderComment(bt.comment || existingRec?.comment);
+        const primaryIndicator: AutoSignalIndicatorKey =
+          parsedComment?.indicatorKey === 'grid' || existingRec?.primaryIndicator === 'grid' ? 'grid' : 'bbma';
+        const symbolCode =
+          existingRec?.symbolCode || resolveCanonicalSymbolCode(bt.symbol) || bt.symbol;
+        const side: 'BUY' | 'SELL' =
+          String(bt.type || '').toUpperCase().includes('SELL') ||
+          parsedComment?.side === 'SELL' ||
+          existingRec?.side === 'SELL'
+            ? 'SELL'
+            : 'BUY';
+        const extracted = this.extractBrokerTradeFields(bt, {
+          openPrice: existingRec?.entryPrice,
+          comment: existingRec?.comment,
+        });
+        const sl = bt.stopLoss && Number(bt.stopLoss) > 0 ? Number(bt.stopLoss) : existingRec?.stopLoss ?? null;
+        const tp = bt.takeProfit && Number(bt.takeProfit) > 0 ? Number(bt.takeProfit) : existingRec?.takeProfit ?? null;
+        const classified = this.classifyClosedBrokerTrade({
+          symbol: bt.symbol || existingRec?.brokerSymbol || symbolCode,
+          openPrice: extracted.entryPrice,
+          closePrice: extracted.closePrice,
+          stopLoss: sl,
+          takeProfit: tp,
+          netProfit: extracted.netProfit ?? extracted.profit,
+          comment: extracted.closeComment || existingRec?.comment,
+          side,
+        });
+
+        const nextClosedAtMs = extracted.closedAtMs ?? existingRec?.closedAtMs ?? nowMs;
+        const nextOpenTimeMs = extracted.openTimeMs ?? existingRec?.openTimeMs;
+        const needsUpdate =
+          !existingRec ||
+          existingRec.status !== 'closed' ||
+          (extracted.closePrice !== undefined && existingRec.closePrice !== extracted.closePrice) ||
+          (extracted.netProfit !== undefined && existingRec.netProfit !== extracted.netProfit) ||
+          (extracted.commission !== undefined && existingRec.commission !== extracted.commission) ||
+          (extracted.swap !== undefined && existingRec.swap !== extracted.swap) ||
+          (nextOpenTimeMs !== undefined && existingRec.openTimeMs !== nextOpenTimeMs) ||
+          (extracted.closedAtMs !== undefined && existingRec.closedAtMs !== extracted.closedAtMs) ||
+          existingRec.closedReason !== classified.closedReason ||
+          existingRec.primaryIndicator !== primaryIndicator;
+
+        if (!needsUpdate) continue;
+
+        const nextRecord: MtAutoTradeRecord = {
+          signalId: existingRec?.signalId || `mt_vps_${accountNumber}_${ticketStr}`,
+          accountNumber,
+          platform: platform || existingRec?.platform,
+          primaryIndicator,
+          indicators: existingRec?.indicators?.length ? existingRec.indicators : [primaryIndicator],
+          comment: existingRec?.comment || extracted.closeComment,
+          symbolCode,
+          brokerSymbol: bt.symbol || existingRec?.brokerSymbol || symbolCode,
+          side,
+          timeframeLabel: parsedComment?.timeframeLabel || existingRec?.timeframeLabel || 'M5',
+          lots: Number(bt.lots || existingRec?.lots || 0),
+          ticket: bt.ticket,
+          entryPrice: extracted.entryPrice && extracted.entryPrice > 0 ? extracted.entryPrice : existingRec?.entryPrice || 0,
+          closePrice: extracted.closePrice,
+          netProfit: extracted.netProfit,
+          profit: extracted.profit,
+          commission: extracted.commission,
+          swap: extracted.swap,
+          openTimeMs: nextOpenTimeMs,
+          stopLoss: sl,
+          takeProfit: tp,
+          closeComment: extracted.closeComment,
+          closedReason: classified.closedReason,
+          status: 'closed',
+          note: existingRec?.status === 'closed' && existingRec?.note ? existingRec.note : classified.note,
+          createdAtMs: existingRec?.createdAtMs || nextOpenTimeMs || nextClosedAtMs,
+          closedAtMs: nextClosedAtMs,
+        };
+        this.storage.upsertTradeRecord(uid, nextRecord);
+        existingByTicket.set(ticketStr, nextRecord);
+        changedCount += 1;
+      }
+
+      if (changedCount > 0) {
+        this.emit('userUpdated', uid);
+      }
+    } catch {
+      rt.lastHistoryBackfillAtMs = nowMs - (3 * 60_000 - 30_000);
+    }
+  }
+
   private async reconcileClosedTradesFromBroker(uid: string, userState: PersistedUserState, rt: MtUserRuntime) {
     if (!rt.mtOpenTradesVerified) return;
     const openSet = new Set(rt.mtOpenTrades.map((t) => String(t.ticket)));
@@ -1564,52 +1899,40 @@ export class VpsAutoTradeEngine extends EventEmitter {
     for (const rec of closedRecords) {
       const tKey = String(rec.ticket);
       const brokerTrade = byTicket.get(tKey);
-      const entryPx = Number(brokerTrade?.openPrice || rec.entryPrice || 0);
-      const exitPx = Number(brokerTrade?.closePrice || 0);
-      const profitVal =
-        typeof brokerTrade?.netProfit === 'number'
-          ? brokerTrade.netProfit
-          : typeof brokerTrade?.profit === 'number'
-            ? brokerTrade.profit
-            : undefined;
-      const commentLower = String(brokerTrade?.comment || '').toLowerCase();
-      const tol = entryPx > 0 ? entryPx * 0.0008 : 0.5;
-
-      let eventType: VpsTradeEventType = 'order_closed_manual';
-      let note = 'Posisi sudah tertutup di MetaTrader';
-      const fmtHitPx = (v: number | null | undefined): string => {
-        const n = Number(v || 0);
-        if (!Number.isFinite(n) || n <= 0) return '-';
-        const symUp = String(brokerTrade?.symbol || rec.brokerSymbol || rec.symbolCode || '').toUpperCase();
-        const dec = symUp.includes('JPY') ? 3 : /XAU|XAG|GOLD|BTC|ETH|US30|NAS|SPX/.test(symUp) ? 2 : 5;
-        return String(Number(n.toFixed(dec)));
-      };
-      if (
-        commentLower.includes('[tp') ||
-        commentLower.includes('tp]') ||
-        (rec.takeProfit && exitPx > 0 && Math.abs(exitPx - rec.takeProfit) <= tol)
-      ) {
-        eventType = 'order_tp_hit';
-        note = `Take Profit tersentuh di broker (${fmtHitPx(exitPx || rec.takeProfit)})`;
-      } else if (
-        commentLower.includes('[sl') ||
-        commentLower.includes('sl]') ||
-        (rec.stopLoss && exitPx > 0 && Math.abs(exitPx - rec.stopLoss) <= tol)
-      ) {
-        eventType = 'order_sl_hit';
-        note = `Stop Loss tersentuh di broker (${fmtHitPx(exitPx || rec.stopLoss)})`;
-      }
+      const extracted = this.extractBrokerTradeFields(brokerTrade, {
+        openPrice: rec.entryPrice,
+        comment: rec.comment,
+      });
+      const classified = this.classifyClosedBrokerTrade({
+        symbol: brokerTrade?.symbol || rec.brokerSymbol || rec.symbolCode,
+        openPrice: extracted.entryPrice,
+        closePrice: extracted.closePrice,
+        stopLoss: rec.stopLoss,
+        takeProfit: rec.takeProfit,
+        netProfit: extracted.netProfit ?? extracted.profit,
+        comment: extracted.closeComment || rec.comment,
+        side: rec.side,
+      });
 
       this.storage.upsertTradeRecord(uid, {
         ...rec,
         status: 'closed',
-        closedAtMs: Date.now(),
-        note,
+        entryPrice: extracted.entryPrice && extracted.entryPrice > 0 ? extracted.entryPrice : rec.entryPrice,
+        closePrice: extracted.closePrice,
+        netProfit: extracted.netProfit,
+        profit: extracted.profit,
+        commission: extracted.commission,
+        swap: extracted.swap,
+        openTimeMs: extracted.openTimeMs ?? rec.openTimeMs,
+        closedAtMs: extracted.closedAtMs ?? Date.now(),
+        closeComment: extracted.closeComment ?? rec.closeComment,
+        closedReason: classified.closedReason,
+        note: classified.note,
       });
       changed = true;
 
       this.emitTradeEvent({
-        type: eventType,
+        type: classified.eventType,
         eventId: `ord_close_${uid}_${tKey}`,
         userId: uid,
         symbol: rec.symbolCode,
@@ -1617,15 +1940,15 @@ export class VpsAutoTradeEngine extends EventEmitter {
         side: rec.side,
         lots: Number(brokerTrade?.lots || rec.lots),
         ticket: rec.ticket,
-        entryPrice: entryPx > 0 ? entryPx : rec.entryPrice,
-        exitPrice: exitPx > 0 ? exitPx : undefined,
-        profit: profitVal,
+        entryPrice: extracted.entryPrice && extracted.entryPrice > 0 ? extracted.entryPrice : rec.entryPrice,
+        exitPrice: extracted.closePrice && extracted.closePrice > 0 ? extracted.closePrice : undefined,
+        profit: extracted.netProfit ?? extracted.profit,
         stopLoss: rec.stopLoss,
         takeProfit: rec.takeProfit,
         accountNumber: userState.mtCredentials?.accountNumber,
         platform: userState.mtCredentials?.platform,
         currency: rt.mtLastSummary?.currency || 'USD',
-        reason: note,
+        reason: classified.note,
         timestampMs: Date.now(),
       });
     }
@@ -1653,6 +1976,12 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const key = String(ticket);
       const brokerClosed = await this.fetchBrokerClosedTradeByTicket(rt, ticket);
       const snapshotPrev = rt.prevOpenTradesMap.get(key);
+      const extractedClose = this.extractBrokerTradeFields(brokerClosed, {
+        openPrice: snapshotPrev?.openPrice,
+        profit: typeof res.profit === 'number' ? res.profit : snapshotPrev?.profit,
+        comment: snapshotPrev?.comment,
+      });
+      const fallbackExitPx = Number(extractedClose.closePrice || res.closePrice || res.price || 0);
       let matchedRec: MtAutoTradeRecord | undefined;
 
       for (const rec of userState.records) {
@@ -1661,7 +1990,16 @@ export class VpsAutoTradeEngine extends EventEmitter {
           this.storage.upsertTradeRecord(uid, {
             ...rec,
             status: 'closed',
-            closedAtMs: Date.now(),
+            entryPrice: extractedClose.entryPrice && extractedClose.entryPrice > 0 ? extractedClose.entryPrice : rec.entryPrice,
+            closePrice: fallbackExitPx > 0 ? fallbackExitPx : undefined,
+            netProfit: extractedClose.netProfit,
+            profit: extractedClose.profit,
+            commission: extractedClose.commission,
+            swap: extractedClose.swap,
+            openTimeMs: extractedClose.openTimeMs ?? rec.openTimeMs,
+            closedAtMs: extractedClose.closedAtMs ?? Date.now(),
+            closeComment: extractedClose.closeComment ?? rec.closeComment,
+            closedReason: 'auto',
             note: reasonNote,
           });
         }
@@ -2054,6 +2392,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
         entryPrice: existingPx,
         stopLoss: existingLiveOrder.stopLoss && existingLiveOrder.stopLoss > 0 ? existingLiveOrder.stopLoss : null,
         takeProfit: existingLiveOrder.takeProfit && existingLiveOrder.takeProfit > 0 ? existingLiveOrder.takeProfit : null,
+        openTimeMs: (() => {
+          const parsed = parseTradeTimeSec(existingLiveOrder.openTime)?.sec;
+          return parsed && parsed > 0 ? parsed * 1000 : undefined;
+        })(),
         status: 'ordered',
         note: `Disinkronkan dari posisi aktif broker (#${existingLiveOrder.ticket}) — duplikat dicegah`,
         createdAtMs: Date.now(),
@@ -2427,6 +2769,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       entryPrice: execPx,
       stopLoss: appliedSl > 0 ? appliedSl : null,
       takeProfit: appliedTp > 0 ? appliedTp : null,
+      openTimeMs: nowMs,
       status: 'ordered',
       note: needsImmediateProtectionSync
         ? `VPS Auto · Proteksi SL/TP menunggu sync ulang`
@@ -2499,7 +2842,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
       if (!userState.autoTradeConfig.enabled) {
         // Keep broker MT4/MT5 session alive & self-healing while Auto-Trade is stopped, without sending automated orders/modifies
         if (!this.busyUsers.has(uid)) {
-          await this.ensureMtSessionConnected(uid);
+          const connected = await this.ensureMtSessionConnected(uid);
+          if (connected) {
+            await this.syncBrokerRobotHistoryToVps(uid, this.storage.getUserState(uid), this.getRuntime(uid));
+          }
         }
         continue;
       }
@@ -3405,6 +3751,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
         const hkState = this.storage.getUserState(uid);
         await this.reconcilePendingOrderIntents(uid, hkState, rt);
         await this.reconcileClosedTradesFromBroker(uid, this.storage.getUserState(uid), rt);
+        await this.syncBrokerRobotHistoryToVps(uid, this.storage.getUserState(uid), rt);
 
         const refreshedState = this.storage.getUserState(uid);
 

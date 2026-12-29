@@ -1395,7 +1395,7 @@ export class VpsOrchestrator {
       billingCycleDays: userState.billingCycleDays ?? null,
       workerFirstStartedAtMs: this.storage.getFirstStartedAtMs(),
       systemTelemetry: collectVpsSystemTelemetry(this.storage),
-      records: userState.records.slice(0, 200),
+      records: userState.records.slice(0, 2000),
       logs: this.storage.getLogsForUser(uid, 30),
       dataSource: userState.activeChart?.source || 'tradingview',
       vpsProcessRunning: true,
