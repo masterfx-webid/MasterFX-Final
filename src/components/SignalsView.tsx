@@ -2269,9 +2269,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   };
 
   const openMetaTraderSettingsPage = (
-    from: 'main' | 'bot_settings' | 'vps_settings'
+    from: 'main' | 'settings' | 'bot_settings' | 'vps_settings'
   ) => {
-    setMtReturnScreen(from);
+    setMtReturnScreen(from === 'bot_settings' ? 'settings' : from);
     setScreen('mt_settings');
   };
 
@@ -2281,7 +2281,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       return;
     }
     if (!isMtConnected || isMtInvestor) {
-      openMetaTraderSettingsPage(screen === 'bot_settings' ? 'bot_settings' : 'main');
+      openMetaTraderSettingsPage(screen === 'settings' || screen === 'bot_settings' ? 'settings' : 'main');
       return;
     }
     if (mtSnapshot.config.enabled) {
@@ -2301,7 +2301,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       return;
     }
     if (!isMtConnected || isMtInvestor) {
-      openMetaTraderSettingsPage(screen === 'bot_settings' ? 'bot_settings' : 'main');
+      openMetaTraderSettingsPage(screen === 'settings' || screen === 'bot_settings' ? 'settings' : 'main');
       return;
     }
     vpsAutoTradeService.clearError();
@@ -3141,7 +3141,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   };
 
   const openBotSettingsScreen = () => {
-    setScreen('bot_settings');
+    openSettingsScreen();
   };
 
   const updateStrategyBotRules = (
@@ -4879,6 +4879,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
   const renderSettingsPage = () => (
     <div className="flex flex-col gap-3.5">
+      {renderConnectionsAndVpsCard()}
+
       {/* INDIKATOR & STRATEGI (Pair & SL/TP diatur di dalam Setting masing-masing strategi) */}
       <section
         aria-label="Indikator & Strategi Robot"
@@ -5198,6 +5200,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         </div>
       </section>
 
+      {renderVpsExecutionLogsCard()}
+
       {/* Primary Apply & Back CTA */}
       <button
         type="button"
@@ -5216,7 +5220,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         }}
         className={`w-full h-11 rounded-xl ${BTN_PRIMARY_FINTECH} text-[12px] font-mono-num font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all`}
       >
-        Terapkan &amp; Lihat Robot ({returnMatchingCount})
+        Terapkan &amp; Kembali ke Robot
       </button>
     </div>
   );
@@ -5294,10 +5298,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     );
   };
 
-  const renderBotSettingsPage = () => (
-    <div className="flex flex-col gap-3.5">
-
-      {/* Card 2: Koneksi Akun MetaTrader & Server VPS 24/7 */}
+  const renderConnectionsAndVpsCard = () => (
       <section
         aria-label="Koneksi Terminal dan VPS Bot"
         className="fintech-card rounded-2xl p-4 flex flex-col gap-3"
@@ -5306,6 +5307,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a]">
             KONEKSI AKUN &amp; VPS 24/7
           </span>
+          <a
+            id="tab_bot_vpshosting_portal"
+            href="https://my.vpshosting.id"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline shrink-0"
+            title="Buka Portal my.vpshosting.id"
+          >
+            <span>my.vpshosting.id</span>
+            <ExternalLink className="w-3 h-3 shrink-0" />
+          </a>
         </div>
 
         {/* Account Connection Box */}
@@ -5372,7 +5384,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <button
                 type="button"
                 id="btn_mt_switch_account_settings"
-                onClick={() => openMetaTraderSettingsPage('bot_settings')}
+                onClick={() => openMetaTraderSettingsPage('settings')}
                 className="h-8 px-3 rounded-lg fintech-pill-inactive text-[10.5px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer flex items-center justify-center"
               >
                 Kelola Akun
@@ -5391,7 +5403,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <button
               type="button"
               id="btn_mt_connect_settings"
-              onClick={() => openMetaTraderSettingsPage('bot_settings')}
+              onClick={() => openMetaTraderSettingsPage('settings')}
               className={`w-full h-9 px-3 rounded-lg ${BTN_PRIMARY_FINTECH} text-[11px] font-mono-num font-bold cursor-pointer`}
             >
               Hubungkan MetaTrader
@@ -5664,96 +5676,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         </div>
       </section>
 
-      {/* Card 3: Ringkasan Aturan Per Strategi (Diatur di Setting tiap strategi) */}
-      <section
-        aria-label="Aturan Eksekusi Per Strategi"
-        className="fintech-card rounded-2xl p-4 flex flex-col gap-3"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <span className="text-[10.5px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#737373] dark:text-[#8a8a8a] block">
-              ATURAN EKSEKUSI PER STRATEGI
-            </span>
-            <span className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] block truncate">
-              Lot &amp; aturan auto-trade diatur masing-masing di menu Setting strategi
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setScreen('settings')}
-            className="text-[10px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline cursor-pointer shrink-0"
-          >
-            Atur Strategi
-          </button>
-        </div>
+  );
 
-        {botSignalSyncSummary.enabledStrategyDetails.length === 0 ? (
-          <div className="fintech-subcard rounded-xl p-3 text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug">
-            Belum ada strategi yang diaktifkan. Buka menu{' '}
-            <button
-              type="button"
-              onClick={() => setScreen('settings')}
-              className="font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline cursor-pointer"
-            >
-              Atur Strategi
-            </button>{' '}
-            untuk memilih pair, lot, SL/TP, dan aturan bot per strategi.
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {botSignalSyncSummary.enabledStrategyDetails.map((item) => (
-              <div
-                key={item.key}
-                className="fintech-subcard rounded-xl p-3 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5]">
-                      {item.title}
-                    </span>
-                    <span className="px-1.5 py-[1px] rounded bg-[#ea580c]/12 text-[#c2410c] dark:bg-[#fb923c]/15 dark:text-[#fb923c] text-[9.5px] font-mono-num font-bold tabular-nums">
-                      {item.botRules.lotSize.toFixed(2)} lot
-                    </span>
-                  </div>
-                  <div className="text-[10px] font-mono-num text-[#525252] dark:text-[#e5e5e5] leading-snug">
-                    {item.symbolCode} · TF {item.tfText} · {item.slTpSummary}
-                  </div>
-                  <div className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug">
-                    {item.botRules.slEnabled ? 'SL Bot On' : 'SL Bot Off'} ·{' '}
-                    {item.botRules.autoCloseOnSignalEnd ? 'Auto-Close End' : 'Manual Close'} ·{' '}
-                    {item.botRules.autoCloseOnOppositeSignal ? 'Close Lawan' : 'Keep Lawan'}
-                  </div>
-                  <div className="text-[9.5px] font-mono-num text-[#059669] dark:text-[#34d399] leading-snug">
-                    {item.botRules.newsFilterEnabled
-                      ? `News -${item.botRules.newsBeforeMinutes}/+${item.botRules.newsAfterMinutes}m`
-                      : 'News Off'}{' '}
-                    · {item.botRules.hmrFilterEnabled ? 'HMR Guard' : 'HMR Off'} ·{' '}
-                    {item.botRules.spreadFilterEnabled
-                      ? item.botRules.maxSpreadPips
-                        ? `Spread ≤${item.botRules.maxSpreadPips}p`
-                        : 'Spread Auto'
-                      : 'Spread Off'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    flushSlTpPipsDrafts();
-                    setEditingIndicator(item.key);
-                    setScreen('indicator_edit');
-                  }}
-                  className="h-7 px-2.5 rounded-lg fintech-pill-inactive hover:border-[#ea580c] text-[10px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] cursor-pointer shrink-0 transition-colors"
-                >
-                  Atur
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Card 3: Riwayat Eksekusi Bot VPS */}
-      {combinedAutoRecords.length > 0 && (
+  const renderVpsExecutionLogsCard = () =>
+    combinedAutoRecords.length > 0 ? (
         <section
           aria-label="Riwayat Eksekusi Bot VPS"
           className="fintech-card rounded-2xl p-4 flex flex-col gap-2.5"
@@ -5813,19 +5739,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             ))}
           </div>
         </section>
-      )}
-
-      {/* Primary Done CTA */}
-      <button
-        type="button"
-        id="btn_apply_bot_settings"
-        onClick={() => setScreen('main')}
-        className={`w-full h-11 rounded-xl ${BTN_PRIMARY_FINTECH} text-[12px] font-mono-num font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all`}
-      >
-        Selesai &amp; Kembali ke Robot
-      </button>
-    </div>
-  );
+    ) : null;
 
   const renderStrategyTimeframesCard = (
     indicatorKey: AutoSignalIndicatorKey,
@@ -7073,41 +6987,24 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </div>
             </div>
 
-            {/* Right Floating Capsule (Action Buttons) */}
-            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] shrink-0 p-[5px] flex items-center gap-1`}>
-              <button
-                type="button"
-                id="btn_header_bot_settings"
-                onClick={() => openBotSettingsScreen()}
-                title="Pengaturan Bot Auto-Trade & VPS"
-                aria-label="Pengaturan Bot Auto-Trade"
-                className={`relative w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
-                  mtAutoEnabled || isVpsRunningAuto
-                    ? 'bg-[#089981]/12 text-[#059669] dark:text-[#34d399]'
-                    : 'border border-transparent bg-transparent text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+            {/* Right Floating Capsule (Refresh Only — Settings & Strategy moved to bottom button) */}
+            <button
+              type="button"
+              id="btn_header_rescan"
+              onClick={handleManualScan}
+              disabled={isTargetSignalsLoading}
+              aria-label="Pindai Ulang"
+              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] shrink-0 flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+            >
+              <span
+                className={`inline-flex items-center justify-center ${
+                  isTargetSignalsLoading ? 'mfx-gpu-spin text-[#ea580c] dark:text-[#fb923c]' : ''
                 }`}
+                style={isTargetSignalsLoading ? { animationDuration: '1s' } : undefined}
               >
-                <Settings className="relative z-10 w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                id="btn_header_rescan"
-                onClick={handleManualScan}
-                disabled={isTargetSignalsLoading}
-                aria-label="Pindai Ulang"
-                className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer bg-transparent text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
-              >
-                <span
-                  className={`inline-flex items-center justify-center ${
-                    isTargetSignalsLoading ? 'mfx-gpu-spin text-[#ea580c] dark:text-[#fb923c]' : ''
-                  }`}
-                  style={isTargetSignalsLoading ? { animationDuration: '1s' } : undefined}
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </span>
-              </button>
-            </div>
+                <RefreshCw className="w-4 h-4" />
+              </span>
+            </button>
           </div>
         </header>
       ) : screen === 'indicator_edit' ? (
@@ -7208,63 +7105,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             </header>
           );
         })()
-      ) : screen === 'bot_settings' ? (
-        <header className="relative z-30 shrink-0 px-3 sm:px-5 pt-[max(10px,env(safe-area-inset-top,10px))] pb-1 select-none">
-          <div className="max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
-            {/* Left Floating Capsule */}
-            <div className={`${floatingFintechCapsule} relative h-[50px] pl-1.5 pr-4 py-[5px] flex items-center gap-2.5 min-w-0`}>
-              <button
-                type="button"
-                id="btn_back_from_bot_settings"
-                aria-label="Kembali"
-                onClick={() => setScreen('main')}
-                className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
-              >
-                <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
-              </button>
-              <div className="min-w-0 text-left">
-                <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
-                  AUTO-TRADE &amp; VPS
-                </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
-                  PENGATURAN BOT
-                </h1>
-              </div>
-            </div>
-          </div>
-
-          {/* Underline Tabs Bar: Pengaturan | my.vpshosting.id */}
-          <div
-            role="tablist"
-            aria-label="Navigasi Pengaturan Bot"
-            className="max-w-3xl lg:max-w-5xl mx-auto mt-2 flex items-center border-b border-[#e5e5e5] dark:border-[#2a2e39]"
-          >
-            <button
-              type="button"
-              id="tab_bot_settings_main"
-              role="tab"
-              aria-selected={true}
-              className="relative flex-1 py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 text-[#ea580c] dark:text-[#fb923c]"
-            >
-              <Settings className="w-3.5 h-3.5 shrink-0 text-current" />
-              <span className="font-sans font-bold">Pengaturan</span>
-              <span className="absolute bottom-0 inset-x-2 h-[2px] rounded-full bg-[#ea580c] dark:bg-[#fb923c]" />
-            </button>
-
-            <a
-              id="tab_bot_vpshosting_portal"
-              href="https://my.vpshosting.id"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="relative flex-1 py-2.5 px-2 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]"
-              title="Buka Portal my.vpshosting.id"
-            >
-              <Server className="w-3.5 h-3.5 shrink-0 text-current" />
-              <span className="font-sans font-bold">my.vpshosting.id</span>
-              <ExternalLink className="w-3 h-3 shrink-0 opacity-75" />
-            </a>
-          </div>
-        </header>
       ) : screen === 'vps_settings' ? (
         <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 fintech-floating-header select-none">
           <div className="pointer-events-none max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
@@ -7273,8 +7113,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <button
                 type="button"
                 id="btn_back_from_vps_settings"
-                aria-label="Kembali ke Pengaturan Bot"
-                onClick={() => setScreen('bot_settings')}
+                aria-label="Kembali ke Pengaturan & Strategi"
+                onClick={() => setScreen('settings')}
                 className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
               >
                 <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
@@ -7358,7 +7198,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   ROBOT TRADING
                 </span>
                 <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
-                  STRATEGI ROBOT
+                  PENGATURAN &amp; STRATEGI
                 </h1>
               </div>
             </div>
@@ -7382,11 +7222,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       <div
         ref={scrollContainerRef}
         onScroll={handleBodyScroll}
-        className={`flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-y-contain touch-pan-y px-3 sm:px-5 pb-4 ${
-          screen === 'bot_settings'
-            ? 'pt-3.5'
-            : 'pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))]'
-        }`}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-y-contain touch-pan-y px-3 sm:px-5 pb-4 pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))]"
       >
         <div
           className={`max-w-3xl lg:max-w-5xl mx-auto flex flex-col gap-3.5 ${
@@ -7406,9 +7242,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 setScreen(mtReturnScreen);
               }}
             />
-          ) : screen === 'bot_settings' ? (
-            renderBotSettingsPage()
-          ) : screen === 'settings' ? (
+          ) : screen === 'bot_settings' || screen === 'settings' ? (
             renderSettingsPage()
           ) : screen === 'main' ? (
             <>
@@ -8049,13 +7883,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               onClick={openSettingsScreen}
               aria-label={
                 activeStrategyCount > 0
-                  ? `Strategi Robot (${activeStrategyCount} aktif)`
-                  : 'Strategi Robot'
+                  ? `Pengaturan & Strategi Robot (${activeStrategyCount} aktif)`
+                  : 'Pengaturan & Strategi Robot'
               }
               title={
                 activeStrategyCount > 0
-                  ? `Strategi Robot (${activeStrategyCount} aktif)`
-                  : 'Strategi Robot'
+                  ? `Pengaturan & Strategi Robot (${activeStrategyCount} aktif)`
+                  : 'Pengaturan & Strategi Robot'
               }
               className="pointer-events-auto relative w-[52px] h-[52px] p-0 border-0 bg-transparent shadow-none flex items-center justify-center cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:outline-none"
             >
