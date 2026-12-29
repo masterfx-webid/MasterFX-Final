@@ -146,6 +146,9 @@ export class VpsMarketDataEngine extends EventEmitter {
     super();
     this.setMaxListeners(100);
     this.storage = storage;
+    mrpcStreamManager.setUpstreamWebSocketFactory(
+      (url, headers) => new WsWebSocket(url, { headers }) as any
+    );
     this.hydrateFromStorage();
     this.syncPersistentBrokerSubscriptions();
   }
@@ -1086,18 +1089,31 @@ export class VpsMarketDataEngine extends EventEmitter {
     beforeEpoch?: number
   ): Promise<Candle[]> {
     if (!this.brokerSessionResolver) return [];
-    const sessionId = await this.brokerSessionResolver(userId);
+    let sessionId = await this.brokerSessionResolver(userId);
+    if (!sessionId && this.brokerSessionRecoverer) {
+      sessionId = await this.brokerSessionRecoverer(userId).catch(() => null);
+    }
     if (!sessionId) return [];
 
     const endQuery =
       beforeEpoch && beforeEpoch > 0 ? `&end=${encodeURIComponent(String(Math.floor(beforeEpoch)))}` : '';
-    const urlStr = `http://127.0.0.1/api/journal/bars?sessionId=${encodeURIComponent(
-      sessionId
-    )}&symbol=${encodeURIComponent(brokerSymbol)}&timeframe=${encodeURIComponent(
-      String(gran)
-    )}&count=${encodeURIComponent(String(count))}${endQuery}`;
+    const fetchBars = async (sid: string) => {
+      const urlStr = `http://127.0.0.1/api/journal/bars?sessionId=${encodeURIComponent(
+        sid
+      )}&symbol=${encodeURIComponent(brokerSymbol)}&timeframe=${encodeURIComponent(
+        String(gran)
+      )}&count=${encodeURIComponent(String(count))}${endQuery}`;
+      return await handleJournalBars(new Request(urlStr, { method: 'GET' }), new URL(urlStr));
+    };
 
-    const res = await handleJournalBars(new Request(urlStr, { method: 'GET' }), new URL(urlStr));
+    let res = await fetchBars(sessionId);
+    if (res.status === 401 && this.brokerSessionRecoverer) {
+      const recoveredId = await this.brokerSessionRecoverer(userId).catch(() => null);
+      if (recoveredId) {
+        sessionId = recoveredId;
+        res = await fetchBars(sessionId);
+      }
+    }
     const json = (await res.json().catch(() => null)) as { success?: boolean; candles?: any[] } | null;
     if (!json?.success || !Array.isArray(json.candles)) return [];
 
@@ -1665,9 +1681,7 @@ export class VpsMarketDataEngine extends EventEmitter {
           const nowSec = Math.floor(nowMs / 1000);
           const staleThresholdMs = diag?.upstreamOpen ? 2_000 : 500;
           const staleSymbols = symbols.filter((sym) => {
-            const latest = this.brokerLatestTicks.get(`${uid}::${sym}`);
-            const ageMs = latest ? nowMs - latest.updatedAtMs : Infinity;
-            return ageMs >= staleThresholdMs;
+            return !this.getBrokerBidAsk(uid, sym, Math.max(0, staleThresholdMs - 1));
           });
 
           if (staleSymbols.length === 0) continue;
